@@ -1,8 +1,9 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 
+import '../data/camera_service.dart';
 import '../data/native_service.dart';
 import '../data/review.dart';
 
@@ -22,10 +23,18 @@ Future<Map<String, String>> loadSyntheticFixture() async {
 }
 
 class SealController extends ChangeNotifier {
-  SealController(this._native, {FixtureLoader? fixtureLoader})
-    : _fixtureLoader = fixtureLoader ?? loadSyntheticFixture;
+  SealController(
+    this._native, {
+    FixtureLoader? fixtureLoader,
+    CameraService? cameraService,
+  }) : _fixtureLoader = fixtureLoader ?? loadSyntheticFixture,
+       _camera = cameraService ?? PlatformCameraService();
   final NativeService _native;
   final FixtureLoader _fixtureLoader;
+  final CameraService _camera;
+  String? scanHandle;
+  int uniqueFragments = 0;
+  int expectedFragments = 0;
   int _epoch = 0;
   bool _disposed = false;
   bool busy = false;
@@ -34,13 +43,15 @@ class SealController extends ChangeNotifier {
   TransactionReview? review;
   Map<String, dynamic>? capabilities;
   Timer? _timeout;
+  bool _awaitingPermission = false;
+  Completer<void>? _permissionResume;
 
   void _notify() {
     if (!_disposed) notifyListeners();
   }
 
   Future<void> probe() async {
-    if (busy || covered) return;
+    if (busy || covered || scanHandle != null) return;
     final epoch = ++_epoch;
     busy = true;
     error = null;
@@ -52,6 +63,7 @@ class SealController extends ChangeNotifier {
       if (epoch == _epoch) error = 'Native capability probe unavailable.';
     } finally {
       if (epoch == _epoch) {
+        _awaitingPermission = false;
         busy = false;
         _notify();
       }
@@ -59,7 +71,7 @@ class SealController extends ChangeNotifier {
   }
 
   Future<void> loadRequest() async {
-    if (busy || covered || review != null) return;
+    if (busy || covered || review != null || scanHandle != null) return;
     final epoch = ++_epoch;
     busy = true;
     error = null;
@@ -88,9 +100,119 @@ class SealController extends ChangeNotifier {
       }
     } finally {
       if (epoch == _epoch) {
+        _awaitingPermission = false;
         busy = false;
         _notify();
       }
+    }
+  }
+
+  Future<void> startScan() async {
+    if (busy || covered || review != null || scanHandle != null) return;
+    final epoch = ++_epoch;
+    busy = true;
+    error = null;
+    uniqueFragments = 0;
+    expectedFragments = 0;
+    _notify();
+    try {
+      _awaitingPermission = true;
+      final permitted = await _camera.requestPermission();
+      if (epoch != _epoch || _disposed) return;
+      if (covered) {
+        await (_permissionResume ??= Completer<void>()).future;
+      }
+      if (epoch != _epoch || _disposed) return;
+      _awaitingPermission = false;
+      if (!permitted) {
+        error =
+            'Camera permission is required. Allow it in settings and retry.';
+        return;
+      }
+      await _native.call({'op': 'reset'});
+      final fixture = await _fixtureLoader();
+      if (epoch != _epoch || _disposed) return;
+      _timeout = Timer(const Duration(seconds: 120), () => unawaited(cancel()));
+      final result = await _native.call({
+        'op': 'scanbegin',
+        'account': fixture['account'],
+      });
+      final handle = result['handle'];
+      if (epoch != _epoch || _disposed) {
+        if (handle is String) {
+          await _native.call({'op': 'cancel', 'handle': handle});
+        }
+        return;
+      }
+      if (result['status'] != 'scanning' ||
+          handle is! String ||
+          !RegExp(r'^[0-9a-f]{64}$').hasMatch(handle)) {
+        throw const NativeFailure('invalid_scan_session');
+      }
+      scanHandle = handle;
+    } catch (_) {
+      if (epoch == _epoch) {
+        _timeout?.cancel();
+        _timeout = null;
+        error =
+            'Camera or native scan session unavailable. Retry while active.';
+        await _resetNative();
+      }
+    } finally {
+      if (epoch == _epoch) {
+        _awaitingPermission = false;
+        busy = false;
+        _notify();
+      }
+    }
+  }
+
+  void acceptCameraResult(String sourceHandle, Map<String, dynamic> result) {
+    if (_disposed || covered || scanHandle != sourceHandle) return;
+    try {
+      if (result['ok'] != true || result['handle'] != sourceHandle) {
+        throw const NativeFailure('camera_scan_failed');
+      }
+      if (result.containsKey('review')) {
+        final completed = TransactionReview.fromNative(result);
+        if (completed.handle != sourceHandle) {
+          throw const NativeFailure('invalid_scan_session');
+        }
+        review = completed;
+        scanHandle = null;
+      } else {
+        final status = result['status'];
+        final unique = result['uniqueFragments'];
+        final expected = result['expectedFragments'];
+        if ((status != 'incomplete' && status != 'duplicate') ||
+            unique is! int ||
+            unique < 0 ||
+            unique > 256 ||
+            expected is! int ||
+            expected < 1 ||
+            expected > 128) {
+          throw const NativeFailure('invalid_scan_progress');
+        }
+        uniqueFragments = unique;
+        expectedFragments = expected;
+      }
+      _notify();
+    } catch (_) {
+      unawaited(_discardFailedScan(sourceHandle));
+    }
+  }
+
+  Future<void> _discardFailedScan(String handle) async {
+    if (scanHandle != handle || _disposed) return;
+    final failedEpoch = _epoch + 1;
+    await cancel();
+    if (_epoch == failedEpoch &&
+        !_disposed &&
+        scanHandle == null &&
+        review == null &&
+        !covered) {
+      error = 'QR request rejected or camera unavailable. Start a new scan.';
+      _notify();
     }
   }
 
@@ -104,9 +226,15 @@ class SealController extends ChangeNotifier {
 
   Future<void> cancel({bool background = false}) async {
     ++_epoch;
+    _awaitingPermission = false;
+    _permissionResume?.complete();
+    _permissionResume = null;
     _timeout?.cancel();
     _timeout = null;
     review = null;
+    scanHandle = null;
+    uniqueFragments = 0;
+    expectedFragments = 0;
     error = null;
     busy = false;
     covered = background;
@@ -114,8 +242,23 @@ class SealController extends ChangeNotifier {
     await _resetNative();
   }
 
+  void onLifecycle(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      resume();
+    } else if (state == AppLifecycleState.inactive && _awaitingPermission) {
+      // No native session exists during the permission prompt. Actual background
+      // states still invalidate this intent rather than resuming it later.
+      covered = true;
+      _notify();
+    } else {
+      unawaited(cancel(background: true));
+    }
+  }
+
   void resume() {
     covered = false;
+    _permissionResume?.complete();
+    _permissionResume = null;
     _notify();
   }
 
@@ -123,6 +266,9 @@ class SealController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     ++_epoch;
+    _awaitingPermission = false;
+    _permissionResume?.complete();
+    _permissionResume = null;
     _timeout?.cancel();
     unawaited(_resetNative());
     super.dispose();

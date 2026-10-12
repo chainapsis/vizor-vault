@@ -1,13 +1,13 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import '../data/review.dart';
 import 'seal_controller.dart';
+import 'qr_camera.dart';
 
 class SealScreen extends StatefulWidget {
-  const SealScreen({super.key, required this.controller});
+  const SealScreen({super.key, required this.controller, this.cameraBuilder});
   final SealController controller;
+  final CameraBuilder? cameraBuilder;
 
   @override
   State<SealScreen> createState() => _SealScreenState();
@@ -22,11 +22,7 @@ class _SealScreenState extends State<SealScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      widget.controller.resume();
-    } else {
-      unawaited(widget.controller.cancel(background: true));
-    }
+    widget.controller.onLifecycle(state);
   }
 
   @override
@@ -57,7 +53,7 @@ class _SealScreenState extends State<SealScreen> with WidgetsBindingObserver {
       }
       final review = controller.review;
       return Scaffold(
-        appBar: AppBar(title: const Text('Seal')),
+        appBar: AppBar(title: const Text('Offline signer')),
         body: SafeArea(
           child: Center(
             child: ConstrainedBox(
@@ -77,7 +73,9 @@ class _SealScreenState extends State<SealScreen> with WidgetsBindingObserver {
                   ),
                   const SizedBox(height: 24),
                   OutlinedButton(
-                    onPressed: controller.busy ? null : controller.probe,
+                    onPressed: controller.busy || controller.scanHandle != null
+                        ? null
+                        : controller.probe,
                     child: const Text('Inspect native capabilities'),
                   ),
                   if (controller.capabilities case final capabilities?) ...[
@@ -95,14 +93,52 @@ class _SealScreenState extends State<SealScreen> with WidgetsBindingObserver {
                       ),
                   ],
                   const SizedBox(height: 16),
-                  if (review == null)
+                  if (controller.scanHandle case final handle?) ...[
+                    Text(
+                      'Scan synthetic request',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const Text(
+                      'Only the bundled synthetic test account is supported.',
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      height: 280,
+                      child:
+                          widget.cameraBuilder?.call(
+                            handle,
+                            (result) =>
+                                controller.acceptCameraResult(handle, result),
+                          ) ??
+                          QrCamera(
+                            key: ValueKey(handle),
+                            handle: handle,
+                            onResult: (result) =>
+                                controller.acceptCameraResult(handle, result),
+                          ),
+                    ),
+                    Text(
+                      controller.expectedFragments == 0
+                          ? 'Waiting for QR frames…'
+                          : '${controller.uniqueFragments} unique frames · ${controller.expectedFragments} source parts',
+                    ),
+                    OutlinedButton(
+                      onPressed: controller.cancel,
+                      child: const Text('Cancel scan'),
+                    ),
+                  ] else if (review == null) ...[
                     FilledButton(
+                      onPressed: controller.busy ? null : controller.startScan,
+                      child: const Text('Scan QR request'),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton(
                       onPressed: controller.busy
                           ? null
                           : controller.loadRequest,
                       child: const Text('Load synthetic signing request'),
-                    )
-                  else ...[
+                    ),
+                  ] else ...[
                     Text(
                       'Review synthetic transaction',
                       style: Theme.of(context).textTheme.titleLarge,

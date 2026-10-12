@@ -1,0 +1,89 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+typedef CameraResult = void Function(Map<String, dynamic> response);
+typedef CameraBuilder = Widget Function(String handle, CameraResult onResult);
+
+Map<String, dynamic> decodeCameraResult(Object? payload) {
+  if (payload is! Uint8List || payload.isEmpty || payload.length > 128 * 1024) {
+    throw const FormatException('Invalid camera result');
+  }
+  final decoded = jsonDecode(utf8.decode(payload));
+  if (decoded is! Map<String, dynamic>) {
+    throw const FormatException('Invalid camera result');
+  }
+  return decoded;
+}
+
+class QrCamera extends StatefulWidget {
+  const QrCamera({super.key, required this.handle, required this.onResult});
+  final String handle;
+  final CameraResult onResult;
+
+  @override
+  State<QrCamera> createState() => _QrCameraState();
+}
+
+class _QrCameraState extends State<QrCamera> {
+  MethodChannel? _channel;
+
+  void _created(int id) async {
+    final channel = MethodChannel('com.chainapsis.seal/qr-camera/$id');
+    _channel = channel;
+    channel.setMethodCallHandler((call) async {
+      if (!mounted || call.method != 'result') return;
+      try {
+        widget.onResult(decodeCameraResult(call.arguments));
+      } catch (_) {
+        widget.onResult({'ok': false, 'error': 'camera_result_invalid'});
+      }
+    });
+    try {
+      await channel
+          .invokeMethod<void>('start')
+          .timeout(const Duration(seconds: 10));
+    } catch (_) {
+      if (mounted) {
+        widget.onResult({'ok': false, 'error': 'camera_start_failed'});
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    final channel = _channel;
+    if (channel != null) {
+      // Stop native capture even if platform view destruction is deferred.
+      channel.invokeMethod<void>('stop').catchError((Object _) {});
+      channel.setMethodCallHandler(null);
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const viewType = 'com.chainapsis.seal/qr-camera';
+    final parameters = {'handle': widget.handle};
+    switch (defaultTargetPlatform) {
+      case TargetPlatform.android:
+        return AndroidView(
+          viewType: viewType,
+          creationParams: parameters,
+          creationParamsCodec: const StandardMessageCodec(),
+          onPlatformViewCreated: _created,
+        );
+      case TargetPlatform.iOS:
+        return UiKitView(
+          viewType: viewType,
+          creationParams: parameters,
+          creationParamsCodec: const StandardMessageCodec(),
+          onPlatformViewCreated: _created,
+        );
+      default:
+        return const Center(child: Text('Camera requires Android or iOS.'));
+    }
+  }
+}
