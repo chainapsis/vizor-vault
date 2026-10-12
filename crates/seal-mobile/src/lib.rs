@@ -8,7 +8,7 @@ use std::{
 };
 
 use seal_core::{AccountContext, Policy, ValidatedRequest, validate_signing_request};
-use seal_protocol::{Message, NetworkId};
+use seal_protocol::{Message, NetworkId, ReceiveStatus, UrReassembler};
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -23,6 +23,8 @@ static OWNER: OnceLock<Mutex<SessionOwner>> = OnceLock::new();
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Command {
     Open { account: String, request: String },
+    ScanBegin { account: String },
+    ScanFrame { handle: String, fragment: String },
     Review { handle: String },
     Cancel { handle: String },
     Reset {},
@@ -34,6 +36,11 @@ impl Command {
             Self::Open { account, request } => {
                 account.zeroize();
                 request.zeroize();
+            }
+            Self::ScanBegin { account } => account.zeroize(),
+            Self::ScanFrame { handle, fragment } => {
+                handle.zeroize();
+                fragment.zeroize();
             }
             Self::Review { handle } | Self::Cancel { handle } => handle.zeroize(),
             Self::Reset {} => {}
@@ -53,9 +60,24 @@ struct PendingSession {
     request: ValidatedRequest,
 }
 
+struct ScanningSession {
+    handle: [u8; HANDLE_BYTES],
+    opened_at: Instant,
+    account: AccountContext,
+    reassembler: UrReassembler,
+}
+
+#[derive(Default)]
+enum SessionState {
+    #[default]
+    Idle,
+    Scanning(ScanningSession),
+    Reviewing(PendingSession),
+}
+
 #[derive(Default)]
 struct SessionOwner {
-    pending: Option<PendingSession>,
+    state: SessionState,
 }
 
 #[derive(Clone, Copy)]
@@ -67,6 +89,8 @@ enum StableError {
     InvalidHex,
     InvalidAccount,
     InvalidRequest,
+    InvalidFragment,
+    TransportLimit,
     WrongNetwork,
     ValidationFailed,
     SessionPending,
@@ -85,6 +109,8 @@ impl StableError {
             Self::InvalidHex => "invalid_hex",
             Self::InvalidAccount => "invalid_account",
             Self::InvalidRequest => "invalid_request",
+            Self::InvalidFragment => "invalid_fragment",
+            Self::TransportLimit => "transport_limit",
             Self::WrongNetwork => "wrong_network",
             Self::ValidationFailed => "validation_failed",
             Self::SessionPending => "session_pending",
@@ -107,6 +133,23 @@ struct OkResponse {
 }
 
 #[derive(Serialize)]
+struct ScanBeginResponse {
+    ok: bool,
+    handle: String,
+    status: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScanProgressResponse {
+    ok: bool,
+    handle: String,
+    status: &'static str,
+    unique_fragments: usize,
+    expected_fragments: u32,
+}
+
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ReviewResponse<'a> {
     ok: bool,
@@ -121,10 +164,12 @@ impl SessionOwner {
     fn dispatch(&mut self, command: &Command, now: Instant) -> Result<Vec<u8>, StableError> {
         match command {
             Command::Open { account, request } => self.open(account, request, now),
+            Command::ScanBegin { account } => self.scan_begin(account, now),
+            Command::ScanFrame { handle, fragment } => self.scan_frame(handle, fragment, now),
             Command::Review { handle } => self.review(handle, now),
             Command::Cancel { handle } => self.cancel(handle, now),
             Command::Reset {} => {
-                self.pending = None;
+                self.state = SessionState::Idle;
                 serialize_json(&OkResponse { ok: true })
             }
         }
@@ -137,7 +182,7 @@ impl SessionOwner {
         now: Instant,
     ) -> Result<Vec<u8>, StableError> {
         self.clear_expired(now);
-        if self.pending.is_some() {
+        if !matches!(self.state, SessionState::Idle) {
             return Err(StableError::SessionPending);
         }
 
@@ -171,7 +216,7 @@ impl SessionOwner {
         )
         .map_err(|_| StableError::ValidationFailed)?;
         let handle = random_handle()?;
-        self.pending = Some(PendingSession {
+        self.state = SessionState::Reviewing(PendingSession {
             handle,
             opened_at: now,
             request: validated,
@@ -179,10 +224,118 @@ impl SessionOwner {
         self.review_for_handle(handle)
     }
 
+    fn scan_begin(&mut self, account_hex: &str, now: Instant) -> Result<Vec<u8>, StableError> {
+        self.clear_expired(now);
+        if !matches!(self.state, SessionState::Idle) {
+            return Err(StableError::SessionPending);
+        }
+
+        let account_bytes = Zeroizing::new(decode_hex(account_hex)?);
+        let Message::AccountExport(account_export) =
+            Message::decode(&account_bytes).map_err(|_| StableError::InvalidAccount)?
+        else {
+            return Err(StableError::InvalidAccount);
+        };
+        if account_export.network != NetworkId::Testnet {
+            return Err(StableError::WrongNetwork);
+        }
+        let account = AccountContext::from_ufvk(
+            account_export.network,
+            &account_export.canonical_ufvk,
+            account_export.account_commitment,
+        )
+        .map_err(|_| StableError::InvalidAccount)?;
+        let handle = random_handle()?;
+        self.state = SessionState::Scanning(ScanningSession {
+            handle,
+            opened_at: now,
+            account,
+            reassembler: UrReassembler::new(),
+        });
+        serialize_json(&ScanBeginResponse {
+            ok: true,
+            handle: hex::encode(handle),
+            status: "scanning",
+        })
+    }
+
+    fn scan_frame(
+        &mut self,
+        handle_hex: &str,
+        fragment: &str,
+        now: Instant,
+    ) -> Result<Vec<u8>, StableError> {
+        let handle = decode_handle(handle_hex)?;
+        if self.is_expired(now) {
+            self.state = SessionState::Idle;
+            return Err(StableError::SessionExpired);
+        }
+        let SessionState::Scanning(scanning) = &self.state else {
+            return Err(StableError::InvalidHandle);
+        };
+        if scanning.handle != handle {
+            return Err(StableError::InvalidHandle);
+        }
+
+        let SessionState::Scanning(mut scanning) =
+            std::mem::replace(&mut self.state, SessionState::Idle)
+        else {
+            unreachable!("scanning state was checked above")
+        };
+        let elapsed = now.saturating_duration_since(scanning.opened_at);
+        match scanning.reassembler.receive(fragment, elapsed) {
+            Ok(ReceiveStatus::Incomplete {
+                unique_fragments,
+                expected_fragments,
+            }) => {
+                self.state = SessionState::Scanning(scanning);
+                serialize_json(&ScanProgressResponse {
+                    ok: true,
+                    handle: hex::encode(handle),
+                    status: "incomplete",
+                    unique_fragments,
+                    expected_fragments,
+                })
+            }
+            Ok(ReceiveStatus::Duplicate {
+                unique_fragments,
+                expected_fragments,
+            }) => {
+                self.state = SessionState::Scanning(scanning);
+                serialize_json(&ScanProgressResponse {
+                    ok: true,
+                    handle: hex::encode(handle),
+                    status: "duplicate",
+                    unique_fragments,
+                    expected_fragments,
+                })
+            }
+            Ok(ReceiveStatus::Complete(Message::SigningRequest(signing_request))) => {
+                if signing_request.network != NetworkId::Testnet {
+                    return Err(StableError::WrongNetwork);
+                }
+                let validated = validate_signing_request(
+                    Policy::nu6_3(NetworkId::Testnet),
+                    &signing_request,
+                    &scanning.account,
+                )
+                .map_err(|_| StableError::ValidationFailed)?;
+                self.state = SessionState::Reviewing(PendingSession {
+                    handle,
+                    opened_at: scanning.opened_at,
+                    request: validated,
+                });
+                self.review_for_handle(handle)
+            }
+            Ok(ReceiveStatus::Complete(_)) => Err(StableError::InvalidRequest),
+            Err(error) => Err(map_transport_error(error)),
+        }
+    }
+
     fn review(&mut self, handle_hex: &str, now: Instant) -> Result<Vec<u8>, StableError> {
         let handle = decode_handle(handle_hex)?;
         if self.is_expired(now) {
-            self.pending = None;
+            self.state = SessionState::Idle;
             return Err(StableError::SessionExpired);
         }
         self.review_for_handle(handle)
@@ -191,21 +344,18 @@ impl SessionOwner {
     fn cancel(&mut self, handle_hex: &str, now: Instant) -> Result<Vec<u8>, StableError> {
         let handle = decode_handle(handle_hex)?;
         if self.is_expired(now) {
-            self.pending = None;
+            self.state = SessionState::Idle;
             return Err(StableError::SessionExpired);
         }
-        let Some(pending) = self.pending.as_ref() else {
-            return Err(StableError::InvalidHandle);
-        };
-        if pending.handle != handle {
+        if self.active_handle() != Some(handle) {
             return Err(StableError::InvalidHandle);
         }
-        self.pending = None;
+        self.state = SessionState::Idle;
         serialize_json(&OkResponse { ok: true })
     }
 
     fn review_for_handle(&self, handle: [u8; HANDLE_BYTES]) -> Result<Vec<u8>, StableError> {
-        let Some(pending) = self.pending.as_ref() else {
+        let SessionState::Reviewing(pending) = &self.state else {
             return Err(StableError::InvalidHandle);
         };
         if pending.handle != handle {
@@ -222,15 +372,48 @@ impl SessionOwner {
     }
 
     fn is_expired(&self, now: Instant) -> bool {
-        self.pending.as_ref().is_some_and(|pending| {
-            now.saturating_duration_since(pending.opened_at) >= SESSION_TIMEOUT
-        })
+        match &self.state {
+            SessionState::Idle => false,
+            SessionState::Scanning(scanning) => {
+                now.saturating_duration_since(scanning.opened_at) >= SESSION_TIMEOUT
+            }
+            SessionState::Reviewing(pending) => {
+                now.saturating_duration_since(pending.opened_at) >= SESSION_TIMEOUT
+            }
+        }
     }
 
     fn clear_expired(&mut self, now: Instant) {
         if self.is_expired(now) {
-            self.pending = None;
+            self.state = SessionState::Idle;
         }
+    }
+
+    fn active_handle(&self) -> Option<[u8; HANDLE_BYTES]> {
+        match &self.state {
+            SessionState::Idle => None,
+            SessionState::Scanning(scanning) => Some(scanning.handle),
+            SessionState::Reviewing(pending) => Some(pending.handle),
+        }
+    }
+}
+
+fn map_transport_error(error: seal_protocol::Error) -> StableError {
+    use seal_protocol::Error;
+
+    match error {
+        Error::PcztTooLarge(_)
+        | Error::EnvelopeTooLarge(_)
+        | Error::UrFragmentTooLarge(_)
+        | Error::FragmentDataLimit(_)
+        | Error::FragmentCountLimit(_)
+        | Error::SequenceNumberLimit(_)
+        | Error::ClaimedMessageLength(_)
+        | Error::UniqueFragmentLimit
+        | Error::IngestAttemptLimit
+        | Error::CumulativeByteLimit => StableError::TransportLimit,
+        Error::SessionTimedOut => StableError::SessionExpired,
+        _ => StableError::InvalidFragment,
     }
 }
 
@@ -413,7 +596,10 @@ mod android {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use seal_protocol::{AccountExport, RequestId, SigningRequest};
+    use seal_protocol::{
+        AccountCommitment, AccountExport, MAX_FRAGMENT_DATA_BYTES, MAX_INGEST_ATTEMPTS,
+        MAX_PCZT_BYTES, Message, RequestId, SigningRequest, UrFragmentEncoder, encode_ur_fragments,
+    };
     use serde_json::{Value, json};
     use std::{
         sync::{Arc, Barrier},
@@ -422,6 +608,14 @@ mod tests {
 
     const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/ordinary-send/account-export.cbor");
     const REQUEST: &[u8] = include_bytes!("../../../fixtures/ordinary-send/request.cbor");
+    const RESPONSE: &[u8] = include_bytes!("../../../fixtures/ordinary-send/response.cbor");
+    const WRONG_ACCOUNT_REQUEST: &[u8] =
+        include_bytes!("../../../fixtures/ordinary-send/negative/wrong-account-request.cbor");
+    const WRONG_NETWORK_REQUEST: &[u8] =
+        include_bytes!("../../../fixtures/ordinary-send/negative/wrong-network-request.cbor");
+    const TAMPERED_REQUEST: &[u8] = include_bytes!(
+        "../../../fixtures/ordinary-send/negative/incorrect-note-commitment-request.cbor"
+    );
 
     fn call(owner: &mut SessionOwner, value: Value, now: Instant) -> Value {
         serde_json::from_slice(&dispatch_with_owner(
@@ -442,6 +636,47 @@ mod tests {
             }),
             now,
         )
+    }
+
+    fn scan_begin(owner: &mut SessionOwner, now: Instant) -> Value {
+        call(
+            owner,
+            json!({
+                "op": "scanbegin",
+                "account": hex::encode(ACCOUNT),
+            }),
+            now,
+        )
+    }
+
+    fn request_fragments() -> Vec<String> {
+        encode_ur_fragments(&Message::decode(REQUEST).unwrap()).unwrap()
+    }
+
+    fn scan_frame(owner: &mut SessionOwner, handle: &Value, fragment: &str, now: Instant) -> Value {
+        call(
+            owner,
+            json!({
+                "op": "scanframe",
+                "handle": handle,
+                "fragment": fragment,
+            }),
+            now,
+        )
+    }
+
+    fn scan_message(owner: &mut SessionOwner, message: Message, now: Instant) -> (Value, Value) {
+        let begun = scan_begin(owner, now);
+        let mut result = Value::Null;
+        for (index, fragment) in encode_ur_fragments(&message).unwrap().iter().enumerate() {
+            result = scan_frame(
+                owner,
+                &begun["handle"],
+                fragment,
+                now + Duration::from_millis(index as u64 + 1),
+            );
+        }
+        (begun, result)
     }
 
     #[test]
@@ -466,6 +701,303 @@ mod tests {
             now + Duration::from_secs(1),
         );
         assert_eq!(reviewed, opened);
+    }
+
+    #[test]
+    fn frozen_request_scans_reordered_into_the_existing_review_contract() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let begun = scan_begin(&mut owner, now);
+        assert_eq!(begun["ok"], true);
+        assert_eq!(begun["status"], "scanning");
+        assert_eq!(begun["handle"].as_str().unwrap().len(), HANDLE_BYTES * 2);
+
+        let mut fragments = request_fragments();
+        fragments.reverse();
+        let mut scanned = Value::Null;
+        for (index, fragment) in fragments.iter().enumerate() {
+            scanned = scan_frame(
+                &mut owner,
+                &begun["handle"],
+                fragment,
+                now + Duration::from_millis(index as u64 + 1),
+            );
+        }
+        assert_eq!(scanned["ok"], true);
+        assert_eq!(scanned["handle"], begun["handle"]);
+        assert_eq!(scanned["review"]["external"]["amount_zat"], 200_000);
+
+        let mut direct_owner = SessionOwner::default();
+        let direct = open(&mut direct_owner, now);
+        for field in ["review", "reviewHash", "requestDigest", "effectHash"] {
+            assert_eq!(scanned[field], direct[field], "field {field}");
+        }
+        assert_eq!(
+            call(
+                &mut owner,
+                json!({"op": "review", "handle": begun["handle"]}),
+                now + Duration::from_secs(1),
+            ),
+            scanned
+        );
+    }
+
+    #[test]
+    fn duplicate_frames_report_bounded_progress_without_advancing_unique_count() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let begun = scan_begin(&mut owner, now);
+        let fragments = request_fragments();
+        assert!(fragments.len() > 1);
+        let first = scan_frame(&mut owner, &begun["handle"], &fragments[0], now);
+        assert_eq!(first["status"], "incomplete");
+        assert_eq!(first["uniqueFragments"], 1);
+        let duplicate = scan_frame(
+            &mut owner,
+            &begun["handle"],
+            &fragments[0],
+            now + Duration::from_millis(1),
+        );
+        assert_eq!(duplicate["status"], "duplicate");
+        assert_eq!(duplicate["uniqueFragments"], 1);
+        assert_eq!(duplicate["expectedFragments"], first["expectedFragments"]);
+    }
+
+    #[test]
+    fn scan_and_review_share_one_owner_and_stale_handles_cannot_mutate_it() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let first = scan_begin(&mut owner, now);
+        assert_eq!(
+            scan_begin(&mut owner, now),
+            json!({"ok": false, "error": "session_pending"})
+        );
+        assert_eq!(
+            open(&mut owner, now),
+            json!({"ok": false, "error": "session_pending"})
+        );
+        let wrong = Value::String("00".repeat(HANDLE_BYTES));
+        assert_eq!(
+            scan_frame(&mut owner, &wrong, &request_fragments()[0], now),
+            json!({"ok": false, "error": "invalid_handle"})
+        );
+        assert_eq!(
+            call(&mut owner, json!({"op": "cancel", "handle": wrong}), now,),
+            json!({"ok": false, "error": "invalid_handle"})
+        );
+        assert_eq!(
+            scan_frame(&mut owner, &first["handle"], &request_fragments()[0], now)["status"],
+            "incomplete"
+        );
+
+        let old_handle = first["handle"].clone();
+        assert_eq!(
+            call(
+                &mut owner,
+                json!({"op": "cancel", "handle": old_handle}),
+                now,
+            ),
+            json!({"ok": true})
+        );
+        let (second, reviewed) = scan_message(
+            &mut owner,
+            Message::decode(REQUEST).unwrap(),
+            now + Duration::from_secs(1),
+        );
+        assert_eq!(reviewed["ok"], true);
+        assert_eq!(
+            scan_frame(
+                &mut owner,
+                &first["handle"],
+                &request_fragments()[0],
+                now + Duration::from_secs(2),
+            ),
+            json!({"ok": false, "error": "invalid_handle"})
+        );
+        assert_eq!(
+            scan_frame(
+                &mut owner,
+                &second["handle"],
+                &request_fragments()[0],
+                now + Duration::from_secs(2),
+            ),
+            json!({"ok": false, "error": "invalid_handle"})
+        );
+        let still_reviewable = call(
+            &mut owner,
+            json!({"op": "review", "handle": second["handle"]}),
+            now + Duration::from_secs(2),
+        );
+        assert_eq!(still_reviewable, reviewed);
+    }
+
+    #[test]
+    fn scan_deadline_starts_at_begin_and_is_not_extended_by_frames_or_completion() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let begun = scan_begin(&mut owner, now);
+        let fragments = request_fragments();
+        assert_eq!(
+            scan_frame(
+                &mut owner,
+                &begun["handle"],
+                &fragments[0],
+                now + SESSION_TIMEOUT - Duration::from_millis(1),
+            )["status"],
+            "incomplete"
+        );
+        assert_eq!(
+            scan_frame(
+                &mut owner,
+                &begun["handle"],
+                &fragments[1],
+                now + SESSION_TIMEOUT,
+            ),
+            json!({"ok": false, "error": "session_expired"})
+        );
+        assert_eq!(
+            call(
+                &mut owner,
+                json!({"op": "review", "handle": begun["handle"]}),
+                now + SESSION_TIMEOUT,
+            ),
+            json!({"ok": false, "error": "invalid_handle"})
+        );
+
+        let (second, reviewed) = scan_message(
+            &mut owner,
+            Message::decode(REQUEST).unwrap(),
+            now + Duration::from_secs(1),
+        );
+        assert_eq!(reviewed["ok"], true);
+        assert_eq!(
+            call(
+                &mut owner,
+                json!({"op": "review", "handle": second["handle"]}),
+                now + Duration::from_secs(1) + SESSION_TIMEOUT,
+            ),
+            json!({"ok": false, "error": "session_expired"})
+        );
+    }
+
+    #[test]
+    fn malformed_wrong_type_and_validation_failures_clear_the_scan() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let begun = scan_begin(&mut owner, now);
+        assert_eq!(
+            scan_frame(&mut owner, &begun["handle"], "not-a-ur", now),
+            json!({"ok": false, "error": "invalid_fragment"})
+        );
+        assert_eq!(
+            call(
+                &mut owner,
+                json!({"op": "review", "handle": begun["handle"]}),
+                now,
+            ),
+            json!({"ok": false, "error": "invalid_handle"})
+        );
+
+        for bytes in [ACCOUNT, RESPONSE] {
+            let (begun, rejected) = scan_message(&mut owner, Message::decode(bytes).unwrap(), now);
+            assert_eq!(rejected, json!({"ok": false, "error": "invalid_request"}));
+            assert_eq!(
+                call(
+                    &mut owner,
+                    json!({"op": "review", "handle": begun["handle"]}),
+                    now,
+                ),
+                json!({"ok": false, "error": "invalid_handle"})
+            );
+        }
+
+        for (bytes, expected_error) in [
+            (WRONG_NETWORK_REQUEST, "wrong_network"),
+            (WRONG_ACCOUNT_REQUEST, "validation_failed"),
+            (TAMPERED_REQUEST, "validation_failed"),
+        ] {
+            let (begun, rejected) = scan_message(&mut owner, Message::decode(bytes).unwrap(), now);
+            assert_eq!(rejected, json!({"ok": false, "error": expected_error}));
+            assert_eq!(
+                call(
+                    &mut owner,
+                    json!({"op": "review", "handle": begun["handle"]}),
+                    now,
+                ),
+                json!({"ok": false, "error": "invalid_handle"})
+            );
+        }
+    }
+
+    #[test]
+    fn transport_limits_clear_the_scan_and_bound_duplicate_ingest() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let begun = scan_begin(&mut owner, now);
+        let oversized = "x".repeat(seal_protocol::MAX_UR_FRAGMENT_BYTES + 1);
+        assert_eq!(
+            scan_frame(&mut owner, &begun["handle"], &oversized, now),
+            json!({"ok": false, "error": "transport_limit"})
+        );
+
+        let cumulative_message = Message::SigningRequest(
+            SigningRequest::new(
+                RequestId::new([7; 32]),
+                NetworkId::Testnet,
+                AccountCommitment::new([8; 32]),
+                vec![9; MAX_PCZT_BYTES],
+            )
+            .unwrap(),
+        );
+        let cumulative_fragment =
+            UrFragmentEncoder::new(&cumulative_message, MAX_FRAGMENT_DATA_BYTES)
+                .unwrap()
+                .next_fragment()
+                .unwrap();
+        let begun = scan_begin(&mut owner, now);
+        let mut accepted = 0;
+        loop {
+            let result = scan_frame(&mut owner, &begun["handle"], &cumulative_fragment, now);
+            if result["ok"] == true {
+                accepted += 1;
+                continue;
+            }
+            assert_eq!(result, json!({"ok": false, "error": "transport_limit"}));
+            break;
+        }
+        assert!(accepted < MAX_INGEST_ATTEMPTS);
+
+        let attempt_message = Message::SigningRequest(
+            SigningRequest::new(
+                RequestId::new([10; 32]),
+                NetworkId::Testnet,
+                AccountCommitment::new([11; 32]),
+                vec![12; 3000],
+            )
+            .unwrap(),
+        );
+        let attempt_fragment = UrFragmentEncoder::new(&attempt_message, 32)
+            .unwrap()
+            .next_fragment()
+            .unwrap();
+        assert!(attempt_fragment.len() * MAX_INGEST_ATTEMPTS < 512 * 1024);
+        let begun = scan_begin(&mut owner, now);
+        for attempt in 0..MAX_INGEST_ATTEMPTS {
+            let progress = scan_frame(&mut owner, &begun["handle"], &attempt_fragment, now);
+            assert_eq!(progress["ok"], true, "attempt {attempt}: {progress}");
+        }
+        assert_eq!(
+            scan_frame(&mut owner, &begun["handle"], &attempt_fragment, now),
+            json!({"ok": false, "error": "transport_limit"})
+        );
+        assert_eq!(
+            call(
+                &mut owner,
+                json!({"op": "cancel", "handle": begun["handle"]}),
+                now,
+            ),
+            json!({"ok": false, "error": "invalid_handle"})
+        );
     }
 
     #[test]
@@ -532,6 +1064,17 @@ mod tests {
                 "handle": "00".repeat(HANDLE_BYTES),
                 "unexpected": true,
             }),
+            json!({
+                "op": "scanbegin",
+                "account": hex::encode(ACCOUNT),
+                "unexpected": true,
+            }),
+            json!({
+                "op": "scanframe",
+                "handle": "00".repeat(HANDLE_BYTES),
+                "fragment": "ur:bytes/example",
+                "unexpected": true,
+            }),
             json!({"op": "reset", "unexpected": true}),
         ] {
             assert_eq!(
@@ -547,6 +1090,26 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(duplicate_tag, json!({"ok": false, "error": "invalid_json"}));
+
+        for duplicate_field in [
+            format!(
+                r#"{{"op":"scanbegin","account":"{}","account":"{}"}}"#,
+                hex::encode(ACCOUNT),
+                hex::encode(ACCOUNT)
+            ),
+            format!(
+                r#"{{"op":"scanframe","handle":"{}","fragment":"x","fragment":"x"}}"#,
+                "00".repeat(HANDLE_BYTES)
+            ),
+        ] {
+            let rejected: Value = serde_json::from_slice(&dispatch_with_owner(
+                &mut owner,
+                duplicate_field.as_bytes(),
+                now,
+            ))
+            .unwrap();
+            assert_eq!(rejected, json!({"ok": false, "error": "invalid_json"}));
+        }
     }
 
     #[test]
