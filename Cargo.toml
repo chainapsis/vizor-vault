@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/seal-core", "crates/seal-protocol", "crates/seal-test-host"]
+members = ["crates/seal-core", "crates/seal-protocol", "crates/seal-test-host", "crates/seal-mobile"]
 default-members = ["crates/seal-core", "crates/seal-protocol"]
 resolver = "2"
 

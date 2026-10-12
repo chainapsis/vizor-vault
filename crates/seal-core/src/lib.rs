@@ -1,7 +1,7 @@
 //! Seal's database-free transaction validation and signing boundary.
 //!
-//! This crate deliberately supports only the frozen G1 profile: account 0,
-//! V6 / NU6.3, and a single Ironwood-v3 bundle. It has no database, network,
+//! This crate deliberately supports only the frozen compatibility profile:
+//! account 0, V6 / NU6.3, and a single Ironwood-v3 bundle. It has no database, network,
 //! proving, finalization, or broadcast dependency.
 
 mod bounded;
@@ -58,7 +58,7 @@ fn coin_type(network: NetworkId) -> u32 {
     }
 }
 
-/// Frozen transaction policy for the initial G1 compatibility profile.
+/// Frozen transaction policy for the initial compatibility profile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Policy {
     pub network: NetworkId,
@@ -199,7 +199,7 @@ impl ValidatedRequest {
         &self.review
     }
 
-    /// G1-only software authorization. The move consumes the validated request,
+    /// Test-only software authorization. The move consumes the validated request,
     /// which makes the resulting authorization single-use at the Rust type level.
     #[cfg(feature = "test-authorization")]
     pub fn authorize_for_test(self) -> AuthorizedRequest {

@@ -8,8 +8,8 @@ license.workspace = true
 
 [features]
 default = []
-# Software-only authorization for G1 fixtures. Production custody adapters must
-# construct authorization through their native, operation-bound boundary.
+# Software-only authorization for synthetic fixtures. Production custody adapters
+# must construct authorization through their native, operation-bound boundary.
 test-authorization = []
 
 [dependencies]

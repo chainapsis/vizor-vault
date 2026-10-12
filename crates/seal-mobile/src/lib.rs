@@ -1,0 +1,751 @@
+//! Mobile review-session boundary for non-secret prototype data.
+
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    ptr,
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+
+use seal_core::{AccountContext, Policy, ValidatedRequest, validate_signing_request};
+use seal_protocol::{Message, NetworkId};
+use serde::{Deserialize, Serialize};
+use zeroize::{Zeroize, Zeroizing};
+
+const MAX_INPUT_BYTES: usize = 256 * 1024;
+const MAX_OUTPUT_BYTES: usize = 256 * 1024;
+const HANDLE_BYTES: usize = 32;
+const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
+
+static OWNER: OnceLock<Mutex<SessionOwner>> = OnceLock::new();
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
+enum Command {
+    Open { account: String, request: String },
+    Review { handle: String },
+    Cancel { handle: String },
+    Reset {},
+}
+
+impl Command {
+    fn zeroize(&mut self) {
+        match self {
+            Self::Open { account, request } => {
+                account.zeroize();
+                request.zeroize();
+            }
+            Self::Review { handle } | Self::Cancel { handle } => handle.zeroize(),
+            Self::Reset {} => {}
+        }
+    }
+}
+
+impl Drop for Command {
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
+
+struct PendingSession {
+    handle: [u8; HANDLE_BYTES],
+    opened_at: Instant,
+    request: ValidatedRequest,
+}
+
+#[derive(Default)]
+struct SessionOwner {
+    pending: Option<PendingSession>,
+}
+
+#[derive(Clone, Copy)]
+enum StableError {
+    InputTooLarge,
+    InvalidInput,
+    InvalidUtf8,
+    InvalidJson,
+    InvalidHex,
+    InvalidAccount,
+    InvalidRequest,
+    WrongNetwork,
+    ValidationFailed,
+    SessionPending,
+    InvalidHandle,
+    SessionExpired,
+    InternalError,
+}
+
+impl StableError {
+    const fn code(self) -> &'static str {
+        match self {
+            Self::InputTooLarge => "input_too_large",
+            Self::InvalidInput => "invalid_input",
+            Self::InvalidUtf8 => "invalid_utf8",
+            Self::InvalidJson => "invalid_json",
+            Self::InvalidHex => "invalid_hex",
+            Self::InvalidAccount => "invalid_account",
+            Self::InvalidRequest => "invalid_request",
+            Self::WrongNetwork => "wrong_network",
+            Self::ValidationFailed => "validation_failed",
+            Self::SessionPending => "session_pending",
+            Self::InvalidHandle => "invalid_handle",
+            Self::SessionExpired => "session_expired",
+            Self::InternalError => "internal_error",
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct ErrorResponse {
+    ok: bool,
+    error: &'static str,
+}
+
+#[derive(Serialize)]
+struct OkResponse {
+    ok: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewResponse<'a> {
+    ok: bool,
+    handle: String,
+    review: &'a seal_core::Review,
+    review_hash: String,
+    request_digest: String,
+    effect_hash: String,
+}
+
+impl SessionOwner {
+    fn dispatch(&mut self, command: &Command, now: Instant) -> Result<Vec<u8>, StableError> {
+        match command {
+            Command::Open { account, request } => self.open(account, request, now),
+            Command::Review { handle } => self.review(handle, now),
+            Command::Cancel { handle } => self.cancel(handle, now),
+            Command::Reset {} => {
+                self.pending = None;
+                serialize_json(&OkResponse { ok: true })
+            }
+        }
+    }
+
+    fn open(
+        &mut self,
+        account_hex: &str,
+        request_hex: &str,
+        now: Instant,
+    ) -> Result<Vec<u8>, StableError> {
+        self.clear_expired(now);
+        if self.pending.is_some() {
+            return Err(StableError::SessionPending);
+        }
+
+        let account_bytes = Zeroizing::new(decode_hex(account_hex)?);
+        let request_bytes = Zeroizing::new(decode_hex(request_hex)?);
+        let Message::AccountExport(account_export) =
+            Message::decode(&account_bytes).map_err(|_| StableError::InvalidAccount)?
+        else {
+            return Err(StableError::InvalidAccount);
+        };
+        let Message::SigningRequest(signing_request) =
+            Message::decode(&request_bytes).map_err(|_| StableError::InvalidRequest)?
+        else {
+            return Err(StableError::InvalidRequest);
+        };
+        if account_export.network != NetworkId::Testnet
+            || signing_request.network != NetworkId::Testnet
+        {
+            return Err(StableError::WrongNetwork);
+        }
+        let account = AccountContext::from_ufvk(
+            account_export.network,
+            &account_export.canonical_ufvk,
+            account_export.account_commitment,
+        )
+        .map_err(|_| StableError::InvalidAccount)?;
+        let validated = validate_signing_request(
+            Policy::nu6_3(NetworkId::Testnet),
+            &signing_request,
+            &account,
+        )
+        .map_err(|_| StableError::ValidationFailed)?;
+        let handle = random_handle()?;
+        self.pending = Some(PendingSession {
+            handle,
+            opened_at: now,
+            request: validated,
+        });
+        self.review_for_handle(handle)
+    }
+
+    fn review(&mut self, handle_hex: &str, now: Instant) -> Result<Vec<u8>, StableError> {
+        let handle = decode_handle(handle_hex)?;
+        if self.is_expired(now) {
+            self.pending = None;
+            return Err(StableError::SessionExpired);
+        }
+        self.review_for_handle(handle)
+    }
+
+    fn cancel(&mut self, handle_hex: &str, now: Instant) -> Result<Vec<u8>, StableError> {
+        let handle = decode_handle(handle_hex)?;
+        if self.is_expired(now) {
+            self.pending = None;
+            return Err(StableError::SessionExpired);
+        }
+        let Some(pending) = self.pending.as_ref() else {
+            return Err(StableError::InvalidHandle);
+        };
+        if pending.handle != handle {
+            return Err(StableError::InvalidHandle);
+        }
+        self.pending = None;
+        serialize_json(&OkResponse { ok: true })
+    }
+
+    fn review_for_handle(&self, handle: [u8; HANDLE_BYTES]) -> Result<Vec<u8>, StableError> {
+        let Some(pending) = self.pending.as_ref() else {
+            return Err(StableError::InvalidHandle);
+        };
+        if pending.handle != handle {
+            return Err(StableError::InvalidHandle);
+        }
+        serialize_json(&ReviewResponse {
+            ok: true,
+            handle: hex::encode(pending.handle),
+            review: pending.request.review(),
+            review_hash: hex::encode(pending.request.review_hash().as_bytes()),
+            request_digest: hex::encode(pending.request.request_digest().as_bytes()),
+            effect_hash: hex::encode(pending.request.effect_hash()),
+        })
+    }
+
+    fn is_expired(&self, now: Instant) -> bool {
+        self.pending.as_ref().is_some_and(|pending| {
+            now.saturating_duration_since(pending.opened_at) >= SESSION_TIMEOUT
+        })
+    }
+
+    fn clear_expired(&mut self, now: Instant) {
+        if self.is_expired(now) {
+            self.pending = None;
+        }
+    }
+}
+
+fn decode_hex(value: &str) -> Result<Vec<u8>, StableError> {
+    if value.len() > MAX_INPUT_BYTES * 2 || !value.len().is_multiple_of(2) {
+        return Err(StableError::InvalidHex);
+    }
+    hex::decode(value).map_err(|_| StableError::InvalidHex)
+}
+
+fn decode_handle(value: &str) -> Result<[u8; HANDLE_BYTES], StableError> {
+    if value.len() != HANDLE_BYTES * 2 {
+        return Err(StableError::InvalidHandle);
+    }
+    let bytes = hex::decode(value).map_err(|_| StableError::InvalidHandle)?;
+    bytes.try_into().map_err(|_| StableError::InvalidHandle)
+}
+
+fn random_handle() -> Result<[u8; HANDLE_BYTES], StableError> {
+    let mut handle = [0u8; HANDLE_BYTES];
+    getrandom::fill(&mut handle).map_err(|_| StableError::InternalError)?;
+    if handle == [0; HANDLE_BYTES] {
+        getrandom::fill(&mut handle).map_err(|_| StableError::InternalError)?;
+    }
+    Ok(handle)
+}
+
+fn serialize_json(value: &impl Serialize) -> Result<Vec<u8>, StableError> {
+    let bytes = serde_json::to_vec(value).map_err(|_| StableError::InternalError)?;
+    if bytes.len() > MAX_OUTPUT_BYTES {
+        return Err(StableError::InternalError);
+    }
+    Ok(bytes)
+}
+
+fn error_json(error: StableError) -> Vec<u8> {
+    serialize_json(&ErrorResponse {
+        ok: false,
+        error: error.code(),
+    })
+    .unwrap_or_else(|_| br#"{"ok":false,"error":"internal_error"}"#.to_vec())
+}
+
+fn dispatch_with_owner(owner: &mut SessionOwner, input: &[u8], now: Instant) -> Vec<u8> {
+    if input.len() > MAX_INPUT_BYTES {
+        return error_json(StableError::InputTooLarge);
+    }
+    let Ok(text) = std::str::from_utf8(input) else {
+        return error_json(StableError::InvalidUtf8);
+    };
+    let Ok(command) = serde_json::from_str::<Command>(text) else {
+        return error_json(StableError::InvalidJson);
+    };
+    owner.dispatch(&command, now).unwrap_or_else(error_json)
+}
+
+fn dispatch_bytes(input: &[u8], now: Instant) -> Vec<u8> {
+    let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
+    let Ok(mut owner) = owner.lock() else {
+        return error_json(StableError::InternalError);
+    };
+    dispatch_with_owner(&mut owner, input, now)
+}
+
+/// An owned response allocated by Rust. Release it exactly once with
+/// [`seal_mobile_free`].
+#[repr(C)]
+pub struct SealMobileBuffer {
+    pub data: *mut u8,
+    pub len: usize,
+}
+
+impl SealMobileBuffer {
+    const fn empty() -> Self {
+        Self {
+            data: ptr::null_mut(),
+            len: 0,
+        }
+    }
+}
+
+fn into_buffer(bytes: Vec<u8>) -> SealMobileBuffer {
+    if bytes.is_empty() || bytes.len() > MAX_OUTPUT_BYTES {
+        return SealMobileBuffer::empty();
+    }
+    let mut boxed = bytes.into_boxed_slice();
+    let buffer = SealMobileBuffer {
+        data: boxed.as_mut_ptr(),
+        len: boxed.len(),
+    };
+    std::mem::forget(boxed);
+    buffer
+}
+
+/// Dispatches one bounded UTF-8 JSON command through the shared owner.
+///
+/// # Safety
+///
+/// The caller must provide a readable `input` region of exactly `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seal_mobile_call(input: *const u8, len: usize) -> SealMobileBuffer {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if len > MAX_INPUT_BYTES {
+            return error_json(StableError::InputTooLarge);
+        }
+        if input.is_null() {
+            return error_json(StableError::InvalidInput);
+        }
+        // SAFETY: The C ABI contract requires a readable region of `len` bytes.
+        let input = unsafe { std::slice::from_raw_parts(input, len) };
+        dispatch_bytes(input, Instant::now())
+    }));
+    into_buffer(result.unwrap_or_else(|_| error_json(StableError::InternalError)))
+}
+
+/// Zeroizes and releases a response returned by [`seal_mobile_call`].
+///
+/// # Safety
+///
+/// `buffer` must be an allocation returned by [`seal_mobile_call`] that has
+/// not previously been freed or modified.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seal_mobile_free(buffer: SealMobileBuffer) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if buffer.data.is_null() || buffer.len == 0 || buffer.len > MAX_OUTPUT_BYTES {
+            return;
+        }
+        let slice = ptr::slice_from_raw_parts_mut(buffer.data, buffer.len);
+        // SAFETY: The buffer was allocated by `into_buffer` and ownership is
+        // transferred back exactly once by the C ABI contract.
+        let mut boxed = unsafe { Box::from_raw(slice) };
+        boxed.as_mut().zeroize();
+    }));
+}
+
+#[cfg(target_os = "android")]
+mod android {
+    use super::*;
+    use jni::{
+        JNIEnv,
+        objects::{JByteArray, JObject},
+        sys::jbyteArray,
+    };
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_call<'local>(
+        env: JNIEnv<'local>,
+        _object: JObject<'local>,
+        payload: JByteArray<'local>,
+    ) -> jbyteArray {
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let length = env
+                .get_array_length(&payload)
+                .map_err(|_| StableError::InvalidInput)? as usize;
+            let response = Zeroizing::new(if length > MAX_INPUT_BYTES {
+                error_json(StableError::InputTooLarge)
+            } else {
+                let bytes = Zeroizing::new(
+                    env.convert_byte_array(&payload)
+                        .map_err(|_| StableError::InvalidInput)?,
+                );
+                dispatch_bytes(&bytes, Instant::now())
+            });
+            env.byte_array_from_slice(&response)
+                .map(|array| array.into_raw())
+                .map_err(|_| StableError::InternalError)
+        }));
+        match result {
+            Ok(Ok(array)) => array,
+            Ok(Err(_)) | Err(_) => {
+                let response = Zeroizing::new(error_json(StableError::InternalError));
+                env.byte_array_from_slice(&response)
+                    .map(|array| array.into_raw())
+                    .unwrap_or(ptr::null_mut())
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use seal_protocol::{AccountExport, RequestId, SigningRequest};
+    use serde_json::{Value, json};
+    use std::{
+        sync::{Arc, Barrier},
+        thread,
+    };
+
+    const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/ordinary-send/account-export.cbor");
+    const REQUEST: &[u8] = include_bytes!("../../../fixtures/ordinary-send/request.cbor");
+
+    fn call(owner: &mut SessionOwner, value: Value, now: Instant) -> Value {
+        serde_json::from_slice(&dispatch_with_owner(
+            owner,
+            &serde_json::to_vec(&value).unwrap(),
+            now,
+        ))
+        .unwrap()
+    }
+
+    fn open(owner: &mut SessionOwner, now: Instant) -> Value {
+        call(
+            owner,
+            json!({
+                "op": "open",
+                "account": hex::encode(ACCOUNT),
+                "request": hex::encode(REQUEST),
+            }),
+            now,
+        )
+    }
+
+    #[test]
+    fn frozen_request_opens_and_reviews_without_signing() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let opened = open(&mut owner, now);
+        assert_eq!(opened["ok"], true);
+        assert_eq!(opened["review"]["network"], "testnet");
+        assert_eq!(opened["review"]["pool"], "ironwood");
+        assert_eq!(opened["review"]["external"]["amount_zat"], 200_000);
+        assert_eq!(opened["review"]["change"]["amount_zat"], 790_000);
+        assert_eq!(opened["review"]["fee_zat"], 10_000);
+        assert_eq!(opened["handle"].as_str().unwrap().len(), HANDLE_BYTES * 2);
+        assert_eq!(opened["reviewHash"].as_str().unwrap().len(), 64);
+        assert_eq!(opened["requestDigest"].as_str().unwrap().len(), 64);
+        assert_eq!(opened["effectHash"].as_str().unwrap().len(), 64);
+
+        let reviewed = call(
+            &mut owner,
+            json!({"op": "review", "handle": opened["handle"]}),
+            now + Duration::from_secs(1),
+        );
+        assert_eq!(reviewed, opened);
+    }
+
+    #[test]
+    fn malformed_oversized_and_unknown_operations_fail_closed() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let malformed: Value =
+            serde_json::from_slice(&dispatch_with_owner(&mut owner, br#"{"op":"open""#, now))
+                .unwrap();
+        assert_eq!(malformed, json!({"ok": false, "error": "invalid_json"}));
+
+        let oversized = vec![b'x'; MAX_INPUT_BYTES + 1];
+        let oversized: Value =
+            serde_json::from_slice(&dispatch_with_owner(&mut owner, &oversized, now)).unwrap();
+        assert_eq!(oversized, json!({"ok": false, "error": "input_too_large"}));
+
+        let invalid_utf8: Value =
+            serde_json::from_slice(&dispatch_with_owner(&mut owner, &[0xff], now)).unwrap();
+        assert_eq!(invalid_utf8, json!({"ok": false, "error": "invalid_utf8"}));
+        assert_eq!(
+            call(
+                &mut owner,
+                json!({
+                    "op": "open",
+                    "account": "00",
+                    "request": hex::encode(REQUEST),
+                }),
+                now,
+            ),
+            json!({"ok": false, "error": "invalid_account"})
+        );
+        assert_eq!(
+            call(
+                &mut owner,
+                json!({
+                    "op": "open",
+                    "account": hex::encode(ACCOUNT),
+                    "request": "00",
+                }),
+                now,
+            ),
+            json!({"ok": false, "error": "invalid_request"})
+        );
+
+        for op in ["sign", "authorize", "seed", "recover"] {
+            let rejected = call(&mut owner, json!({"op": op}), now);
+            assert_eq!(rejected, json!({"ok": false, "error": "invalid_json"}));
+        }
+
+        for command in [
+            json!({
+                "op": "open",
+                "account": hex::encode(ACCOUNT),
+                "request": hex::encode(REQUEST),
+                "unexpected": true,
+            }),
+            json!({
+                "op": "review",
+                "handle": "00".repeat(HANDLE_BYTES),
+                "unexpected": true,
+            }),
+            json!({
+                "op": "cancel",
+                "handle": "00".repeat(HANDLE_BYTES),
+                "unexpected": true,
+            }),
+            json!({"op": "reset", "unexpected": true}),
+        ] {
+            assert_eq!(
+                call(&mut owner, command, now),
+                json!({"ok": false, "error": "invalid_json"})
+            );
+        }
+
+        let duplicate_tag: Value = serde_json::from_slice(&dispatch_with_owner(
+            &mut owner,
+            br#"{"op":"reset","op":"reset"}"#,
+            now,
+        ))
+        .unwrap();
+        assert_eq!(duplicate_tag, json!({"ok": false, "error": "invalid_json"}));
+    }
+
+    #[test]
+    fn duplicate_cancel_reset_and_wrong_handles_are_isolated() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let first = open(&mut owner, now);
+        let handle = first["handle"].clone();
+        assert_eq!(
+            open(&mut owner, now + Duration::from_secs(1)),
+            json!({"ok": false, "error": "session_pending"})
+        );
+        assert_eq!(
+            call(
+                &mut owner,
+                json!({"op": "review", "handle": "00".repeat(HANDLE_BYTES)}),
+                now + Duration::from_secs(1),
+            ),
+            json!({"ok": false, "error": "invalid_handle"})
+        );
+        assert_eq!(
+            call(
+                &mut owner,
+                json!({"op": "cancel", "handle": handle}),
+                now + Duration::from_secs(2),
+            ),
+            json!({"ok": true})
+        );
+        assert_eq!(
+            call(
+                &mut owner,
+                json!({"op": "review", "handle": first["handle"]}),
+                now + Duration::from_secs(3),
+            ),
+            json!({"ok": false, "error": "invalid_handle"})
+        );
+
+        let second = open(&mut owner, now + Duration::from_secs(4));
+        assert_eq!(second["ok"], true);
+        assert_eq!(
+            call(
+                &mut owner,
+                json!({"op": "reset"}),
+                now + Duration::from_secs(5)
+            ),
+            json!({"ok": true})
+        );
+        assert_eq!(
+            call(
+                &mut owner,
+                json!({"op": "review", "handle": second["handle"]}),
+                now + Duration::from_secs(6),
+            ),
+            json!({"ok": false, "error": "invalid_handle"})
+        );
+    }
+
+    #[test]
+    fn expiry_invalidates_handle_and_allows_a_fresh_open() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let first = open(&mut owner, now);
+        assert_eq!(
+            call(
+                &mut owner,
+                json!({"op": "review", "handle": first["handle"]}),
+                now + SESSION_TIMEOUT,
+            ),
+            json!({"ok": false, "error": "session_expired"})
+        );
+        let replacement = open(&mut owner, now + SESSION_TIMEOUT + Duration::from_secs(1));
+        assert_eq!(replacement["ok"], true);
+        assert_ne!(replacement["handle"], first["handle"]);
+    }
+
+    #[test]
+    fn concurrent_open_race_accepts_exactly_one_request() {
+        let owner = Arc::new(Mutex::new(SessionOwner::default()));
+        let barrier = Arc::new(Barrier::new(3));
+        let payload = serde_json::to_vec(&json!({
+            "op": "open",
+            "account": hex::encode(ACCOUNT),
+            "request": hex::encode(REQUEST),
+        }))
+        .unwrap();
+        let now = Instant::now();
+        let workers = (0..2)
+            .map(|_| {
+                let owner = Arc::clone(&owner);
+                let barrier = Arc::clone(&barrier);
+                let payload = payload.clone();
+                thread::spawn(move || {
+                    barrier.wait();
+                    let mut owner = owner.lock().unwrap();
+                    serde_json::from_slice::<Value>(&dispatch_with_owner(&mut owner, &payload, now))
+                        .unwrap()
+                })
+            })
+            .collect::<Vec<_>>();
+        barrier.wait();
+        let results = workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            results.iter().filter(|value| value["ok"] == true).count(),
+            1
+        );
+        assert_eq!(
+            results
+                .iter()
+                .filter(|value| value["error"] == "session_pending")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn mainnet_account_and_request_are_rejected_before_validation() {
+        let Message::AccountExport(account) = Message::decode(ACCOUNT).unwrap() else {
+            panic!("wrong account fixture kind")
+        };
+        let Message::SigningRequest(request) = Message::decode(REQUEST).unwrap() else {
+            panic!("wrong request fixture kind")
+        };
+        let mainnet_account = AccountExport::new(
+            NetworkId::Mainnet,
+            account.account_index,
+            account.seed_fingerprint,
+            account.canonical_ufvk,
+            account.capabilities,
+        )
+        .unwrap();
+        let mainnet_request = SigningRequest::new(
+            RequestId::new(*request.request_id.as_bytes()),
+            NetworkId::Mainnet,
+            mainnet_account.account_commitment,
+            request.pczt().to_vec(),
+        )
+        .unwrap();
+        let account_wire = Message::AccountExport(mainnet_account).encode().unwrap();
+        let request_wire = Message::SigningRequest(mainnet_request).encode().unwrap();
+        let mut owner = SessionOwner::default();
+        let rejected = call(
+            &mut owner,
+            json!({
+                "op": "open",
+                "account": hex::encode(account_wire),
+                "request": hex::encode(request_wire),
+            }),
+            Instant::now(),
+        );
+        assert_eq!(rejected, json!({"ok": false, "error": "wrong_network"}));
+    }
+
+    #[test]
+    fn c_abi_returns_owned_bounded_json_and_free_accepts_it() {
+        static ABI_TEST: Mutex<()> = Mutex::new(());
+        let _guard = ABI_TEST.lock().unwrap();
+        let reset = br#"{"op":"reset"}"#;
+        // SAFETY: Test inputs remain readable for the duration of each call,
+        // and every returned allocation is copied then freed exactly once.
+        unsafe {
+            let reset_buffer = seal_mobile_call(reset.as_ptr(), reset.len());
+            assert!(!reset_buffer.data.is_null());
+            assert!(reset_buffer.len <= MAX_OUTPUT_BYTES);
+            let reset_json =
+                std::slice::from_raw_parts(reset_buffer.data, reset_buffer.len).to_vec();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&reset_json).unwrap(),
+                json!({"ok": true})
+            );
+            seal_mobile_free(reset_buffer);
+
+            let invalid = seal_mobile_call(ptr::null(), 0);
+            let invalid_json = std::slice::from_raw_parts(invalid.data, invalid.len).to_vec();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&invalid_json).unwrap(),
+                json!({"ok": false, "error": "invalid_input"})
+            );
+            seal_mobile_free(invalid);
+
+            let oversized = seal_mobile_call(reset.as_ptr(), MAX_INPUT_BYTES + 1);
+            let oversized_json = std::slice::from_raw_parts(oversized.data, oversized.len).to_vec();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&oversized_json).unwrap(),
+                json!({"ok": false, "error": "input_too_large"})
+            );
+            seal_mobile_free(oversized);
+        }
+    }
+
+    #[test]
+    fn public_header_exposes_only_call_and_free() {
+        let header = include_str!("../include/seal_mobile.h");
+        assert!(header.contains("seal_mobile_call"));
+        assert!(header.contains("seal_mobile_free"));
+        for forbidden in ["sign", "seed", "authorize", "mnemonic", "recovery"] {
+            assert!(!header.to_ascii_lowercase().contains(forbidden));
+        }
+    }
+}
