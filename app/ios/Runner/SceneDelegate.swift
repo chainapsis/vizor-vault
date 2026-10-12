@@ -6,7 +6,7 @@ class SceneDelegate: FlutterSceneDelegate {
 
   override func sceneWillResignActive(_ scene: UIScene) {
     installPrivacyCover()
-    NativeBridge.shared.resetSensitiveState()
+    NativeBridge.shared.willResignActive()
     super.sceneWillResignActive(scene)
   }
 

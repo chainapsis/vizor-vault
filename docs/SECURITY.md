@@ -2,7 +2,7 @@
 
 Naming: the product name is undecided. Seal was a tentative working title; `vizor-offline` is a proposed development label. Existing `seal-*` identifiers are technical PoC names.
 
-This document defines design and verification requirements alongside the G1 Rust reference and [G2.1 synthetic mobile prototype](G2_MOBILE.md). The mobile prototype has no vault or signing authorization. There is no physical-device custody evidence or completed security audit yet.
+This document defines design and verification requirements alongside the Rust reference and [synthetic mobile prototype](G2_MOBILE.md). Shared native recovery and one-use signing primitives exist, but the app has no persistent vault, native recovery UI or protected signing authorization yet. There is no physical-device custody evidence or completed security audit.
 
 ## Assets and trust assumptions
 
@@ -56,6 +56,12 @@ Keychain data protection already uses Secure Enclave-backed protection. An addit
 
 LocalAuthentication verifies the user; it does not approve transaction contents in hardware. As on Android, the software boundary must bind the displayed review and the signature to the same immutable request, and one authentication result must not authorize a different or later request.
 
+The native iOS store implements one fixed Generic Password identity in the default app access group, with the passcode-set device-only class, `.userPresence`, nonsynchronizing storage and the data-protection Keychain. Creation uses only `SecItemAdd`, with a noninteractive context: an existing item is never updated, pre-deleted or automatically repaired. Each protected read creates a fresh context with zero requested reuse and a purpose-specific reason. Returned CFData is borrowed directly for native signing or explicit account export; it is not copied into a Swift seed array. OS-managed CFData cannot be promised to zeroize. The adapter exposes no plaintext getter or generic authenticated callback.
+
+Generic Rust dispatch and native custody admission share a lock and generation, invalidating both queued commands and queued results from before custody starts. Confirmation and protected retrieval run outside this lock; the exact foreground ticket gates the synchronous noninteractive item addition. Background invalidates the authentication context before Rust reset. Only the interval while the exact protected Keychain copy is blocking can preserve intent through temporary scene inactivity; results wait for an active scene, and another interruption after the copy returns cancels them. The OS does not identify an inactivity cause to this code. Prompt/lifecycle behavior still needs device measurements. A completed signing response retains its one-use native lease and coordinator ownership until explicit discard, background, reset or expiry; cancellation also works after signing finishes.
+
+The native iOS component is not connected to dedicated recovery screens or Flutter custody actions. Simulator tests use a test-target-only synthetic Keychain adapter with actual native recovery/signing, rather than claiming OS authentication. Test adapter construction and race hooks are excluded from Release. Android persistent storage, whole-app E2E and physical custody acceptance remain separate requirements.
+
 ### Shared native-memory boundary
 
 The decrypted seed and derived keys appear in native/Rust memory during signing on both platforms. The implementation must zeroize buffers it owns, minimize copies and lifetimes, and clean up on errors and cancellation. It cannot promise complete deletion of every runtime, FFI, or OS copy, or deletion against a compromised OS.
@@ -75,6 +81,14 @@ UFVKs, addresses, memos, PCZT/QR payloads, signatures, and correlatable request/
 Account QR export requires an explicit reveal action explaining that the intended Vizor receives viewing capability and that the offline signer cannot revoke a copied UFVK. Show the minimum account data needed for compatibility; do not add stable device identifiers or remote attestation services by default. Camera frames and QR decoding stay on-device, with no runtime model download or cloud decoder. Audit the final Flutter, Rust, and native dependency graphs for telemetry and networking; an SDK's platform name alone is neither evidence of network use nor an exemption from inspection.
 
 ## Backup and recovery
+
+The implemented native recovery profile uses 256 bits from the OS CSPRNG, English BIP39 with 24 words and an empty BIP39 passphrase. It derives a 64-byte seed internally, testnet ZIP-32 account 0 and an explicitly Orchard-only UFVK. This is an implementation default for the initial software profile, not supported-device acceptance. The exact dependency is `bip39` 2.2.2 with only its `zeroize` feature; words are restored as 24 bounded dictionary indices without a phrase string or Unicode normalization. See the [pinned API and source](https://docs.rs/bip39/2.2.2/bip39/).
+
+Creation and restoration produce a native draft with a random opaque token and a 300-second monotonic deadline. Three distinct randomly selected word positions must be confirmed before vault material is released. A wrong answer consumes the draft. Reset, cancellation and expiry discard both pending and in-flight confirmation; late confirmation cannot replace a newer draft. The signing request has its separate original 120-second deadline. Native platform coordinators must also reject stale/background results before persistence or UI delivery.
+
+The canonical plaintext vault record is exactly 80 bytes: an 8-byte domain marker, 2-byte version, 1-byte testnet identifier, 4-byte account index, 1-byte confirmed-backup flag, 32-byte entropy and 32-byte derived account commitment. Length, version, profile, confirmation and rederived commitment are checked on every load. This semantic binding does not provide encryption or authentication: Android authenticated encryption or protected iOS Keychain storage must protect the entire record. It must never be written as plaintext or passed to Dart. The current ABI can produce this record only after confirmation. The iOS component protects it in Keychain; Android persistent storage and dedicated native screens on both platforms remain outstanding.
+
+Owned entropy, seed, index and payload buffers use zeroization. The pinned BIP39 mnemonic also zeroizes on destruction. Upstream spending-key types, runtime copies, OS-managed buffers and a compromised process remain outside a perfect-erasure guarantee. The public synthetic BIP39 fixture is distinct from the original raw-seed reference; no recovery or signing path treats entropy as that old raw seed.
 
 The offline signer provides a process for writing the recovery phrase on paper and confirming the backup. Cloud backup, device transfer, seed QR export, clipboard, share sheet, and automatic digital backup are excluded from the product flow.
 

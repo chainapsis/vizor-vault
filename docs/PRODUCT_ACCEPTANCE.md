@@ -9,9 +9,15 @@ This specification defines observable acceptance requirements for the Android/iO
 | Independent PCZT validation, review, signatures and host verification | Synthetic Rust reference implemented | Frozen vectors and host tests; no mobile authorization |
 | Bounded QR input and immutable mobile review | Android/iOS software implemented | Native/session/widget tests, raster-to-ABI checks, builds; no physical camera acceptance |
 | Native capability inspection | Disposable probes implemented | Candidate primitives, not a vault or supported-device claim |
-| Vault, native recovery and operation-bound authorization | Missing | No persistent spending seed or production authorization route |
+| Shared direct-native one-use signing | Implemented for the ordinary reference profile | Actual host C ABI, lifecycle/race tests and independent original-PCZT verification; protected platform retrieval and app signing remain unconnected |
+| Shared Flutter product foundation | Limited preparation, protection, Home/Security/Settings and synthetic review implemented | Host/widget checks and deterministic narrow/large-text captures; custody actions disabled |
+| Vault, native recovery and operation-bound authorization | Shared native recovery primitives implemented; app custody missing | BIP39 generation/restoration/confirmation and bound vault ABI tested; iOS protected-store/coordinator component implemented; Android persistent custody, native secret UI, app composition and actual OS authentication evidence outstanding |
 | Mobile signing response and response QR | Missing | The mobile graph excludes test authorization |
 | Real account pairing and Vizor companion flow | Missing | Existing online synthetic host does not count as Vizor |
+| Private companion source reproduction | Guarded local materializer implemented | Synthetic Git safety tests; no real pairing manifest, patch series, integration runner or assembled checkout |
+| Complete app signing E2E | Missing | Component, ABI and synthetic review tests do not exercise vault-to-response signing through the app |
+| Android emulator and iOS simulator signing acceptance | Missing | Existing platform builds and camera/lifecycle tests are narrower than the complete product flow |
+| Security and privacy audit closure | Missing | Existing boundary checks are inputs to an audit; no complete audit with finding remediation and retest has passed |
 | Supported-device, offline distribution and update continuity | Unverified | Development APK and unsigned iOS artifact are build evidence only |
 
 Acceptance is recorded separately for Android and iOS. Shared code or a pass on one platform does not complete the other platform. Reports identify the exact source revision, build/profile, device model, OS/security patch, commands and observed result. Software-only evidence must be labeled accordingly.
@@ -19,6 +25,8 @@ Acceptance is recorded separately for Android and iOS. Shared code or a pass on 
 ## Supported transaction and trust contract
 
 The first product slice retains the reference testnet ordinary-send policy, account 0 and Ironwood/version constraints. Network activation and upstream protocol compatibility must be checked before selecting a live test chain or expanding policy. Mainnet, more accounts, other pools and additional product flows require explicit support criteria. There is no blind signing, hash signing, protocol downgrade or automatic weaker custody fallback.
+
+The product design also covers multiple recipients in one transaction, independent ordinary-transaction batches and linked TEX plans. These are separate later support profiles. They remain unavailable in the executable signer and companion until their bounded schemas, validation policy, native authorization and independent host verification pass. A clickable batch example does not expand the ordinary-send profile.
 
 The same native owner must bind account, exact request bytes, immutable review, expiry, authenticated secret access and one-use signing. The production authorization transition must be narrow, bound to an actual platform key/item access operation and unavailable through a generic Dart callback or arbitrary request constructor. The default mobile graph must continue to exclude `test-authorization`, database, networking, proving and broadcast dependencies.
 
@@ -50,6 +58,26 @@ Successful signing consumes that approved native request once, accesses the prot
 The companion verifies the response against the original PCZT and exact required signature set. Valid signatures, unchanged transaction effects and final transaction construction must be demonstrated independently of transport hashes. The signer does not prove, finalize, submit or claim on-chain confirmation.
 
 Real account QR export derives from the local vault and requires explicit UFVK disclosure. Birthday selection is defined by the companion contract. Receiving-address verification derives ownership locally for the exact scanned address, including rotation. The review presents complete recipient, amount, fee, change classification and memo with safe handling for control/bidirectional/non-text content. Unsupported actions fail before approval. Large text, screen readers, permission denial, camera failure, cancellation and recovery have understandable paths without hiding security decisions.
+
+Independent batches require an immutable ordered manifest of exact transactions, per-item full review and signature sets, recomputed aggregate fees/debit, and cross-item rejection of duplicate or conflicting spends. One approved batch may authorize only that exact manifest through one fresh native key-access operation. A change, cancellation, background, timeout or failed item invalidates the entire authorization; no partial response is exported. The companion verifies the complete set before submission and reconciles each transaction's accepted, failed or unknown result. This does not establish atomic on-chain submission. Linked TEX adds local dependency/outpoint and temporary-address ownership checks and its distinct partial-submission recovery. A multiple-recipient transaction retains one transaction fee/expiry/change set and discloses every recipient; it must not be mislabeled as a signing batch.
+
+## Functional app and end-to-end acceptance
+
+The MVP is a working Android and iOS application. Design artifacts, disabled navigation, isolated primitives, component tests and successful builds cannot establish functional completion. The ordinary-send vertical must connect native creation/restoration and backup confirmation, real account export/pairing, request intake, complete immutable review, deliberate approval, protected seed access, one-use signing, response QR and independent verification against the host's original PCZT. The privately assembled Vizor must then prove, finalize, submit and reconcile the transaction. Each grouped profile must pass the same applicable path before it is offered in either app.
+
+Automated app E2E must drive the application and its native adapters, rather than substituting a precomputed signing result or calling only the Rust reference. Record separate Android emulator and iOS simulator runs, exact source/build/test revisions, commands and retained results. Test-target-only secret/authentication adapters may make software behavior deterministic; they must be absent from production artifacts, labeled in evidence, and unable to enable custody in an unsupported release build. A simulator cannot prove hardware custody or real OS authentication.
+
+Both platform lanes cover create and restore of the same synthetic account, backup confirmation, restart, account export, receiving-address rotation/verification, request QR intake, every disclosure, explicit approval, signing and response QR decode into the independent host verifier. They also cover wrong account/network/request/response, signature or effect substitution, duplicate use, malformed and maximum-sized input, camera/permission failure, approval or authentication denial, background/timeout, stale asynchronous completion, lost/corrupt/invalidated vault state and response-display failure. Recovery, security/settings routes, narrow layouts, large text and accessibility must remain usable. Test failures are repaired and rerun at the affected boundary; skipped or mocked platform guarantees remain visibly pending.
+
+The final software report distinguishes core/protocol tests, native platform tests, Flutter component tests, app E2E, Android emulator, iOS simulator and private Vizor integration. No lane is renamed to imply a broader result. Physical installation, actual key-access enforcement and camera measurements retain the separate requirements below.
+
+## Security and privacy audit closure
+
+Audit the implemented MVP and its final Android/iOS artifacts, including the private companion integration. Cover untrusted request/response parsing and bounds; immutable review/signature binding; vault metadata integrity; direct JNI/C ABI lengths, ownership and secret cleanup; authentication and lifecycle races; replay and batch partial-result behavior; and supply-chain, release and recovery assumptions. Use adversarial vectors, property/fuzz tests and independent review where they provide evidence beyond normal success tests.
+
+Privacy review traces secrets and wallet data through native recovery UI, keyboard/IME/extensions, autofill, clipboard/share paths, accessibility, capture/recording/mirroring, background snapshots, logs/exceptions/crash handling, persistent files, backup/transfer, account export and QR/camera lifetimes. Inspect effective Android permissions/backup configuration and iOS entitlements, linked frameworks and dependencies. Observe runtime network behavior on both platforms; a source permission or dependency scan alone does not establish the result.
+
+Record findings with affected revisions, evidence, impact, remediation and focused retest. Findings that violate the signing, custody or privacy contract block acceptance until fixed; other residual risks need explicit acceptance with the claimed platform scope. Finish with an independent review and a reproducible acceptance report showing implemented features, executed tests, unresolved physical gates and remaining limitations. Audit completion means findings have been dispositioned and fixes verified, not merely that a scanner or review was run.
 
 ## Installation, updates and maintenance
 

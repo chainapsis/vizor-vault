@@ -40,7 +40,7 @@ final class IOSLifecycleGate {
   }
 }
 
-/// The only iOS entry point into the process-wide Rust mobile session owner.
+/// Non-secret Flutter entry point into the process-wide Rust mobile session owner.
 ///
 /// Payloads stay as bounded UTF-8 JSON bytes. This bridge deliberately exposes
 /// no vault, seed, signing, or authorization operation.
@@ -52,9 +52,15 @@ final class NativeBridge {
 
   private let rustQueue = DispatchQueue(label: "com.chainapsis.seal.native-rust")
   private let lifecycleGate = IOSLifecycleGate()
+  private let rustAdmission: IOSRustAdmission
+  let vault: IOSVaultCoordinator
   private var channel: FlutterMethodChannel?
 
-  private init() {}
+  private init() {
+    let admission = IOSRustAdmission()
+    rustAdmission = admission
+    vault = IOSVaultCoordinator(admission: admission)
+  }
 
   func submitScanFrame(
     handle: String,
@@ -75,23 +81,22 @@ final class NativeBridge {
       }
       return
     }
-    guard let ticket = lifecycleGate.ticketIfActive() else {
+    guard !vault.isBusy, let ticket = lifecycleGate.ticketIfActive() else {
       DispatchQueue.main.async {
         completion(IOSQrCameraResponse.error("camera_inactive"))
       }
       return
     }
 
+    let admissionTicket = rustAdmission.ticket()
     rustQueue.async {
-      guard self.lifecycleGate.isCurrent(ticket) else {
-        DispatchQueue.main.async {
-          completion(IOSQrCameraResponse.error("camera_inactive"))
-        }
-        return
-      }
-      let response = Self.callRust(payload)
+      let response: Data? = self.rustAdmission.dispatch(admissionTicket) {
+        guard self.lifecycleGate.isCurrent(ticket), !self.vault.isBusy else { return nil }
+        return Self.callRust(payload)
+      } ?? nil
       DispatchQueue.main.async {
-        guard self.lifecycleGate.isCurrent(ticket) else {
+        guard self.lifecycleGate.isCurrent(ticket),
+              self.rustAdmission.isCurrent(admissionTicket) else {
           completion(IOSQrCameraResponse.error("camera_inactive"))
           return
         }
@@ -122,13 +127,26 @@ final class NativeBridge {
     // Close the admission gate before waiting on the Rust queue. A nativeCall
     // already queued for the old generation will be rejected before dispatch.
     lifecycleGate.didBecomeInactive()
-    _ = rustQueue.sync {
+    // Invalidate protected retrieval before waiting on Rust. Authentication runs
+    // on its own worker, so this queue never waits on a Keychain prompt.
+    vault.didEnterBackground()
+    _ = rustAdmission.transition {
       Self.callRust(Data(#"{"op":"reset"}"#.utf8))
+    }
+  }
+
+  func willResignActive() {
+    lifecycleGate.didBecomeInactive()
+    // Only an expected protected Keychain read may survive temporary inactivity.
+    // The privacy cover stays visible; actual background always resets everything.
+    if !vault.willResignActive() {
+      _ = rustAdmission.transition { Self.callRust(Data(#"{"op":"reset"}"#.utf8)) }
     }
   }
 
   func didBecomeActive() {
     lifecycleGate.didBecomeActive()
+    vault.didBecomeActive()
   }
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -152,15 +170,24 @@ final class NativeBridge {
         result(Self.inactiveFlutterError())
         return
       }
-
-      rustQueue.async {
-        guard self.lifecycleGate.isCurrent(ticket) else {
-          DispatchQueue.main.async { result(Self.inactiveFlutterError()) }
+      if vault.isBusy {
+        let command = try? JSONSerialization.jsonObject(with: payload.data) as? [String: Any]
+        if command?.count == 1, command?["op"] as? String == "reset" {
+          vault.cancel()
+        } else {
+          result(Self.flutterError(code: "session_pending", message: "A native custody operation is pending."))
           return
         }
-        let response = Self.callRust(payload.data)
+      }
+      let admissionTicket = rustAdmission.ticket()
+      rustQueue.async {
+        let response: Data? = self.rustAdmission.dispatch(admissionTicket) {
+          guard self.lifecycleGate.isCurrent(ticket), !self.vault.isBusy else { return nil }
+          return Self.callRust(payload.data)
+        } ?? nil
         DispatchQueue.main.async {
-          guard self.lifecycleGate.isCurrent(ticket) else {
+          guard self.lifecycleGate.isCurrent(ticket),
+                self.rustAdmission.isCurrent(admissionTicket) else {
             result(Self.inactiveFlutterError())
             return
           }

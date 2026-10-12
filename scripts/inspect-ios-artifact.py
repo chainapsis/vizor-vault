@@ -16,6 +16,7 @@ def main():
     info = plistlib.loads((bundle / "Info.plist").read_bytes())
     assert info["CFBundleIdentifier"] == "com.chainapsis.seal"
     assert isinstance(info.get("NSCameraUsageDescription"), str) and info["NSCameraUsageDescription"]
+    assert isinstance(info.get("NSFaceIDUsageDescription"), str) and info["NSFaceIDUsageDescription"]
     assert not any(key in info for key in ("NSMicrophoneUsageDescription", "NSPhotoLibraryUsageDescription", "NSPhotoLibraryAddUsageDescription"))
     assert info.get("UIFileSharingEnabled") is False
     assert info.get("LSSupportsOpeningDocumentsInPlace") is False
@@ -34,6 +35,9 @@ def main():
                 continue
         architectures = subprocess.check_output(["lipo", "-archs", str(path)], text=True).split()
         symbols = subprocess.check_output(["nm", "-gU", str(path)], text=True)
+        assert not any(test_symbol in symbols for test_symbol in (
+            "testKeychain", "beforeCreateCommit", "SyntheticVaultKeychain",
+        )), "Release must exclude synthetic custody adapters and race hooks"
         counts = {symbol: sum(line.split()[-1] == symbol
                   for line in symbols.splitlines() if line.split()) for symbol in expected_symbols}
         images.append({"path": str(path.relative_to(bundle)), "architectures": architectures,
@@ -56,6 +60,7 @@ def main():
         "rust_symbols": "one call and one free in the main image; no embedded Rust library",
         "macho_images": images,
         "camera_purpose_present": True, "microphone_photos_purpose_absent": True,
+        "face_id_purpose_present": True, "test_custody_symbols_absent": True,
         "file_sharing": False, "open_documents_in_place": False,
         "dynamic_dependencies": dependencies.splitlines()[1:],
         "limits": "System/Flutter frameworks have networking APIs. Inspection does not prove runtime no-network behavior, OS radio state, custody, backup or update acceptance.",

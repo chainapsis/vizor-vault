@@ -29,7 +29,7 @@ import UIKit
   }
 
   override func applicationWillResignActive(_ application: UIApplication) {
-    NativeBridge.shared.resetSensitiveState()
+    NativeBridge.shared.willResignActive()
     super.applicationWillResignActive(application)
   }
 

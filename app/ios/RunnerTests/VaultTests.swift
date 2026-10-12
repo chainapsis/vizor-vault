@@ -1,0 +1,408 @@
+import Foundation
+import LocalAuthentication
+import Security
+import XCTest
+@testable import Runner
+
+// This test-only Keychain implements no OS authentication guarantee. Its only
+// secret is the checked-in public synthetic BIP39 account, never a user vault.
+private final class SyntheticVaultKeychain: IOSVaultKeychain {
+  private let lock = NSLock()
+  private var record: Data?
+  private(set) var additionMetadata: [[String: Any]] = []
+  private(set) var contexts: [LAContext] = []
+  private(set) var creationPolicies: [(noninteractive: Bool, reuse: TimeInterval)] = []
+  private(set) var readPolicies: [(reuse: TimeInterval, reason: String)] = []
+  var copyFailure: OSStatus?
+  var onCopy: (() -> Void)?
+
+  func add(_ query: CFDictionary) -> OSStatus {
+    lock.lock()
+    defer { lock.unlock() }
+    var metadata = query as! [String: Any]
+    guard let value = metadata.removeValue(forKey: kSecValueData as String) else {
+      return errSecParam
+    }
+    additionMetadata.append(metadata)
+    let context = metadata[kSecUseAuthenticationContext as String] as! LAContext
+    creationPolicies.append((context.interactionNotAllowed,
+                             context.touchIDAuthenticationAllowableReuseDuration))
+    guard record == nil else { return errSecDuplicateItem }
+    let data = value as! CFData
+    record = Data(bytes: CFDataGetBytePtr(data)!, count: CFDataGetLength(data))
+    return errSecSuccess
+  }
+
+  func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
+    let values = query as! [String: Any]
+    lock.lock()
+    let context = values[kSecUseAuthenticationContext as String] as! LAContext
+    contexts.append(context)
+    readPolicies.append((context.touchIDAuthenticationAllowableReuseDuration,
+                         context.localizedReason))
+    let failure = copyFailure
+    let snapshot = record
+    let hook = onCopy
+    lock.unlock()
+    hook?()
+    if let failure { return (failure, nil) }
+    return snapshot.map { (errSecSuccess, $0 as CFData) } ?? (errSecItemNotFound, nil)
+  }
+
+  func replaceSyntheticRecord(_ record: Data?) {
+    lock.lock()
+    self.record = record
+    lock.unlock()
+  }
+}
+
+final class VaultTests: XCTestCase {
+  override func setUp() {
+    super.setUp()
+    _ = nativeJSON(["op": "reset"])
+  }
+
+  override func tearDown() {
+    _ = nativeJSON(["op": "reset"])
+    super.tearDown()
+  }
+
+  func testQueuedGenericAdmissionAndResultAreInvalidatedByCustodyTransition() {
+    let admission = IOSRustAdmission()
+    let queued = admission.ticket()
+    XCTAssertEqual(admission.dispatch(queued) { 1 }, 1)
+    admission.transition {}
+    XCTAssertFalse(admission.isCurrent(queued))
+    var called = false
+    XCTAssertNil(admission.dispatch(queued) { called = true })
+    XCTAssertFalse(called)
+    let current = admission.ticket()
+    XCTAssertEqual(admission.dispatch(current) { 2 }, 2)
+  }
+
+  func testAuthenticationHandoffIsLimitedToProtectedReadAndNeverBackground() {
+    let lifetime = IOSVaultLifetime()
+    lifetime.didBecomeActive()
+    let first = lifetime.reserve()!
+    XCTAssertTrue(lifetime.beginProtectedRead(first))
+    XCTAssertTrue(lifetime.willResignActive())
+    lifetime.endProtectedRead(first)
+    XCTAssertTrue(lifetime.isCurrent(first))
+    XCTAssertFalse(lifetime.finishIfActive(first))
+    // Another interruption after the OS read returned must cancel this intent.
+    XCTAssertFalse(lifetime.willResignActive())
+    XCTAssertFalse(lifetime.isCurrent(first))
+    lifetime.didBecomeActive()
+    let second = lifetime.reserve()!
+    XCTAssertTrue(lifetime.beginProtectedRead(second))
+    XCTAssertTrue(lifetime.willResignActive())
+    lifetime.didEnterBackground()
+    XCTAssertFalse(lifetime.isCurrent(second))
+    lifetime.didBecomeActive()
+    let replacement = lifetime.reserve()!
+    lifetime.cancel(second)
+    XCTAssertTrue(lifetime.isCurrent(replacement))
+    XCTAssertTrue(lifetime.finishIfActive(replacement))
+  }
+
+  func testStaleOrInactiveCreationCannotReachCommit() {
+    let lifetime = IOSVaultLifetime()
+    lifetime.didBecomeActive()
+    let old = lifetime.reserve()!
+    XCTAssertFalse(lifetime.willResignActive())
+    var commits = 0
+    XCTAssertNil(lifetime.commitIfActive(old) { commits += 1 })
+    lifetime.didBecomeActive()
+    let current = lifetime.reserve()!
+    XCTAssertNil(lifetime.commitIfActive(old) { commits += 1 })
+    XCTAssertEqual(lifetime.commitIfActive(current) { commits += 1; return commits }, 1)
+  }
+
+  func testCreateExportAndDuplicateCreationPreserveFirstProtectedRecord() {
+    let keychain = SyntheticVaultKeychain()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    XCTAssertEqual(keychain.additionMetadata.count, 1)
+    let metadata = keychain.additionMetadata[0]
+    XCTAssertEqual(metadata[kSecAttrSynchronizable as String] as? Bool, false)
+    XCTAssertEqual(metadata[kSecUseDataProtectionKeychain as String] as? Bool, true)
+    XCTAssertEqual(metadata[kSecAttrService as String] as? String, "com.chainapsis.seal.vault.v1")
+    XCTAssertNotNil(metadata[kSecAttrAccessControl as String])
+    XCTAssertTrue(keychain.creationPolicies[0].noninteractive)
+    XCTAssertEqual(keychain.creationPolicies[0].reuse, 0)
+    XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
+    create(coordinator, expected: .alreadyExists)
+    XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
+    XCTAssertEqual(keychain.additionMetadata.count, 2)
+    XCTAssertEqual(keychain.contexts.count, 2)
+    XCTAssertFalse(keychain.contexts[0] === keychain.contexts[1])
+    for policy in keychain.readPolicies {
+      XCTAssertEqual(policy.reuse, 0)
+      XCTAssertFalse(policy.reason.isEmpty)
+    }
+    for context in keychain.contexts {
+      var error: NSError?
+      XCTAssertFalse(context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error))
+      XCTAssertEqual(error?.code, LAError.invalidContext.rawValue)
+    }
+  }
+
+  func testWrongBackupAnswerCannotReachKeychainAndConsumesDraft() {
+    let keychain = SyntheticVaultKeychain()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain)
+    onMain { coordinator.didBecomeActive() }
+    let (token, _) = draft()
+    let done = expectation(description: "wrong backup ended")
+    onMain {
+      Data(repeating: 255, count: 6).withUnsafeBytes {
+        coordinator.createConfirmedDraft(token: token, answers: $0) { result in
+          XCTAssertEqual(result.failure, .native)
+          done.fulfill()
+        }
+      }
+    }
+    wait(for: [done], timeout: 8)
+    XCTAssertEqual(keychain.additionMetadata.count, 0)
+    let result = seal_vault_words(token)
+    defer { seal_mobile_free(result.response) }
+    XCTAssertNotEqual(result.status, 0)
+  }
+
+  func testBackgroundAfterConfirmationCannotCommitLateMaterial() {
+    let keychain = SyntheticVaultKeychain()
+    let derived = expectation(description: "confirmed before commit")
+    let resume = DispatchSemaphore(value: 0)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, beforeCreateCommit: {
+      derived.fulfill()
+      _ = resume.wait(timeout: .now() + 8)
+    })
+    onMain { coordinator.didBecomeActive() }
+    let (token, answers) = draft()
+    var callbacks = 0
+    onMain {
+      answers.withUnsafeBytes {
+        coordinator.createConfirmedDraft(token: token, answers: $0) { result in
+          XCTAssertEqual(result.failure, .cancelled)
+          callbacks += 1
+        }
+      }
+    }
+    wait(for: [derived], timeout: 8)
+    onMain { coordinator.didEnterBackground() }
+    onMain { coordinator.didBecomeActive() }
+    resume.signal()
+    // This subsequent worker result is queued after the old commit callback,
+    // so awaiting it also drains that callback before the no-add assertion.
+    XCTAssertNil(export(coordinator, expected: .missing))
+    XCTAssertEqual(callbacks, 1)
+    XCTAssertEqual(keychain.additionMetadata.count, 0)
+  }
+
+  func testDeniedMissingAndCorruptItemsFailWithoutDisclosure() {
+    let keychain = SyntheticVaultKeychain()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain)
+    onMain { coordinator.didBecomeActive() }
+    XCTAssertNil(export(coordinator, expected: .missing))
+    create(coordinator)
+    for (status, failure): (OSStatus, IOSVaultFailure) in [
+      (errSecUserCanceled, .cancelled), (errSecAuthFailed, .denied),
+      (errSecInteractionNotAllowed, .unavailable), (errSecDecode, .corrupt),
+    ] {
+      keychain.copyFailure = status
+      XCTAssertNil(export(coordinator, expected: failure))
+    }
+    keychain.copyFailure = nil
+    for length in [0, 79, 80, 81, 4096] {
+      keychain.replaceSyntheticRecord(Data(repeating: 255, count: length))
+      XCTAssertNil(export(coordinator, expected: .corrupt))
+    }
+  }
+
+  func testProtectedReadHandoffWithholdsResultUntilActive() {
+    let keychain = SyntheticVaultKeychain()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    let reading = expectation(description: "OS copy pending")
+    let readReturned = expectation(description: "OS copy returned")
+    let resume = DispatchSemaphore(value: 0)
+    keychain.onCopy = {
+      reading.fulfill()
+      _ = resume.wait(timeout: .now() + 8)
+      DispatchQueue.main.async { readReturned.fulfill() }
+    }
+    var exports = 0
+    let done = expectation(description: "delivered when active")
+    onMain {
+      coordinator.exportAccount { result in
+        XCTAssertEqual(try? result.get(), self.fixture("account-export", "cbor"))
+        exports += 1
+        done.fulfill()
+      }
+    }
+    wait(for: [reading], timeout: 8)
+    onMain { XCTAssertTrue(coordinator.willResignActive()) }
+    resume.signal()
+    wait(for: [readReturned], timeout: 8)
+    XCTAssertEqual(exports, 0)
+    onMain { coordinator.didBecomeActive() }
+    wait(for: [done], timeout: 8)
+    XCTAssertEqual(exports, 1)
+    XCTAssertFalse(coordinator.isBusy)
+  }
+
+  func testBackgroundCancelsCopyAndLateCallbackPreservesReplacement() {
+    let keychain = SyntheticVaultKeychain()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    let reading = expectation(description: "first copy pending")
+    let resume = DispatchSemaphore(value: 0)
+    keychain.onCopy = {
+      reading.fulfill()
+      _ = resume.wait(timeout: .now() + 8)
+    }
+    var cancelled = 0
+    onMain {
+      coordinator.exportAccount { result in
+        XCTAssertEqual(result.failure, .cancelled)
+        cancelled += 1
+      }
+    }
+    wait(for: [reading], timeout: 8)
+    onMain {
+      coordinator.didEnterBackground()
+      coordinator.didBecomeActive()
+    }
+    keychain.onCopy = nil
+    resume.signal()
+    XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
+    XCTAssertEqual(cancelled, 1)
+  }
+
+  func testActualNativeSigningRetainsResponseUntilExplicitDiscard() {
+    let keychain = SyntheticVaultKeychain()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    let binding = reviewedBinding()
+    let done = expectation(description: "actual Rust signing")
+    var response: Data?
+    onMain {
+      coordinator.finishSigning(binding: binding) { result in
+        XCTAssertNil(result.failure)
+        response = try? result.get()
+        done.fulfill()
+      }
+    }
+    wait(for: [done], timeout: 8)
+    XCTAssertTrue(coordinator.isBusy)
+    XCTAssertEqual(nativeJSON(["op": "open", "account": fixture("account-export", "cbor").hex,
+                               "request": fixture("request", "cbor").hex])["error"] as? String,
+                   "session_pending")
+    let attachment = XCTAttachment(data: response!, uniformTypeIdentifier: "public.data")
+    attachment.name = "native-vault-signing-response.cbor"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+    onMain { coordinator.discardSigningResponse() }
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertEqual(nativeJSON(["op": "open", "account": fixture("account-export", "cbor").hex,
+                               "request": fixture("request", "cbor").hex])["ok"] as? Bool, true)
+  }
+
+  private func create(_ coordinator: IOSVaultCoordinator, expected: IOSVaultFailure? = nil) {
+    let (token, answers) = draft()
+    let done = expectation(description: "confirmed vault stored")
+    onMain {
+      answers.withUnsafeBytes {
+        coordinator.createConfirmedDraft(token: token, answers: $0) { result in
+          XCTAssertEqual(result.failure, expected)
+          done.fulfill()
+        }
+      }
+    }
+    wait(for: [done], timeout: 8)
+  }
+
+  @discardableResult
+  private func export(
+    _ coordinator: IOSVaultCoordinator, expected: IOSVaultFailure? = nil
+  ) -> Data? {
+    let done = expectation(description: "protected account export")
+    var value: Data?
+    onMain {
+      coordinator.exportAccount { result in
+        XCTAssertEqual(result.failure, expected)
+        value = try? result.get()
+        done.fulfill()
+      }
+    }
+    wait(for: [done], timeout: 8)
+    return value
+  }
+
+  private func draft() -> (SealNativeToken, Data) {
+    let words = Data(repeating: 0, count: 47) + Data([102])
+    let draft = words.withUnsafeBytes { seal_vault_restore($0.baseAddress, $0.count) }
+    XCTAssertEqual(draft.status, 0)
+    let challenge = seal_vault_challenge(draft.lease)
+    defer { seal_mobile_free(challenge.response) }
+    XCTAssertEqual(challenge.status, 0)
+    XCTAssertEqual(challenge.response.len, 3)
+    let positions = UnsafeBufferPointer(start: challenge.response.data!, count: 3)
+    let answers = Data(positions.flatMap { [UInt8(0), $0 == 23 ? UInt8(102) : UInt8(0)] })
+    return (draft.lease, answers)
+  }
+
+  private func reviewedBinding() -> SealNativeBinding {
+    let review = nativeJSON(["op": "open", "account": fixture("account-export", "cbor").hex,
+                             "request": fixture("request", "cbor").hex])
+    XCTAssertEqual(review["ok"] as? Bool, true)
+    var binding = SealNativeBinding()
+    func copy<T>(_ key: String, _ value: inout T) {
+      let hex = review[key] as! String
+      let bytes = stride(from: 0, to: hex.count, by: 2).map { index -> UInt8 in
+        let start = hex.index(hex.startIndex, offsetBy: index)
+        let end = hex.index(start, offsetBy: 2)
+        return UInt8(hex[start..<end], radix: 16)!
+      }
+      withUnsafeMutableBytes(of: &value) { $0.copyBytes(from: bytes) }
+    }
+    copy("handle", &binding.handle.bytes)
+    copy("requestDigest", &binding.request_digest)
+    copy("reviewHash", &binding.review_hash)
+    copy("effectHash", &binding.effect_hash)
+    return binding
+  }
+
+  private func fixture(_ name: String, _ ext: String) -> Data {
+    let bundle = Bundle(for: VaultTests.self)
+    return try! Data(contentsOf: bundle.url(forResource: name, withExtension: ext)!)
+  }
+
+  private func nativeJSON(_ object: [String: Any]) -> [String: Any] {
+    let data = try! JSONSerialization.data(withJSONObject: object)
+    return data.withUnsafeBytes {
+      let response = seal_mobile_call($0.baseAddress, $0.count)
+      defer { seal_mobile_free(response) }
+      let result = Data(bytes: response.data!, count: response.len)
+      return try! JSONSerialization.jsonObject(with: result) as! [String: Any]
+    }
+  }
+
+  private func onMain(_ action: () -> Void) {
+    if Thread.isMainThread { action() } else { DispatchQueue.main.sync(execute: action) }
+  }
+}
+
+private extension Data {
+  var hex: String { map { String(format: "%02x", $0) }.joined() }
+}
+
+private extension Result {
+  var failure: Failure? {
+    if case .failure(let failure) = self { return failure }
+    return nil
+  }
+}

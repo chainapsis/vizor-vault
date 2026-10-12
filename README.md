@@ -8,6 +8,8 @@ The project contains the **G1 Rust core and protocol reference** using synthetic
 
 ## Start here
 
+The shared Flutter foundation provides preparation, typed protection observations, limited Home/Security/Settings and synthetic QR review using the root design contract. Shared Rust now implements native-only BIP39 creation/restoration, backup confirmation and canonical vault material, plus one-use ordinary signing through the direct native ABI. An iOS Keychain store and native coordinator implement protected access, cancellation and exact response discard; dedicated native screens and the Flutter product flow are not connected yet. Android persistent custody remains outstanding. Custody, account export and signing remain unavailable in the app. A guarded private-companion materializer is tested with synthetic repositories; real Vizor patches and integration acceptance remain future work.
+
 - [Architecture and QR contract](docs/ARCHITECTURE.md): companion/signer responsibilities, validation boundaries, and proposed modules.
 - [Security and key lifecycle](docs/SECURITY.md): trust assumptions, custody, backup, recovery, installation, and updates.
 - [G1 reference contract](docs/G1_REFERENCE.md): pinned compatibility baseline, supported software profile, assurance matrix, transport, and native boundary.
@@ -15,6 +17,9 @@ The project contains the **G1 Rust core and protocol reference** using synthetic
 - [QR transport](docs/QR_TRANSPORT.md): synthetic camera review, bounded native scan sessions and online-only QR display.
 - [Private companion integration](docs/COMPANION_INTEGRATION.md): planned private patch storage, no-remote local assembly and paired-revision verification.
 - [Product acceptance](docs/PRODUCT_ACCEPTANCE.md): per-platform custody, signing, UX, distribution and physical release requirements.
+- [Product UX](docs/PRODUCT_UX.md): proposed whole-app functionality, screen flows, transaction review and standards boundaries.
+- [Design contract](DESIGN.md): shared visual language, typography, themes and review hierarchy.
+- [Clickable wireframes](design/wireframes/README.md): local, synthetic mobile interaction prototype using Vizor color roles.
 - [AGENTS.md](AGENTS.md): instructions for agents working in this repository.
 
 Only product and technical specifications under `docs/` are versioned. The `.gitignore` explicitly allows the specifications linked above. Goals, execution plans, review reports, and research notes remain local and are not required to read a fresh checkout.

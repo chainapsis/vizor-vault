@@ -16,11 +16,13 @@ fi
 if [[ "$lane" == host || "$lane" == all ]]; then
   cargo fmt --all -- --check
   cargo test --locked -p seal-mobile
+  cargo test --locked -p seal-core --features native-vault
   cargo clippy --locked -p seal-mobile --all-targets -- -D warnings
   cargo build --locked -p seal-mobile --target-dir "$task_root/target"
   python3 scripts/check-mobile-abi.py
   python3 scripts/check-mobile-boundary.py
   python3 scripts/check-signer-boundary.py
+  cargo run --locked -p seal-test-host -- verify-vault-response artifacts/mobile-response.cbor
   (
     cd app
     fvm flutter pub get --enforce-lockfile
@@ -30,6 +32,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   )
 fi
 if [[ "$lane" == android || "$lane" == all ]]; then
+  bash scripts/build-mobile-native.sh android clippy
   # Flutter creates ignored local.properties and wrapper files in a fresh checkout.
   (cd app && fvm flutter build apk --release --target-platform android-arm64)
   (cd app/android && ./gradlew testDebugUnitTest)
@@ -41,10 +44,14 @@ if [[ "$lane" == ios || "$lane" == all ]]; then
   python3 scripts/inspect-ios-artifact.py
 fi
 if [[ "$lane" == ios-tests || "$lane" == all ]]; then
-  if [[ "$lane" == ios-tests ]]; then
-    (cd app && fvm flutter build ios --simulator --debug)
-  fi
+  # Restore Simulator Debug inputs after the separate device Release build lane.
+  (cd app && fvm flutter build ios --simulator --debug)
+  mkdir -p "$task_root/artifacts"
+  task_test_directory="$(mktemp -d "$task_root/artifacts/ios-native-tests.XXXXXX")"
+  task_test_result="$task_test_directory/RunnerTests.xcresult"
   xcodebuild -workspace app/ios/Runner.xcworkspace -scheme Runner \
     -configuration Debug -sdk iphonesimulator -destination "$SEAL_IOS_TEST_DESTINATION" \
-    CODE_SIGNING_ALLOWED=NO -only-testing:RunnerTests test
+    CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO -only-testing:RunnerTests \
+    -resultBundlePath "$task_test_result" test
+  python3 scripts/verify-ios-native-vault.py "$task_test_result"
 fi
