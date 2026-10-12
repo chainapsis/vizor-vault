@@ -1,0 +1,40 @@
+[package]
+name = "seal-test-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1"
+hex = "0.4"
+incrementalmerkletree = "0.8"
+orchard = { package = "zakura-orchard", version = "=2.0.0", features = ["weighted-merkle"] }
+pczt = { package = "zakura-pczt", version = "=0.1.0-rc4", features = [
+    "io-finalizer",
+    "orchard",
+    "prover",
+    "signer",
+    "spend-finalizer",
+    "tx-extractor",
+    "zcp-builder",
+] }
+postcard = { version = "1", features = ["alloc"] }
+rand = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+seal-core = { path = "../seal-core", features = ["test-authorization"] }
+seal-protocol = { path = "../seal-protocol" }
+sha2 = "0.10"
+shardtree = "0.7"
+thiserror = "2"
+zcash_client_backend = { package = "zakura-client-backend", version = "=0.1.0-rc7", default-features = false, features = ["pczt"] }
+zcash_keys = { package = "zakura-keys", version = "=2.0.0", default-features = false, features = ["orchard"] }
+zcash_note_encryption = "0.4"
+zcash_primitives = { package = "zakura-primitives", version = "=2.0.0" }
+zcash_protocol = { package = "zakura-protocol", version = "=2.0.0" }
+zip32 = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

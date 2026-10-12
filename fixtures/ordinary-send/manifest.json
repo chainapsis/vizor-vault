@@ -1,0 +1,659 @@
+{
+  "account_commitment": "1ac711e8b18a07918b957676baa0c5c8b6eeb43f617fdd9d7233d556fffa8dc7",
+  "account_index": 0,
+  "amounts_zat": {
+    "change": 790000,
+    "external": 200000,
+    "fee": 10000,
+    "input": 1000000
+  },
+  "artifacts": {
+    "account-export.cbor": {
+      "bytes": 591,
+      "sha256": "2f2b8969ccd1207e6a4499541b22e36566d29964ccb54f8b919bc0f1b1c32a3f"
+    },
+    "addresses.json": {
+      "bytes": 447,
+      "sha256": "da2cdb9773b297d7d076e52dcdf98f2279051c2673307126113691293fe4596a"
+    },
+    "base.pczt": {
+      "bytes": 4759,
+      "sha256": "73f974e128411625a08afb217e890b82cce8b5e1fc4202dff2736b1f26a0d3c3"
+    },
+    "final.tx": {
+      "bytes": 9166,
+      "sha256": "9f9214f886bc5ecfcaff14151b1659ff94af7213b9092825deb69e89ed7c1401"
+    },
+    "negative/corrupt-signature-response.cbor": {
+      "bytes": 209,
+      "sha256": "879cb9d770603f2379f90da790185aeb371e8386306285c95dbad55d001ab48c"
+    },
+    "negative/duplicate-signature.json": {
+      "bytes": 467,
+      "sha256": "b532772e9190e81da9c9757418182f0fba350d8b9902f7240c266d1631063bcb"
+    },
+    "negative/foreign-request-signature-response.cbor": {
+      "bytes": 209,
+      "sha256": "dfbc217661317d4239fc542a10b41b4e8e2d22b21f0b8756587f0b6165c5e4a8"
+    },
+    "negative/foreign-request-signature-response.json": {
+      "bytes": 852,
+      "sha256": "ec9fc3911c9d864450b64b1b29161a6d6c3f163d7e733964610ee0623af99314"
+    },
+    "negative/foreign-request-signature-source-request.cbor": {
+      "bytes": 1455,
+      "sha256": "a717792bdc7484c01cf3273cfce47728a6873cc169ac458449d16d0c257d2dd6"
+    },
+    "negative/foreign-request-signature-source.pczt": {
+      "bytes": 1346,
+      "sha256": "d2bda9e5c6ddf8cdb896e5e7e72c2f20244001bb18e66ffe6ee03671a0962398"
+    },
+    "negative/incorrect-note-commitment-request.cbor": {
+      "bytes": 1487,
+      "sha256": "693afc0c63e1bfeef64b0f556950a411ab027bd26c6538232390cf726e2160e8"
+    },
+    "negative/incorrect-note-commitment.json": {
+      "bytes": 688,
+      "sha256": "0d017fac1514495032426a410b6ad70a288f75d541a90e333e8cc15994393867"
+    },
+    "negative/incorrect-note-commitment.pczt": {
+      "bytes": 1378,
+      "sha256": "e4f1c72567e24b9c5e3176d84dd07b3d4a1889cb08e46fb175dc9e412612c306"
+    },
+    "negative/incorrect-nullifier-request.cbor": {
+      "bytes": 1455,
+      "sha256": "ef26b14968c6a661998efbd75579a9acc072ad45895c619ecb7c90ecd5a6c996"
+    },
+    "negative/incorrect-nullifier.json": {
+      "bytes": 697,
+      "sha256": "4d74c87ca25e54963aa7a83e7964dec0572780669153cd268597b25830f4d5fe"
+    },
+    "negative/incorrect-nullifier.pczt": {
+      "bytes": 1346,
+      "sha256": "fcbee115ecc7c1e2df8d4a40d542a10ebedd22d2849ca80c116d7b5a4c6466fd"
+    },
+    "negative/incorrect-randomized-key-request.cbor": {
+      "bytes": 1455,
+      "sha256": "cff3c2c44b0c1c426308f6558a7de7e4445c67f67586517439b8739f278ad98e"
+    },
+    "negative/incorrect-randomized-key.json": {
+      "bytes": 670,
+      "sha256": "e0fc1eef0905b72d8b7aa4116c048a4ae18f7fbfac380026c6b32b16ac9cdca2"
+    },
+    "negative/incorrect-randomized-key.pczt": {
+      "bytes": 1346,
+      "sha256": "02336e425791895900b6a64820e5f49ec29568682714469f90d9d0e9f60f5667"
+    },
+    "negative/incorrect-request-digest.cbor": {
+      "bytes": 1455,
+      "sha256": "8627ef04f854becb2202f4db91e4850f2d18c1a645402cf47697733f56cfe1f1"
+    },
+    "negative/incorrect-request-digest.json": {
+      "bytes": 537,
+      "sha256": "147e2b80e72235b47c4edfd1baa00822e9c164e3bc4384fc0b504f30ea32b8ff"
+    },
+    "negative/missing-signature.json": {
+      "bytes": 447,
+      "sha256": "8e853030111f0677591596fc2f3d2f121ab3e6b387b71fde8e2dbded29175614"
+    },
+    "negative/nonowned-change-request.cbor": {
+      "bytes": 1566,
+      "sha256": "5c6689f4d39e1fa91689a85b7eb3c424f8306cbad8a2000dd5408105b9a2b46f"
+    },
+    "negative/nonowned-change.json": {
+      "bytes": 540,
+      "sha256": "a341c99fa80ad9dd7ebc317a792ed11a212f2ac0232028a083c7dbcd6ae6b2b9"
+    },
+    "negative/nonowned-change.pczt": {
+      "bytes": 1457,
+      "sha256": "d20f3eb38c4e6ea70c3162d805017c525f8132c37037613a46b910fb165784a0"
+    },
+    "negative/nonowned-input-request.cbor": {
+      "bytes": 1455,
+      "sha256": "06e7a332a34e514fe7b11b0b43dbcae2903e9d64d6af76eb5574006f8b3004d5"
+    },
+    "negative/nonowned-input.json": {
+      "bytes": 728,
+      "sha256": "7e47c36041341f5250f9a15944f740c66bbc9b1bcac5e33146aca659a40fbcd0"
+    },
+    "negative/nonowned-input.pczt": {
+      "bytes": 1346,
+      "sha256": "986bd13e22bc2441e9c2c591c8c1d5cb6d51dcbf3513793cd4a59ce30725c8ed"
+    },
+    "negative/provided-dummy-action-dummy-sk-request.cbor": {
+      "bytes": 1487,
+      "sha256": "018656def29c961453d4f12365250617e6484e606f329100d13ddd37712dd7c0"
+    },
+    "negative/provided-dummy-action-dummy-sk.json": {
+      "bytes": 633,
+      "sha256": "9b7049501669478053614ac400f8d5d92e9c1369c59d4b3d827935d37854fe88"
+    },
+    "negative/provided-dummy-action-dummy-sk.pczt": {
+      "bytes": 1378,
+      "sha256": "0d768b31d3d1b4c86c3b898a4474c78f909c17a29a9f6a9ff683bed35589001e"
+    },
+    "negative/provided-real-action-dummy-sk-request.cbor": {
+      "bytes": 1487,
+      "sha256": "fc522675918f9aa5b71067187a97676870a8bd196a3bcbed0cc67399f3a4786e"
+    },
+    "negative/provided-real-action-dummy-sk.json": {
+      "bytes": 620,
+      "sha256": "43877f0d474dc73c9bd5e9dfb12a49bf7b56062d1dd757bd383ecbfa542cf1b7"
+    },
+    "negative/provided-real-action-dummy-sk.pczt": {
+      "bytes": 1378,
+      "sha256": "b84bc93e99fd2dd8c284a57ae1ab6c6c43b37eb555ad01a332dbbcde183d36f3"
+    },
+    "negative/reserved-tx-modifiable-bit-request.cbor": {
+      "bytes": 1455,
+      "sha256": "2b46103c4863d48019be423a3e37c65cbbf0972df81bf346b4abdb567c103bb6"
+    },
+    "negative/reserved-tx-modifiable-bit.json": {
+      "bytes": 494,
+      "sha256": "55b35fcdeb7f4371e629b1ef4ec10660fda80cf8226fc2fc74bbd72c13db3929"
+    },
+    "negative/reserved-tx-modifiable-bit.pczt": {
+      "bytes": 1346,
+      "sha256": "17080a938d1ed6bb1b55bcb0af5475fa028688afdd59916515a0aee7c610d012"
+    },
+    "negative/unexpected-index-response.cbor": {
+      "bytes": 209,
+      "sha256": "a710771ed04876ee75129f2cc0c37323f11bf62df47549cbc30e7015bbd370e0"
+    },
+    "negative/unsupported-batch-signer-view.json": {
+      "bytes": 554,
+      "sha256": "d0e6d30f255c0b3a7467bea899d1414ed21eab17b405a3d27b7d970cfa7e55e5"
+    },
+    "negative/unsupported-batch-signer-view.pczt": {
+      "bytes": 1058,
+      "sha256": "d9dfd18bbbe3dc91d20be4016085f1df6cf89b25647c5cb2a2300c524f3a1b3f"
+    },
+    "negative/unsupported-consensus-branch-request.cbor": {
+      "bytes": 1455,
+      "sha256": "f9b8629bb0f747d4d6a365a41f9fe18234a3a443e2ce28c807b89f1a4eec1f79"
+    },
+    "negative/unsupported-consensus-branch.json": {
+      "bytes": 527,
+      "sha256": "e73a8e0473b275faff32388cc97cff314691eaeb5489f6944be378cd6c98fbef"
+    },
+    "negative/unsupported-consensus-branch.pczt": {
+      "bytes": 1346,
+      "sha256": "9b17564be53f62c59eb022fe645cef5466ae56ec7d4f838f5ba5dc04c663ad0a"
+    },
+    "negative/unsupported-orchard-pool-request.cbor": {
+      "bytes": 2769,
+      "sha256": "49ddc0e33acb146d692e78c829791fe49c3eecf3229835104d0f31bd5afd9a45"
+    },
+    "negative/unsupported-orchard-pool.json": {
+      "bytes": 531,
+      "sha256": "40f29252684bbf43a3fed3c231c47212eeca225eaf31e1e5b8b945b6fccb8e97"
+    },
+    "negative/unsupported-orchard-pool.pczt": {
+      "bytes": 2660,
+      "sha256": "3f97e56c72dc17e2719511a5ef6071d2f5e9b8f9eedace972e2b44c8988da837"
+    },
+    "negative/unsupported-transaction-version-request.cbor": {
+      "bytes": 1455,
+      "sha256": "d528b24e3891c8de887d1bd1aefb0a52628b17e3fec1aadf760ec86e5890cc92"
+    },
+    "negative/unsupported-transaction-version.json": {
+      "bytes": 523,
+      "sha256": "b595d60b25590abba088915613c5d05c327b4349101bc71309c96bb80802f31b"
+    },
+    "negative/unsupported-transaction-version.pczt": {
+      "bytes": 1346,
+      "sha256": "26bb990f1fb1e6bd48f7b962bb32e25a78768964538be94c445f04006a2fa92f"
+    },
+    "negative/value-sum-negative-request.cbor": {
+      "bytes": 1455,
+      "sha256": "307ff235886fd8fa43c4c605b3aaf4b7becb7f57cc298ed250023fa93d32e860"
+    },
+    "negative/value-sum-negative.json": {
+      "bytes": 503,
+      "sha256": "35445b09171d4f33a1703451b4986a693d751eff1d558adfe5d5c898ba67048c"
+    },
+    "negative/value-sum-negative.pczt": {
+      "bytes": 1346,
+      "sha256": "64ff82de045de9909ebe031d9fa14ac99ec0853efcb4b72127ceeb1260a70b8c"
+    },
+    "negative/value-sum-positive-mismatch-request.cbor": {
+      "bytes": 1455,
+      "sha256": "1fa944eec47f79fce66135afa72429292d89d184bb9248ce66f59a9fed616ed9"
+    },
+    "negative/value-sum-positive-mismatch.json": {
+      "bytes": 529,
+      "sha256": "400a221cf89e231333312b9f6b8ed8aa96615f2da96075c01a07fb631ebaf78b"
+    },
+    "negative/value-sum-positive-mismatch.pczt": {
+      "bytes": 1346,
+      "sha256": "1b9e31b3e0327dd7df1a72ebb2e3fb1aca7770c756ec1c6db9d583c4b57716ba"
+    },
+    "negative/wrong-account-request.cbor": {
+      "bytes": 1455,
+      "sha256": "6851c8dd3e9904fcee96dc2d858d54b69662e3f0605923dcc8ab9e3f6ef13f0a"
+    },
+    "negative/wrong-account.json": {
+      "bytes": 488,
+      "sha256": "d26511b55e9c7bce394979f4b54a0ec8d5f378eb0b9908b5ec5fff32a4aac2f7"
+    },
+    "negative/wrong-account.pczt": {
+      "bytes": 1346,
+      "sha256": "6f3484c74d9afdabac96f3b938cd55a3f9c43c651558b6b4807e5ab30556092a"
+    },
+    "negative/wrong-digest-response.cbor": {
+      "bytes": 209,
+      "sha256": "54865be7f56bd08b985fe278ac84e5b62ab3990e03161500c9f703d64698c7e2"
+    },
+    "negative/wrong-network-request.cbor": {
+      "bytes": 1455,
+      "sha256": "f34df0824c38325ee15a62d16aae0cd0f0a34173eff31a221be8857cef926a2a"
+    },
+    "negative/wrong-network.json": {
+      "bytes": 450,
+      "sha256": "7229a88dea32afec80de2c1b4d3894030b9bebc82eeecb8a6b938ea206801ff5"
+    },
+    "negative/wrong-network.pczt": {
+      "bytes": 1346,
+      "sha256": "6f3484c74d9afdabac96f3b938cd55a3f9c43c651558b6b4807e5ab30556092a"
+    },
+    "negative/wrong-request-response.cbor": {
+      "bytes": 209,
+      "sha256": "007d188a4049118ccfc96d3a276c703f620abb56dcbe3be76a3f0d7078895dc3"
+    },
+    "negative/wrong-review-response.cbor": {
+      "bytes": 209,
+      "sha256": "6d87cb69e440052d0e2deda962878828f8d3bed85c49a9a36eb681b80a145883"
+    },
+    "positive/bounded-unknown-proprietary-metadata-request.cbor": {
+      "bytes": 1553,
+      "sha256": "c32336ad0af157adcd5caef0f250bb21c73109f3bd84748561f0b0fa8cdb5513"
+    },
+    "positive/bounded-unknown-proprietary-metadata.json": {
+      "bytes": 733,
+      "sha256": "0039e55d9736b1d6a0093ab813ec5dddcfafd5ccfe944e9e626fcd4308c6e72c"
+    },
+    "positive/bounded-unknown-proprietary-metadata.pczt": {
+      "bytes": 1444,
+      "sha256": "e9f00aacd281d3b36f64e91298e8d922fcc1fa14479d9dbae11eb2b68f02ff94"
+    },
+    "proven.pczt": {
+      "bytes": 12025,
+      "sha256": "7006c113c2479e6b69708f5d5a6998f46fbbd966e010c67ed666989079635d2e"
+    },
+    "request.cbor": {
+      "bytes": 1455,
+      "sha256": "41f6a1e1ddce3ea990ceca9ec2b3384f32c22975083fc9816eb5cc2ce6a7cc47"
+    },
+    "response.cbor": {
+      "bytes": 209,
+      "sha256": "7dd48e275b3b95f0f9a061d9e26b3ccc5cc4c2a95d367ed48d7902d4f62f56ac"
+    },
+    "review.json": {
+      "bytes": 12141,
+      "sha256": "f881702f035f584124e4fc6537d0e6cfae999ce59a9c635c95c55332ac7925b7"
+    },
+    "signer-view.pczt": {
+      "bytes": 1346,
+      "sha256": "6f3484c74d9afdabac96f3b938cd55a3f9c43c651558b6b4807e5ab30556092a"
+    }
+  },
+  "consensus_branch": "Nu6_3",
+  "effect_hash": "b9ffac32089b83596300158913cee9e261a404c8c89666edb2051070a195f589",
+  "external_memo_utf8": "Seal G1 synthetic external memo",
+  "final_txid": "89f595a1701005b2ed6696c8c804a461e2e9ce138915006359839b0832acffb9",
+  "final_txid_bytes": "b9ffac32089b83596300158913cee9e261a404c8c89666edb2051070a195f589",
+  "generation": {
+    "command": "cargo run --release -p seal-test-host -- generate fixtures/ordinary-send",
+    "fixture_builder_source": "crates/seal-test-host/src/fixture.rs",
+    "generator_source": "crates/seal-test-host/src/main.rs",
+    "signing_pipeline_source": "crates/seal-test-host/src/signed_fixture.rs"
+  },
+  "implementation_boundary": {
+    "independent": [
+      "seal-protocol canonical CBOR and bounded UR transport",
+      "seal-core database-free semantic validation, review hashing, authorization, and signing",
+      "seal-test-host response binding, exact signature-set verification, and final extraction"
+    ],
+    "shared_with_vizor_baseline": [
+      "pinned zakura PCZT representation and role APIs",
+      "pinned zakura Orchard/Ironwood and transaction primitives",
+      "zakura-client-backend compact signer-view redaction"
+    ]
+  },
+  "negative_vectors": [
+    {
+      "expected_host_display": "response does not bind to the original request",
+      "expected_host_error": "RequestBinding",
+      "mutation": "replace response.request_id with 0x52 repeated 32 times",
+      "name": "wrong-request-response",
+      "protocol_decode": "accepted",
+      "wire_artifact": "negative/wrong-request-response.cbor"
+    },
+    {
+      "expected_host_display": "response does not bind to the original request",
+      "expected_host_error": "RequestBinding",
+      "mutation": "replace response.request_digest with 0x53 repeated 32 times",
+      "name": "wrong-digest-response",
+      "protocol_decode": "accepted",
+      "wire_artifact": "negative/wrong-digest-response.cbor"
+    },
+    {
+      "expected_host_display": "response does not bind to the expected review",
+      "expected_host_error": "ReviewBinding",
+      "mutation": "replace response.review_hash with 0x54 repeated 32 times",
+      "name": "wrong-review-response",
+      "protocol_decode": "accepted",
+      "wire_artifact": "negative/wrong-review-response.cbor"
+    },
+    {
+      "expected_host_display": "response signature locations do not exactly match the original PCZT",
+      "expected_host_error": "SignatureSetMismatch",
+      "mutation": "toggle the sole signature action index between the two padded actions",
+      "name": "unexpected-index-response",
+      "protocol_decode": "accepted",
+      "wire_artifact": "negative/unexpected-index-response.cbor"
+    },
+    {
+      "expected_host_display": "upstream rejected a spend authorization signature: IronwoodSign(InvalidExternalSignature)",
+      "expected_host_error": "InvalidSignature(\"IronwoodSign(InvalidExternalSignature)\")",
+      "mutation": "flip bit 0 of byte 0 in the sole RedPallas signature",
+      "name": "corrupt-signature-response",
+      "protocol_decode": "accepted",
+      "wire_artifact": "negative/corrupt-signature-response.cbor"
+    },
+    {
+      "base_artifact": "response.cbor",
+      "concrete_result": {
+        "signatures": []
+      },
+      "expected_host_display": "response signature locations do not exactly match the original PCZT",
+      "expected_host_error": "SignatureSetMismatch",
+      "name": "missing-signature",
+      "protocol_encode_display": "ActionSignatureCount(0)",
+      "protocol_encode_error": "ActionSignatureCount(0)",
+      "transformation": "replace the signatures array with an empty array"
+    },
+    {
+      "base_artifact": "response.cbor",
+      "expected_host_display": "response contains a duplicate signature location",
+      "expected_host_error": "DuplicateSignature",
+      "name": "duplicate-signature",
+      "protocol_encode_display": "DuplicateActionSignature { pool: Ironwood, action_index: 0 }",
+      "protocol_encode_error": "DuplicateActionSignature { pool: Ironwood, action_index: 0 }",
+      "transformation": "duplicate the sole action-signature tuple without modification"
+    },
+    {
+      "expected_host_display": "upstream rejected a spend authorization signature: IronwoodSign(InvalidExternalSignature)",
+      "expected_host_error": "InvalidSignature(\"IronwoodSign(InvalidExternalSignature)\")",
+      "mutation": "sign a canonical expiry-height + 1 request, then bind that valid signature to the original request and review fields",
+      "name": "foreign-request-signature-response",
+      "original_request_digest": "d6049c88601d9606fa1382805c4721a94d5cfa460e5410dc3f4610e2cc4c3658",
+      "protocol_decode": "accepted",
+      "source_pczt_artifact": "negative/foreign-request-signature-source.pczt",
+      "source_request_artifact": "negative/foreign-request-signature-source-request.cbor",
+      "source_request_digest": "6e56daf9173dc9733585cb0a78a25a40d9af9a0dafc776c377039969752c7bf3",
+      "wire_artifact": "negative/foreign-request-signature-response.cbor"
+    },
+    {
+      "expected_core_display": "invalid transaction balance",
+      "expected_core_error": "InvalidBalance",
+      "expected_stage": "seal_core::validate_signing_request",
+      "mutation": "set the declared Ironwood value_sum to fee + 1 while retaining the verified notes",
+      "name": "value-sum-positive-mismatch",
+      "pczt_artifact": "negative/value-sum-positive-mismatch.pczt",
+      "request_artifact": "negative/value-sum-positive-mismatch-request.cbor",
+      "request_digest": "b8dc269c44d5621f36ec30f1587578b14d0a90b9d672381bb5aa6c69983317ea"
+    },
+    {
+      "expected_core_display": "invalid transaction balance",
+      "expected_core_error": "InvalidBalance",
+      "expected_stage": "seal_core::validate_signing_request",
+      "mutation": "set the declared Ironwood value_sum sign to negative while retaining its magnitude",
+      "name": "value-sum-negative",
+      "pczt_artifact": "negative/value-sum-negative.pczt",
+      "request_artifact": "negative/value-sum-negative-request.cbor",
+      "request_digest": "50bddc2b84c228497c16a3b32b74550cb9cbf1860bdab6203a3c432387006d63"
+    },
+    {
+      "expected_core_display": "transaction remains modifiable",
+      "expected_core_error": "ModifiableTransaction",
+      "expected_stage": "seal_core::validate_signing_request",
+      "mutation": "set reserved global tx_modifiable bit 3",
+      "name": "reserved-tx-modifiable-bit",
+      "pczt_artifact": "negative/reserved-tx-modifiable-bit.pczt",
+      "request_artifact": "negative/reserved-tx-modifiable-bit-request.cbor",
+      "request_digest": "1bad527287fe9953e54c8fbabacd83f3b49f14b08b92d6849303b22cf183631b"
+    },
+    {
+      "expected_core_display": "invalid PCZT: Custom(\"action 0: signer view contains dummy spending key\")",
+      "expected_core_error": "InvalidPczt(\"Custom(\\\"action 0: signer view contains dummy spending key\\\")\")",
+      "expected_stage": "seal_core::validate_signing_request",
+      "mutation": "insert a valid dummy_sk into the real-spend action",
+      "name": "provided-real-action-dummy-sk",
+      "pczt_artifact": "negative/provided-real-action-dummy-sk.pczt",
+      "request_artifact": "negative/provided-real-action-dummy-sk-request.cbor",
+      "request_digest": "47e11289498ac9eb90d37b1cdb0a109d1fde4f9e19aea7ea5124641434937c59"
+    },
+    {
+      "expected_core_display": "invalid PCZT: Custom(\"action 1: signer view contains dummy spending key\")",
+      "expected_core_error": "InvalidPczt(\"Custom(\\\"action 1: signer view contains dummy spending key\\\")\")",
+      "expected_stage": "seal_core::validate_signing_request",
+      "mutation": "insert a valid dummy_sk into the preauthorized padded action",
+      "name": "provided-dummy-action-dummy-sk",
+      "pczt_artifact": "negative/provided-dummy-action-dummy-sk.pczt",
+      "request_artifact": "negative/provided-dummy-action-dummy-sk-request.cbor",
+      "request_digest": "00f336f9fbc76de30db43c0ffe87133c28bcf64cce066f6ed938d478d8dcf0e1"
+    },
+    {
+      "expected_core_display": "invalid PCZT: Custom(\"action 0: invalid note commitment: output note doesn't match `cmx`\")",
+      "expected_core_error": "InvalidPczt(\"Custom(\\\"action 0: invalid note commitment: output note doesn't match `cmx`\\\")\")",
+      "expected_stage": "seal_core::validate_signing_request",
+      "mutation": "inject the other action's valid cmx into the external output without changing its note plaintext",
+      "name": "incorrect-note-commitment",
+      "pczt_artifact": "negative/incorrect-note-commitment.pczt",
+      "request_artifact": "negative/incorrect-note-commitment-request.cbor",
+      "request_digest": "85cd3dcc6dcfcacd36bc05984da4d65216b8f5e7c7348ea5adcdf3ac659381e0"
+    },
+    {
+      "expected_core_display": "invalid PCZT: Custom(\"action 0: invalid nullifier/ownership: spent note doesn't match `nullifier`\")",
+      "expected_core_error": "InvalidPczt(\"Custom(\\\"action 0: invalid nullifier/ownership: spent note doesn't match `nullifier`\\\")\")",
+      "expected_stage": "seal_core::validate_signing_request",
+      "mutation": "replace the real spend note rho with the padded action's valid rho while retaining its declared nullifier",
+      "name": "incorrect-nullifier",
+      "pczt_artifact": "negative/incorrect-nullifier.pczt",
+      "request_artifact": "negative/incorrect-nullifier-request.cbor",
+      "request_digest": "5b84cb376ef5598851e6c68c5526fe6f507da03d0e49973269ca693a39e03847"
+    },
+    {
+      "expected_core_display": "invalid PCZT: Custom(\"action 0: invalid rk: spend's `fvk` and `alpha` do not match `rk`\")",
+      "expected_core_error": "InvalidPczt(\"Custom(\\\"action 0: invalid rk: spend's `fvk` and `alpha` do not match `rk`\\\")\")",
+      "expected_stage": "seal_core::validate_signing_request",
+      "mutation": "replace the real spend randomized key with the padded action's valid randomized key",
+      "name": "incorrect-randomized-key",
+      "pczt_artifact": "negative/incorrect-randomized-key.pczt",
+      "request_artifact": "negative/incorrect-randomized-key-request.cbor",
+      "request_digest": "ba7cf2e8dd85488bf32671c11dba7470da345c0893f8bcd37eb19cb23f260da1"
+    },
+    {
+      "expected_core_display": "unsupported transaction version",
+      "expected_core_error": "UnsupportedTransactionVersion",
+      "expected_stage": "seal_core::validate_signing_request",
+      "mutation": "replace transaction version 6 with version 5",
+      "name": "unsupported-transaction-version",
+      "pczt_artifact": "negative/unsupported-transaction-version.pczt",
+      "request_artifact": "negative/unsupported-transaction-version-request.cbor",
+      "request_digest": "d04ceb822ed57e04ca82c5addfd14d5e9b2b16810349b6ecf5c8ea930da020eb"
+    },
+    {
+      "expected_core_display": "unsupported consensus branch",
+      "expected_core_error": "UnsupportedConsensusBranch",
+      "expected_stage": "seal_core::validate_signing_request",
+      "mutation": "replace the NU6.3 consensus branch ID with a distinct branch ID",
+      "name": "unsupported-consensus-branch",
+      "pczt_artifact": "negative/unsupported-consensus-branch.pczt",
+      "request_artifact": "negative/unsupported-consensus-branch-request.cbor",
+      "request_digest": "d08cb6674c0d404e649bbe53d94a05943780e27d0aee7f29911e334baa776a38"
+    },
+    {
+      "expected_core_display": "unsupported pool combination",
+      "expected_core_error": "UnsupportedPools",
+      "expected_stage": "seal_core::validate_signing_request",
+      "mutation": "duplicate the canonical Ironwood v2 bundle into the Orchard slot while retaining Ironwood",
+      "name": "unsupported-orchard-pool",
+      "pczt_artifact": "negative/unsupported-orchard-pool.pczt",
+      "request_artifact": "negative/unsupported-orchard-pool-request.cbor",
+      "request_digest": "5d0e4bb0a0253bbb98447350fb03b580a7088be5b847def879109a4bfeaccf35"
+    },
+    {
+      "expected_core_display": "unsupported transaction shape: external output",
+      "expected_core_error": "UnsupportedShape(\"external output\")",
+      "expected_stage": "seal_core::validate_signing_request",
+      "mutation": "rebuild the change note and commitments consistently for a different synthetic account",
+      "name": "nonowned-change",
+      "pczt_artifact": "negative/nonowned-change.pczt",
+      "request_artifact": "negative/nonowned-change-request.cbor",
+      "request_digest": "3c3af06ac21512b9963b4e38a1e1038d8584943898a4ed666d18be4322906fa1"
+    },
+    {
+      "expected_core_display": "invalid PCZT: Custom(\"action 0: invalid nullifier/ownership: Provided full viewing key doesn't match the `fvk` field\")",
+      "expected_core_error": "InvalidPczt(\"Custom(\\\"action 0: invalid nullifier/ownership: Provided full viewing key doesn't match the `fvk` field\\\")\")",
+      "expected_stage": "seal_core::validate_signing_request",
+      "mutation": "rebuild the input note, nullifier, randomized key, and commitments consistently for a different synthetic account",
+      "name": "nonowned-input",
+      "pczt_artifact": "negative/nonowned-input.pczt",
+      "request_artifact": "negative/nonowned-input-request.cbor",
+      "request_digest": "03b8956556269b5ace5f7b34d9e73c48cde2daf4ccce47c90f6f00b09e8b5814"
+    },
+    {
+      "expected_core_display": "network mismatch",
+      "expected_core_error": "NetworkMismatch",
+      "expected_stage": "seal_core::validate_signing_request",
+      "mutation": "bind the testnet account and PCZT to a mainnet request",
+      "name": "wrong-network",
+      "pczt_artifact": "negative/wrong-network.pczt",
+      "request_artifact": "negative/wrong-network-request.cbor",
+      "request_digest": "252b56386d532cf4a5bf037c9217b14dcf93976860e4816ecee07cf6c66227cf"
+    },
+    {
+      "expected_core_display": "account commitment mismatch",
+      "expected_core_error": "AccountCommitmentMismatch",
+      "expected_stage": "seal_core::validate_signing_request",
+      "mutation": "bind the PCZT to an account commitment different from the paired export",
+      "name": "wrong-account",
+      "pczt_artifact": "negative/wrong-account.pczt",
+      "request_artifact": "negative/wrong-account-request.cbor",
+      "request_digest": "040877be27afa2ec254fb6206ab2a5c4a85b7e7676a3bda1e61ca7201f47ef53"
+    },
+    {
+      "base_artifact": "request.cbor",
+      "expected_core_display": "request digest mismatch",
+      "expected_core_error": "RequestDigestMismatch",
+      "expected_protocol_decode_display": "RequestDigestMismatch",
+      "expected_protocol_decode_error": "RequestDigestMismatch",
+      "expected_protocol_encode_error": "RequestDigestMismatch",
+      "malformed_request_artifact": "negative/incorrect-request-digest.cbor",
+      "name": "incorrect-request-digest",
+      "transformation": "flip bit 0 of the first request_digest byte without changing request fields"
+    },
+    {
+      "expected_core_display": "invalid PCZT: Custom(\"action 1: invalid dummy nullifier: `fvk` missing for dummy note\")",
+      "expected_core_error": "InvalidPczt(\"Custom(\\\"action 1: invalid dummy nullifier: `fvk` missing for dummy note\\\")\")",
+      "expected_stage": "seal_core::validate_signing_request",
+      "name": "unsupported-batch-signer-view",
+      "pczt_artifact": "negative/unsupported-batch-signer-view.pczt",
+      "purpose": "The pinned batch view strips the dummy FVK, alpha, and signature and is not supported by the G1 high-level signer profile."
+    }
+  ],
+  "network": "testnet",
+  "positive_vectors": [
+    {
+      "baseline_request_digest": "d6049c88601d9606fa1382805c4721a94d5cfa460e5410dc3f4610e2cc4c3658",
+      "effect_hash": "b9ffac32089b83596300158913cee9e261a404c8c89666edb2051070a195f589",
+      "expected_result": "accepted with identical economic review, review hash, and effect hash",
+      "mutation": "add bounded unknown global and output proprietary entries",
+      "name": "bounded-unknown-proprietary-metadata",
+      "pczt_artifact": "positive/bounded-unknown-proprietary-metadata.pczt",
+      "request_artifact": "positive/bounded-unknown-proprietary-metadata-request.cbor",
+      "request_digest": "313ac7ecc45fb51951a5a18484f04b0d4139080dd5f44d9dd5e246500c0d9b40",
+      "review_hash": "e15d071c4ff432a40add64ec2854d665b8d2053d328788693420d680c98d2b2b"
+    }
+  ],
+  "proof": "real randomized PostNu6_3 Ironwood proof",
+  "request_digest": "d6049c88601d9606fa1382805c4721a94d5cfa460e5410dc3f4610e2cc4c3658",
+  "request_id": "5151515151515151515151515151515151515151515151515151515151515151",
+  "required_signatures": [
+    {
+      "action_index": 0,
+      "pool": "ironwood"
+    }
+  ],
+  "review_hash": "e15d071c4ff432a40add64ec2854d665b8d2053d328788693420d680c98d2b2b",
+  "schema": "seal-g1-ordinary-send-fixture-v2",
+  "shielded_pool": "ironwood_v3",
+  "signer_view": "zakura_client_backend::data_api::wallet::redact_pczt_for_signer(SignerView::Compact)",
+  "synthetic_only": true,
+  "target_height": 10000000,
+  "transaction_version": 6,
+  "vizor_dependency_baseline": {
+    "manifest": {
+      "copied_lockfile": "fixtures/baseline/Cargo.lock",
+      "copied_lockfile_sha256": "b46b3447107e022137ba120b1fefea76c610415e8318d025844bb43094e3e86e",
+      "packages": [
+        {
+          "checksum": "dd138cad8c217dcd4cbdf2324824760ae55c62b14dc4ed78ba08ccba30ceabd5",
+          "name": "zakura-client-backend",
+          "path_in_vcs": "librustzcash/zcash_client_backend",
+          "published_source_revision": "f94186c7153ba14af6f9ce21898942c2c788d611",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "version": "0.1.0-rc7"
+        },
+        {
+          "checksum": "5ee2b10af793470d975d145b1002995bf9f58ba8862eea08841e3882f2c6c823",
+          "name": "zakura-keys",
+          "path_in_vcs": "crates/zcash_keys",
+          "published_source_revision": "57f208e5f888bc3c63b08ca385da6f317984191a",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "version": "2.0.0"
+        },
+        {
+          "checksum": "5eab764ffab91190fc0e90fb6f5973819b0ed66c577684e2d60d92295ddad93c",
+          "name": "zakura-orchard",
+          "path_in_vcs": "crates/orchard",
+          "published_source_revision": "57f208e5f888bc3c63b08ca385da6f317984191a",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "version": "2.0.0"
+        },
+        {
+          "checksum": "d9804652bad6d01e18e4ce5b993aacdb1eaa1cfaa08a63f53d252fc3bdce6814",
+          "name": "zakura-pczt",
+          "path_in_vcs": "librustzcash/pczt",
+          "published_source_revision": "f94186c7153ba14af6f9ce21898942c2c788d611",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "version": "0.1.0-rc4"
+        },
+        {
+          "checksum": "0713ca2e55d75b9d130fc406eef5052d12908ae2a97235798eedd7c29983239e",
+          "name": "zakura-primitives",
+          "path_in_vcs": "crates/zcash_primitives",
+          "published_source_revision": "57f208e5f888bc3c63b08ca385da6f317984191a",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "version": "2.0.0"
+        },
+        {
+          "checksum": "26fc0c39ba93a4d60df86a56f2e8aad23c36ee93da04b695876e8034826d6b29",
+          "name": "zakura-protocol",
+          "path_in_vcs": "crates/zcash_protocol",
+          "published_source_revision": "57f208e5f888bc3c63b08ca385da6f317984191a",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "version": "2.0.0"
+        }
+      ],
+      "schema": "seal-g1-vizor-baseline-v1",
+      "source_commit": "d7279650cfde8fbb20c820193b40d56bdc7037d0",
+      "source_lockfile": "rust/Cargo.lock",
+      "source_repository": "vizor-wallet"
+    },
+    "manifest_path": "fixtures/baseline/manifest.json",
+    "manifest_sha256": "020e907f9b28805640457dce29a0b108b54af629b53847997521fa03ecd23d4b"
+  }
+}

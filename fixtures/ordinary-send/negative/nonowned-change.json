@@ -1,0 +1,10 @@
+{
+  "expected_core_display": "unsupported transaction shape: external output",
+  "expected_core_error": "UnsupportedShape(\"external output\")",
+  "expected_stage": "seal_core::validate_signing_request",
+  "mutation": "rebuild the change note and commitments consistently for a different synthetic account",
+  "name": "nonowned-change",
+  "pczt_artifact": "negative/nonowned-change.pczt",
+  "request_artifact": "negative/nonowned-change-request.cbor",
+  "request_digest": "3c3af06ac21512b9963b4e38a1e1038d8584943898a4ed666d18be4322906fa1"
+}

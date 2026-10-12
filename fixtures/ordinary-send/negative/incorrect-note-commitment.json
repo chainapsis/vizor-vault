@@ -1,0 +1,10 @@
+{
+  "expected_core_display": "invalid PCZT: Custom(\"action 0: invalid note commitment: output note doesn't match `cmx`\")",
+  "expected_core_error": "InvalidPczt(\"Custom(\\\"action 0: invalid note commitment: output note doesn't match `cmx`\\\")\")",
+  "expected_stage": "seal_core::validate_signing_request",
+  "mutation": "inject the other action's valid cmx into the external output without changing its note plaintext",
+  "name": "incorrect-note-commitment",
+  "pczt_artifact": "negative/incorrect-note-commitment.pczt",
+  "request_artifact": "negative/incorrect-note-commitment-request.cbor",
+  "request_digest": "85cd3dcc6dcfcacd36bc05984da4d65216b8f5e7c7348ea5adcdf3ac659381e0"
+}

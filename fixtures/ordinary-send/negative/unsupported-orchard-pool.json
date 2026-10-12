@@ -1,0 +1,10 @@
+{
+  "expected_core_display": "unsupported pool combination",
+  "expected_core_error": "UnsupportedPools",
+  "expected_stage": "seal_core::validate_signing_request",
+  "mutation": "duplicate the canonical Ironwood v2 bundle into the Orchard slot while retaining Ironwood",
+  "name": "unsupported-orchard-pool",
+  "pczt_artifact": "negative/unsupported-orchard-pool.pczt",
+  "request_artifact": "negative/unsupported-orchard-pool-request.cbor",
+  "request_digest": "5d0e4bb0a0253bbb98447350fb03b580a7088be5b847def879109a4bfeaccf35"
+}

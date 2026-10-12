@@ -1,0 +1,10 @@
+{
+  "expected_core_display": "network mismatch",
+  "expected_core_error": "NetworkMismatch",
+  "expected_stage": "seal_core::validate_signing_request",
+  "mutation": "bind the testnet account and PCZT to a mainnet request",
+  "name": "wrong-network",
+  "pczt_artifact": "negative/wrong-network.pczt",
+  "request_artifact": "negative/wrong-network-request.cbor",
+  "request_digest": "252b56386d532cf4a5bf037c9217b14dcf93976860e4816ecee07cf6c66227cf"
+}

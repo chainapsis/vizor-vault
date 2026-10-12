@@ -1,0 +1,10 @@
+{
+  "expected_core_display": "invalid transaction balance",
+  "expected_core_error": "InvalidBalance",
+  "expected_stage": "seal_core::validate_signing_request",
+  "mutation": "set the declared Ironwood value_sum sign to negative while retaining its magnitude",
+  "name": "value-sum-negative",
+  "pczt_artifact": "negative/value-sum-negative.pczt",
+  "request_artifact": "negative/value-sum-negative-request.cbor",
+  "request_digest": "50bddc2b84c228497c16a3b32b74550cb9cbf1860bdab6203a3c432387006d63"
+}

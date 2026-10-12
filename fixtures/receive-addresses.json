@@ -1,0 +1,167 @@
+{
+  "schema_version": 1,
+  "synthetic_only": true,
+  "derivation": {
+    "seed_hex": "5353535353535353535353535353535353535353535353535353535353535353",
+    "network": "testnet",
+    "account_index": 0,
+    "implementation": "seal-core + zakura-orchard 2.0.0 + zakura-keys 2.0.0",
+    "baseline_manifest": "fixtures/baseline/manifest.json"
+  },
+  "valid": [
+    {
+      "name": "default_external_0",
+      "address": "utest1ez26q2u3k6l5099prfmvfzwppug9t6zml6qtnyhaa6zej6mg6aqt09ys55878wyadx2ese5q3fydxm6z5vznxf0ksgrtawpues8wzj5c",
+      "scope": "external",
+      "diversifier_index": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "rotating_external_42",
+      "address": "utest13pp5esswr6ssf2uved5kkscqxqhfl2qnalecl96maz9whpsyhsrgmr3rtt8cakf7zjf9qcqp6tqgcj2fq79w43fs6rj4m0ss6qf747vp",
+      "scope": "external",
+      "diversifier_index": [
+        42,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "rotating_external_7",
+      "address": "utest1zvgs7x2gz590rx746u753wfsdxxjwvyyjfu620ksje0lmyhm0483lrs909c3aq2xaqyyyrq90507shsmh0n89l99tdlah2hqeqmt6x09",
+      "scope": "external",
+      "diversifier_index": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "internal_1",
+      "address": "utest1dc8cc7ey5v4xfzemhv4tgg3yzj5s3ca4a0m99kt04l24lwveuszhjkqf5dpv5puyprzxrk7mw84rvpfud4ew87tvagkdsmcvngawunmk",
+      "scope": "internal",
+      "diversifier_index": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "invalid": [
+    {
+      "name": "different_seed",
+      "address": "utest1hksqhe27cd7ul7k3zwxmq54te8xkrf63afp4ke3tqxx9ck64vg4gj4hk09gflgwhzzx0gj989dzj6sl9wxy9z93pfc48nmwu5qypw6aw",
+      "validation_network": "testnet",
+      "validation_seed": "synthetic_0x53",
+      "expected_error": "address_not_owned",
+      "expected_message": "the address is not owned by account 0"
+    },
+    {
+      "name": "different_account_1",
+      "address": "utest14d6m68arm9z3etdy77vmzl3sdhwtxpvx3hkwmkwlsl2t2ysp4dhgyce7wpstzfwg6pqz85fhqh8mwd78cy4y6ukhpc8lv72myuvn44yr",
+      "validation_network": "testnet",
+      "validation_seed": "synthetic_0x53",
+      "expected_error": "address_not_owned",
+      "expected_message": "the address is not owned by account 0"
+    },
+    {
+      "name": "different_network_mainnet",
+      "address": "u1shj9grufzrf9psamzzeunatejpk5ajn4uy3gcf4mluqv7zt8szd30jreymw7m5a2g3h8ezl4ge9rgke8p0jwjl8zc3sqsqa8vc7c6za5",
+      "validation_network": "testnet",
+      "validation_seed": "synthetic_0x53",
+      "expected_error": "invalid_address",
+      "expected_message": "invalid address"
+    },
+    {
+      "name": "transparent_p2pkh",
+      "address": "tmHQF7bVtsvvFHtLjR2SWUAhKQTSbpNozsc",
+      "validation_network": "testnet",
+      "validation_seed": "synthetic_0x53",
+      "expected_error": "unsupported_receiver_set",
+      "expected_message": "the address is not Orchard-only"
+    },
+    {
+      "name": "sapling",
+      "address": "ztestsapling12df4x56n2df4x56n2df4x56n2df4x56n2df4x56n2df4x56n2df4x56n2df4x56n2df4xd83uwf",
+      "validation_network": "testnet",
+      "validation_seed": "synthetic_0x53",
+      "expected_error": "unsupported_receiver_set",
+      "expected_message": "the address is not Orchard-only"
+    },
+    {
+      "name": "tex",
+      "address": "textest1tpv9skzctpv9skzctpv9skzctpv9skzc4guaaq",
+      "validation_network": "testnet",
+      "validation_seed": "synthetic_0x53",
+      "expected_error": "unsupported_receiver_set",
+      "expected_message": "the address is not Orchard-only"
+    },
+    {
+      "name": "unknown_receiver_ua",
+      "address": "utest1jjcq9ep6yw0hy6z5r0cc0ujl4m9kdapf8yxcuaqkmkwggfa2xfku2lp77upysduxmgkp3dv8z4p3wycgc77j82qlc9ymk",
+      "validation_network": "testnet",
+      "validation_seed": "synthetic_0x53",
+      "expected_error": "unsupported_receiver_set",
+      "expected_message": "the address is not Orchard-only"
+    },
+    {
+      "name": "orchard_plus_transparent_ua",
+      "address": "utest1283mlqzrwz27qrrel7zesvp6fqpkr5xm2f2sqp3y4fr48wj74zkdcye0fph3vgyaz62txhwa3tjtwkg4cczrk3ue6uecmgk5jfahucxcs0ugqlnaww6wmm2aq0pnsppn6hd87df9rv9",
+      "validation_network": "testnet",
+      "validation_seed": "synthetic_0x53",
+      "expected_error": "unsupported_receiver_set",
+      "expected_message": "the address is not Orchard-only"
+    },
+    {
+      "name": "orchard_plus_sapling_ua",
+      "address": "utest1p4enu98xha9x22qngy7sjfqt9yqssuy3gn7ugezv7kyf6gf0kfgdsnedekz8lvdxtklen8pn44q8phj78aqyafnx263yl97hxv48k9sexva32jwjqq9k6pwm92vf0h8nv0kzv3apwgzfr0dcrhzuztsdmkncr6mwymw79c824yphpa9t",
+      "validation_network": "testnet",
+      "validation_seed": "synthetic_0x53",
+      "expected_error": "unsupported_receiver_set",
+      "expected_message": "the address is not Orchard-only"
+    },
+    {
+      "name": "orchard_plus_unknown_ua",
+      "address": "utest1skysm4c8nhp3xd5nl6t07wnr3pq3qjgjaj6jzpj069dh2ulkcatxa83dr5qj8wv82ea699g53mz7ze62g2vednaqegf0253lqkyglvktp3l0h5nu5ay3yx0krvxs3dfy6tfqj5xtk3fz8yt7lj3f3tel904fmvsgkulj4",
+      "validation_network": "testnet",
+      "validation_seed": "synthetic_0x53",
+      "expected_error": "unsupported_receiver_set",
+      "expected_message": "the address is not Orchard-only"
+    }
+  ]
+}

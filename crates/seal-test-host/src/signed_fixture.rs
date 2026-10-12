@@ -1,0 +1,88 @@
+//! End-to-end synthetic signing fixture across protocol, signer core, and host.
+
+use anyhow::{Context, Result, ensure};
+use seal_core::{AccountContext, Policy, validate_signing_request};
+use seal_protocol::{
+    AccountCapabilities, AccountExport, Message, NetworkId, RequestId, SeedFingerprint,
+    SigningRequest, SigningResponse,
+};
+
+use crate::{
+    finalization::{FinalizedTransaction, verify_and_finalize},
+    fixture::{FixtureBuild, SYNTHETIC_SENDER_SEED},
+};
+
+pub struct SignedFixture {
+    pub account_export: AccountExport,
+    pub request: SigningRequest,
+    pub review: seal_core::Review,
+    pub response: SigningResponse,
+    pub finalized: FinalizedTransaction,
+    pub account_wire: Vec<u8>,
+    pub request_wire: Vec<u8>,
+    pub response_wire: Vec<u8>,
+}
+
+pub fn sign_fixture(fixture: &FixtureBuild) -> Result<SignedFixture> {
+    let seed_fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(&SYNTHETIC_SENDER_SEED)
+        .context("derive synthetic ZIP 32 seed fingerprint")?;
+    let capabilities = AccountCapabilities::new(
+        AccountCapabilities::VERIFY_ORCHARD_RECEIVE | AccountCapabilities::SIGN_IRONWOOD,
+    )
+    .map_err(|e| anyhow::anyhow!("construct account capabilities: {e}"))?;
+    let account_export = AccountExport::new(
+        NetworkId::Testnet,
+        0,
+        SeedFingerprint::new(seed_fingerprint.to_bytes()),
+        fixture.account_ufvk.clone(),
+        capabilities,
+    )
+    .map_err(|e| anyhow::anyhow!("construct account export: {e}"))?;
+    let request = SigningRequest::new(
+        RequestId::new([0x51; 32]),
+        NetworkId::Testnet,
+        account_export.account_commitment,
+        fixture.signer_pczt.clone(),
+    )
+    .map_err(|e| anyhow::anyhow!("construct signing request: {e}"))?;
+    let account = AccountContext::from_ufvk(
+        NetworkId::Testnet,
+        &fixture.account_ufvk,
+        account_export.account_commitment,
+    )
+    .context("construct non-secret account context")?;
+    let validated = validate_signing_request(Policy::nu6_3(NetworkId::Testnet), &request, &account)
+        .context("validate signer-view request")?;
+    ensure!(
+        validated.effect_hash() == &fixture.effect_hash,
+        "core and host effect hashes differ"
+    );
+    let review = validated.review().clone();
+    let review_hash = *validated.review_hash();
+    let response =
+        seal_core::sign_authorized(validated.authorize_for_test(), &SYNTHETIC_SENDER_SEED)
+            .context("sign authorized synthetic request")?;
+    let finalized = verify_and_finalize(&fixture.proven_pczt, &request, review_hash, &response)
+        .context("verify response and extract final transaction")?;
+
+    let account_wire = Message::AccountExport(account_export.clone())
+        .encode()
+        .map_err(|e| anyhow::anyhow!("encode account export: {e}"))?;
+    let request_wire = Message::SigningRequest(request.clone())
+        .encode()
+        .map_err(|e| anyhow::anyhow!("encode signing request: {e}"))?;
+    let response_wire = Message::SigningResponse(response.clone())
+        .encode()
+        .map_err(|e| anyhow::anyhow!("encode signing response: {e}"))?;
+
+    Ok(SignedFixture {
+        account_export,
+        request,
+        review,
+        response,
+        finalized,
+        account_wire,
+        request_wire,
+        response_wire,
+    })
+}

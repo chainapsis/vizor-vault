@@ -1,0 +1,824 @@
+use std::{collections::BTreeMap, sync::OnceLock};
+
+use anyhow::{Context, Result, bail, ensure};
+use incrementalmerkletree::Retention;
+use orchard::tree::MerkleHashOrchard;
+use pczt::Pczt;
+use pczt::roles::{
+    creator::Creator, io_finalizer::IoFinalizer, prover::Prover, redactor::Redactor,
+    signer::Signer, signer::SpendAuthSignature, updater::Updater, verifier::Verifier,
+};
+use rand::{SeedableRng, rngs::StdRng};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use shardtree::{ShardTree, store::memory::MemoryShardStore};
+use zcash_note_encryption::try_note_decryption;
+use zcash_primitives::transaction::{
+    TxId,
+    builder::{BuildConfig, Builder, BundlePadding, PcztResult},
+    fees::zip317,
+    txid::{TxIdDigester, to_txid},
+};
+use zcash_protocol::{
+    consensus::{NetworkConstants, Parameters, TEST_NETWORK},
+    memo::{Memo, MemoBytes},
+    value::Zatoshis,
+};
+
+/// This seed is synthetic test data. It controls no deployed wallet or funds.
+pub const SYNTHETIC_SENDER_SEED: [u8; 32] = [0x53; 32];
+/// This seed only supplies the fixture's external recipient address.
+pub const SYNTHETIC_RECIPIENT_SEED: [u8; 32] = [0x45; 32];
+
+pub const TARGET_HEIGHT: u32 = 10_000_000;
+pub const INPUT_VALUE: u64 = 1_000_000;
+pub const EXTERNAL_VALUE: u64 = 200_000;
+pub const CHANGE_VALUE: u64 = 790_000;
+pub const FEE_VALUE: u64 = 10_000;
+pub const EXTERNAL_MEMO_TEXT: &str = "Seal G1 synthetic external memo";
+
+#[derive(Clone, Debug)]
+pub struct FixtureBuild {
+    pub base_pczt: Vec<u8>,
+    pub signer_pczt: Vec<u8>,
+    pub unsupported_batch_pczt: Vec<u8>,
+    pub proven_pczt: Vec<u8>,
+    pub expected_signing_actions: Vec<ActionLocation>,
+    pub effect_hash: [u8; 32],
+    pub sender_address: String,
+    pub recipient_address: String,
+    pub change_address: String,
+    pub account_ufvk: String,
+    pub dummy_spending_key: [u8; 32],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ActionLocation {
+    pub pool: Pool,
+    pub action_index: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pool {
+    Orchard,
+    Ironwood,
+}
+
+/// Produces a canonical, parseable PCZT whose declared Ironwood value sum is
+/// the requested value, without changing any other serialized field.
+pub fn mutate_ironwood_value_sum(
+    pczt_bytes: &[u8],
+    magnitude: u64,
+    is_negative: bool,
+) -> Result<Vec<u8>> {
+    find_single_byte_mutation(pczt_bytes, |candidate| {
+        *candidate.ironwood().value_sum() == (magnitude, is_negative)
+    })
+    .context("find single-byte Ironwood value-sum mutation")
+}
+
+/// Replaces the padded action's now-stale preauthorization after a mutation
+/// that changes the shielded sighash.
+pub fn resign_dummy_action(
+    pczt_bytes: &[u8],
+    action_index: usize,
+    dummy_spending_key: [u8; 32],
+) -> Result<Vec<u8>> {
+    let pczt = Pczt::parse(pczt_bytes)
+        .map_err(|e| anyhow::anyhow!("parse PCZT for dummy resigning: {e:?}"))?;
+    let unsigned = Redactor::new(pczt)
+        .redact_ironwood_with(|mut bundle| {
+            bundle.redact_action(action_index, |mut action| {
+                action.clear_spend_auth_sig();
+            });
+        })
+        .finish();
+    let spending_key = Option::from(orchard::keys::SpendingKey::from_bytes(dummy_spending_key))
+        .context("stored dummy spending key is invalid")?;
+    let ask = orchard::keys::SpendAuthorizingKey::from(&spending_key);
+    let mut signer = Signer::new(unsigned)
+        .map_err(|e| anyhow::anyhow!("parse mutated PCZT for signer: {e:?}"))?;
+    signer
+        .sign_ironwood(action_index, &ask)
+        .map_err(|e| anyhow::anyhow!("resign padded Ironwood action: {e:?}"))?;
+    Redactor::new(signer.finish())
+        .redact_ironwood_with(|mut bundle| bundle.compact_resolvable_fields())
+        .finish()
+        .serialize()
+        .map_err(|e| anyhow::anyhow!("serialize resigned PCZT: {e:?}"))
+}
+
+/// Sets the first reserved global modification bit while retaining a valid
+/// canonical PCZT encoding.
+pub fn set_reserved_tx_modifiable_bit(pczt_bytes: &[u8]) -> Result<Vec<u8>> {
+    find_single_byte_mutation(pczt_bytes, |candidate| {
+        decode_global_wire(candidate).is_ok_and(|global| global.tx_modifiable == 0x08)
+    })
+    .context("find single-byte reserved tx_modifiable mutation")
+}
+
+/// Adds bounded unknown metadata at both the global and output scopes. These
+/// entries are intentionally outside the signing policy and economic review.
+pub fn add_unknown_proprietary_metadata(
+    pczt_bytes: &[u8],
+    output_action_index: usize,
+) -> Result<Vec<u8>> {
+    let pczt = Pczt::parse(pczt_bytes)
+        .map_err(|e| anyhow::anyhow!("parse PCZT for proprietary metadata: {e:?}"))?;
+    let updated = Updater::new(pczt)
+        .update_global_with(|mut global| {
+            global.set_proprietary(
+                "seal.test/unknown-global".to_owned(),
+                b"bounded global metadata".to_vec(),
+            );
+        })
+        .update_ironwood_with(|mut bundle| {
+            bundle.update_action_with(output_action_index, |mut action| {
+                action.set_output_proprietary(
+                    "seal.test/unknown-output".to_owned(),
+                    b"bounded output metadata".to_vec(),
+                );
+                Ok(())
+            })
+        })
+        .map_err(|e| anyhow::anyhow!("add output proprietary metadata: {e:?}"))?
+        .finish();
+    Redactor::new(updated)
+        .redact_ironwood_with(|mut bundle| bundle.compact_resolvable_fields())
+        .finish()
+        .serialize()
+        .map_err(|e| anyhow::anyhow!("serialize metadata PCZT: {e:?}"))
+}
+
+/// Changes one absent dummy-key option into a concrete valid key and verifies
+/// after parsing that it was inserted into exactly the requested action.
+pub fn inject_dummy_spending_key(pczt_bytes: &[u8], action_index: usize) -> Result<Vec<u8>> {
+    let key = orchard::keys::SpendingKey::from_zip32_seed(
+        &SYNTHETIC_RECIPIENT_SEED,
+        TEST_NETWORK.network_type().coin_type(),
+        zip32::AccountId::ZERO,
+    )
+    .map_err(|e| anyhow::anyhow!("derive injected dummy key: {e:?}"))?;
+    let key = key.to_bytes();
+    for index in 0..pczt_bytes.len() {
+        if pczt_bytes[index] != 0 {
+            continue;
+        }
+        let mut candidate = Vec::with_capacity(pczt_bytes.len() + key.len());
+        candidate.extend_from_slice(&pczt_bytes[..index]);
+        candidate.push(1);
+        candidate.extend_from_slice(key);
+        candidate.extend_from_slice(&pczt_bytes[index + 1..]);
+        let Ok(parsed) = Pczt::parse(&candidate) else {
+            continue;
+        };
+        let inserted = parsed
+            .ironwood()
+            .actions()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, action)| action.spend().dummy_sk().as_ref().map(|_| index))
+            .collect::<Vec<_>>();
+        if inserted == vec![action_index]
+            && parsed
+                .clone()
+                .serialize()
+                .is_ok_and(|canonical| canonical == candidate)
+        {
+            return Ok(candidate);
+        }
+    }
+    bail!("could not inject dummy spending key into action {action_index}")
+}
+
+pub fn inject_incorrect_note_commitment(
+    pczt_bytes: &[u8],
+    action_index: usize,
+    incorrect_cmx: [u8; 32],
+) -> Result<Vec<u8>> {
+    for index in 0..pczt_bytes.len() {
+        if pczt_bytes[index] != 0 {
+            continue;
+        }
+        let mut candidate = Vec::with_capacity(pczt_bytes.len() + incorrect_cmx.len());
+        candidate.extend_from_slice(&pczt_bytes[..index]);
+        candidate.push(1);
+        candidate.extend_from_slice(&incorrect_cmx);
+        candidate.extend_from_slice(&pczt_bytes[index + 1..]);
+        let Ok(parsed) = Pczt::parse(&candidate) else {
+            continue;
+        };
+        if parsed.ironwood().actions()[action_index]
+            .output()
+            .cmx()
+            .as_ref()
+            == Some(&incorrect_cmx)
+            && parsed
+                .clone()
+                .serialize()
+                .is_ok_and(|canonical| canonical == candidate)
+        {
+            return Ok(candidate);
+        }
+    }
+    bail!("could not inject incorrect note commitment into action {action_index}")
+}
+
+pub fn replace_action_nullifier(
+    pczt_bytes: &[u8],
+    action_index: usize,
+    source_action_index: usize,
+) -> Result<Vec<u8>> {
+    let parsed = Pczt::parse(pczt_bytes)
+        .map_err(|e| anyhow::anyhow!("parse original nullifier PCZT: {e:?}"))?;
+    let original = *parsed.ironwood().actions()[action_index]
+        .spend()
+        .nullifier();
+    let replacement = *parsed.ironwood().actions()[source_action_index]
+        .spend()
+        .nullifier();
+    replace_unique_field(pczt_bytes, &original, &replacement, |candidate| {
+        candidate.ironwood().actions()[action_index]
+            .spend()
+            .nullifier()
+            == &replacement
+    })
+    .context("replace action nullifier")
+}
+
+/// Replaces the real spend note's rho while retaining its declared nullifier.
+/// The replacement comes from another valid action so field parsing succeeds,
+/// but nullifier verification must reject the mismatched note.
+pub fn replace_action_spend_rho(
+    pczt_bytes: &[u8],
+    action_index: usize,
+    source_action_index: usize,
+) -> Result<Vec<u8>> {
+    let parsed = Pczt::parse(pczt_bytes)
+        .map_err(|e| anyhow::anyhow!("parse original spend-rho PCZT: {e:?}"))?;
+    let original = action_spend_rho(parsed.clone(), action_index)?;
+    let replacement = action_spend_rho(parsed, source_action_index)?;
+    replace_unique_field(pczt_bytes, &original, &replacement, |candidate| {
+        action_spend_rho(candidate.clone(), action_index).is_ok_and(|rho| rho == replacement)
+    })
+    .context("replace action spend rho")
+}
+
+fn action_spend_rho(pczt: Pczt, action_index: usize) -> Result<[u8; 32]> {
+    let mut rho = None;
+    Verifier::new(pczt)
+        .with_ironwood::<String, _>(|bundle| {
+            rho = bundle.actions()[action_index]
+                .spend()
+                .rho()
+                .as_ref()
+                .map(|rho| rho.to_bytes());
+            Ok(())
+        })
+        .map_err(|error| anyhow::anyhow!("parse spend rho: {error:?}"))?;
+    rho.context("action spend has rho")
+}
+
+pub fn replace_action_randomized_key(
+    pczt_bytes: &[u8],
+    action_index: usize,
+    source_action_index: usize,
+) -> Result<Vec<u8>> {
+    let parsed = Pczt::parse(pczt_bytes)
+        .map_err(|e| anyhow::anyhow!("parse original randomized-key PCZT: {e:?}"))?;
+    let original: [u8; 32] = *parsed.ironwood().actions()[action_index].spend().rk();
+    let replacement: [u8; 32] = *parsed.ironwood().actions()[source_action_index]
+        .spend()
+        .rk();
+    replace_unique_field(pczt_bytes, &original, &replacement, |candidate| {
+        let actual: [u8; 32] = *candidate.ironwood().actions()[action_index].spend().rk();
+        actual == replacement
+    })
+    .context("replace action randomized key")
+}
+
+fn replace_unique_field(
+    pczt_bytes: &[u8],
+    original: &[u8],
+    replacement: &[u8],
+    predicate: impl Fn(&Pczt) -> bool,
+) -> Result<Vec<u8>> {
+    ensure!(original.len() == replacement.len(), "field lengths differ");
+    for index in 0..=pczt_bytes.len().saturating_sub(original.len()) {
+        if &pczt_bytes[index..index + original.len()] != original {
+            continue;
+        }
+        let mut candidate = pczt_bytes.to_vec();
+        candidate[index..index + replacement.len()].copy_from_slice(replacement);
+        let Ok(parsed) = Pczt::parse(&candidate) else {
+            continue;
+        };
+        if predicate(&parsed)
+            && parsed
+                .clone()
+                .serialize()
+                .is_ok_and(|canonical| canonical == candidate)
+        {
+            return Ok(candidate);
+        }
+    }
+    bail!("could not replace serialized PCZT field")
+}
+
+pub fn mutate_transaction_version(pczt_bytes: &[u8], version: u32) -> Result<Vec<u8>> {
+    find_single_byte_mutation(pczt_bytes, |candidate| {
+        *candidate.global().tx_version() == version
+    })
+    .context("find single-byte transaction-version mutation")
+}
+
+pub fn mutate_consensus_branch(pczt_bytes: &[u8], branch_id: u32) -> Result<Vec<u8>> {
+    find_single_byte_mutation(pczt_bytes, |candidate| {
+        *candidate.global().consensus_branch_id() == branch_id
+    })
+    .context("find single-byte consensus-branch mutation")
+}
+
+pub fn mutate_expiry_height(pczt_bytes: &[u8], expiry_height: u32) -> Result<Vec<u8>> {
+    find_single_byte_mutation(pczt_bytes, |candidate| {
+        *candidate.global().expiry_height() == expiry_height
+    })
+    .context("find single-byte expiry-height mutation")
+}
+
+/// Duplicates the v2 Ironwood bundle into the Orchard slot. The resulting
+/// encoding is canonical and parseable, while global policy must reject the
+/// mixed unsupported pool before either bundle is resolved.
+pub fn add_unsupported_orchard_pool(pczt_bytes: &[u8]) -> Result<Vec<u8>> {
+    const V2_HEADER: &[u8; 8] = b"PCZT\x02\x00\x00\x00";
+    ensure!(
+        pczt_bytes.starts_with(V2_HEADER),
+        "unsupported-pool mutation requires a v2 PCZT"
+    );
+    let parsed = Pczt::parse(pczt_bytes)
+        .map_err(|error| anyhow::anyhow!("parse baseline v2 PCZT: {error:?}"))?;
+    let global = postcard::to_allocvec(parsed.global()).context("encode PCZT global")?;
+    let bundle_options = V2_HEADER.len() + global.len();
+    ensure!(
+        pczt_bytes.get(bundle_options..bundle_options + 4) == Some(&[0, 0, 0, 1]),
+        "baseline v2 PCZT must have only its Ironwood option populated"
+    );
+    let ironwood_bundle = &pczt_bytes[bundle_options + 4..];
+    let mut mutated = pczt_bytes[..bundle_options].to_vec();
+    mutated.extend_from_slice(&[0, 0, 1]);
+    mutated.extend_from_slice(ironwood_bundle);
+    mutated.push(1);
+    mutated.extend_from_slice(ironwood_bundle);
+    let parsed = Pczt::parse(&mutated)
+        .map_err(|error| anyhow::anyhow!("parse mixed-pool PCZT: {error:?}"))?;
+    ensure!(
+        parsed.has_data_in_pool(zcash_protocol::PoolType::ORCHARD)
+            && parsed.has_data_in_pool(zcash_protocol::PoolType::IRONWOOD),
+        "mixed-pool mutation did not populate both shielded pools"
+    );
+    ensure!(
+        parsed
+            .serialize()
+            .is_ok_and(|canonical| canonical == mutated),
+        "mixed-pool mutation is not canonical"
+    );
+    Ok(mutated)
+}
+
+fn find_single_byte_mutation(
+    pczt_bytes: &[u8],
+    predicate: impl Fn(&Pczt) -> bool,
+) -> Result<Vec<u8>> {
+    for index in 0..pczt_bytes.len() {
+        for replacement in 0..=u8::MAX {
+            if replacement == pczt_bytes[index] {
+                continue;
+            }
+            let mut candidate = pczt_bytes.to_vec();
+            candidate[index] = replacement;
+            let Ok(parsed) = Pczt::parse(&candidate) else {
+                continue;
+            };
+            if predicate(&parsed)
+                && parsed
+                    .clone()
+                    .serialize()
+                    .is_ok_and(|canonical| canonical == candidate)
+            {
+                return Ok(candidate);
+            }
+        }
+    }
+    bail!("no canonical single-byte PCZT mutation matched the predicate")
+}
+
+#[derive(Deserialize)]
+struct GlobalWire {
+    _tx_version: u32,
+    _version_group_id: u32,
+    _consensus_branch_id: u32,
+    _fallback_lock_time: Option<u32>,
+    _expiry_height: u32,
+    _coin_type: u32,
+    tx_modifiable: u8,
+    _proprietary: BTreeMap<String, Vec<u8>>,
+}
+
+fn decode_global_wire(pczt: &Pczt) -> Result<GlobalWire> {
+    let encoded = postcard::to_allocvec(pczt.global()).context("encode PCZT global")?;
+    postcard::from_bytes(&encoded).context("decode PCZT global")
+}
+
+pub fn build_fixture() -> Result<FixtureBuild> {
+    build_fixture_variant(FixtureVariant::Normal, true)
+}
+
+pub fn build_nonowned_change_fixture() -> Result<FixtureBuild> {
+    build_fixture_variant(FixtureVariant::NonownedChange, false)
+}
+
+pub fn build_nonowned_input_fixture() -> Result<FixtureBuild> {
+    build_fixture_variant(FixtureVariant::NonownedInput, false)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FixtureVariant {
+    Normal,
+    NonownedChange,
+    NonownedInput,
+}
+
+fn build_fixture_variant(variant: FixtureVariant, create_proof: bool) -> Result<FixtureBuild> {
+    let params = TEST_NETWORK;
+    let coin_type = params.network_type().coin_type();
+    ensure!(coin_type == 1, "synthetic test-network coin type changed");
+    let account = zip32::AccountId::ZERO;
+    let account_ufvk =
+        zcash_keys::keys::UnifiedSpendingKey::from_seed(&params, &SYNTHETIC_SENDER_SEED, account)
+            .map_err(|e| anyhow::anyhow!("derive synthetic unified spending key: {e:?}"))?
+            .to_unified_full_viewing_key()
+            .encode(&params);
+
+    let sender_sk =
+        orchard::keys::SpendingKey::from_zip32_seed(&SYNTHETIC_SENDER_SEED, coin_type, account)
+            .map_err(|e| anyhow::anyhow!("derive synthetic sender key: {e:?}"))?;
+    let sender_fvk = orchard::keys::FullViewingKey::from(&sender_sk);
+    let sender_address = sender_fvk.address_at(0u32, orchard::keys::Scope::External);
+    let sender_address_encoded =
+        zcash_keys::address::UnifiedAddress::from_receivers(Some(sender_address), None, None)
+            .expect("an Orchard receiver forms a unified address")
+            .encode(&params);
+
+    let recipient_sk =
+        orchard::keys::SpendingKey::from_zip32_seed(&SYNTHETIC_RECIPIENT_SEED, coin_type, account)
+            .map_err(|e| anyhow::anyhow!("derive synthetic recipient key: {e:?}"))?;
+    let recipient_fvk = orchard::keys::FullViewingKey::from(&recipient_sk);
+    let spending_fvk = if variant == FixtureVariant::NonownedInput {
+        recipient_fvk.clone()
+    } else {
+        sender_fvk.clone()
+    };
+    let spending_ivk = spending_fvk.to_ivk(orchard::keys::Scope::External);
+    let spending_address = spending_fvk.address_at(0u32, orchard::keys::Scope::External);
+    let recipient = recipient_fvk.address_at(7u32, orchard::keys::Scope::External);
+    let recipient_address_encoded =
+        zcash_keys::address::UnifiedAddress::from_receivers(Some(recipient), None, None)
+            .expect("an Orchard receiver forms a unified address")
+            .encode(&params);
+    let change_recipient = if variant == FixtureVariant::NonownedChange {
+        recipient_fvk.address_at(1u32, orchard::keys::Scope::Internal)
+    } else {
+        sender_fvk.address_at(1u32, orchard::keys::Scope::Internal)
+    };
+    let change_address_encoded =
+        zcash_keys::address::UnifiedAddress::from_receivers(Some(change_recipient), None, None)
+            .expect("an Orchard receiver forms a unified address")
+            .encode(&params);
+    ensure!(
+        recipient != sender_address,
+        "external recipient must be a distinct account"
+    );
+
+    let mut note_rng = StdRng::from_seed([0x4e; 32]);
+    let note = {
+        let version = orchard::bundle::BundleVersion::ironwood_v3();
+        let mut builder = orchard::builder::Builder::new(
+            orchard::builder::BundleType::DEFAULT,
+            version,
+            version.default_flags(),
+            orchard::Anchor::empty_tree(),
+        )
+        .expect("the pinned Ironwood bundle configuration is valid");
+        builder
+            .add_output(
+                None,
+                spending_address,
+                orchard::value::NoteValue::from_raw(INPUT_VALUE),
+                Memo::Empty.encode().into_bytes(),
+            )
+            .context("build synthetic funding note")?;
+        let (bundle, metadata) = builder
+            .build::<i64>(&mut note_rng)
+            .context("build synthetic funding bundle")?
+            .context("synthetic funding bundle is non-empty")?;
+        let action = &bundle.actions()[metadata.output_action_index(0).unwrap()];
+        let domain = orchard::note_encryption::IronwoodDomain::for_action(action);
+        let (note, _, _) = try_note_decryption(&domain, &spending_ivk.prepare(), action)
+            .context("decrypt synthetic funding note")?;
+        ensure!(
+            note.version() == orchard::note::NoteVersion::V3,
+            "fixture input must be an Ironwood V3 note"
+        );
+        note
+    };
+
+    let (anchor, merkle_path) = {
+        let cmx: orchard::note::ExtractedNoteCommitment = note.commitment().into();
+        let leaf = MerkleHashOrchard::from_cmx(&cmx);
+        let mut tree =
+            ShardTree::<_, 32, 16>::new(MemoryShardStore::<MerkleHashOrchard, u32>::empty(), 100);
+        tree.append(leaf, Retention::Marked)
+            .context("append synthetic note commitment")?;
+        tree.checkpoint(TARGET_HEIGHT - 1)
+            .context("checkpoint synthetic Ironwood tree")?;
+        let path = tree
+            .witness_at_checkpoint_depth(0.into(), 0)
+            .context("read synthetic witness")?
+            .context("synthetic witness exists")?;
+        (path.root(leaf).into(), path.into())
+    };
+
+    let mut builder = Builder::new(
+        params,
+        TARGET_HEIGHT.into(),
+        BuildConfig::Standard {
+            sapling_anchor: None,
+            orchard_anchor: None,
+            ironwood_anchor: Some(anchor),
+            orchard_padding: BundlePadding::DEFAULT,
+            ironwood_padding: BundlePadding::DEFAULT,
+        },
+    );
+    builder
+        .add_ironwood_spend::<zip317::FeeError>(spending_fvk.clone(), note, merkle_path)
+        .map_err(|e| anyhow::anyhow!("add synthetic Ironwood spend: {e:?}"))?;
+    builder
+        .add_ironwood_output::<zip317::FeeError>(
+            Some(sender_fvk.to_ovk(orchard::keys::Scope::External)),
+            recipient,
+            Zatoshis::const_from_u64(EXTERNAL_VALUE),
+            MemoBytes::from_bytes(&padded_text_memo(EXTERNAL_MEMO_TEXT))
+                .expect("synthetic memo has the required length"),
+        )
+        .map_err(|e| anyhow::anyhow!("add external Ironwood output: {e:?}"))?;
+    builder
+        .add_ironwood_output::<zip317::FeeError>(
+            Some(sender_fvk.to_ovk(orchard::keys::Scope::Internal)),
+            change_recipient,
+            Zatoshis::const_from_u64(CHANGE_VALUE),
+            MemoBytes::empty(),
+        )
+        .map_err(|e| anyhow::anyhow!("add Ironwood change output: {e:?}"))?;
+
+    let mut tx_rng = StdRng::from_seed([0x54; 32]);
+    let PcztResult {
+        pczt_parts,
+        ironwood_meta,
+        ..
+    } = builder
+        .build_for_pczt(&mut tx_rng, &zip317::FeeRule::standard())
+        .map_err(|e| anyhow::anyhow!("build synthetic PCZT parts: {e:?}"))?;
+    ensure!(
+        pczt_parts.version == zcash_primitives::transaction::TxVersion::V6,
+        "fixture must use transaction V6"
+    );
+    ensure!(
+        pczt_parts.consensus_branch_id == zcash_protocol::consensus::BranchId::Nu6_3,
+        "fixture must use the NU6.3 branch"
+    );
+
+    let spend_index = ironwood_meta
+        .spend_action_index(0)
+        .context("real Ironwood spend action index")?;
+    let external_output_index = ironwood_meta
+        .output_action_index(0)
+        .context("external Ironwood output action index")?;
+    let change_output_index = ironwood_meta
+        .output_action_index(1)
+        .context("change Ironwood output action index")?;
+    let created = Creator::build_from_parts(pczt_parts).context("create base PCZT")?;
+    let dummy_action_index = (0..created.ironwood().actions().len())
+        .find(|index| *index != spend_index)
+        .context("padded dummy action index")?;
+    let dummy_spending_key = *created.ironwood().actions()[dummy_action_index]
+        .spend()
+        .dummy_sk()
+        .as_ref()
+        .context("padded action carries its dummy spending key before IO finalization")?;
+    let pczt = IoFinalizer::new(created)
+        .finalize_io()
+        .map_err(|e| anyhow::anyhow!("finalize base PCZT IO: {e:?}"))?;
+    let pczt = Updater::new(pczt)
+        .update_ironwood_with(|mut updater| {
+            updater.update_action_with(external_output_index, |mut action| {
+                action.set_output_user_address(recipient_address_encoded.clone());
+                Ok(())
+            })?;
+            if variant == FixtureVariant::NonownedChange {
+                updater.update_action_with(change_output_index, |mut action| {
+                    action.set_output_user_address(change_address_encoded.clone());
+                    Ok(())
+                })?;
+            }
+            Ok(())
+        })
+        .map_err(|e| anyhow::anyhow!("attach user-facing output addresses: {e:?}"))?
+        .finish();
+    ensure!(
+        pczt.orchard().actions().is_empty(),
+        "Orchard pool is excluded"
+    );
+    ensure!(
+        pczt.ironwood().actions().len() == 2,
+        "expected two padded Ironwood actions"
+    );
+    let unsigned = pczt
+        .ironwood()
+        .actions()
+        .iter()
+        .enumerate()
+        .filter(|(_, action)| action.spend().spend_auth_sig().is_none())
+        .map(|(action_index, _)| ActionLocation {
+            pool: Pool::Ironwood,
+            action_index: action_index as u32,
+        })
+        .collect::<Vec<_>>();
+    ensure!(
+        unsigned
+            == vec![ActionLocation {
+                pool: Pool::Ironwood,
+                action_index: spend_index as u32,
+            }],
+        "IO finalization must preauthorize exactly the dummy spend"
+    );
+
+    let base_pczt = pczt
+        .clone()
+        .serialize()
+        .map_err(|e| anyhow::anyhow!("serialize base PCZT: {e:?}"))?;
+    let signer_pczt = zcash_client_backend::data_api::wallet::redact_pczt_for_signer(
+        &pczt,
+        zcash_client_backend::data_api::wallet::SignerView::Compact,
+    )
+    .serialize()
+    .map_err(|e| anyhow::anyhow!("serialize compact signer PCZT: {e:?}"))?;
+    let unsupported_batch_pczt =
+        zcash_client_backend::data_api::wallet::redact_pczt_for_batch_signer(&pczt)
+            .serialize()
+            .map_err(|e| anyhow::anyhow!("serialize unsupported batch signer PCZT: {e:?}"))?;
+    let effect_hash = txid_from_io_finalized_pczt(pczt.clone())?;
+
+    let proven_pczt = if create_proof {
+        prove_pczt(&base_pczt)?
+    } else {
+        Vec::new()
+    };
+
+    Ok(FixtureBuild {
+        base_pczt,
+        signer_pczt,
+        unsupported_batch_pczt,
+        proven_pczt,
+        expected_signing_actions: unsigned,
+        effect_hash: *effect_hash.as_ref(),
+        sender_address: sender_address_encoded,
+        recipient_address: recipient_address_encoded,
+        change_address: change_address_encoded,
+        account_ufvk,
+        dummy_spending_key,
+    })
+}
+
+/// Produces a fresh real Ironwood proof for an already IO-finalized fixture.
+/// Proof bytes are randomized; callers compare committed effects, not proof bytes.
+pub fn prove_pczt(base_pczt: &[u8]) -> Result<Vec<u8>> {
+    let pczt = Pczt::parse(base_pczt)
+        .map_err(|e| anyhow::anyhow!("parse base PCZT for proving: {e:?}"))?;
+    Prover::new(pczt)
+        .create_ironwood_proof(post_nu6_3_proving_key())
+        .map_err(|e| anyhow::anyhow!("create real Ironwood proof: {e:?}"))?
+        .finish()
+        .serialize()
+        .map_err(|e| anyhow::anyhow!("serialize proven PCZT: {e:?}"))
+}
+
+pub fn effect_hash(pczt_bytes: &[u8]) -> Result<[u8; 32]> {
+    let pczt = Pczt::parse(pczt_bytes)
+        .map_err(|e| anyhow::anyhow!("parse PCZT for effect hash: {e:?}"))?;
+    Ok(*txid_from_io_finalized_pczt(pczt)?.as_ref())
+}
+
+fn padded_text_memo(text: &str) -> [u8; 512] {
+    MemoBytes::from_bytes(text.as_bytes())
+        .expect("synthetic text memo fits")
+        .into_bytes()
+}
+
+fn post_nu6_3_proving_key() -> &'static orchard::circuit::ProvingKey {
+    static KEY: OnceLock<orchard::circuit::ProvingKey> = OnceLock::new();
+    KEY.get_or_init(|| {
+        orchard::circuit::ProvingKey::build(orchard::circuit::OrchardCircuitVersion::PostNu6_3)
+    })
+}
+
+pub(crate) fn txid_from_io_finalized_pczt(
+    pczt: Pczt,
+) -> std::result::Result<TxId, crate::finalization::HostVerificationError> {
+    if pczt.global().inputs_modifiable()
+        || pczt.global().outputs_modifiable()
+        || pczt.global().shielded_modifiable()
+    {
+        return Err(crate::finalization::HostVerificationError::InvalidPczt(
+            "PCZT IO is not finalized".to_string(),
+        ));
+    }
+    let effects = pczt
+        .into_effects()
+        .map_err(|e| crate::finalization::HostVerificationError::InvalidPczt(format!("{e:?}")))?;
+    let parts = effects.digest(TxIdDigester);
+    Ok(to_txid(
+        effects.version(),
+        effects.consensus_branch_id(),
+        &parts,
+    ))
+}
+
+pub fn sha256(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
+pub fn signature_locations(signatures: &[SpendAuthSignature]) -> Result<Vec<ActionLocation>> {
+    let mut locations = Vec::with_capacity(signatures.len());
+    for signature in signatures {
+        let pool = match signature.value_pool() {
+            orchard::ValuePool::Orchard => Pool::Orchard,
+            orchard::ValuePool::Ironwood => Pool::Ironwood,
+        };
+        let action_index = u32::try_from(signature.action_index())
+            .context("signature action index exceeds u32")?;
+        let location = ActionLocation { pool, action_index };
+        if locations.contains(&location) {
+            bail!("duplicate signature location {location:?}");
+        }
+        locations.push(location);
+    }
+    Ok(locations)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn real_fixture_has_required_ordinary_send_shape() {
+        let fixture = build_fixture().unwrap();
+        let base = Pczt::parse(&fixture.base_pczt).unwrap();
+        let signer = Pczt::parse(&fixture.signer_pczt).unwrap();
+        let proven = Pczt::parse(&fixture.proven_pczt).unwrap();
+
+        assert_eq!(*base.global().tx_version(), 6);
+        assert_eq!(base.ironwood().actions().len(), 2);
+        assert_eq!(fixture.expected_signing_actions.len(), 1);
+        assert!(signer.ironwood().anchor().is_none());
+        assert!(pczt::roles::signer::Signer::new(signer.clone()).is_ok());
+        assert!(
+            signer
+                .ironwood()
+                .actions()
+                .iter()
+                .any(|action| action.spend().spend_auth_sig().is_some())
+        );
+        assert!(proven.ironwood().zkproof().is_some());
+    }
+
+    #[test]
+    fn signature_location_extraction_rejects_duplicates() {
+        let fixture = build_fixture().unwrap();
+        let base = Pczt::parse(&fixture.base_pczt).unwrap();
+        let index = fixture.expected_signing_actions[0].action_index as usize;
+        let signature =
+            SpendAuthSignature::from_parts(orchard::ValuePool::Ironwood, index, [0; 64]);
+        assert!(signature_locations(&[signature.clone(), signature]).is_err());
+        assert_eq!(
+            signature_locations(&[SpendAuthSignature::from_parts(
+                orchard::ValuePool::Ironwood,
+                index,
+                [0; 64],
+            )])
+            .unwrap(),
+            fixture.expected_signing_actions
+        );
+        assert_eq!(base.ironwood().actions().len(), 2);
+    }
+}

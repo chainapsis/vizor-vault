@@ -1,0 +1,10 @@
+{
+  "expected_core_display": "invalid transaction balance",
+  "expected_core_error": "InvalidBalance",
+  "expected_stage": "seal_core::validate_signing_request",
+  "mutation": "set the declared Ironwood value_sum to fee + 1 while retaining the verified notes",
+  "name": "value-sum-positive-mismatch",
+  "pczt_artifact": "negative/value-sum-positive-mismatch.pczt",
+  "request_artifact": "negative/value-sum-positive-mismatch-request.cbor",
+  "request_digest": "b8dc269c44d5621f36ec30f1587578b14d0a90b9d672381bb5aa6c69983317ea"
+}

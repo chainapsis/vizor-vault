@@ -1,0 +1,12 @@
+{
+  "expected_host_display": "upstream rejected a spend authorization signature: IronwoodSign(InvalidExternalSignature)",
+  "expected_host_error": "InvalidSignature(\"IronwoodSign(InvalidExternalSignature)\")",
+  "mutation": "sign a canonical expiry-height + 1 request, then bind that valid signature to the original request and review fields",
+  "name": "foreign-request-signature-response",
+  "original_request_digest": "d6049c88601d9606fa1382805c4721a94d5cfa460e5410dc3f4610e2cc4c3658",
+  "protocol_decode": "accepted",
+  "source_pczt_artifact": "negative/foreign-request-signature-source.pczt",
+  "source_request_artifact": "negative/foreign-request-signature-source-request.cbor",
+  "source_request_digest": "6e56daf9173dc9733585cb0a78a25a40d9af9a0dafc776c377039969752c7bf3",
+  "wire_artifact": "negative/foreign-request-signature-response.cbor"
+}

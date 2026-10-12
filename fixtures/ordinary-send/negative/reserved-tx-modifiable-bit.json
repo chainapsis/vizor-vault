@@ -1,0 +1,10 @@
+{
+  "expected_core_display": "transaction remains modifiable",
+  "expected_core_error": "ModifiableTransaction",
+  "expected_stage": "seal_core::validate_signing_request",
+  "mutation": "set reserved global tx_modifiable bit 3",
+  "name": "reserved-tx-modifiable-bit",
+  "pczt_artifact": "negative/reserved-tx-modifiable-bit.pczt",
+  "request_artifact": "negative/reserved-tx-modifiable-bit-request.cbor",
+  "request_digest": "1bad527287fe9953e54c8fbabacd83f3b49f14b08b92d6849303b22cf183631b"
+}

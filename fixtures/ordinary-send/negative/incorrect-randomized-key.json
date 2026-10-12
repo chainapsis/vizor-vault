@@ -1,0 +1,10 @@
+{
+  "expected_core_display": "invalid PCZT: Custom(\"action 0: invalid rk: spend's `fvk` and `alpha` do not match `rk`\")",
+  "expected_core_error": "InvalidPczt(\"Custom(\\\"action 0: invalid rk: spend's `fvk` and `alpha` do not match `rk`\\\")\")",
+  "expected_stage": "seal_core::validate_signing_request",
+  "mutation": "replace the real spend randomized key with the padded action's valid randomized key",
+  "name": "incorrect-randomized-key",
+  "pczt_artifact": "negative/incorrect-randomized-key.pczt",
+  "request_artifact": "negative/incorrect-randomized-key-request.cbor",
+  "request_digest": "ba7cf2e8dd85488bf32671c11dba7470da345c0893f8bcd37eb19cb23f260da1"
+}

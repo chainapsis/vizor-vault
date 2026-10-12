@@ -1,0 +1,10 @@
+{
+  "expected_core_display": "unsupported consensus branch",
+  "expected_core_error": "UnsupportedConsensusBranch",
+  "expected_stage": "seal_core::validate_signing_request",
+  "mutation": "replace the NU6.3 consensus branch ID with a distinct branch ID",
+  "name": "unsupported-consensus-branch",
+  "pczt_artifact": "negative/unsupported-consensus-branch.pczt",
+  "request_artifact": "negative/unsupported-consensus-branch-request.cbor",
+  "request_digest": "d08cb6674c0d404e649bbe53d94a05943780e27d0aee7f29911e334baa776a38"
+}

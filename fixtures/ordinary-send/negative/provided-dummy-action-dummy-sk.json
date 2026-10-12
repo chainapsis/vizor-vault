@@ -1,0 +1,10 @@
+{
+  "expected_core_display": "invalid PCZT: Custom(\"action 1: signer view contains dummy spending key\")",
+  "expected_core_error": "InvalidPczt(\"Custom(\\\"action 1: signer view contains dummy spending key\\\")\")",
+  "expected_stage": "seal_core::validate_signing_request",
+  "mutation": "insert a valid dummy_sk into the preauthorized padded action",
+  "name": "provided-dummy-action-dummy-sk",
+  "pczt_artifact": "negative/provided-dummy-action-dummy-sk.pczt",
+  "request_artifact": "negative/provided-dummy-action-dummy-sk-request.cbor",
+  "request_digest": "00f336f9fbc76de30db43c0ffe87133c28bcf64cce066f6ed938d478d8dcf0e1"
+}
