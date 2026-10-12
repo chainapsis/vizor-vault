@@ -36,6 +36,9 @@ artifacts/
 !/docs/SECURITY.md
 !/docs/G1_REFERENCE.md
 !/docs/G2_MOBILE.md
+!/docs/QR_TRANSPORT.md
+!/docs/COMPANION_INTEGRATION.md
+!/docs/PRODUCT_ACCEPTANCE.md
 
 # Dependency lockfiles are versioned once their build systems exist.
 

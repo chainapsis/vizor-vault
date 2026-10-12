@@ -4,7 +4,7 @@ Repository: [chainapsis/vizor-offline-wallet-poc](https://github.com/chainapsis/
 
 This PoC explores a separate offline Zcash signing app that communicates with Vizor through QR codes. The confirmed **signet ring** concept shares Vizor's medieval setting and complements Vizor's helmet. The product name is undecided: **Seal was tentative**, and `vizor-offline` is a proposed neutral development label.
 
-The project contains the **G1 Rust core and protocol reference** using synthetic fixtures: independent transaction review and signing, bounded CBOR/UR transport, receiving-address verification, and a host that verifies signatures against the original PCZT and generates real proofs and final transactions. G2.1 adds a synthetic Flutter Android/iOS review prototype, one native Rust session owner and disposable platform capability probes. There is no real vault, mobile signing authorization, physical-device validation, completed security audit or verified distribution lane.
+The project contains the **G1 Rust core and protocol reference** using synthetic fixtures: independent transaction review and signing, bounded CBOR/UR transport, receiving-address verification, and a host that verifies signatures against the original PCZT and generates real proofs and final transactions. G2.1 adds a synthetic Flutter Android/iOS review prototype, one native Rust session owner and disposable platform capability probes. The subsequent QR software milestone adds native camera adapters and a bounded scan-to-review path with an online-only synthetic QR display. There is no real vault, mobile signing authorization, physical-device validation, completed security audit or verified distribution lane.
 
 ## Start here
 
@@ -12,9 +12,12 @@ The project contains the **G1 Rust core and protocol reference** using synthetic
 - [Security and key lifecycle](docs/SECURITY.md): trust assumptions, custody, backup, recovery, installation, and updates.
 - [G1 reference contract](docs/G1_REFERENCE.md): pinned compatibility baseline, supported software profile, assurance matrix, transport, and native boundary.
 - [G2 mobile contract](docs/G2_MOBILE.md): implemented native session, platform probes, review UI, build checks and remaining custody requirements.
+- [QR transport](docs/QR_TRANSPORT.md): synthetic camera review, bounded native scan sessions and online-only QR display.
+- [Private companion integration](docs/COMPANION_INTEGRATION.md): planned private patch storage, no-remote local assembly and paired-revision verification.
+- [Product acceptance](docs/PRODUCT_ACCEPTANCE.md): per-platform custody, signing, UX, distribution and physical release requirements.
 - [AGENTS.md](AGENTS.md): instructions for agents working in this repository.
 
-Only product and technical specifications under `docs/` are versioned. The `.gitignore` allowlist includes `ARCHITECTURE.md`, `SECURITY.md`, `G1_REFERENCE.md`, and `G2_MOBILE.md`. Goals, execution plans, review reports, and research notes remain local and are not required to read a fresh checkout.
+Only product and technical specifications under `docs/` are versioned. The `.gitignore` explicitly allows the specifications linked above. Goals, execution plans, review reports, and research notes remain local and are not required to read a fresh checkout.
 
 ## Current decisions
 
@@ -52,6 +55,7 @@ python3 scripts/check-clean-source.py
 bash scripts/verify-g2.sh host
 bash scripts/verify-g2.sh android
 bash scripts/verify-g2.sh ios
+bash scripts/verify-qr.sh host
 ```
 
 On macOS, `bash scripts/verify-g1.sh` combines formatting, tests, Clippy, the independently selected signer dependency graph, dependency-pin inspection, a measured real proof, and a source-only rebuild with a fresh target directory. Local execution logs and measurement records are ignored artifacts; the fixture manifest and tests preserve the expected reference behavior. A successful software run does not establish mobile custody or chain acceptance.

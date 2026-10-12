@@ -1,0 +1,76 @@
+# Synthetic QR Review Transport
+
+The mobile prototype accepts a QR signing request for its **bundled synthetic test account** and derives the existing immutable native review. It has no vault, spending seed, authorization, signing response or production account pairing. The product name remains undecided. The camera adapters compile for Android and iOS; physical scan usability and supported-device limits require later measurements.
+
+## Data and ownership
+
+The online-only `seal-test-host qr-fixture` command reads the frozen synthetic request compiled into the host, wraps it with the existing canonical `ur:bytes` encoder, and writes six primary fragments using a 250-byte maximum fragment-data setting. It renders black square modules on white with a four-module quiet zone, error-correction level M and four-pixel modules. These are software test settings, not measured camera limits.
+
+```bash
+cargo run --locked -p seal-test-host -- qr-fixture
+open artifacts/qr-fixture/index.html
+```
+
+The local HTML display embeds all generated SVGs and cycles primary fragments every 250 ms. Pause/resume is explicit; hiding the document pauses animation. It has no network dependencies, request upload, camera access, signature generation or broadcast. SVG, PGM rasters and the frame manifest remain ignored local artifacts. The host-only `qrcode` dependency is pinned to 0.14.1 with SVG only, outside the independently selected mobile graph. See its [rendering API](https://docs.rs/qrcode/0.14.1/qrcode/render/struct.Renderer.html) and [source/license](https://github.com/kennytm/qrcode-rust).
+
+On the prototype, select **Scan QR request**. Camera permission is requested before creating a scan session. An OS permission prompt may temporarily make the app inactive. The UI stays covered and waits for an active app before creating a native scan; no request session exists during the prompt. Actual background/hidden/detached transitions discard this intent. An interrupted scan is never automatically resumed. The local fixture-load action remains available for development without a camera.
+
+The camera preview and raw image/QR decoding stay native. Only a bounded native progress/review/error response crosses into Flutter. Flutter never receives raw frames or fragments. The offline app does not sync, contact RPC, prove, finalize or broadcast.
+
+## Native scan contract
+
+The existing process-wide Rust owner and C ABI/JNI are reused; there is no second Rust request owner. Android camera admission metadata only binds a view and lifecycle generation to the existing native handle. The strict JSON API adds:
+
+```json
+{"op":"scanbegin","account":"<bundled synthetic AccountExport CBOR hex>"}
+{"op":"scanframe","handle":"<64 lowercase hex characters>","fragment":"ur:bytes/..."}
+```
+
+`scanbegin` verifies a testnet AccountExport and local account context, captures the monotonic start time, and returns `ok`, a random opaque `handle`, and `status:"scanning"`. The app supplies its frozen local account; an incoming QR cannot replace it. The native API is a review prototype and is not proof that a user controls that account's spending key.
+
+`scanframe` returns native `status:"incomplete"` or `"duplicate"`, `uniqueFragments`, and `expectedFragments` with the same handle. These counts describe transport progress, not a guaranteed completion percentage. Completion accepts only a canonical SigningRequest, validates its account/network/policy/PCZT, and returns the existing review and three bindings. It retains **the same handle and original deadline**. No request or PCZT is returned to Dart.
+
+Owner states are Idle, Scanning and Reviewing. Exactly one scan or review exists. Existing `open` and a second `scanbegin` fail while occupied. Existing `cancel` targets either state by exact handle; `reset` clears the owner for lifecycle cleanup. A wrong handle never discards another session. Extra camera frames after completion cannot modify the review. Malformed transport, resource-limit failure, wrong completed message type or transaction validation failure discard the matched accumulator and invalidate its handle. Native error codes contain no payload details.
+
+The 120-second lifetime begins at `scanbegin`, includes frame accumulation and review, and never extends on a frame, duplicate, completion or repeated review. Native dispatch enforces expiry; the Flutter timer begins before awaiting native begin so bridge latency cannot extend visible lifetime. Cancel, inactive/background, timeout and disposal remove the camera and invalidate pending UI callbacks. Native platform lifecycle gates independently reject stale/background calls.
+
+## Bounds
+
+The [reference protocol](G1_REFERENCE.md) remains authoritative for canonical framing, envelope and transaction parsing. The scan path reuses `UrReassembler` without a Dart transport implementation or unbounded duplicate cache.
+
+| Limit | Current software cap |
+| --- | ---: |
+| QR fragment UTF-8 bytes | 4,096 |
+| Source parts | 128 |
+| Sequence number | 1,024 |
+| Accepted unique fragments | 256 |
+| Total ingest attempts, including duplicates | 512 |
+| Cumulative ingested fragment bytes | 512 KiB |
+| Envelope / PCZT | 70 KiB / 64 KiB |
+| Session lifetime, scan through review | 120 seconds |
+| Flutter native result | 128 KiB |
+
+The camera adapters close frame admission immediately on stop. Hardware capture shutdown uses asynchronous OS APIs; a framework startup already in progress must return before capture can stop, and physical sensor-off latency remains unverified. The camera adapters use local single-flight admission/backpressure; raw images cannot create an unbounded callback queue. Oversized/non-ASCII decoded input fails before Rust parsing. These caps bound software work and allocation; they have not been calibrated against the user's Samsung phone or a physical iPhone. There is no compression, alternate transport, protocol downgrade or blind-sign escape hatch.
+
+## Platform adapters and privacy
+
+Android uses pinned **CameraX 1.6.2** and **ZXing Core 3.5.4**, with QR-only decoding and latest-frame image analysis. Every accepted ImageProxy is closed. Camera permission is explicit, and preview disposal releases its own camera resources. The final release APK must contain only the reviewed permission/library allowlist, including CAMERA, and exclude INTERNET, Bluetooth, microphone and NFC permissions. Existing screen/overlay and backup protections still apply. CameraX and ZXing are Apache-2.0. Consult the [CameraX release notes](https://developer.android.com/jetpack/androidx/releases/camera), [analysis/backpressure API](https://developer.android.com/media/camera/camerax/analyze) and [ZXing release/source](https://github.com/zxing/zxing/releases/tag/zxing-3.5.4).
+
+iOS uses AVFoundation's [QR metadata output](https://developer.apple.com/documentation/avfoundation/avcapturemetadataoutput/metadataobjecttypes), `NSCameraUsageDescription`, and an explicit [permission request](https://developer.apple.com/documentation/avfoundation/requesting-authorization-to-capture-and-save-media). It adds no decoder SDK, microphone/photos permission or runtime model download. Native lifecycle tickets gate both Rust dispatch and response delivery. Existing background snapshot cover remains required. iOS has no general INTERNET-permission switch.
+
+Both adapters expose a `com.chainapsis.seal/camera` channel with no-argument `permission` returning a boolean. The native preview type is `com.chainapsis.seal/qr-camera`, created with the scan handle only. Its per-view channel `com.chainapsis.seal/qr-camera/<viewId>` starts only after Flutter installs its result handler and sends a no-argument `start`. Native `result` events contain bounded typed UTF-8 JSON, never image or fragment bytes. The no-argument `stop` command stops local capture even if platform-view destruction is deferred. View disposal stops local resources and detaches callbacks; it does not cancel a completed review. The controller and OS lifecycle boundary own native-session discard.
+
+No telemetry or ML Kit package is included. Google's [ML Kit data disclosure](https://developers.google.com/ml-kit/android-data-disclosure) describes diagnostics/usage collection; that SDK was not selected for this prototype. Static dependency/artifact inspection does not prove runtime network isolation, OS radio state or physical air gap.
+
+## Verification and remaining acceptance
+
+```bash
+bash scripts/verify-qr.sh host
+bash scripts/verify-qr.sh android
+bash scripts/verify-qr.sh ios
+SEAL_IOS_TEST_DESTINATION='platform=iOS Simulator,id=<simulator UDID>' bash scripts/verify-qr.sh ios-tests
+```
+
+The macOS host lane generates actual QR rasters, decodes them independently with Vision, compares each decoded fragment with its exact original, and sends those decoded strings through the real native C ABI to the frozen review and bindings. It exercises reordered/duplicate input, stale frames, malformed input and cancellation. Rust covers owner state transitions and adversarial framing/validation; Flutter covers permissions, progress, deadlines, stale results and narrow large-text layout. Android/iOS build, native test and final-artifact checks remain separate layers. Vision raster decoding is software evidence, not a camera or physical iOS test.
+
+Full integration remains outstanding: native custody/recovery and operation-bound authentication, true account export/import and birthday-height policy, a distinct Vizor signer kind and bounded companion adapter, signature verification against the original PCZT, separate Vizor regression checks, physical screen-to-camera exchange and maximum-size measurements, and test-chain submission with independent confirmation. Vizor's Keystone batch wire is different from this envelope; sharing PCZT/UR libraries does not establish application compatibility. No signed response is faked to bypass these requirements.

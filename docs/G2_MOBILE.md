@@ -1,6 +1,6 @@
 # Offline Signer Mobile Foundation Contract
 
-G2.1 provides a synthetic Android/iOS review prototype. It connects Flutter to the G1 validator through one native Rust session owner and probes platform primitives. It has no vault, recovery flow, seed access, authorization or signing operation. Full G2 custody acceptance and G3 camera/Vizor integration remain separate requirements.
+G2.1 provides a synthetic Android/iOS review prototype. It connects Flutter to the G1 validator through one native Rust session owner and probes platform primitives. It has no vault, recovery flow, seed access, authorization or signing operation. Full G2 custody acceptance and G3 camera/Vizor integration remain separate requirements. [QR_TRANSPORT.md](QR_TRANSPORT.md) describes the subsequent synthetic camera-review software milestone; it does not add custody or signing.
 
 ## Components and build profile
 
