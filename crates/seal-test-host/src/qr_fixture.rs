@@ -1,0 +1,143 @@
+//! Online-only QR display of the frozen synthetic signing request.
+
+use std::{fs, path::Path};
+
+use anyhow::{Context, Result, ensure};
+use qrcode::{Color, EcLevel, QrCode, render::svg};
+use seal_protocol::{Message, UrFragmentEncoder};
+use serde_json::json;
+
+const REQUEST: &[u8] = include_bytes!("../../../fixtures/ordinary-send/request.cbor");
+const MAX_FRAGMENT_DATA_BYTES: usize = 250;
+const SCALE: usize = 4;
+const QUIET: usize = 4;
+
+pub fn write_fixture(destination: &Path) -> Result<()> {
+    let message = Message::decode(REQUEST).context("decode frozen synthetic request")?;
+    ensure!(
+        matches!(message, Message::SigningRequest(_)),
+        "expected signing request"
+    );
+    let mut encoder = UrFragmentEncoder::new(&message, MAX_FRAGMENT_DATA_BYTES)?;
+    let count = encoder.fragment_count();
+    let mut frames = Vec::with_capacity(count);
+    let mut images = Vec::with_capacity(count);
+    fs::create_dir_all(destination)?;
+    for index in 0..count {
+        let fragment = encoder.next_fragment()?;
+        let code = QrCode::with_error_correction_level(fragment.as_bytes(), EcLevel::M)?;
+        let image = code
+            .render::<svg::Color>()
+            .dark_color(svg::Color("#000000"))
+            .light_color(svg::Color("#ffffff"))
+            .quiet_zone(true)
+            .module_dimensions(SCALE as u32, SCALE as u32)
+            .build();
+        let file = format!("frame-{index:03}");
+        fs::write(destination.join(format!("{file}.svg")), &image)?;
+        fs::write(destination.join(format!("{file}.pgm")), raster(&code))?;
+        frames.push(fragment);
+        images.push(image);
+    }
+    fs::write(
+        destination.join("frames.json"),
+        serde_json::to_vec_pretty(&json!({
+            "synthetic": true, "message": "SigningRequest", "maxFragmentDataBytes": MAX_FRAGMENT_DATA_BYTES,
+            "cadenceMs": 250, "quietZoneModules": QUIET, "moduleScale": SCALE,
+            "frames": frames,
+        }))?,
+    )?;
+    let data = serde_json::to_string(&images)?;
+    let html = format!(
+        r##"<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Synthetic QR request</title>
+<style>body{{font:16px system-ui;max-width:760px;margin:24px auto;padding:0 16px;background:#fff;color:#000}}#qr{{max-width:640px}}svg{{width:100%;height:auto;shape-rendering:crispEdges}}button{{font:inherit;padding:8px 16px}}</style>
+<h1>Synthetic QR request</h1>
+<p>Frozen test account only. No signing or funds. Scan with the offline review prototype.</p>
+<div id="qr"></div><p id="status"></p><button id="pause">Pause</button>
+<script>
+const frames={data}; let index=0, paused=false;
+function draw(){{document.getElementById('qr').innerHTML=frames[index];document.getElementById('status').textContent=`Frame ${{index+1}} / ${{frames.length}} · 250 ms`;}}
+document.getElementById('pause').onclick=()=>{{paused=!paused;document.getElementById('pause').textContent=paused?'Resume':'Pause';}};
+document.addEventListener('visibilitychange',()=>{{if(document.hidden){{paused=true;document.getElementById('pause').textContent='Resume';}}}});
+draw();setInterval(()=>{{if(!paused&&!document.hidden){{index=(index+1)%frames.length;draw();}}}},250);
+</script>"##
+    );
+    fs::write(destination.join("index.html"), html)?;
+    println!(
+        "Wrote {count} synthetic QR frames and local display to {}",
+        destination.display()
+    );
+    Ok(())
+}
+
+fn raster(code: &QrCode) -> Vec<u8> {
+    let modules = code.width();
+    let width = (modules + 2 * QUIET) * SCALE;
+    let mut image = format!("P5\n{width} {width}\n255\n").into_bytes();
+    for y in 0..width {
+        for x in 0..width {
+            let mx = x / SCALE;
+            let my = y / SCALE;
+            let dark = mx >= QUIET
+                && my >= QUIET
+                && mx < modules + QUIET
+                && my < modules + QUIET
+                && code[(mx - QUIET, my - QUIET)] == Color::Dark;
+            image.push(if dark { 0 } else { 255 });
+        }
+    }
+    image
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use seal_protocol::{ReceiveStatus, UrReassembler};
+    use std::time::Duration;
+
+    #[test]
+    fn generated_frames_reassemble_exact_frozen_request_and_have_white_quiet_zone() {
+        let destination = tempfile::tempdir().unwrap();
+        write_fixture(destination.path()).unwrap();
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(destination.path().join("frames.json")).unwrap())
+                .unwrap();
+        let frames = manifest["frames"].as_array().unwrap();
+        assert!(frames.len() > 1);
+        let mut receiver = UrReassembler::new();
+        for (index, frame) in frames.iter().enumerate() {
+            let frame = frame.as_str().unwrap();
+            let status = receiver.receive(frame, Duration::ZERO).unwrap();
+            if index + 1 == frames.len() {
+                let ReceiveStatus::Complete(message) = status else {
+                    panic!("not complete")
+                };
+                assert_eq!(message.encode().unwrap(), REQUEST);
+            }
+            let code = QrCode::with_error_correction_level(frame.as_bytes(), EcLevel::M).unwrap();
+            let pgm = fs::read(destination.path().join(format!("frame-{index:03}.pgm"))).unwrap();
+            let width = (code.width() + 2 * QUIET) * SCALE;
+            let header = format!("P5\n{width} {width}\n255\n");
+            assert!(pgm.starts_with(header.as_bytes()));
+            let pixels = &pgm[header.len()..];
+            assert_eq!(pixels.len(), width * width);
+            for y in 0..width {
+                for x in 0..width {
+                    let pixel = pixels[y * width + x];
+                    assert!(pixel == 0 || pixel == 255);
+                    if x < QUIET * SCALE
+                        || y < QUIET * SCALE
+                        || x >= width - QUIET * SCALE
+                        || y >= width - QUIET * SCALE
+                    {
+                        assert_eq!(pixel, 255);
+                    }
+                }
+            }
+        }
+    }
+}

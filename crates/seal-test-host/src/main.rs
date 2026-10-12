@@ -36,6 +36,16 @@ fn main() -> ExitCode {
 fn run() -> Result<()> {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
+        Some("qr-fixture") => {
+            let destination = args
+                .next()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("artifacts/qr-fixture"));
+            if args.next().is_some() {
+                bail!("usage: seal-test-host qr-fixture [destination]");
+            }
+            seal_test_host::qr_fixture::write_fixture(&destination)
+        }
         Some("generate") => {
             let destination = args
                 .next()
@@ -56,7 +66,9 @@ fn run() -> Result<()> {
             }
             reprove(base)
         }
-        _ => bail!("usage: seal-test-host <generate [destination] | reprove [base.pczt]>"),
+        _ => bail!(
+            "usage: seal-test-host <generate [destination] | reprove [base.pczt] | qr-fixture [destination]>"
+        ),
     }
 }
 
