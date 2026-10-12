@@ -18,6 +18,7 @@ DEFAULT_OUTPUT = ROOT / "artifacts/android-artifact.json"
 PACKAGE = "com.chainapsis.seal"
 SIGNATURE_PERMISSION = f"{PACKAGE}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
 EXPECTED_PERMISSIONS = {
+    "android.permission.CAMERA",
     "android.permission.HIDE_OVERLAY_WINDOWS",
     SIGNATURE_PERMISSION,
 }
@@ -25,6 +26,8 @@ EXPECTED_LIBRARIES = {
     "lib/arm64-v8a/libapp.so",
     "lib/arm64-v8a/libflutter.so",
     "lib/arm64-v8a/libseal_mobile.so",
+    "lib/arm64-v8a/libimage_processing_util_jni.so",
+    "lib/arm64-v8a/libsurface_util_jni.so",
 }
 BACKUP_DOMAINS = {
     "root",
@@ -220,11 +223,12 @@ def main():
         "cloud_backup_excludes_all_domains": exact_exclusions(cloud_domains, cloud_count),
         "device_transfer_excludes_all_domains": exact_exclusions(transfer_domains, transfer_count),
         "permissions_are_exact": set(permissions) == EXPECTED_PERMISSIONS,
-        "internet_bluetooth_nfc_camera_permissions_are_absent": not any(
+        "internet_bluetooth_nfc_microphone_permissions_are_absent": not any(
             permission in {
                 "android.permission.INTERNET",
                 "android.permission.NFC",
-                "android.permission.CAMERA",
+                "android.permission.RECORD_AUDIO",
+                "android.permission.ACCESS_NETWORK_STATE",
             }
             or "BLUETOOTH" in permission
             for permission in permissions

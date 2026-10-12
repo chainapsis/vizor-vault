@@ -1,0 +1,90 @@
+package com.chainapsis.seal
+
+internal data class CameraAdmission(
+    val token: Long,
+    val viewId: Int,
+    val handle: String,
+    val generation: Long,
+)
+
+internal class CameraAdmissionRegistry {
+    private data class Entry(
+        val admission: CameraAdmission,
+        var close: (() -> Unit)? = null,
+    )
+
+    private val lock = Any()
+    private var generation = 0L
+    private var nextToken = 1L
+    private var scanHandle: String? = null
+    private var entry: Entry? = null
+
+    fun beginScan(handle: String): Boolean =
+        synchronized(lock) {
+            if (!CameraFramePolicy.isValidHandle(handle) || entry != null) return@synchronized false
+            scanHandle = handle
+            true
+        }
+
+    fun reserve(viewId: Int, handle: String): CameraAdmission? =
+        synchronized(lock) {
+            if (scanHandle != handle || entry != null || !CameraFramePolicy.isValidHandle(handle)) {
+                return@synchronized null
+            }
+            val admission = CameraAdmission(nextToken++, viewId, handle, generation)
+            entry = Entry(admission)
+            admission
+        }
+
+    fun attach(admission: CameraAdmission, close: () -> Unit): Boolean =
+        synchronized(lock) {
+            val current = entry ?: return@synchronized false
+            if (current.admission != admission || admission.generation != generation) {
+                return@synchronized false
+            }
+            current.close = close
+            true
+        }
+
+    fun isActive(admission: CameraAdmission): Boolean =
+        synchronized(lock) {
+            admission.generation == generation && entry?.admission == admission
+        }
+
+    fun complete(admission: CameraAdmission): Boolean =
+        synchronized(lock) {
+            if (entry?.admission != admission || admission.generation != generation) {
+                return@synchronized false
+            }
+            entry = null
+            scanHandle = null
+            true
+        }
+
+    fun release(admission: CameraAdmission): Boolean =
+        synchronized(lock) {
+            if (entry?.admission != admission || admission.generation != generation) {
+                return@synchronized false
+            }
+            entry = null
+            true
+        }
+
+    fun clearHandle(handle: String): (() -> Unit)? =
+        synchronized(lock) {
+            if (scanHandle != handle) return@synchronized null
+            scanHandle = null
+            val current = entry
+            entry = null
+            current?.close
+        }
+
+    fun invalidate(): (() -> Unit)? =
+        synchronized(lock) {
+            generation++
+            scanHandle = null
+            val current = entry
+            entry = null
+            current?.close
+        }
+}
