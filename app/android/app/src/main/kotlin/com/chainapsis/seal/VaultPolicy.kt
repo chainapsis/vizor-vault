@@ -79,6 +79,8 @@ internal class AndroidVaultLifetime {
     private var pending: Ticket? = null
 
     fun resume() = synchronized(lock) { active = true }
+    // Resuming never revives a key-access ticket from an inactive Activity.
+    fun pause() = background()
     fun reserve(): Ticket = synchronized(lock) {
         if (!active) throw VaultFailure(VaultFailureCode.INACTIVE)
         if (pending != null) throw VaultFailure(VaultFailureCode.BUSY)
@@ -87,6 +89,7 @@ internal class AndroidVaultLifetime {
 
     fun isCurrent(ticket: Ticket): Boolean = synchronized(lock) { pending == ticket }
     fun isActive(ticket: Ticket): Boolean = synchronized(lock) { active && pending == ticket }
+    fun hasPending(): Boolean = synchronized(lock) { pending != null }
 
     fun <T> commit(ticket: Ticket, body: () -> T): T = synchronized(lock) {
         if (!active || pending != ticket) throw VaultFailure(VaultFailureCode.CANCELLED)

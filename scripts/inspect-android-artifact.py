@@ -19,6 +19,7 @@ PACKAGE = "com.chainapsis.seal"
 SIGNATURE_PERMISSION = f"{PACKAGE}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
 EXPECTED_PERMISSIONS = {
     "android.permission.CAMERA",
+    "android.permission.USE_BIOMETRIC",
     "android.permission.HIDE_OVERLAY_WINDOWS",
     SIGNATURE_PERMISSION,
 }

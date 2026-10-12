@@ -16,6 +16,10 @@ import java.util.concurrent.Executors
 class MainActivity : FlutterActivity() {
     private val probeExecutor = Executors.newSingleThreadExecutor()
     private val cameraAdmissions = CameraAdmissionRegistry()
+    private val rustAdmission = AndroidRustAdmission()
+    internal val nativeVault by lazy { AndroidVaultCoordinator.forActivity(this, rustAdmission) {
+        cameraAdmissions.invalidate()?.invoke()
+    } }
     @Volatile private var isForeground = false
     private var pendingCameraPermission: MethodChannel.Result? = null
 
@@ -89,13 +93,14 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         isForeground = true
+        nativeVault.resume()
+        // Inactivity discards every review, camera and key-access intent.
+        if (!nativeVault.isBusy) resetNativeSession()
     }
 
     override fun onPause() {
-        // MethodChannel handlers and lifecycle callbacks both run on the main
-        // thread. Close the gate before resetting so a channel message queued
-        // behind this callback cannot reopen a native session in background.
         isForeground = false
+        nativeVault.pause()
         cameraAdmissions.invalidate()?.invoke()
         resetNativeSession()
         super.onPause()
@@ -103,6 +108,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onStop() {
         isForeground = false
+        nativeVault.stop()
         pendingCameraPermission?.success(false)
         pendingCameraPermission = null
         cameraAdmissions.invalidate()?.invoke()
@@ -111,6 +117,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        nativeVault.stop()
         pendingCameraPermission?.success(false)
         pendingCameraPermission = null
         cameraAdmissions.invalidate()?.invoke()
@@ -141,37 +148,48 @@ class MainActivity : FlutterActivity() {
         if (!isForeground) {
             return SESSION_INACTIVE
         }
+        if (nativeVault.isBusy) {
+            val command = payload.decodeJsonOrNull()
+            if (command?.length() == 1 && command.optString("op") == "reset") {
+                nativeVault.cancel()
+            } else {
+                return SESSION_PENDING
+            }
+        }
         return try {
-            val response =
-                NativeBridge.call(payload).takeIf { it.size <= MAX_NATIVE_BYTES } ?: INTERNAL_ERROR
-            observeNativeCall(payload, response)
-            response
+            rustAdmission.dispatch(rustAdmission.ticket()) {
+                if (!isForeground || nativeVault.isBusy) return@dispatch SESSION_INACTIVE
+                val response = NativeBridge.call(payload).takeIf { it.size <= MAX_NATIVE_BYTES } ?: INTERNAL_ERROR
+                observeNativeCall(payload, response)
+                response
+            } ?: SESSION_INACTIVE
         } catch (_: Throwable) {
             NATIVE_UNAVAILABLE
         }
     }
 
     internal fun reserveCamera(viewId: Int, handle: String): CameraAdmission? {
-        if (!isForeground) return null
+        if (!isForeground || nativeVault.isBusy) return null
         return cameraAdmissions.reserve(viewId, handle)
     }
 
     internal fun attachCamera(admission: CameraAdmission, close: () -> Unit): Boolean =
-        isForeground && cameraAdmissions.attach(admission, close)
+        isForeground && !nativeVault.isBusy && cameraAdmissions.attach(admission, close)
 
     internal fun isCameraActive(admission: CameraAdmission): Boolean =
-        isForeground && cameraAdmissions.isActive(admission)
+        isForeground && !nativeVault.isBusy && cameraAdmissions.isActive(admission)
 
     internal fun dispatchCameraFrame(admission: CameraAdmission, payload: ByteArray): ByteArray? {
         if (payload.size > MAX_NATIVE_BYTES || !isCameraActive(admission)) return null
-        val response =
-            try {
+        val ticket = rustAdmission.ticket()
+        val response = try {
+            rustAdmission.dispatch(ticket) {
+                if (!isCameraActive(admission)) return@dispatch null
                 NativeBridge.call(payload).takeIf { it.size <= MAX_CAMERA_RESULT_BYTES }
                     ?: CAMERA_NATIVE_ERROR
-            } catch (_: Throwable) {
-                CAMERA_NATIVE_ERROR
             }
-        return response.takeIf { isCameraActive(admission) }
+        } catch (_: Throwable) { CAMERA_NATIVE_ERROR }
+        return response?.takeIf { rustAdmission.isCurrent(ticket) && isCameraActive(admission) }
     }
 
     internal fun completeCamera(admission: CameraAdmission): Boolean =
@@ -180,13 +198,13 @@ class MainActivity : FlutterActivity() {
     internal fun cancelCamera(admission: CameraAdmission) {
         if (!isCameraActive(admission)) return
         runCatching {
-            NativeBridge.call(
+            rustAdmission.dispatch(rustAdmission.ticket()) { NativeBridge.call(
                 JSONObject()
                     .put("op", "cancel")
                     .put("handle", admission.handle)
                     .toString()
                     .toByteArray(Charsets.UTF_8),
-            )
+            ) }
         }
         cameraAdmissions.clearHandle(admission.handle)?.invoke()
     }
@@ -217,7 +235,7 @@ class MainActivity : FlutterActivity() {
 
     private fun resetNativeSession() {
         try {
-            NativeBridge.call(RESET_SESSION)
+            rustAdmission.transition { NativeBridge.call(RESET_SESSION) }
         } catch (_: Throwable) {
             // Lifecycle cleanup is best effort when the native library is absent.
         }
@@ -252,6 +270,8 @@ class MainActivity : FlutterActivity() {
         val INVALID_INPUT = "{\"ok\":false,\"error\":\"invalid_input\"}".encodeToByteArray()
         val SESSION_INACTIVE =
             "{\"ok\":false,\"error\":\"session_inactive\"}".encodeToByteArray()
+        val SESSION_PENDING =
+            "{\"ok\":false,\"error\":\"session_pending\"}".encodeToByteArray()
         val INTERNAL_ERROR = "{\"ok\":false,\"error\":\"internal_error\"}".encodeToByteArray()
         val NATIVE_UNAVAILABLE =
             "{\"ok\":false,\"error\":\"native_unavailable\"}".encodeToByteArray()

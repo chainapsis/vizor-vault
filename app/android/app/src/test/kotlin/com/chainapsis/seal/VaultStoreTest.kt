@@ -12,7 +12,7 @@ import org.junit.rules.TemporaryFolder
 
 // Test-target-only adapters use Java AES and a public synthetic plaintext.
 // They exercise storage and cancellation, never Android hardware authentication.
-private class SyntheticVaultKeys : VaultKeys {
+internal class SyntheticVaultKeys : VaultKeys {
     var current: VaultWrappingKey? = null
     var deleted = 0
     var observed = observation()
@@ -40,7 +40,7 @@ private class SyntheticVaultKeys : VaultKeys {
     }
 }
 
-private class SyntheticVaultNative : VaultNativeAccess {
+internal class SyntheticVaultNative : VaultNativeAccess {
     val secretReferences = mutableListOf<ByteArray>()
     var confirmations = 0
     var exports = 0

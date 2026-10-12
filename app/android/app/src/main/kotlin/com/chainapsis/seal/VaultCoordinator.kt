@@ -1,0 +1,431 @@
+package com.chainapsis.seal
+
+import android.app.Activity
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
+import java.nio.ByteBuffer
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
+import javax.crypto.Cipher
+import org.json.JSONObject
+
+internal interface VaultAuthenticator {
+    fun authenticate(
+        cipher: Cipher, reason: String,
+        success: (Cipher?) -> Unit, failure: (VaultFailureCode) -> Unit,
+    ): AutoCloseable
+}
+
+private class SystemVaultAuthenticator(private val activity: Activity) : VaultAuthenticator {
+    override fun authenticate(
+        cipher: Cipher, reason: String,
+        success: (Cipher?) -> Unit, failure: (VaultFailureCode) -> Unit,
+    ): AutoCloseable {
+        val cancellation = CancellationSignal()
+        val prompt = BiometricPrompt.Builder(activity)
+            .setTitle("Unlock key")
+            .setSubtitle(reason)
+            .setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+            ).build()
+        prompt.authenticate(BiometricPrompt.CryptoObject(cipher), cancellation, activity.mainExecutor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    success(result.cryptoObject?.cipher)
+                }
+                override fun onAuthenticationError(code: Int, message: CharSequence) {
+                    // The framework message is intentionally not forwarded/logged.
+                    failure(when (code) {
+                        BiometricPrompt.BIOMETRIC_ERROR_CANCELED,
+                        BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED -> VaultFailureCode.CANCELLED
+                        BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT,
+                        BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS,
+                        BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL,
+                        BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE -> VaultFailureCode.UNAVAILABLE
+                        else -> VaultFailureCode.DENIED
+                    })
+                }
+                // onAuthenticationFailed is a failed attempt, not completion.
+            })
+        return AutoCloseable { cancellation.cancel() }
+    }
+}
+
+internal interface VaultScheduler {
+    fun requireMain()
+    fun worker(body: () -> Unit)
+    fun main(body: () -> Unit)
+    fun timeout(milliseconds: Long, body: () -> Unit): AutoCloseable
+}
+
+private class SystemVaultScheduler : VaultScheduler {
+    private val main = Handler(Looper.getMainLooper())
+    override fun requireMain() { check(Looper.myLooper() == Looper.getMainLooper()) }
+    override fun worker(body: () -> Unit) { worker.execute(body) }
+    override fun main(body: () -> Unit) { main.post(body) }
+    override fun timeout(milliseconds: Long, body: () -> Unit): AutoCloseable {
+        val runnable = Runnable(body)
+        main.postDelayed(runnable, milliseconds)
+        return AutoCloseable { main.removeCallbacks(runnable) }
+    }
+    private companion object { val worker = Executors.newSingleThreadExecutor() }
+}
+
+internal interface VaultNativeSessions {
+    fun begin(binding: ByteArray): ByteArray
+    fun status(lease: ByteArray): Int
+    fun abortSigning(lease: ByteArray, reason: Int): Int
+    fun abortDraft(token: ByteArray): Int
+    fun reset(): Boolean
+}
+
+private object DirectVaultNativeSessions : VaultNativeSessions {
+    override fun begin(binding: ByteArray): ByteArray {
+        if (binding.size != 128) throw VaultFailure(VaultFailureCode.NATIVE)
+        val packet = NativeBridge.beginNativeOperation(binding)
+        try {
+            if (packet.size < 4) throw VaultFailure(VaultFailureCode.NATIVE)
+            val status = ByteBuffer.wrap(packet).int
+            if (status != 0) throw VaultFailure(if (status == 5) VaultFailureCode.EXPIRED else VaultFailureCode.NATIVE)
+            if (packet.size != 36) throw VaultFailure(VaultFailureCode.NATIVE)
+            return packet.copyOfRange(4, 36)
+        } finally { packet.fill(0) }
+    }
+    override fun status(lease: ByteArray) = NativeBridge.nativeOperationStatus(lease)
+    override fun abortSigning(lease: ByteArray, reason: Int) = NativeBridge.abortNativeOperation(lease, reason)
+    override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
+    override fun reset(): Boolean {
+        val response = NativeBridge.call("{\"op\":\"reset\"}".encodeToByteArray())
+        try {
+            return response.size <= 128 && JSONObject(response.toString(Charsets.UTF_8)).optBoolean("ok", false)
+        } finally { response.fill(0) }
+    }
+}
+
+/// Native product UI owns this coordinator. Flutter can never supply a secret,
+/// authentication-success boolean, or CryptoObject through a channel.
+internal class AndroidVaultCoordinator(
+    private val store: () -> AndroidVaultStore,
+    private val admission: AndroidRustAdmission,
+    private val authenticator: VaultAuthenticator,
+    private val scheduler: VaultScheduler,
+    private val sessions: VaultNativeSessions,
+    private val onCustodyAdmission: () -> Unit,
+) {
+    private enum class Phase { PREPARING, AUTHENTICATING, RUNNING, RESPONDED, FINISHED }
+    private class Intent(
+        val profile: AndroidVaultProfile? = null,
+        val draft: ByteArray? = null,
+        val answers: ByteArray? = null,
+        val lease: ByteArray? = null,
+    ) {
+        fun erase() { draft?.fill(0); answers?.fill(0); lease?.fill(0) }
+    }
+    private class Operation(
+        val ticket: AndroidVaultLifetime.Ticket, val intent: Intent,
+        var completion: ((Result<ByteArray?>) -> Unit)?,
+    ) {
+        var phase = Phase.PREPARING
+        var timer: AutoCloseable? = null
+        var prompt: AutoCloseable? = null
+        // The native display borrows this exact array. Discard/inactivity also
+        // erases bytes already delivered to its completion callback.
+        var response: ByteArray? = null
+        val prepared = AtomicReference<AutoCloseable?>()
+    }
+
+    private val lifetime = AndroidVaultLifetime()
+    private var operation: Operation? = null
+    @Volatile private var cleanupFault = false
+    val isBusy: Boolean get() = lifetime.hasPending()
+
+    fun resume() { scheduler.requireMain(); lifetime.resume() }
+    fun pause() {
+        scheduler.requireMain()
+        lifetime.pause()
+        cancel()
+    }
+
+    fun stop() {
+        scheduler.requireMain()
+        lifetime.background()
+        cancel()
+    }
+
+    fun cancel() {
+        scheduler.requireMain()
+        operation?.let { retire(it, VaultFailure(VaultFailureCode.CANCELLED)) }
+    }
+
+    fun discardResponse(completion: (Result<Unit>) -> Unit) {
+        scheduler.requireMain()
+        val current = operation?.takeIf { it.phase == Phase.RESPONDED }
+        if (current == null) {
+            completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
+        } else retire(current, null, completion)
+    }
+
+    fun createConfirmedDraft(
+        profile: AndroidVaultProfile, token: ByteArray, answers: ByteArray,
+        completion: (Result<ByteArray?>) -> Unit,
+    ) {
+        scheduler.requireMain()
+        if (token.size != 32 || answers.size != 6) {
+            completion(Result.failure(VaultFailure(VaultFailureCode.CORRUPT)))
+            return
+        }
+        val intent = Intent(profile, token.copyOf(), answers.copyOf())
+        start(intent, completion)
+    }
+
+    fun exportAccount(completion: (Result<ByteArray?>) -> Unit) {
+        scheduler.requireMain()
+        start(Intent(), completion)
+    }
+
+    fun finishSigning(binding: ByteArray, completion: (Result<ByteArray?>) -> Unit) {
+        scheduler.requireMain()
+        if (cleanupFault) { completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return }
+        if (isBusy) { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
+        var ticket: AndroidVaultLifetime.Ticket? = null
+        var beginAttempted = false
+        val intent = try {
+            admission.transition {
+                ticket = lifetime.reserve()
+                onCustodyAdmission()
+                beginAttempted = true
+                Intent(lease = sessions.begin(binding))
+            }
+        } catch (failure: Exception) {
+            ticket?.let { lifetime.cancel(it) }
+            // A bridge failure may occur after Rust consumed the review but
+            // before Kotlin received its lease. Confirm reset in that case.
+            if (beginAttempted && !admission.transition { runCatching { sessions.reset() }.getOrDefault(false) }) {
+                cleanupFault = true
+            }
+            completion(Result.failure(if (cleanupFault) VaultFailure(VaultFailureCode.STORAGE) else stableFailure(failure)))
+            return
+        }
+        start(intent, completion, ticket)
+    }
+
+    private fun start(
+        intent: Intent, completion: (Result<ByteArray?>) -> Unit,
+        reserved: AndroidVaultLifetime.Ticket? = null,
+    ) {
+        if (cleanupFault) {
+            reserved?.let { lifetime.cancel(it) }
+            if (!releaseNative(intent)) cleanupFault = true
+            intent.erase()
+            completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+            return
+        }
+        var pending: AndroidVaultLifetime.Ticket? = null
+        val ticket = try { reserved ?: admission.transition {
+            lifetime.reserve().also { pending = it; onCustodyAdmission() }
+        } }
+            catch (failure: Exception) {
+                pending?.let { lifetime.cancel(it) }
+                if (pending != null && !releaseNative(intent)) cleanupFault = true
+                intent.erase()
+                completion(Result.failure(stableFailure(failure)))
+                return
+            }
+        val current = Operation(ticket, intent, completion)
+        operation = current
+        current.timer = scheduler.timeout(if (intent.draft == null) 120_000 else 300_000) {
+            if (operation === current) retire(current, VaultFailure(VaultFailureCode.EXPIRED))
+        }
+        scheduler.worker {
+            val result = runCatching {
+                if (!lifetime.isActive(ticket)) throw VaultFailure(VaultFailureCode.CANCELLED)
+                if (cleanupFault) throw VaultFailure(VaultFailureCode.STORAGE)
+                val store = store()
+                val prepared = when {
+                    intent.profile != null -> store.prepareCreation(intent.profile)
+                    intent.lease != null -> store.prepareSigning(intent.lease)
+                    else -> store.prepareAccountExport()
+                }
+                current.prepared.set(prepared)
+                if (!lifetime.isCurrent(ticket)) {
+                    if (runCatching { current.prepared.getAndSet(null)?.close() }.isFailure) cleanupFault = true
+                    throw VaultFailure(VaultFailureCode.CANCELLED)
+                }
+                Unit
+            }
+            scheduler.main {
+                if (operation !== current) { current.prepared.getAndSet(null)?.let(::closeLater); return@main }
+                val failure = result.exceptionOrNull()
+                if (failure != null) { retire(current, stableFailure(failure)); return@main }
+                if (!lifetime.isActive(ticket)) {
+                    retire(current, VaultFailure(VaultFailureCode.CANCELLED)); return@main
+                }
+                authenticate(current)
+            }
+        }
+    }
+
+    private fun authenticate(current: Operation) {
+        val leaseStatus = try { current.intent.lease?.let { sessions.status(it) } }
+            catch (failure: Exception) { retire(current, stableFailure(failure)); return }
+        if (leaseStatus != null && leaseStatus != 0) {
+            retire(current, VaultFailure(if (leaseStatus == 5) VaultFailureCode.EXPIRED else VaultFailureCode.NATIVE)); return
+        }
+        val cipher = cipher(current) ?: run { retire(current, VaultFailure(VaultFailureCode.NATIVE)); return }
+        current.phase = Phase.AUTHENTICATING
+        try {
+            val prompt = authenticator.authenticate(cipher, reason(current.intent), success@{ authenticated ->
+                scheduler.requireMain()
+                if (operation !== current || current.phase != Phase.AUTHENTICATING) return@success
+                if (!lifetime.isActive(current.ticket) || authenticated !== cipher) {
+                    retire(current, VaultFailure(if (authenticated !== cipher) VaultFailureCode.DENIED else VaultFailureCode.CANCELLED))
+                    return@success
+                }
+                current.phase = Phase.RUNNING
+                current.prompt?.close()
+                current.prompt = null
+                runAuthenticated(current, authenticated)
+            }, { failure ->
+                scheduler.requireMain()
+                if (operation === current && current.phase == Phase.AUTHENTICATING) retire(current, VaultFailure(failure))
+            })
+            if (operation === current && current.phase == Phase.AUTHENTICATING) current.prompt = prompt
+            else prompt.close()
+        } catch (failure: Exception) { retire(current, stableFailure(failure)) }
+    }
+
+    private fun runAuthenticated(current: Operation, cipher: Cipher) {
+        // Cancellation, background and expiry can invalidate the ticket while
+        // derivation/signing runs. Neither a late seed nor result is published.
+        val ownedPrepared = current.prepared.get()
+        scheduler.worker {
+            val result: Result<ByteArray?> = runCatching {
+                when (val prepared = ownedPrepared) {
+                    is AndroidVaultStore.Creation -> {
+                        prepared.confirmAndPersist(cipher, current.intent.draft!!, current.intent.answers!!,
+                            lifetime, current.ticket)
+                        null
+                    }
+                    is AndroidVaultStore.Read -> prepared.finish(cipher, lifetime, current.ticket)
+                    else -> throw VaultFailure(VaultFailureCode.CANCELLED)
+                }
+            }
+            scheduler.main {
+                if (operation !== current) { result.getOrNull()?.fill(0); return@main }
+                if (!lifetime.isActive(current.ticket)) {
+                    result.getOrNull()?.fill(0)
+                    retire(current, VaultFailure(VaultFailureCode.CANCELLED)); return@main
+                }
+                val failure = result.exceptionOrNull()
+                if (failure != null) { retire(current, stableFailure(failure)); return@main }
+                if (result.getOrNull() != null) {
+                    current.phase = Phase.RESPONDED
+                    current.response = result.getOrNull()
+                    current.prepared.getAndSet(null)?.let(::closeLater)
+                    val callback = current.completion
+                    current.completion = null
+                    callback?.invoke(result)
+                } else {
+                    complete(current, result)
+                }
+            }
+        }
+    }
+
+    private fun complete(current: Operation, result: Result<ByteArray?>) {
+        operation = null
+        lifetime.cancel(current.ticket)
+        current.phase = Phase.FINISHED
+        current.timer?.close()
+        current.prepared.getAndSet(null)?.let(::closeLater)
+        current.intent.erase()
+        val callback = current.completion
+        current.completion = null
+        callback?.invoke(result)
+    }
+
+    private fun retire(
+        current: Operation, failure: VaultFailure?, cleanupCompletion: ((Result<Unit>) -> Unit)? = null,
+    ) {
+        if (operation !== current) return
+        operation = null
+        lifetime.cancel(current.ticket)
+        current.phase = Phase.FINISHED
+        current.timer?.close()
+        runCatching { current.prompt?.close() }
+        current.prompt = null
+        current.response?.fill(0)
+        current.response = null
+        val reason = when (failure?.code) {
+            VaultFailureCode.DENIED -> 2
+            VaultFailureCode.UNAVAILABLE -> 3
+            else -> 1
+        }
+        val released = releaseNative(current.intent, reason)
+        if (!released) cleanupFault = true
+        // The serial worker owns any already-running derivation and its answers.
+        // Queue erasure after that worker, never race zeroization with JNI.
+        val prepared = current.prepared.getAndSet(null)
+        val callback = current.completion
+        current.completion = null
+        scheduler.worker {
+            val cleanup = runCatching { prepared?.close() }
+            current.intent.erase()
+            if (cleanup.isFailure) cleanupFault = true
+            scheduler.main {
+                cleanupCompletion?.invoke(if (released && cleanup.isSuccess) Result.success(Unit)
+                    else Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+                if (failure != null) callback?.invoke(Result.failure(
+                    if (!released || cleanup.isFailure) VaultFailure(VaultFailureCode.STORAGE) else failure,
+                ))
+            }
+        }
+    }
+
+    private fun releaseNative(intent: Intent, reason: Int = 1): Boolean = admission.transition {
+        // Expired means the native owner has already removed its state. Other
+        // nonzero statuses are not proof of cleanup, including a consumed draft.
+        val released = runCatching {
+            val statuses = listOfNotNull(
+                intent.lease?.let { sessions.abortSigning(it, reason) },
+                intent.draft?.let { sessions.abortDraft(it) },
+            )
+            statuses.all { it == 0 || it == 5 }
+        }.getOrDefault(false)
+        released || runCatching { sessions.reset() }.getOrDefault(false)
+    }
+
+    private fun closeLater(prepared: AutoCloseable) {
+        scheduler.worker {
+            if (runCatching { prepared.close() }.isFailure) cleanupFault = true
+        }
+    }
+
+    private fun cipher(current: Operation): Cipher? = when (val prepared = current.prepared.get()) {
+        is AndroidVaultStore.Creation -> prepared.cipher
+        is AndroidVaultStore.Read -> prepared.cipher
+        else -> null
+    }
+
+    private fun reason(intent: Intent): String = when {
+        intent.draft != null -> "Protect the confirmed recovery phrase."
+        intent.lease != null -> "Sign the reviewed transaction."
+        else -> "Reveal this account's viewing key."
+    }
+
+    private fun stableFailure(failure: Throwable): VaultFailure =
+        VaultFailure(AndroidVaultStore.failureCode(failure as? Exception ?: Exception()))
+
+    companion object {
+        fun forActivity(
+            activity: Activity, admission: AndroidRustAdmission, onCustodyAdmission: () -> Unit,
+        ): AndroidVaultCoordinator =
+            AndroidVaultCoordinator({ AndroidVaultStore.forApp(activity.applicationContext) }, admission,
+                SystemVaultAuthenticator(activity), SystemVaultScheduler(), DirectVaultNativeSessions,
+                onCustodyAdmission)
+    }
+}
