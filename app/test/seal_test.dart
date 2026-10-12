@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/capability.dart';
 import 'package:seal/data/native_service.dart';
 import 'package:seal/data/review.dart';
 import 'package:seal/main.dart';
@@ -49,11 +50,26 @@ class FakeNative implements NativeService {
 
   @override
   Future<Map<String, dynamic>> probe() async => {
-    'platform': 'test',
-    'status': 'unsupported',
+    'platform': 'android',
+    'status': 'unverified',
     'physicalValidation': false,
     'details': ['Hardware protection is unavailable.'],
-    'profiles': [],
+    'profiles': [
+      {
+        'id': 'android-strongbox',
+        'status': 'unsupported',
+        'securityLevel': 'unverified',
+        'hardwareAuthentication': false,
+        'reason': 'StrongBox Keystore is unavailable.',
+      },
+      {
+        'id': 'android-tee',
+        'status': 'unverified',
+        'securityLevel': 'unverified',
+        'hardwareAuthentication': false,
+        'reason': 'The disposable Keystore probe did not run.',
+      },
+    ],
   };
 }
 
@@ -113,7 +129,9 @@ void main() {
     expect(controller.review, isNull);
     expect(native.calls.last, {'op': 'reset'});
     await controller.probe();
-    expect(controller.capabilities!['status'], 'unsupported');
+    expect(controller.capability!.reportValid, isTrue);
+    expect(controller.capability!.status, CapabilityStatus.unverified);
+    expect(controller.capability!.custodyEligible, isFalse);
   });
 
   test(
@@ -193,7 +211,9 @@ void main() {
     final native = FakeNative()..delayOpen = true;
     final controller = controllerFor(native);
     addTearDown(controller.dispose);
-    await tester.pumpWidget(SealApp(controller: controller));
+    await tester.pumpWidget(
+      SealApp(controller: controller, startInSyntheticReview: true),
+    );
     final opening = controller.loadRequest();
     await tester.pump();
     expect(native.opens.length, 1);
@@ -211,7 +231,9 @@ void main() {
     final controller = controllerFor(FakeNative());
     addTearDown(controller.dispose);
     await controller.loadRequest();
-    await tester.pumpWidget(SealApp(controller: controller));
+    await tester.pumpWidget(
+      SealApp(controller: controller, startInSyntheticReview: true),
+    );
     await tester.pump(const Duration(seconds: 120));
     expect(controller.review, isNull);
     await controller.loadRequest();
@@ -227,37 +249,71 @@ void main() {
   testWidgets(
     'full review remains inspectable at a narrow large-text viewport',
     (tester) async {
-      tester.view.physicalSize = const Size(390, 844);
+      tester.view.physicalSize = const Size(320, 720);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       final controller = controllerFor(FakeNative());
       addTearDown(controller.dispose);
       await controller.loadRequest();
-      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      await tester.pumpWidget(SealApp(controller: controller));
+      await tester.pumpWidget(
+        SealApp(controller: controller, startInSyntheticReview: true),
+      );
       expect(
         MediaQuery.textScalerOf(tester.element(find.byType(ListView)))
             .scale(10),
-        16,
+        20,
       );
+      final amount = find.byKey(const ValueKey('review-amount'));
+      expect(
+        find.descendant(
+          of: amount,
+          matching: find.byType(SingleChildScrollView),
+        ),
+        findsNothing,
+      );
+      for (final key in [
+        'review-amount-whole',
+        'review-amount-fraction',
+        'review-amount-unit',
+      ]) {
+        final rect = tester.getRect(find.byKey(ValueKey(key)));
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(tester.view.physicalSize.width));
+        expect(rect.bottom, lessThanOrEqualTo(tester.view.physicalSize.height));
+      }
+      expect(find.text('0.'), findsOneWidget);
+      expect(find.text('00200000'), findsOneWidget);
+      expect(find.text('ZEC'), findsOneWidget);
+      expect(find.bySemanticsLabel('0.00200000 ZEC'), findsOneWidget);
       final address = controller.review!.external['address'] as String;
-      await tester.scrollUntilVisible(find.text(address), 200);
-      expect(find.text(address), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('0.00010000 ZEC'), 200);
-      expect(find.text('0.00010000 ZEC'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('Inspect all 512 memo bytes'),
-        200,
+      await tester.dragUntilVisible(
+        find.text(address),
+        find.byType(ListView),
+        const Offset(0, -200),
       );
-      await tester.ensureVisible(find.byType(ExpansionTile));
+      expect(find.text(address), findsOneWidget);
+      await tester.dragUntilVisible(
+        find.text('0.00010000 ZEC'),
+        find.byType(ListView),
+        const Offset(0, -200),
+      );
+      expect(find.text('0.00010000 ZEC'), findsOneWidget);
+      await tester.dragUntilVisible(
+        find.text('Inspect all 512 memo bytes'),
+        find.byType(ListView),
+        const Offset(0, -200),
+      );
+      await tester.ensureVisible(find.text('Inspect all 512 memo bytes'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(ExpansionTile));
+      await tester.tap(find.text('Inspect all 512 memo bytes'));
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
+      await tester.dragUntilVisible(
         find.text(controller.review!.memoHex),
-        200,
+        find.byType(ListView),
+        const Offset(0, -200),
       );
       expect(find.text(controller.review!.memoHex), findsOneWidget);
       expect(tester.takeException(), isNull);

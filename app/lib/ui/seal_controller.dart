@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 
+import '../data/capability.dart';
 import '../data/camera_service.dart';
 import '../data/native_service.dart';
 import '../data/review.dart';
@@ -41,7 +42,7 @@ class SealController extends ChangeNotifier {
   bool covered = false;
   String? error;
   TransactionReview? review;
-  Map<String, dynamic>? capabilities;
+  CapabilityAssessment? capability;
   Timer? _timeout;
   bool _awaitingPermission = false;
   Completer<void>? _permissionResume;
@@ -58,9 +59,14 @@ class SealController extends ChangeNotifier {
     _notify();
     try {
       final result = await _native.probe();
-      if (epoch == _epoch && !_disposed) capabilities = result;
+      if (epoch == _epoch && !_disposed) {
+        capability = CapabilityAssessment.fromNative(result);
+      }
     } catch (_) {
-      if (epoch == _epoch) error = 'Native capability probe unavailable.';
+      if (epoch == _epoch) {
+        capability = CapabilityAssessment.unavailable();
+        error = 'Native capability inspection is unavailable.';
+      }
     } finally {
       if (epoch == _epoch) {
         _awaitingPermission = false;

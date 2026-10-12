@@ -1,0 +1,92 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/capability.dart';
+
+Map<String, dynamic> androidObservation({
+  String status = 'available',
+  bool physicalValidation = false,
+  String securityLevel = 'strongbox',
+  bool hardwareAuthentication = true,
+}) => {
+  'platform': 'android',
+  'status': status,
+  'physicalValidation': physicalValidation,
+  'details': ['Disposable key inspected.'],
+  'profiles': [
+    {
+      'id': 'android-strongbox',
+      'status': status,
+      'securityLevel': securityLevel,
+      'hardwareAuthentication': hardwareAuthentication,
+      'reason': 'The disposable key matched the requested prototype profile.',
+    },
+  ],
+};
+
+void main() {
+  test('apparently available probe never activates missing custody', () {
+    final assessment = CapabilityAssessment.fromNative(androidObservation());
+
+    expect(assessment.primitivesObserved, isTrue);
+    expect(assessment.custodyEligible, isFalse);
+    expect(CapabilityAssessment.nativeVaultImplemented, isFalse);
+    expect(CapabilityAssessment.nativeAuthorizationImplemented, isFalse);
+    expect(CapabilityAssessment.nativeSigningImplemented, isFalse);
+  });
+
+  test('malformed, unknown, and software observations fail closed', () {
+    final cases = <Map<String, dynamic>>[
+      {'physicalValidation': false},
+      {...androidObservation(), 'platform': 'future-platform'},
+      androidObservation(
+        securityLevel: 'software',
+        hardwareAuthentication: false,
+      ),
+      androidObservation(physicalValidation: true),
+      {
+        ...androidObservation(),
+        'profiles': [
+          {
+            'id': 'forged-profile',
+            'status': 'available',
+            'securityLevel': 'strongbox',
+            'hardwareAuthentication': true,
+            'reason': 'forged',
+          },
+        ],
+      },
+    ];
+
+    for (final source in cases) {
+      final assessment = CapabilityAssessment.fromNative(source);
+      expect(assessment.custodyEligible, isFalse);
+    }
+    expect(
+      CapabilityAssessment.fromNative(cases.first).status,
+      CapabilityStatus.malformed,
+    );
+  });
+
+  test('iOS observation keeps its platform-specific profile', () {
+    final assessment = CapabilityAssessment.fromNative({
+      'platform': 'ios',
+      'status': 'available',
+      'physicalValidation': false,
+      'details': [
+        'A disposable device-only, user-presence item was created and removed.',
+      ],
+      'profiles': [
+        {
+          'id': 'ios-keychain-user-presence',
+          'status': 'available',
+          'reason': 'Required primitives are available at runtime.',
+        },
+      ],
+    });
+
+    expect(assessment.reportValid, isTrue);
+    expect(assessment.platform, CapabilityPlatform.ios);
+    expect(assessment.profiles.single.securityLevel, isNull);
+    expect(assessment.profiles.single.name, 'iOS device-only Keychain');
+    expect(assessment.custodyEligible, isFalse);
+  });
+}

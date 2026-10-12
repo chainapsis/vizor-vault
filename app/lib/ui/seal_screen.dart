@@ -1,13 +1,20 @@
 import 'package:flutter/material.dart';
 
 import '../data/review.dart';
+import 'app_theme.dart';
 import 'seal_controller.dart';
 import 'qr_camera.dart';
 
 class SealScreen extends StatefulWidget {
-  const SealScreen({super.key, required this.controller, this.cameraBuilder});
+  const SealScreen({
+    super.key,
+    required this.controller,
+    this.cameraBuilder,
+    this.onExit,
+  });
   final SealController controller;
   final CameraBuilder? cameraBuilder;
+  final Future<void> Function()? onExit;
 
   @override
   State<SealScreen> createState() => _SealScreenState();
@@ -31,17 +38,25 @@ class _SealScreenState extends State<SealScreen> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  Widget _field(String label, String value) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 8),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: Theme.of(context).textTheme.labelLarge),
-        const SizedBox(height: 4),
-        Text(value, textDirection: TextDirection.ltr),
-      ],
-    ),
-  );
+  Widget _field(String label, String value, {bool technical = false}) =>
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 9),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: Theme.of(context).textTheme.labelMedium),
+            const SizedBox(height: 5),
+            Text(
+              value,
+              textDirection: TextDirection.ltr,
+              style: technical
+                  ? Theme.of(context).textTheme.bodyMedium
+                        ?.copyWith(fontFamily: 'Geist Mono')
+                  : Theme.of(context).textTheme.bodyLarge,
+            ),
+          ],
+        ),
+      );
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -52,47 +67,32 @@ class _SealScreenState extends State<SealScreen> with WidgetsBindingObserver {
         return const Scaffold(body: Center(child: Text('Review hidden')));
       }
       final review = controller.review;
+      final formattedAmount = formatZat(
+        review?.external['amount_zat'] as int? ?? 0,
+      );
+      final amountParts = formattedAmount.split(RegExp(r'[. ]'));
       return Scaffold(
-        appBar: AppBar(title: const Text('Offline signer')),
+        appBar: AppBar(
+          leading: widget.onExit == null
+              ? null
+              : IconButton(
+                  tooltip: 'Back to preview',
+                  onPressed: widget.onExit,
+                  icon: const Icon(Icons.arrow_back),
+                ),
+          title: const Text('Synthetic review'),
+        ),
         body: SafeArea(
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 680),
               child: ListView(
-                padding: const EdgeInsets.all(24),
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
                 children: [
-                  const Icon(Icons.radio_button_unchecked, size: 48),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Your signature, kept apart',
-                    style: Theme.of(context).textTheme.headlineMedium,
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Mobile foundation · Synthetic data only\nVault creation, recovery and signing are unavailable.',
-                  ),
-                  const SizedBox(height: 24),
-                  OutlinedButton(
-                    onPressed: controller.busy || controller.scanHandle != null
-                        ? null
-                        : controller.probe,
-                    child: const Text('Inspect native capabilities'),
-                  ),
-                  if (controller.capabilities case final capabilities?) ...[
-                    _field('Platform', '${capabilities['platform']}'),
-                    _field('Probe status', '${capabilities['status']}'),
-                    const Text('Not verified on a physical device.'),
-                    for (final detail
-                        in (capabilities['details'] as List? ?? []))
-                      _field('Observation', '$detail'),
-                    for (final profile
-                        in (capabilities['profiles'] as List? ?? []))
-                      _field(
-                        '${profile['id']}',
-                        '${profile['status']}\n${profile['reason'] ?? ''}',
-                      ),
+                  if (review == null) ...[
+                    const _EvidenceNotice(),
+                    const SizedBox(height: 24),
                   ],
-                  const SizedBox(height: 16),
                   if (controller.scanHandle case final handle?) ...[
                     Text(
                       'Scan synthetic request',
@@ -139,19 +139,57 @@ class _SealScreenState extends State<SealScreen> with WidgetsBindingObserver {
                       child: const Text('Load synthetic signing request'),
                     ),
                   ] else ...[
+                    Semantics(
+                      label: formattedAmount,
+                      child: ExcludeSemantics(
+                        child: Wrap(
+                          key: const ValueKey('review-amount'),
+                          crossAxisAlignment: WrapCrossAlignment.end,
+                          children: [
+                            Text(
+                              '${amountParts[0]}.',
+                              key: const ValueKey('review-amount-whole'),
+                              style: Theme.of(context).textTheme.headlineMedium
+                                  ?.copyWith(
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                            ),
+                            Text(
+                              amountParts[1],
+                              key: const ValueKey('review-amount-fraction'),
+                              style: Theme.of(context).textTheme.headlineMedium
+                                  ?.copyWith(
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              amountParts[2],
+                              key: const ValueKey('review-amount-unit'),
+                              style: Theme.of(context).textTheme.titleLarge,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
                     Text(
-                      'Review synthetic transaction',
-                      style: Theme.of(context).textTheme.titleLarge,
+                      'Synthetic transaction',
+                      style: Theme.of(context).textTheme.labelMedium,
                     ),
+                    const SizedBox(height: 16),
+                    const _EvidenceNotice(),
+                    const SizedBox(height: 22),
                     _field(
-                      'Network / pool',
-                      '${review.fields['network']} / ${review.fields['pool']}',
+                      'Recipient',
+                      review.external['address'] as String,
+                      technical: true,
                     ),
-                    _field('Recipient', review.external['address'] as String),
-                    _field(
-                      'Amount',
-                      formatZat(review.external['amount_zat'] as int),
-                    ),
+                    const Divider(height: 28),
                     _field('Fee', formatZat(review.fields['fee_zat'] as int)),
                     _field(
                       'Change',
@@ -160,19 +198,50 @@ class _SealScreenState extends State<SealScreen> with WidgetsBindingObserver {
                     _field(
                       'Change address',
                       review.change['address'] as String,
+                      technical: true,
                     ),
                     _field('Memo', review.memoText),
                     ExpansionTile(
                       title: const Text('Inspect all 512 memo bytes'),
-                      children: [_field('Hexadecimal', review.memoHex)],
+                      children: [
+                        _field('Hexadecimal', review.memoHex, technical: true),
+                      ],
                     ),
                     _field(
                       'Expiry height',
                       '${review.fields['expiry_height']}',
                     ),
-                    _field('Review hash', review.reviewHash),
-                    _field('Request digest', review.requestDigest),
-                    _field('Effect hash', review.effectHash),
+                    _field(
+                      'Network / pool',
+                      '${review.fields['network']} / ${review.fields['pool']}',
+                    ),
+                    ExpansionTile(
+                      title: const Text('Technical bindings'),
+                      children: [
+                        _field(
+                          'Review hash',
+                          review.reviewHash,
+                          technical: true,
+                        ),
+                        _field(
+                          'Request digest',
+                          review.requestDigest,
+                          technical: true,
+                        ),
+                        _field(
+                          'Effect hash',
+                          review.effectHash,
+                          technical: true,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: null,
+                      icon: const Icon(Icons.lock_outline),
+                      label: const Text('Signing unavailable'),
+                    ),
+                    const SizedBox(height: 12),
                     OutlinedButton(
                       onPressed: controller.cancel,
                       child: const Text('Discard request'),
@@ -192,5 +261,32 @@ class _SealScreenState extends State<SealScreen> with WidgetsBindingObserver {
         ),
       );
     },
+  );
+}
+
+class _EvidenceNotice extends StatelessWidget {
+  const _EvidenceNotice();
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: context.groupedSurface,
+      borderRadius: BorderRadius.circular(16),
+    ),
+    child: const Padding(
+      padding: EdgeInsets.all(16),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.science_outlined, size: 20),
+          SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              'Test fixture only. No vault, recovery, authorization, or signing is available.',
+            ),
+          ),
+        ],
+      ),
+    ),
   );
 }

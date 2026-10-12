@@ -1,0 +1,769 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../data/capability.dart';
+import 'app_controller.dart';
+import 'app_theme.dart';
+import 'qr_camera.dart';
+import 'seal_screen.dart';
+
+class ProductShell extends StatelessWidget {
+  const ProductShell({super.key, required this.controller, this.cameraBuilder});
+
+  final AppController controller;
+  final CameraBuilder? cameraBuilder;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: controller,
+    builder: (context, _) => PopScope(
+      canPop: controller.stage == AppStage.welcome,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(controller.goBack());
+      },
+      child: switch (controller.stage) {
+        AppStage.welcome => WelcomeScreen(onContinue: controller.begin),
+        AppStage.checklist => PreparationScreen(controller: controller),
+        AppStage.protection => ProtectionScreen(controller: controller),
+        AppStage.shell => MainShell(controller: controller),
+        AppStage.syntheticReview => SealScreen(
+          controller: controller.signer,
+          cameraBuilder: cameraBuilder,
+          onExit: controller.closeSyntheticReview,
+        ),
+      },
+    ),
+  );
+}
+
+class WelcomeScreen extends StatelessWidget {
+  const WelcomeScreen({super.key, required this.onContinue});
+
+  final VoidCallback onContinue;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(
+      child: _Page(
+        child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: constraints.maxHeight),
+              child: IntrinsicHeight(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Spacer(),
+                    const _SignetMark(size: 108),
+                    const SizedBox(height: 32),
+                    Text(
+                      'Your signature,\nkept apart',
+                      style: Theme.of(context).textTheme.displaySmall,
+                    ),
+                    const SizedBox(height: 18),
+                    Text(
+                      'Review requests received from Vizor by QR. This app never syncs, broadcasts, or shows online wallet activity.',
+                      style: Theme.of(context).textTheme.bodyLarge,
+                    ),
+                    const Spacer(),
+                    FilledButton(
+                      onPressed: onContinue,
+                      child: const Text('Get started'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class PreparationScreen extends StatefulWidget {
+  const PreparationScreen({super.key, required this.controller});
+
+  final AppController controller;
+
+  @override
+  State<PreparationScreen> createState() => _PreparationScreenState();
+}
+
+class _PreparationScreenState extends State<PreparationScreen> {
+  final _focusNodes = List.generate(4, (_) => FocusNode());
+
+  static const items = <(String, String)>[
+    (
+      'Use a dedicated phone',
+      'Keep this signer separate from the phone you use every day.',
+    ),
+    (
+      'Install current OS updates',
+      'Update before creating a vault, then return the phone offline.',
+    ),
+    (
+      'Turn off radios',
+      'Disable Wi-Fi, Bluetooth, cellular service, and NFC in system settings.',
+    ),
+    (
+      'Prepare a private space',
+      'Recovery words require a private room and a durable paper backup.',
+    ),
+  ];
+
+  void _submit() {
+    widget.controller.inspectProtection();
+    final errorIndex = widget.controller.preparationErrorIndex;
+    if (errorIndex != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusNodes[errorIndex].requestFocus();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final node in _focusNodes) {
+      node.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      leading: IconButton(
+        tooltip: 'Back',
+        onPressed: widget.controller.goBack,
+        icon: const Icon(Icons.arrow_back),
+      ),
+      title: const Text('Prepare this phone'),
+    ),
+    body: SafeArea(
+      child: _Page(
+        child: ListView(
+          children: [
+            Text(
+              'These are operating steps, not proof of an air gap. The next check inspects this device’s available protection primitives.',
+              style: Theme.of(context).textTheme.bodyLarge,
+            ),
+            const SizedBox(height: 24),
+            for (var index = 0; index < items.length; index++)
+              _ChecklistRow(
+                title: items[index].$1,
+                detail: items[index].$2,
+                value: widget.controller.isPreparationChecked(index),
+                focusNode: _focusNodes[index],
+                showError: widget.controller.preparationErrorIndex == index,
+                onChanged: (value) => widget.controller.setPreparationItem(
+                  index,
+                  checked: value ?? false,
+                ),
+              ),
+            const SizedBox(height: 20),
+            FilledButton(
+              onPressed: _submit,
+              child: const Text('Check device protection'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class ProtectionScreen extends StatelessWidget {
+  const ProtectionScreen({super.key, required this.controller});
+
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final signer = controller.signer;
+    final capability = signer.capability;
+    return Scaffold(
+      appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Back',
+          onPressed: controller.goBack,
+          icon: const Icon(Icons.arrow_back),
+        ),
+        title: const Text('Device protection'),
+      ),
+      body: SafeArea(
+        child: _Page(
+          child: ListView(
+            children: [
+              _StatusLead(
+                icon: capability == null
+                    ? Icons.shield_outlined
+                    : Icons.gpp_maybe_outlined,
+                eyebrow: 'Protection status',
+                title:
+                    capability?.observationTitle ??
+                    'Check this phone before continuing',
+                body: capability?.custodyMessage ?? 'The check uses a temporary key. It does not create a wallet or read a recovery phrase.',
+              ),
+              const SizedBox(height: 28),
+              if (capability case final result?) ...[
+                _CapabilityReport(assessment: result),
+                const SizedBox(height: 20),
+                _UnavailableNotice(
+                  title: 'Secure vault not available',
+                  body: 'This version cannot safely create or restore a vault, export an account, authenticate access, or sign.',
+                ),
+                const SizedBox(height: 20),
+              ],
+              FilledButton.icon(
+                onPressed: signer.busy ? null : controller.runCapabilityProbe,
+                icon: signer.busy
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.security_outlined),
+                label: Text(
+                  capability == null ? 'Inspect protection' : 'Check again',
+                ),
+              ),
+              if (capability != null) ...[
+                const SizedBox(height: 12),
+                OutlinedButton(
+                  onPressed: controller.openLimitedShell,
+                  child: const Text('Open limited preview'),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'The preview contains no active vault and cannot sign.',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: context.secondaryText),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class MainShell extends StatelessWidget {
+  const MainShell({super.key, required this.controller});
+
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final sections = <Widget>[
+      HomeScreen(controller: controller),
+      SecurityScreen(controller: controller),
+      const SettingsScreen(),
+    ];
+    return Scaffold(
+      body: SafeArea(
+        bottom: false,
+        child: IndexedStack(
+          index: controller.section.index,
+          children: sections,
+        ),
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: controller.section.index,
+        onDestinationSelected: (index) =>
+            controller.selectSection(AppSection.values[index]),
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.home_outlined),
+            selectedIcon: Icon(Icons.home),
+            label: 'Home',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.shield_outlined),
+            selectedIcon: Icon(Icons.shield),
+            label: 'Security',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.settings_outlined),
+            selectedIcon: Icon(Icons.settings),
+            label: 'Settings',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class HomeScreen extends StatelessWidget {
+  const HomeScreen({super.key, required this.controller});
+
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) => _Page(
+    child: ListView(
+      children: [
+        const SizedBox(height: 12),
+        Text(
+          'Offline signer',
+          style: Theme.of(context).textTheme.headlineSmall,
+        ),
+        const SizedBox(height: 48),
+        const Center(child: _SignetMark(size: 132, muted: true)),
+        const SizedBox(height: 26),
+        Text(
+          'Signing is unavailable',
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.headlineSmall,
+        ),
+        const SizedBox(height: 10),
+        Text(
+          'This version can inspect protection primitives and review a bundled synthetic request. It has no vault, account, or signing capability.',
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodyLarge,
+        ),
+        const SizedBox(height: 38),
+        const _DisabledActionRow(
+          icon: Icons.qr_code_scanner,
+          title: 'Scan signing request',
+          detail: 'Requires an accepted native vault and signer',
+        ),
+        const Divider(height: 1),
+        const _DisabledActionRow(
+          icon: Icons.qr_code_2,
+          title: 'Show account QR',
+          detail: 'No account exists on this phone',
+        ),
+        const SizedBox(height: 28),
+        Text(
+          'Development evidence',
+          style: Theme.of(context).textTheme.labelMedium,
+        ),
+        const SizedBox(height: 10),
+        _ActionRow(
+          icon: Icons.science_outlined,
+          title: 'Open synthetic review',
+          detail: 'Exercise the bounded QR and immutable review path',
+          onTap: controller.openSyntheticReview,
+        ),
+      ],
+    ),
+  );
+}
+
+class SecurityScreen extends StatelessWidget {
+  const SecurityScreen({super.key, required this.controller});
+
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final assessment = controller.signer.capability;
+    return _Page(
+      child: ListView(
+        children: [
+          const SizedBox(height: 12),
+          Text('Security', style: Theme.of(context).textTheme.headlineSmall),
+          const SizedBox(height: 8),
+          Text(
+            'Observed platform primitives are evidence inputs. They do not activate custody.',
+            style: Theme.of(context).textTheme.bodyLarge,
+          ),
+          const SizedBox(height: 28),
+          if (assessment != null) _CapabilityReport(assessment: assessment),
+          const SizedBox(height: 20),
+          const _UnavailableNotice(
+            title: 'Recovery phrase unavailable',
+            body: 'There is no native vault to create, restore, or reveal. Recovery words never enter Flutter.',
+          ),
+          const SizedBox(height: 16),
+          OutlinedButton(
+            onPressed: controller.signer.busy
+                ? null
+                : controller.runCapabilityProbe,
+            child: const Text('Inspect again'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class SettingsScreen extends StatelessWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) => _Page(
+    child: ListView(
+      children: [
+        const SizedBox(height: 12),
+        Text('Settings', style: Theme.of(context).textTheme.headlineSmall),
+        const SizedBox(height: 28),
+        const _SettingRow(label: 'Network', value: 'Testnet fixture only'),
+        const Divider(height: 1),
+        const _SettingRow(label: 'Product transport', value: 'QR only'),
+        const Divider(height: 1),
+        const _SettingRow(label: 'App capability', value: 'Synthetic review'),
+        const SizedBox(height: 28),
+        const _UnavailableNotice(
+          title: 'Offline updates are not configured',
+          body: 'Installation identity, update continuity, and rollback protection still require separate Android and iOS acceptance.',
+        ),
+      ],
+    ),
+  );
+}
+
+class _Page extends StatelessWidget {
+  const _Page({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 640),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+        child: child,
+      ),
+    ),
+  );
+}
+
+class _SignetMark extends StatelessWidget {
+  const _SignetMark({required this.size, this.muted = false});
+
+  final double size;
+  final bool muted;
+
+  @override
+  Widget build(BuildContext context) {
+    final border = Theme.of(context).colorScheme.outline;
+    return Semantics(
+      label: muted ? 'Signing unavailable' : 'Offline signer mark',
+      child: SizedBox.square(
+        dimension: size,
+        child: CustomPaint(
+          painter: _SignetPainter(
+            border: border,
+            face: context.groupedSurface,
+            muted: muted,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SignetPainter extends CustomPainter {
+  const _SignetPainter({
+    required this.border,
+    required this.face,
+    required this.muted,
+  });
+
+  final Color border;
+  final Color face;
+  final bool muted;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final radius = size.shortestSide / 2;
+    canvas.drawCircle(center, radius - 2, Paint()..color = face);
+    canvas.drawCircle(
+      center,
+      radius - 3,
+      Paint()
+        ..color = border
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+    canvas.drawCircle(
+      center,
+      radius * .66,
+      Paint()
+        ..color = border.withValues(alpha: .72)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5,
+    );
+    canvas.drawLine(
+      Offset(center.dx - radius * .27, center.dy),
+      Offset(center.dx + radius * .27, center.dy),
+      Paint()
+        ..color = border
+        ..strokeWidth = 2.2
+        ..strokeCap = StrokeCap.round,
+    );
+    if (!muted) {
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: radius - 3),
+        -1.15,
+        .72,
+        false,
+        Paint()
+          ..color = AppColors.accent
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 4
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_SignetPainter oldDelegate) =>
+      border != oldDelegate.border ||
+      face != oldDelegate.face ||
+      muted != oldDelegate.muted;
+}
+
+class _ChecklistRow extends StatelessWidget {
+  const _ChecklistRow({
+    required this.title,
+    required this.detail,
+    required this.value,
+    required this.focusNode,
+    required this.showError,
+    required this.onChanged,
+  });
+
+  final String title;
+  final String detail;
+  final bool value;
+  final FocusNode focusNode;
+  final bool showError;
+  final ValueChanged<bool?> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      CheckboxListTile(
+        value: value,
+        onChanged: onChanged,
+        focusNode: focusNode,
+        isError: showError,
+        contentPadding: EdgeInsets.zero,
+        controlAffinity: ListTileControlAffinity.leading,
+        title: Text(title, style: Theme.of(context).textTheme.titleMedium),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 5),
+          child: Text(detail),
+        ),
+      ),
+      if (showError)
+        Padding(
+          padding: const EdgeInsets.only(left: 56, bottom: 8),
+          child: Text(
+            'Confirm this preparation step to continue.',
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: Theme.of(context).colorScheme.error),
+          ),
+        ),
+    ],
+  );
+}
+
+class _StatusLead extends StatelessWidget {
+  const _StatusLead({
+    required this.icon,
+    required this.eyebrow,
+    required this.title,
+    required this.body,
+  });
+
+  final IconData icon;
+  final String eyebrow;
+  final String title;
+  final String body;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Icon(icon, size: 42, color: context.secondaryText),
+      const SizedBox(height: 22),
+      Text(eyebrow, style: Theme.of(context).textTheme.labelMedium),
+      const SizedBox(height: 8),
+      Text(title, style: Theme.of(context).textTheme.headlineMedium),
+      const SizedBox(height: 12),
+      Text(body, style: Theme.of(context).textTheme.bodyLarge),
+    ],
+  );
+}
+
+class _CapabilityReport extends StatelessWidget {
+  const _CapabilityReport({required this.assessment});
+
+  final CapabilityAssessment assessment;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.phonelink_lock_outlined, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  assessment.platformLabel,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            assessment.physicalValidation
+                ? 'Physically checked'
+                : 'Software observation',
+            style: Theme.of(context).textTheme.labelMedium,
+          ),
+          if (assessment.profiles.isNotEmpty) ...[
+            const Divider(height: 30),
+            for (final profile in assessment.profiles) ...[
+              Text(profile.name, style: Theme.of(context).textTheme.labelLarge),
+              const SizedBox(height: 4),
+              Text(
+                profile.statusLabel,
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                profile.reason,
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: context.secondaryText),
+              ),
+              if (profile.securityLevel case final level?) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'Reported level: ${level.replaceAll('_', ' ')} · hardware authentication: ${profile.hardwareAuthentication == true ? 'yes' : 'no'}',
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: context.secondaryText),
+                ),
+              ],
+              const SizedBox(height: 14),
+            ],
+          ],
+          for (final detail in assessment.details) ...[
+            Text('• $detail', style: Theme.of(context).textTheme.bodySmall),
+            const SizedBox(height: 6),
+          ],
+        ],
+      ),
+    ),
+  );
+}
+
+class _UnavailableNotice extends StatelessWidget {
+  const _UnavailableNotice({required this.title, required this.body});
+
+  final String title;
+  final String body;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      border: Border(left: BorderSide(color: AppColors.warning, width: 3)),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(14, 3, 0, 3),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 6),
+          Text(body),
+        ],
+      ),
+    ),
+  );
+}
+
+class _ActionRow extends StatelessWidget {
+  const _ActionRow({
+    required this.icon,
+    required this.title,
+    required this.detail,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String detail;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    contentPadding: EdgeInsets.zero,
+    minTileHeight: 64,
+    leading: Icon(icon),
+    title: Text(title, style: Theme.of(context).textTheme.titleMedium),
+    subtitle: Text(detail),
+    trailing: const Icon(Icons.chevron_right),
+    onTap: onTap,
+  );
+}
+
+class _DisabledActionRow extends StatelessWidget {
+  const _DisabledActionRow({
+    required this.icon,
+    required this.title,
+    required this.detail,
+  });
+
+  final IconData icon;
+  final String title;
+  final String detail;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    enabled: false,
+    button: true,
+    child: Opacity(
+      opacity: .54,
+      child: ListTile(
+        enabled: false,
+        contentPadding: EdgeInsets.zero,
+        minTileHeight: 68,
+        leading: Icon(icon),
+        title: Text(title, style: Theme.of(context).textTheme.titleMedium),
+        subtitle: Text(detail),
+        trailing: const Icon(Icons.lock_outline, size: 18),
+      ),
+    ),
+  );
+}
+
+class _SettingRow extends StatelessWidget {
+  const _SettingRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 18),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: Text(label)),
+        const SizedBox(width: 16),
+        Flexible(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            style: Theme.of(context).textTheme.labelLarge,
+          ),
+        ),
+      ],
+    ),
+  );
+}
