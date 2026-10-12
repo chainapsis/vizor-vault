@@ -28,6 +28,8 @@
 	<true/>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Authenticate to access protected wallet material.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Scan QR requests for offline transaction review.</string>
 	<key>UIFileSharingEnabled</key>
 	<false/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>

@@ -3,6 +3,8 @@ import UIKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private var qrCameraRegistration: IOSQrCameraRegistration?
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -12,7 +14,18 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-    NativeBridge.shared.configure(messenger: engineBridge.applicationRegistrar.messenger())
+    let registrar = engineBridge.applicationRegistrar
+    let messenger = registrar.messenger()
+    NativeBridge.shared.configure(messenger: messenger)
+    let registration = IOSQrCameraRegistration(
+      messenger: messenger,
+      bridge: NativeBridge.shared
+    )
+    registrar.register(
+      registration.viewFactory,
+      withId: IOSQrCameraRegistration.viewType
+    )
+    qrCameraRegistration = registration
   }
 
   override func applicationWillResignActive(_ application: UIApplication) {

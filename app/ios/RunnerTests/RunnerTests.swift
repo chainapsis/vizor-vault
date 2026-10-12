@@ -6,6 +6,158 @@ import XCTest
 @testable import Runner
 
 class RunnerTests: XCTestCase {
+  func testQrFrameValidationAcceptsOnlyBoundedAsciiAndLowercaseHandle() {
+    XCTAssertTrue(IOSQrFrameValidator.isValidHandle(String(repeating: "a", count: 64)))
+    XCTAssertFalse(IOSQrFrameValidator.isValidHandle(String(repeating: "A", count: 64)))
+    XCTAssertFalse(IOSQrFrameValidator.isValidHandle(String(repeating: "a", count: 63)))
+    XCTAssertTrue(IOSQrFrameValidator.isValidFragment("ur:bytes/example"))
+    XCTAssertFalse(IOSQrFrameValidator.isValidFragment("ur:bytes/café"))
+    XCTAssertFalse(IOSQrFrameValidator.isValidFragment(String(repeating: "a", count: 4097)))
+  }
+
+  func testQrCoordinatorDropsConcurrentFrameAndContinuesAfterProgress() {
+    var submitted: [String] = []
+    var completions: [(Data) -> Void] = []
+    var deliveryCompletions: [() -> Void] = []
+    var emitted: [Data] = []
+    var releases = 0
+    var stops = 0
+    let coordinator = IOSQrFrameCoordinator(
+      submit: { fragment, completion in
+        submitted.append(fragment)
+        completions.append(completion)
+      },
+      emit: { response, delivered in
+        emitted.append(response)
+        deliveryCompletions.append(delivered)
+      },
+      stop: { stops += 1 }
+    )
+
+    coordinator.receive("ur:bytes/first") { releases += 1 }
+    coordinator.receive("ur:bytes/dropped") { releases += 1 }
+    XCTAssertEqual(submitted, ["ur:bytes/first"])
+    XCTAssertEqual(releases, 1)
+    completions.removeFirst()(Data(#"{"ok":true,"handle":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"incomplete","uniqueFragments":1,"expectedFragments":2}"#.utf8))
+    XCTAssertEqual(emitted.count, 1)
+
+    coordinator.receive("ur:bytes/dropped-before-delivery-ack") { releases += 1 }
+    XCTAssertEqual(submitted, ["ur:bytes/first"])
+    XCTAssertEqual(releases, 2)
+    deliveryCompletions.removeFirst()()
+    XCTAssertEqual(releases, 3)
+
+    coordinator.receive("ur:bytes/second") { releases += 1 }
+    XCTAssertEqual(submitted, ["ur:bytes/first", "ur:bytes/second"])
+    XCTAssertEqual(stops, 0)
+  }
+
+  func testQrCoordinatorStopsAfterFinalReviewAndSuppressesLateCallback() {
+    let finalResponse = Data(#"{"ok":true,"handle":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","review":{}}"#.utf8)
+    var completions: [(Data) -> Void] = []
+    var emitted: [Data] = []
+    var stops = 0
+    let coordinator = IOSQrFrameCoordinator(
+      submit: { _, completion in completions.append(completion) },
+      emit: { response, delivered in
+        emitted.append(response)
+        delivered()
+      },
+      stop: { stops += 1 }
+    )
+
+    coordinator.receive("ur:bytes/final")
+    completions.removeFirst()(finalResponse)
+    coordinator.receive("ur:bytes/ignored")
+    XCTAssertEqual(emitted.count, 1)
+    XCTAssertEqual(emitted[0], finalResponse)
+    XCTAssertEqual(stops, 1)
+
+    let lateCoordinator = IOSQrFrameCoordinator(
+      submit: { _, completion in completions.append(completion) },
+      emit: { response, delivered in
+        emitted.append(response)
+        delivered()
+      },
+      stop: { stops += 1 }
+    )
+    var lateReleases = 0
+    lateCoordinator.receive("ur:bytes/late") { lateReleases += 1 }
+    lateCoordinator.invalidate()
+    XCTAssertEqual(lateReleases, 1)
+    completions.removeFirst()(finalResponse)
+    XCTAssertEqual(lateReleases, 1)
+    XCTAssertEqual(emitted.count, 1)
+    XCTAssertEqual(stops, 1)
+  }
+
+  func testQrCoordinatorRejectsInvalidFrameWithoutSubmittingPayload() {
+    var submissions = 0
+    var emitted: [Data] = []
+    var stops = 0
+    let coordinator = IOSQrFrameCoordinator(
+      submit: { _, _ in submissions += 1 },
+      emit: { response, delivered in
+        emitted.append(response)
+        delivered()
+      },
+      stop: { stops += 1 }
+    )
+
+    coordinator.receive("ur:bytes/café")
+    XCTAssertEqual(submissions, 0)
+    XCTAssertEqual(stops, 1)
+    let object = try! XCTUnwrap(
+      try! JSONSerialization.jsonObject(with: emitted[0]) as? [String: Any]
+    )
+    XCTAssertEqual(object["error"] as? String, "camera_invalid_frame")
+  }
+
+  func testQrFrameAdmissionAllowsOnlyOneFrameUntilReleaseAndNeverReopensAfterClose() {
+    let admission = IOSQrFrameAdmission()
+    XCTAssertTrue(admission.acquire())
+    XCTAssertFalse(admission.acquire())
+
+    admission.release()
+    XCTAssertTrue(admission.acquire())
+
+    admission.close()
+    admission.release()
+    XCTAssertFalse(admission.acquire())
+  }
+
+  func testQrCaptureLifecycleSkipsStartWhenAlreadyClosed() {
+    let lifecycle = IOSQrCaptureLifecycle()
+    var events: [String] = []
+    XCTAssertTrue(lifecycle.close())
+
+    lifecycle.start(
+      startRunning: { events.append("start") },
+      isRunning: { true },
+      stopRunning: { events.append("stop") }
+    )
+
+    XCTAssertEqual(events, [])
+  }
+
+  func testQrCaptureLifecycleStopsInlineWhenClosedDuringBlockingStart() {
+    let lifecycle = IOSQrCaptureLifecycle()
+    var events: [String] = []
+
+    lifecycle.start(
+      startRunning: {
+        events.append("start")
+        XCTAssertTrue(lifecycle.close())
+        events.append("start-returned")
+      },
+      isRunning: { true },
+      stopRunning: { events.append("stop") }
+    )
+    events.append("lifecycle-returned")
+
+    XCTAssertEqual(events, ["start", "start-returned", "stop", "lifecycle-returned"])
+  }
+
   func testSimulatorResultIsAlwaysUnverified() {
     let report = IOSCapabilityClassifier.classify(
       isSimulator: true,

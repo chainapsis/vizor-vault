@@ -15,6 +15,8 @@ def main():
     binary = bundle / "Runner"
     info = plistlib.loads((bundle / "Info.plist").read_bytes())
     assert info["CFBundleIdentifier"] == "com.chainapsis.seal"
+    assert isinstance(info.get("NSCameraUsageDescription"), str) and info["NSCameraUsageDescription"]
+    assert not any(key in info for key in ("NSMicrophoneUsageDescription", "NSPhotoLibraryUsageDescription", "NSPhotoLibraryAddUsageDescription"))
     assert info.get("UIFileSharingEnabled") is False
     assert info.get("LSSupportsOpeningDocumentsInPlace") is False
     assert not list(bundle.rglob("*seal_mobile*")), "Rust must link into one image"
@@ -53,6 +55,7 @@ def main():
         "bundle_identity": info["CFBundleIdentifier"], "signed": False,
         "rust_symbols": "one call and one free in the main image; no embedded Rust library",
         "macho_images": images,
+        "camera_purpose_present": True, "microphone_photos_purpose_absent": True,
         "file_sharing": False, "open_documents_in_place": False,
         "dynamic_dependencies": dependencies.splitlines()[1:],
         "limits": "System/Flutter frameworks have networking APIs. Inspection does not prove runtime no-network behavior, OS radio state, custody, backup or update acceptance.",

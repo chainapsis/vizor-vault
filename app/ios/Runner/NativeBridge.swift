@@ -56,6 +56,57 @@ final class NativeBridge {
 
   private init() {}
 
+  func submitScanFrame(
+    handle: String,
+    fragment: String,
+    completion: @escaping (Data) -> Void
+  ) {
+    guard IOSQrFrameValidator.isValidHandle(handle),
+          IOSQrFrameValidator.isValidFragment(fragment),
+          let payload = Self.jsonData([
+            "op": "scanframe",
+            "handle": handle,
+            "fragment": fragment,
+          ]),
+          payload.count <= Self.maximumPayloadBytes
+    else {
+      DispatchQueue.main.async {
+        completion(IOSQrCameraResponse.error("camera_invalid_frame"))
+      }
+      return
+    }
+    guard let ticket = lifecycleGate.ticketIfActive() else {
+      DispatchQueue.main.async {
+        completion(IOSQrCameraResponse.error("camera_inactive"))
+      }
+      return
+    }
+
+    rustQueue.async {
+      guard self.lifecycleGate.isCurrent(ticket) else {
+        DispatchQueue.main.async {
+          completion(IOSQrCameraResponse.error("camera_inactive"))
+        }
+        return
+      }
+      let response = Self.callRust(payload)
+      DispatchQueue.main.async {
+        guard self.lifecycleGate.isCurrent(ticket) else {
+          completion(IOSQrCameraResponse.error("camera_inactive"))
+          return
+        }
+        guard let response,
+              response.count <= IOSQrCameraResponse.maximumBytes,
+              IOSQrCameraResponse.classify(response) != .invalid
+        else {
+          completion(IOSQrCameraResponse.error("camera_native"))
+          return
+        }
+        completion(response)
+      }
+    }
+  }
+
   func configure(messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(
       name: Self.channelName,
@@ -152,6 +203,11 @@ final class NativeBridge {
           output.len <= Self.maximumPayloadBytes,
           let pointer = output.data else { return nil }
     return Data(bytes: pointer, count: output.len)
+  }
+
+  private static func jsonData(_ object: [String: Any]) -> Data? {
+    guard JSONSerialization.isValidJSONObject(object) else { return nil }
+    return try? JSONSerialization.data(withJSONObject: object)
   }
 
   private static func flutterError(code: String, message: String) -> FlutterError {

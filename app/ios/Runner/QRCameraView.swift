@@ -1,0 +1,571 @@
+import AVFoundation
+import Flutter
+import Foundation
+import UIKit
+
+enum IOSQrFrameValidator {
+  static let maximumFragmentBytes = 4096
+
+  static func isValidHandle(_ handle: String) -> Bool {
+    handle.utf8.count == 64 && handle.utf8.allSatisfy {
+      ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102)
+    }
+  }
+
+  static func isValidFragment(_ fragment: String) -> Bool {
+    let bytes = fragment.utf8
+    return !bytes.isEmpty
+      && bytes.count <= maximumFragmentBytes
+      && bytes.allSatisfy { $0 < 128 }
+  }
+}
+
+enum IOSQrCameraResponse {
+  enum Classification: Equatable {
+    case progress
+    case terminal
+    case invalid
+  }
+
+  static let maximumBytes = 128 * 1024
+
+  static func classify(_ data: Data) -> Classification {
+    guard !data.isEmpty,
+          data.count <= maximumBytes,
+          String(data: data, encoding: .utf8) != nil,
+          let object = try? JSONSerialization.jsonObject(with: data),
+          let dictionary = object as? [String: Any],
+          let ok = dictionary["ok"] as? Bool
+    else { return .invalid }
+    if !ok {
+      return .terminal
+    }
+    if dictionary["review"] is [String: Any],
+       IOSQrFrameValidator.isValidHandle(dictionary["handle"] as? String ?? "") {
+      return .terminal
+    }
+    guard let status = dictionary["status"] as? String,
+          status == "incomplete" || status == "duplicate",
+          IOSQrFrameValidator.isValidHandle(dictionary["handle"] as? String ?? ""),
+          dictionary["uniqueFragments"] is NSNumber,
+          dictionary["expectedFragments"] is NSNumber
+    else { return .invalid }
+    return .progress
+  }
+
+  static func error(_ code: String) -> Data {
+    let allowed = [
+      "camera_inactive",
+      "camera_invalid_frame",
+      "camera_invalid_handle",
+      "camera_native",
+      "camera_permission",
+      "camera_unavailable",
+    ]
+    let error = allowed.contains(code) ? code : "camera_native"
+    return (try? JSONSerialization.data(withJSONObject: [
+      "ok": false,
+      "error": error,
+    ])) ?? Data(#"{"ok":false,"error":"camera_native"}"#.utf8)
+  }
+}
+
+final class IOSQrFrameAdmission {
+  private let lock = NSLock()
+  private var closed = false
+  private var occupied = false
+
+  func acquire() -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    guard !closed, !occupied else { return false }
+    occupied = true
+    return true
+  }
+
+  func release() {
+    lock.lock()
+    occupied = false
+    lock.unlock()
+  }
+
+  func close() {
+    lock.lock()
+    closed = true
+    occupied = false
+    lock.unlock()
+  }
+}
+
+final class IOSQrCaptureLifecycle {
+  private let lock = NSLock()
+  private var closed = false
+
+  @discardableResult
+  func close() -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    guard !closed else { return false }
+    closed = true
+    return true
+  }
+
+  func isClosed() -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return closed
+  }
+
+  func start(
+    startRunning: () -> Void,
+    isRunning: () -> Bool,
+    stopRunning: () -> Void
+  ) {
+    guard !isClosed() else { return }
+    startRunning()
+    // startRunning blocks inside AVFoundation. A close that arrives while it is
+    // in flight takes effect here, on the session queue, before this work item
+    // returns. Physical camera shutdown is asynchronous until that call returns.
+    if isClosed(), isRunning() {
+      stopRunning()
+    }
+  }
+}
+
+private final class IOSQrFrameRelease {
+  private let lock = NSLock()
+  private var callback: (() -> Void)?
+
+  init(_ callback: @escaping () -> Void) {
+    self.callback = callback
+  }
+
+  func run() {
+    lock.lock()
+    let callback = callback
+    self.callback = nil
+    lock.unlock()
+    callback?()
+  }
+
+  deinit {
+    run()
+  }
+}
+
+final class IOSQrFrameCoordinator {
+  typealias Submit = (String, @escaping (Data) -> Void) -> Void
+  typealias Emit = (Data, @escaping () -> Void) -> Void
+  typealias Stop = () -> Void
+
+  private let submit: Submit
+  private let emit: Emit
+  private let stop: Stop
+  private var active = true
+  private var inFlight = false
+  private var generation: UInt64 = 0
+  private var currentRelease: IOSQrFrameRelease?
+
+  init(
+    submit: @escaping Submit,
+    emit: @escaping Emit,
+    stop: @escaping Stop
+  ) {
+    self.submit = submit
+    self.emit = emit
+    self.stop = stop
+  }
+
+  func receive(_ fragment: String, release: @escaping () -> Void = {}) {
+    guard active, !inFlight else {
+      release()
+      return
+    }
+    guard IOSQrFrameValidator.isValidFragment(fragment) else {
+      fail("camera_invalid_frame", release: IOSQrFrameRelease(release))
+      return
+    }
+    let releaseOnce = IOSQrFrameRelease(release)
+    currentRelease = releaseOnce
+    inFlight = true
+    let ticket = generation
+    submit(fragment) { [weak self] response in
+      guard let self, self.active, self.generation == ticket else {
+        releaseOnce.run()
+        return
+      }
+      switch IOSQrCameraResponse.classify(response) {
+      case .progress:
+        self.emit(response) { [weak self] in
+          releaseOnce.run()
+          guard let self, self.active, self.generation == ticket else { return }
+          self.currentRelease = nil
+          self.inFlight = false
+        }
+      case .terminal:
+        self.active = false
+        self.inFlight = false
+        self.generation &+= 1
+        self.stop()
+        self.emit(response) { [weak self] in
+          releaseOnce.run()
+          self?.currentRelease = nil
+        }
+      case .invalid:
+        self.fail("camera_native", release: releaseOnce)
+      }
+    }
+  }
+
+  func invalidate() {
+    dispatchPrecondition(condition: .onQueue(.main))
+    guard active || inFlight || currentRelease != nil else { return }
+    active = false
+    inFlight = false
+    generation &+= 1
+    currentRelease?.run()
+    currentRelease = nil
+  }
+
+  private func fail(_ code: String, release releaseOnce: IOSQrFrameRelease) {
+    currentRelease = releaseOnce
+    active = false
+    inFlight = false
+    generation &+= 1
+    stop()
+    emit(IOSQrCameraResponse.error(code)) { [weak self] in
+      releaseOnce.run()
+      self?.currentRelease = nil
+    }
+  }
+}
+
+final class IOSQrCameraRegistration {
+  static let permissionChannelName = "com.chainapsis.seal/camera"
+  static let viewType = "com.chainapsis.seal/qr-camera"
+
+  let viewFactory: IOSQrCameraViewFactory
+  private let permissionChannel: FlutterMethodChannel
+
+  init(messenger: FlutterBinaryMessenger, bridge: NativeBridge) {
+    viewFactory = IOSQrCameraViewFactory(messenger: messenger, bridge: bridge)
+    permissionChannel = FlutterMethodChannel(
+      name: Self.permissionChannelName,
+      binaryMessenger: messenger
+    )
+    permissionChannel.setMethodCallHandler { call, result in
+      guard call.method == "permission" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      guard call.arguments == nil || call.arguments is NSNull else {
+        result(false)
+        return
+      }
+      switch AVCaptureDevice.authorizationStatus(for: .video) {
+      case .authorized:
+        result(true)
+      case .notDetermined:
+        AVCaptureDevice.requestAccess(for: .video) { granted in
+          DispatchQueue.main.async { result(granted) }
+        }
+      case .denied, .restricted:
+        result(false)
+      @unknown default:
+        result(false)
+      }
+    }
+  }
+}
+
+final class IOSQrCameraViewFactory: NSObject, FlutterPlatformViewFactory {
+  private let messenger: FlutterBinaryMessenger
+  private let bridge: NativeBridge
+
+  init(messenger: FlutterBinaryMessenger, bridge: NativeBridge) {
+    self.messenger = messenger
+    self.bridge = bridge
+    super.init()
+  }
+
+  func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {
+    FlutterStandardMessageCodec.sharedInstance()
+  }
+
+  func create(
+    withFrame frame: CGRect,
+    viewIdentifier viewId: Int64,
+    arguments args: Any?
+  ) -> FlutterPlatformView {
+    IOSQrCameraPlatformView(
+      frame: frame,
+      viewId: viewId,
+      arguments: args,
+      messenger: messenger,
+      bridge: bridge
+    )
+  }
+}
+
+private final class IOSQrPreviewView: UIView {
+  override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+
+  var previewLayer: AVCaptureVideoPreviewLayer {
+    layer as! AVCaptureVideoPreviewLayer
+  }
+}
+
+final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
+  AVCaptureMetadataOutputObjectsDelegate
+{
+  private let previewView: IOSQrPreviewView
+  private let handle: String?
+  private let channel: FlutterMethodChannel
+  private let bridge: NativeBridge
+  private let sessionQueue = DispatchQueue(label: "com.chainapsis.seal.qr-camera.session")
+  private let metadataQueue = DispatchQueue(label: "com.chainapsis.seal.qr-camera.metadata")
+  private let captureSession = AVCaptureSession()
+  private let metadataOutput = AVCaptureMetadataOutput()
+  private let frameAdmission = IOSQrFrameAdmission()
+  private let captureLifecycle = IOSQrCaptureLifecycle()
+  private var observers: [NSObjectProtocol] = []
+  private var startRequested = false
+
+  private lazy var coordinator = IOSQrFrameCoordinator(
+    submit: { [weak self] fragment, completion in
+      guard let self, let handle = self.handle else {
+        completion(IOSQrCameraResponse.error("camera_invalid_handle"))
+        return
+      }
+      self.bridge.submitScanFrame(
+        handle: handle,
+        fragment: fragment,
+        completion: completion
+      )
+    },
+    emit: { [weak self] response, delivered in
+      guard let self else {
+        delivered()
+        return
+      }
+      self.channel.invokeMethod(
+        "result",
+        arguments: FlutterStandardTypedData(bytes: response),
+        result: { _ in delivered() }
+      )
+    },
+    stop: { [weak self] in
+      self?.stopCapture()
+    }
+  )
+
+  init(
+    frame: CGRect,
+    viewId: Int64,
+    arguments: Any?,
+    messenger: FlutterBinaryMessenger,
+    bridge: NativeBridge
+  ) {
+    previewView = IOSQrPreviewView(frame: frame)
+    self.bridge = bridge
+    channel = FlutterMethodChannel(
+      name: "com.chainapsis.seal/qr-camera/\(viewId)",
+      binaryMessenger: messenger
+    )
+    if let dictionary = arguments as? [String: Any],
+       let candidate = dictionary["handle"] as? String,
+       IOSQrFrameValidator.isValidHandle(candidate) {
+      handle = candidate
+    } else {
+      handle = nil
+    }
+    super.init()
+
+    previewView.backgroundColor = .black
+    previewView.previewLayer.videoGravity = .resizeAspectFill
+    installLifecycleObservers()
+    channel.setMethodCallHandler { [weak self] call, result in
+      self?.handleMethodCall(call, result: result)
+    }
+  }
+
+  deinit {
+    channel.setMethodCallHandler(nil)
+    observers.forEach(NotificationCenter.default.removeObserver)
+    frameAdmission.close()
+    metadataOutput.setMetadataObjectsDelegate(nil, queue: nil)
+    let session = captureSession
+    sessionQueue.async {
+      if session.isRunning {
+        session.stopRunning()
+      }
+    }
+  }
+
+  func view() -> UIView { previewView }
+
+  func metadataOutput(
+    _ output: AVCaptureMetadataOutput,
+    didOutput metadataObjects: [AVMetadataObject],
+    from connection: AVCaptureConnection
+  ) {
+    guard let code = metadataObjects.first(where: {
+      ($0 as? AVMetadataMachineReadableCodeObject)?.type == .qr
+    }) as? AVMetadataMachineReadableCodeObject,
+      let fragment = code.stringValue,
+      frameAdmission.acquire()
+    else { return }
+    let admission = frameAdmission
+    DispatchQueue.main.async { [weak self] in
+      guard let self else {
+        admission.release()
+        return
+      }
+      self.coordinator.receive(fragment, release: admission.release)
+    }
+  }
+
+  private func handleMethodCall(
+    _ call: FlutterMethodCall,
+    result: @escaping FlutterResult
+  ) {
+    dispatchPrecondition(condition: .onQueue(.main))
+    guard call.method == "start" || call.method == "stop" else {
+      result(FlutterMethodNotImplemented)
+      return
+    }
+    guard call.arguments == nil || call.arguments is NSNull else {
+      result(FlutterError(
+        code: "invalid_argument",
+        message: "\(call.method) takes no arguments.",
+        details: nil
+      ))
+      return
+    }
+    if call.method == "stop" {
+      result(nil)
+      invalidateAndStop()
+      return
+    }
+    guard !startRequested else {
+      result(nil)
+      return
+    }
+    startRequested = true
+    result(nil)
+    if handle == nil {
+      DispatchQueue.main.async { [weak self] in
+        self?.emitStartupError("camera_invalid_handle")
+      }
+    } else {
+      configureAndStartCapture()
+    }
+  }
+
+  private func installLifecycleObservers() {
+    for name in [
+      UIApplication.willResignActiveNotification,
+      UIApplication.didEnterBackgroundNotification,
+    ] {
+      observers.append(NotificationCenter.default.addObserver(
+        forName: name,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        self?.invalidateAndStop()
+      })
+    }
+  }
+
+  private func configureAndStartCapture() {
+    guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
+      DispatchQueue.main.async { [weak self] in
+        self?.emitStartupError("camera_permission")
+      }
+      return
+    }
+    sessionQueue.async { [weak self] in
+      guard let self else { return }
+      guard !self.captureLifecycle.isClosed() else { return }
+      guard let device = AVCaptureDevice.default(
+        .builtInWideAngleCamera,
+        for: .video,
+        position: .back
+      ), let input = try? AVCaptureDeviceInput(device: device) else {
+        DispatchQueue.main.async { [weak self] in
+          self?.emitStartupError("camera_unavailable")
+        }
+        return
+      }
+
+      self.captureSession.beginConfiguration()
+      var configurationCommitted = false
+      defer {
+        if !configurationCommitted {
+          self.captureSession.commitConfiguration()
+        }
+      }
+      guard self.captureSession.canAddInput(input),
+            self.captureSession.canAddOutput(self.metadataOutput)
+      else {
+        DispatchQueue.main.async { [weak self] in
+          self?.emitStartupError("camera_unavailable")
+        }
+        return
+      }
+      self.captureSession.addInput(input)
+      self.captureSession.addOutput(self.metadataOutput)
+      guard self.metadataOutput.availableMetadataObjectTypes.contains(.qr) else {
+        DispatchQueue.main.async { [weak self] in
+          self?.emitStartupError("camera_unavailable")
+        }
+        return
+      }
+      self.metadataOutput.setMetadataObjectsDelegate(self, queue: self.metadataQueue)
+      self.metadataOutput.metadataObjectTypes = [.qr]
+      self.captureSession.commitConfiguration()
+      configurationCommitted = true
+      DispatchQueue.main.sync { [weak self] in
+        self?.previewView.previewLayer.session = self?.captureSession
+      }
+      self.captureLifecycle.start(
+        startRunning: self.captureSession.startRunning,
+        isRunning: { self.captureSession.isRunning },
+        stopRunning: self.captureSession.stopRunning
+      )
+    }
+  }
+
+  private func emitStartupError(_ code: String) {
+    dispatchPrecondition(condition: .onQueue(.main))
+    guard !captureLifecycle.isClosed() else { return }
+    coordinator.invalidate()
+    channel.invokeMethod(
+      "result",
+      arguments: FlutterStandardTypedData(
+        bytes: IOSQrCameraResponse.error(code)
+      )
+    )
+    stopCapture()
+  }
+
+  private func invalidateAndStop() {
+    dispatchPrecondition(condition: .onQueue(.main))
+    coordinator.invalidate()
+    stopCapture()
+  }
+
+  private func stopCapture() {
+    dispatchPrecondition(condition: .onQueue(.main))
+    frameAdmission.close()
+    guard captureLifecycle.close() else { return }
+    metadataOutput.setMetadataObjectsDelegate(nil, queue: nil)
+    let session = captureSession
+    sessionQueue.async {
+      if session.isRunning {
+        session.stopRunning()
+      }
+    }
+  }
+
+}
