@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Rebuild this delivery from only versionable source in an empty directory.
+
+G1 does not authorize commits. Include pending, nonignored source changes along
+with tracked files, and record hashes instead of claiming an uncreated commit.
+"""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def main():
+    names = subprocess.check_output([
+        "git", "ls-files", "--cached", "--others", "--exclude-standard", "-z",
+    ], cwd=ROOT).split(b"\0")
+    files = sorted({name.decode() for name in names if name})
+    hashes = {}
+    commands = [
+        ["cargo", "test", "--locked", "-p", "seal-protocol"],
+        ["cargo", "test", "--locked", "-p", "seal-core"],
+        ["cargo", "test", "--locked", "-p", "seal-test-host"],
+        ["python3", "scripts/check-signer-boundary.py"],
+    ]
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="seal-g1-clean-") as directory:
+        clean = Path(directory)
+        environment = dict(os.environ)
+        environment["CARGO_TARGET_DIR"] = str(clean / "target")
+        for name in files:
+            source = ROOT / name
+            if not source.is_file() or source.is_symlink():
+                raise RuntimeError(f"Unexpected source entry: {name}")
+            destination = clean / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, destination)
+            hashes[name] = hashlib.sha256(source.read_bytes()).hexdigest()
+        for command in commands:
+            subprocess.run(command, cwd=clean, env=environment, check=True)
+    artifacts = ROOT / "artifacts"
+    artifacts.mkdir(exist_ok=True)
+    (artifacts / "clean-source.json").write_text(json.dumps({
+        "scope": "clean source snapshot including uncommitted G1 delivery",
+        "commands": commands,
+        "elapsed_seconds": time.monotonic() - started,
+        "shared_inputs": "Rust toolchain and Cargo download cache; separate empty target directory",
+        "excluded": "ignored goals, reviews, execution records, secrets, artifacts, build outputs",
+        "files_sha256": hashes,
+        "result": "passed",
+    }, indent=2) + "\n")
+    print(f"Clean source verification passed for {len(hashes)} files.")
+
+
+if __name__ == "__main__":
+    main()

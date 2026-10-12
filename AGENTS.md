@@ -6,7 +6,7 @@
 - Flutter is the confirmed shared app framework. Android and iOS are product targets. Android-first validation is a sequencing proposal, not an Android-only product scope.
 - Optimize security and privacy for each platform. Keystone is a reference for interoperability, transaction review, and QR reliability, not a blueprint for smartphone custody, authentication, privacy controls, or distribution.
 - Read `README.md`, `docs/ARCHITECTURE.md`, and the relevant security section before changing code. Local goal/review notes may exist but are ignored and must not be assumed present in a fresh checkout. Product decisions, proposed defaults, and verified capabilities are different states.
-- The repository currently contains project documents only. Do not report a working app, successful signing, hardware-backed custody, reproducible builds, or a completed audit without current evidence.
+- The repository contains G1 Rust core/protocol/host reference components. Reverify the relevant tests before reporting conformance. G1 software results do not establish a working mobile app, hardware-backed custody, reproducible release builds, or a completed audit.
 - A discussion, review, or agreed concept does not authorize implementation. The bootstrap delivery includes repository initialization, goal definition, the private `chainapsis/vizor-offline-wallet-poc` repository, and the user-requested initial documentation commit and push. It does not start an implementation goal. Follow a later explicit implementation goal when issued.
 - Do not start a goal merely because a goal prompt exists. Use the runtime goal tool only when the user requests goal execution.
 - Communicate in Korean. All repository documentation, code, symbols, and commit messages use English.
@@ -49,7 +49,8 @@
 
 ## Verification and commands
 
-- No Flutter/Rust application has been created yet. Do not invent passing commands or tests. Add exact commands here when those components exist.
+- G1 Rust validation commands are `cargo test --locked -p seal-protocol`, `cargo test --locked -p seal-core`, and `cargo test --locked -p seal-test-host`. Run formatting and Clippy for changed crates. Command availability does not establish a passing result.
+- Run `python3 scripts/check-signer-boundary.py` for the independently selected signer graph, `python3 scripts/inspect-dependency-pins.py` for dependency pins, and `python3 scripts/check-clean-source.py` for a source-only rebuild in a separate target directory. Audit the source boundary in addition to the graph. No Flutter app has been created yet.
 - Use `fvm flutter`, never bare `flutter`. Pin Flutter and Rust versions when their build systems are created. Do not copy Vizor-specific form-factor defines into Seal unless Seal actually implements that build contract.
 - Rust changes require focused tests plus formatting/static checks for the affected crate. Use authoritative upstream APIs and pin the exact Zcash/PCZT dependency revisions.
 - Host/simulator tests cannot prove hardware-backed custody, OS authentication, camera QR usability, update preservation, or an offline physical-device flow. Mark those as unverified until measured on a supported device for each platform.

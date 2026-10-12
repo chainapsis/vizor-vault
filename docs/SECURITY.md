@@ -1,6 +1,6 @@
 # Seal Security and Operations Baseline
 
-This document defines design and verification requirements. There is no implementation, physical-device evidence, or security audit yet.
+This document defines design and verification requirements alongside the G1 Rust reference implementation. There is no mobile implementation, physical-device custody evidence, or completed security audit yet.
 
 ## Assets and trust assumptions
 
@@ -60,7 +60,7 @@ The decrypted seed and derived keys appear in native/Rust memory during signing 
 
 The native adapter passes borrowed secret bytes or an opaque native session directly across the narrow Rust ABI. Android must define JNI lifetime and copy behavior; iOS must define Swift and C-ABI ownership, copy, and destruction rules. Secrets must not take a Kotlin-to-Dart-to-Rust or Swift-to-Dart-to-Rust route. Recovery-phrase entry and display, JNI or Swift/C FFI, UI snapshots, and exceptions are all part of the secret-data flow.
 
-Locking, backgrounding, timeout, and cancellation clear secrets and pending approval state. Seed generation and signing use a trusted native OS CSPRNG. The host and QR payload cannot supply the nonce or entropy. Deterministic synthetic seeds and RNGs exist only in the test host. Seed creation, recovery, and recovery-phrase viewing are secret-access operations and require their own approval and cleanup paths.
+Locking, backgrounding, timeout, and cancellation must clear secrets and pending approval state in the mobile implementation. Seed generation and signing use a trusted native OS CSPRNG. The host and QR payload cannot choose seed entropy or cryptographic signing randomness. A host-supplied request ID is only a transport binding and is not that entropy or an authorization mechanism. Deterministic synthetic seeds and RNGs exist only in tests and the test host. Seed creation, recovery, and recovery-phrase viewing are secret-access operations and require their own approval and cleanup paths.
 
 Recovery phrases are entered and displayed in platform-native UI. The implementation must verify dedicated input that does not send words to a third-party keyboard or IME, autofill service, or personalization learning; clipboard blocking; protected screenshot and recent-task behavior; and overlay or UI-redressing defenses available on each platform. The documentation must state what accessibility services, keyboard extensions, screen capture, and the OS can still expose. Android controls such as `FLAG_SECURE` are not evidence of equivalent iOS behavior. These controls do not guarantee confidentiality after OS compromise and do not justify routing secrets through Dart.
 

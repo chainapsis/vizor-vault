@@ -1,6 +1,6 @@
 # Seal Architecture and QR Contract
 
-Status: proposed baseline. The module and protocol names below describe designs to be implemented, not APIs that already exist.
+Status: G1 Rust reference implementation. The mobile app and native custody remain designs to be validated. The pinned first software profile and transport schema are in [G1_REFERENCE.md](G1_REFERENCE.md).
 
 Scope labels used in this specification: G1 is the core/protocol reference implementation, G2 is the shared mobile app and platform custody lifecycle, and G3 is Vizor integration with physical QR transport. These labels distinguish conformance evidence; local execution plans and review reports are not part of this specification.
 
@@ -75,7 +75,7 @@ G1 classifies the wire contract into reusable public standards, compatible Zcash
 | --- | --- | --- |
 | Account export | network, account index, fingerprint, UFVK, protocol/capabilities | Create a watch-only account in Vizor |
 | Signing request | version, random request ID, account commitment, network, exact signer-PCZT byte string | Review and sign one supported transaction |
-| Signing response | version, request ID, request digest, signature for each pool/action index | Return only the signatures to apply to the original request |
+| Signing response | version, request ID, account commitment, request digest, review hash, signature for each pool/action index | Return only the signatures to apply to the original request |
 | Receiving-address verification | Text QR containing a standard Orchard-only UA | Independently verify ownership of the full canonical UA |
 
 This table describes the initial G1 supported profile. Account 0, one external recipient, and Orchard-only receive verification bound the first conformance implementation; they are not permanent limits of a reusable wire schema. Future support requires explicit local policy and version/capability evidence, not a host-controlled expansion or implementation in G1.
@@ -91,14 +91,14 @@ request_digest = H("zcash-offline-signer/request/v1" || 0x00 || C([version, requ
 
 Seal recomputes `account_id` from the UFVK derived from its local key and uses the same account for receiving-address verification and spend/change verification. `exact_pczt_bytes` is the byte string received after QR reassembly. Do not assume that arbitrary parse-and-reserialize output is a canonical PCZT. Canonical envelope rules do not replace the PCZT's own consensus sighash rules.
 
-The fixture oracle uses two additional, distinct values. The Seal-branded review hash is an internal test/review artifact, not a mandatory interoperable wire identifier:
+The fixture oracle uses two additional, distinct values. The review hash is an internal review artifact carried by this versioned profile, rather than an existing registered standard:
 
 ```text
-review_hash = H("seal/review/v1" || 0x00 || C(review_snapshot_v1))
+review_hash = H("zcash-offline-signer/review/v1" || 0x00 || C(review_snapshot_v1))
 effect_hash = the pinned upstream transaction-ID digest of non-authorizing transaction effects
 ```
 
-`review_snapshot_v1` contains the schema version, account/network, branch and transaction version, expiry, ordered verified inputs and outputs with pool/action indices and exact receiver bytes, integer amounts, verified change/dummy classification, exact memo bytes and display classification, fee, and the required signing-action set. It excludes host summary labels, UI formatting, timestamps, proofs, signatures, and request IDs. G1's initial contract phase freezes the ordered CBOR field schema, optional-field handling, integer units, and golden vectors before implementation tests use the hash as an oracle.
+`review_snapshot_v1` contains the schema version, account/network, branch and transaction version, expiry, ordered verified inputs and outputs with pool/action indices and exact receiver bytes, integer amounts, exact memo bytes and display classification, fee, and the required signing-action set. Change occupies a separate output slot. Dummy spends are verified before snapshot construction and omitted from the real-input list; there is no explicit dummy-classification field. The snapshot excludes host summary labels, UI formatting, timestamps, proofs, signatures, and request IDs. [G1_REFERENCE.md](G1_REFERENCE.md) freezes the ordered CBOR field schema and hash contract.
 
 `effect_hash` uses the selected upstream consensus algorithm and its domain separation, not a new Seal hash or the hash of serialized PCZT metadata. The current baseline exposes `TxIdDigester` and transaction-ID construction in the primitives crate; G1 records the exact helper/revision and digest byte order for its supported version. Proof and authorization-signature insertion must preserve this value and the review snapshot. Modifying a committed recipient, value commitment, ciphertext, branch, or expiry must change the appropriate effects digest or fail validation. Freeze before/after-proof vectors and compare the final transaction ID with the digest under that same version. Neither `review_hash` nor `effect_hash` substitutes for validating the actual consensus sighash and returned signatures.
 
@@ -125,13 +125,13 @@ Locked / idle
 
 Review data must be derived from the PCZT's actual receiver and pool. If the original UA is supplied as auxiliary data, display it only after verifying that its receiver matches the actual output. Never infer ownership or change from a host summary, an `is_change` flag, or derivation metadata alone. Classify padding and dummy actions according to upstream rules as well.
 
-The native core creates an immutable `ValidatedRequest` that owns the exact request bytes and digest, plus a review snapshot derived from that object. G1 binds the snapshot to a single-use `ReviewBoundRequest` and uses an explicitly test-only authorization capability; it cannot prove that a person reviewed or authenticated anything. In production, only the native custody adapter's same-session, OS-enforced key-access result can authorize the transition to `ApprovedRequest`. The sign API consumes that one-use state and provides no escape hatch accepting a raw or mutable PCZT again. After retrieving/decrypting the seed, the core rechecks the account, policy, and digest. Cancellation, backgrounding, process death, or a new scan session invalidates prior approval. G2 and G3 verify the real callback, screen, custody, and camera composition.
+The native core creates an immutable `ValidatedRequest` that owns the exact request bytes and digest, plus a review snapshot derived from that object. G1 consumes it into a single-use `AuthorizedRequest` through an explicitly test-only authorization capability; it cannot prove that a person reviewed or authenticated anything. The default core exposes no production authorization constructor. G2 must add a native adapter that binds authorization to the same session's OS-enforced key-access result. The sign API consumes the one-use state and provides no escape hatch accepting a raw or mutable PCZT again. After retrieving/decrypting the seed, the core rechecks the account, policy, digest, review, effects, and required signature set. Cancellation, backgrounding, process death, or a new scan session must invalidate prior approval in the mobile session owner. G2 and G3 verify the real callback, screen, custody, and camera composition.
 
 In the current local Vizor baseline, `sign_orchard` and `sign_ironwood` from `zakura-pczt 0.1.0-rc4` leave semantic validation to the caller. Some paths also skip their internal nullifier check when note fields are absent, so signing API success is not a validity decision. Against the exact selected revision, G1 performs each check below explicitly and links every check to a fixture with one field missing or modified and to the exact rejection stage.
 
 | Verification boundary | Required checks |
 | --- | --- |
-| Structure and policy | Reject transparent inputs/outputs and Sapling spends/outputs; allow only the specified bundle, branch, version, flags, metadata, and action set |
+| Structure and policy | Reject unsupported pools; allow only the specified bundle, branch, version, flags, and action set; retain and ignore bounded opaque proprietary metadata under the specified metadata policy |
 | Real spends | Require recipient, value, rho, rseed, alpha, and all other required fields; invoke `verify_nullifier` and `verify_rk` with the local FVK as the expected key; verify ownership of the note |
 | Values and outputs | Run action `verify_cv_net`, output `verify_note_commitment`, and bundle `verify_cross_address_restriction`; reconcile inputs, outputs, fees, and bundle value balance with checked arithmetic |
 | Review data | Use actual output receivers and amounts; recompute change ownership from the local key; bind the displayed memo for an ordinary output to the ciphertext being signed |
@@ -139,7 +139,7 @@ In the current local Vizor baseline, `sign_orchard` and `sign_ironwood` from `za
 
 Verify the upstream contract for a dummy spend's FVK and signing principal, and for zero-value output ciphertext exceptions, separately. Do not reject valid padding by applying the ownership rule for a local real spend to every action. Conversely, do not skip validation of a real spend under a dummy exception. Reject any format whose memo cannot be verified and displayed reliably under an explicit rule in the support table.
 
-Each request covers one transaction and, by default, one external recipient. Change and protocol padding are verified separately. Based on implementation evidence, the specification defines memo policy and byte/text rendering, multiple-pool actions, version-specific sighashes, and required metadata.
+Each G1 request covers exactly one transaction, one real spend, one external recipient, and one internal change output across two Ironwood actions. Change and protocol padding are verified separately. The reference specification fixes memo policy, version-specific sighashes, required fields, and unsupported pools. Complete memo rendering remains a mobile UI requirement.
 
 Also verify the upstream rule that a valid dummy output must not be rejected solely because its ciphertext cannot be decrypted. Current PCZT signer documentation allows random ciphertext for some zero-value Orchard outputs. Follow the note-commitment verification and dummy classification rules of the selected fork and version, and keep these distinct from verification failure for an ordinary output.
 
@@ -149,7 +149,7 @@ Discard an in-progress request on cancellation, lock, timeout, or background tra
 
 ## Receiving-Address Verification
 
-Decode an Orchard-only UA and recover its diversifier index with the UIVK for local account 0. Rederive the address at the same index and verify its receiver set and canonical encoding. An API that only compares whether two addresses contain the same Orchard receiver does not prove ownership.
+Decode an Orchard-only UA and require canonical re-encoding and the supported receiver set. Derive the local account 0 FVK and scoped IVK from borrowed native seed bytes, then recover the diversifier index. The pinned IVK method rederives the receiver at that index and returns an index only when it matches. An API that only compares two host-supplied receivers does not prove ownership.
 
 This operation does not require the Vizor wallet database or its current address state. Both default and rotating addresses use the same key-derivation verification. The initial support scope excludes UAs for a different network or account and UAs containing transparent, Sapling, or unknown receivers.
 
