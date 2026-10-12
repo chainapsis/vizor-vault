@@ -1,4 +1,6 @@
-# Seal Architecture and QR Contract
+# Offline Signer Architecture and QR Contract
+
+Naming: the product name is undecided. Seal was a tentative working title; `vizor-offline` is a proposed development label. Existing `seal-*` identifiers are technical PoC names.
 
 Status: G1 Rust reference implementation. The mobile app and native custody remain designs to be validated. The pinned first software profile and transport schema are in [G1_REFERENCE.md](G1_REFERENCE.md).
 
@@ -22,7 +24,7 @@ Use an explicit single-request state machine rather than allowing widgets or pro
 
 ## Responsibility Boundaries
 
-| Vizor / test host | Seal |
+| Vizor / test host | Offline signer |
 | --- | --- |
 | Look up and synchronize accounts with a UFVK | Generate, restore, encrypt, and store the seed |
 | Select notes and create the proposal and PCZT | Parse the PCZT and verify policy, ownership, and commitments |
@@ -31,7 +33,7 @@ Use an explicit single-request state machine rather than allowing widgets or pro
 | Finalize, broadcast, and persist the result | Return spend authorization signatures |
 | Query chain balances, the latest height, and confirmation state | Verify ownership of receiving addresses with local keys |
 
-While offline, Seal cannot independently know the latest balance, chain tip, mined state, latest release, or revocation state. It can review the expiry height as a value covered by the signature, but that is separate from proving that the transaction is currently valid on-chain. Seal's completion state corresponds to `Signed`; it does not claim `Sent` or `Confirmed`.
+While offline, the offline signer cannot independently know the latest balance, chain tip, mined state, latest release, or revocation state. It can review the expiry height as a value covered by the signature, but that is separate from proving that the transaction is currently valid on-chain. The offline signer's completion state corresponds to `Signed`; it does not claim `Sent` or `Confirmed`.
 
 ## Proposed Modules
 
@@ -59,17 +61,17 @@ StrongBox originated as an agent-proposed Android Keystore option. It is not a c
 
 ## Scope of Verification Guarantees
 
-| Category | What Seal verifies | What Seal cannot verify |
+| Category | What the offline signer verifies | What the offline signer cannot verify |
 | --- | --- | --- |
 | Independent computation with local keys | Key derivation, ownership of inputs/change/receiving addresses, spend signatures | Whether the recipient the user intended is the same person represented by the scanned address |
 | Internal PCZT consistency | Note/value commitments, nullifier/rk binding, output receiver/amount/fee, allowed network/branch/version policy, sighash | Whether an input note currently exists on-chain and remains unspent |
-| Online host and chain | Seal can review the request's expiry and anchor values | Latest height, anchor validity, mined/confirmed state, latest release, and revocation state |
+| Online host and chain | The offline signer can review the request's expiry and anchor values | Latest height, anchor validity, mined/confirmed state, latest release, and revocation state |
 
 G1 fixture proof generation and finalization verify internal consistency and signature integration for supported transactions. Actual chain acceptance requires G3 test-chain submission evidence. Even that success does not generally establish the safety of real funds or production readiness.
 
 ## QR Messages
 
-G1 classifies the wire contract into reusable public standards, compatible Zcash profiles, and necessary extensions. Reuse PCZT, CBOR, UR framing, and existing message schemas where their semantics fit. If an extension is needed, define a versioned Zcash signer profile and concrete type registration; do not invent a new UR type solely for product branding. Record Seal as the implementation/vendor without impersonating Keystone. Vendor metadata is not authentication, and cryptographic account/request binding is independent of the UR type.
+G1 classifies the wire contract into reusable public standards, compatible Zcash profiles, and necessary extensions. Reuse PCZT, CBOR, UR framing, and existing message schemas where their semantics fit. If an extension is needed, define a versioned Zcash signer profile and concrete type registration; do not invent a new UR type solely for product branding. Record this project's distinct implementation/vendor identifier without impersonating Keystone. Vendor metadata is not authentication, and cryptographic account/request binding is independent of the UR type.
 
 | Type | Required data | Purpose |
 | --- | --- | --- |
@@ -89,7 +91,7 @@ account_id = H("zcash-offline-signer/account/v1" || 0x00 || C([network_id, accou
 request_digest = H("zcash-offline-signer/request/v1" || 0x00 || C([version, request_id, network_id, account_id, exact_pczt_bytes]))
 ```
 
-Seal recomputes `account_id` from the UFVK derived from its local key and uses the same account for receiving-address verification and spend/change verification. `exact_pczt_bytes` is the byte string received after QR reassembly. Do not assume that arbitrary parse-and-reserialize output is a canonical PCZT. Canonical envelope rules do not replace the PCZT's own consensus sighash rules.
+The offline signer recomputes `account_id` from the UFVK derived from its local key and uses the same account for receiving-address verification and spend/change verification. `exact_pczt_bytes` is the byte string received after QR reassembly. Do not assume that arbitrary parse-and-reserialize output is a canonical PCZT. Canonical envelope rules do not replace the PCZT's own consensus sighash rules.
 
 The fixture oracle uses two additional, distinct values. The review hash is an internal review artifact carried by this versioned profile, rather than an existing registered standard:
 
@@ -100,13 +102,13 @@ effect_hash = the pinned upstream transaction-ID digest of non-authorizing trans
 
 `review_snapshot_v1` contains the schema version, account/network, branch and transaction version, expiry, ordered verified inputs and outputs with pool/action indices and exact receiver bytes, integer amounts, exact memo bytes and display classification, fee, and the required signing-action set. Change occupies a separate output slot. Dummy spends are verified before snapshot construction and omitted from the real-input list; there is no explicit dummy-classification field. The snapshot excludes host summary labels, UI formatting, timestamps, proofs, signatures, and request IDs. [G1_REFERENCE.md](G1_REFERENCE.md) freezes the ordered CBOR field schema and hash contract.
 
-`effect_hash` uses the selected upstream consensus algorithm and its domain separation, not a new Seal hash or the hash of serialized PCZT metadata. The current baseline exposes `TxIdDigester` and transaction-ID construction in the primitives crate; G1 records the exact helper/revision and digest byte order for its supported version. Proof and authorization-signature insertion must preserve this value and the review snapshot. Modifying a committed recipient, value commitment, ciphertext, branch, or expiry must change the appropriate effects digest or fail validation. Freeze before/after-proof vectors and compare the final transaction ID with the digest under that same version. Neither `review_hash` nor `effect_hash` substitutes for validating the actual consensus sighash and returned signatures.
+`effect_hash` uses the selected upstream consensus algorithm and its domain separation, not a new project-specific hash or the hash of serialized PCZT metadata. The current baseline exposes `TxIdDigester` and transaction-ID construction in the primitives crate; G1 records the exact helper/revision and digest byte order for its supported version. Proof and authorization-signature insertion must preserve this value and the review snapshot. Modifying a committed recipient, value commitment, ciphertext, branch, or expiry must change the appropriate effects digest or fail validation. Freeze before/after-proof vectors and compare the final transaction ID with the digest under that same version. Neither `review_hash` nor `effect_hash` substitutes for validating the actual consensus sighash and returned signatures.
 
 Pool/action indices in a response are untrusted selectors. The host compares them exactly against the actions required by its original PCZT and verifies every signature against that action's `rk` and actual sighash. Adding an arbitrary commitment or hash to the response does not prove this binding. Display receiving-address verification as a local result bound to the exact canonical UA, network, and `account_id`; never accept a host-provided `verified` claim or metadata as approval.
 
-Capabilities carry compatibility information; they do not negotiate permissions. Only Seal's local allowlist is authoritative. Unknown or new versions, downgrades, and host-requested capability expansion fail closed. G1 creates a compatibility table for the baseline Vizor and Seal protocols. G3's deployment contract records the update order for both real applications and the version-removal policy. Do not add a legacy fallback for an unreleased version.
+Capabilities carry compatibility information; they do not negotiate permissions. Only the offline signer's local allowlist is authoritative. Unknown or new versions, downgrades, and host-requested capability expansion fail closed. G1 creates a compatibility table for the baseline Vizor and offline signer protocols. G3's deployment contract records the update order for both real applications and the version-removal policy. Do not add a legacy fallback for an unreleased version.
 
-The UFVK in an account QR is not a spending key, but it grants transaction viewing capability. Pairing exchanges account data; it is not a mutually authenticated network connection. Scanning a QR code does not authenticate the official Vizor or Seal application.
+The UFVK in an account QR is not a spending key, but it grants transaction viewing capability. Pairing exchanges account data; it is not a mutually authenticated network connection. Scanning a QR code does not authenticate the official Vizor or the offline signer application.
 
 ## Review and Signing
 
@@ -143,7 +145,7 @@ Each G1 request covers exactly one transaction, one real spend, one external rec
 
 Also verify the upstream rule that a valid dummy output must not be rejected solely because its ciphertext cannot be decrypted. Current PCZT signer documentation allows random ciphertext for some zero-value Orchard outputs. Follow the note-commitment verification and dummy classification rules of the selected fork and version, and keep these distinct from verification failure for an ordinary output.
 
-The network is not a value that Seal can rediscover by observing the current chain through the PCZT. Compare the fixed network and allowed branch/version policy of the local account with the envelope, address, and fields representable by the PCZT. Do not promise that an offline signer can determine whether a transaction shaped like an ordinary transfer will be used externally as part of a swap. Excluding swap and voting means that the product flows and additional protocols for those operations are not implemented.
+The network is not a value that the offline signer can rediscover by observing the current chain through the PCZT. Compare the fixed network and allowed branch/version policy of the local account with the envelope, address, and fields representable by the PCZT. Do not promise that an offline signer can determine whether a transaction shaped like an ordinary transfer will be used externally as part of a swap. Excluding swap and voting means that the product flows and additional protocols for those operations are not implemented.
 
 Discard an in-progress request on cancellation, lock, timeout, or background transition. Merely seeing a request ID once does not provide permanent replay prevention. A stale response must not apply to the current pending request, and signing again requires a new review and authentication. Consensus and the host remain responsible for chain replay and duplicate submission handling.
 
@@ -161,4 +163,4 @@ Apply limits before every allocation, not only after reassembly or parsing compl
 
 ## Vizor Integration Point
 
-Vizor currently has Keystone and Ledger signer kinds as well as a Keystone PCZT/UR flow. G1 reads those boundaries and establishes a compatible baseline. In G3, a separate Vizor branch adds a distinct Seal key source and signer kind, account import, and QR review/response integration. Integration is complete only after verification that existing software, Keystone, and Ledger paths continue to work.
+Vizor currently has Keystone and Ledger signer kinds as well as a Keystone PCZT/UR flow. G1 reads those boundaries and establishes a compatible baseline. In G3, a separate Vizor branch adds a distinct offline signer key source and signer kind, account import, and QR review/response integration. Integration is complete only after verification that existing software, Keystone, and Ledger paths continue to work.

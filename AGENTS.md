@@ -2,7 +2,9 @@
 
 ## Project and scope
 
-- Seal is a separate offline Zcash signer. Vizor is the online companion. Product communication uses QR only.
+- Seal is a tentative working title, not a confirmed product name. `vizor-offline` is a proposed neutral development label; the signet-ring concept is confirmed. Do not infer naming approval from the concept. Existing `seal-*`, `seal_*`, package/bundle/channel identifiers and frozen fixture/schema strings remain technical PoC identifiers. A naming discussion or prose correction does not authorize changing those identifiers or G1 vectors.
+
+- This project is a separate offline Zcash signer. Vizor is the online companion. Product communication uses QR only.
 - Flutter is the confirmed shared app framework. Android and iOS are product targets. Android-first validation is a sequencing proposal, not an Android-only product scope.
 - Optimize security and privacy for each platform. Keystone is a reference for interoperability, transaction review, and QR reliability, not a blueprint for smartphone custody, authentication, privacy controls, or distribution.
 - Read `README.md`, `docs/ARCHITECTURE.md`, and the relevant security section before changing code. Local goal/review notes may exist but are ignored and must not be assumed present in a fresh checkout. Product decisions, proposed defaults, and verified capabilities are different states.
@@ -14,9 +16,10 @@
 
 ## Ownership and delivery
 
-- Work in `/Users/rowan/keplr-workspace/vizor-offline-wallet-poc`. The GitHub remote is `chainapsis/vizor-offline-wallet-poc`; Seal is the product concept name. Do not use `.omx/` for persistence.
+- Work in `/Users/rowan/keplr-workspace/vizor-offline-wallet-poc`. The GitHub remote is `chainapsis/vizor-offline-wallet-poc`; the final product name is undecided. Do not use `.omx/` for persistence.
 - `/Users/rowan/keplr-workspace/vizor-wallet` is a separate repository. It is read-only unless an implementation goal explicitly includes Vizor integration.
 - Never modify, commit to, reset, merge into, fast-forward, or push Vizor's local or remote `main`. Any authorized integration uses a separate `rowan/` branch/worktree and preserves unrelated work.
+- That prohibition applies to `vizor-wallet`, not this PoC. For this repository, `main` is the integration branch for completed, verified milestones. Preserve in-progress work on a `rowan/` branch; commit/push still follows the agreed delivery scope.
 - Use `rowan/` for new branches by default. Commit, push, remote repository creation, publishing, installation, deployment, or actual funds are performed only when the agreed delivery includes them.
 - Never place real recovery phrases, seeds, spending keys, personal UFVKs, Android production signing keys, iOS distribution private keys, or real-device provisioning assets in this repository or tool output. Fixtures use clearly marked synthetic keys with no real funds.
 - Do not write persistent agent memory unless the user explicitly requests it.
@@ -27,10 +30,10 @@
 - Treat the online host and every QR payload as untrusted. Derive the review model from the parsed transaction and verified ownership, never from a host-supplied summary.
 - Show and sign the same immutable request. Validate input ownership, output commitments, change ownership, amount, fee, network, account, and supported transaction policy before approval.
 - Never expose a generic blind-sign/hash-sign escape hatch. An unsupported transaction must fail closed.
-- Use Seal's own signer/vendor identity. Reuse compatible public PCZT, CBOR, and UR standards; define a versioned extension only where their semantics are insufficient. Standard message types are not device identities. Do not impersonate Keystone.
+- Use a distinct signer/vendor identity for this project. Reuse compatible public PCZT, CBOR, and UR standards; define a versioned extension only where their semantics are insufficient. Standard message types are not device identities. Do not impersonate Keystone.
 - Bind a response to its request and verify signatures against the host's original PCZT. Request IDs/checksums alone do not authenticate a transaction or a peer.
 - Bound QR reassembly, decoded bytes, actions, allocation, and parsing time. Derive caps from fixtures and measured device limits; do not invent compatibility claims.
-- No wallet sync, RPC, proof generation, finalization, or broadcast in the Seal app. No telemetry, remote crash upload, WebView, deep-link import, share/clipboard export, Bluetooth, NFC, or runtime USB transport in the proposed MVP.
+- No wallet sync, RPC, proof generation, finalization, or broadcast in the offline signer app. No telemetry, remote crash upload, WebView, deep-link import, share/clipboard export, Bluetooth, NFC, or runtime USB transport in the proposed MVP.
 - Do not add legacy protocol compatibility or fallback to unshipped surfaces. Preserve deployed contracts only when there is evidence of actual deployment.
 
 ## Key custody and release
@@ -44,14 +47,14 @@
 - Recover invalidated/missing keys from the recovery phrase on an offline signer. Do not suggest reinstalling or deleting the vault as an automatic repair.
 - The release APK must omit network and Bluetooth permissions. Inspect the final merged manifest/binary; source manifests alone are insufficient evidence. iOS has no equivalent general INTERNET permission switch; inspect dependencies, entitlements, binaries, and runtime network behavior separately.
 - App network permissions do not prove device air gap. Device radio state and OS integrity are separate operating assumptions.
-- QR-only applies to Vizor/Seal product data. Compare verified distribution lanes separately for Android and iOS before fixing one. Android removable-media APK installation is a candidate; iOS provisioning, launch verification, expiration, and update continuity need separate evidence. Never silently reconnect a seed-bearing device. Do not add ADB, a network updater, or package-over-QR without revisiting the distribution contract.
+- QR-only applies to product data exchanged between Vizor and the offline signer. Compare verified distribution lanes separately for Android and iOS before fixing one. Android removable-media APK installation is a candidate; iOS provisioning, launch verification, expiration, and update continuity need separate evidence. Never silently reconnect a seed-bearing device. Do not add ADB, a network updater, or package-over-QR without revisiting the distribution contract.
 - Platform artifact authenticity, pinned release identity, dependency verification, reproducible builds, and signing-key operations are distinct controls. Verify Android APK certificates and iOS signing/provisioning identities separately. A valid platform signature alone does not identify the official first install or prove a safe build.
 
 ## Verification and commands
 
 - G1 Rust validation commands are `cargo test --locked -p seal-protocol`, `cargo test --locked -p seal-core`, and `cargo test --locked -p seal-test-host`. Run formatting and Clippy for changed crates. Command availability does not establish a passing result.
 - Run `python3 scripts/check-signer-boundary.py` for the independently selected signer graph, `python3 scripts/inspect-dependency-pins.py` for dependency pins, and `python3 scripts/check-clean-source.py` for a source-only rebuild in a separate target directory. Audit the source boundary in addition to the graph. No Flutter app has been created yet.
-- Use `fvm flutter`, never bare `flutter`. Pin Flutter and Rust versions when their build systems are created. Do not copy Vizor-specific form-factor defines into Seal unless Seal actually implements that build contract.
+- Use `fvm flutter`, never bare `flutter`. Pin Flutter and Rust versions when their build systems are created. Do not copy Vizor-specific form-factor defines into this project unless it actually implements that build contract.
 - Rust changes require focused tests plus formatting/static checks for the affected crate. Use authoritative upstream APIs and pin the exact Zcash/PCZT dependency revisions.
 - Host/simulator tests cannot prove hardware-backed custody, OS authentication, camera QR usability, update preservation, or an offline physical-device flow. Mark those as unverified until measured on a supported device for each platform.
 - Device interaction has one owner. Use release builds for physical acceptance and `devicectl` for agreed iOS installation; it does not apply to Android. Installation requires an agreed test device and delivery scope. Do not enable debugging, reset a device, or interrupt a running user app without authorization.

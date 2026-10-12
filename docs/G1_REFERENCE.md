@@ -75,13 +75,13 @@ expiry or anchor is current.
 ## Metadata and memo policy
 
 The pinned backend adds `zcash_client_backend:proposal_info` to the global map
-and `zcash_client_backend:output_info` to outputs for its own wallet persistence.
-Its public signer redaction removes those entries. Seal does not need them to
-authorize a spend. Other opaque proprietary entries may be retained within the
-parser limits; they are ignored and never influence ownership, change, amounts,
-fees, network, review or authorization. Known standard fields retain their
-defined semantics and must pass verification. Required semantic fields cannot
-be supplied by a proprietary summary.
+and `zcash_client_backend:output_info` to outputs for its own wallet
+persistence. Its public signer redaction removes those entries. The offline
+signer does not need them to authorize a spend. Other opaque proprietary entries
+may be retained within the parser limits; they are ignored and never influence
+ownership, change, amounts, fees, network, review or authorization. Known
+standard fields retain their defined semantics and must pass verification.
+Required semantic fields cannot be supplied by a proprietary summary.
 
 An external output's user-facing Unified Address must contain the exact
 cryptographically verified Orchard receiver. Internal change is identified from
@@ -123,10 +123,10 @@ remains a G2/G3 UI requirement.
 
 Use registered `ur:bytes` framing, bytewords and fountain coding. Its CBOR byte
 string contains a deterministic, versioned neutral Zcash-signer envelope.
-Account export, request and response are distinct message forms. Seal is the
-implementation identity; a custom UR type is not needed for branding. Neither a
-type name, vendor field, QR scan, checksum, nor account export authenticates the
-other app.
+Account export, request and response are distinct message forms. `seal` is the
+frozen PoC implementation identifier, not a finalized product name; a custom UR
+type is not needed for branding. Neither a type name, vendor field, QR scan,
+checksum, nor account export authenticates the other app.
 
 The envelope carries the network and account commitment. A signing request has a
 caller-generated random 32-byte nonce and the exact signer-PCZT byte string.
