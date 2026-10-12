@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+task_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+cd "$task_root"
+lane="${1:?Usage: build-mobile-native.sh android|ios}"
+
+case "$lane" in
+  android)
+    task_sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
+    task_ndk="${ANDROID_NDK_HOME:-$task_sdk/ndk/28.2.13676358}"
+    task_toolchain="$task_ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin"
+    task_target="aarch64-linux-android"
+    test -x "$task_toolchain/aarch64-linux-android30-clang" || {
+      echo "Android NDK 28.2.13676358 is required; set ANDROID_NDK_HOME for an explicit alternative." >&2
+      exit 1
+    }
+    export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$task_toolchain/aarch64-linux-android30-clang"
+    export CC_aarch64_linux_android="$task_toolchain/aarch64-linux-android30-clang"
+    export AR_aarch64_linux_android="$task_toolchain/llvm-ar"
+    task_output="$task_root/app/android/app/src/main/jniLibs/arm64-v8a"
+    task_library="libseal_mobile.so"
+    ;;
+  ios)
+    task_platform="${PLATFORM_NAME:-iphoneos}"
+    case "$task_platform" in
+      iphoneos) task_target="aarch64-apple-ios" ;;
+      iphonesimulator) task_target="aarch64-apple-ios-sim" ;;
+      *) echo "Unsupported Apple platform: $task_platform" >&2; exit 1 ;;
+    esac
+    export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-13.0}"
+    task_output="$task_root/app/ios/Native/$task_platform"
+    task_library="libseal_mobile.a"
+    ;;
+  *) echo "Unknown native build lane: $lane" >&2; exit 1 ;;
+esac
+
+rustup target list --installed | grep -qx "$task_target" || {
+  echo "Missing Rust target; run: rustup target add $task_target" >&2
+  exit 1
+}
+cargo build --locked --release -p seal-mobile --target "$task_target" --target-dir "$task_root/target"
+mkdir -p "$task_output"
+cp "$task_root/target/$task_target/release/$task_library" "$task_output/$task_library"
+echo "Built native session library for $task_target."

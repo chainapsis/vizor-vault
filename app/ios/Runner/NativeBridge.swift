@@ -1,0 +1,423 @@
+import Flutter
+import Foundation
+import LocalAuthentication
+import Security
+import UIKit
+
+final class IOSLifecycleGate {
+  struct Ticket: Equatable {
+    fileprivate let generation: UInt64
+  }
+
+  private let lock = NSLock()
+  private var isActive = false
+  private var generation: UInt64 = 0
+
+  func didBecomeActive() {
+    lock.lock()
+    generation &+= 1
+    isActive = true
+    lock.unlock()
+  }
+
+  func didBecomeInactive() {
+    lock.lock()
+    generation &+= 1
+    isActive = false
+    lock.unlock()
+  }
+
+  func ticketIfActive() -> Ticket? {
+    lock.lock()
+    defer { lock.unlock() }
+    return isActive ? Ticket(generation: generation) : nil
+  }
+
+  func isCurrent(_ ticket: Ticket) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return isActive && ticket.generation == generation
+  }
+}
+
+/// The only iOS entry point into the process-wide Rust mobile session owner.
+///
+/// Payloads stay as bounded UTF-8 JSON bytes. This bridge deliberately exposes
+/// no vault, seed, signing, or authorization operation.
+final class NativeBridge {
+  static let shared = NativeBridge()
+
+  static let channelName = "com.chainapsis.seal/native"
+  static let maximumPayloadBytes = 256 * 1024
+
+  private let rustQueue = DispatchQueue(label: "com.chainapsis.seal.native-rust")
+  private let lifecycleGate = IOSLifecycleGate()
+  private var channel: FlutterMethodChannel?
+
+  private init() {}
+
+  func configure(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(
+      name: Self.channelName,
+      binaryMessenger: messenger
+    )
+    channel.setMethodCallHandler { [weak self] call, result in
+      self?.handle(call, result: result)
+    }
+    self.channel = channel
+  }
+
+  func resetSensitiveState() {
+    // Close the admission gate before waiting on the Rust queue. A nativeCall
+    // already queued for the old generation will be rejected before dispatch.
+    lifecycleGate.didBecomeInactive()
+    _ = rustQueue.sync {
+      Self.callRust(Data(#"{"op":"reset"}"#.utf8))
+    }
+  }
+
+  func didBecomeActive() {
+    lifecycleGate.didBecomeActive()
+  }
+
+  private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    switch call.method {
+    case "nativeCall":
+      guard let payload = call.arguments as? FlutterStandardTypedData else {
+        result(Self.flutterError(
+          code: "invalid_argument",
+          message: "nativeCall requires raw typed-data bytes."
+        ))
+        return
+      }
+      guard payload.data.count <= Self.maximumPayloadBytes else {
+        result(Self.flutterError(
+          code: "input_too_large",
+          message: "nativeCall payload exceeds 256 KiB."
+        ))
+        return
+      }
+      guard let ticket = lifecycleGate.ticketIfActive() else {
+        result(Self.inactiveFlutterError())
+        return
+      }
+
+      rustQueue.async {
+        guard self.lifecycleGate.isCurrent(ticket) else {
+          DispatchQueue.main.async { result(Self.inactiveFlutterError()) }
+          return
+        }
+        let response = Self.callRust(payload.data)
+        DispatchQueue.main.async {
+          guard self.lifecycleGate.isCurrent(ticket) else {
+            result(Self.inactiveFlutterError())
+            return
+          }
+          guard let response else {
+            result(Self.flutterError(
+              code: "native_failure",
+              message: "The native core returned no response."
+            ))
+            return
+          }
+          result(FlutterStandardTypedData(bytes: response))
+        }
+      }
+
+    case "probeCapabilities":
+      guard call.arguments == nil || call.arguments is NSNull else {
+        result(Self.flutterError(
+          code: "invalid_argument",
+          message: "probeCapabilities takes no arguments."
+        ))
+        return
+      }
+      DispatchQueue.global(qos: .userInitiated).async {
+        let response = IOSCapabilityProbe.run()
+        DispatchQueue.main.async { result(response.asDictionary) }
+      }
+
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  @discardableResult
+  private static func callRust(_ input: Data) -> Data? {
+    let output = input.withUnsafeBytes { bytes in
+      seal_mobile_call(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+    }
+    defer { seal_mobile_free(output) }
+    guard output.len > 0,
+          output.len <= Self.maximumPayloadBytes,
+          let pointer = output.data else { return nil }
+    return Data(bytes: pointer, count: output.len)
+  }
+
+  private static func flutterError(code: String, message: String) -> FlutterError {
+    FlutterError(code: code, message: message, details: nil)
+  }
+
+  private static func inactiveFlutterError() -> FlutterError {
+    flutterError(
+      code: "app_inactive",
+      message: "Native calls are unavailable while the app is inactive."
+    )
+  }
+}
+
+struct IOSCapabilityReport: Equatable {
+  enum Status: String {
+    case available
+    case unsupported
+    case unverified
+  }
+
+  let status: Status
+  let details: [String]
+  let profileStatus: Status
+  let profileReason: String
+
+  var asDictionary: [String: Any] {
+    [
+      "platform": "ios",
+      "status": status.rawValue,
+      "physicalValidation": false,
+      "details": details,
+      "profiles": [[
+        "id": "ios-keychain-user-presence",
+        "status": profileStatus.rawValue,
+        "reason": profileReason,
+      ]],
+    ]
+  }
+}
+
+enum IOSCapabilityClassifier {
+  static func classify(
+    isSimulator: Bool,
+    policyAvailable: Bool,
+    policyErrorCode: Int?,
+    accessControlCreated: Bool,
+    randomStatus: OSStatus,
+    preflightCleanupStatus: OSStatus,
+    addStatus: OSStatus,
+    cleanupStatus: OSStatus
+  ) -> IOSCapabilityReport {
+    let probeSucceeded = policyAvailable
+      && accessControlCreated
+      && randomStatus == errSecSuccess
+      && preflightCleanupStatus == errSecSuccess
+      && addStatus == errSecSuccess
+      && cleanupStatus == errSecSuccess
+
+    let probeDetail: String
+    if preflightCleanupStatus != errSecSuccess {
+      probeDetail = "The runtime could not remove app-private state left by an earlier disposable probe."
+    } else if randomStatus != errSecSuccess {
+      probeDetail = "The synthetic-random-byte stage failed before a Keychain item was added."
+    } else if addStatus == errSecSuccess && cleanupStatus != errSecSuccess {
+      probeDetail = "The disposable probe used synthetic random bytes, but removal of its app-private Keychain item was not confirmed."
+    } else if addStatus == errSecSuccess {
+      probeDetail = "The disposable probe used synthetic random bytes and removed its app-private Keychain item."
+    } else {
+      probeDetail = "The disposable probe did not successfully add an app-private Keychain item."
+    }
+
+    if isSimulator {
+      return IOSCapabilityReport(
+        status: .unverified,
+        details: [
+          "Simulator results cannot validate device custody or user-presence authentication.",
+          probeDetail,
+        ],
+        profileStatus: .unverified,
+        profileReason: probeSucceeded
+          ? "The simulator exposed the required APIs, but only a physical-device run can validate this profile."
+          : "The simulator did not complete the disposable probe and cannot establish physical-device support."
+      )
+    }
+
+    guard probeSucceeded else {
+      let knownUnavailablePolicy = !policyAvailable
+        && policyErrorCode == LAError.Code.passcodeNotSet.rawValue
+      let failureStatus: IOSCapabilityReport.Status = knownUnavailablePolicy
+        ? .unsupported
+        : .unverified
+      return IOSCapabilityReport(
+        status: failureStatus,
+        details: [
+          probeDetail,
+          "Capability checks do not read or retain a seed, vault, or signing request.",
+        ],
+        profileStatus: failureStatus,
+        profileReason: failureReason(
+          policyAvailable: policyAvailable,
+          policyErrorCode: policyErrorCode,
+          accessControlCreated: accessControlCreated,
+          randomStatus: randomStatus,
+          preflightCleanupStatus: preflightCleanupStatus,
+          addStatus: addStatus,
+          cleanupStatus: cleanupStatus
+        )
+      )
+    }
+
+    return IOSCapabilityReport(
+      status: .available,
+      details: [
+        "This runtime exposed device-owner authentication and accepted a disposable device-only, user-presence Keychain item.",
+        "API availability and item creation do not validate custody, prompt behavior, migration, backup, or update preservation.",
+        "Physical G2 validation remains deferred.",
+      ],
+      profileStatus: .available,
+      profileReason: "Required primitives are available at runtime; the custody and authentication profile remains physically unvalidated."
+    )
+  }
+
+  private static func failureReason(
+    policyAvailable: Bool,
+    policyErrorCode: Int?,
+    accessControlCreated: Bool,
+    randomStatus: OSStatus,
+    preflightCleanupStatus: OSStatus,
+    addStatus: OSStatus,
+    cleanupStatus: OSStatus
+  ) -> String {
+    if !policyAvailable {
+      if policyErrorCode == LAError.Code.passcodeNotSet.rawValue {
+        return "Device-owner authentication is unavailable because no device passcode is set."
+      }
+      return "The device-owner authentication policy could not be verified (LAError \(policyErrorCode.map(String.init) ?? "unknown"))."
+    }
+    if !accessControlCreated {
+      return "The runtime could not create a user-presence access-control policy."
+    }
+    if randomStatus != errSecSuccess {
+      return "The runtime could not generate synthetic probe bytes (OSStatus \(randomStatus))."
+    }
+    if preflightCleanupStatus != errSecSuccess {
+      return "The runtime could not remove an item left by an earlier probe (OSStatus \(preflightCleanupStatus))."
+    }
+    if addStatus != errSecSuccess {
+      return "The runtime rejected the disposable protected Keychain item (OSStatus \(addStatus))."
+    }
+    return "The runtime could not remove the disposable Keychain item (OSStatus \(cleanupStatus))."
+  }
+}
+
+enum IOSCapabilityProbe {
+  private static let service = "com.chainapsis.seal.capability-probe"
+  private static let account = "synthetic-v1"
+  private static let probeQueue = DispatchQueue(
+    label: "com.chainapsis.seal.capability-probe"
+  )
+
+  static func run() -> IOSCapabilityReport {
+    probeQueue.sync { runSerially() }
+  }
+
+  private static func runSerially() -> IOSCapabilityReport {
+    let context = LAContext()
+    defer { context.invalidate() }
+    var policyError: NSError?
+    let policyAvailable = context.canEvaluatePolicy(
+      .deviceOwnerAuthentication,
+      error: &policyError
+    )
+
+    var accessControlError: Unmanaged<CFError>?
+    guard let accessControl = SecAccessControlCreateWithFlags(
+      nil,
+      kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
+      .userPresence,
+      &accessControlError
+    ) else {
+      return IOSCapabilityClassifier.classify(
+        isSimulator: isSimulator,
+        policyAvailable: policyAvailable,
+        policyErrorCode: policyError?.code,
+        accessControlCreated: false,
+        randomStatus: errSecSuccess,
+        preflightCleanupStatus: errSecSuccess,
+        addStatus: errSecParam,
+        cleanupStatus: errSecSuccess
+      )
+    }
+
+    let identity: [CFString: Any] = [
+      kSecClass: kSecClassGenericPassword,
+      kSecAttrService: service,
+      kSecAttrAccount: account,
+    ]
+    let preflightDeleteStatus = SecItemDelete(identity as CFDictionary)
+    let preflightCleanupStatus = preflightDeleteStatus == errSecItemNotFound
+      ? errSecSuccess
+      : preflightDeleteStatus
+    guard preflightCleanupStatus == errSecSuccess else {
+      return IOSCapabilityClassifier.classify(
+        isSimulator: isSimulator,
+        policyAvailable: policyAvailable,
+        policyErrorCode: policyError?.code,
+        accessControlCreated: true,
+        randomStatus: errSecSuccess,
+        preflightCleanupStatus: preflightCleanupStatus,
+        addStatus: errSecSuccess,
+        cleanupStatus: errSecSuccess
+      )
+    }
+
+    let synthetic = NSMutableData(length: 32)!
+    defer {
+      synthetic.mutableBytes.initializeMemory(
+        as: UInt8.self,
+        repeating: 0,
+        count: synthetic.length
+      )
+    }
+    let randomStatus = SecRandomCopyBytes(
+      kSecRandomDefault,
+      synthetic.length,
+      synthetic.mutableBytes
+    )
+    guard randomStatus == errSecSuccess else {
+      return IOSCapabilityClassifier.classify(
+        isSimulator: isSimulator,
+        policyAvailable: policyAvailable,
+        policyErrorCode: policyError?.code,
+        accessControlCreated: true,
+        randomStatus: randomStatus,
+        preflightCleanupStatus: errSecSuccess,
+        addStatus: errSecSuccess,
+        cleanupStatus: errSecSuccess
+      )
+    }
+
+    var addQuery = identity
+    addQuery[kSecAttrAccessControl] = accessControl
+    addQuery[kSecValueData] = synthetic
+    let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+    let cleanupStatus = addStatus == errSecSuccess
+      ? SecItemDelete(identity as CFDictionary)
+      : errSecSuccess
+
+    return IOSCapabilityClassifier.classify(
+      isSimulator: isSimulator,
+      policyAvailable: policyAvailable,
+      policyErrorCode: policyError?.code,
+      accessControlCreated: true,
+      randomStatus: errSecSuccess,
+      preflightCleanupStatus: errSecSuccess,
+      addStatus: addStatus,
+      cleanupStatus: cleanupStatus
+    )
+  }
+
+  private static var isSimulator: Bool {
+    #if targetEnvironment(simulator)
+      return true
+    #else
+      return false
+    #endif
+  }
+}

@@ -35,5 +35,13 @@ artifacts/
 !/docs/ARCHITECTURE.md
 !/docs/SECURITY.md
 !/docs/G1_REFERENCE.md
+!/docs/G2_MOBILE.md
 
 # Dependency lockfiles are versioned once their build systems exist.
+
+# Flutter SDK symlinks are local; .fvmrc pins the SDK.
+.fvm/
+
+# Native mobile libraries are rebuilt from the pinned Rust source.
+/app/android/app/src/main/jniLibs/
+/app/ios/Native/
