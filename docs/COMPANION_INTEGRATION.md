@@ -1,6 +1,6 @@
 # Private Vizor Companion Integration Contract
 
-This specification defines storage, reproduction and validation of future Vizor integration. No Vizor integration implementation, patch series, materializer or integration test runner exists yet. The current synthetic host is not Vizor integration.
+This specification defines storage, reproduction and validation of future Vizor integration. The guarded local materializer and its synthetic tests now exist. No Vizor integration implementation, pairing manifest, confidential patch series, integration test runner or assembled checkout exists yet. The current synthetic host is not Vizor integration.
 
 ## Source storage and confidentiality
 
@@ -11,9 +11,12 @@ integration/vizor/
   README.md
   pairing.toml
   patches/0001-*.patch
-scripts/materialize-vizor-integration.sh
+scripts/materialize-vizor-integration.py
+scripts/test-vizor-materializer.py
 scripts/verify-vizor-integration.sh
 ```
+
+The verification runner remains future work. See `integration/vizor/README.md` for the exact materializer command and manifest example.
 
 The patch series contains both Vizor implementation and Vizor-side tests, exported from local commits with full indexes and binary patch support. It does not contain a copied Vizor checkout, build output, environment files, real wallet data or signing assets. Small synthetic fixture copies are permitted only with checks against the canonical PoC fixture hashes.
 
@@ -28,13 +31,17 @@ If sustained collaboration needs private assembled-source CI, shared review or f
 `pairing.toml` must identify:
 
 - Manifest schema and protocol versions, and the upstream repository identity.
-- Exact 40-character Vizor base commit, available locally or fetched read-only from upstream.
-- Canonical fixture manifest hash and relevant PoC protocol/source revision.
+- Exact 40-character Vizor base commit, already available in the selected read-only local source.
+- Exact 40-character PoC revision and the SHA-256 of its committed `fixtures/ordinary-send/manifest.json`.
 - Ordered patch paths and SHA-256 hashes; patch paths must remain within the integration directory.
 - Expected resulting Git tree hash after all patches.
 - Required PoC and Vizor test commands, including the mobile form-factor define where applicable.
 
-The future materializer requires an empty destination or a clean, explicitly selected disposable checkout. It first obtains and verifies the exact base read-only, removes all remotes from the disposable target and installs/verifies the local push guard. Only then may it verify and apply the confidential patches without three-way or fuzzy recovery and check the resulting tree. A mismatch or interruption must not leave private changes in a checkout with a public push remote. A mismatched base, patch failure or dirty target stops materialization without discarding user changes. Base upgrades are explicit changes to the manifest and patch series, followed by the complete integration test contract.
+The materializer requires a new or empty destination outside the source checkout; it never reuses a populated checkout. Before creating the destination, it validates the strict manifest schema, ordered patch paths and hashes, full-index patch format, canonical upstream identity, exact locally available base object, PoC revision and committed canonical fixture hash. It does not perform network operations.
+
+It initializes a standalone destination with no remote, disables inherited Git configuration, and installs and verifies a pinned deny-all `pre-push` hook before locally fetching the base object or applying confidential patches. It does not use object alternates, three-way patch recovery or manual repair. It aborts a failed patch series to the pinned base and accepts the result only when the checkout is clean and its tree exactly matches the manifest. A later mismatch or interruption can leave private material only in this already guarded, no-remote destination. The source checkout and user data remain unchanged. The guard prevents ordinary accidental pushes; it is not an adversarial boundary against a person who deliberately edits local Git configuration or bypasses hooks, so an assembled checkout must remain remote-free. Base upgrades are explicit changes to the manifest and patch series, followed by the complete integration test contract.
+
+Materialization is distinct from integration verification. The command prints the manifest's explicit PoC and Vizor test commands but never executes them or claims their results.
 
 The verification runner records the PoC commit, Vizor base, patch hashes, resulting Vizor tree, toolchain versions, test commands and results together. It rejects unexpected source changes. Generated records stay in ignored `artifacts/`; source, tests, patch series and the manifest carry the repeatable contract in the private repository. Local-only goal and review notes are not reproduction inputs.
 
