@@ -2,7 +2,7 @@
 
 Naming: the product name is undecided. Seal was a tentative working title; `vizor-offline` is a proposed development label. Existing `seal-*` identifiers are technical PoC names.
 
-This document defines design and verification requirements alongside the G1 Rust reference implementation. There is no mobile implementation, physical-device custody evidence, or completed security audit yet.
+This document defines design and verification requirements alongside the G1 Rust reference and [G2.1 synthetic mobile prototype](G2_MOBILE.md). The mobile prototype has no vault or signing authorization. There is no physical-device custody evidence or completed security audit yet.
 
 ## Assets and trust assumptions
 

@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Inspect the unsigned arm64 prototype, without claiming physical isolation."""
+
+import hashlib
+import json
+from pathlib import Path
+import plistlib
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def main():
+    bundle = ROOT / "app/build/ios/iphoneos/Runner.app"
+    binary = bundle / "Runner"
+    info = plistlib.loads((bundle / "Info.plist").read_bytes())
+    assert info["CFBundleIdentifier"] == "com.chainapsis.seal"
+    assert info.get("UIFileSharingEnabled") is False
+    assert info.get("LSSupportsOpeningDocumentsInPlace") is False
+    assert not list(bundle.rglob("*seal_mobile*")), "Rust must link into one image"
+    expected_symbols = ("_seal_mobile_call", "_seal_mobile_free")
+    images = []
+    magic = {bytes.fromhex(value) for value in (
+        "feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca",
+        "cafebabf", "bfbafeca",
+    )}
+    for path in sorted(bundle.rglob("*")):
+        if not path.is_file():
+            continue
+        with path.open("rb") as source:
+            if source.read(4) not in magic:
+                continue
+        architectures = subprocess.check_output(["lipo", "-archs", str(path)], text=True).split()
+        symbols = subprocess.check_output(["nm", "-gU", str(path)], text=True)
+        counts = {symbol: sum(line.split()[-1] == symbol
+                  for line in symbols.splitlines() if line.split()) for symbol in expected_symbols}
+        images.append({"path": str(path.relative_to(bundle)), "architectures": architectures,
+                       "defined_rust_symbols": counts})
+    runner = next(image for image in images if image["path"] == "Runner")
+    assert runner["architectures"] == ["arm64"]
+    for symbol in expected_symbols:
+        assert runner["defined_rust_symbols"][symbol] == 1
+        assert sum(image["defined_rust_symbols"][symbol] for image in images) == 1
+    dependencies = subprocess.check_output(["otool", "-L", str(binary)], text=True)
+    assert "libseal_mobile" not in dependencies
+    signature = subprocess.run(["codesign", "-d", "--entitlements", ":-", str(bundle)],
+                               capture_output=True, text=True)
+    assert signature.returncode != 0, "This lane requires an unsigned prototype"
+    destination = ROOT / "artifacts/ios-artifact.json"
+    destination.parent.mkdir(exist_ok=True)
+    destination.write_text(json.dumps({
+        "result": "passed", "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+        "bundle_identity": info["CFBundleIdentifier"], "signed": False,
+        "rust_symbols": "one call and one free in the main image; no embedded Rust library",
+        "macho_images": images,
+        "file_sharing": False, "open_documents_in_place": False,
+        "dynamic_dependencies": dependencies.splitlines()[1:],
+        "limits": "System/Flutter frameworks have networking APIs. Inspection does not prove runtime no-network behavior, OS radio state, custody, backup or update acceptance.",
+    }, indent=2) + "\n")
+    print("iOS unsigned artifact: identity, file-sharing flags and single Rust image passed.")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Rebuild this delivery from only versionable source in an empty directory.
 
-G1 does not authorize commits. Include pending, nonignored source changes along
-with tracked files, and record hashes instead of claiming an uncreated commit.
+Include pending, nonignored source changes alongside tracked files, and record
+per-file hashes for the exact source snapshot.
 """
 
 import hashlib

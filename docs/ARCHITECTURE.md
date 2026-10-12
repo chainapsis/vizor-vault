@@ -2,7 +2,7 @@
 
 Naming: the product name is undecided. Seal was a tentative working title; `vizor-offline` is a proposed development label. Existing `seal-*` identifiers are technical PoC names.
 
-Status: G1 Rust reference implementation. The mobile app and native custody remain designs to be validated. The pinned first software profile and transport schema are in [G1_REFERENCE.md](G1_REFERENCE.md).
+Status: G1 Rust reference plus the G2.1 synthetic Flutter/native review prototype. Native seed custody and physical validation remain outstanding. The pinned software profile is in [G1_REFERENCE.md](G1_REFERENCE.md); the implemented mobile boundary is in [G2_MOBILE.md](G2_MOBILE.md).
 
 Scope labels used in this specification: G1 is the core/protocol reference implementation, G2 is the shared mobile app and platform custody lifecycle, and G3 is Vizor integration with physical QR transport. These labels distinguish conformance evidence; local execution plans and review reports are not part of this specification.
 
@@ -20,7 +20,7 @@ The user also requires platform-specific security and privacy optimization. Keys
 | iOS adapter | Swift / Security and LocalAuthentication | Keychain/access-control custody candidate, authentication, recovery-word UI, and lifecycle cleanup |
 | Bridges | Typed Flutter platform API and native JNI/C ABI | Non-secret commands/results and opaque handles; direct native secret access for the approved request |
 
-Use an explicit single-request state machine rather than allowing widgets or providers to own spending secrets. Riverpod is a candidate for Flutter presentation state, consistent with Vizor's tooling; the Rust core remains the authority for validation and the approved request. No UI state-management choice grants permission to export a seed into Dart.
+Use an explicit single-request state machine rather than allowing widgets or providers to own spending secrets. G2.1 uses a small Flutter controller with `ChangeNotifier`; the Rust core remains the authority for validation and the immutable request. No UI state-management choice grants permission to export a seed into Dart.
 
 ## Responsibility Boundaries
 
@@ -35,7 +35,7 @@ Use an explicit single-request state machine rather than allowing widgets or pro
 
 While offline, the offline signer cannot independently know the latest balance, chain tip, mined state, latest release, or revocation state. It can review the expiry height as a value covered by the signature, but that is separate from proving that the transaction is currently valid on-chain. The offline signer's completion state corresponds to `Signed`; it does not claim `Sent` or `Confirmed`.
 
-## Proposed Modules
+## Modules
 
 ```text
 seal/
@@ -43,11 +43,12 @@ seal/
     seal-core/          # PCZT policy, ownership, review model, signing
     seal-protocol/      # bounded envelope/framing and response binding
     seal-test-host/     # synthetic fixtures, proofs, finalization, verification
-  app/                 # G2: shared Flutter app, Android and iOS adapters
+    seal-mobile/        # G2.1: single review owner, C ABI and Android JNI
+  app/                 # G2.1: synthetic Flutter review and native platform probes
   docs/
 ```
 
-G1 creates only the required Rust components. It does not create `app/` yet. The host harness's proving dependencies must not flow into either mobile app. Even if common code must be extracted, the first goal does not modify Vizor or connect the two repositories with path dependencies. It uses upstream APIs directly and records the license, source, and revision of reused code.
+G1 provides the core/protocol/host reference; G2.1 adds `seal-mobile` and `app/`. The host harness's proving dependencies must not flow into either mobile app. Neither stage modifies Vizor or connects the two repositories with path dependencies. They use upstream APIs directly and record the license, source, and revision of reused code.
 
 The exact upstream baseline is the version pinned by the current local Vizor: `zakura-pczt 0.1.0-rc4` and `zakura-orchard 2.0.0`. A newer cached crate, including `zakura-orchard 2.2.0`, is not evidence for this baseline.
 
