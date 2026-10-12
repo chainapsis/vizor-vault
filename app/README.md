@@ -2,7 +2,7 @@
 
 Android/iOS product shell using the shared native validator. It includes the preparation checklist, typed fail-closed capability observations, limited Home/Security/Settings surfaces, and a clearly separated synthetic QR review workflow.
 
-No vault, recovery, account export, production authorization or signing operation is exposed to Flutter. Shared native BIP39 vault/signing primitives and an iOS protected-store/coordinator component exist; dedicated native screens, Android custody and product-flow composition remain outstanding. A disposable native capability probe can report that platform primitives are present, but it never makes custody eligible. The unavailable controls remain disabled until native implementations and physical acceptance exist. See [the mobile contract](../docs/G2_MOBILE.md) for architecture, commands, platform differences and remaining physical validation.
+No vault, recovery, account export, production authorization or signing operation is exposed to Flutter. Shared native BIP39 vault/signing primitives, an iOS protected-store/coordinator and an Android encrypted-store component exist. Dedicated native screens, Android authentication coordination and product-flow composition remain outstanding. A disposable native capability probe can report that platform primitives are present, but it never makes custody eligible. The unavailable controls remain disabled until native implementations and physical acceptance exist. See [the mobile contract](../docs/G2_MOBILE.md) for architecture, commands, platform differences and remaining physical validation.
 
 The UI follows the root `DESIGN.md` contract and bundles Geist, Geist Mono and Young Serif under the SIL Open Font License. License texts are in `assets/fonts/licenses/`.
 

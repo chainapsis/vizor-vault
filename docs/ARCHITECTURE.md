@@ -2,7 +2,7 @@
 
 Naming: the product name is undecided. Seal was a tentative working title; `vizor-offline` is a proposed development label. Existing `seal-*` identifiers are technical PoC names.
 
-Status: G1 Rust reference plus the G2.1 synthetic Flutter/native review prototype. Shared native BIP39 vault/signing primitives and an iOS protected-store/coordinator component exist; dedicated native screens, Android persistent custody, app composition and physical validation remain outstanding. The pinned software profile is in [G1_REFERENCE.md](G1_REFERENCE.md); the initial mobile boundary is in [G2_MOBILE.md](G2_MOBILE.md), and the subsequent synthetic scan-to-review contract is in [QR_TRANSPORT.md](QR_TRANSPORT.md).
+Status: G1 Rust reference plus the G2.1 synthetic Flutter/native review prototype. Shared native BIP39 vault/signing primitives, an iOS protected-store/coordinator and an Android encrypted-store component exist. Dedicated native screens, Android authentication coordination, app composition and physical validation remain outstanding. The pinned software profile is in [G1_REFERENCE.md](G1_REFERENCE.md); the initial mobile boundary is in [G2_MOBILE.md](G2_MOBILE.md), and the subsequent synthetic scan-to-review contract is in [QR_TRANSPORT.md](QR_TRANSPORT.md).
 
 Scope labels used in this specification: G1 is the core/protocol reference implementation, G2 is the shared mobile app and platform custody lifecycle, and G3 is Vizor integration with physical QR transport. These labels distinguish conformance evidence; local execution plans and review reports are not part of this specification.
 

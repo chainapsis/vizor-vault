@@ -1,0 +1,108 @@
+package com.chainapsis.seal
+
+internal enum class VaultFailureCode {
+    INACTIVE, BUSY, CANCELLED, EXPIRED, DENIED, UNAVAILABLE,
+    ALREADY_EXISTS, MISSING, CORRUPT, STORAGE, NATIVE,
+}
+
+// Stable codes only: provider exception messages can contain private metadata.
+internal class VaultFailure(val code: VaultFailureCode) : Exception(code.name)
+
+internal enum class AndroidVaultProfile(val wireId: String, val tag: Byte, val keyLevel: Int) {
+    STRONGBOX("android-strongbox", 1, 2),
+    TEE("android-tee", 2, 1),
+    ;
+
+    companion object {
+        fun fromTag(tag: Byte): AndroidVaultProfile =
+            entries.singleOrNull { it.tag == tag } ?: throw VaultFailure(VaultFailureCode.CORRUPT)
+    }
+}
+
+internal data class VaultKeyObservation(
+    val apiLevel: Int,
+    val securityLevel: Int,
+    val keySize: Int,
+    val purposes: Int,
+    val blockModes: Set<String>,
+    val encryptionPaddings: Set<String>,
+    val generated: Boolean,
+    val nonExportable: Boolean,
+    val authenticationRequired: Boolean,
+    val authenticationTypes: Int,
+    val authenticationValiditySeconds: Int,
+    val hardwareAuthentication: Boolean,
+    val onBodyReuse: Boolean,
+)
+
+internal object AndroidVaultPolicy {
+    // Constants match KeyProperties; keeping this predicate free of Android
+    // calls lets JVM tests exercise the same production acceptance rules.
+    const val AUTHENTICATION_TYPES = 1 or 2
+    const val PURPOSES = 1 or 2
+
+    fun accepts(profile: AndroidVaultProfile, key: VaultKeyObservation): Boolean =
+        key.apiLevel >= 31 && key.securityLevel == profile.keyLevel &&
+            key.keySize == 256 && key.purposes == PURPOSES &&
+            key.blockModes == setOf("GCM") && key.encryptionPaddings == setOf("NoPadding") &&
+            key.generated && key.nonExportable && key.authenticationRequired &&
+            key.authenticationTypes == AUTHENTICATION_TYPES &&
+            key.authenticationValiditySeconds == -1 && key.hardwareAuthentication &&
+            !key.onBodyReuse
+}
+
+/// Serializes native dispatch with custody transitions, including camera workers.
+internal class AndroidRustAdmission {
+    private val lock = Any()
+    private var generation = 0L
+
+    fun ticket(): Long = synchronized(lock) { generation }
+    fun isCurrent(ticket: Long): Boolean = synchronized(lock) { generation == ticket }
+
+    fun <T> dispatch(ticket: Long, body: () -> T): T? = synchronized(lock) {
+        if (ticket != generation) null else body()
+    }
+
+    fun <T> transition(body: () -> T): T = synchronized(lock) {
+        generation++
+        body()
+    }
+}
+
+/// Background always cancels. No success callback alone can grant key access.
+internal class AndroidVaultLifetime {
+    class Ticket internal constructor(val generation: Long)
+
+    private val lock = Any()
+    private var generation = 0L
+    private var active = false
+    private var pending: Ticket? = null
+
+    fun resume() = synchronized(lock) { active = true }
+    fun reserve(): Ticket = synchronized(lock) {
+        if (!active) throw VaultFailure(VaultFailureCode.INACTIVE)
+        if (pending != null) throw VaultFailure(VaultFailureCode.BUSY)
+        Ticket(++generation).also { pending = it }
+    }
+
+    fun isCurrent(ticket: Ticket): Boolean = synchronized(lock) { pending == ticket }
+    fun isActive(ticket: Ticket): Boolean = synchronized(lock) { active && pending == ticket }
+
+    fun <T> commit(ticket: Ticket, body: () -> T): T = synchronized(lock) {
+        if (!active || pending != ticket) throw VaultFailure(VaultFailureCode.CANCELLED)
+        body()
+    }
+
+    fun background() = synchronized(lock) {
+        active = false
+        pending = null
+        generation++
+    }
+
+    fun cancel(ticket: Ticket) = synchronized(lock) {
+        if (pending == ticket) {
+            pending = null
+            generation++
+        }
+    }
+}

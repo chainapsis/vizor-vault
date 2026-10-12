@@ -1,0 +1,367 @@
+package com.chainapsis.seal
+
+import java.nio.ByteBuffer
+import java.nio.file.Files
+import java.nio.file.Path
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+// Test-target-only adapters use Java AES and a public synthetic plaintext.
+// They exercise storage and cancellation, never Android hardware authentication.
+private class SyntheticVaultKeys : VaultKeys {
+    var current: VaultWrappingKey? = null
+    var deleted = 0
+    var observed = observation()
+    var cleanupFails = false
+    var cleanupNoop = false
+
+    override fun contains() = current != null
+    override fun generate(profile: AndroidVaultProfile): VaultWrappingKey {
+        check(current == null)
+        return VaultWrappingKey(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey(), observed)
+            .also { current = it }
+    }
+    override fun load() = current ?: throw VaultFailure(VaultFailureCode.MISSING)
+    override fun deleteCreated(key: VaultWrappingKey) {
+        if (cleanupFails) throw java.io.IOException()
+        if (cleanupNoop) return
+        if (current === key) { current = null; deleted++ }
+    }
+
+    companion object {
+        fun observation() = VaultKeyObservation(
+            31, 2, 256, 3, setOf("GCM"), setOf("NoPadding"), true, true,
+            true, 3, -1, true, false,
+        )
+    }
+}
+
+private class SyntheticVaultNative : VaultNativeAccess {
+    val secretReferences = mutableListOf<ByteArray>()
+    var confirmations = 0
+    var exports = 0
+    var signatures = 0
+    var afterConfirmation: (() -> Unit)? = null
+    var status = 0
+    val expected = ByteArray(80) { (it + 1).toByte() }
+
+    override fun confirm(token: ByteArray, answers: ByteArray): ByteArray {
+        confirmations++
+        afterConfirmation?.invoke()
+        return packet(if (status == 0) expected else byteArrayOf(), status)
+            .also { secretReferences.add(it) }
+    }
+    override fun validate(payload: ByteArray): Int {
+        secretReferences.add(payload)
+        return if (payload.contentEquals(expected)) 0 else 1
+    }
+    override fun export(payload: ByteArray): ByteArray { exports++; return packet(byteArrayOf(0xa1.toByte(), 0x01)) }
+    override fun finish(lease: ByteArray, payload: ByteArray): ByteArray {
+        signatures++
+        return packet(byteArrayOf(0xa1.toByte(), 0x02))
+    }
+    private fun packet(bytes: ByteArray, code: Int = 0) =
+        ByteBuffer.allocate(4 + bytes.size).putInt(code).put(bytes).array()
+}
+
+class VaultStoreTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    private class Fixture(path: Path, val blobs: VaultBlobs = FileVaultBlobs(path)) {
+        val keys = SyntheticVaultKeys()
+        val native = SyntheticVaultNative()
+        val store = AndroidVaultStore(keys, blobs, native)
+        val lifetime = AndroidVaultLifetime().also { it.resume() }
+        var ticket = lifetime.reserve()
+
+        fun create() {
+            store.prepareCreation(AndroidVaultProfile.STRONGBOX).use { creation ->
+                creation.confirmAndPersist(creation.cipher, ByteArray(32), ByteArray(6), lifetime, ticket)
+            }
+        }
+    }
+
+    private fun fixture() = Fixture(temporary.newFolder().toPath())
+
+    private fun fails(code: VaultFailureCode, body: () -> Unit) {
+        try { body(); fail("Expected stable failure $code") }
+        catch (failure: VaultFailure) { assertEquals(code, failure.code) }
+    }
+
+    @Test fun exactMeasuredProfileRejectsDowngradeAndAuthenticationReuse() {
+        val good = SyntheticVaultKeys.observation()
+        assertTrue(AndroidVaultPolicy.accepts(AndroidVaultProfile.STRONGBOX, good))
+        val rejected = listOf(
+            good.copy(apiLevel = 30), good.copy(securityLevel = 0), good.copy(securityLevel = -1),
+            good.copy(securityLevel = 1), good.copy(keySize = 128), good.copy(purposes = 1),
+            good.copy(blockModes = setOf("CBC")), good.copy(encryptionPaddings = setOf("PKCS7Padding")),
+            good.copy(generated = false), good.copy(nonExportable = false),
+            good.copy(authenticationRequired = false), good.copy(authenticationTypes = 2),
+            good.copy(authenticationValiditySeconds = 0), good.copy(authenticationValiditySeconds = 30),
+            good.copy(hardwareAuthentication = false), good.copy(onBodyReuse = true),
+        )
+        rejected.forEach { assertFalse(AndroidVaultPolicy.accepts(AndroidVaultProfile.STRONGBOX, it)) }
+        assertTrue(AndroidVaultPolicy.accepts(AndroidVaultProfile.TEE, good.copy(securityLevel = 1)))
+        assertFalse(AndroidVaultPolicy.accepts(AndroidVaultProfile.TEE, good))
+    }
+
+    @Test fun roundTripPersistsOnlyAuthenticatedCiphertextAndWipesOwnedPlaintext() {
+        val f = fixture()
+        f.create()
+        val record = f.blobs.read()
+        assertEquals(VaultEnvelope.BYTES, record.size)
+        assertFalse(record.asList().windowed(80).any { it == f.native.expected.asList() })
+        f.store.prepareAccountExport().use { read ->
+            assertArrayEquals(byteArrayOf(0xa1.toByte(), 0x01), read.finish(read.cipher, f.lifetime, f.ticket))
+            fails(VaultFailureCode.CANCELLED) { read.finish(read.cipher, f.lifetime, f.ticket) }
+        }
+        val lease = ByteArray(32) { 9 }
+        f.store.prepareSigning(lease).use { read ->
+            assertArrayEquals(byteArrayOf(0xa1.toByte(), 0x02), read.finish(read.cipher, f.lifetime, f.ticket))
+        }
+        assertEquals(1, f.native.exports)
+        assertEquals(1, f.native.signatures)
+        assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
+        assertTrue(lease.all { it == 9.toByte() })
+        assertEquals(0, f.keys.deleted)
+    }
+
+    @Test fun existingRecordOrOrphanKeyBlocksCreationWithoutDeletingAnything() {
+        val f = fixture()
+        f.create()
+        val original = f.blobs.read()
+        fails(VaultFailureCode.ALREADY_EXISTS) { f.store.prepareCreation(AndroidVaultProfile.TEE) }
+        assertArrayEquals(original, f.blobs.read())
+        assertEquals(0, f.keys.deleted)
+        f.keys.current = null
+        fails(VaultFailureCode.MISSING) { f.store.prepareAccountExport() }
+        fails(VaultFailureCode.ALREADY_EXISTS) { f.store.prepareCreation(AndroidVaultProfile.STRONGBOX) }
+        val keyOnly = fixture()
+        keyOnly.keys.generate(AndroidVaultProfile.STRONGBOX)
+        fails(VaultFailureCode.ALREADY_EXISTS) { keyOnly.store.prepareCreation(AndroidVaultProfile.STRONGBOX) }
+        assertEquals(0, keyOnly.keys.deleted)
+    }
+
+    @Test fun unexpectedWrappingLevelDoesNotFallBackAndDeletesOnlyNewKey() {
+        val f = fixture()
+        f.keys.observed = f.keys.observed.copy(securityLevel = 1)
+        fails(VaultFailureCode.UNAVAILABLE) { f.store.prepareCreation(AndroidVaultProfile.STRONGBOX) }
+        assertEquals(1, f.keys.deleted)
+        assertFalse(f.blobs.contains())
+    }
+
+    @Test fun postGenerationInspectionFailureMustDeleteAndConfirmOwnedAlias() {
+        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        var aliasPresent = true
+        try {
+            inspectNewVaultKey(key, { throw java.security.InvalidKeyException() }) {
+                aliasPresent = false
+                !aliasPresent
+            }
+            fail("Expected original inspection failure")
+        } catch (_: java.security.InvalidKeyException) { }
+        assertFalse(aliasPresent)
+        fails(VaultFailureCode.STORAGE) {
+            inspectNewVaultKey(key, { throw java.security.InvalidKeyException() }) { false }
+        }
+        fails(VaultFailureCode.STORAGE) {
+            inspectNewVaultKey(key, { throw java.security.InvalidKeyException() }) { throw java.io.IOException() }
+        }
+    }
+
+    @Test fun failedOrUnconfirmedCleanupSurfacesStorageFaultWithoutClaimingSuccess() {
+        for (throwing in listOf(false, true)) {
+            val f = fixture()
+            val creation = f.store.prepareCreation(AndroidVaultProfile.STRONGBOX)
+            f.keys.cleanupFails = throwing
+            f.keys.cleanupNoop = !throwing
+            fails(VaultFailureCode.STORAGE) { creation.close() }
+            assertNotNull(f.keys.current)
+            assertFalse(f.blobs.contains())
+            fails(VaultFailureCode.ALREADY_EXISTS) { f.store.prepareCreation(AndroidVaultProfile.STRONGBOX) }
+        }
+    }
+
+    @Test fun unusableKeyAndProviderErrorsAreNotAuthenticationDenials() {
+        for (failure in listOf(
+            java.security.UnrecoverableKeyException(), java.security.InvalidKeyException(),
+            java.security.InvalidAlgorithmParameterException(), java.security.NoSuchAlgorithmException(),
+            java.security.ProviderException(),
+        )) assertEquals(VaultFailureCode.UNAVAILABLE, AndroidVaultStore.failureCode(failure))
+        assertEquals(VaultFailureCode.STORAGE, AndroidVaultStore.failureCode(java.io.IOException()))
+        assertEquals(VaultFailureCode.DENIED, AndroidVaultStore.failureCode(VaultFailure(VaultFailureCode.DENIED)))
+    }
+
+    @Test fun wrongCryptoObjectConsumesCreationBeforeConfirmationAndErasesAnswers() {
+        val f = fixture()
+        val creation = f.store.prepareCreation(AndroidVaultProfile.STRONGBOX)
+        val answers = ByteArray(6) { 7 }
+        fails(VaultFailureCode.DENIED) {
+            creation.confirmAndPersist(Cipher.getInstance("AES/GCM/NoPadding"), ByteArray(32), answers, f.lifetime, f.ticket)
+        }
+        assertEquals(0, f.native.confirmations)
+        assertTrue(answers.all { it == 0.toByte() })
+        assertEquals(1, f.keys.deleted)
+        val replacementAnswers = ByteArray(6) { 8 }
+        fails(VaultFailureCode.CANCELLED) {
+            creation.confirmAndPersist(creation.cipher, ByteArray(32), replacementAnswers, f.lifetime, f.ticket)
+        }
+        assertTrue(replacementAnswers.all { it == 0.toByte() })
+    }
+
+    @Test fun oldCreationReplayCannotCleanUpReplacementKey() {
+        val f = fixture()
+        val old = f.store.prepareCreation(AndroidVaultProfile.STRONGBOX)
+        fails(VaultFailureCode.DENIED) {
+            old.confirmAndPersist(null, ByteArray(32), ByteArray(6), f.lifetime, f.ticket)
+        }
+        val replacement = f.store.prepareCreation(AndroidVaultProfile.STRONGBOX)
+        val replacementKey = f.keys.current
+        fails(VaultFailureCode.CANCELLED) {
+            old.confirmAndPersist(old.cipher, ByteArray(32), ByteArray(6), f.lifetime, f.ticket)
+        }
+        assertSame(replacementKey, f.keys.current)
+        replacement.close()
+        assertEquals(2, f.keys.deleted)
+    }
+
+    @Test fun backgroundAfterNativeConfirmationPreventsPersistenceAndClearsOwnedKey() {
+        val f = fixture()
+        f.native.afterConfirmation = { f.lifetime.background() }
+        fails(VaultFailureCode.CANCELLED) { f.create() }
+        assertFalse(f.blobs.contains())
+        assertEquals(1, f.keys.deleted)
+        assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
+    }
+
+    @Test fun failedConfirmationPacketIsWipedAndOriginalDeadlineIsReported() {
+        val f = fixture()
+        f.native.status = 5
+        fails(VaultFailureCode.EXPIRED) { f.create() }
+        assertFalse(f.blobs.contains())
+        assertEquals(1, f.keys.deleted)
+        assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
+    }
+
+    @Test fun corruptedTagAndProfileCannotReachNativeSecretUse() {
+        for (index in listOf(10, 23, VaultEnvelope.BYTES - 1)) {
+            val directory = temporary.newFolder().toPath()
+            val f = Fixture(directory)
+            f.create()
+            val bytes = f.blobs.read()
+            bytes[index] = (bytes[index].toInt() xor if (index == 10) 3 else 1).toByte()
+            Files.write(directory.resolve("vault.bin"), bytes)
+            if (index == 10) f.keys.observed = f.keys.observed.copy(securityLevel = 1)
+            // The actual loaded observation must be rechecked on every use.
+            f.keys.current = VaultWrappingKey(f.keys.current!!.key, f.keys.observed)
+            val read = f.store.prepareAccountExport()
+            fails(VaultFailureCode.CORRUPT) { read.finish(read.cipher, f.lifetime, f.ticket) }
+            assertEquals(0, f.native.exports)
+            assertEquals(0, f.keys.deleted)
+        }
+    }
+
+    @Test fun ciphertextHeaderAndBoundedFileRejectMalformedAndSymlinkedRecords() {
+        val directory = temporary.newFolder().toPath()
+        val f = Fixture(directory)
+        f.create()
+        val original = f.blobs.read()
+        for (size in listOf(0, VaultEnvelope.BYTES - 1, VaultEnvelope.BYTES + 1)) {
+            Files.write(directory.resolve("vault.bin"), ByteArray(size))
+            fails(VaultFailureCode.CORRUPT) { f.store.prepareAccountExport() }
+        }
+        for (index in listOf(0, 8, 9, 10)) {
+            val malformed = original.copyOf().also { it[index] = 99 }
+            Files.write(directory.resolve("vault.bin"), malformed)
+            fails(VaultFailureCode.CORRUPT) { f.store.prepareAccountExport() }
+        }
+        Files.delete(directory.resolve("vault.bin"))
+        val outside = temporary.newFile().toPath()
+        Files.write(outside, original)
+        Files.createSymbolicLink(directory.resolve("vault.bin"), outside)
+        fails(VaultFailureCode.CORRUPT) { f.store.prepareAccountExport() }
+        assertEquals(0, f.keys.deleted)
+    }
+
+    @Test fun interruptedDirectorySyncPreservesPublishedCiphertextAndItsKey() {
+        val directory = temporary.newFolder().toPath()
+        val f = Fixture(directory, FileVaultBlobs(directory) { if (it == directory) throw java.io.IOException() })
+        fails(VaultFailureCode.STORAGE) { f.create() }
+        assertTrue(f.blobs.contains())
+        assertEquals(0, f.keys.deleted)
+        fails(VaultFailureCode.ALREADY_EXISTS) { f.store.prepareCreation(AndroidVaultProfile.STRONGBOX) }
+        f.store.prepareAccountExport().use { it.finish(it.cipher, f.lifetime, f.ticket) }
+        assertEquals(1, f.native.exports)
+    }
+
+    @Test fun parentDirectoryMustBeDurableBeforeAnyWrappingKeyCanBeGenerated() {
+        val parent = temporary.newFolder().toPath()
+        val child = parent.resolve("vault-v1")
+        val keys = SyntheticVaultKeys()
+        var synchronizedPath: Path? = null
+        fails(VaultFailureCode.STORAGE) {
+            val blobs = FileVaultBlobs(child) { synchronizedPath = it; throw java.io.IOException() }
+            AndroidVaultStore(keys, blobs, SyntheticVaultNative()).prepareCreation(AndroidVaultProfile.STRONGBOX)
+        }
+        assertEquals(parent, synchronizedPath)
+        assertNull(keys.current)
+        assertFalse(Files.exists(child.resolve("vault.bin")))
+        val synced = mutableListOf<Path>()
+        // A failed first attempt left an empty child; retry must still flush its
+        // parent, rather than assuming an existing entry is already durable.
+        FileVaultBlobs(child) { synced.add(it) }
+        assertEquals(listOf(parent), synced)
+    }
+
+    @Test fun atomicPublicationNeverOverwritesAnExistingRecord() {
+        val directory = temporary.newFolder().toPath()
+        val f = Fixture(directory)
+        f.create()
+        val original = f.blobs.read()
+        try { f.blobs.commitNew(original); fail("Expected no-overwrite publication") }
+        catch (_: java.nio.file.FileAlreadyExistsException) { }
+        assertArrayEquals(original, f.blobs.read())
+        Files.list(directory).use { assertEquals(1L, it.count()) }
+    }
+
+    @Test fun cancelledReadCannotExportAndWrongCipherCannotBeReused() {
+        val f = fixture()
+        f.create()
+        val cancelled = f.store.prepareAccountExport()
+        f.lifetime.background()
+        fails(VaultFailureCode.CANCELLED) { cancelled.finish(cancelled.cipher, f.lifetime, f.ticket) }
+        f.lifetime.resume()
+        f.ticket = f.lifetime.reserve()
+        val wrong = f.store.prepareAccountExport()
+        fails(VaultFailureCode.DENIED) { wrong.finish(null, f.lifetime, f.ticket) }
+        fails(VaultFailureCode.CANCELLED) { wrong.finish(wrong.cipher, f.lifetime, f.ticket) }
+        assertEquals(0, f.native.exports)
+    }
+
+    @Test fun nativeAdmissionAndForegroundCommitRejectStaleOperations() {
+        val admission = AndroidRustAdmission()
+        val queued = admission.ticket()
+        assertEquals(1, admission.dispatch(queued) { 1 })
+        admission.transition {}
+        assertFalse(admission.isCurrent(queued))
+        var dispatched = false
+        assertNull(admission.dispatch(queued) { dispatched = true })
+        assertFalse(dispatched)
+        val lifetime = AndroidVaultLifetime()
+        fails(VaultFailureCode.INACTIVE) { lifetime.reserve() }
+        lifetime.resume()
+        val old = lifetime.reserve()
+        fails(VaultFailureCode.BUSY) { lifetime.reserve() }
+        lifetime.background()
+        lifetime.resume()
+        val current = lifetime.reserve()
+        lifetime.cancel(old)
+        assertTrue(lifetime.isActive(current))
+        fails(VaultFailureCode.CANCELLED) { lifetime.commit(old) { fail("Stale commit executed") } }
+        assertEquals(7, lifetime.commit(current) { 7 })
+    }
+}

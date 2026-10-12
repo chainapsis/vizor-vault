@@ -1,0 +1,426 @@
+package com.chainapsis.seal
+
+import android.content.Context
+import android.os.Build
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo
+import android.security.keystore.KeyProperties
+import android.system.Os
+import android.system.OsConstants
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption.READ
+import java.nio.file.StandardOpenOption.WRITE
+import java.nio.file.attribute.BasicFileAttributes
+import java.security.KeyStore
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+
+internal class VaultWrappingKey(val key: SecretKey, val observation: VaultKeyObservation)
+
+internal fun inspectNewVaultKey(
+    key: SecretKey,
+    inspect: (SecretKey) -> VaultWrappingKey,
+    deleteAndConfirm: () -> Boolean,
+): VaultWrappingKey {
+    try { return inspect(key) }
+    catch (failure: Exception) {
+        val absent = try { deleteAndConfirm() }
+            catch (_: Exception) { false }
+        if (!absent) throw VaultFailure(VaultFailureCode.STORAGE)
+        throw failure
+    }
+}
+
+internal interface VaultKeys {
+    fun contains(): Boolean
+    fun generate(profile: AndroidVaultProfile): VaultWrappingKey
+    fun load(): VaultWrappingKey
+    fun deleteCreated(key: VaultWrappingKey)
+}
+
+private class SystemVaultKeys : VaultKeys {
+    private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+
+    override fun contains(): Boolean = store.containsAlias(ALIAS)
+
+    override fun generate(profile: AndroidVaultProfile): VaultWrappingKey {
+        if (Build.VERSION.SDK_INT < 31) throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+        if (contains()) throw VaultFailure(VaultFailureCode.ALREADY_EXISTS)
+        val spec = KeyGenParameterSpec.Builder(ALIAS, AndroidVaultPolicy.PURPOSES)
+            .setKeySize(256)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setRandomizedEncryptionRequired(true)
+            .setUserAuthenticationRequired(true)
+            .setUserAuthenticationParameters(0, AndroidVaultPolicy.AUTHENTICATION_TYPES)
+            .setIsStrongBoxBacked(profile == AndroidVaultProfile.STRONGBOX)
+            .build()
+        val key = KeyGenerator.getInstance("AES", "AndroidKeyStore")
+            .apply { init(spec) }.generateKey()
+        // The global creation lock and absent-alias precondition prove this
+        // alias was created here and has not escaped to any caller yet.
+        return inspectNewVaultKey(key, ::inspect) {
+            store.deleteEntry(ALIAS)
+            !store.containsAlias(ALIAS)
+        }
+    }
+
+    override fun load(): VaultWrappingKey {
+        if (!contains()) throw VaultFailure(VaultFailureCode.MISSING)
+        val key = store.getKey(ALIAS, null) as? SecretKey
+            ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+        return inspect(key)
+    }
+
+    override fun deleteCreated(key: VaultWrappingKey) {
+        // The store's process-wide lock excludes every other creator. Never
+        // delete a pre-existing key, and never repair a committed vault here.
+        if (store.getKey(ALIAS, null) == key.key) store.deleteEntry(ALIAS)
+    }
+
+    private fun inspect(key: SecretKey): VaultWrappingKey {
+        if (Build.VERSION.SDK_INT < 31 || key.algorithm != "AES") {
+            throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+        }
+        val info = SecretKeyFactory.getInstance("AES", "AndroidKeyStore")
+            .getKeySpec(key, KeyInfo::class.java) as KeyInfo
+        val exported = key.encoded
+        val nonExportable = exported == null
+        exported?.fill(0)
+        return VaultWrappingKey(key, VaultKeyObservation(
+            apiLevel = Build.VERSION.SDK_INT,
+            securityLevel = info.securityLevel,
+            keySize = info.keySize,
+            purposes = info.purposes,
+            blockModes = info.blockModes.toSet(),
+            encryptionPaddings = info.encryptionPaddings.toSet(),
+            generated = info.origin == KeyProperties.ORIGIN_GENERATED,
+            nonExportable = nonExportable,
+            authenticationRequired = info.isUserAuthenticationRequired,
+            authenticationTypes = info.userAuthenticationType,
+            authenticationValiditySeconds = info.userAuthenticationValidityDurationSeconds,
+            hardwareAuthentication = info.isUserAuthenticationRequirementEnforcedBySecureHardware,
+            onBodyReuse = info.isUserAuthenticationValidWhileOnBody,
+        ))
+    }
+
+    private companion object { const val ALIAS = "vizor_offline_vault_v1" }
+}
+
+internal interface VaultBlobs {
+    fun contains(): Boolean
+    fun read(): ByteArray
+    fun commitNew(record: ByteArray)
+}
+
+/// Ciphertext only. Hard-link publication is atomic and cannot overwrite a vault.
+internal class FileVaultBlobs(
+    private val directory: Path,
+    private val syncDirectory: (Path) -> Unit = { path ->
+        FileChannel.open(path, READ).use { it.force(true) }
+    },
+) : VaultBlobs {
+    private val record = directory.resolve("vault.bin")
+
+    init {
+        try {
+            if (!Files.exists(directory, NOFOLLOW_LINKS)) Files.createDirectory(directory)
+            if (!Files.isDirectory(directory, NOFOLLOW_LINKS)) throw VaultFailure(VaultFailureCode.STORAGE)
+            // Flush the child directory's own name before allowing Keystore
+            // creation. Retry this even if an earlier initialization left it.
+            syncDirectory(directory.parent ?: throw VaultFailure(VaultFailureCode.STORAGE))
+        } catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
+    }
+
+    override fun contains(): Boolean = try {
+        Files.readAttributes(record, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+        true
+    } catch (_: java.nio.file.NoSuchFileException) { false }
+
+    override fun read(): ByteArray {
+        val attributes = Files.readAttributes(record, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+        if (!attributes.isRegularFile || attributes.size() != VaultEnvelope.BYTES.toLong()) {
+            throw VaultFailure(VaultFailureCode.CORRUPT)
+        }
+        val bytes = ByteArray(VaultEnvelope.BYTES)
+        FileChannel.open(record, READ, NOFOLLOW_LINKS).use { channel ->
+            val destination = ByteBuffer.wrap(bytes)
+            while (destination.hasRemaining()) {
+                if (channel.read(destination) <= 0) throw VaultFailure(VaultFailureCode.CORRUPT)
+            }
+            if (channel.read(ByteBuffer.allocate(1)) != -1) throw VaultFailure(VaultFailureCode.CORRUPT)
+        }
+        return bytes
+    }
+
+    override fun commitNew(record: ByteArray) {
+        VaultEnvelope.parse(record).close()
+        val temporary = Files.createTempFile(directory, ".vault-", ".tmp")
+        try {
+            FileChannel.open(temporary, WRITE, NOFOLLOW_LINKS).use { channel ->
+                val source = ByteBuffer.wrap(record)
+                while (source.hasRemaining()) channel.write(source)
+                channel.force(true)
+            }
+            // An interrupted commit may leave a ciphertext temporary file. It
+            // is never opened as a vault or used to repair a missing record.
+            Files.createLink(this.record, temporary)
+            syncDirectory(directory)
+        } finally {
+            Files.deleteIfExists(temporary)
+        }
+    }
+}
+
+internal class VaultEnvelope private constructor(
+    val profile: AndroidVaultProfile,
+    val iv: ByteArray,
+    val ciphertext: ByteArray,
+) : AutoCloseable {
+    fun encode(): ByteArray =
+        ByteBuffer.allocate(BYTES).put(MAGIC).putShort(1).put(profile.tag).put(iv).put(ciphertext).array()
+
+    override fun close() { iv.fill(0); ciphertext.fill(0) }
+
+    companion object {
+        const val PLAINTEXT_BYTES = 80
+        const val BYTES = 8 + 2 + 1 + 12 + PLAINTEXT_BYTES + 16
+        private val MAGIC = byteArrayOf(0x56, 0x5a, 0x41, 0x56, 0x4c, 0x54, 0x31, 0)
+        private val DOMAIN = "com.chainapsis.seal/vault/bip39-english-24/testnet/0".encodeToByteArray()
+
+        fun aad(profile: AndroidVaultProfile): ByteArray =
+            ByteBuffer.allocate(MAGIC.size + 3 + DOMAIN.size).put(MAGIC)
+                .putShort(1).put(profile.tag).put(DOMAIN).array()
+
+        fun encrypted(profile: AndroidVaultProfile, iv: ByteArray, ciphertext: ByteArray): VaultEnvelope {
+            if (iv.size != 12 || ciphertext.size != PLAINTEXT_BYTES + 16) {
+                throw VaultFailure(VaultFailureCode.CORRUPT)
+            }
+            return VaultEnvelope(profile, iv.copyOf(), ciphertext.copyOf())
+        }
+
+        fun parse(bytes: ByteArray): VaultEnvelope {
+            if (bytes.size != BYTES) throw VaultFailure(VaultFailureCode.CORRUPT)
+            val source = ByteBuffer.wrap(bytes)
+            val marker = ByteArray(8).also { source.get(it) }
+            if (!marker.contentEquals(MAGIC) || source.short.toInt() != 1) {
+                throw VaultFailure(VaultFailureCode.CORRUPT)
+            }
+            val profile = AndroidVaultProfile.fromTag(source.get())
+            return VaultEnvelope(profile, ByteArray(12).also { source.get(it) },
+                ByteArray(PLAINTEXT_BYTES + 16).also { source.get(it) })
+        }
+    }
+}
+
+internal interface VaultNativeAccess {
+    fun confirm(token: ByteArray, answers: ByteArray): ByteArray
+    fun validate(payload: ByteArray): Int
+    fun export(payload: ByteArray): ByteArray
+    fun finish(lease: ByteArray, payload: ByteArray): ByteArray
+}
+
+private object DirectVaultNativeAccess : VaultNativeAccess {
+    override fun confirm(token: ByteArray, answers: ByteArray) = NativeBridge.vaultConfirm(token, answers)
+    override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
+    override fun export(payload: ByteArray) = NativeBridge.vaultExport(payload)
+    override fun finish(lease: ByteArray, payload: ByteArray) = NativeBridge.finishNativeOperation(lease, payload)
+}
+
+/// Native UI only. The adapter has no plaintext getter or generic key-access callback.
+internal class AndroidVaultStore(
+    private val keys: VaultKeys,
+    private val blobs: VaultBlobs,
+    private val native: VaultNativeAccess,
+) {
+    private fun requireProfile(profile: AndroidVaultProfile, key: VaultWrappingKey) {
+        if (!AndroidVaultPolicy.accepts(profile, key.observation)) {
+            throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+        }
+    }
+
+    fun prepareCreation(profile: AndroidVaultProfile): Creation = guarded {
+        synchronized(CREATION_LOCK) {
+            if (keys.contains() || blobs.contains()) throw VaultFailure(VaultFailureCode.ALREADY_EXISTS)
+            val key = keys.generate(profile)
+            try {
+                requireProfile(profile, key)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.ENCRYPT_MODE, key.key)
+                cipher.updateAAD(VaultEnvelope.aad(profile))
+                Creation(profile, key, cipher)
+            } catch (failure: Exception) {
+                cleanupCreated(key)
+                throw failure
+            }
+        }
+    }
+
+    inner class Creation internal constructor(
+        private val profile: AndroidVaultProfile,
+        private val key: VaultWrappingKey,
+        val cipher: Cipher,
+    ) : AutoCloseable {
+        private val consumed = AtomicBoolean(false)
+
+        fun confirmAndPersist(
+            authenticated: Cipher?, token: ByteArray, answers: ByteArray,
+            lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket,
+        ) = guarded {
+            var claimed = false
+            try {
+                claimed = consumed.compareAndSet(false, true)
+                if (!claimed) throw VaultFailure(VaultFailureCode.CANCELLED)
+                if (authenticated !== cipher) throw VaultFailure(VaultFailureCode.DENIED)
+                if (!lifetime.isActive(ticket)) throw VaultFailure(VaultFailureCode.CANCELLED)
+                val payload = nativePayload(native.confirm(token, answers), VaultEnvelope.PLAINTEXT_BYTES)
+                try {
+                    if (!lifetime.isActive(ticket)) throw VaultFailure(VaultFailureCode.CANCELLED)
+                    if (native.validate(payload) != 0) throw VaultFailure(VaultFailureCode.CORRUPT)
+                    val encrypted = cipher.doFinal(payload)
+                    try {
+                        VaultEnvelope.encrypted(profile, cipher.iv, encrypted).use { envelope ->
+                            val record = envelope.encode()
+                            try {
+                                lifetime.commit(ticket) { blobs.commitNew(record) }
+                            } finally { record.fill(0) }
+                        }
+                    } finally { encrypted.fill(0) }
+                } finally { payload.fill(0) }
+            } finally {
+                answers.fill(0)
+                if (claimed) synchronized(CREATION_LOCK) { cleanupCreated(key) }
+            }
+        }
+
+        override fun close() {
+            if (consumed.compareAndSet(false, true)) synchronized(CREATION_LOCK) { cleanupCreated(key) }
+        }
+    }
+
+    fun prepareAccountExport(): Read = prepareRead(null)
+
+    fun prepareSigning(lease: ByteArray): Read {
+        if (lease.size != 32) throw VaultFailure(VaultFailureCode.NATIVE)
+        return prepareRead(lease)
+    }
+
+    private fun prepareRead(lease: ByteArray?): Read = guarded {
+        synchronized(CREATION_LOCK) {
+            if (!blobs.contains() || !keys.contains()) throw VaultFailure(VaultFailureCode.MISSING)
+            val encoded = blobs.read()
+            val envelope = try { VaultEnvelope.parse(encoded) } finally { encoded.fill(0) }
+            try {
+                val key = keys.load()
+                requireProfile(envelope.profile, key)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, key.key, GCMParameterSpec(128, envelope.iv))
+                cipher.updateAAD(VaultEnvelope.aad(envelope.profile))
+                Read(cipher, envelope, lease?.copyOf())
+            } catch (failure: Exception) { envelope.close(); throw failure }
+        }
+    }
+
+    inner class Read internal constructor(
+        val cipher: Cipher,
+        private val envelope: VaultEnvelope,
+        private val lease: ByteArray?,
+    ) : AutoCloseable {
+        private val consumed = AtomicBoolean(false)
+
+        fun finish(
+            authenticated: Cipher?, lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket,
+        ): ByteArray = guarded {
+            if (!consumed.compareAndSet(false, true)) throw VaultFailure(VaultFailureCode.CANCELLED)
+            try {
+                if (authenticated !== cipher) throw VaultFailure(VaultFailureCode.DENIED)
+                if (!lifetime.isActive(ticket)) throw VaultFailure(VaultFailureCode.CANCELLED)
+                val payload = try { cipher.doFinal(envelope.ciphertext) }
+                    catch (_: javax.crypto.AEADBadTagException) { throw VaultFailure(VaultFailureCode.CORRUPT) }
+                try {
+                    if (!lifetime.isActive(ticket)) throw VaultFailure(VaultFailureCode.CANCELLED)
+                    if (payload.size != VaultEnvelope.PLAINTEXT_BYTES || native.validate(payload) != 0) {
+                        throw VaultFailure(VaultFailureCode.CORRUPT)
+                    }
+                    val packet = if (lease == null) native.export(payload) else native.finish(lease, payload)
+                    val result = nativePayload(packet)
+                    if (!lifetime.isActive(ticket)) {
+                        result.fill(0)
+                        throw VaultFailure(VaultFailureCode.CANCELLED)
+                    }
+                    result
+                } finally { payload.fill(0) }
+            } finally { envelope.close(); lease?.fill(0) }
+        }
+
+        override fun close() {
+            if (consumed.compareAndSet(false, true)) { envelope.close(); lease?.fill(0) }
+        }
+    }
+
+    private fun cleanupCreated(key: VaultWrappingKey) {
+        // If storage inspection fails, preserve the key: commit may already have
+        // published the record before an fsync error or process interruption.
+        val published = try { blobs.contains() }
+            catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
+        if (published) return
+        try {
+            keys.deleteCreated(key)
+            if (keys.contains()) throw VaultFailure(VaultFailureCode.STORAGE)
+        } catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
+    }
+
+    companion object {
+        private val CREATION_LOCK = Any()
+
+        fun forApp(context: Context): AndroidVaultStore = guarded { AndroidVaultStore(
+            SystemVaultKeys(),
+            FileVaultBlobs(context.noBackupFilesDir.toPath().resolve("vault-v1")) { path ->
+                val descriptor = Os.open(path.toString(), OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
+                try {
+                    if (!OsConstants.S_ISDIR(Os.fstat(descriptor).st_mode)) throw VaultFailure(VaultFailureCode.STORAGE)
+                    Os.fsync(descriptor)
+                } finally { Os.close(descriptor) }
+            },
+            DirectVaultNativeAccess,
+        ) }
+
+        private fun nativePayload(packet: ByteArray, exactSize: Int? = null): ByteArray {
+            try {
+                if (packet.size < 4 || packet.size > 4 + 70 * 1024) throw VaultFailure(VaultFailureCode.NATIVE)
+                when (ByteBuffer.wrap(packet).int) {
+                    0 -> Unit
+                    1 -> throw VaultFailure(VaultFailureCode.CORRUPT)
+                    5 -> throw VaultFailure(VaultFailureCode.EXPIRED)
+                    else -> throw VaultFailure(VaultFailureCode.NATIVE)
+                }
+                if (packet.size == 4) throw VaultFailure(VaultFailureCode.NATIVE)
+                if (exactSize != null && packet.size != 4 + exactSize) throw VaultFailure(VaultFailureCode.CORRUPT)
+                return packet.copyOfRange(4, packet.size)
+            } finally { packet.fill(0) }
+        }
+
+        internal fun failureCode(failure: Exception): VaultFailureCode = when (failure) {
+            is VaultFailure -> failure.code
+            is java.nio.file.FileAlreadyExistsException -> VaultFailureCode.ALREADY_EXISTS
+            is java.nio.file.NoSuchFileException -> VaultFailureCode.MISSING
+            is android.security.keystore.UserNotAuthenticatedException -> VaultFailureCode.DENIED
+            is android.security.keystore.KeyPermanentlyInvalidatedException,
+            is android.security.keystore.StrongBoxUnavailableException,
+            is java.security.GeneralSecurityException,
+            is java.security.ProviderException -> VaultFailureCode.UNAVAILABLE
+            else -> VaultFailureCode.STORAGE
+        }
+
+        private fun <T> guarded(body: () -> T): T = try { body() }
+            catch (failure: Exception) { throw VaultFailure(failureCode(failure)) }
+    }
+}
