@@ -39,6 +39,7 @@ artifacts/
 !/docs/QR_TRANSPORT.md
 !/docs/COMPANION_INTEGRATION.md
 !/docs/PRODUCT_ACCEPTANCE.md
+!/docs/PRODUCT_UX.md
 
 # Dependency lockfiles are versioned once their build systems exist.
 

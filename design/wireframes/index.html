@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Offline signer · prototype</title>
+<link rel="stylesheet" href="prototype.css">
+<script src="prototype.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#phone">Skip to phone screen</a>
+<header class="ws-bar">
+  <div class="ws-id">
+    <svg viewBox="0 0 120 120" aria-hidden="true" id="ws-mark"></svg>
+    <div><h1>Offline signer</h1><p>Product prototype · synthetic data, nothing scans, signs or connects</p></div>
+  </div>
+  <nav class="ws-flows" aria-label="Start a flow">
+    <button type="button" data-go="HOME-01">Home</button>
+    <button type="button" data-go="ONB-01">First run</button>
+    <button type="button" data-go="SCN-01:transaction">Ordinary signing</button>
+    <button type="button" data-go="BAT-01:new">Payment batch</button>
+    <button type="button" data-go="MUL-01">Multiple recipients</button>
+    <button type="button" data-go="TEX-01">TEX payment</button>
+    <button type="button" data-go="ERR-01:net">Errors</button>
+    <button type="button" data-go="VLT-04">Recovery</button>
+    <button type="button" data-go="SET-01">Settings</button>
+  </nav>
+  <div class="ws-ctl">
+    <label>Screen <select id="route"></select></label>
+    <label>State <select id="variant"></select></label>
+    <label>Text <select id="ts"><option value="1">100%</option><option value="1.3">130%</option><option value="2">200%</option></select></label>
+    <button type="button" id="theme" class="ws-icon"></button>
+  </div>
+</header>
+<div class="ws" id="ws">
+  <main id="main" class="stage">
+    <div class="device">
+      <section id="phone" class="phone" tabindex="-1" aria-label="Phone screen">
+        <div class="status" aria-hidden="true"><span>9:41</span><svg viewBox="0 0 26 13"><rect x=".5" y=".5" width="22" height="12" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="16" height="9" rx="2" fill="currentColor"/><path d="M24 4.5v4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity=".4"/></svg></div>
+        <div class="appbar" id="appbar"><button type="button" id="back" class="iconbtn" aria-label="Back"></button><h2 id="scr-title" tabindex="-1"></h2><div id="bar-end" class="bar-end"></div></div>
+        <div class="view" id="view">
+          <div id="scr" class="scr"></div>
+          <div id="act" class="act"></div>
+        </div>
+        <nav id="tabs" class="tabs" aria-label="Signer sections"></nav>
+        <div class="homebar" aria-hidden="true"></div>
+        <dialog id="dlg" aria-labelledby="dlg-t"><h2 id="dlg-t"></h2><div id="dlg-b"></div><div id="dlg-a" class="act0"></div></dialog>
+      </section>
+    </div>
+    <section class="sim" aria-labelledby="sim-l"><p id="sim-l" class="sim-l">Simulate a camera, OS or signing-core event</p><div id="a-sim" class="sim"></div></section>
+  </main>
+  <aside class="notes" aria-labelledby="ann-t">
+    <div class="notes-h"><h2 id="ann-t">Reviewer notes</h2><button type="button" id="notes-t" class="ws-icon" aria-expanded="true" aria-controls="notes-b"></button></div>
+    <div class="notes-b" id="notes-b">
+      <div class="n-id"><strong id="a-id"></strong><span id="a-cap" class="cap"></span></div>
+      <p class="n-back">Back goes to <strong id="a-back"></strong></p>
+      <section><h3>Annotations</h3><ul id="a-notes"></ul></section>
+      <section id="a-co" class="co" aria-labelledby="co-t" hidden><h3 id="co-t">Vizor, the online companion · illustration only</h3><div id="a-co-b"></div></section>
+      <details><summary>Native states without routes</summary><ul>
+        <li>NAT-PERM: OS camera permission dialog.</li>
+        <li>NAT-AUTH: OS authentication prompt (sheet stand-in on SGN-01).</li>
+        <li>NAT-SEED: native recovery-word create, restore, view and confirm screens (handoff stand-ins on VLT-02, VLT-03).</li>
+        <li>NAT-SNAP: app-switcher snapshot cover.</li>
+        <li>NAT-SETTINGS: OS permission and security settings pages.</li>
+        <li>COMP-TEX: Vizor partial or unknown submission handling (annotation only).</li>
+      </ul></details>
+      <details><summary>Capability legend</summary><ul>
+        <li>Implemented: exists in the synthetic review prototype only. No custody, no signing.</li>
+        <li>Proposed: product flow designed here, not built.</li>
+        <li>Unresolved: needs a protocol, security or product decision first.</li>
+      </ul></details>
+      <details><summary>Prototype stand-ins</summary><ul>
+        <li>QR areas are hatched and labeled; they can’t be scanned.</li>
+        <li>The camera view, the OS key-unlock sheet and the protected recovery-word screens are drawn stand-ins. Nothing collects words, passcodes or biometrics.</li>
+        <li>Primary actions on those stand-ins jump to the state the native event would produce.</li>
+        <li>Profile values on Security and the time on the signed note are simulated.</li>
+      </ul></details>
+    </div>
+  </aside>
+</div>
+<p id="live" class="sr" role="status"></p>
+</body>
+</html>
