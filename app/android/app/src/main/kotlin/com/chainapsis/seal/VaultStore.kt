@@ -280,10 +280,10 @@ internal class AndroidVaultStore(
                 claimed = consumed.compareAndSet(false, true)
                 if (!claimed) throw VaultFailure(VaultFailureCode.CANCELLED)
                 if (authenticated !== cipher) throw VaultFailure(VaultFailureCode.DENIED)
-                if (!lifetime.isActive(ticket)) throw VaultFailure(VaultFailureCode.CANCELLED)
+                lifetime.requireActive(ticket)
                 val payload = nativePayload(native.confirm(token, answers), VaultEnvelope.PLAINTEXT_BYTES)
                 try {
-                    if (!lifetime.isActive(ticket)) throw VaultFailure(VaultFailureCode.CANCELLED)
+                    lifetime.requireActive(ticket)
                     if (native.validate(payload) != 0) throw VaultFailure(VaultFailureCode.CORRUPT)
                     val encrypted = cipher.doFinal(payload)
                     try {
@@ -342,11 +342,11 @@ internal class AndroidVaultStore(
             if (!consumed.compareAndSet(false, true)) throw VaultFailure(VaultFailureCode.CANCELLED)
             try {
                 if (authenticated !== cipher) throw VaultFailure(VaultFailureCode.DENIED)
-                if (!lifetime.isActive(ticket)) throw VaultFailure(VaultFailureCode.CANCELLED)
+                lifetime.requireActive(ticket)
                 val payload = try { cipher.doFinal(envelope.ciphertext) }
                     catch (_: javax.crypto.AEADBadTagException) { throw VaultFailure(VaultFailureCode.CORRUPT) }
                 try {
-                    if (!lifetime.isActive(ticket)) throw VaultFailure(VaultFailureCode.CANCELLED)
+                    lifetime.requireActive(ticket)
                     if (payload.size != VaultEnvelope.PLAINTEXT_BYTES || native.validate(payload) != 0) {
                         throw VaultFailure(VaultFailureCode.CORRUPT)
                     }
@@ -354,7 +354,7 @@ internal class AndroidVaultStore(
                     val result = nativePayload(packet)
                     if (!lifetime.isActive(ticket)) {
                         result.fill(0)
-                        throw VaultFailure(VaultFailureCode.CANCELLED)
+                        lifetime.requireActive(ticket)
                     }
                     result
                 } finally { payload.fill(0) }

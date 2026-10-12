@@ -1,0 +1,251 @@
+package com.chainapsis.seal
+
+import java.nio.ByteBuffer
+import org.junit.Assert.*
+import org.junit.Test
+
+// Public synthetic dictionary and word indices. This is not a BIP39 or device
+// test; native ABI tests independently verify the real dictionary and checksum.
+internal class SyntheticRecoveryNative : RecoveryNative {
+    val dictionaryWords = (0 until 2048).map { index ->
+        charArrayOf('a', ('a'.code + index / 676).toChar(),
+            ('a'.code + index / 26 % 26).toChar(), ('a'.code + index % 26).toChar()).concatToString()
+    }
+    val packets = mutableListOf<ByteArray>()
+    val tokenReferences = mutableListOf<ByteArray>()
+    var owned = false
+    var creates = 0
+    var restores = 0
+    var challenges = 0
+    var aborts = 0
+    var resets = 0
+    var restoreStatus = 0
+    var tokenBytes = 32
+    var challengeBytes = byteArrayOf(1, 12, 23)
+    var wordValue = 0
+    var abortStatus = 0
+    var resetSucceeds = true
+    var inputReference: ByteArray? = null
+
+    fun packet(bytes: ByteArray, status: Int = 0): ByteArray =
+        (ByteBuffer.allocate(4 + bytes.size).putInt(status).put(bytes).array()).also { packets.add(it) }
+    override fun dictionary() = packet(dictionaryWords.joinToString("\n").encodeToByteArray())
+    override fun create(): ByteArray {
+        creates++
+        owned = true
+        return packet(ByteArray(tokenBytes) { 7 })
+    }
+    override fun restore(indices: ByteArray): ByteArray {
+        restores++
+        inputReference = indices
+        if (restoreStatus != 0) return packet(byteArrayOf(), restoreStatus)
+        owned = true
+        return packet(ByteArray(tokenBytes) { 9 })
+    }
+    override fun words(token: ByteArray): ByteArray {
+        tokenReferences.add(token)
+        return packet(ByteBuffer.allocate(48).apply { repeat(24) { putShort(wordValue.toShort()) } }.array())
+    }
+    override fun challenge(token: ByteArray): ByteArray {
+        tokenReferences.add(token)
+        challenges++
+        return packet(challengeBytes)
+    }
+    override fun abort(token: ByteArray): Int {
+        tokenReferences.add(token)
+        aborts++
+        if (abortStatus == 0 || abortStatus == 5) owned = false
+        return abortStatus
+    }
+    override fun reset(): Boolean {
+        resets++
+        if (resetSucceeds) owned = false
+        return resetSucceeds
+    }
+}
+
+class RecoverySessionTest {
+    private class Fixture(mode: AndroidRecoverySession.Mode) {
+        val native = SyntheticRecoveryNative()
+        var clock = 100L
+        val session = AndroidRecoverySession(native, { clock }, mode)
+        fun choose(index: Int) {
+            native.dictionaryWords[index].forEach { session.type(it) }
+            assertTrue(index in session.candidates())
+            session.select(index)
+        }
+        fun enterPhrase() { repeat(24) { choose(it) } }
+        fun enterAnswers() { repeat(3) { choose(it) } }
+    }
+
+    @Test fun creationKeepsExactDraftAndOriginalDeadlineAcrossRepeatedReveal() {
+        val f = Fixture(AndroidRecoverySession.Mode.CREATE)
+        assertEquals(AndroidRecoverySession.Phase.REVEALING, f.session.phase)
+        assertEquals(24, f.session.selectedCount)
+        assertEquals(0, f.session.wordIndex(23))
+        val deadline = f.session.deadline
+        f.session.beginConfirmation()
+        assertEquals(1, f.session.confirmationPosition())
+        f.choose(3)
+        f.clock += 150_000
+        f.session.showWordsAgain()
+        f.session.beginConfirmation()
+        assertEquals(deadline, f.session.deadline)
+        assertEquals(1, f.native.creates)
+        assertEquals(1, f.native.challenges)
+        assertEquals(0, f.session.answerCount)
+        assertTrue(f.native.tokenReferences.all { it === f.native.tokenReferences.first() })
+        f.session.close()
+        assertEquals(1, f.native.aborts)
+        assertTrue(f.native.tokenReferences.all { bytes -> bytes.all { it == 0.toByte() } })
+        assertTrue(f.native.packets.all { bytes -> bytes.all { it == 0.toByte() } })
+    }
+
+    @Test fun restoreUsesExactIndicesThenClearsPhraseBeforeConfirmation() {
+        val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
+        f.enterPhrase()
+        assertEquals(23, f.session.wordIndex(23))
+        f.session.beginConfirmation()
+        assertEquals(1, f.native.restores)
+        assertTrue(f.native.inputReference!!.all { it == 0.toByte() })
+        assertNull(f.session.wordIndex(0))
+        assertEquals(AndroidRecoverySession.Phase.CONFIRMING, f.session.phase)
+        f.session.close()
+    }
+
+    @Test fun checksumRejectionAllowsCorrectionWithoutCreatingReplacementDraft() {
+        val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
+        f.enterPhrase()
+        f.native.restoreStatus = 1
+        assertCode(VaultFailureCode.CORRUPT) { f.session.beginConfirmation() }
+        assertEquals(AndroidRecoverySession.Phase.ENTERING, f.session.phase)
+        assertEquals(24, f.session.selectedCount)
+        assertEquals(23, f.session.wordIndex(23))
+        assertFalse(f.native.owned)
+        assertEquals(0, f.native.resets)
+        f.session.eraseLast()
+        f.choose(24)
+        f.native.restoreStatus = 0
+        f.session.beginConfirmation()
+        assertEquals(2, f.native.restores)
+        f.session.close()
+    }
+
+    @Test fun inputIsBoundedAndCandidateSelectionIsRequired() {
+        val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
+        assertTrue(f.session.candidates().isEmpty())
+        f.session.type('한')
+        assertEquals(0, f.session.prefixLength)
+        repeat(12) { f.session.type('a') }
+        assertEquals(8, f.session.prefixLength)
+        assertCode(VaultFailureCode.CORRUPT) { f.session.select(2047) }
+        repeat(8) { f.session.eraseLast() }
+        f.session.type('a')
+        assertEquals(6, f.session.candidates().size)
+        f.session.eraseLast()
+        f.choose(12)
+        f.session.eraseLast()
+        assertEquals(0, f.session.selectedCount)
+        assertNull(f.session.wordIndex(0))
+        f.session.close()
+    }
+
+    @Test fun acceptedCommitTransfersOnceAndErasesOnlyModelOwnedBuffers() {
+        val f = Fixture(AndroidRecoverySession.Mode.CREATE)
+        f.session.beginConfirmation()
+        f.enterAnswers()
+        var borrowedToken: ByteArray? = null
+        var borrowedAnswers: ByteArray? = null
+        var coordinatorCopy: ByteArray? = null
+        assertTrue(f.session.commit { token, answers ->
+            borrowedToken = token
+            borrowedAnswers = answers
+            coordinatorCopy = answers.copyOf()
+            true
+        })
+        assertTrue(borrowedToken!!.all { it == 0.toByte() })
+        assertTrue(borrowedAnswers!!.all { it == 0.toByte() })
+        assertArrayEquals(byteArrayOf(0, 0, 0, 1, 0, 2), coordinatorCopy)
+        assertEquals(AndroidRecoverySession.Phase.COMMITTING, f.session.phase)
+        assertCode(VaultFailureCode.CORRUPT) { f.session.commit { _, _ -> fail(); true } }
+        f.session.close()
+        assertEquals(0, f.native.aborts) // The accepted coordinator owns cancellation.
+        coordinatorCopy!!.fill(0)
+    }
+
+    @Test fun rejectedAdmissionCleansExactDraftAndCannotRetryConfirmation() {
+        val f = Fixture(AndroidRecoverySession.Mode.CREATE)
+        f.session.beginConfirmation()
+        f.enterAnswers()
+        assertFalse(f.session.commit { _, _ -> false })
+        assertEquals(AndroidRecoverySession.Phase.CLOSED, f.session.phase)
+        assertEquals(1, f.native.aborts)
+        assertFalse(f.native.owned)
+        assertCode(VaultFailureCode.CANCELLED) { f.session.commit { _, _ -> fail(); true } }
+    }
+
+    @Test fun expiryUsesOriginalMonotonicDeadlineAndAlwaysErasesTheDraft() {
+        val f = Fixture(AndroidRecoverySession.Mode.CREATE)
+        f.session.beginConfirmation()
+        f.choose(2)
+        f.session.type('a')
+        f.clock = f.session.deadline
+        assertCode(VaultFailureCode.EXPIRED) { f.session.candidates() }
+        assertEquals(AndroidRecoverySession.Phase.CLOSED, f.session.phase)
+        assertEquals(0, f.session.prefixLength)
+        assertEquals(0, f.session.answerCount)
+        assertEquals(1, f.native.aborts)
+        f.session.close()
+        assertEquals(1, f.native.aborts)
+    }
+
+    @Test fun restoreEntryAlsoExpiresBeforeAnyNativeDraftExists() {
+        val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
+        f.choose(123)
+        f.session.type('a')
+        f.clock = f.session.deadline
+        assertCode(VaultFailureCode.EXPIRED) { f.session.type('b') }
+        assertEquals(0, f.session.selectedCount)
+        assertEquals(0, f.session.prefixLength)
+        assertEquals(0, f.native.restores)
+    }
+
+    @Test fun malformedSuccessfulCreateMustConfirmResetWithoutKnownToken() {
+        val native = SyntheticRecoveryNative().also { it.tokenBytes = 31 }
+        assertCode(VaultFailureCode.NATIVE) {
+            AndroidRecoverySession(native, { 0 }, AndroidRecoverySession.Mode.CREATE)
+        }
+        assertEquals(1, native.resets)
+        assertFalse(native.owned)
+        assertTrue(native.packets.all { bytes -> bytes.all { it == 0.toByte() } })
+    }
+
+    @Test fun malformedWordsOrChallengeAbortsRatherThanOfferingConfirmation() {
+        val native = SyntheticRecoveryNative().also { it.wordValue = 2048 }
+        assertCode(VaultFailureCode.NATIVE) {
+            AndroidRecoverySession(native, { 0 }, AndroidRecoverySession.Mode.CREATE)
+        }
+        assertEquals(1, native.aborts)
+        val f = Fixture(AndroidRecoverySession.Mode.CREATE)
+        f.native.challengeBytes = byteArrayOf(1, 1, 23)
+        assertCode(VaultFailureCode.NATIVE) { f.session.beginConfirmation() }
+        assertEquals(AndroidRecoverySession.Phase.CLOSED, f.session.phase)
+        assertFalse(f.native.owned)
+    }
+
+    @Test fun unknownAbortRequiresConfirmedResetAndFailedCleanupIsVisible() {
+        val f = Fixture(AndroidRecoverySession.Mode.CREATE)
+        f.native.abortStatus = 9
+        f.native.resetSucceeds = false
+        assertCode(VaultFailureCode.STORAGE) { f.session.close() }
+        assertEquals(1, f.native.resets)
+        assertTrue(f.native.owned)
+        assertTrue(f.native.tokenReferences.all { bytes -> bytes.all { it == 0.toByte() } })
+        assertEquals(AndroidRecoverySession.Phase.CLOSED, f.session.phase)
+    }
+
+    private fun assertCode(expected: VaultFailureCode, body: () -> Unit) {
+        try { body(); fail("Expected a stable vault failure") }
+        catch (failure: VaultFailure) { assertEquals(expected, failure.code) }
+    }
+}

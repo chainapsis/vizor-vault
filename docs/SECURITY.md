@@ -2,7 +2,7 @@
 
 Naming: the product name is undecided. Seal was a tentative working title; `vizor-offline` is a proposed development label. Existing `seal-*` identifiers are technical PoC names.
 
-This document defines design and verification requirements alongside the Rust reference and [synthetic mobile prototype](G2_MOBILE.md). Shared native recovery and one-use signing primitives exist, but the app has no persistent vault, native recovery UI or protected signing authorization yet. There is no physical-device custody evidence or completed security audit.
+This document defines design and verification requirements alongside the Rust reference and [synthetic mobile prototype](G2_MOBILE.md). Shared native recovery and one-use signing primitives and platform protected-store/coordinator components exist. The complete recovery-to-signing app flow is not enabled yet. There is no physical-device custody evidence or completed security audit.
 
 ## Assets and trust assumptions
 
@@ -54,6 +54,8 @@ The ciphertext record is exactly 119 bytes: domain marker, version, selected pro
 The Android coordinator uses a serial worker for preparation, decryption and signing, and a shared admission generation for generic Rust and camera dispatch. Custody admission permanently invalidates the preceding camera ownership without resetting the immutable review about to be signed. Each authentication callback must identify the same operation, current foreground ticket and exact Cipher. Every Activity pause cancels custody; resuming cannot revive either a pending prompt or queued successful result. There is no lifecycle exemption inferred from a prompt being open.
 
 Signing and explicit account-export display results retain their exact native buffer and operation ownership until discard, inactivity or timeout. These paths erase that owned buffer, cancel the prompt and release the exact draft/lease. An uncertain native abort requires a synchronously confirmed reset before ownership is considered released; failed cleanup blocks further custody and surfaces a storage fault. Cleanup and answer erasure run after an already-running native worker, rather than racing its borrowed secret arrays. JVM tests exercise these callback/worker orderings with synthetic adapters; framework authentication and OEM lifecycle behavior still require emulator/device measurement.
+
+The native Android recovery editor owns bounded mutable dictionary-index, prefix and answer buffers. It never assembles a recovery-phrase String or exports a phrase to Flutter. Revisiting the word display reuses the exact draft and challenge; it cannot restart the original five-minute monotonic deadline. The same deadline gates authenticated confirmation and persistence, independently of a UI timer. Rejected admission leaves draft cancellation with the editor and cannot cancel an existing signing/export operation. Once admission succeeds, cancellation waits for the coordinator's terminal native/worker cleanup result; pending cleanup blocks replacement custody, and uncertain cleanup remains a storage fault before another draft can be created.
 
 ### iOS candidate
 

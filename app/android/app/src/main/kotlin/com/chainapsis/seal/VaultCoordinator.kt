@@ -6,11 +6,11 @@ import android.hardware.biometrics.BiometricPrompt
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
-import org.json.JSONObject
 
 internal interface VaultAuthenticator {
     fun authenticate(
@@ -56,6 +56,7 @@ private class SystemVaultAuthenticator(private val activity: Activity) : VaultAu
 }
 
 internal interface VaultScheduler {
+    fun now(): Long
     fun requireMain()
     fun worker(body: () -> Unit)
     fun main(body: () -> Unit)
@@ -64,6 +65,7 @@ internal interface VaultScheduler {
 
 private class SystemVaultScheduler : VaultScheduler {
     private val main = Handler(Looper.getMainLooper())
+    override fun now() = SystemClock.elapsedRealtime()
     override fun requireMain() { check(Looper.myLooper() == Looper.getMainLooper()) }
     override fun worker(body: () -> Unit) { worker.execute(body) }
     override fun main(body: () -> Unit) { main.post(body) }
@@ -98,12 +100,7 @@ private object DirectVaultNativeSessions : VaultNativeSessions {
     override fun status(lease: ByteArray) = NativeBridge.nativeOperationStatus(lease)
     override fun abortSigning(lease: ByteArray, reason: Int) = NativeBridge.abortNativeOperation(lease, reason)
     override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
-    override fun reset(): Boolean {
-        val response = NativeBridge.call("{\"op\":\"reset\"}".encodeToByteArray())
-        try {
-            return response.size <= 128 && JSONObject(response.toString(Charsets.UTF_8)).optBoolean("ok", false)
-        } finally { response.fill(0) }
-    }
+    override fun reset() = NativeBridge.resetOwner()
 }
 
 /// Native product UI owns this coordinator. Flutter can never supply a secret,
@@ -138,10 +135,13 @@ internal class AndroidVaultCoordinator(
         val prepared = AtomicReference<AutoCloseable?>()
     }
 
-    private val lifetime = AndroidVaultLifetime()
+    private val lifetime = AndroidVaultLifetime { scheduler.now() }
     private var operation: Operation? = null
     @Volatile private var cleanupFault = false
-    val isBusy: Boolean get() = lifetime.hasPending()
+    private var cleanupsPending = 0
+    private val cleanupWaiters = mutableListOf<(Result<Unit>) -> Unit>()
+    val hasCleanupFault: Boolean get() = cleanupFault
+    val isBusy: Boolean get() = lifetime.hasPending() || cleanupsPending != 0
 
     fun resume() { scheduler.requireMain(); lifetime.resume() }
     fun pause() {
@@ -156,9 +156,12 @@ internal class AndroidVaultCoordinator(
         cancel()
     }
 
-    fun cancel() {
+    fun cancel(completion: ((Result<Unit>) -> Unit)? = null) {
         scheduler.requireMain()
-        operation?.let { retire(it, VaultFailure(VaultFailureCode.CANCELLED)) }
+        completion?.let(cleanupWaiters::add)
+        val current = operation
+        if (current != null) retire(current, VaultFailure(VaultFailureCode.CANCELLED))
+        else notifyCleanupWaiters()
     }
 
     fun discardResponse(completion: (Result<Unit>) -> Unit) {
@@ -170,16 +173,20 @@ internal class AndroidVaultCoordinator(
     }
 
     fun createConfirmedDraft(
-        profile: AndroidVaultProfile, token: ByteArray, answers: ByteArray,
+        profile: AndroidVaultProfile, token: ByteArray, answers: ByteArray, deadline: Long,
         completion: (Result<ByteArray?>) -> Unit,
-    ) {
+    ): Boolean {
         scheduler.requireMain()
         if (token.size != 32 || answers.size != 6) {
             completion(Result.failure(VaultFailure(VaultFailureCode.CORRUPT)))
-            return
+            return false
+        }
+        if (deadline <= scheduler.now() || deadline - scheduler.now() > 300_000) {
+            completion(Result.failure(VaultFailure(VaultFailureCode.EXPIRED)))
+            return false
         }
         val intent = Intent(profile, token.copyOf(), answers.copyOf())
-        start(intent, completion)
+        return start(intent, completion, deadline = deadline)
     }
 
     fun exportAccount(completion: (Result<ByteArray?>) -> Unit) {
@@ -195,7 +202,7 @@ internal class AndroidVaultCoordinator(
         var beginAttempted = false
         val intent = try {
             admission.transition {
-                ticket = lifetime.reserve()
+                ticket = lifetime.reserve(scheduler.now() + 120_000)
                 onCustodyAdmission()
                 beginAttempted = true
                 Intent(lease = sessions.begin(binding))
@@ -216,33 +223,34 @@ internal class AndroidVaultCoordinator(
     private fun start(
         intent: Intent, completion: (Result<ByteArray?>) -> Unit,
         reserved: AndroidVaultLifetime.Ticket? = null,
-    ) {
-        if (cleanupFault) {
+        deadline: Long = scheduler.now() + 120_000,
+    ): Boolean {
+        if (cleanupFault || cleanupsPending != 0) {
             reserved?.let { lifetime.cancel(it) }
-            if (!releaseNative(intent)) cleanupFault = true
+            if (reserved != null && !releaseNative(intent)) cleanupFault = true
             intent.erase()
-            completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
-            return
+            completion(Result.failure(VaultFailure(if (cleanupFault) VaultFailureCode.STORAGE else VaultFailureCode.BUSY)))
+            return false
         }
         var pending: AndroidVaultLifetime.Ticket? = null
         val ticket = try { reserved ?: admission.transition {
-            lifetime.reserve().also { pending = it; onCustodyAdmission() }
+            lifetime.reserve(deadline).also { pending = it; onCustodyAdmission() }
         } }
             catch (failure: Exception) {
                 pending?.let { lifetime.cancel(it) }
                 if (pending != null && !releaseNative(intent)) cleanupFault = true
                 intent.erase()
                 completion(Result.failure(stableFailure(failure)))
-                return
+                return false
             }
         val current = Operation(ticket, intent, completion)
         operation = current
-        current.timer = scheduler.timeout(if (intent.draft == null) 120_000 else 300_000) {
+        current.timer = scheduler.timeout(maxOf(0, ticket.deadline - scheduler.now())) {
             if (operation === current) retire(current, VaultFailure(VaultFailureCode.EXPIRED))
         }
         scheduler.worker {
             val result = runCatching {
-                if (!lifetime.isActive(ticket)) throw VaultFailure(VaultFailureCode.CANCELLED)
+                lifetime.requireActive(ticket)
                 if (cleanupFault) throw VaultFailure(VaultFailureCode.STORAGE)
                 val store = store()
                 val prepared = when {
@@ -261,12 +269,11 @@ internal class AndroidVaultCoordinator(
                 if (operation !== current) { current.prepared.getAndSet(null)?.let(::closeLater); return@main }
                 val failure = result.exceptionOrNull()
                 if (failure != null) { retire(current, stableFailure(failure)); return@main }
-                if (!lifetime.isActive(ticket)) {
-                    retire(current, VaultFailure(VaultFailureCode.CANCELLED)); return@main
-                }
+                activeFailure(ticket)?.let { retire(current, it); return@main }
                 authenticate(current)
             }
         }
+        return true
     }
 
     private fun authenticate(current: Operation) {
@@ -281,10 +288,11 @@ internal class AndroidVaultCoordinator(
             val prompt = authenticator.authenticate(cipher, reason(current.intent), success@{ authenticated ->
                 scheduler.requireMain()
                 if (operation !== current || current.phase != Phase.AUTHENTICATING) return@success
-                if (!lifetime.isActive(current.ticket) || authenticated !== cipher) {
-                    retire(current, VaultFailure(if (authenticated !== cipher) VaultFailureCode.DENIED else VaultFailureCode.CANCELLED))
+                if (authenticated !== cipher) {
+                    retire(current, VaultFailure(VaultFailureCode.DENIED))
                     return@success
                 }
+                activeFailure(current.ticket)?.let { retire(current, it); return@success }
                 current.phase = Phase.RUNNING
                 current.prompt?.close()
                 current.prompt = null
@@ -316,9 +324,10 @@ internal class AndroidVaultCoordinator(
             }
             scheduler.main {
                 if (operation !== current) { result.getOrNull()?.fill(0); return@main }
-                if (!lifetime.isActive(current.ticket)) {
+                val inactive = activeFailure(current.ticket)
+                if (inactive != null) {
                     result.getOrNull()?.fill(0)
-                    retire(current, VaultFailure(VaultFailureCode.CANCELLED)); return@main
+                    retire(current, inactive); return@main
                 }
                 val failure = result.exceptionOrNull()
                 if (failure != null) { retire(current, stableFailure(failure)); return@main }
@@ -352,6 +361,7 @@ internal class AndroidVaultCoordinator(
         current: Operation, failure: VaultFailure?, cleanupCompletion: ((Result<Unit>) -> Unit)? = null,
     ) {
         if (operation !== current) return
+        cleanupsPending++
         operation = null
         lifetime.cancel(current.ticket)
         current.phase = Phase.FINISHED
@@ -377,10 +387,12 @@ internal class AndroidVaultCoordinator(
             current.intent.erase()
             if (cleanup.isFailure) cleanupFault = true
             scheduler.main {
-                cleanupCompletion?.invoke(if (released && cleanup.isSuccess) Result.success(Unit)
-                    else Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+                cleanupsPending--
+                val cleaned = cleanupResult()
+                cleanupCompletion?.invoke(cleaned)
+                notifyCleanupWaiters()
                 if (failure != null) callback?.invoke(Result.failure(
-                    if (!released || cleanup.isFailure) VaultFailure(VaultFailureCode.STORAGE) else failure,
+                    if (cleaned.isFailure) VaultFailure(VaultFailureCode.STORAGE) else failure,
                 ))
             }
         }
@@ -400,9 +412,23 @@ internal class AndroidVaultCoordinator(
     }
 
     private fun closeLater(prepared: AutoCloseable) {
+        cleanupsPending++
         scheduler.worker {
             if (runCatching { prepared.close() }.isFailure) cleanupFault = true
+            scheduler.main { cleanupsPending--; notifyCleanupWaiters() }
         }
+    }
+
+    private fun cleanupResult(): Result<Unit> = if (cleanupFault) {
+        Result.failure(VaultFailure(VaultFailureCode.STORAGE))
+    } else Result.success(Unit)
+
+    private fun notifyCleanupWaiters() {
+        if (cleanupsPending != 0 || cleanupWaiters.isEmpty()) return
+        val callbacks = cleanupWaiters.toList()
+        cleanupWaiters.clear()
+        val result = cleanupResult()
+        callbacks.forEach { it(result) }
     }
 
     private fun cipher(current: Operation): Cipher? = when (val prepared = current.prepared.get()) {
@@ -419,6 +445,9 @@ internal class AndroidVaultCoordinator(
 
     private fun stableFailure(failure: Throwable): VaultFailure =
         VaultFailure(AndroidVaultStore.failureCode(failure as? Exception ?: Exception()))
+
+    private fun activeFailure(ticket: AndroidVaultLifetime.Ticket): VaultFailure? =
+        runCatching { lifetime.requireActive(ticket) }.exceptionOrNull()?.let(::stableFailure)
 
     companion object {
         fun forActivity(

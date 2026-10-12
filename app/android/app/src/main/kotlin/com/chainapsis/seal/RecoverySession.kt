@@ -1,0 +1,292 @@
+package com.chainapsis.seal
+
+import java.nio.ByteBuffer
+
+internal interface RecoveryNative {
+    fun dictionary(): ByteArray
+    fun create(): ByteArray
+    fun restore(indices: ByteArray): ByteArray
+    fun words(token: ByteArray): ByteArray
+    fun challenge(token: ByteArray): ByteArray
+    fun abort(token: ByteArray): Int
+    fun reset(): Boolean
+}
+
+internal object DirectRecoveryNative : RecoveryNative {
+    override fun dictionary() = NativeBridge.vaultDictionary()
+    override fun create() = NativeBridge.vaultCreate()
+    override fun restore(indices: ByteArray) = NativeBridge.vaultRestore(indices)
+    override fun words(token: ByteArray) = NativeBridge.vaultWords(token)
+    override fun challenge(token: ByteArray) = NativeBridge.vaultChallenge(token)
+    override fun abort(token: ByteArray) = NativeBridge.vaultAbort(token)
+    override fun reset() = NativeBridge.resetOwner()
+}
+
+/// Native-only secret state. There is no text-input connection, phrase String,
+/// serialization, or getter for a complete phrase/answer buffer.
+internal class AndroidRecoverySession(
+    private val native: RecoveryNative,
+    private val now: () -> Long,
+    val mode: Mode,
+) : AutoCloseable {
+    enum class Mode { CREATE, RESTORE }
+    enum class Phase { ENTERING, REVEALING, CONFIRMING, COMMITTING, CLOSED }
+
+    val dictionary: List<String>
+    val deadline = now() + LIFETIME_MILLIS
+    var phase = if (mode == Mode.CREATE) Phase.REVEALING else Phase.ENTERING
+        private set
+    var selectedCount = 0
+        private set
+    var answerCount = 0
+        private set
+    var prefixLength = 0
+        private set
+
+    private val indices = ByteArray(48)
+    private val answers = ByteArray(6)
+    private val prefix = CharArray(8)
+    private var token: ByteArray? = null
+    private var positions: ByteArray? = null
+
+    init {
+        val data = payload(native.dictionary(), null, 20 * 1024)
+        dictionary = try {
+            val words = data.toString(Charsets.US_ASCII).trimEnd('\n').split('\n')
+            if (words.size != 2048 || words.toSet().size != 2048 ||
+                words != words.sorted() || words.any { it.length !in 1..8 || it.any { c -> c !in 'a'..'z' } }) {
+                throw VaultFailure(VaultFailureCode.NATIVE)
+            }
+            words
+        } finally { data.fill(0) }
+        if (mode == Mode.CREATE) {
+            try {
+                takeDraft { native.create() }
+                readWords()
+            } catch (failure: Exception) {
+                val released = runCatching { close() }.isSuccess
+                throw if (released) failure else VaultFailure(VaultFailureCode.STORAGE)
+            }
+        }
+    }
+
+    fun requireLive() {
+        if (phase == Phase.CLOSED) throw VaultFailure(VaultFailureCode.CANCELLED)
+        if (now() >= deadline) {
+            close()
+            throw VaultFailure(VaultFailureCode.EXPIRED)
+        }
+    }
+
+    fun type(letter: Char) {
+        requireInput()
+        if ((phase == Phase.ENTERING && selectedCount == 24) || (phase == Phase.CONFIRMING && answerCount == 3)) return
+        if (letter !in 'a'..'z' || prefixLength >= prefix.size) return
+        prefix[prefixLength++] = letter
+    }
+
+    fun eraseLast() {
+        requireInput()
+        if (prefixLength > 0) prefix[--prefixLength] = '\u0000'
+        else if (phase == Phase.ENTERING && selectedCount > 0) {
+            selectedCount--
+            indices[selectedCount * 2] = 0
+            indices[selectedCount * 2 + 1] = 0
+        } else if (phase == Phase.CONFIRMING && answerCount > 0) {
+            answerCount--
+            answers[answerCount * 2] = 0
+            answers[answerCount * 2 + 1] = 0
+        }
+    }
+
+    fun candidates(): List<Int> {
+        requireInput()
+        if (prefixLength == 0) return emptyList()
+        if ((phase == Phase.ENTERING && selectedCount == 24) || (phase == Phase.CONFIRMING && answerCount == 3)) return emptyList()
+        return dictionary.indices.asSequence().filter { index ->
+            val word = dictionary[index]
+            word.length >= prefixLength && (0 until prefixLength).all { word[it] == prefix[it] }
+        }.take(6).toList()
+    }
+
+    fun select(index: Int) {
+        requireInput()
+        if (index !in candidates()) throw VaultFailure(VaultFailureCode.CORRUPT)
+        val target: ByteArray
+        val offset: Int
+        if (phase == Phase.ENTERING) {
+            if (selectedCount >= 24) throw VaultFailure(VaultFailureCode.CORRUPT)
+            target = indices
+            offset = selectedCount++ * 2
+        } else {
+            if (answerCount >= 3) throw VaultFailure(VaultFailureCode.CORRUPT)
+            target = answers
+            offset = answerCount++ * 2
+        }
+        target[offset] = (index ushr 8).toByte()
+        target[offset + 1] = index.toByte()
+        erasePrefix()
+    }
+
+    // The native painter resolves one public dictionary entry at a time. It
+    // never receives the phrase, entropy or a joined recovery string.
+    fun wordIndex(position: Int): Int? {
+        requireLive()
+        if (phase !in setOf(Phase.ENTERING, Phase.REVEALING) || position !in 0 until selectedCount) return null
+        return readIndex(indices, position)
+    }
+
+    fun drawPrefix(draw: (CharArray, Int) -> Unit) {
+        requireInput()
+        draw(prefix, prefixLength)
+    }
+
+    fun beginConfirmation() {
+        requireLive()
+        if (phase == Phase.ENTERING) {
+            if (selectedCount != 24) throw VaultFailure(VaultFailureCode.CORRUPT)
+            // On invalid checksum Rust creates no draft. Keep the entered words
+            // available for correction until the user cancels or times out.
+            takeDraft { native.restore(indices) }
+        } else if (phase != Phase.REVEALING) throw VaultFailure(VaultFailureCode.CANCELLED)
+        val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
+        try {
+            if (positions == null) {
+                val challenge = payload(native.challenge(current), 3)
+                if (challenge.any { it.toInt() !in 0..23 } || challenge.toSet().size != 3) {
+                    challenge.fill(0)
+                    throw VaultFailure(VaultFailureCode.NATIVE)
+                }
+                positions = challenge
+            }
+            indices.fill(0)
+            answers.fill(0)
+            selectedCount = 0
+            answerCount = 0
+            erasePrefix()
+            phase = Phase.CONFIRMING
+        } catch (failure: Exception) {
+            val released = runCatching { close() }.isSuccess
+            throw if (released) failure else VaultFailure(VaultFailureCode.STORAGE)
+        }
+    }
+
+    fun confirmationPosition(): Int? {
+        requireLive()
+        return if (phase == Phase.CONFIRMING && answerCount < 3) positions?.get(answerCount)?.toInt() else null
+    }
+
+    fun showWordsAgain() {
+        requireLive()
+        if (phase != Phase.CONFIRMING) throw VaultFailure(VaultFailureCode.CANCELLED)
+        try { readWords() }
+        catch (failure: Exception) { close(); throw failure }
+        answers.fill(0)
+        answerCount = 0
+        erasePrefix()
+        phase = Phase.REVEALING
+    }
+
+    fun commit(
+        accept: (ByteArray, ByteArray) -> Boolean,
+    ): Boolean {
+        requireLive()
+        if (phase != Phase.CONFIRMING || answerCount != 3) throw VaultFailure(VaultFailureCode.CORRUPT)
+        val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
+        phase = Phase.COMMITTING
+        // The coordinator synchronously copies these buffers on acceptance.
+        // A rejected admission leaves exact draft cleanup with this owner.
+        val accepted = try { accept(current, answers) }
+            catch (failure: Exception) { close(); throw failure }
+        if (accepted) {
+            token?.fill(0)
+            token = null
+            eraseBuffers()
+        } else close()
+        return accepted
+    }
+
+    override fun close() {
+        if (phase == Phase.CLOSED) return
+        phase = Phase.CLOSED
+        val current = token
+        token = null
+        var released = true
+        try {
+            if (current != null) {
+                released = runCatching { native.abort(current).let { it == 0 || it == 5 } }.getOrDefault(false)
+                if (!released) released = runCatching { native.reset() }.getOrDefault(false)
+            }
+        } finally {
+            current?.fill(0)
+            eraseBuffers()
+        }
+        if (!released) throw VaultFailure(VaultFailureCode.STORAGE)
+    }
+
+    private fun requireInput() {
+        requireLive()
+        if (phase != Phase.ENTERING && phase != Phase.CONFIRMING) throw VaultFailure(VaultFailureCode.CANCELLED)
+    }
+
+    private fun readWords() {
+        val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
+        val words = payload(native.words(current), 48)
+        try {
+            if ((0 until 24).any { readIndex(words, it) >= 2048 }) throw VaultFailure(VaultFailureCode.NATIVE)
+            words.copyInto(indices)
+            selectedCount = 24
+        } finally { words.fill(0) }
+    }
+
+    private fun takeDraft(call: () -> ByteArray) {
+        var received = false
+        try {
+            val packet = call()
+            received = true
+            token = payload(packet, 32)
+        } catch (failure: Exception) {
+            // Invalid input is a known pre-draft rejection. ABI failure after a
+            // successful native transition may leave an owner without a token.
+            if ((!received || (failure as? VaultFailure)?.code == VaultFailureCode.NATIVE) &&
+                !runCatching { native.reset() }.getOrDefault(false)) {
+                phase = Phase.CLOSED
+                eraseBuffers()
+                throw VaultFailure(VaultFailureCode.STORAGE)
+            }
+            throw failure
+        }
+    }
+
+    private fun erasePrefix() { prefix.fill('\u0000'); prefixLength = 0 }
+    private fun eraseBuffers() {
+        indices.fill(0)
+        answers.fill(0)
+        positions?.fill(0)
+        positions = null
+        selectedCount = 0
+        answerCount = 0
+        erasePrefix()
+    }
+
+    companion object {
+        const val LIFETIME_MILLIS = 300_000L
+        private fun readIndex(bytes: ByteArray, position: Int): Int =
+            ((bytes[position * 2].toInt() and 255) shl 8) or (bytes[position * 2 + 1].toInt() and 255)
+
+        private fun payload(packet: ByteArray, exact: Int?, maximum: Int = 48): ByteArray {
+            try {
+                if (packet.size < 4 || packet.size > 4 + maximum) throw VaultFailure(VaultFailureCode.NATIVE)
+                when (ByteBuffer.wrap(packet).int) {
+                    0 -> Unit
+                    1 -> throw VaultFailure(VaultFailureCode.CORRUPT)
+                    4 -> throw VaultFailure(VaultFailureCode.BUSY)
+                    5 -> throw VaultFailure(VaultFailureCode.EXPIRED)
+                    else -> throw VaultFailure(VaultFailureCode.NATIVE)
+                }
+                if (exact != null && packet.size != 4 + exact) throw VaultFailure(VaultFailureCode.NATIVE)
+                return packet.copyOfRange(4, packet.size)
+            } finally { packet.fill(0) }
+        }
+    }
+}

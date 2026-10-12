@@ -21,4 +21,10 @@ internal object NativeBridge {
     external fun vaultAbort(token: ByteArray): Int
     external fun vaultExport(authenticated: ByteArray): ByteArray
     external fun vaultValidate(authenticated: ByteArray): Int
+
+    fun resetOwner(): Boolean {
+        val packet = call("{\"op\":\"reset\"}".encodeToByteArray())
+        try { return packet.size <= 128 && org.json.JSONObject(packet.toString(Charsets.UTF_8)).optBoolean("ok", false) }
+        finally { packet.fill(0) }
+    }
 }

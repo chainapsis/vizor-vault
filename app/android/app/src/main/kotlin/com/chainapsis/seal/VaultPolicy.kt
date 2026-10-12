@@ -70,8 +70,8 @@ internal class AndroidRustAdmission {
 }
 
 /// Background always cancels. No success callback alone can grant key access.
-internal class AndroidVaultLifetime {
-    class Ticket internal constructor(val generation: Long)
+internal class AndroidVaultLifetime(private val now: () -> Long = { System.nanoTime() / 1_000_000 }) {
+    class Ticket internal constructor(val generation: Long, val deadline: Long)
 
     private val lock = Any()
     private var generation = 0L
@@ -81,18 +81,24 @@ internal class AndroidVaultLifetime {
     fun resume() = synchronized(lock) { active = true }
     // Resuming never revives a key-access ticket from an inactive Activity.
     fun pause() = background()
-    fun reserve(): Ticket = synchronized(lock) {
+    fun reserve(deadline: Long = Long.MAX_VALUE): Ticket = synchronized(lock) {
         if (!active) throw VaultFailure(VaultFailureCode.INACTIVE)
         if (pending != null) throw VaultFailure(VaultFailureCode.BUSY)
-        Ticket(++generation).also { pending = it }
+        if (now() >= deadline) throw VaultFailure(VaultFailureCode.EXPIRED)
+        Ticket(++generation, deadline).also { pending = it }
     }
 
     fun isCurrent(ticket: Ticket): Boolean = synchronized(lock) { pending == ticket }
-    fun isActive(ticket: Ticket): Boolean = synchronized(lock) { active && pending == ticket }
+    fun isActive(ticket: Ticket): Boolean = synchronized(lock) { active && pending == ticket && now() < ticket.deadline }
+    fun requireActive(ticket: Ticket) = synchronized(lock) {
+        if (!active || pending != ticket) throw VaultFailure(VaultFailureCode.CANCELLED)
+        if (now() >= ticket.deadline) throw VaultFailure(VaultFailureCode.EXPIRED)
+    }
     fun hasPending(): Boolean = synchronized(lock) { pending != null }
 
     fun <T> commit(ticket: Ticket, body: () -> T): T = synchronized(lock) {
         if (!active || pending != ticket) throw VaultFailure(VaultFailureCode.CANCELLED)
+        if (now() >= ticket.deadline) throw VaultFailure(VaultFailureCode.EXPIRED)
         body()
     }
 

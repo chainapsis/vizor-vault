@@ -8,7 +8,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 private class ManualVaultScheduler : VaultScheduler {
-    class Timer(val body: () -> Unit) : AutoCloseable {
+    class Timer(val milliseconds: Long, val body: () -> Unit) : AutoCloseable {
         var cancelled = false
         override fun close() { cancelled = true }
         fun fire() { if (!cancelled) body() }
@@ -16,12 +16,14 @@ private class ManualVaultScheduler : VaultScheduler {
     private val workers = ArrayDeque<() -> Unit>()
     private val mains = ArrayDeque<() -> Unit>()
     val timers = mutableListOf<Timer>()
+    var clock = 100L
+    override fun now() = clock
     private var isMain = true
 
     override fun requireMain() { check(isMain) }
     override fun worker(body: () -> Unit) { workers.addLast(body) }
     override fun main(body: () -> Unit) { mains.addLast(body) }
-    override fun timeout(milliseconds: Long, body: () -> Unit): AutoCloseable = Timer(body).also { timers.add(it) }
+    override fun timeout(milliseconds: Long, body: () -> Unit): AutoCloseable = Timer(milliseconds, body).also { timers.add(it) }
     fun workerOne() {
         isMain = false
         try { workers.removeFirst().invoke() } finally { isMain = true }
@@ -125,7 +127,7 @@ class VaultCoordinatorTest {
 
         fun create() {
             coordinator.createConfirmedDraft(AndroidVaultProfile.STRONGBOX, ByteArray(32) { 7 },
-                ByteArray(6) { 2 }) { results.add(it) }
+                ByteArray(6) { 2 }, scheduler.now() + 300_000) { results.add(it) }
         }
         fun existingVault() {
             val lifetime = AndroidVaultLifetime().also { it.resume() }
@@ -214,6 +216,8 @@ class VaultCoordinatorTest {
         assertNotNull(f.keys.current)
         f.coordinator.stop()
         f.coordinator.resume()
+        assertTrue(f.coordinator.isBusy)
+        f.scheduler.drain()
         f.create()
         f.scheduler.drain()
         assertEquals(1, f.keys.deleted)
@@ -232,6 +236,7 @@ class VaultCoordinatorTest {
         val old = f.auth.prompts.single()
         f.coordinator.stop()
         f.coordinator.resume()
+        f.scheduler.drain()
         f.create()
         f.scheduler.drain()
         val replacementKey = f.keys.current
@@ -477,5 +482,130 @@ class VaultCoordinatorTest {
         f.scheduler.drain()
         assertEquals(VaultFailureCode.NATIVE, f.failure())
         assertTrue(f.auth.prompts.isEmpty())
+    }
+
+    @Test fun originalRecoveryDeadlineIsEnforcedWithoutWaitingForUiTimer() {
+        val f = fixture()
+        val deadline = f.scheduler.now() + 50
+        assertTrue(f.coordinator.createConfirmedDraft(AndroidVaultProfile.STRONGBOX,
+            ByteArray(32), ByteArray(6), deadline) { f.results.add(it) })
+        f.scheduler.drain()
+        assertEquals(50L, f.scheduler.timers.single().milliseconds)
+        f.scheduler.clock = deadline
+        f.success() // Deliberately do not fire the UI timeout runnable.
+        assertEquals(VaultFailureCode.EXPIRED, f.failure())
+        assertFalse(f.blobs.contains())
+        assertEquals(0, f.native.confirmations)
+    }
+
+    @Test fun confirmationCannotPersistAfterOriginalRecoveryDeadline() {
+        val f = fixture()
+        val deadline = f.scheduler.now() + 50
+        f.native.afterConfirmation = { f.scheduler.clock = deadline }
+        f.coordinator.createConfirmedDraft(AndroidVaultProfile.STRONGBOX,
+            ByteArray(32), ByteArray(6), deadline) { f.results.add(it) }
+        f.scheduler.drain()
+        f.success()
+        assertEquals(VaultFailureCode.EXPIRED, f.failure())
+        assertFalse(f.blobs.contains())
+        assertEquals(1, f.keys.deleted)
+        assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
+    }
+
+    @Test fun rejectedRecoverySubmissionDoesNotCancelPreexistingResponse() {
+        val f = fixture()
+        f.existingVault()
+        f.coordinator.finishSigning(ByteArray(128)) { f.results.add(it) }
+        f.scheduler.drain()
+        f.success()
+        val displayed = f.results.single().getOrThrow()!!
+        val draft = SyntheticRecoveryNative()
+        val recovery = AndroidRecoverySession(draft, { f.scheduler.now() }, AndroidRecoverySession.Mode.CREATE)
+        recovery.beginConfirmation()
+        repeat(3) { index -> draft.dictionaryWords[index].forEach(recovery::type); recovery.select(index) }
+        val submission = AndroidRecoverySubmission(recovery, AndroidVaultProfile.STRONGBOX, f.coordinator)
+        var result: Result<Unit>? = null
+        submission.submit { result = it; submission.cancel { assertTrue(it.isSuccess) } }
+        assertEquals(VaultFailureCode.BUSY, (result!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.coordinator.isBusy)
+        assertTrue(displayed.any { it != 0.toByte() })
+        assertEquals(0, f.sessions.abortedLeases.size)
+        assertEquals(1, draft.aborts)
+        assertFalse(draft.owned)
+        f.coordinator.discardResponse { assertTrue(it.isSuccess) }
+        f.scheduler.drain()
+    }
+
+    private fun submission(f: Fixture): AndroidRecoverySubmission {
+        val native = SyntheticRecoveryNative()
+        val recovery = AndroidRecoverySession(native, { f.scheduler.now() }, AndroidRecoverySession.Mode.CREATE)
+        recovery.beginConfirmation()
+        repeat(3) { index -> native.dictionaryWords[index].forEach(recovery::type); recovery.select(index) }
+        return AndroidRecoverySubmission(recovery, AndroidVaultProfile.STRONGBOX, f.coordinator)
+    }
+
+    @Test fun recoveryCancelWaitsForQueuedPreparationAndRejectsReplacementUntilClean() {
+        val f = fixture()
+        val submission = submission(f)
+        val terminal = mutableListOf<Result<Unit>>()
+        submission.submit { fail("Cancelled recovery must use its cleanup completion") }
+        submission.cancel { terminal.add(it) }
+        assertTrue(terminal.isEmpty())
+        assertTrue(f.coordinator.isBusy)
+        var rejected: Result<ByteArray?>? = null
+        f.coordinator.exportAccount { rejected = it }
+        assertEquals(VaultFailureCode.BUSY, (rejected!!.exceptionOrNull() as VaultFailure).code)
+        f.scheduler.drain()
+        assertTrue(terminal.single().isSuccess)
+        assertFalse(f.coordinator.isBusy)
+        assertNull(f.keys.current)
+        assertTrue(f.auth.prompts.isEmpty())
+        f.create()
+        f.scheduler.drain()
+        f.success()
+        assertTrue(f.results.single().isSuccess)
+    }
+
+    @Test fun recoveryBackgroundDuringPreparedDeliveryReportsFailedKeyCleanupOnce() {
+        val f = fixture()
+        val submission = submission(f)
+        val terminal = mutableListOf<Result<Unit>>()
+        submission.submit { fail("Cancelled recovery must use its cleanup completion") }
+        f.scheduler.workerOne()
+        assertNotNull(f.keys.current)
+        f.keys.cleanupNoop = true
+        f.coordinator.pause()
+        submission.cancel { terminal.add(it) }
+        assertTrue(terminal.isEmpty())
+        assertTrue(f.coordinator.isBusy)
+        f.coordinator.resume()
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.STORAGE, (terminal.single().exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.coordinator.hasCleanupFault)
+        assertTrue(f.auth.prompts.isEmpty())
+        f.coordinator.exportAccount { f.results.add(it) }
+        assertEquals(VaultFailureCode.STORAGE, f.failure())
+    }
+
+    @Test fun recoveryAuthenticationCancelReportsUnconfirmedAbortAndResetOnce() {
+        val f = fixture()
+        val submission = submission(f)
+        val terminal = mutableListOf<Result<Unit>>()
+        submission.submit { fail("Cancelled recovery must use its cleanup completion") }
+        f.scheduler.drain()
+        val prompt = f.auth.prompts.single()
+        f.sessions.abortThrows = true
+        f.sessions.resetSucceeds = false
+        submission.cancel { terminal.add(it) }
+        assertTrue(terminal.isEmpty())
+        prompt.success(prompt.cipher)
+        prompt.failure(VaultFailureCode.DENIED)
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.STORAGE, (terminal.single().exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.coordinator.hasCleanupFault)
+        assertEquals(0, f.native.confirmations)
+        assertNull(f.keys.current)
+        f.coordinator.exportAccount { f.results.add(it) }
+        assertEquals(VaultFailureCode.STORAGE, f.failure())
     }
 }
