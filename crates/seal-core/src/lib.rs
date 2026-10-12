@@ -161,6 +161,12 @@ pub enum ReviewPool {
     Ironwood,
 }
 
+#[cfg(feature = "native-vault")]
+pub mod native_operation;
+
+#[cfg(feature = "native-vault")]
+pub mod native_vault;
+
 /// Validated bytes and their immutable review binding.
 ///
 /// The exact input bytes are retained; signing reparses these bytes and checks

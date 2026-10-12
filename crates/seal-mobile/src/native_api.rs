@@ -1,0 +1,727 @@
+//! Fixed-layout native-only access to the same process-wide request owner.
+
+use super::*;
+use seal_core::native_operation::{BeginError, NativeOperation, ReviewBinding};
+
+const AUTHENTICATED_BYTES: usize = seal_core::native_vault::PAYLOAD_BYTES;
+
+pub(super) struct AuthorizingSession {
+    pub(super) handle: [u8; HANDLE_BYTES],
+    pub(super) opened_at: Instant,
+    operation: NativeOperation,
+}
+
+pub(super) struct SigningSession {
+    pub(super) handle: [u8; HANDLE_BYTES],
+    pub(super) opened_at: Instant,
+    lease: Zeroizing<[u8; HANDLE_BYTES]>,
+}
+
+pub(super) struct RespondedSession {
+    pub(super) handle: [u8; HANDLE_BYTES],
+    pub(super) opened_at: Instant,
+    lease: Zeroizing<[u8; HANDLE_BYTES]>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SealNativeToken {
+    pub bytes: [u8; HANDLE_BYTES],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SealNativeBinding {
+    pub handle: SealNativeToken,
+    pub request_digest: [u8; 32],
+    pub review_hash: [u8; 32],
+    pub effect_hash: [u8; 32],
+}
+
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SealNativeStatus {
+    Ok = 0,
+    InvalidInput = 1,
+    InvalidHandle = 2,
+    BindingMismatch = 3,
+    Pending = 4,
+    Expired = 5,
+    InvalidLease = 6,
+    Unavailable = 7,
+    SigningFailed = 8,
+    Internal = 9,
+    ResponseLimit = 10,
+}
+
+#[repr(C)]
+pub struct SealNativeLeaseResult {
+    pub status: SealNativeStatus,
+    pub lease: SealNativeToken,
+}
+
+#[repr(C)]
+pub struct SealNativeFinishResult {
+    pub status: SealNativeStatus,
+    pub response: SealMobileBuffer,
+}
+
+impl SealNativeLeaseResult {
+    pub(super) fn failure(status: SealNativeStatus) -> Self {
+        Self {
+            status,
+            lease: SealNativeToken {
+                bytes: [0; HANDLE_BYTES],
+            },
+        }
+    }
+}
+
+impl SealNativeFinishResult {
+    pub(super) fn failure(status: SealNativeStatus) -> Self {
+        Self {
+            status,
+            response: SealMobileBuffer::empty(),
+        }
+    }
+}
+
+impl SessionOwner {
+    fn native_expiry(&mut self, now: Instant) -> Result<(), SealNativeStatus> {
+        if self.is_expired(now) {
+            self.state = SessionState::Idle;
+            Err(SealNativeStatus::Expired)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn begin_native(
+        &mut self,
+        binding: SealNativeBinding,
+        now: Instant,
+    ) -> Result<SealNativeToken, SealNativeStatus> {
+        self.native_expiry(now)?;
+        if matches!(
+            self.state,
+            SessionState::Authorizing(_) | SessionState::Signing(_)
+        ) {
+            return Err(SealNativeStatus::Pending);
+        }
+        let SessionState::Reviewing(pending) = &self.state else {
+            return Err(SealNativeStatus::InvalidHandle);
+        };
+        if pending.handle != binding.handle.bytes {
+            return Err(SealNativeStatus::InvalidHandle);
+        }
+        let SessionState::Reviewing(pending) =
+            std::mem::replace(&mut self.state, SessionState::Idle)
+        else {
+            unreachable!("review state checked above");
+        };
+        let operation = NativeOperation::begin(
+            pending.request,
+            ReviewBinding::from_bytes(
+                binding.request_digest,
+                binding.review_hash,
+                binding.effect_hash,
+            ),
+        )
+        .map_err(|error| match error {
+            BeginError::BindingMismatch => SealNativeStatus::BindingMismatch,
+            BeginError::EntropyUnavailable => SealNativeStatus::Unavailable,
+        })?;
+        let lease = SealNativeToken {
+            bytes: *operation.lease_bytes(),
+        };
+        self.state = SessionState::Authorizing(AuthorizingSession {
+            handle: pending.handle,
+            opened_at: pending.opened_at,
+            operation,
+        });
+        Ok(lease)
+    }
+
+    fn matches_native_lease(&self, lease: SealNativeToken) -> bool {
+        match &self.state {
+            SessionState::Authorizing(pending) => pending.operation.matches_lease(&lease.bytes),
+            SessionState::Signing(pending) => *pending.lease == lease.bytes,
+            _ => false,
+        }
+    }
+
+    fn native_status(&mut self, lease: SealNativeToken, now: Instant) -> SealNativeStatus {
+        if let Err(error) = self.native_expiry(now) {
+            return error;
+        }
+        if !self.matches_native_lease(lease) {
+            return SealNativeStatus::InvalidLease;
+        }
+        if matches!(self.state, SessionState::Signing(_)) {
+            SealNativeStatus::Pending
+        } else {
+            SealNativeStatus::Ok
+        }
+    }
+
+    fn abort_native(&mut self, lease: SealNativeToken, now: Instant) -> SealNativeStatus {
+        if let Err(error) = self.native_expiry(now) {
+            return error;
+        }
+        let responded = matches!(&self.state, SessionState::Responded(pending) if *pending.lease == lease.bytes);
+        if !self.matches_native_lease(lease) && !responded {
+            return SealNativeStatus::InvalidLease;
+        }
+        self.state = SessionState::Idle;
+        SealNativeStatus::Ok
+    }
+
+    fn take_native_operation(
+        &mut self,
+        lease: SealNativeToken,
+        now: Instant,
+    ) -> Result<NativeOperation, SealNativeStatus> {
+        self.native_expiry(now)?;
+        let SessionState::Authorizing(pending) = &self.state else {
+            return Err(SealNativeStatus::InvalidLease);
+        };
+        if !pending.operation.matches_lease(&lease.bytes) {
+            return Err(SealNativeStatus::InvalidLease);
+        }
+        let SessionState::Authorizing(pending) =
+            std::mem::replace(&mut self.state, SessionState::Idle)
+        else {
+            unreachable!("authorizing state checked above");
+        };
+        self.state = SessionState::Signing(SigningSession {
+            handle: pending.handle,
+            opened_at: pending.opened_at,
+            lease: Zeroizing::new(lease.bytes),
+        });
+        Ok(pending.operation)
+    }
+
+    fn commit_native_response(
+        &mut self,
+        lease: SealNativeToken,
+        response: Result<Zeroizing<Vec<u8>>, SealNativeStatus>,
+        now: Instant,
+    ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+        self.native_expiry(now)?;
+        let SessionState::Signing(pending) = &self.state else {
+            return Err(SealNativeStatus::InvalidLease);
+        };
+        if *pending.lease != lease.bytes {
+            return Err(SealNativeStatus::InvalidLease);
+        }
+        let SessionState::Signing(pending) = std::mem::replace(&mut self.state, SessionState::Idle)
+        else {
+            unreachable!("signing state checked above");
+        };
+        let response = response?;
+        if response.is_empty() || response.len() > MAX_OUTPUT_BYTES {
+            return Err(SealNativeStatus::ResponseLimit);
+        }
+        self.state = SessionState::Responded(RespondedSession {
+            handle: pending.handle,
+            opened_at: pending.opened_at,
+            lease: pending.lease,
+        });
+        Ok(response)
+    }
+}
+
+pub(super) fn with_owner<T>(f: impl FnOnce(&mut SessionOwner) -> T) -> Result<T, SealNativeStatus> {
+    let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
+    let mut owner = owner.lock().map_err(|_| SealNativeStatus::Internal)?;
+    Ok(f(&mut owner))
+}
+
+fn finish_authenticated(
+    owner: &Mutex<SessionOwner>,
+    lease: SealNativeToken,
+    mut authenticated: Zeroizing<Vec<u8>>,
+) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+    let operation = owner
+        .lock()
+        .map_err(|_| SealNativeStatus::Internal)?
+        .take_native_operation(lease, Instant::now())?;
+    // Signing does not hold the owner lock: background/reset can invalidate it.
+    let response = seal_core::native_vault::VaultMaterial::from_protected_payload(&authenticated)
+        .and_then(|material| material.finish(operation, &lease.bytes));
+    authenticated.zeroize();
+    let encoded = response
+        .map_err(|_| SealNativeStatus::SigningFailed)
+        .and_then(|response| {
+            Message::SigningResponse(response)
+                .encode()
+                .map(Zeroizing::new)
+                .map_err(|_| SealNativeStatus::ResponseLimit)
+        });
+    owner
+        .lock()
+        .map_err(|_| SealNativeStatus::Internal)?
+        .commit_native_response(lease, encoded, Instant::now())
+}
+
+pub(super) fn finish_guarded(
+    lease: SealNativeToken,
+    authenticated: Zeroizing<Vec<u8>>,
+) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
+        finish_authenticated(owner, lease, authenticated)
+    }));
+    result.unwrap_or_else(|_| {
+        let _ = with_owner(|owner| owner.abort_native(lease, Instant::now()));
+        Err(SealNativeStatus::Internal)
+    })
+}
+
+/// Begins the native operation for the exact review after deliberate approval.
+/// Native callers capture these bindings from the authoritative Rust review.
+#[unsafe(no_mangle)]
+pub extern "C" fn seal_native_begin(binding: SealNativeBinding) -> SealNativeLeaseResult {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        with_owner(|owner| owner.begin_native(binding, Instant::now()))?
+    }));
+    match result {
+        Ok(Ok(lease)) => SealNativeLeaseResult {
+            status: SealNativeStatus::Ok,
+            lease,
+        },
+        Ok(Err(status)) => SealNativeLeaseResult::failure(status),
+        Err(_) => SealNativeLeaseResult::failure(SealNativeStatus::Internal),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn seal_native_status(lease: SealNativeToken) -> SealNativeStatus {
+    catch_unwind(AssertUnwindSafe(|| {
+        with_owner(|owner| owner.native_status(lease, Instant::now()))
+            .unwrap_or(SealNativeStatus::Internal)
+    }))
+    .unwrap_or(SealNativeStatus::Internal)
+}
+
+/// Reasons: 1 = user cancellation, 2 = access denied, 3 = unavailable access.
+/// No success reason exists; only protected retrieval can reach native finish.
+/// Also discards the exact completed response lease without granting reuse.
+#[unsafe(no_mangle)]
+pub extern "C" fn seal_native_abort(lease: SealNativeToken, reason: u32) -> SealNativeStatus {
+    if !(1..=3).contains(&reason) {
+        return SealNativeStatus::InvalidInput;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        with_owner(|owner| owner.abort_native(lease, Instant::now()))
+            .unwrap_or(SealNativeStatus::Internal)
+    }))
+    .unwrap_or(SealNativeStatus::Internal)
+}
+
+/// Consumes the matching native operation using protected-retrieval bytes.
+/// Returns canonical protocol CBOR, never a JSON success callback.
+///
+/// # Safety
+/// `input` must remain readable for `len` bytes during this call. The caller
+/// retains ownership and must clear its plaintext as soon as the call returns.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seal_native_finish(
+    lease: SealNativeToken,
+    input: *const u8,
+    len: usize,
+) -> SealNativeFinishResult {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if input.is_null() || len != AUTHENTICATED_BYTES {
+            let _ = with_owner(|owner| owner.abort_native(lease, Instant::now()));
+            return Err(SealNativeStatus::InvalidInput);
+        }
+        // SAFETY: The native caller supplies a readable borrowed region.
+        let borrowed = unsafe { std::slice::from_raw_parts(input, len) };
+        let authenticated = Zeroizing::new(borrowed.to_vec());
+        finish_guarded(lease, authenticated)
+    }));
+    match result {
+        Ok(Ok(mut response)) => SealNativeFinishResult {
+            status: SealNativeStatus::Ok,
+            response: into_buffer(std::mem::take(&mut *response)),
+        },
+        Ok(Err(status)) => SealNativeFinishResult::failure(status),
+        Err(_) => {
+            let _ = with_owner(|owner| owner.abort_native(lease, Instant::now()));
+            SealNativeFinishResult::failure(SealNativeStatus::Internal)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+    use std::{
+        sync::{Arc, Barrier},
+        thread,
+    };
+
+    fn synthetic_vault(correct: bool) -> seal_core::native_vault::VaultMaterial {
+        use seal_core::native_vault::{VaultDraft, WORD_COUNT};
+        let draft = if correct {
+            let mut words = Zeroizing::new([0; WORD_COUNT]);
+            words[23] = 102;
+            VaultDraft::restore(words.as_slice()).unwrap()
+        } else {
+            VaultDraft::generate().unwrap()
+        };
+        let words = draft.word_indices().unwrap();
+        let answers = Zeroizing::new(
+            draft
+                .confirmation_positions()
+                .map(|position| words[position as usize]),
+        );
+        draft.confirm(answers.as_slice()).unwrap()
+    }
+
+    fn synthetic_payload(correct: bool) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(
+            synthetic_vault(correct)
+                .protected_payload()
+                .unwrap()
+                .to_vec(),
+        )
+    }
+
+    fn command(owner: &mut SessionOwner, command: Value, now: Instant) -> Value {
+        serde_json::from_slice(&dispatch_with_owner(
+            owner,
+            &serde_json::to_vec(&command).unwrap(),
+            now,
+        ))
+        .unwrap()
+    }
+
+    fn reviewed(owner: &mut SessionOwner, now: Instant) -> SealNativeBinding {
+        let value = command(
+            owner,
+            json!({
+                "op": "open",
+                "account": hex::encode(include_bytes!("../../../fixtures/native-vault/account-export.cbor")),
+                "request": hex::encode(include_bytes!("../../../fixtures/native-vault/request.cbor")),
+            }),
+            now,
+        );
+        assert_eq!(value["ok"], true);
+        let field = |name: &str| -> [u8; 32] {
+            hex::decode(value[name].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap()
+        };
+        SealNativeBinding {
+            handle: SealNativeToken {
+                bytes: field("handle"),
+            },
+            request_digest: field("requestDigest"),
+            review_hash: field("reviewHash"),
+            effect_hash: field("effectHash"),
+        }
+    }
+
+    fn begin(owner: &mut SessionOwner, now: Instant) -> (SealNativeBinding, SealNativeToken) {
+        let binding = reviewed(owner, now);
+        let lease = owner.begin_native(binding, now).unwrap();
+        (binding, lease)
+    }
+
+    #[test]
+    fn wrong_handle_preserves_review_but_each_wrong_binding_is_terminal() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let binding = reviewed(&mut owner, now);
+        let mut wrong = binding;
+        wrong.handle.bytes[0] ^= 1;
+        assert!(matches!(
+            owner.begin_native(wrong, now),
+            Err(SealNativeStatus::InvalidHandle)
+        ));
+        assert!(matches!(owner.state, SessionState::Reviewing(_)));
+        for field in 0..3 {
+            let mut owner = SessionOwner::default();
+            let mut binding = reviewed(&mut owner, now);
+            match field {
+                0 => binding.request_digest[0] ^= 1,
+                1 => binding.review_hash[0] ^= 1,
+                _ => binding.effect_hash[0] ^= 1,
+            }
+            assert!(matches!(
+                owner.begin_native(binding, now),
+                Err(SealNativeStatus::BindingMismatch)
+            ));
+            assert!(matches!(owner.state, SessionState::Idle));
+        }
+    }
+
+    #[test]
+    fn begin_is_exclusive_and_json_cannot_get_a_lease_or_authorize() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let (binding, lease) = begin(&mut owner, now);
+        assert_eq!(owner.native_status(lease, now), SealNativeStatus::Ok);
+        assert!(matches!(
+            owner.begin_native(binding, now),
+            Err(SealNativeStatus::Pending)
+        ));
+        for op in [
+            "begin",
+            "finish",
+            "authorize",
+            "sign",
+            "seed",
+            "nativebegin",
+            "nativefinish",
+        ] {
+            assert_eq!(
+                command(&mut owner, json!({"op": op}), now),
+                json!({"ok":false,"error":"invalid_json"})
+            );
+        }
+        assert_eq!(
+            command(
+                &mut owner,
+                json!({"op":"review", "handle": hex::encode(binding.handle.bytes)}),
+                now
+            ),
+            json!({"ok":false,"error":"invalid_handle"})
+        );
+        assert_eq!(
+            command(
+                &mut owner,
+                json!({"op":"cancel", "handle": hex::encode(binding.handle.bytes)}),
+                now
+            ),
+            json!({"ok":true})
+        );
+        assert_eq!(
+            owner.native_status(lease, now),
+            SealNativeStatus::InvalidLease
+        );
+    }
+
+    #[test]
+    fn approval_and_signing_keep_the_original_scan_deadline() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let start = command(
+            &mut owner,
+            json!({
+                "op":"scanbegin",
+                "account":hex::encode(include_bytes!("../../../fixtures/native-vault/account-export.cbor")),
+            }),
+            now,
+        );
+        let message = Message::decode(include_bytes!(
+            "../../../fixtures/native-vault/request.cbor"
+        ))
+        .unwrap();
+        for fragment in seal_protocol::encode_ur_fragments(&message).unwrap() {
+            command(
+                &mut owner,
+                json!({"op":"scanframe", "handle":start["handle"], "fragment":fragment}),
+                now + Duration::from_secs(100),
+            );
+        }
+        let SessionState::Reviewing(pending) = &owner.state else {
+            panic!("review");
+        };
+        let binding = SealNativeBinding {
+            handle: SealNativeToken {
+                bytes: pending.handle,
+            },
+            request_digest: *pending.request.request_digest().as_bytes(),
+            review_hash: *pending.request.review_hash().as_bytes(),
+            effect_hash: *pending.request.effect_hash(),
+        };
+        let lease = owner
+            .begin_native(binding, now + Duration::from_secs(110))
+            .unwrap();
+        assert_eq!(
+            owner.native_status(lease, now + SESSION_TIMEOUT),
+            SealNativeStatus::Expired
+        );
+        assert!(matches!(owner.state, SessionState::Idle));
+        assert!(matches!(
+            owner.take_native_operation(lease, now + SESSION_TIMEOUT),
+            Err(SealNativeStatus::InvalidLease)
+        ));
+    }
+
+    #[test]
+    fn old_status_abort_and_finish_preserve_a_newer_operation() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let (_, old) = begin(&mut owner, now);
+        assert_eq!(owner.abort_native(old, now), SealNativeStatus::Ok);
+        let (_, current) = begin(&mut owner, now);
+        assert_eq!(
+            owner.native_status(old, now),
+            SealNativeStatus::InvalidLease
+        );
+        assert_eq!(owner.abort_native(old, now), SealNativeStatus::InvalidLease);
+        assert!(matches!(
+            owner.take_native_operation(old, now),
+            Err(SealNativeStatus::InvalidLease)
+        ));
+        assert_eq!(owner.native_status(current, now), SealNativeStatus::Ok);
+    }
+
+    #[test]
+    fn cancellation_or_reset_during_signing_withholds_late_output() {
+        let now = Instant::now();
+        for reset in [false, true] {
+            let mut owner = SessionOwner::default();
+            let (binding, lease) = begin(&mut owner, now);
+            let operation = owner.take_native_operation(lease, now).unwrap();
+            assert_eq!(owner.native_status(lease, now), SealNativeStatus::Pending);
+            let interrupt = if reset {
+                json!({"op":"reset"})
+            } else {
+                json!({"op":"cancel", "handle":hex::encode(binding.handle.bytes)})
+            };
+            assert_eq!(command(&mut owner, interrupt, now), json!({"ok":true}));
+            let (_, newer) = begin(&mut owner, now);
+            let response = synthetic_vault(true)
+                .finish(operation, &lease.bytes)
+                .unwrap();
+            assert!(matches!(
+                owner.commit_native_response(
+                    lease,
+                    Ok(Zeroizing::new(
+                        Message::SigningResponse(response).encode().unwrap()
+                    )),
+                    now
+                ),
+                Err(SealNativeStatus::InvalidLease)
+            ));
+            assert_eq!(owner.native_status(newer, now), SealNativeStatus::Ok);
+        }
+    }
+
+    #[test]
+    fn real_signing_outputs_cbor_once_and_wrong_account_is_terminal() {
+        for correct in [false, true] {
+            let now = Instant::now();
+            let mut owner = SessionOwner::default();
+            let (binding, lease) = begin(&mut owner, now);
+            let owner = Mutex::new(owner);
+            let result = finish_authenticated(&owner, lease, synthetic_payload(correct));
+            if correct {
+                let response = result.unwrap();
+                let Message::SigningResponse(response) = Message::decode(&response).unwrap() else {
+                    panic!("response");
+                };
+                assert_eq!(*response.request_digest.as_bytes(), binding.request_digest);
+                assert_eq!(*response.review_hash.as_bytes(), binding.review_hash);
+                assert!(!response.signatures.is_empty());
+                assert!(matches!(
+                    owner.lock().unwrap().state,
+                    SessionState::Responded(_)
+                ));
+            } else {
+                assert!(matches!(result, Err(SealNativeStatus::SigningFailed)));
+                assert!(matches!(owner.lock().unwrap().state, SessionState::Idle));
+            }
+            assert!(matches!(
+                finish_authenticated(&owner, lease, synthetic_payload(true)),
+                Err(SealNativeStatus::InvalidLease)
+            ));
+        }
+    }
+
+    #[test]
+    fn completed_response_discard_is_exact_and_cannot_clear_a_replacement() {
+        let now = Instant::now();
+        let mut state = SessionOwner::default();
+        let (_, lease) = begin(&mut state, now);
+        let owner = Mutex::new(state);
+        assert!(finish_authenticated(&owner, lease, synthetic_payload(true)).is_ok());
+        let mut owner = owner.lock().unwrap();
+        let mut wrong = lease;
+        wrong.bytes[0] ^= 1;
+        assert_eq!(
+            owner.abort_native(wrong, now),
+            SealNativeStatus::InvalidLease
+        );
+        assert!(matches!(owner.state, SessionState::Responded(_)));
+        assert_eq!(
+            owner.native_status(lease, now),
+            SealNativeStatus::InvalidLease
+        );
+        assert_eq!(owner.abort_native(lease, now), SealNativeStatus::Ok);
+        let (_, replacement) = begin(&mut owner, now);
+        assert_eq!(
+            owner.abort_native(lease, now),
+            SealNativeStatus::InvalidLease
+        );
+        assert_eq!(owner.native_status(replacement, now), SealNativeStatus::Ok);
+    }
+
+    #[test]
+    fn concurrent_completions_can_publish_only_one_response() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let (_, lease) = begin(&mut owner, now);
+        let owner = Arc::new(Mutex::new(owner));
+        let barrier = Arc::new(Barrier::new(3));
+        let workers = (0..2)
+            .map(|_| {
+                let owner = Arc::clone(&owner);
+                let barrier = Arc::clone(&barrier);
+                thread::spawn(move || {
+                    barrier.wait();
+                    finish_authenticated(&owner, lease, synthetic_payload(true))
+                })
+            })
+            .collect::<Vec<_>>();
+        barrier.wait();
+        let results = workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(
+            results
+                .iter()
+                .filter(|result| matches!(result, Err(SealNativeStatus::InvalidLease)))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn timeout_and_response_packaging_failure_leave_no_reusable_operation() {
+        let now = Instant::now();
+        for timeout in [false, true] {
+            let mut owner = SessionOwner::default();
+            let (_, lease) = begin(&mut owner, now);
+            let _operation = owner.take_native_operation(lease, now).unwrap();
+            let completed = if timeout { now + SESSION_TIMEOUT } else { now };
+            let response = if timeout {
+                Ok(Zeroizing::new(vec![1]))
+            } else {
+                Err(SealNativeStatus::ResponseLimit)
+            };
+            let expected = if timeout {
+                SealNativeStatus::Expired
+            } else {
+                SealNativeStatus::ResponseLimit
+            };
+            assert!(
+                matches!(owner.commit_native_response(lease, response, completed), Err(error) if error == expected)
+            );
+            assert!(matches!(owner.state, SessionState::Idle));
+            assert_eq!(
+                owner.native_status(lease, completed),
+                SealNativeStatus::InvalidLease
+            );
+        }
+    }
+}

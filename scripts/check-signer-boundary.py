@@ -31,7 +31,7 @@ def main():
         name = package.split()[0]
         enabled = set(features.removesuffix(" (*)").split(",")) - {""}
         packages.add(name)
-        forbidden = sorted(enabled & FORBIDDEN_FEATURES)
+        forbidden = sorted(enabled & (FORBIDDEN_FEATURES | {"native-vault", "test-authorization"}))
         if name in FORBIDDEN_PACKAGES or forbidden:
             violations.append({"package": name, "features": forbidden})
     destination = ROOT / "artifacts" / "signer-boundary.json"

@@ -8,3 +8,4 @@ pub mod fixture;
 pub mod signed_fixture;
 
 pub mod qr_fixture;
+pub mod vault_fixture;

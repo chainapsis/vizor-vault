@@ -9,7 +9,7 @@ use seal_protocol::{
 
 use crate::{
     finalization::{FinalizedTransaction, verify_and_finalize},
-    fixture::{FixtureBuild, SYNTHETIC_SENDER_SEED},
+    fixture::{FixtureBuild, SYNTHETIC_SENDER_SEED, SYNTHETIC_VAULT_SEED},
 };
 
 pub struct SignedFixture {
@@ -24,7 +24,15 @@ pub struct SignedFixture {
 }
 
 pub fn sign_fixture(fixture: &FixtureBuild) -> Result<SignedFixture> {
-    let seed_fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(&SYNTHETIC_SENDER_SEED)
+    sign_for_seed(fixture, &SYNTHETIC_SENDER_SEED)
+}
+
+pub fn sign_vault_fixture(fixture: &FixtureBuild) -> Result<SignedFixture> {
+    sign_for_seed(fixture, &SYNTHETIC_VAULT_SEED)
+}
+
+fn sign_for_seed(fixture: &FixtureBuild, seed: &[u8]) -> Result<SignedFixture> {
+    let seed_fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
         .context("derive synthetic ZIP 32 seed fingerprint")?;
     let capabilities = AccountCapabilities::new(
         AccountCapabilities::VERIFY_ORCHARD_RECEIVE | AccountCapabilities::SIGN_IRONWOOD,
@@ -59,9 +67,8 @@ pub fn sign_fixture(fixture: &FixtureBuild) -> Result<SignedFixture> {
     );
     let review = validated.review().clone();
     let review_hash = *validated.review_hash();
-    let response =
-        seal_core::sign_authorized(validated.authorize_for_test(), &SYNTHETIC_SENDER_SEED)
-            .context("sign authorized synthetic request")?;
+    let response = seal_core::sign_authorized(validated.authorize_for_test(), seed)
+        .context("sign authorized synthetic request")?;
     let finalized = verify_and_finalize(&fixture.proven_pczt, &request, review_hash, &response)
         .context("verify response and extract final transaction")?;
 

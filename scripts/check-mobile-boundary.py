@@ -14,23 +14,38 @@ def main():
     baseline = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(baseline)
     forbidden = baseline.FORBIDDEN_FEATURES | {"test-authorization"}
+    metadata = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"],
+        cwd=ROOT, text=True))
+    privileged_consumers = sorted(package["name"] for package in metadata["packages"]
+        if any(dependency["name"] == "seal-core" and "native-vault" in dependency["features"]
+               for dependency in package["dependencies"]))
+    assert privileged_consumers == ["seal-mobile"], privileged_consumers
     records = []
     for target in ("aarch64-linux-android", "aarch64-apple-ios", "aarch64-apple-ios-sim"):
         command = ["cargo", "tree", "--locked", "-p", "seal-mobile", "--target", target,
                    "--edges", "normal,build", "--prefix", "none", "--format", "{p}|{f}"]
         output = subprocess.check_output(command, cwd=ROOT, text=True)
         packages = set()
+        native_vault_seen = False
         for line in output.splitlines():
             package, features = line.split("|", 1)
             name = package.split()[0]
             enabled = set(features.removesuffix(" (*)").split(",")) - {""}
             assert name not in baseline.FORBIDDEN_PACKAGES, (target, name)
             assert not enabled & forbidden, (target, name, enabled & forbidden)
+            if "native-vault" in enabled:
+                assert name == "seal-core", (target, name)
+                native_vault_seen = True
+            if name == "bip39":
+                assert enabled == {"zeroize"}, (target, enabled)
             packages.add(name)
+        assert native_vault_seen, target
         records.append({"target": target, "package_count": len(packages), "command": command})
     destination = ROOT / "artifacts/mobile-boundary.json"
     destination.parent.mkdir(exist_ok=True)
     destination.write_text(json.dumps({"result": "passed", "targets": records,
+        "privileged_core_consumers": privileged_consumers,
         "scope": "independent normal/build feature graphs; source and final artifacts need separate inspection",
     }, indent=2) + "\n")
     print("Mobile graphs: all three targets exclude prover, database, network client and test authorization.")

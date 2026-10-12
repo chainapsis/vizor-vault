@@ -3,7 +3,9 @@ set -euo pipefail
 
 task_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$task_root"
-lane="${1:?Usage: build-mobile-native.sh android|ios}"
+lane="${1:?Usage: build-mobile-native.sh android|ios [build|clippy]}"
+task_action="${2:-build}"
+case "$task_action" in build|clippy) ;; *) echo "Unknown native action: $task_action" >&2; exit 1 ;; esac
 
 case "$lane" in
   android)
@@ -39,6 +41,10 @@ rustup target list --installed | grep -qx "$task_target" || {
   echo "Missing Rust target; run: rustup target add $task_target" >&2
   exit 1
 }
+if [[ "$task_action" == clippy ]]; then
+  cargo clippy --locked --release -p seal-mobile --lib --target "$task_target" --target-dir "$task_root/target" -- -D warnings
+  exit 0
+fi
 cargo build --locked --release -p seal-mobile --target "$task_target" --target-dir "$task_root/target"
 mkdir -p "$task_output"
 cp "$task_root/target/$task_target/release/$task_library" "$task_output/$task_library"

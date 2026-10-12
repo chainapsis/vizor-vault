@@ -16,6 +16,61 @@ typedef struct SealMobileBuffer {
 SealMobileBuffer seal_mobile_call(const uint8_t *input, size_t len);
 void seal_mobile_free(SealMobileBuffer buffer);
 
+/* Direct native custody only. These values never cross a Flutter channel. */
+typedef struct SealNativeToken {
+  uint8_t bytes[32];
+} SealNativeToken;
+
+typedef struct SealNativeBinding {
+  SealNativeToken handle;
+  uint8_t request_digest[32];
+  uint8_t review_hash[32];
+  uint8_t effect_hash[32];
+} SealNativeBinding;
+
+/* Status: 0 ok, 1 invalid input, 2 invalid handle, 3 binding mismatch,
+ * 4 pending, 5 expired, 6 invalid lease, 7 unavailable, 8 operation failed,
+ * 9 internal, 10 response limit. Failure outputs are empty/zero. */
+typedef struct SealNativeLeaseResult {
+  uint32_t status;
+  SealNativeToken lease;
+} SealNativeLeaseResult;
+
+typedef struct SealNativeFinishResult {
+  uint32_t status;
+  SealMobileBuffer response;
+} SealNativeFinishResult;
+
+SealNativeLeaseResult seal_native_begin(SealNativeBinding binding);
+uint32_t seal_native_status(SealNativeToken lease);
+/* Terminal reason: 1 cancellation, 2 denied, 3 unavailable. Also discards the
+ * exact completed-response lease; it cannot authorize or re-sign anything. */
+uint32_t seal_native_abort(SealNativeToken lease, uint32_t reason);
+/* Borrowed canonical protected vault payload, exactly 80 bytes. No raw seed.
+ * Caller clears its plaintext after
+ * return. Success is canonical response CBOR; free with seal_mobile_free. */
+SealNativeFinishResult seal_native_finish(SealNativeToken lease,
+                                        const uint8_t *input, size_t len);
+
+/* Native recovery UI only. Draft lifetime is 300 seconds from create/restore;
+ * reset/background clears it. Words never cross a Flutter channel. */
+SealNativeFinishResult seal_vault_dictionary(void); /* 2048 public words + LF */
+SealNativeLeaseResult seal_vault_create(void);
+/* Exactly 24 big-endian u16 English word indices: 48 borrowed secret bytes. */
+SealNativeLeaseResult seal_vault_restore(const uint8_t *input, size_t len);
+SealNativeFinishResult seal_vault_words(SealNativeToken token); /* 48 secret bytes */
+SealNativeFinishResult seal_vault_challenge(SealNativeToken token); /* 3 positions */
+/* Three big-endian u16 answers; consumes the matching draft even on a wrong
+ * answer. Success returns the 80-byte SECRET plaintext to protect atomically.
+ * Free every output with seal_mobile_free and clear native caller copies. */
+SealNativeFinishResult seal_vault_confirm(SealNativeToken token,
+                                        const uint8_t *input, size_t len);
+uint32_t seal_vault_abort(SealNativeToken token);
+/* Explicit viewing-key disclosure after protected retrieval; canonical CBOR.
+ * The native caller supplies exactly 80 bytes and clears its own plaintext. */
+SealNativeFinishResult seal_vault_export(const uint8_t *input, size_t len);
+uint32_t seal_vault_validate(const uint8_t *input, size_t len);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,0 +1,213 @@
+//! Privileged operation ownership for direct native custody adapters.
+//!
+//! This module does not authenticate the user. The mobile owner checks its
+//! original deadline and native lifecycle, and a trusted platform adapter must
+//! obtain the borrowed bytes through the approved protected key-access operation.
+//! Neither this surface nor its lease is exposed through the Dart JSON bridge.
+
+use seal_protocol::SigningResponse;
+use zeroize::Zeroize;
+
+use crate::{AuthorizedRequest, ValidatedRequest, sign_authorized};
+
+#[derive(Clone, Copy)]
+pub struct ReviewBinding {
+    request_digest: [u8; 32],
+    review_hash: [u8; 32],
+    effect_hash: [u8; 32],
+}
+
+impl ReviewBinding {
+    pub const fn from_bytes(
+        request_digest: [u8; 32],
+        review_hash: [u8; 32],
+        effect_hash: [u8; 32],
+    ) -> Self {
+        Self {
+            request_digest,
+            review_hash,
+            effect_hash,
+        }
+    }
+
+    fn matches(&self, validated: &ValidatedRequest) -> bool {
+        self.request_digest == *validated.request_digest().as_bytes()
+            && self.review_hash == *validated.review_hash().as_bytes()
+            && self.effect_hash == *validated.effect_hash()
+    }
+}
+
+struct NativeLease([u8; 32]);
+
+impl Drop for NativeLease {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+/// An immutable native operation. Raw seed completion is crate-private;
+/// native callers complete through the validated vault profile.
+///
+/// ```compile_fail
+/// fn cannot_supply_raw_seed(operation: seal_core::native_operation::NativeOperation,
+///                           lease: &[u8; 32], bytes: &[u8]) {
+///     let _result = operation.finish(lease, bytes);
+/// }
+/// ```
+pub struct NativeOperation {
+    validated: ValidatedRequest,
+    lease: NativeLease,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum BeginError {
+    BindingMismatch,
+    EntropyUnavailable,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum FinishError {
+    LeaseMismatch,
+    SigningFailed,
+}
+
+impl NativeOperation {
+    /// Consumes the exact reviewed request, including on a binding failure.
+    pub fn begin(validated: ValidatedRequest, observed: ReviewBinding) -> Result<Self, BeginError> {
+        if !observed.matches(&validated) {
+            return Err(BeginError::BindingMismatch);
+        }
+        let mut lease = NativeLease([0; 32]);
+        for _ in 0..3 {
+            getrandom::fill(&mut lease.0).map_err(|_| BeginError::EntropyUnavailable)?;
+            if lease.0 != [0; 32] {
+                return Ok(Self { validated, lease });
+            }
+        }
+        Err(BeginError::EntropyUnavailable)
+    }
+
+    pub fn lease_bytes(&self) -> &[u8; 32] {
+        &self.lease.0
+    }
+
+    pub fn matches_lease(&self, candidate: &[u8; 32]) -> bool {
+        self.lease.0 == *candidate
+    }
+
+    #[cfg(feature = "native-vault")]
+    pub(crate) fn account_commitment(&self) -> seal_protocol::AccountCommitment {
+        self.validated.account_commitment
+    }
+
+    /// Consumes the operation on success, wrong bytes, or any signing error.
+    /// The caller owns and clears the borrowed plaintext after this returns.
+    pub(crate) fn finish(
+        self,
+        candidate: &[u8; 32],
+        authenticated_bytes: &[u8],
+    ) -> Result<SigningResponse, FinishError> {
+        if !self.matches_lease(candidate) {
+            return Err(FinishError::LeaseMismatch);
+        }
+        sign_authorized(
+            AuthorizedRequest {
+                validated: self.validated,
+            },
+            authenticated_bytes,
+        )
+        .map_err(|_| FinishError::SigningFailed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AccountContext, Policy, validate_signing_request};
+    use seal_protocol::{Message, NetworkId};
+
+    fn reviewed() -> ValidatedRequest {
+        let Message::AccountExport(account) = Message::decode(include_bytes!(
+            "../../../fixtures/ordinary-send/account-export.cbor"
+        ))
+        .unwrap() else {
+            panic!("account fixture");
+        };
+        let Message::SigningRequest(request) = Message::decode(include_bytes!(
+            "../../../fixtures/ordinary-send/request.cbor"
+        ))
+        .unwrap() else {
+            panic!("request fixture");
+        };
+        let context = AccountContext::from_ufvk(
+            account.network,
+            &account.canonical_ufvk,
+            account.account_commitment,
+        )
+        .unwrap();
+        validate_signing_request(Policy::nu6_3(NetworkId::Testnet), &request, &context).unwrap()
+    }
+
+    fn binding(request: &ValidatedRequest) -> ReviewBinding {
+        ReviewBinding::from_bytes(
+            *request.request_digest().as_bytes(),
+            *request.review_hash().as_bytes(),
+            *request.effect_hash(),
+        )
+    }
+
+    #[test]
+    fn each_observed_binding_is_checked_against_the_owned_request() {
+        for field in 0..3 {
+            let request = reviewed();
+            let mut observed = binding(&request);
+            match field {
+                0 => observed.request_digest[0] ^= 1,
+                1 => observed.review_hash[0] ^= 1,
+                _ => observed.effect_hash[0] ^= 1,
+            }
+            assert!(matches!(
+                NativeOperation::begin(request, observed),
+                Err(BeginError::BindingMismatch)
+            ));
+        }
+    }
+
+    #[test]
+    fn a_fresh_nonzero_lease_consumes_the_real_signing_operation() {
+        let request = reviewed();
+        let expected_digest = *request.request_digest();
+        let observed = binding(&request);
+        let operation = NativeOperation::begin(request, observed).unwrap();
+        let lease = *operation.lease_bytes();
+        assert_ne!(lease, [0; 32]);
+        let other_request = reviewed();
+        let other_binding = binding(&other_request);
+        let other = NativeOperation::begin(other_request, other_binding).unwrap();
+        assert_ne!(lease, *other.lease_bytes());
+        let response = operation.finish(&lease, &[0x53; 32]).unwrap();
+        assert_eq!(response.request_digest, expected_digest);
+        assert!(!response.signatures.is_empty());
+    }
+
+    #[test]
+    fn wrong_lease_and_wrong_account_bytes_fail_terminally() {
+        let request = reviewed();
+        let observed = binding(&request);
+        let operation = NativeOperation::begin(request, observed).unwrap();
+        let mut lease = *operation.lease_bytes();
+        lease[0] ^= 1;
+        assert!(matches!(
+            operation.finish(&lease, &[0x53; 32]),
+            Err(FinishError::LeaseMismatch)
+        ));
+        let request = reviewed();
+        let observed = binding(&request);
+        let operation = NativeOperation::begin(request, observed).unwrap();
+        let lease = *operation.lease_bytes();
+        assert!(matches!(
+            operation.finish(&lease, &[0x54; 32]),
+            Err(FinishError::SigningFailed)
+        ));
+    }
+}

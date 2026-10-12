@@ -36,6 +36,26 @@ fn main() -> ExitCode {
 fn run() -> Result<()> {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
+        Some("vault-fixture") => {
+            let destination = args
+                .next()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("fixtures/native-vault"));
+            if args.next().is_some() {
+                bail!("usage: seal-test-host vault-fixture [destination]");
+            }
+            seal_test_host::vault_fixture::write_fixture(&destination)
+        }
+        Some(command @ ("verify-mobile-response" | "verify-vault-response")) => {
+            let path = args
+                .next()
+                .map(PathBuf::from)
+                .with_context(|| format!("usage: seal-test-host {command} <response.cbor>"))?;
+            if args.next().is_some() {
+                bail!("usage: seal-test-host {command} <response.cbor>");
+            }
+            verify_mobile_response(path, command == "verify-vault-response")
+        }
         Some("qr-fixture") => {
             let destination = args
                 .next()
@@ -67,9 +87,55 @@ fn run() -> Result<()> {
             reprove(base)
         }
         _ => bail!(
-            "usage: seal-test-host <generate [destination] | reprove [base.pczt] | qr-fixture [destination]>"
+            "usage: seal-test-host <generate [destination] | reprove [base.pczt] | qr-fixture [destination] | vault-fixture [destination] | verify-mobile-response <response.cbor> | verify-vault-response <response.cbor>>"
         ),
     }
+}
+
+fn verify_mobile_response(path: PathBuf, vault: bool) -> Result<()> {
+    use std::io::Read;
+    // Fixed public fixtures: this CLI never accepts a production account/key.
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(seal_protocol::MAX_ENVELOPE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    let Message::SigningResponse(response) = Message::decode(&bytes)? else {
+        bail!("expected a canonical signing response");
+    };
+    let (request_bytes, manifest_bytes, proven_bytes): (&[u8], &[u8], &[u8]) = if vault {
+        (
+            include_bytes!("../../../fixtures/native-vault/request.cbor"),
+            include_bytes!("../../../fixtures/native-vault/manifest.json"),
+            include_bytes!("../../../fixtures/native-vault/proven.pczt"),
+        )
+    } else {
+        (
+            include_bytes!("../../../fixtures/ordinary-send/request.cbor"),
+            include_bytes!("../../../fixtures/ordinary-send/manifest.json"),
+            include_bytes!("../../../fixtures/ordinary-send/proven.pczt"),
+        )
+    };
+    let Message::SigningRequest(request) = Message::decode(request_bytes)? else {
+        bail!("invalid request fixture");
+    };
+    let manifest: serde_json::Value = serde_json::from_slice(manifest_bytes)?;
+    let expected_review = ReviewHash::new(
+        hex::decode(
+            manifest["review_hash"]
+                .as_str()
+                .context("missing frozen review hash")?,
+        )?
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("invalid frozen review hash"))?,
+    );
+    let finalized = verify_and_finalize(proven_bytes, &request, expected_review, &response)?;
+    if finalized.txid != finalized.effect_hash || finalized.bytes.is_empty() {
+        bail!("final transaction effects differ");
+    }
+    println!(
+        "Native response: exact original PCZT, required signatures, proofs, finalization and unchanged effects passed (synthetic host only)."
+    );
+    Ok(())
 }
 
 fn generate(destination: PathBuf) -> Result<()> {

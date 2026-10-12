@@ -111,6 +111,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bip39"
+version = "2.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "90dbd31c98227229239363921e60fcf5e558e43ec69094d46fc4996f08d1d5bc"
+dependencies = [
+ "bitcoin_hashes",
+ "zeroize",
+]
+
+[[package]]
 name = "bitcoin-private"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1567,6 +1577,8 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 name = "seal-core"
 version = "0.1.0"
 dependencies = [
+ "bip39",
+ "getrandom 0.3.4",
  "minicbor",
  "postcard",
  "seal-protocol",
@@ -1580,6 +1592,7 @@ dependencies = [
  "zakura-pczt",
  "zakura-primitives",
  "zakura-protocol",
+ "zeroize",
  "zip32",
 ]
 
@@ -1624,6 +1637,7 @@ dependencies = [
  "shardtree",
  "tempfile",
  "thiserror 2.0.21",
+ "zakura-address",
  "zakura-client-backend",
  "zakura-keys",
  "zakura-orchard",

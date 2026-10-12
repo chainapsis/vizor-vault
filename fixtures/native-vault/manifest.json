@@ -1,0 +1,22 @@
+{
+  "account_commitment": "275e8f875703f3e575376f44233cff14d7feb0e4f9ec18838b0587a2c4129d44",
+  "account_index": 0,
+  "effect_hash": "39a4ff422ce3923269901f4e65b2d3717ac924acc55d84c9ba0a0d466d92b130",
+  "entropy_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+  "files": {
+    "account-export.cbor": "dc0f7301851bd3c0f6a8416d182afb0551337d15b578bda45f023f6a2c751292",
+    "base.pczt": "bda9ad8dbbccc82de5254afa36d2f92071656c283b831923056388c9dda1aefc",
+    "proven.pczt": "d56b9ac87e652b59be4d2fdfe5cc37f4658b58d169dffdf50e10c4bd9d2252bb",
+    "request.cbor": "52fd28cb1fbd4ccccbabc9984f5f71c1e85d2ae7e2c804a3b34dc1c092dd72fa",
+    "response.cbor": "6b399216e30d6d100a9a748a66da6e128af7c2ea6f00f336c1f409e933cba23f",
+    "review.json": "d5a21b3cc3861a2e254d2a0ec7c42fe639c49e4e8dd7de15ff897ab0d58a00b6",
+    "transaction.bin": "d178ce85f7bb8d01a8c70980698f4e6e77ab0aad68272d99eb8b5c812968805d"
+  },
+  "network": "testnet",
+  "recovery_profile": "bip39-english-24-empty-passphrase",
+  "request_digest": "27d126596f56969271be0ac200d82fa5b8910f3b89f2c7109bccfef39e240ef7",
+  "review_hash": "e223c216336af69b69f1b73f1de4f9fec7ae2bda99aaac207178579fd568930a",
+  "schema_version": 1,
+  "seed_fingerprint": "e62855dc1419972e2d8fd349b740de6a67d8cf6feaafe90cf2f37a2344566ccc",
+  "synthetic_only": true
+}

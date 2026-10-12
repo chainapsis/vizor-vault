@@ -1,4 +1,18 @@
-//! Mobile review-session boundary for non-secret prototype data.
+//! Shared mobile request owner and separate JSON/direct-native boundaries.
+
+mod native_api;
+#[cfg(target_os = "android")]
+mod vault_android;
+mod vault_api;
+pub use native_api::{
+    SealNativeBinding, SealNativeFinishResult, SealNativeLeaseResult, SealNativeStatus,
+    SealNativeToken, seal_native_abort, seal_native_begin, seal_native_finish, seal_native_status,
+};
+pub use vault_api::{
+    seal_vault_abort, seal_vault_challenge, seal_vault_confirm, seal_vault_create,
+    seal_vault_dictionary, seal_vault_export, seal_vault_restore, seal_vault_validate,
+    seal_vault_words,
+};
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -73,6 +87,9 @@ enum SessionState {
     Idle,
     Scanning(ScanningSession),
     Reviewing(PendingSession),
+    Authorizing(native_api::AuthorizingSession),
+    Signing(native_api::SigningSession),
+    Responded(native_api::RespondedSession),
 }
 
 #[derive(Default)]
@@ -170,6 +187,7 @@ impl SessionOwner {
             Command::Cancel { handle } => self.cancel(handle, now),
             Command::Reset {} => {
                 self.state = SessionState::Idle;
+                vault_api::reset_draft();
                 serialize_json(&OkResponse { ok: true })
             }
         }
@@ -182,7 +200,7 @@ impl SessionOwner {
         now: Instant,
     ) -> Result<Vec<u8>, StableError> {
         self.clear_expired(now);
-        if !matches!(self.state, SessionState::Idle) {
+        if !matches!(self.state, SessionState::Idle) || vault_api::has_draft(now) {
             return Err(StableError::SessionPending);
         }
 
@@ -226,7 +244,7 @@ impl SessionOwner {
 
     fn scan_begin(&mut self, account_hex: &str, now: Instant) -> Result<Vec<u8>, StableError> {
         self.clear_expired(now);
-        if !matches!(self.state, SessionState::Idle) {
+        if !matches!(self.state, SessionState::Idle) || vault_api::has_draft(now) {
             return Err(StableError::SessionPending);
         }
 
@@ -380,6 +398,15 @@ impl SessionOwner {
             SessionState::Reviewing(pending) => {
                 now.saturating_duration_since(pending.opened_at) >= SESSION_TIMEOUT
             }
+            SessionState::Authorizing(pending) => {
+                now.saturating_duration_since(pending.opened_at) >= SESSION_TIMEOUT
+            }
+            SessionState::Signing(pending) => {
+                now.saturating_duration_since(pending.opened_at) >= SESSION_TIMEOUT
+            }
+            SessionState::Responded(pending) => {
+                now.saturating_duration_since(pending.opened_at) >= SESSION_TIMEOUT
+            }
         }
     }
 
@@ -394,6 +421,9 @@ impl SessionOwner {
             SessionState::Idle => None,
             SessionState::Scanning(scanning) => Some(scanning.handle),
             SessionState::Reviewing(pending) => Some(pending.handle),
+            SessionState::Authorizing(pending) => Some(pending.handle),
+            SessionState::Signing(pending) => Some(pending.handle),
+            SessionState::Responded(pending) => Some(pending.handle),
         }
     }
 }
@@ -437,6 +467,9 @@ fn random_handle() -> Result<[u8; HANDLE_BYTES], StableError> {
     getrandom::fill(&mut handle).map_err(|_| StableError::InternalError)?;
     if handle == [0; HANDLE_BYTES] {
         getrandom::fill(&mut handle).map_err(|_| StableError::InternalError)?;
+    }
+    if handle == [0; HANDLE_BYTES] {
+        return Err(StableError::InternalError);
     }
     Ok(handle)
 }
@@ -529,12 +562,12 @@ pub unsafe extern "C" fn seal_mobile_call(input: *const u8, len: usize) -> SealM
     into_buffer(result.unwrap_or_else(|_| error_json(StableError::InternalError)))
 }
 
-/// Zeroizes and releases a response returned by [`seal_mobile_call`].
+/// Zeroizes and releases an owned JSON or direct-native response.
 ///
 /// # Safety
 ///
-/// `buffer` must be an allocation returned by [`seal_mobile_call`] that has
-/// not previously been freed or modified.
+/// `buffer` must be an allocation returned by this library that has not
+/// previously been freed or modified.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn seal_mobile_free(buffer: SealMobileBuffer) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -555,8 +588,154 @@ mod android {
     use jni::{
         JNIEnv,
         objects::{JByteArray, JObject},
-        sys::jbyteArray,
+        sys::{jbyteArray, jint},
     };
+
+    pub(super) fn fixed_bytes<const N: usize>(
+        env: &JNIEnv<'_>,
+        array: &JByteArray<'_>,
+    ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+        if env
+            .get_array_length(array)
+            .map_err(|_| SealNativeStatus::InvalidInput)? as usize
+            != N
+        {
+            return Err(SealNativeStatus::InvalidInput);
+        }
+        env.convert_byte_array(array)
+            .map(Zeroizing::new)
+            .map_err(|_| SealNativeStatus::InvalidInput)
+    }
+
+    pub(super) fn native_token(
+        env: &JNIEnv<'_>,
+        array: &JByteArray<'_>,
+    ) -> Result<SealNativeToken, SealNativeStatus> {
+        let bytes = fixed_bytes::<HANDLE_BYTES>(env, array)?;
+        Ok(SealNativeToken {
+            bytes: bytes
+                .as_slice()
+                .try_into()
+                .map_err(|_| SealNativeStatus::InvalidInput)?,
+        })
+    }
+
+    pub(super) fn native_packet(
+        env: &JNIEnv<'_>,
+        status: SealNativeStatus,
+        payload: &[u8],
+    ) -> Result<jbyteArray, SealNativeStatus> {
+        let mut packet = Zeroizing::new(Vec::with_capacity(4 + payload.len()));
+        packet.extend_from_slice(&(status as u32).to_be_bytes());
+        packet.extend_from_slice(payload);
+        env.byte_array_from_slice(&packet)
+            .map(|array| array.into_raw())
+            .map_err(|_| SealNativeStatus::Internal)
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginNativeOperation<'local>(
+        env: JNIEnv<'local>,
+        _object: JObject<'local>,
+        binding: JByteArray<'local>,
+    ) -> jbyteArray {
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let bytes = fixed_bytes::<128>(&env, &binding)?;
+            let chunk = |offset| {
+                bytes[offset..offset + 32]
+                    .try_into()
+                    .map_err(|_| SealNativeStatus::InvalidInput)
+            };
+            Ok::<_, SealNativeStatus>(seal_native_begin(SealNativeBinding {
+                handle: SealNativeToken { bytes: chunk(0)? },
+                request_digest: chunk(32)?,
+                review_hash: chunk(64)?,
+                effect_hash: chunk(96)?,
+            }))
+        }));
+        let result = match result {
+            Ok(Ok(result)) => result,
+            Ok(Err(status)) => SealNativeLeaseResult {
+                status,
+                lease: SealNativeToken { bytes: [0; 32] },
+            },
+            Err(_) => SealNativeLeaseResult {
+                status: SealNativeStatus::Internal,
+                lease: SealNativeToken { bytes: [0; 32] },
+            },
+        };
+        native_packet(&env, result.status, &result.lease.bytes).unwrap_or_else(|_| {
+            if result.status == SealNativeStatus::Ok {
+                let _ = seal_native_abort(result.lease, 3);
+            }
+            ptr::null_mut()
+        })
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_nativeOperationStatus<'local>(
+        env: JNIEnv<'local>,
+        _object: JObject<'local>,
+        lease: JByteArray<'local>,
+    ) -> jint {
+        catch_unwind(AssertUnwindSafe(|| {
+            native_token(&env, &lease)
+                .map(|lease| seal_native_status(lease))
+                .unwrap_or_else(|status| status)
+        }))
+        .unwrap_or(SealNativeStatus::Internal) as jint
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_abortNativeOperation<'local>(
+        env: JNIEnv<'local>,
+        _object: JObject<'local>,
+        lease: JByteArray<'local>,
+        reason: jint,
+    ) -> jint {
+        catch_unwind(AssertUnwindSafe(|| {
+            native_token(&env, &lease)
+                .map(|lease| seal_native_abort(lease, reason as u32))
+                .unwrap_or_else(|status| status)
+        }))
+        .unwrap_or(SealNativeStatus::Internal) as jint
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_finishNativeOperation<'local>(
+        env: JNIEnv<'local>,
+        _object: JObject<'local>,
+        lease: JByteArray<'local>,
+        authenticated: JByteArray<'local>,
+    ) -> jbyteArray {
+        let mut accepted_lease = None;
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let lease = native_token(&env, &lease)?;
+            accepted_lease = Some(lease);
+            let length = env
+                .get_array_length(&authenticated)
+                .map_err(|_| SealNativeStatus::InvalidInput)? as usize;
+            if length != seal_core::native_vault::PAYLOAD_BYTES {
+                return Err(SealNativeStatus::InvalidInput);
+            }
+            let bytes = Zeroizing::new(
+                env.convert_byte_array(&authenticated)
+                    .map_err(|_| SealNativeStatus::InvalidInput)?,
+            );
+            native_api::finish_guarded(lease, bytes)
+        }));
+        if !matches!(result, Ok(Ok(_)))
+            && let Some(lease) = accepted_lease
+        {
+            let _ = seal_native_abort(lease, 3);
+        }
+        match result {
+            Ok(Ok(response)) => native_packet(&env, SealNativeStatus::Ok, &response),
+            Ok(Err(status)) => native_packet(&env, status, &[]),
+            Err(_) => native_packet(&env, SealNativeStatus::Internal, &[]),
+        }
+        .unwrap_or(ptr::null_mut())
+    }
 
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_call<'local>(
@@ -1303,11 +1482,25 @@ mod tests {
     }
 
     #[test]
-    fn public_header_exposes_only_call_and_free() {
+    fn public_header_keeps_json_and_fixed_native_operations_separate() {
         let header = include_str!("../include/seal_mobile.h");
-        assert!(header.contains("seal_mobile_call"));
-        assert!(header.contains("seal_mobile_free"));
-        for forbidden in ["sign", "seed", "authorize", "mnemonic", "recovery"] {
+        for symbol in [
+            "seal_mobile_call",
+            "seal_mobile_free",
+            "seal_native_begin",
+            "seal_native_status",
+            "seal_native_abort",
+            "seal_native_finish",
+        ] {
+            assert!(header.contains(symbol));
+        }
+        for forbidden in [
+            "seal_mobile_sign",
+            "seal_mobile_authorize",
+            "seal_native_authorize",
+            "seal_mobile_recover",
+            "seal_mobile_seed",
+        ] {
             assert!(!header.to_ascii_lowercase().contains(forbidden));
         }
     }
