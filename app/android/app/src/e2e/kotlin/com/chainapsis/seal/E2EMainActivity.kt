@@ -62,6 +62,7 @@ private class E2EVaultScheduler : VaultScheduler {
 
 class E2EMainActivity : MainActivity() {
     internal val requestCaptures = E2EReviewCaptures()
+    internal val addressCaptures = E2EAddressCaptures()
     internal override fun createQrCameraViewFactory(messenger: io.flutter.plugin.common.BinaryMessenger) =
         E2EReviewQrViewFactory(this, messenger, requestCaptures)
 
@@ -97,6 +98,8 @@ class E2EMainActivity : MainActivity() {
             override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
             override fun export(payload: ByteArray) = NativeBridge.vaultExport(payload)
             override fun beginReviewScan(payload: ByteArray) = NativeBridge.vaultBeginReviewScan(payload)
+            override fun validateAddressCandidate(address: ByteArray) = NativeBridge.validateAddressCandidate(address)
+            override fun verifyAddress(handle: ByteArray, payload: ByteArray, address: ByteArray) = NativeBridge.verifyVaultAddress(handle, payload, address)
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
             override fun finish(lease: ByteArray, payload: ByteArray) = NativeBridge.finishNativeOperation(lease, payload)
         }
@@ -116,6 +119,7 @@ class E2EMainActivity : MainActivity() {
             }
             override fun abortSigning(lease: ByteArray, reason: Int) = NativeBridge.abortNativeOperation(lease, reason)
             override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
+            override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
             override fun reset() = NativeBridge.resetOwner()
         }
         return AndroidVaultCoordinator({

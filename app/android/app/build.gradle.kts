@@ -65,8 +65,9 @@ abstract class GenerateE2eAssets : DefaultTask() {
 
     @TaskAction fun generate() {
         files.sync {
-            from(source) { include("account-export.cbor", "request.cbor", "review.json") }
+            from(source) { include("account-export.cbor", "request.cbor", "review.json", "receive-addresses.json") }
             from(requestQr) { include("frames.json"); rename("frames.json", "request-frames.json") }
+            from(requestQr) { include("receive-qr-decoded.json") }
             into(output.dir("native-vault"))
         }
     }
@@ -81,8 +82,18 @@ val generateE2eRequestQr by tasks.registering(Exec::class) {
     outputs.upToDateWhen { false }
 }
 
-val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
+val generateE2eReceiveQr by tasks.registering(Exec::class) {
     dependsOn(generateE2eRequestQr)
+    workingDir = rootProject.file("../..")
+    commandLine("swift", rootProject.file("../../scripts/receive-address-qr.swift").absolutePath,
+        e2eRequestQr.get().asFile.absolutePath)
+    inputs.files(rootProject.file("../../scripts/receive-address-qr.swift"),
+        rootProject.file("../../fixtures/native-vault/receive-addresses.json"))
+    outputs.file(e2eRequestQr.map { it.file("receive-qr-decoded.json") })
+}
+
+val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
+    dependsOn(generateE2eReceiveQr)
     source.set(rootProject.file("../../fixtures/native-vault"))
     requestQr.set(e2eRequestQr)
     output.set(layout.buildDirectory.dir("generated/e2eAssets"))

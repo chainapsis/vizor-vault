@@ -21,8 +21,13 @@ if enabled:
     generated = Path(os.environ["DERIVED_FILE_DIR"]) / "seal-app-e2e-qr"
     subprocess.run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
                     "vault-request-qr-fixture", str(generated)], cwd=ROOT, check=True)
+    host_sdk = subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"],
+                              check=True, capture_output=True, text=True).stdout.strip()
+    subprocess.run(["xcrun", "--sdk", "macosx", "swift", "-sdk", host_sdk,
+                    str(ROOT / "scripts/receive-address-qr.swift"), str(generated)], cwd=ROOT, check=True)
     output.mkdir(parents=True)
     shutil.copyfile(generated / "frames.json", output / "request-frames.json")
+    shutil.copyfile(generated / "receive-qr-decoded.json", output / "receive-qr-decoded.json")
     for name in ("review.json", "manifest.json"):
         shutil.copyfile(ROOT / "fixtures/native-vault" / name, output / name)
     print(json.dumps({"testFixtures": "public native-vault QR/review only", "isolatedSimulatorApp": True}))

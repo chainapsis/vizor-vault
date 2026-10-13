@@ -62,10 +62,13 @@ class RecordingRecoveryService implements RecoveryService {
 class CustodyObservationNative implements NativeService {
   String profile = 'android-strongbox';
   String status = 'available';
+  final calls = <Map<String, dynamic>>[];
   @override
-  Future<Map<String, dynamic>> call(Map<String, dynamic> command) async => {
-    'ok': true,
-  };
+  Future<Map<String, dynamic>> call(Map<String, dynamic> command) async {
+    calls.add(Map.of(command));
+    return {'ok': true};
+  }
+
   @override
   Future<Map<String, dynamic>> probe() async => {
     'platform': 'android',

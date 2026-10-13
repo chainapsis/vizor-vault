@@ -10,6 +10,7 @@ import 'package:seal/ui/seal_controller.dart';
 
 import 'account_service_test.dart' show fixture;
 import 'support/custody_fakes.dart';
+import 'support/address_fakes.dart';
 
 void main() {
   late SealController signer;
@@ -32,6 +33,7 @@ void main() {
     account.onReveal = () async => AccountDisplay.fromNative(fixture());
     app = AppController(
       signer,
+      addressService: RecordingAddressService(),
       vaultService: vault,
       accountService: account,
       waitForHiddenFrame: () => hiddenFrame?.future ?? Future<void>.value(),

@@ -45,11 +45,18 @@ internal class SyntheticVaultKeys : VaultKeys {
     }
 }
 
+internal fun syntheticReceiveAddress() = "utest1fvzgk52v3fykp5lxcm6vcwxwwy0saa2wmfx98y32jxh2rsflug44ehs99n25fupfh5h823w69epmzq52qjrg7g2yk4agf9dnxg3tnue6".encodeToByteArray()
+
 internal class SyntheticVaultNative : VaultNativeAccess {
     val secretReferences = mutableListOf<ByteArray>()
     var confirmations = 0
     var exports = 0
     var signatures = 0
+    var addressVerifications = 0
+    var addressOwnership = 1
+    var addressPacketOverride: ByteArray? = null
+    var afterAddress: (() -> Unit)? = null
+    val addressReferences = mutableListOf<ByteArray>()
     var signResponseOverride: ByteArray? = null
     val signPackets = mutableListOf<ByteArray>()
     var scans = 0
@@ -75,6 +82,15 @@ internal class SyntheticVaultNative : VaultNativeAccess {
         return if (payload.contentEquals(expected)) 0 else 1
     }
     override fun export(payload: ByteArray): ByteArray { exports++; return packet(byteArrayOf(0xa1.toByte(), 0x01)) }
+    override fun validateAddressCandidate(address: ByteArray) = if (address.contentEquals(syntheticReceiveAddress())) 0 else 1
+    override fun verifyAddress(handle: ByteArray, payload: ByteArray, address: ByteArray): ByteArray {
+        addressVerifications++
+        addressReferences.add(handle); addressReferences.add(address)
+        secretReferences.add(payload)
+        afterAddress?.invoke()
+        return addressPacketOverride?.copyOf() ?: java.nio.ByteBuffer.allocate(140)
+            .putInt(0).putInt(addressOwnership).putInt(address.size).put(address).array()
+    }
     override fun beginReviewScan(payload: ByteArray): ByteArray {
         scans++
         val handle = ByteArray(32) { scans.toByte() }

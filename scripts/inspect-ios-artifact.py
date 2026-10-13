@@ -37,7 +37,7 @@ def main():
         architectures = subprocess.check_output(["lipo", "-archs", str(path)], text=True).split()
         symbols = subprocess.check_output(["nm", "-gU", str(path)], text=True)
         assert not any(test_symbol in symbols for test_symbol in (
-            "testKeychain", "beforeCreateCommit", "beforeReviewDelivery", "beforeScanTransferDrain", "SyntheticVaultKeychain",
+            "testKeychain", "beforeCreateCommit", "beforeReviewDelivery", "beforeAddressDelivery", "beforeScanTransferDrain", "SyntheticVaultKeychain",
             "testMode", "testCapture", "testShieldVisible", "RecoveryTests",
             "testVault", "testPresentationSafe", "testCameraAuthorized", "NativeBridgeTestMessenger",
             "testInventory", "testCapabilities", "IOSAppE2E", "IOSAppE2EQrFactory", "IOSAppE2EQrView",

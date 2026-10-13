@@ -83,6 +83,7 @@ internal interface VaultNativeSessions {
     fun status(lease: ByteArray): Int
     fun abortSigning(lease: ByteArray, reason: Int): Int
     fun abortDraft(token: ByteArray): Int
+    fun cancelHandle(handle: ByteArray): Int
     fun reset(): Boolean
 }
 
@@ -105,6 +106,7 @@ private object DirectVaultNativeSessions : VaultNativeSessions {
     override fun renderResponse(lease: ByteArray, response: ByteArray) = NativeBridge.renderNativeResponse(lease, response)
     override fun abortSigning(lease: ByteArray, reason: Int) = NativeBridge.abortNativeOperation(lease, reason)
     override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
+    override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
     override fun reset() = NativeBridge.resetOwner()
 }
 
@@ -150,10 +152,12 @@ internal class AndroidVaultCoordinator(
         data object AccountExport : Intent
         data object ReviewScan : Intent
         class Sign(val lease: ByteArray) : Intent
+        class AddressVerify(val handle: ByteArray, val address: ByteArray) : Intent
         fun erase() {
             when (this) {
                 is Create -> { draft.fill(0); answers.fill(0) }
                 is Sign -> lease.fill(0)
+                is AddressVerify -> { handle.fill(0); address.fill(0) }
                 AccountExport, ReviewScan -> Unit
             }
         }
@@ -211,6 +215,20 @@ internal class AndroidVaultCoordinator(
     fun beginReviewScan(completion: (Result<ByteArray?>) -> Unit) {
         scheduler.requireMain()
         start(Intent.ReviewScan, completion)
+    }
+
+    fun verifyAddress(handle: ByteArray, address: ByteArray, deadline: Long, completion: (Result<ByteArray?>) -> Unit) {
+        scheduler.requireMain()
+        val now = scheduler.now()
+        val failure = when {
+            cleanupFault -> VaultFailureCode.STORAGE
+            isBusy -> VaultFailureCode.BUSY
+            deadline <= now || deadline - now > 120_000 -> VaultFailureCode.EXPIRED
+            handle.size != 32 || handle.all { it == 0.toByte() } || address.size !in 1..128 -> VaultFailureCode.NATIVE
+            else -> null
+        }
+        if (failure != null) { completion(Result.failure(VaultFailure(failure))); return }
+        start(Intent.AddressVerify(handle.copyOf(), address.copyOf()), completion, deadline = deadline)
     }
 
     // Called only after the native camera/review owner retains this exact
@@ -391,6 +409,7 @@ internal class AndroidVaultCoordinator(
                     is Intent.Sign -> store.prepareSigning(intent.lease)
                     Intent.AccountExport -> store.prepareAccountExport()
                     Intent.ReviewScan -> store.prepareReviewScan()
+                    is Intent.AddressVerify -> store.prepareAddressVerification(intent.handle, intent.address)
                 }
                 current.prepared.set(prepared)
                 if (!lifetime.isCurrent(ticket)) {
@@ -559,6 +578,9 @@ internal class AndroidVaultCoordinator(
         // Review adoption can still be running on the serial worker. Its Read
         // retains the handle and cancels it after derivation drains in retire.
         if (intent == Intent.ReviewScan || intent == Intent.AccountExport) return@transition true
+        if (intent is Intent.AddressVerify) {
+            return@transition runCatching { sessions.cancelHandle(intent.handle) in setOf(0, 2, 5) }.getOrDefault(false)
+        }
         if (intent is Intent.Sign) {
             // This nonzero lease came from a verified successful begin. An
             // exact abort's InvalidLease proves this old lease is already absent
@@ -570,6 +592,7 @@ internal class AndroidVaultCoordinator(
         val released = runCatching {
             val status = when (intent) {
                 is Intent.Sign -> error("Signing uses exact cleanup")
+                is Intent.AddressVerify -> error("Address verification uses exact cleanup")
                 is Intent.Create -> sessions.abortDraft(intent.draft)
             }
             status == 0 || status == 5
@@ -608,6 +631,7 @@ internal class AndroidVaultCoordinator(
         is Intent.Sign -> "Sign the reviewed transaction."
         Intent.AccountExport -> "Reveal this account's viewing key."
         Intent.ReviewScan -> "Authenticate to review a request for this account."
+        is Intent.AddressVerify -> "Verify this receiving address."
     }
 
     private fun stableFailure(failure: Throwable): VaultFailure =

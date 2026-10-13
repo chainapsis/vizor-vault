@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Reject unrelated, skipped or ambiguously typed app test evidence."""
 import copy
+import json
 from pathlib import Path
 import runpy
 import unittest
 
 LANE = runpy.run_path(str(Path(__file__).with_name("verify-ios-app.py")))
+ADDRESS_LANE = runpy.run_path(str(Path(__file__).with_name("verify-android-recovery.py")))
 
 
 class AppEvidenceTests(unittest.TestCase):
@@ -60,14 +62,49 @@ class AppEvidenceTests(unittest.TestCase):
                         self.verify(summary=summary)
 
     def test_wrong_or_boolean_custody_counts_are_rejected_before_capture_verification(self):
-        evidence = {"schema": "seal.ios-app-review.v1", "captures": [], "nativeCreations": True,
-                    "protectedReads": 5, "cameraAuthorization": 3}
+        evidence = {"schema": "seal.ios-app-review.v1", "captures": [], "addressCaptures": [], "nativeCreations": True,
+                    "protectedReads": 9, "cameraAuthorization": 3}
         for key, value in (("nativeCreations", True), ("nativeCreations", 0),
-                           ("protectedReads", True), ("protectedReads", 4), ("protectedReads", 6),
+                           ("protectedReads", True), ("protectedReads", 8), ("protectedReads", 10),
                            ("cameraAuthorization", True), ("cameraAuthorization", 0)):
             invalid = {**evidence, "nativeCreations": 1, key: value}
             with self.subTest(key=key, value=value), self.assertRaises(RuntimeError):
                 LANE["verify_native_evidence"](invalid)
+
+    def test_address_capture_requires_exact_vector_order_distinct_handles_and_real_boolean_stop(self):
+        fixture = json.loads((ADDRESS_LANE["ROOT"] / "fixtures/native-vault/receive-addresses.json").read_text())
+        cases = {item["name"]: item for item in fixture["cases"]}
+        names = ["rotated_external", "rotated_external", "internal_change", "other_account"]
+        valid = [{"name": name, "address": cases[name]["address"], "handle": f"{index + 1:064x}", "stopped": True}
+                 for index, name in enumerate(names)]
+        ADDRESS_LANE["verify_native_address_captures"](valid)
+        for mutation in ("missing", "reorder", "duplicate", "zero", "address", "numeric_stop", "not_stopped", "extra"):
+            captures = copy.deepcopy(valid)
+            if mutation == "missing": captures.pop()
+            elif mutation == "reorder": captures.reverse()
+            elif mutation == "duplicate": captures[1]["handle"] = captures[0]["handle"]
+            elif mutation == "zero": captures[0]["handle"] = "0" * 64
+            elif mutation == "address": captures[2]["address"] = cases["rotated_external"]["address"]
+            elif mutation == "numeric_stop": captures[0]["stopped"] = 1
+            elif mutation == "not_stopped": captures[0]["stopped"] = False
+            else: captures[0]["result"] = "external"
+            with self.subTest(mutation=mutation), self.assertRaises(RuntimeError):
+                ADDRESS_LANE["verify_native_address_captures"](captures)
+
+    def test_address_qr_input_must_contain_every_original_decoded_case(self):
+        cases = json.loads((ADDRESS_LANE["ROOT"] / "fixtures/native-vault/receive-addresses.json").read_text())["cases"]
+        valid = {"schema": "seal.receive-qr-decoded.v1", "syntheticOnly": True,
+                 "decoder": "macOS Vision QR software raster", "cases": cases}
+        ADDRESS_LANE["verify_address_qr_input"](valid)
+        for mutation in ("missing", "reorder", "substitution", "numeric_synthetic", "extra"):
+            decoded = copy.deepcopy(valid)
+            if mutation == "missing": decoded["cases"].pop()
+            elif mutation == "reorder": decoded["cases"].reverse()
+            elif mutation == "substitution": decoded["cases"][0]["address"] = decoded["cases"][1]["address"]
+            elif mutation == "numeric_synthetic": decoded["syntheticOnly"] = 1
+            else: decoded["verified"] = True
+            with self.subTest(mutation=mutation), self.assertRaises(RuntimeError):
+                ADDRESS_LANE["verify_address_qr_input"](decoded)
 
 
 if __name__ == "__main__":

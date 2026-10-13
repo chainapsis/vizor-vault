@@ -1,10 +1,13 @@
 import Foundation
 
+enum IOSCameraPurpose { case requestReview, receiveAddress }
+
 struct IOSCameraAdmission: Equatable {
   let token: UInt64
   let viewId: Int64
   let handle: String
   let generation: UInt64
+  let purpose: IOSCameraPurpose
 }
 
 /// Process-wide camera ownership. Worker queues use this lock-owned identity,
@@ -18,6 +21,7 @@ final class IOSCameraAdmissionRegistry {
   private var generation: UInt64 = 0
   private var nextToken: UInt64 = 1
   private var scanHandle: String?
+  private var purpose = IOSCameraPurpose.requestReview
   private var entry: Entry?
 
   var hasOwner: Bool {
@@ -30,17 +34,18 @@ final class IOSCameraAdmissionRegistry {
     return scanHandle
   }
 
-  func beginScan(_ handle: String) -> Bool {
+  func beginScan(_ handle: String, purpose: IOSCameraPurpose) -> Bool {
     lock.lock(); defer { lock.unlock() }
     guard IOSQrFrameValidator.isValidHandle(handle), scanHandle == nil, entry == nil else { return false }
     scanHandle = handle
+    self.purpose = purpose
     return true
   }
 
   func reserve(viewId: Int64, handle: String) -> IOSCameraAdmission? {
     lock.lock(); defer { lock.unlock() }
     guard scanHandle == handle, entry == nil else { return nil }
-    let admission = IOSCameraAdmission(token: nextToken, viewId: viewId, handle: handle, generation: generation)
+    let admission = IOSCameraAdmission(token: nextToken, viewId: viewId, handle: handle, generation: generation, purpose: purpose)
     nextToken &+= 1
     entry = Entry(admission: admission)
     return admission

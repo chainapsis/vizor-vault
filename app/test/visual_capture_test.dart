@@ -15,6 +15,7 @@ import 'package:seal/ui/product_shell.dart';
 import 'package:seal/ui/seal_controller.dart';
 
 import 'support/custody_fakes.dart';
+import 'support/address_fakes.dart';
 
 class CaptureNative implements NativeService {
   @override
@@ -84,6 +85,7 @@ Future<void> _capture(
   };
   final app = AppController(
     signer,
+    addressService: RecordingAddressService(),
     initialStage: stage,
     vaultService: MemoryVaultService(
       state: surface == 'locked' ? VaultState.locked : VaultState.empty,

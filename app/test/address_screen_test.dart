@@ -1,0 +1,225 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/native_service.dart';
+import 'package:seal/data/recovery_service.dart';
+import 'package:seal/data/vault_service.dart';
+import 'package:seal/ui/address_controller.dart';
+import 'package:seal/ui/address_screen.dart';
+import 'package:seal/ui/app_controller.dart';
+import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/product_shell.dart';
+import 'package:seal/ui/qr_camera.dart';
+import 'package:seal/ui/seal_controller.dart';
+
+import 'support/address_fakes.dart';
+import 'support/custody_fakes.dart';
+import 'support/request_fakes.dart';
+
+void main() {
+  setUpAll(() async {
+    final loaders = [
+      FontLoader('Geist')
+        ..addFont(rootBundle.load('assets/fonts/Geist-Regular.ttf'))
+        ..addFont(rootBundle.load('assets/fonts/Geist-SemiBold.ttf')),
+      FontLoader('Geist Mono')
+        ..addFont(rootBundle.load('assets/fonts/GeistMono-Regular.ttf')),
+      FontLoader('MaterialIcons')
+        ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf')),
+    ];
+    await Future.wait(loaders.map((loader) => loader.load()));
+  });
+  for (final theme in Brightness.values) {
+    for (final (name, title) in [
+      ('rotated_external', 'Receive address verified'),
+      ('internal_change', 'Internal change address'),
+      ('other_account', 'Address does not belong to this account'),
+    ]) {
+      for (final scale in [1.0, 2.0]) {
+        testWidgets('$name result in ${theme.name} at text scale $scale', (
+          tester,
+        ) async {
+          tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 844);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          final service = RecordingAddressService()
+            ..onVerify = ((id, handle) async =>
+                addressResult(id, handle, name: name));
+          final controller = AddressController(
+            service,
+            camera: RequestCamera(),
+            waitForHiddenFrame: Future<void>.value,
+          );
+          addTearDown(() async {
+            await controller.close();
+            controller.dispose();
+            await service.privacy.close();
+          });
+          await controller.start();
+          final handle = controller.scanHandle!;
+          controller.acceptCameraResult(controller.operationId!, handle, {
+            'ok': true,
+            'handle': handle,
+            'status': 'addressAccepted',
+          });
+          final boundary = GlobalKey();
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(theme),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: TextScaler.linear(scale)),
+                child: child!,
+              ),
+              home: RepaintBoundary(
+                key: boundary,
+                child: AddressScreen(
+                  controller: controller,
+                  onExit: controller.close,
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text(title), findsOneWidget);
+          expect(
+            find.text(addressFields(name)['address'] as String),
+            findsOneWidget,
+          );
+          if (name != 'rotated_external') {
+            expect(find.text('Receive address verified'), findsNothing);
+          }
+          expect(tester.takeException(), isNull);
+          await tester.runAsync(() async {
+            final image =
+                await (boundary.currentContext!.findRenderObject()!
+                        as RenderRepaintBoundary)
+                    .toImage();
+            final bytes = await image.toByteData(
+              format: ui.ImageByteFormat.png,
+            );
+            final destination = File(
+              '../artifacts/address-app-ui/$name-${theme.name}-${scale == 1 ? '390' : '320-200'}.png',
+            );
+            await destination.parent.create(recursive: true);
+            await destination.writeAsBytes(bytes!.buffer.asUint8List());
+            image.dispose();
+          });
+          await tester.scrollUntilVisible(
+            find.text('Hide and return home'),
+            250,
+          );
+          await tester.tap(find.text('Hide and return home'));
+          await tester.pumpAndSettle();
+          expect(controller.verification, isNull);
+          expect(service.acknowledgements, hasLength(1));
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
+  }
+
+  testWidgets(
+    'locked Home opens address camera result and returns only after hidden ACK plus fresh inventory',
+    (tester) async {
+      final native = CustodyObservationNative();
+      final signer = SealController(native);
+      final service = RecordingAddressService();
+      final vault = MemoryVaultService(
+        state: VaultState.locked,
+        profile: RecoveryProfile.androidStrongBox.wireId,
+      );
+      final app = AppController(
+        signer,
+        vaultService: vault,
+        accountService: RecordingAccountService(),
+        reviewScanService: RecordingReviewScanService(),
+        addressService: service,
+        addressCameraService: RequestCamera(),
+        waitForHiddenFrame: () => WidgetsBinding.instance.endOfFrame,
+      );
+      addTearDown(() async {
+        app.dispose();
+        signer.dispose();
+        await service.privacy.close();
+      });
+      await app.refreshInventory();
+      CameraResult? emit;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(
+            controller: app,
+            cameraBuilder: (_, onResult) {
+              emit = onResult;
+              return const Text('Injected camera');
+            },
+          ),
+        ),
+      );
+      await tester.scrollUntilVisible(find.text('Check receive address'), 250);
+      await tester.tap(find.text('Check receive address'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Scan address'));
+      await tester.pumpAndSettle();
+      expect(find.text('Injected camera'), findsOneWidget);
+      expect(service.verifications, isEmpty);
+      final handle = app.addresses.scanHandle!;
+      emit!({'ok': true, 'handle': handle, 'status': 'addressAccepted'});
+      await tester.pumpAndSettle();
+      expect(find.text('Injected camera'), findsNothing);
+      expect(find.text('Receive address verified'), findsOneWidget);
+      final result = app.addresses.verification!;
+      await tester.scrollUntilVisible(find.text('Hide and return home'), 250);
+      await tester.tap(find.text('Hide and return home'));
+      await tester.pumpAndSettle();
+      expect(app.stage, AppStage.shell);
+      expect(result.isClosed, isTrue);
+      expect(service.acknowledgements, hasLength(1));
+      expect(vault.inspections, 2);
+      expect(native.calls, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'address cleanup failure blocks Home and cannot refresh storage into an unlocked flow',
+    (tester) async {
+      final signer = SealController(CustodyObservationNative()),
+          service = RecordingAddressService();
+      final vault = MemoryVaultService(
+        state: VaultState.locked,
+        profile: RecoveryProfile.androidStrongBox.wireId,
+      );
+      final app = AppController(
+        signer,
+        vaultService: vault,
+        accountService: RecordingAccountService(),
+        reviewScanService: RecordingReviewScanService(),
+        addressService: service,
+        addressCameraService: RequestCamera(),
+      );
+      addTearDown(() async {
+        app.dispose();
+        signer.dispose();
+        await service.privacy.close();
+      });
+      await app.refreshInventory();
+      app.openAddressCheck();
+      await app.addresses.start();
+      service.onAcknowledge = (_) async =>
+          throw const NativeFailure('vault_storage');
+      await app.closeAddressCheck();
+      await tester.pumpWidget(MaterialApp(home: ProductShell(controller: app)));
+      await tester.pump();
+      expect(app.stage, AppStage.storageBlocked);
+      expect(vault.inspections, 1);
+      expect(app.canAttemptRecovery, isFalse);
+      expect(find.text(AddressController.cleanupMessage), findsOneWidget);
+    },
+  );
+}

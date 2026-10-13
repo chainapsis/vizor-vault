@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import '../data/account_service.dart';
+import '../data/address_service.dart';
 import '../data/camera_service.dart';
 import '../data/native_service.dart';
 import '../data/privacy_events.dart';
@@ -11,6 +12,7 @@ import '../data/review_scan_service.dart';
 import '../data/vault_service.dart';
 import 'seal_controller.dart';
 import 'request_controller.dart';
+import 'address_controller.dart';
 
 enum AppStage {
   loading,
@@ -22,6 +24,7 @@ enum AppStage {
   syntheticReview,
   accountReveal,
   requestReview,
+  addressCheck,
 }
 
 enum AppSection { home, security, settings }
@@ -39,6 +42,8 @@ class AppController extends ChangeNotifier {
     AccountService? accountService,
     ReviewScanService? reviewScanService,
     CameraService? requestCameraService,
+    AddressService? addressService,
+    CameraService? addressCameraService,
     Future<void> Function()? waitForHiddenFrame,
     Duration Function()? accountNow,
     AppStage initialStage = AppStage.loading,
@@ -52,9 +57,15 @@ class AppController extends ChangeNotifier {
          camera: requestCameraService,
          waitForHiddenFrame: waitForHiddenFrame ?? Future<void>.value,
        ),
+       addresses = AddressController(
+         addressService ?? PlatformAddressService(),
+         camera: addressCameraService,
+         waitForHiddenFrame: waitForHiddenFrame ?? Future<void>.value,
+       ),
        stage = initialStage {
     signer.addListener(_forwardSignerChange);
     requests.addListener(_forwardSignerChange);
+    addresses.addListener(_forwardSignerChange);
     _privacySubscription = _account.privacyRevocations.listen((id) {
       if (!_disposed && stage == AppStage.accountReveal && id == _accountId) {
         unawaited(closeAccountReveal());
@@ -64,6 +75,7 @@ class AppController extends ChangeNotifier {
 
   final SealController signer;
   final RequestController requests;
+  final AddressController addresses;
   final VaultService _vault;
   final RecoveryService _recovery;
   final AccountService _account;
@@ -107,6 +119,8 @@ class AppController extends ChangeNotifier {
       accountBusy ||
       requests.busy ||
       requests.hasCleanupFault ||
+      addresses.busy ||
+      addresses.hasCleanupFault ||
       !_active;
   bool get hasLockedVault => inventory?.state == VaultState.locked;
   List<RecoveryProfile> get recoveryProfiles =>
@@ -122,6 +136,8 @@ class AppController extends ChangeNotifier {
       signer.scanHandle == null &&
       !requests.hasOwner &&
       !requests.hasCleanupFault &&
+      !addresses.hasOwner &&
+      !addresses.hasCleanupFault &&
       (stage == AppStage.protection || stage == AppStage.shell);
 
   void setActive(bool active) {
@@ -140,6 +156,7 @@ class AppController extends ChangeNotifier {
           !accountBusy &&
           stage != AppStage.syntheticReview &&
           stage != AppStage.requestReview &&
+          stage != AppStage.addressCheck &&
           stage != AppStage.accountReveal) {
         unawaited(refreshInventory());
       }
@@ -155,7 +172,10 @@ class AppController extends ChangeNotifier {
         accountBusy ||
         stage == AppStage.requestReview ||
         requests.hasOwner ||
-        requests.hasCleanupFault) {
+        requests.hasCleanupFault ||
+        stage == AppStage.addressCheck ||
+        addresses.hasOwner ||
+        addresses.hasCleanupFault) {
       return;
     }
     await _readInventory();
@@ -284,6 +304,7 @@ class AppController extends ChangeNotifier {
 
   void onLifecycle(AppLifecycleState state) {
     requests.onLifecycle(state);
+    addresses.onLifecycle(state);
     setActive(state == AppLifecycleState.resumed);
   }
 
@@ -297,6 +318,35 @@ class AppController extends ChangeNotifier {
     }
     stage = AppStage.requestReview;
     notifyListeners();
+  }
+
+  void openAddressCheck() {
+    if (busy ||
+        !hasLockedVault ||
+        stage != AppStage.shell ||
+        _setupCleanupFault ||
+        addresses.hasOwner ||
+        requests.hasOwner) {
+      return;
+    }
+    stage = AppStage.addressCheck;
+    notifyListeners();
+  }
+
+  Future<void> closeAddressCheck() async {
+    final epoch = ++_navigationEpoch;
+    await addresses.close();
+    if (_disposed || epoch != _navigationEpoch) return;
+    if (addresses.hasCleanupFault) {
+      _setupCleanupFault = true;
+      recoveryMessage = AddressController.cleanupMessage;
+      stage = AppStage.storageBlocked;
+      notifyListeners();
+      return;
+    }
+    stage = AppStage.loading;
+    notifyListeners();
+    await refreshInventory();
   }
 
   Future<void> closeRequestReview() async {
@@ -551,6 +601,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> goBack() async {
+    if (stage == AppStage.addressCheck) {
+      await closeAddressCheck();
+      return;
+    }
     if (stage == AppStage.requestReview) {
       await closeRequestReview();
       return;
@@ -576,6 +630,7 @@ class AppController extends ChangeNotifier {
         return;
       case AppStage.accountReveal:
       case AppStage.requestReview:
+      case AppStage.addressCheck:
         return;
     }
     notifyListeners();
@@ -616,6 +671,8 @@ class AppController extends ChangeNotifier {
     signer.removeListener(_forwardSignerChange);
     requests.removeListener(_forwardSignerChange);
     requests.dispose();
+    addresses.removeListener(_forwardSignerChange);
+    addresses.dispose();
     super.dispose();
   }
 }

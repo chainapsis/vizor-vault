@@ -8,6 +8,7 @@ import 'package:seal/ui/app_controller.dart';
 import 'package:seal/ui/seal_controller.dart';
 
 import 'support/custody_fakes.dart';
+import 'support/address_fakes.dart';
 import 'support/request_fakes.dart';
 
 void main() {
@@ -24,6 +25,7 @@ void main() {
     recovery = RecordingRecoveryService();
     app = AppController(
       signer,
+      addressService: RecordingAddressService(),
       vaultService: vault,
       recoveryService: recovery,
       accountService: RecordingAccountService(),
@@ -148,6 +150,7 @@ void main() {
       app.dispose();
       app = AppController(
         signer,
+        addressService: RecordingAddressService(),
         vaultService: vault,
         recoveryService: recovery,
         accountService: RecordingAccountService(),

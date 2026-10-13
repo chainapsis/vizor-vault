@@ -30,7 +30,7 @@ def source_identity():
                  "app/android", "app/lib", "app/assets", "crates", "fixtures/native-vault",
                  ".fvmrc", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "app/pubspec.yaml", "app/pubspec.lock",
                  "scripts/verify-android-recovery.py", "scripts/build-mobile-native.sh",
-                 "scripts/inspect-android-artifact.py", "scripts/decode-qr-raster.swift"])
+                 "scripts/inspect-android-artifact.py", "scripts/decode-qr-raster.swift", "scripts/receive-address-qr.swift"])
     return {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
             for name in sorted(set(paths.split("\0")) - {""})}
 
@@ -103,6 +103,32 @@ def verify_native_review_captures(captures):
                 if unique < last_unique or (expected_parts is not None and expected != expected_parts):
                     raise RuntimeError("Native frame progression regressed or changed source count")
                 last_unique, expected_parts = unique, expected
+    return captures
+
+
+def verify_address_qr_input(decoded):
+    original = json.loads((ROOT / "fixtures/native-vault/receive-addresses.json").read_text())
+    if not isinstance(decoded, dict) or set(decoded) != {"schema", "syntheticOnly", "decoder", "cases"} or \
+            decoded["schema"] != "seal.receive-qr-decoded.v1" or decoded["syntheticOnly"] is not True or \
+            decoded["decoder"] != "macOS Vision QR software raster" or decoded["cases"] != original["cases"]:
+        raise RuntimeError("Installed plain-address QR inputs differ from the exact public vectors")
+
+
+def verify_native_address_captures(captures):
+    names = ["rotated_external", "rotated_external", "internal_change", "other_account"]
+    cases = {item["name"]: item for item in json.loads((ROOT / "fixtures/native-vault/receive-addresses.json").read_text())["cases"]}
+    if not isinstance(captures, list) or len(captures) != len(names):
+        raise RuntimeError("Expected denial and all three receive-address ownership app flows")
+    handles = set()
+    for capture, name in zip(captures, names):
+        if not isinstance(capture, dict) or set(capture) != {"handle", "name", "address", "stopped"} or \
+                capture["name"] != name or capture["address"] != cases[name]["address"] or capture["stopped"] is not True:
+            raise RuntimeError("Address capture does not match the native stopped-camera operation")
+        handle = capture["handle"]
+        if not isinstance(handle, str) or re.fullmatch(r"[0-9a-f]{64}", handle) is None or \
+                handle == "0" * 64 or handle in handles:
+            raise RuntimeError("Invalid or reused native receive-address handle")
+        handles.add(handle)
     return captures
 
 
@@ -219,6 +245,15 @@ def main():
             raise RuntimeError("No successful actual Flutter request review flow acknowledgement")
         if not re.search(r"^INSTRUMENTATION_RESULT: flutterSigningFlow=true\s*$", raw, re.MULTILINE):
             raise RuntimeError("No successful actual Flutter approval/signing flow acknowledgement")
+        if not re.search(r"^INSTRUMENTATION_RESULT: flutterAddressFlow=true\s*$", raw, re.MULTILINE):
+            raise RuntimeError("No successful actual Flutter receive-address ownership flow acknowledgement")
+        address_capture = re.search(r"^INSTRUMENTATION_RESULT: flutterAddressCaptures=([^\r\n]+)$", raw, re.MULTILINE)
+        if address_capture is None or len(address_capture[1]) > 4096:
+            raise RuntimeError("Missing or oversized native receive-address capture")
+        address_captures = verify_native_address_captures(json.loads(address_capture[1]))
+        (output / "address-captures.json").write_text(json.dumps(address_captures, indent=2) + "\n")
+        for index in (1, 2, 3):
+            (output / f"address-result-{index}.png").write_bytes(decode_capture_packets(raw, index, "addressResult"))
         signed = re.search(r"^INSTRUMENTATION_RESULT: flutterSignedResponseHex=([0-9a-f]{2,3072})\s*$", raw, re.MULTILINE)
         if signed is None or len(signed.group(1)) % 2:
             raise RuntimeError("No bounded fresh Flutter signing response")
@@ -236,6 +271,12 @@ def main():
         (output / "request-review.json").write_text(json.dumps(captures, indent=2) + "\n")
         request_frames = output / "request-frames.json"
         with zipfile.ZipFile(ROOT / installed[0]["path"]) as archive:
+            address_input = archive.getinfo("assets/native-vault/receive-qr-decoded.json")
+            if not 1 <= address_input.file_size <= 4096:
+                raise RuntimeError("Installed address QR inputs exceed their fixed vector bounds")
+            decoded_addresses = archive.read(address_input)
+            verify_address_qr_input(json.loads(decoded_addresses))
+            (output / "receive-qr-decoded.json").write_bytes(decoded_addresses)
             entry = archive.getinfo("assets/native-vault/request-frames.json")
             if not 1 <= entry.file_size <= 96 * 1024:
                 raise RuntimeError("Installed test APK has invalid request frame bounds")
@@ -254,8 +295,13 @@ def main():
         report["verified"] += ["explicit Flutter approval, fresh synthetic authentication and native one-use signing",
                                "actual Flutter response QR pixels decode to the fresh canonical response and original-PCZT signatures/effects",
                                "scan acknowledgement hides response and exact cleanup precedes handoff guidance/home"]
+        report["verified"] += ["plain-address inputs generated as QR pixels and independently decoded by macOS Vision",
+                               "native address scan purpose and stop acknowledgement before fresh protected read",
+                               "actual Flutter address authentication denial then distinct external, internal-change and not-owned operations",
+                               "full canonical address and fixed profile shown before hidden ACK and locked Home"]
+        report["addressCaptures"] = str((output / "address-captures.json").relative_to(ROOT))
         report["appSigningResponseSha256"] = hashlib.sha256(app_response.read_bytes()).hexdigest()
-        report["cameraInput"] = "pre-granted harness permission; excluded e2e platform view injects decoded public UR frames"
+        report["cameraInput"] = "pre-granted harness permission; excluded view injects public UR frames and Vision-decoded plain addresses"
         report["notEstablished"] = ["real Keystore or OS authentication", "OS camera permission prompt", "CameraX acquisition or ZXing pixel decoding", "physical screen-to-camera QR exchange", "physical custody or offline distribution", "runtime network isolation or device air gap", "private Vizor integration"]
     verify_sources(source, head)
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")

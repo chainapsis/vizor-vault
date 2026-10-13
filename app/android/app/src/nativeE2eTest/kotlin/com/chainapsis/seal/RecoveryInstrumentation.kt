@@ -90,6 +90,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 report.putBoolean("flutterRecoveryFlow", true)
                 verifyAccountNavigation(activity, report)
                 verifyRequestNavigation(activity, report)
+                verifyAddressNavigation(activity, report)
             } else {
                 await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
                 mainNow { activity.recoveryResult!!.getOrThrow() }
@@ -392,6 +393,76 @@ class RecoveryInstrumentation : Instrumentation() {
             Thread.sleep(150)
         }
         error("Review field deadline exceeded")
+    }
+
+    private fun verifyAddressNavigation(activity: E2EMainActivity, report: Bundle) {
+        val cases = targetContext.assets.open("native-vault/receive-addresses.json").use {
+            JSONObject(it.readBytes().toString(Charsets.UTF_8)).getJSONArray("cases")
+        }
+        val names = listOf("rotated_external", "rotated_external", "internal_change", "other_account")
+        for ((index, name) in names.withIndex()) {
+            scrollFlutterToTop()
+            clickFlutter("Check receive address")
+            awaitFlutter("Check before receiving")
+            clickFlutter("Scan address")
+            if (index == 0) {
+                stage = "Flutter receive-address denied authentication"
+                await { activity.testAuth.dialog?.isShowing == true }
+                mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
+                awaitFlutter("Authentication was cancelled. Start a new scan when you are ready.")
+                check(flutterNode("Receive address verified") == null)
+                clickFlutter("Close address check")
+            } else {
+                stage = "Flutter receive-address ownership $name"
+                allow(activity)
+                val title = when (name) {
+                    "rotated_external" -> "Receive address verified"
+                    "internal_change" -> "Internal change address"
+                    else -> "Address does not belong to this account"
+                }
+                awaitFlutter(title)
+                val item = (0 until cases.length()).map { cases.getJSONObject(it) }.single { it.getString("name") == name }
+                revealFlutter(item.getString("address"))
+                revealFlutter("Zcash testnet · Account 0 · Orchard")
+                if (index != 1) check(flutterNode("Receive address verified") == null)
+                mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+                try {
+                    // Wait for the excluded test window's public-fixture
+                    // capture permission to reach the compositor.
+                    Thread.sleep(200)
+                    val screen = uiAutomation.takeScreenshot() ?: error("No public address screenshot")
+                    try {
+                        val colors = mutableSetOf<Int>()
+                        var samples = 0
+                        var visible = 0
+                        for (y in screen.height / 6 until screen.height * 5 / 6 step maxOf(1, screen.height / 80)) {
+                            for (x in 0 until screen.width step maxOf(1, screen.width / 40)) {
+                                val color = screen.getPixel(x, y) and 0x00ffffff
+                                colors.add(color)
+                                samples++
+                                if (color != 0) visible++
+                            }
+                        }
+                        check(colors.size >= 8 && visible > samples / 2)
+                        val output = ByteArrayOutputStream()
+                        check(screen.compress(Bitmap.CompressFormat.PNG, 100, output))
+                        val bytes = output.toByteArray()
+                        check(bytes.size in 1..8 * 1024 * 1024)
+                        val parts = Base64.encodeToString(bytes, Base64.NO_WRAP).chunked(32 * 1024)
+                        check(parts.size in 1..384)
+                        parts.forEachIndexed { part, value -> sendStatus(2, Bundle().apply {
+                            putString("addressResult${index}Part", "$part/${parts.size}:$value")
+                        }) }
+                    } finally { screen.recycle() }
+                } finally { mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) } }
+                clickFlutter("Hide and return home")
+            }
+            awaitFlutter("Vault locked")
+            check(flutterNode("Full address") == null)
+            mainNow { check(!activity.nativeVault.isBusy && !activity.nativeVault.hasCleanupFault) }
+        }
+        report.putString("flutterAddressCaptures", activity.addressCaptures.snapshot().toString())
+        report.putBoolean("flutterAddressFlow", true)
     }
 
     private fun scrollFlutterForward(): Boolean {

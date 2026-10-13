@@ -88,6 +88,9 @@ private class SyntheticVaultSessions : VaultNativeSessions {
     var beginRejection: Int? = null
     var hiddenOwner = false
     val abortedDrafts = mutableListOf<ByteArray>()
+    val cancelledAddressHandles = mutableListOf<ByteArray>()
+    var addressCancelStatus = 0
+    var addressCancel: ((ByteArray) -> Int)? = null
     val abortedLeases = mutableListOf<ByteArray>()
     val admittedBindings = mutableListOf<ByteArray>()
     val renderedSources = mutableListOf<ByteArray>()
@@ -126,6 +129,10 @@ private class SyntheticVaultSessions : VaultNativeSessions {
         if (abortThrows) throw IllegalStateException()
         return abortStatus
     }
+    override fun cancelHandle(handle: ByteArray): Int {
+        cancelledAddressHandles.add(handle.copyOf())
+        return if (addressCancelStatus != 0) addressCancelStatus else addressCancel?.invoke(handle) ?: 0
+    }
     override fun reset(): Boolean {
         resets++
         if (resetSucceeds) hiddenOwner = false
@@ -153,15 +160,26 @@ class VaultCoordinatorTest {
         var registerSucceeds = true
         var registerThrows = false
         var revocations = 0
+        var addressBegins = 0
+        var addressBeginOverride: ByteArray? = null
+        val addressResults = mutableListOf<Result<Map<String, Any>>>()
+        val addressScans = AndroidVaultAddressScan(coordinator, scheduler, { foreground }, { cameras.hasOwner }, {
+            addressBegins++
+            val token = ByteArray(32) { (64 + addressBegins).toByte() }
+            native.activeScan = token.copyOf()
+            addressBeginOverride?.copyOf() ?: ByteBuffer.allocate(36).putInt(0).put(token).array()
+        }, native::validateAddressCandidate,
+            { cameras.beginScan(it, CameraPurpose.RECEIVE_ADDRESS) },
+            { cameras.clearHandle(it)?.invoke() }, native::cancelHandle, { revocations++ })
         val reviewScans = AndroidVaultReviewScan(coordinator, scheduler, { foreground }, { cameras.hasOwner }, { handle ->
             admission.transition {
                 if (registerThrows) throw IllegalStateException()
-                registerSucceeds && cameras.beginScan(handle)
+                registerSucceeds && cameras.beginScan(handle, CameraPurpose.REQUEST_REVIEW)
             }
         }, { handle -> admission.transition { cameras.clearHandle(handle)?.invoke() } },
             { handle -> admission.transition { native.cancelHandle(handle) } }, { revocations++ })
         val results = mutableListOf<Result<ByteArray?>>()
-        init { coordinator.resume() }
+        init { sessions.addressCancel = native::cancelHandle; coordinator.resume() }
 
         fun create() {
             coordinator.createConfirmedDraft(AndroidVaultProfile.STRONGBOX, ByteArray(32) { 7 },
@@ -180,6 +198,171 @@ class VaultCoordinatorTest {
     }
 
     private fun fixture() = Fixture(temporary.newFolder().toPath())
+
+    private val addressId = "cd".repeat(32)
+    private fun addressCandidate(f: Fixture): String {
+        var handle: String? = null
+        f.addressScans.start(addressId) { handle = it.getOrThrow() }
+        assertEquals(0, f.auth.prompts.size)
+        assertEquals(0, f.native.scans)
+        val view = f.cameras.reserve(80, handle!!)!!
+        assertEquals(CameraPurpose.RECEIVE_ADDRESS, view.purpose)
+        assertTrue(f.cameras.attach(view) {})
+        assertFalse(f.addressScans.acceptCandidate(handle!!, "zcash:invalid") { error("Invalid input cannot complete camera") })
+        assertTrue(f.addressScans.allowsCamera(handle!!))
+        assertTrue(f.addressScans.acceptCandidate(handle!!, syntheticReceiveAddress().decodeToString()) { f.cameras.complete(view) })
+        assertFalse(f.cameras.hasOwner)
+        assertFalse(f.addressScans.allowsCamera(handle!!))
+        var early: Result<Map<String, Any>>? = null
+        f.addressScans.verify(addressId) { early = it }
+        assertEquals(VaultFailureCode.BUSY, (early!!.exceptionOrNull() as VaultFailure).code)
+        assertEquals(0, f.auth.prompts.size)
+        assertTrue(f.addressScans.cameraStopped(handle!!))
+        return handle!!
+    }
+
+    @Test fun `address check authenticates only a frozen candidate and distinguishes all ownership results`() {
+        for ((ownership, expected) in listOf(1 to "external", 2 to "internal", 3 to "notOwned")) {
+            val f = fixture(); f.existingVault(); f.native.addressOwnership = ownership
+            val handle = addressCandidate(f)
+            f.addressScans.verify(addressId) { f.addressResults.add(it) }
+            f.scheduler.drain()
+            assertEquals(0, f.native.addressVerifications)
+            assertEquals(listOf("Verify this receiving address."), f.auth.reasons)
+            f.success()
+            val result = f.addressResults.single().getOrThrow()
+            assertEquals(setOf("handle", "network", "accountIndex", "ownership", "address"), result.keys)
+            assertEquals(handle, result["handle"])
+            assertEquals(expected, result["ownership"])
+            assertEquals(syntheticReceiveAddress().decodeToString(), result["address"])
+            assertEquals(1, f.native.addressVerifications)
+            assertEquals(0, f.native.exports + f.native.signatures + f.native.scans)
+            assertEquals(0, f.sessions.resets)
+            assertFalse(f.coordinator.isBusy)
+            assertTrue(f.addressScans.hasOwner)
+            assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
+            assertTrue(f.native.addressReferences.all { bytes -> bytes.all { it == 0.toByte() } })
+            var early: Result<Boolean>? = null
+            f.addressScans.acknowledgeHidden(addressId) { early = it }
+            assertEquals(VaultFailureCode.BUSY, (early!!.exceptionOrNull() as VaultFailure).code)
+            assertTrue(f.addressScans.cancel(addressId))
+            var hidden: Result<Boolean>? = null
+            f.addressScans.acknowledgeHidden(addressId) { hidden = it }
+            assertEquals(true, hidden!!.getOrThrow())
+            assertFalse(f.addressScans.hasOwner)
+        }
+    }
+
+    @Test fun `wrong and duplicate address verification calls preserve the accepted authentication`() {
+        val f = fixture(); f.existingVault(); addressCandidate(f)
+        var wrong: Result<Map<String, Any>>? = null
+        f.addressScans.verify("ee".repeat(32)) { wrong = it }
+        assertEquals(VaultFailureCode.CANCELLED, (wrong!!.exceptionOrNull() as VaultFailure).code)
+        f.addressScans.verify(addressId) { f.addressResults.add(it) }
+        f.scheduler.drain()
+        var duplicate: Result<Map<String, Any>>? = null
+        f.addressScans.verify(addressId) { duplicate = it }
+        assertEquals(VaultFailureCode.BUSY, (duplicate!!.exceptionOrNull() as VaultFailure).code)
+        f.success()
+        assertTrue(f.addressResults.single().isSuccess)
+        assertEquals(1, f.auth.prompts.size)
+    }
+
+    @Test fun `address authentication denial retires exactly without a key operation or global reset`() {
+        val f = fixture(); f.existingVault(); addressCandidate(f)
+        f.addressScans.verify(addressId) { f.addressResults.add(it) }; f.scheduler.drain()
+        f.auth.prompts.single().failure(VaultFailureCode.DENIED); f.scheduler.drain()
+        assertEquals(VaultFailureCode.DENIED, (f.addressResults.single().exceptionOrNull() as VaultFailure).code)
+        assertEquals(0, f.native.addressVerifications + f.native.signatures + f.native.exports)
+        assertEquals(0, f.sessions.resets)
+        assertTrue(f.addressScans.hasOwner)
+        var hidden: Result<Boolean>? = null
+        f.addressScans.acknowledgeHidden(addressId) { hidden = it }
+        assertEquals(true, hidden!!.getOrThrow())
+    }
+
+    @Test fun `address cancellation during native work waits for drain and suppresses the private result`() {
+        val f = fixture(); f.existingVault(); addressCandidate(f)
+        var hidden: Result<Boolean>? = null
+        f.native.afterAddress = {
+            f.scheduler.mainNow {
+                assertTrue(f.addressScans.cancel(addressId))
+                f.addressScans.acknowledgeHidden(addressId) { hidden = it }
+                assertNull(hidden)
+                assertTrue(f.addressScans.hasOwner)
+            }
+        }
+        f.addressScans.verify(addressId) { f.addressResults.add(it) }; f.scheduler.drain(); f.success()
+        assertTrue(f.addressResults.single().isFailure)
+        assertEquals(true, hidden!!.getOrThrow())
+        assertFalse(f.addressScans.hasOwner)
+        assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
+        assertTrue(f.native.addressReferences.all { bytes -> bytes.all { it == 0.toByte() } })
+        assertEquals(0, f.sessions.resets)
+    }
+
+    @Test fun `address verification retains its original deadline through authentication and result cleanup`() {
+        for (duringNative in listOf(false, true)) {
+            val f = fixture(); f.existingVault(); addressCandidate(f)
+            if (duringNative) f.native.afterAddress = { f.scheduler.clock = 120_100 }
+            f.addressScans.verify(addressId) { f.addressResults.add(it) }; f.scheduler.drain()
+            if (!duringNative) f.scheduler.clock = 120_100
+            f.success()
+            assertEquals(VaultFailureCode.EXPIRED, (f.addressResults.single().exceptionOrNull() as VaultFailure).code)
+            assertEquals(if (duringNative) 1 else 0, f.native.addressVerifications)
+            assertEquals(0, f.sessions.resets)
+        }
+    }
+
+    @Test fun `unconfirmed address cleanup blocks publication and replacement custody`() {
+        val f = fixture(); f.existingVault(); addressCandidate(f)
+        f.sessions.addressCancelStatus = 9
+        f.addressScans.verify(addressId) { f.addressResults.add(it) }; f.scheduler.drain(); f.success()
+        assertEquals(VaultFailureCode.STORAGE, (f.addressResults.single().exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.addressScans.hasCleanupFault)
+        assertEquals(0, f.sessions.resets)
+        var replacement: Result<String>? = null
+        f.addressScans.start("ef".repeat(32)) { replacement = it }
+        assertEquals(VaultFailureCode.STORAGE, (replacement!!.exceptionOrNull() as VaultFailure).code)
+    }
+
+    @Test fun `address camera completion reserves the phase before any reentrant callback`() {
+        val f = fixture(); f.existingVault()
+        var handle: String? = null; f.addressScans.start(addressId) { handle = it.getOrThrow() }
+        assertFalse(f.addressScans.acceptCandidate(handle!!, syntheticReceiveAddress().decodeToString()) {
+            assertFalse(f.addressScans.acceptCandidate(handle!!, syntheticReceiveAddress().decodeToString()) { true })
+            f.addressScans.interrupt()
+            true
+        })
+        assertFalse(f.addressScans.allowsCamera(handle!!))
+        assertEquals(0, f.auth.prompts.size)
+    }
+
+    @Test fun `malformed address begin is a sticky fault without a broad reset`() {
+        for (packet in listOf(ByteArray(36), ByteBuffer.allocate(36).putInt(1).array(), ByteArray(35))) {
+            val f = fixture(); f.addressBeginOverride = packet
+            var started: Result<String>? = null
+            f.addressScans.start(addressId) { started = it }
+            assertEquals(VaultFailureCode.STORAGE, (started!!.exceptionOrNull() as VaultFailure).code)
+            assertTrue(f.addressScans.hasCleanupFault)
+            assertEquals(0, f.sessions.resets)
+        }
+    }
+
+    @Test fun `address result rejects substituted address invalid ownership nonzero tail and unknown status`() {
+        val expected = syntheticReceiveAddress()
+        val valid = ByteBuffer.allocate(140).putInt(0).putInt(1).putInt(expected.size).put(expected).array()
+        val malformed = listOf(valid.copyOf().also { it[12] = 1 }, valid.copyOf().also { it[139] = 1 },
+            valid.copyOf().also { ByteBuffer.wrap(it).putInt(4, 4) }, valid.copyOf(139),
+            ByteBuffer.allocate(140).putInt(99).array(), ByteBuffer.allocate(140).putInt(5).putInt(1).array())
+        for (packet in malformed) {
+            val f = fixture(); f.existingVault(); addressCandidate(f); f.native.addressPacketOverride = packet
+            f.addressScans.verify(addressId) { f.addressResults.add(it) }; f.scheduler.drain(); f.success()
+            assertTrue(f.addressResults.single().isFailure)
+            assertTrue(f.addressScans.hasCleanupFault)
+            assertEquals(0, f.sessions.resets)
+        }
+    }
 
     private fun reviewed(f: Fixture, id: String = "ab".repeat(32)): Map<String, Any> {
         f.existingVault()
@@ -905,7 +1088,7 @@ class VaultCoordinatorTest {
         val hex = owned.joinToString("") { "%02x".format(it) }
         assertEquals(32, borrowed.size)
         assertTrue(f.coordinator.isBusy)
-        assertTrue(f.cameras.beginScan(hex))
+        assertTrue(f.cameras.beginScan(hex, CameraPurpose.REQUEST_REVIEW))
         var transferred: Result<Unit>? = null
         f.coordinator.transferReviewScan(owned) { transferred = it }
         assertNull(transferred)
@@ -1305,7 +1488,7 @@ class VaultCoordinatorTest {
         val f = fixture()
         f.existingVault()
         val handle = "ee".repeat(32)
-        assertTrue(f.cameras.beginScan(handle))
+        assertTrue(f.cameras.beginScan(handle, CameraPurpose.REQUEST_REVIEW))
         val camera = f.cameras.reserve(1, handle)!!
         var closes = 0
         assertTrue(f.cameras.attach(camera) { closes++ })
@@ -1365,7 +1548,7 @@ class VaultCoordinatorTest {
     @Test fun oldCameraCannotReactivateAfterCustodyCompletes() {
         val f = fixture()
         val handle = "ab".repeat(32)
-        assertTrue(f.cameras.beginScan(handle))
+        assertTrue(f.cameras.beginScan(handle, CameraPurpose.REQUEST_REVIEW))
         val camera = f.cameras.reserve(7, handle)!!
         var closed = 0
         assertTrue(f.cameras.attach(camera) { closed++ })

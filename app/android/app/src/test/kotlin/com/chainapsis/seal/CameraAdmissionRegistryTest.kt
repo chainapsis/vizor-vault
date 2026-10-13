@@ -14,7 +14,7 @@ class CameraAdmissionRegistryTest {
     fun `only the observed scan handle can reserve the single camera`() {
         val registry = CameraAdmissionRegistry()
 
-        assertTrue(registry.beginScan(firstHandle))
+        assertTrue(registry.beginScan(firstHandle, CameraPurpose.REQUEST_REVIEW))
         assertNull(registry.reserve(3, secondHandle))
         val first = registry.reserve(3, firstHandle)
         assertNotNull(first)
@@ -25,14 +25,14 @@ class CameraAdmissionRegistryTest {
     @Test
     fun `a reserved scan cannot be replaced before its camera view attaches`() {
         val registry = CameraAdmissionRegistry()
-        assertTrue(registry.beginScan(firstHandle))
-        assertFalse(registry.beginScan(secondHandle))
-        assertFalse(registry.beginScan(firstHandle))
+        assertTrue(registry.beginScan(firstHandle, CameraPurpose.REQUEST_REVIEW))
+        assertFalse(registry.beginScan(secondHandle, CameraPurpose.REQUEST_REVIEW))
+        assertFalse(registry.beginScan(firstHandle, CameraPurpose.REQUEST_REVIEW))
         assertNull(registry.clearHandle(secondHandle))
         assertNull(registry.reserve(5, secondHandle))
         val original = registry.reserve(5, firstHandle)!!
         assertTrue(registry.complete(original))
-        assertTrue(registry.beginScan(secondHandle))
+        assertTrue(registry.beginScan(secondHandle, CameraPurpose.REQUEST_REVIEW))
         assertNotNull(registry.reserve(6, secondHandle))
     }
 
@@ -40,7 +40,7 @@ class CameraAdmissionRegistryTest {
     fun `lifecycle invalidation closes once and rejects every stale callback`() {
         val registry = CameraAdmissionRegistry()
         var closes = 0
-        assertTrue(registry.beginScan(firstHandle))
+        assertTrue(registry.beginScan(firstHandle, CameraPurpose.REQUEST_REVIEW))
         val stale = registry.reserve(7, firstHandle)!!
         assertTrue(registry.attach(stale) { closes++ })
 
@@ -52,7 +52,7 @@ class CameraAdmissionRegistryTest {
         assertEqualsOnce(1, closes)
         assertNull(registry.reserve(8, firstHandle))
 
-        assertTrue(registry.beginScan(secondHandle))
+        assertTrue(registry.beginScan(secondHandle, CameraPurpose.REQUEST_REVIEW))
         val current = registry.reserve(8, secondHandle)!!
         assertTrue(registry.isActive(current))
         assertFalse(registry.complete(stale))
@@ -63,7 +63,7 @@ class CameraAdmissionRegistryTest {
     fun `wrong handle cleanup cannot close or clear the current camera`() {
         val registry = CameraAdmissionRegistry()
         var closes = 0
-        assertTrue(registry.beginScan(firstHandle))
+        assertTrue(registry.beginScan(firstHandle, CameraPurpose.REQUEST_REVIEW))
         val current = registry.reserve(11, firstHandle)!!
         assertTrue(registry.attach(current) { closes++ })
 
@@ -80,7 +80,7 @@ class CameraAdmissionRegistryTest {
     fun `completed camera releases local admission without closing review owner`() {
         val registry = CameraAdmissionRegistry()
         var closes = 0
-        assertTrue(registry.beginScan(firstHandle))
+        assertTrue(registry.beginScan(firstHandle, CameraPurpose.REQUEST_REVIEW))
         val current = registry.reserve(13, firstHandle)!!
         assertTrue(registry.attach(current) { closes++ })
 

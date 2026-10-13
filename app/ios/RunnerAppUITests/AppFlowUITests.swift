@@ -10,7 +10,7 @@ final class AppFlowUITests: XCTestCase {
     app.launch()
   }
 
-  func testNativeRecoveryAccountAndProtectedRequestReview() throws {
+  func testNativeRecoveryAccountSigningAndReceiveAddressOwnership() throws {
     tap("Get started")
     for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
     tap("Check device protection")
@@ -84,6 +84,35 @@ final class AppFlowUITests: XCTestCase {
         tap("Back to home")
         wait("Vault locked")
       }
+    }
+    let addressesURL = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "receive-addresses", withExtension: "json"))
+    let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: addressesURL)) as! [String: Any]
+    let cases = fixture["cases"] as! [[String: String]]
+    for (index, name) in ["rotated_external", "rotated_external", "internal_change", "other_account"].enumerated() {
+      tap("Check receive address")
+      wait("Check before receiving")
+      tap("Scan address")
+      if index == 0 {
+        authenticate("Deny")
+        wait("Authentication was cancelled. Start a new scan when you are ready.")
+        XCTAssertFalse(element("Receive address verified").exists)
+        tap("Close address check")
+      } else {
+        authenticate("Allow")
+        let title = name == "rotated_external" ? "Receive address verified" :
+          name == "internal_change" ? "Internal change address" : "Address does not belong to this account"
+        wait(title)
+        reveal(cases.first { $0["name"] == name }!["address"]!)
+        reveal("Zcash testnet · Account 0 · Orchard")
+        if index != 1 { XCTAssertFalse(element("Receive address verified").exists) }
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "app-address-\(name).png"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        tap("Hide and return home")
+      }
+      wait("Vault locked")
+      XCTAssertFalse(element("Full address").exists)
     }
   }
 

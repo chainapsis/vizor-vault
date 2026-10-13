@@ -57,6 +57,19 @@ SCAN_TESTS = [f"VaultTests/{name}()" for name in (
     "testNativeReviewCameraRejectsMalformedRequestAndRetainsCoverUntilAck",
     "testNativeAccountPrivacyEventCarriesExactPurposeAndIdentity",
 )]
+ADDRESS_TESTS = [f"VaultTests/{name}()" for name in (
+    "testProtectedAddressCheckStartsKeylessAndVerifiesAllSixOriginalVaultCases",
+    "testAddressProtectedReadDenialUsesExactRetirementWithoutSigningOrReset",
+    "testAddressOriginalDeadlineRejectsAfterNativeDerivationBeforePublication",
+    "testAddressBackgroundDuringProtectedReadDrainsBeforeHiddenAckAndNeverPublishes",
+    "testAddressExpectedProtectedReadHandoffWaitsForResumeAndPreservesOneOperation",
+    "testAddressUnknownExactCleanupSuppressesResultAndLatchesCustodyFault",
+    "testAddressCompletionIsReservedBeforeReentryAndStopAcknowledgementCannotReviveCancellation",
+    "testNativeAddressChannelOwnsPurposeStopsBeforeReadAndRejectsRawCandidateArguments",
+)] + [f"RunnerTests/{name}()" for name in (
+    "testAddressAcceptanceReleasesFrameAndWaitsForActualStopBeforeDelivery",
+    "testAddressStopCompletionAfterLifecycleInvalidationCannotDeliverAcceptance",
+)]
 
 
 def attachment(bundle, test, pattern, maximum):
@@ -103,7 +116,7 @@ def main():
     assert summary["expectedFailures"] == 0 and summary["skippedTests"] == 0
     devices = summary["devicesAndConfigurations"]
     assert devices and all(item["device"]["platform"] == "iOS Simulator" for item in devices)
-    for test in SIGNING_TESTS + SCAN_TESTS:
+    for test in SIGNING_TESTS + SCAN_TESTS + ADDRESS_TESTS:
         details = json.loads(subprocess.check_output([
             "xcrun", "xcresulttool", "get", "test-results", "test-details", "--path", str(bundle),
             "--test-id", test, "--compact",
@@ -120,6 +133,7 @@ def main():
     (ROOT / "artifacts/ios-native-vault-verification.json").write_text(json.dumps({
         "result": "passed", "xcresult": str(bundle), "test": TEST,
         "passed_tests": summary["passedTests"], "required_signing_tests": SIGNING_TESTS,
+        "required_address_tests": ADDRESS_TESTS,
         "devices": [item["device"] for item in devices],
         "response_sha256": hashlib.sha256(response).hexdigest(),
         "scope": "actual Swift/native BIP39 recovery and signing with a test-target-only synthetic Keychain; independent original-PCZT verification; no OS authentication, whole-app E2E or physical custody claim",

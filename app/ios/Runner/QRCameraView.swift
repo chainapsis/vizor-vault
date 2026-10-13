@@ -29,17 +29,29 @@ enum IOSQrCameraResponse {
 
   static let maximumBytes = 128 * 1024
 
+  static func isAddressAccepted(_ data: Data) -> Bool {
+    guard let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          Set(value.keys) == ["ok", "handle", "status"], let ok = value["ok"] as? NSNumber,
+          CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue,
+          value["status"] as? String == "addressAccepted", let handle = value["handle"] as? String else { return false }
+    return IOSQrFrameValidator.isValidHandle(handle)
+  }
+
   static func classify(_ data: Data) -> Classification {
     guard !data.isEmpty,
           data.count <= maximumBytes,
           String(data: data, encoding: .utf8) != nil,
           let object = try? JSONSerialization.jsonObject(with: data),
           let dictionary = object as? [String: Any],
-          let ok = dictionary["ok"] as? Bool
+          let ok = dictionary["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID()
     else { return .invalid }
-    if !ok {
+    if !ok.boolValue {
       return .terminal
     }
+    if isAddressAccepted(data) { return .terminal }
+    if Set(dictionary.keys) == ["ok", "handle", "status"],
+       dictionary["status"] as? String == "addressInvalid",
+       IOSQrFrameValidator.isValidHandle(dictionary["handle"] as? String ?? "") { return .progress }
     if dictionary["review"] is [String: Any],
        IOSQrFrameValidator.isValidHandle(dictionary["handle"] as? String ?? "") {
       return .terminal
@@ -157,23 +169,28 @@ final class IOSQrFrameCoordinator {
   typealias Submit = (String, @escaping (Data) -> Void) -> Void
   typealias Emit = (Data, @escaping () -> Void) -> Void
   typealias Stop = () -> Void
+  typealias StopAddress = (@escaping () -> Void) -> Void
 
   private let submit: Submit
   private let emit: Emit
   private let stop: Stop
+  private let stopAddress: StopAddress
   private var active = true
   private var inFlight = false
   private var generation: UInt64 = 0
   private var currentRelease: IOSQrFrameRelease?
+  private var addressStopPending = false
 
   init(
     submit: @escaping Submit,
     emit: @escaping Emit,
-    stop: @escaping Stop
+    stop: @escaping Stop,
+    stopAddress: @escaping StopAddress
   ) {
     self.submit = submit
     self.emit = emit
     self.stop = stop
+    self.stopAddress = stopAddress
   }
 
   func receive(_ fragment: String, release: @escaping () -> Void = {}) {
@@ -206,6 +223,18 @@ final class IOSQrFrameCoordinator {
         self.active = false
         self.inFlight = false
         self.generation &+= 1
+        if IOSQrCameraResponse.isAddressAccepted(response) {
+          releaseOnce.run()
+          self.currentRelease = nil
+          self.addressStopPending = true
+          let stoppedGeneration = self.generation
+          self.stopAddress { [weak self] in
+            guard let self, self.addressStopPending, self.generation == stoppedGeneration else { return }
+            self.addressStopPending = false
+            self.emit(response) {}
+          }
+          return
+        }
         self.stop()
         self.emit(response) { [weak self] in
           releaseOnce.run()
@@ -219,10 +248,11 @@ final class IOSQrFrameCoordinator {
 
   func invalidate() {
     dispatchPrecondition(condition: .onQueue(.main))
-    guard active || inFlight || currentRelease != nil else { return }
+    guard active || inFlight || currentRelease != nil || addressStopPending else { return }
     active = false
     inFlight = false
     generation &+= 1
+    addressStopPending = false
     currentRelease?.run()
     currentRelease = nil
   }
@@ -335,7 +365,7 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
   private var observers: [NSObjectProtocol] = []
   private var startRequested = false
 
-  private lazy var coordinator = IOSQrFrameCoordinator(
+  private lazy var coordinator: IOSQrFrameCoordinator = IOSQrFrameCoordinator(
     submit: { [weak self] fragment, completion in
       guard let self, let admission = self.cameraAdmission else {
         completion(IOSQrCameraResponse.error("camera_invalid_handle"))
@@ -360,6 +390,14 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     },
     stop: { [weak self] in
       self?.stopCapture()
+    },
+    stopAddress: { [weak self] stopped in
+      guard let self, let admission = self.cameraAdmission else { return }
+      self.stopCapture { [weak self] in
+        guard let self else { return }
+        if self.bridge.confirmAddressCameraStopped(admission) { stopped() }
+        else { self.coordinator.invalidate() }
+      }
     }
   )
 
@@ -576,17 +614,17 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     stopCapture()
   }
 
-  private func stopCapture() {
+  private func stopCapture(completion: (() -> Void)? = nil) {
     dispatchPrecondition(condition: .onQueue(.main))
     frameAdmission.close()
     if let cameraAdmission { bridge.releaseCamera(cameraAdmission) }
-    guard captureLifecycle.close() else { return }
-    metadataOutput.setMetadataObjectsDelegate(nil, queue: nil)
+    if captureLifecycle.close() { metadataOutput.setMetadataObjectsDelegate(nil, queue: nil) }
     let session = captureSession
     sessionQueue.async {
       if session.isRunning {
         session.stopRunning()
       }
+      if let completion { DispatchQueue.main.async(execute: completion) }
     }
   }
 

@@ -1,0 +1,346 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+
+import '../data/address_service.dart';
+import '../data/camera_service.dart';
+import '../data/native_service.dart';
+import '../data/privacy_events.dart';
+
+enum AddressPhase {
+  idle,
+  permission,
+  starting,
+  scanning,
+  authenticating,
+  presenting,
+  closing,
+  blocked,
+}
+
+class _AddressOperation {
+  _AddressOperation(this.id, this.deadline);
+  final String id;
+  final Duration deadline;
+  AddressScanSession? session;
+  AddressVerification? pending;
+  Future<void>? cleanup;
+  int? cleanupGeneration;
+  bool awaitingNativeFailure = false;
+}
+
+Duration Function() _clock() {
+  final watch = Stopwatch()..start();
+  return () => watch.elapsed;
+}
+
+class AddressController extends ChangeNotifier {
+  AddressController(
+    this._service, {
+    required Future<void> Function() waitForHiddenFrame,
+    CameraService? camera,
+    Duration Function()? now,
+  }) : _hiddenFrame = waitForHiddenFrame,
+       _camera = camera ?? PlatformCameraService(),
+       _now = now ?? _clock() {
+    _privacy = _service.privacyRevocations.listen((id) {
+      final current = _operation;
+      if (current?.id == id) {
+        if (phase == AddressPhase.authenticating && current!.cleanup == null) {
+          current.awaitingNativeFailure = true;
+        }
+        unawaited(
+          close(
+            message:
+                'Address check closed. Start a new scan when you are ready.',
+          ),
+        );
+      }
+    });
+  }
+  final AddressService _service;
+  final CameraService _camera;
+  final Future<void> Function() _hiddenFrame;
+  final Duration Function() _now;
+  late final StreamSubscription<String> _privacy;
+  static const lifetime = Duration(seconds: 120);
+  static const expiredMessage =
+      'Address check expired. Scan it again to start a new check.';
+  static const cleanupMessage =
+      'Private address cleanup could not be confirmed. Close and reopen the app before continuing.';
+  _AddressOperation? _operation;
+  Timer? _timeout;
+  Completer<void>? _resume;
+  int _generation = 0;
+  bool _active = true, _disposed = false, _cleanupFault = false;
+  AddressPhase phase = AddressPhase.idle;
+  AddressVerification? verification;
+  String? message;
+  bool get hasOwner => _operation != null;
+  bool get hasCleanupFault => _cleanupFault;
+  bool get covered => !_active;
+  bool get busy =>
+      !_active ||
+      const {
+        AddressPhase.permission,
+        AddressPhase.starting,
+        AddressPhase.authenticating,
+        AddressPhase.closing,
+      }.contains(phase);
+  bool get canStart =>
+      !_disposed &&
+      _active &&
+      !_cleanupFault &&
+      phase == AddressPhase.idle &&
+      !hasOwner;
+  String? get operationId => _operation?.id;
+  String? get scanHandle =>
+      phase == AddressPhase.scanning ? _operation?.session?.handle : null;
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  void _wake() {
+    _resume?.complete();
+    _resume = null;
+  }
+
+  bool _current(_AddressOperation current) =>
+      !_disposed && identical(_operation, current) && current.cleanup == null;
+
+  Future<void> start() async {
+    if (!canStart) return;
+    final generation = ++_generation;
+    phase = AddressPhase.permission;
+    message = null;
+    _notify();
+    try {
+      final allowed = await _camera.requestPermission();
+      while (!_disposed && generation == _generation && !_active) {
+        await (_resume ??= Completer<void>()).future;
+      }
+      if (_disposed || generation != _generation) return;
+      if (!allowed) {
+        phase = AddressPhase.idle;
+        message =
+            'Camera permission is required. Allow it in settings and retry.';
+        _notify();
+        return;
+      }
+    } catch (_) {
+      if (!_disposed && generation == _generation) {
+        phase = AddressPhase.idle;
+        message = 'Camera access is unavailable. Return to this app and retry.';
+        _notify();
+      }
+      return;
+    }
+    final current = _AddressOperation(
+      newPrivateOperationId(),
+      _now() + lifetime,
+    );
+    _operation = current;
+    phase = AddressPhase.starting;
+    _timeout = Timer(lifetime, () => unawaited(close(message: expiredMessage)));
+    _notify();
+    try {
+      final session = await _service.start(current.id);
+      if (!_current(current)) {
+        await current.cleanup;
+        return;
+      }
+      if (!_active || _now() >= current.deadline) {
+        await close(message: expiredMessage);
+        return;
+      }
+      if (session.id != current.id) {
+        throw const NativeFailure('invalid_address_session');
+      }
+      current.session = session;
+      phase = AddressPhase.scanning;
+      _notify();
+    } catch (failure) {
+      if (_current(current)) await _failed(failure);
+    }
+  }
+
+  void acceptCameraResult(
+    String id,
+    String handle,
+    Map<String, dynamic> result,
+  ) {
+    final current = _operation;
+    if (_disposed ||
+        !_active ||
+        phase != AddressPhase.scanning ||
+        current?.id != id ||
+        current?.session?.handle != handle) {
+      return;
+    }
+    if (_now() >= current!.deadline) {
+      unawaited(close(message: expiredMessage));
+      return;
+    }
+    if (result.length != 3 ||
+        !result.keys.every(const {'ok', 'handle', 'status'}.contains) ||
+        result['ok'] != true ||
+        result['handle'] != handle ||
+        !const {
+          'addressAccepted',
+          'addressInvalid',
+        }.contains(result['status'])) {
+      unawaited(
+        close(
+          message:
+              'The address scan could not be read safely. Start a new check.',
+        ),
+      );
+      return;
+    }
+    if (result['status'] == 'addressInvalid') {
+      message = 'Scan a plain testnet Orchard-only address QR.';
+      _notify();
+      return;
+    }
+    phase = AddressPhase.authenticating;
+    message = null;
+    _notify();
+    unawaited(_verify(current));
+  }
+
+  Future<void> _verify(_AddressOperation current) async {
+    try {
+      // The native camera confirms its stopped state before emitting acceptance.
+      // Remove the platform view and render before requesting protected access.
+      await _hiddenFrame();
+      if (!_current(current)) return;
+      if (!_active || _now() >= current.deadline) {
+        await close(message: expiredMessage);
+        return;
+      }
+      final value = await _service.verify(current.id, current.session!.handle);
+      if (!_current(current)) {
+        value.close();
+        return;
+      }
+      current.pending = value;
+      while (_current(current) && !_active) {
+        await (_resume ??= Completer<void>()).future;
+      }
+      if (!_current(current)) {
+        value.close();
+        return;
+      }
+      if (_now() >= current.deadline || value.isClosed) {
+        await close(message: expiredMessage);
+        return;
+      }
+      current.pending = null;
+      verification = value;
+      phase = AddressPhase.presenting;
+      _notify();
+    } catch (failure) {
+      if (_current(current)) {
+        await _failed(failure);
+      } else if (current.awaitingNativeFailure && current.cleanup != null) {
+        // Native cover/revocation precedes the protected-read error. Retain
+        // its explanation only after cleanup and only for this last operation.
+        await current.cleanup;
+        if (!_disposed &&
+            _operation == null &&
+            _generation == current.cleanupGeneration) {
+          if (failure is NativeFailure && failure.code == 'vault_storage') {
+            _cleanupFault = true;
+          }
+          phase = _cleanupFault ? AddressPhase.blocked : AddressPhase.idle;
+          message = _cleanupFault ? cleanupMessage : _failureMessage(failure);
+          _notify();
+        }
+      }
+    }
+  }
+
+  String _failureMessage(Object failure) => switch (failure) {
+    NativeFailure(code: 'vault_expired') => expiredMessage,
+    NativeFailure(code: 'vault_denied' || 'vault_cancelled') =>
+      'Authentication was cancelled. Start a new scan when you are ready.',
+    NativeFailure(code: 'vault_missing' || 'vault_corrupt') => 'This vault could not be accessed safely. Keep your recovery backup before taking recovery steps.',
+    _ => 'The address could not be checked. Retry while this app is active.',
+  };
+
+  Future<void> _failed(Object failure) {
+    if (failure is NativeFailure && failure.code == 'vault_storage') {
+      _cleanupFault = true;
+    }
+    return close(message: _failureMessage(failure));
+  }
+
+  Future<void> close({String? message}) {
+    final current = _operation;
+    if (current?.cleanup case final pending?) return pending;
+    ++_generation;
+    _wake();
+    _timeout?.cancel();
+    _timeout = null;
+    verification?.close();
+    verification = null;
+    current?.pending?.close();
+    current?.pending = null;
+    this.message = message;
+    if (current == null) {
+      phase = _cleanupFault ? AddressPhase.blocked : AddressPhase.idle;
+      _notify();
+      return Future<void>.value();
+    }
+    final done = Completer<void>();
+    current.cleanup = done.future;
+    current.cleanupGeneration = _generation;
+    phase = AddressPhase.closing;
+    _notify();
+    unawaited(Future<void>.microtask(() => _cleanup(current, done)));
+    return done.future;
+  }
+
+  Future<void> _cleanup(_AddressOperation current, Completer<void> done) async {
+    try {
+      await _service.cancel(current.id);
+      await _hiddenFrame();
+      await _service.acknowledgeHidden(current.id);
+    } catch (_) {
+      _cleanupFault = true;
+    }
+    if (identical(_operation, current)) _operation = null;
+    phase = _cleanupFault ? AddressPhase.blocked : AddressPhase.idle;
+    if (_cleanupFault) message = cleanupMessage;
+    _notify();
+    done.complete();
+  }
+
+  void onLifecycle(AppLifecycleState state) {
+    _active = state == AppLifecycleState.resumed;
+    if (_active) {
+      _wake();
+      if (_operation case final current?) {
+        if (_now() >= current.deadline) {
+          unawaited(close(message: expiredMessage));
+          return;
+        }
+      }
+      _notify();
+    } else if (state == AppLifecycleState.inactive &&
+        (phase == AddressPhase.permission ||
+            phase == AddressPhase.authenticating)) {
+      _notify();
+    } else {
+      unawaited(close());
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    unawaited(_privacy.cancel());
+    unawaited(close());
+    super.dispose();
+  }
+}

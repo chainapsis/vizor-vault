@@ -6,6 +6,7 @@ import '../data/capability.dart';
 import '../data/recovery_service.dart';
 import '../data/vault_service.dart';
 import 'account_screen.dart';
+import 'address_screen.dart';
 import 'app_controller.dart';
 import 'app_theme.dart';
 import 'qr_camera.dart';
@@ -38,6 +39,11 @@ class ProductShell extends StatelessWidget {
           controller: controller.requests,
           cameraBuilder: cameraBuilder,
           onExit: controller.closeRequestReview,
+        ),
+        AppStage.addressCheck => AddressScreen(
+          controller: controller.addresses,
+          cameraBuilder: cameraBuilder,
+          onExit: controller.closeAddressCheck,
         ),
         AppStage.syntheticReview => SealScreen(
           controller: controller.signer,
@@ -503,6 +509,18 @@ class HomeScreen extends StatelessWidget {
           enabled: controller.hasLockedVault && !controller.busy,
           onTap: controller.hasLockedVault && !controller.busy
               ? controller.openAccountReveal
+              : null,
+        ),
+        const Divider(height: 1),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.shield_outlined),
+          title: const Text('Check receive address'),
+          subtitle: const Text('Verify a receive address against this vault'),
+          trailing: const Icon(Icons.chevron_right),
+          enabled: controller.hasLockedVault && !controller.busy,
+          onTap: controller.hasLockedVault && !controller.busy
+              ? controller.openAddressCheck
               : null,
         ),
         const SizedBox(height: 28),

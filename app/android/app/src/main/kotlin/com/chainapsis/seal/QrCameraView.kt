@@ -7,11 +7,14 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraState
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Observer
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMessageCodec
@@ -56,6 +59,10 @@ internal class QrCameraView(
     private val decoder = QrFrameDecoder()
     private val analyzing = AtomicBoolean(false)
     private var cameraProvider: ProcessCameraProvider? = null
+    private var camera: Camera? = null
+    private var addressStopObserver: AutoCloseable? = null
+    private var addressOpenObserver: AutoCloseable? = null
+    private var addressCameraOpened = false
     private var preview: Preview? = null
     private var analysis: ImageAnalysis? = null
     private var lastFragment: String? = null
@@ -119,12 +126,18 @@ internal class QrCameraView(
                             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                             .build()
                             .also { it.setAnalyzer(analysisExecutor, ::analyze) }
-                    provider.bindToLifecycle(
+                    camera = provider.bindToLifecycle(
                         activity,
                         CameraSelector.DEFAULT_BACK_CAMERA,
                         localPreview,
                         localAnalysis,
                     )
+                    if (admission.purpose == CameraPurpose.RECEIVE_ADDRESS) {
+                        val state = camera!!.cameraInfo.cameraState
+                        val observer = Observer<CameraState> { if (it.type == CameraState.Type.OPEN) addressCameraOpened = true }
+                        addressOpenObserver = AutoCloseable { state.removeObserver(observer) }
+                        state.observeForever(observer)
+                    }
                     cameraProvider = provider
                     preview = localPreview
                     analysis = localAnalysis
@@ -153,10 +166,16 @@ internal class QrCameraView(
             return
         }
         var releaseAfterAnalyze = true
+        var addressCandidate: String? = null
         try {
             val fragment = decoder.decode(image) ?: return
             if (fragment == lastFragment) return
             lastFragment = fragment
+            if (localAdmission.purpose == CameraPurpose.RECEIVE_ADDRESS) {
+                addressCandidate = fragment
+                releaseAfterAnalyze = false
+                return
+            }
             CameraFramePolicy.fragmentError(fragment)?.let {
                 releaseAfterAnalyze = false
                 fatal(it)
@@ -177,7 +196,30 @@ internal class QrCameraView(
             fatal("camera_decode")
         } finally {
             image.close()
+            addressCandidate?.let { deliverAddressCandidate(localAdmission, it) }
             if (releaseAfterAnalyze) analyzing.set(false)
+        }
+    }
+
+    private fun deliverAddressCandidate(admission: CameraAdmission, text: String) {
+        mainHandler.post {
+            if (closed || !activity.isCameraActive(admission)) { analyzing.set(false); return@post }
+            if (!addressCameraOpened) { lastFragment = null; analyzing.set(false); return@post }
+            if (!activity.acceptAddressCamera(admission, text)) { analyzing.set(false); return@post }
+            val state = camera?.cameraInfo?.cameraState
+            closeLocalCamera()
+            if (state == null) { activity.cancelAddressCamera(admission); return@post }
+            val observer = Observer<CameraState> { value ->
+                if (value.type == CameraState.Type.CLOSED) {
+                    addressStopObserver?.close(); addressStopObserver = null
+                    if (activity.confirmAddressCameraStopped(admission)) {
+                        emitResult(JSONObject().put("ok", true).put("handle", admission.handle)
+                            .put("status", "addressAccepted").toString().toByteArray(Charsets.UTF_8))
+                    }
+                }
+            }
+            addressStopObserver = AutoCloseable { state.removeObserver(observer) }
+            state.observeForever(observer)
         }
     }
 
@@ -290,6 +332,7 @@ internal class QrCameraView(
 
     override fun dispose() {
         channel.setMethodCallHandler(null)
+        addressStopObserver?.close(); addressStopObserver = null
         stopLocal()
     }
 
@@ -309,6 +352,8 @@ internal class QrCameraView(
     private fun closeLocalCamera() {
         if (closed) return
         closed = true
+        addressOpenObserver?.close(); addressOpenObserver = null
+        lastFragment = null
         mainHandler.removeCallbacks(timeout)
         analysis?.clearAnalyzer()
         val provider = cameraProvider
@@ -319,6 +364,7 @@ internal class QrCameraView(
         preview = null
         analysis = null
         cameraProvider = null
+        camera = null
         analysisExecutor.shutdownNow()
     }
 

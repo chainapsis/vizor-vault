@@ -11,6 +11,7 @@ import UIKit
 enum IOSAppE2E {
   static let keychain = IOSAppE2EKeychain()
   private static var captures: [[String: Any]] = []
+  private static var addressCaptures: [[String: Any]] = []
   private static let evidence = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("seal-app-e2e-evidence.json")
   private static let signedResponse = evidence.deletingLastPathComponent()
@@ -24,6 +25,7 @@ enum IOSAppE2E {
       if FileManager.default.fileExists(atPath: file.path) { try! FileManager.default.removeItem(at: file) }
     }
     captures = []
+    addressCaptures = []
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, admission: admission, sessions: IOSAppE2ESessions())
     return NativeBridge(testVault: coordinator, admission: admission,
@@ -40,6 +42,28 @@ enum IOSAppE2E {
     captures.append(["handle": handle, "responses": [[String: Any]]()])
     return captures.count - 1
   }
+
+  static func beginAddress(_ handle: String) -> (Int, String) {
+    precondition(Thread.isMainThread)
+    let sequence = ["rotated_external", "rotated_external", "internal_change", "other_account"]
+    precondition(addressCaptures.count < sequence.count)
+    let source = Bundle.main.url(forResource: "receive-qr-decoded", withExtension: "json", subdirectory: "seal-app-e2e")!
+    let fixture = try! JSONSerialization.jsonObject(with: Data(contentsOf: source)) as! [String: Any]
+    precondition(fixture["schema"] as? String == "seal.receive-qr-decoded.v1" && fixture["syntheticOnly"] as? Bool == true)
+    let cases = fixture["cases"] as! [[String: String]]
+    precondition(cases.count == 6)
+    let item = cases.first { $0["name"] == sequence[addressCaptures.count] }!
+    addressCaptures.append(["handle": handle, "name": item["name"]!, "address": item["address"]!, "stopped": false])
+    return (addressCaptures.count - 1, item["address"]!)
+  }
+
+  static func addressStopped(_ index: Int) {
+    precondition(Thread.isMainThread && addressCaptures[index]["stopped"] as? Bool == false)
+    addressCaptures[index]["stopped"] = true
+    writeEvidence()
+  }
+
+  static func flushEvidence() { writeEvidence() }
 
   static func record(_ data: Data, index: Int) {
     precondition(Thread.isMainThread && data.count <= 128 * 1024)
@@ -64,7 +88,7 @@ enum IOSAppE2E {
   private static func writeEvidence() {
     precondition(Thread.isMainThread)
     let bytes = try! JSONSerialization.data(withJSONObject: [
-      "schema": "seal.ios-app-review.v1", "captures": captures,
+      "schema": "seal.ios-app-review.v1", "captures": captures, "addressCaptures": addressCaptures,
       "nativeCreations": keychain.creations, "protectedReads": keychain.reads,
       "cameraAuthorization": AVCaptureDevice.authorizationStatus(for: .video).rawValue,
     ], options: [.sortedKeys])
@@ -127,6 +151,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
       precondition(context.interactionNotAllowed && context.touchIDAuthenticationAllowableReuseDuration == 0)
       return (errSecSuccess, attributes as CFDictionary)
     }
+    DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
     precondition(!Thread.isMainThread && !context.interactionNotAllowed && context.touchIDAuthenticationAllowableReuseDuration == 0)
     let status = IOSAppE2EAuthentication().authorize()
     return status == errSecSuccess ? (status, data as CFData) : (status, nil)
@@ -189,17 +214,25 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   private let bridge: NativeBridge
   private let admission: IOSCameraAdmission
   private let capture: Int
+  private let addressCapture: Int?
   private let frames: [String]
   private var closed = false
   private var started = false
-  private lazy var coordinator = IOSQrFrameCoordinator(submit: { [weak self] frame, completion in
+  private lazy var coordinator: IOSQrFrameCoordinator = IOSQrFrameCoordinator(submit: { [weak self] frame, completion in
     guard let self else { completion(IOSQrCameraResponse.error("camera_inactive")); return }
     self.bridge.submitScanFrame(admission: self.admission, fragment: frame, completion: completion)
   }, emit: { [weak self] response, delivered in
     guard let self else { delivered(); return }
-    IOSAppE2E.record(response, index: self.capture)
+    if self.addressCapture == nil { IOSAppE2E.record(response, index: self.capture) }
     self.channel.invokeMethod("result", arguments: FlutterStandardTypedData(bytes: response), result: { _ in delivered() })
-  }, stop: { [weak self] in self?.closed = true })
+  }, stop: { [weak self] in self?.closed = true }, stopAddress: { [weak self] completed in
+    guard let self else { return }
+    self.closed = true
+    // No sensor exists in this excluded view; only its native stop gate is exercised.
+    precondition(self.bridge.confirmAddressCameraStopped(self.admission))
+    IOSAppE2E.addressStopped(self.addressCapture!)
+    completed()
+  })
 
   init(frame: CGRect, viewId: Int64, arguments: Any?, messenger: FlutterBinaryMessenger, bridge: NativeBridge) {
     let values = arguments as! [String: Any]
@@ -207,11 +240,19 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     let handle = values["handle"] as! String
     admission = bridge.reserveCamera(viewId: viewId, handle: handle)!
     self.bridge = bridge
-    capture = IOSAppE2E.begin(handle)
-    let data = try! Data(contentsOf: Bundle.main.url(forResource: "request-frames", withExtension: "json", subdirectory: "seal-app-e2e")!)
-    precondition(data.count <= 96 * 1024)
-    frames = (try! JSONSerialization.jsonObject(with: data) as! [String: Any])["frames"] as! [String]
-    precondition((1...128).contains(frames.count) && frames.allSatisfy(IOSQrFrameValidator.isValidFragment))
+    if admission.purpose == .receiveAddress {
+      let input = IOSAppE2E.beginAddress(handle)
+      addressCapture = input.0
+      capture = -1
+      frames = [input.1]
+    } else {
+      addressCapture = nil
+      capture = IOSAppE2E.begin(handle)
+      let data = try! Data(contentsOf: Bundle.main.url(forResource: "request-frames", withExtension: "json", subdirectory: "seal-app-e2e")!)
+      precondition(data.count <= 96 * 1024)
+      frames = (try! JSONSerialization.jsonObject(with: data) as! [String: Any])["frames"] as! [String]
+      precondition((1...128).contains(frames.count) && frames.allSatisfy(IOSQrFrameValidator.isValidFragment))
+    }
     channel = FlutterMethodChannel(name: "com.chainapsis.seal/qr-camera/\(viewId)", binaryMessenger: messenger)
     surface = UILabel(frame: frame)
     surface.text = "Injected public UR frames. Camera sensor is not exercised."

@@ -36,6 +36,27 @@ internal class E2EReviewCaptures {
     @Synchronized fun snapshot() = JSONArray(records.map { JSONObject(it.toString()) })
 }
 
+internal class E2EAddressCaptures {
+    private val records = mutableListOf<JSONObject>()
+    private val sequence = listOf("rotated_external", "rotated_external", "internal_change", "other_account")
+    @Synchronized fun begin(activity: E2EMainActivity, handle: String): Pair<Int, String> {
+        check(records.size < sequence.size)
+        val fixture = activity.assets.open("native-vault/receive-qr-decoded.json").use {
+            JSONObject(it.readBytes().toString(Charsets.UTF_8))
+        }
+        check(fixture.getString("schema") == "seal.receive-qr-decoded.v1" && fixture.getBoolean("syntheticOnly"))
+        val cases = fixture.getJSONArray("cases")
+        check(cases.length() == 6)
+        val item = (0 until cases.length()).map { cases.getJSONObject(it) }
+            .single { it.getString("name") == sequence[records.size] }
+        records.add(JSONObject().put("handle", handle).put("name", item.getString("name"))
+            .put("address", item.getString("address")).put("stopped", false))
+        return records.lastIndex to item.getString("address")
+    }
+    @Synchronized fun stopped(index: Int) { check(!records[index].getBoolean("stopped")); records[index].put("stopped", true) }
+    @Synchronized fun snapshot() = JSONArray(records.map { JSONObject(it.toString()) })
+}
+
 internal class E2EReviewQrViewFactory(
     private val activity: E2EMainActivity,
     private val messenger: BinaryMessenger,
@@ -65,8 +86,10 @@ internal class E2EReviewQrView(
     private val channel = MethodChannel(messenger, "com.chainapsis.seal/qr-camera/$viewId")
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
-    private val capture = captures.begin(admission.handle)
-    private val frames: List<String> = activity.assets.open("native-vault/request-frames.json").use {
+    private val capture = if (admission.purpose == CameraPurpose.REQUEST_REVIEW) captures.begin(admission.handle) else -1
+    private val addressInput = if (admission.purpose == CameraPurpose.RECEIVE_ADDRESS)
+        activity.addressCaptures.begin(activity, admission.handle) else null
+    private val frames: List<String> = if (addressInput != null) emptyList() else activity.assets.open("native-vault/request-frames.json").use {
         val bytes = it.readBytes()
         check(bytes.size in 1..96 * 1024)
         val array = JSONObject(bytes.toString(Charsets.UTF_8)).getJSONArray("frames")
@@ -99,6 +122,26 @@ internal class E2EReviewQrView(
 
     private fun submit(index: Int) {
         if (closed) return
+        if (addressInput != null) {
+            main.post {
+                if (closed || !activity.isCameraActive(admission)) return@post
+                check(activity.acceptAddressCamera(admission, addressInput.second))
+                closed = true
+                worker.shutdown()
+                // This excluded adapter has no sensor. It acknowledges its
+                // own stopped state through the production native owner gate.
+                check(activity.confirmAddressCameraStopped(admission))
+                activity.addressCaptures.stopped(addressInput.first)
+                val response = JSONObject().put("ok", true).put("handle", admission.handle)
+                    .put("status", "addressAccepted").toString().encodeToByteArray()
+                channel.invokeMethod("result", response, object : MethodChannel.Result {
+                    override fun success(result: Any?) { response.fill(0) }
+                    override fun error(code: String, message: String?, details: Any?) { response.fill(0); stop() }
+                    override fun notImplemented() { response.fill(0); stop() }
+                })
+            }
+            return
+        }
         worker.execute {
             if (closed || !activity.isCameraActive(admission)) return@execute
             val payload = JSONObject().put("op", "scanframe").put("handle", admission.handle)

@@ -173,6 +173,226 @@ private final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger 
 }
 
 final class VaultTests: XCTestCase {
+  private func receiveCases() -> [[String: Any]] {
+    let document = try! JSONSerialization.jsonObject(with: fixture("receive-addresses", "json")) as! [String: Any]
+    let cases = document["cases"] as! [[String: Any]]
+    XCTAssertEqual(cases.count, 6)
+    return cases
+  }
+
+  private func addressOwner(_ coordinator: IOSVaultCoordinator, registry: IOSCameraAdmissionRegistry,
+                            clock: VaultTestClock, foreground: @escaping () -> Bool = { true },
+                            begin: @escaping () -> SealVaultScanResult = seal_address_scan_begin) -> IOSVaultAddressScan {
+    IOSVaultAddressScan(coordinator: coordinator, now: clock.now, foreground: foreground,
+      cameraOccupied: { registry.hasOwner }, beginNative: begin,
+      registerCamera: { registry.beginScan($0, purpose: .receiveAddress) },
+      clearCamera: { registry.clearHandle($0)?() }, cancelNative: seal_native_cancel_handle, revoke: { _ in })
+  }
+
+  private func acceptAddress(_ owner: IOSVaultAddressScan, registry: IOSCameraAdmissionRegistry,
+                             address: String, id: String = "address") -> String {
+    var handle = ""
+    onMain {
+      owner.start(id: id) { handle = try! $0.get() }
+      let camera = registry.reserve(viewId: 80, handle: handle)!
+      XCTAssertEqual(camera.purpose, .receiveAddress)
+      XCTAssertTrue(registry.attach(camera) {})
+      XCTAssertFalse(owner.acceptCandidate(handle, text: "zcash:" + address) { XCTFail("A URI cannot complete address capture"); return true })
+      XCTAssertTrue(owner.allowsCamera(handle))
+      XCTAssertTrue(owner.acceptCandidate(handle, text: address) { registry.complete(camera) })
+      XCTAssertFalse(registry.hasOwner)
+      owner.verify(id: id) { XCTAssertEqual($0.failure, .busy) }
+      XCTAssertTrue(owner.cameraStopped(handle))
+    }
+    return handle
+  }
+
+  private func acknowledgeAddress(_ owner: IOSVaultAddressScan, id: String = "address", expected: IOSVaultFailure? = nil) {
+    let done = expectation(description: "address cleanup joined by exact hidden ACK")
+    onMain { owner.acknowledgeHidden(id: id) { XCTAssertEqual($0.failure, expected); done.fulfill() } }
+    wait(for: [done], timeout: 8)
+  }
+
+  func testProtectedAddressCheckStartsKeylessAndVerifiesAllSixOriginalVaultCases() {
+    for entry in receiveCases() {
+      let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain, now: clock.now, sessions: sessions)
+      onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: clock.now() + 300)
+      let registry = IOSCameraAdmissionRegistry()
+      let owner = addressOwner(coordinator, registry: registry, clock: clock)
+      let address = entry["address"] as! String
+      let handle = acceptAddress(owner, registry: registry, address: address)
+      XCTAssertTrue(keychain.readPolicies.isEmpty)
+      let done = expectation(description: "fresh protected address derivation and exact cleanup")
+      onMain { owner.verify(id: "address") { result in
+        let value = try! result.get()
+        XCTAssertEqual(Set(value.keys), ["handle", "network", "accountIndex", "ownership", "address"])
+        XCTAssertEqual(value["handle"] as? String, handle)
+        XCTAssertEqual(value["network"] as? String, "testnet")
+        XCTAssertEqual(value["address"] as? String, address)
+        let expected = entry["ownership"] as! String
+        XCTAssertEqual(value["ownership"] as? String, expected == "not_owned" ? "notOwned" : expected)
+        done.fulfill()
+      } }
+      wait(for: [done], timeout: 8)
+      XCTAssertEqual(keychain.readPolicies.count, 1)
+      XCTAssertEqual(keychain.readPolicies.first?.reason, "Authenticate to verify this receiving address.")
+      XCTAssertEqual(keychain.readPolicies.first?.reuse, 0)
+      XCTAssertEqual(sessions.begins, 0); XCTAssertEqual(sessions.resets, 0)
+      XCTAssertFalse(coordinator.isBusy)
+      onMain {
+        XCTAssertTrue(owner.hasOwner)
+        owner.acknowledgeHidden(id: "address") { XCTAssertEqual($0.failure, .busy) }
+        owner.cancel(id: "address")
+      }
+      acknowledgeAddress(owner)
+      XCTAssertFalse(owner.hasOwner)
+    }
+  }
+
+  func testAddressProtectedReadDenialUsesExactRetirementWithoutSigningOrReset() {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, now: clock.now, sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
+    let registry = IOSCameraAdmissionRegistry()
+    let current = addressOwner(coordinator, registry: registry, clock: clock)
+    _ = acceptAddress(current, registry: registry, address: receiveCases()[1]["address"] as! String)
+    keychain.copyFailure = errSecAuthFailed
+    let denied = expectation(description: "address key access denied")
+    onMain { current.verify(id: "address") { XCTAssertEqual($0.failure, .denied); denied.fulfill() } }
+    wait(for: [denied], timeout: 8)
+    acknowledgeAddress(current)
+    XCTAssertEqual(sessions.begins, 0); XCTAssertEqual(sessions.resets, 0)
+  }
+
+  func testAddressOriginalDeadlineRejectsAfterNativeDerivationBeforePublication() {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, now: clock.now, sessions: sessions,
+      beforeAddressDelivery: { clock.set(220) })
+    onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
+    let registry = IOSCameraAdmissionRegistry()
+    let current = addressOwner(coordinator, registry: registry, clock: clock)
+    _ = acceptAddress(current, registry: registry, address: receiveCases()[1]["address"] as! String)
+    let expired = expectation(description: "original address deadline reached after compute")
+    onMain { current.verify(id: "address") { XCTAssertEqual($0.failure, .expired); expired.fulfill() } }
+    wait(for: [expired], timeout: 8); acknowledgeAddress(current)
+    XCTAssertEqual(sessions.resets, 0)
+  }
+
+  func testAddressBackgroundDuringProtectedReadDrainsBeforeHiddenAckAndNeverPublishes() {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, now: clock.now, sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
+    let registry = IOSCameraAdmissionRegistry()
+    var active = true
+    let owner = addressOwner(coordinator, registry: registry, clock: clock, foreground: { active })
+    _ = acceptAddress(owner, registry: registry, address: receiveCases()[1]["address"] as! String)
+    let reading = expectation(description: "address protected read pending"), resume = DispatchSemaphore(value: 0)
+    keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
+    let cancelled = expectation(description: "late address read rejected"), hidden = expectation(description: "address drain ACK")
+    var acknowledged = false
+    onMain { owner.verify(id: "address") { XCTAssertEqual($0.failure, .cancelled); cancelled.fulfill() } }
+    wait(for: [reading], timeout: 8)
+    onMain {
+      active = false; owner.interrupt(); coordinator.didEnterBackground(allowIdleReset: false)
+      owner.acknowledgeHidden(id: "address") { result in XCTAssertNil(result.failure); acknowledged = true; hidden.fulfill() }
+      XCTAssertFalse(acknowledged)
+      XCTAssertTrue(owner.hasOwner)
+    }
+    resume.signal(); wait(for: [cancelled, hidden], timeout: 8)
+    XCTAssertFalse(owner.hasOwner); XCTAssertEqual(sessions.resets, 0)
+  }
+
+  func testAddressExpectedProtectedReadHandoffWaitsForResumeAndPreservesOneOperation() {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
+    let processed = expectation(description: "address native derivation finished under cover")
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, now: clock.now, sessions: sessions,
+      beforeAddressDelivery: { processed.fulfill() })
+    onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
+    let registry = IOSCameraAdmissionRegistry()
+    var active = true
+    let owner = addressOwner(coordinator, registry: registry, clock: clock, foreground: { active })
+    _ = acceptAddress(owner, registry: registry, address: receiveCases()[1]["address"] as! String)
+    let reading = expectation(description: "fresh native authentication pending"), resume = DispatchSemaphore(value: 0)
+    keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
+    let delivered = expectation(description: "address result delivered only after resume")
+    var deliveries = 0
+    onMain { owner.verify(id: "address") { XCTAssertNil($0.failure); deliveries += 1; delivered.fulfill() } }
+    wait(for: [reading], timeout: 8)
+    onMain { active = false; let handoff = coordinator.willResignActive(allowIdleReset: false); XCTAssertTrue(handoff); owner.interrupt(protectedReadHandoff: handoff) }
+    resume.signal(); wait(for: [processed], timeout: 8)
+    XCTAssertEqual(deliveries, 0)
+    onMain { active = true; coordinator.didBecomeActive() }
+    wait(for: [delivered], timeout: 8)
+    onMain { owner.cancel(id: "address") }; acknowledgeAddress(owner)
+    XCTAssertEqual(deliveries, 1); XCTAssertEqual(sessions.resets, 0)
+  }
+
+  func testAddressUnknownExactCleanupSuppressesResultAndLatchesCustodyFault() {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, now: clock.now, sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
+    let registry = IOSCameraAdmissionRegistry()
+    let current = addressOwner(coordinator, registry: registry, clock: clock)
+    _ = acceptAddress(current, registry: registry, address: receiveCases()[1]["address"] as! String)
+    sessions.cancelStatus = 9
+    let failed = expectation(description: "unknown address cleanup blocks publication")
+    onMain { current.verify(id: "address") { XCTAssertEqual($0.failure, .storage); failed.fulfill() } }
+    wait(for: [failed], timeout: 8); acknowledgeAddress(current, expected: .storage)
+    XCTAssertTrue(current.hasCleanupFault); XCTAssertTrue(coordinator.hasCleanupFault)
+    XCTAssertEqual(sessions.resets, 0)
+  }
+
+  func testAddressCompletionIsReservedBeforeReentryAndStopAcknowledgementCannotReviveCancellation() {
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain())
+    onMain { coordinator.didBecomeActive() }
+    let registry = IOSCameraAdmissionRegistry(), clock = VaultTestClock()
+    let owner = addressOwner(coordinator, registry: registry, clock: clock)
+    onMain {
+      var handle = ""; owner.start(id: "address") { handle = try! $0.get() }
+      XCTAssertFalse(owner.acceptCandidate(handle, text: receiveCases()[1]["address"] as! String) {
+        XCTAssertFalse(owner.acceptCandidate(handle, text: receiveCases()[1]["address"] as! String) { true })
+        owner.cancel(id: "address"); return true
+      })
+      XCTAssertFalse(owner.cameraStopped(handle))
+    }
+    acknowledgeAddress(owner)
+  }
+
+  func testNativeAddressChannelOwnsPurposeStopsBeforeReadAndRejectsRawCandidateArguments() {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, admission: admission, sessions: sessions)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission, testPresentationSafe: { true }, testCameraAuthorized: { true })
+    let messenger = NativeBridgeTestMessenger()
+    onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+    create(coordinator)
+    let id = String(repeating: "cd", count: 32), arguments: [String: Any] = ["version": 1, "id": String(repeating: "cd", count: 32)]
+    let start = bridgeCall(messenger, "startVaultAddressScan", arguments) as! [String: Any]
+    let handle = start["handle"] as! String
+    XCTAssertTrue(keychain.readPolicies.isEmpty)
+    XCTAssertEqual((bridgeCall(messenger, "verifyVaultAddress", ["version": 1, "id": id, "address": "forbidden"]) as? FlutterError)?.code, "invalid_argument")
+    var camera: IOSCameraAdmission!
+    onMain { camera = bridge.reserveCamera(viewId: 90, handle: handle); XCTAssertEqual(camera.purpose, .receiveAddress); XCTAssertTrue(bridge.attachCamera(camera) {}) }
+    let accepted = expectation(description: "native canonical address accepted without camera payload export")
+    onMain { bridge.submitScanFrame(admission: camera, fragment: receiveCases()[1]["address"] as! String) { data in
+      let value = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+      XCTAssertEqual(Set(value.keys), ["ok", "handle", "status"])
+      XCTAssertEqual(value["status"] as? String, "addressAccepted"); accepted.fulfill()
+    } }
+    wait(for: [accepted], timeout: 8)
+    XCTAssertEqual((bridgeCall(messenger, "verifyVaultAddress", arguments) as? FlutterError)?.code, "vault_busy")
+    XCTAssertTrue(keychain.readPolicies.isEmpty)
+    onMain { XCTAssertTrue(bridge.confirmAddressCameraStopped(camera)) }
+    let value = bridgeCall(messenger, "verifyVaultAddress", arguments) as! [String: Any]
+    XCTAssertEqual(Set(value.keys), ["version", "id", "verification"])
+    XCTAssertEqual((value["verification"] as? [String: Any])?["ownership"] as? String, "external")
+    let reset = FlutterStandardTypedData(bytes: try! JSONSerialization.data(withJSONObject: ["op": "reset"]))
+    XCTAssertEqual((bridgeCall(messenger, "nativeCall", reset) as? FlutterError)?.code, "session_pending")
+    XCTAssertEqual((bridgeCall(messenger, "cancelVaultAddressScan", arguments) as? [String: Any])?["status"] as? String, "revoked")
+    XCTAssertEqual((bridgeCall(messenger, "acknowledgeVaultAddressScanHidden", arguments) as? [String: Any])?["status"] as? String, "closed")
+    XCTAssertEqual(sessions.resets, 0)
+  }
+
   override func setUp() {
     super.setUp()
     _ = nativeJSON(["op": "reset"])
@@ -1538,8 +1758,8 @@ final class VaultTests: XCTestCase {
     let registry = IOSCameraAdmissionRegistry()
     let first = String(repeating: "a", count: 64)
     let second = String(repeating: "b", count: 64)
-    XCTAssertTrue(registry.beginScan(first))
-    XCTAssertFalse(registry.beginScan(second))
+    XCTAssertTrue(registry.beginScan(first, purpose: .requestReview))
+    XCTAssertFalse(registry.beginScan(second, purpose: .requestReview))
     let old = registry.reserve(viewId: 1, handle: first)!
     var closed = 0
     XCTAssertTrue(registry.attach(old) { closed += 1 })
@@ -1547,7 +1767,7 @@ final class VaultTests: XCTestCase {
     XCTAssertNil(registry.reserve(viewId: 2, handle: first))
     registry.invalidate()?()
     XCTAssertEqual(closed, 1)
-    XCTAssertTrue(registry.beginScan(second))
+    XCTAssertTrue(registry.beginScan(second, purpose: .requestReview))
     let replacement = registry.reserve(viewId: 1, handle: second)!
     XCTAssertTrue(registry.attach(replacement) { closed += 1 })
     XCTAssertFalse(registry.isActive(old))
@@ -1773,7 +1993,7 @@ final class VaultTests: XCTestCase {
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     let existing = nativeJSON(["op": "scanbegin", "account": fixture("account-export", "cbor").hex])["handle"] as! String
-    XCTAssertTrue(registry.beginScan(existing))
+    XCTAssertTrue(registry.beginScan(existing, purpose: .requestReview))
     onMain { owner.start(id: "rejected") { XCTAssertEqual($0.failure, .busy) } }
     XCTAssertTrue(keychain.readPolicies.isEmpty)
     XCTAssertEqual(nativeJSON(["op": "cancel", "handle": existing])["ok"] as? Bool, true)
@@ -1960,7 +2180,7 @@ final class VaultTests: XCTestCase {
                            sessions: FaultVaultSessions, now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
                            foreground: @escaping () -> Bool = { true }, revoke: @escaping (String) -> Void = { _ in }) -> IOSVaultReviewScan {
     IOSVaultReviewScan(coordinator: coordinator, now: now, foreground: foreground,
-      cameraOccupied: { registry.hasOwner }, registerCamera: registry.beginScan,
+      cameraOccupied: { registry.hasOwner }, registerCamera: { registry.beginScan($0, purpose: .requestReview) },
       clearCamera: { registry.clearHandle($0)?() }, cancelNative: sessions.cancelHandle, revoke: revoke)
   }
 

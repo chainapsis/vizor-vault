@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'data/account_service.dart';
+import 'data/address_service.dart';
 import 'data/camera_service.dart';
 import 'data/native_service.dart';
 import 'data/recovery_service.dart';
@@ -28,6 +29,8 @@ class SealApp extends StatefulWidget {
     this.accountService,
     this.reviewScanService,
     this.requestCameraService,
+    this.addressService,
+    this.addressCameraService,
   });
 
   final SealController controller;
@@ -38,6 +41,8 @@ class SealApp extends StatefulWidget {
   final AccountService? accountService;
   final ReviewScanService? reviewScanService;
   final CameraService? requestCameraService;
+  final AddressService? addressService;
+  final CameraService? addressCameraService;
 
   @override
   State<SealApp> createState() => _SealAppState();
@@ -51,6 +56,8 @@ class _SealAppState extends State<SealApp> with WidgetsBindingObserver {
     accountService: widget.accountService,
     reviewScanService: widget.reviewScanService,
     requestCameraService: widget.requestCameraService,
+    addressService: widget.addressService,
+    addressCameraService: widget.addressCameraService,
     waitForHiddenFrame: () => WidgetsBinding.instance.endOfFrame,
     initialStage: widget.startInSyntheticReview
         ? AppStage.syntheticReview

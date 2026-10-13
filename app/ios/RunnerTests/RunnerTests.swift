@@ -31,7 +31,8 @@ class RunnerTests: XCTestCase {
         emitted.append(response)
         deliveryCompletions.append(delivered)
       },
-      stop: { stops += 1 }
+      stop: { stops += 1 },
+      stopAddress: { $0() }
     )
 
     coordinator.receive("ur:bytes/first") { releases += 1 }
@@ -63,7 +64,8 @@ class RunnerTests: XCTestCase {
         emitted.append(response)
         delivered()
       },
-      stop: { stops += 1 }
+      stop: { stops += 1 },
+      stopAddress: { $0() }
     )
 
     coordinator.receive("ur:bytes/final")
@@ -79,7 +81,8 @@ class RunnerTests: XCTestCase {
         emitted.append(response)
         delivered()
       },
-      stop: { stops += 1 }
+      stop: { stops += 1 },
+      stopAddress: { $0() }
     )
     var lateReleases = 0
     lateCoordinator.receive("ur:bytes/late") { lateReleases += 1 }
@@ -101,7 +104,8 @@ class RunnerTests: XCTestCase {
         emitted.append(response)
         delivered()
       },
-      stop: { stops += 1 }
+      stop: { stops += 1 },
+      stopAddress: { $0() }
     )
 
     coordinator.receive("ur:bytes/café")
@@ -111,6 +115,36 @@ class RunnerTests: XCTestCase {
       try! JSONSerialization.jsonObject(with: emitted[0]) as? [String: Any]
     )
     XCTAssertEqual(object["error"] as? String, "camera_invalid_frame")
+  }
+
+  func testAddressAcceptanceReleasesFrameAndWaitsForActualStopBeforeDelivery() {
+    let handle = String(repeating: "a", count: 64)
+    let accepted = try! JSONSerialization.data(withJSONObject: ["ok": true, "handle": handle, "status": "addressAccepted"])
+    var finishStop: (() -> Void)?
+    var releases = 0, deliveries = 0
+    let coordinator = IOSQrFrameCoordinator(submit: { _, done in done(accepted) },
+      emit: { _, done in deliveries += 1; done() }, stop: { XCTFail("Address needs acknowledged stop") },
+      stopAddress: { finishStop = $0 })
+    coordinator.receive("plain-public-address") { releases += 1 }
+    XCTAssertEqual(releases, 1)
+    XCTAssertEqual(deliveries, 0)
+    finishStop?()
+    XCTAssertEqual(deliveries, 1)
+    finishStop?()
+    XCTAssertEqual(deliveries, 1)
+  }
+
+  func testAddressStopCompletionAfterLifecycleInvalidationCannotDeliverAcceptance() {
+    let accepted = try! JSONSerialization.data(withJSONObject: ["ok": true, "handle": String(repeating: "a", count: 64), "status": "addressAccepted"])
+    var finishStop: (() -> Void)?
+    var deliveries = 0, releases = 0
+    let coordinator = IOSQrFrameCoordinator(submit: { _, done in done(accepted) },
+      emit: { _, _ in deliveries += 1 }, stop: {}, stopAddress: { finishStop = $0 })
+    coordinator.receive("plain-public-address") { releases += 1 }
+    coordinator.invalidate()
+    finishStop?()
+    XCTAssertEqual(releases, 1)
+    XCTAssertEqual(deliveries, 0)
   }
 
   func testQrFrameAdmissionAllowsOnlyOneFrameUntilReleaseAndNeverReopensAfterClose() {

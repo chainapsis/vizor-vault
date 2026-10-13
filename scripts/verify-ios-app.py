@@ -13,7 +13,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.chainapsis.seal.e2e"
-REQUIRED_TEST = "AppFlowUITests/testNativeRecoveryAccountAndProtectedRequestReview()"
+REQUIRED_TEST = "AppFlowUITests/testNativeRecoveryAccountSigningAndReceiveAddressOwnership()"
 
 
 def run(command, timeout=60, optional=False):
@@ -30,7 +30,7 @@ def identity(bundle):
     files = sorted(path for path in bundle.rglob("*") if path.is_file())
     if any(path.is_symlink() for path in bundle.rglob("*")):
         raise RuntimeError("App evidence cannot follow a bundle symlink")
-    if not (bundle / "seal-app-e2e/request-frames.json").is_file():
+    if not (bundle / "seal-app-e2e/request-frames.json").is_file() or not (bundle / "seal-app-e2e/receive-qr-decoded.json").is_file():
         raise RuntimeError("Installed app has no bounded test QR input")
     return {str(path.relative_to(bundle)): hashlib.sha256(path.read_bytes()).hexdigest() for path in files}
 
@@ -42,7 +42,7 @@ def source_identity():
     files += [ROOT / name for name in (".fvmrc", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "app/pubspec.yaml", "app/pubspec.lock",
               "app/ios/Runner.xcodeproj/project.pbxproj", "app/ios/Runner.xcodeproj/xcshareddata/xcschemes/RunnerAppE2E.xcscheme",
               "scripts/verify-ios-app.py", "scripts/prepare-ios-app-e2e.py", "scripts/verify-android-recovery.py",
-              "scripts/verify-ios-native-vault.py", "scripts/decode-qr-raster.swift")]
+              "scripts/verify-ios-native-vault.py", "scripts/decode-qr-raster.swift", "scripts/receive-address-qr.swift")]
     return {str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(set(files))}
 
 
@@ -74,13 +74,14 @@ def verify_test_result(summary, tests, simulator):
 
 
 def verify_native_evidence(evidence):
-    if set(evidence) != {"schema", "captures", "nativeCreations", "protectedReads", "cameraAuthorization"} or evidence["schema"] != "seal.ios-app-review.v1":
+    if set(evidence) != {"schema", "captures", "addressCaptures", "nativeCreations", "protectedReads", "cameraAuthorization"} or evidence["schema"] != "seal.ios-app-review.v1":
         raise RuntimeError("Invalid iOS app evidence schema")
-    for key, value in {"nativeCreations": 1, "protectedReads": 5, "cameraAuthorization": 3}.items():
+    for key, value in {"nativeCreations": 1, "protectedReads": 9, "cameraAuthorization": 3}.items():
         if type(evidence[key]) is not int or evidence[key] != value:
             raise RuntimeError("Expected native creation, fresh protected reads and authorized camera")
-    checker = runpy.run_path(str(ROOT / "scripts/verify-android-recovery.py"))["verify_native_review_captures"]
-    checker(evidence["captures"])
+    checkers = runpy.run_path(str(ROOT / "scripts/verify-android-recovery.py"))
+    checkers["verify_native_review_captures"](evidence["captures"])
+    checkers["verify_native_address_captures"](evidence["addressCaptures"])
 
 
 def main():
@@ -158,6 +159,9 @@ def main():
     evidence = json.loads(evidence_file.read_text())
     verify_native_evidence(evidence)
     shutil.copyfile(evidence_file, current / "native-evidence.json")
+    addresses = after / "seal-app-e2e/receive-qr-decoded.json"
+    runpy.run_path(str(ROOT / "scripts/verify-android-recovery.py"))["verify_address_qr_input"](json.loads(addresses.read_text()))
+    shutil.copyfile(addresses, current / "receive-qr-decoded.json")
     shutil.copyfile(after / "seal-app-e2e/request-frames.json", current / "request-frames.json")
     run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-vault-request-frames", current / "request-frames.json"], timeout=180)
     signed_response = data_path / "Documents/seal-app-e2e-signed-response.cbor"
@@ -172,6 +176,11 @@ def main():
     export_attachment = runpy.run_path(str(ROOT / "scripts/verify-ios-native-vault.py"))["attachment"]
     pixels = export_attachment(result, REQUIRED_TEST, "*app-signed-response*", 16 * 1024 * 1024)
     (signed_qr / "frame-000.png").write_bytes(pixels)
+    for name in ("rotated_external", "internal_change", "other_account"):
+        capture = export_attachment(result, REQUIRED_TEST, f"*app-address-{name}*", 16 * 1024 * 1024)
+        if not capture.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise RuntimeError("Address app capture is not PNG")
+        (current / f"address-{name}.png").write_bytes(capture)
     run(["swift", ROOT / "scripts/decode-qr-raster.swift", signed_qr], timeout=180)
     run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-response-frames",
          signed_qr / "decoded-frames.json", app_response], timeout=180)
@@ -192,6 +201,10 @@ def main():
               "syntheticCustodyOnly": True,
               "notEstablished": ["LocalAuthentication or system Keychain custody", "AVFoundation sensor capture or pixel decoding",
                                  "physical privacy/distribution", "runtime network isolation", "private Vizor integration"]}
+    report["verified"] += ["plain-address QR pixels independently decoded by macOS Vision",
+                           "native address purpose and stop acknowledgement before fresh protected read",
+                           "actual Flutter address authentication denial then external, internal-change and not-owned results",
+                           "full canonical address and fixed profile displayed before hidden ACK and locked Home"]
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     print("iOS Flutter recovery, account, review and signing/response QR passed; synthetic custody and injected UR frames only.")
     print(f"Evidence: {output / 'report.json'}")

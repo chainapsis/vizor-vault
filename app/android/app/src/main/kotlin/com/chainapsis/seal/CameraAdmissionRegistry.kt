@@ -1,10 +1,13 @@
 package com.chainapsis.seal
 
+internal enum class CameraPurpose { REQUEST_REVIEW, RECEIVE_ADDRESS }
+
 internal data class CameraAdmission(
     val token: Long,
     val viewId: Int,
     val handle: String,
     val generation: Long,
+    val purpose: CameraPurpose,
 )
 
 internal class CameraAdmissionRegistry {
@@ -17,16 +20,18 @@ internal class CameraAdmissionRegistry {
     private var generation = 0L
     private var nextToken = 1L
     private var scanHandle: String? = null
+    private var purpose = CameraPurpose.REQUEST_REVIEW
     private var entry: Entry? = null
 
     val hasOwner: Boolean get() = synchronized(lock) { scanHandle != null || entry != null }
 
-    fun beginScan(handle: String): Boolean =
+    fun beginScan(handle: String, purpose: CameraPurpose): Boolean =
         synchronized(lock) {
             if (!CameraFramePolicy.isValidHandle(handle) || scanHandle != null || entry != null) {
                 return@synchronized false
             }
             scanHandle = handle
+            this.purpose = purpose
             true
         }
 
@@ -35,7 +40,7 @@ internal class CameraAdmissionRegistry {
             if (scanHandle != handle || entry != null || !CameraFramePolicy.isValidHandle(handle)) {
                 return@synchronized null
             }
-            val admission = CameraAdmission(nextToken++, viewId, handle, generation)
+            val admission = CameraAdmission(nextToken++, viewId, handle, generation, purpose)
             entry = Entry(admission)
             admission
         }

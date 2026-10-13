@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'native_service.dart';
 
-enum PrivateOperation { account, reviewScan }
+enum PrivateOperation { account, reviewScan, addressScan }
 
 String newPrivateOperationId() {
   final random = Random.secure();
@@ -34,6 +34,7 @@ class PrivacyRevocation {
     final kind = switch (arguments['kind']) {
       'account' => PrivateOperation.account,
       'reviewScan' => PrivateOperation.reviewScan,
+      'addressScan' => PrivateOperation.addressScan,
       _ => null,
     };
     return kind == null
