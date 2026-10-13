@@ -43,6 +43,8 @@ pub const MAX_PCZT_BYTES: usize = 64 * 1024;
 pub const MAX_ACTIONS: usize = 16;
 pub const G1_ACTIONS: usize = 2;
 pub const ACCOUNT_INDEX: u32 = 0;
+/// Software bound for the supported canonical single-Orchard address profile.
+pub const MAX_RECEIVE_ADDRESS_BYTES: usize = 128;
 
 fn network_params(network: NetworkId) -> Network {
     match network {
@@ -463,6 +465,42 @@ pub fn validate_orchard_only_address(
     seed: &[u8],
 ) -> Result<AddressOwnership, Error> {
     validate_seed(seed)?;
+    let receiver = decode_orchard_only_address(network, encoded)?;
+    let sk = derive_spending_key(network, seed)?;
+    let fvk = FullViewingKey::from(&sk);
+    let (scope, diversifier_index) =
+        if let Some(j) = fvk.to_ivk(Scope::External).diversifier_index(&receiver) {
+            (AddressScope::External, *j.as_bytes())
+        } else if let Some(j) = fvk.to_ivk(Scope::Internal).diversifier_index(&receiver) {
+            (AddressScope::Internal, *j.as_bytes())
+        } else {
+            return Err(Error::AddressNotOwned);
+        };
+
+    Ok(AddressOwnership {
+        network,
+        address: encoded.to_owned(),
+        scope,
+        diversifier_index,
+    })
+}
+
+/// Checks a plain canonical address before any platform protected-key access.
+/// Payment URIs, normalization and additional receiver types are unsupported.
+pub fn validate_orchard_only_address_format(
+    network: NetworkId,
+    encoded: &str,
+) -> Result<(), Error> {
+    if encoded.is_empty() || encoded.len() > MAX_RECEIVE_ADDRESS_BYTES || !encoded.is_ascii() {
+        return Err(Error::InvalidAddress);
+    }
+    decode_orchard_only_address(network, encoded).map(|_| ())
+}
+
+fn decode_orchard_only_address(
+    network: NetworkId,
+    encoded: &str,
+) -> Result<orchard::Address, Error> {
     let params = network_params(network);
     let decoded = ZcashAddress::decode(&params, encoded).ok_or(Error::InvalidAddress)?;
     if decoded.encode(&params) != encoded {
@@ -475,24 +513,7 @@ pub fn validate_orchard_only_address(
     if ua.has_transparent() || ua.has_sapling() || !ua.unknown().is_empty() {
         return Err(Error::UnsupportedReceiverSet);
     }
-    let receiver = ua.orchard().ok_or(Error::UnsupportedReceiverSet)?;
-    let sk = derive_spending_key(network, seed)?;
-    let fvk = FullViewingKey::from(&sk);
-    let (scope, diversifier_index) =
-        if let Some(j) = fvk.to_ivk(Scope::External).diversifier_index(receiver) {
-            (AddressScope::External, *j.as_bytes())
-        } else if let Some(j) = fvk.to_ivk(Scope::Internal).diversifier_index(receiver) {
-            (AddressScope::Internal, *j.as_bytes())
-        } else {
-            return Err(Error::AddressNotOwned);
-        };
-
-    Ok(AddressOwnership {
-        network,
-        address: encoded.to_owned(),
-        scope,
-        diversifier_index,
-    })
+    ua.orchard().copied().ok_or(Error::UnsupportedReceiverSet)
 }
 
 struct Analysis {

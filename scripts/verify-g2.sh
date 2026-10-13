@@ -20,6 +20,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   cargo clippy --locked -p seal-mobile --all-targets -- -D warnings
   cargo build --locked -p seal-mobile --target-dir "$task_root/target"
   python3 scripts/check-mobile-abi.py
+  python3 scripts/check-mobile-address.py
   python3 scripts/check-mobile-boundary.py
   python3 scripts/check-signer-boundary.py
   cargo run --locked -p seal-test-host -- verify-vault-response artifacts/mobile-response.cbor

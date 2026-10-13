@@ -14,3 +14,10 @@ cargo run --locked -p seal-test-host -- verify-vault-response artifacts/mobile-r
 Proofs and signatures can vary when regenerated. The ABI test restores and confirms the public phrase, obtains the canonical native vault record, and produces a fresh response. The independent host verifies that response against the exact checked-in request and original proved PCZT. No precomputed response substitutes for signing.
 
 `request-frames.json` is the bounded public UR input generated from the exact request by `vault-request-qr-fixture`; only the native test bundle includes it. `response-display.cbor` and `response-display.json` capture a fresh actual native-vault signing response and its exact-lease QR matrices for deterministic Flutter layout tests. The latter pair passed independent raster decoding, exact CBOR reassembly and original-PCZT verification through `scripts/verify-response-qr.py`. Its randomized signature can differ from `response.cbor`; both bind the same original request and transaction effects. These auxiliary fixtures are not production assets, platform authentication or app signing evidence. No precomputed response is used by the production signing path.
+
+`receive-addresses.json` is deterministic and separate from the proved-transaction manifest. The `vault-receive-fixture` host command derives default, rotated and maximum-diversifier external addresses and an internal change address from the original account-export UFVK. Its two not-owned cases use the original transaction recipient from another seed and account 1 of this public BIP39 seed. A host test regenerates the exact six-case JSON from those inputs. The native ABI lane restores/confirms the public phrase independently, validates each plain canonical UA, distinguishes external/internal/not-owned ownership and checks exact one-use cancellation. These are native primitive checks; platform protected retrieval, app camera presentation and physical exchange require separate evidence.
+
+```bash
+cargo run --locked -p seal-test-host -- vault-receive-fixture artifacts/receive-addresses-regenerated.json
+python3 scripts/check-mobile-address.py
+```

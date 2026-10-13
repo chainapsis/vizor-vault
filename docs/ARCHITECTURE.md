@@ -156,6 +156,8 @@ Decode an Orchard-only UA and require canonical re-encoding and the supported re
 
 This operation does not require the Vizor wallet database or its current address state. Both default and rotating addresses use the same key-derivation verification. The initial support scope excludes UAs for a different network or account and UAs containing transparent, Sapling, or unknown receivers.
 
+The native mobile primitive now reserves a one-use address owner before key access, preflights a plain canonical UA and verifies it against the authenticated canonical vault record. It distinguishes external, internal/change and not-owned results and preserves the original 120-second deadline. Internal ownership does not certify a supported receive address. Host C ABI and regenerated public vectors exercise these boundaries; native protected retrieval, the app camera/result flow and private companion composition remain unconnected. See [G2_MOBILE.md](G2_MOBILE.md#native-receive-address-verification-primitive).
+
 ## Resource and Parser Boundaries
 
 Define separate limits for QR fragment count, cumulative bytes, decoded PCZT size, action count, nesting/allocation, parsing work, and session timeout. G1 creates measurable provisional software limits and adversarial fixtures. G3 revalidates the limits with real cameras and supported devices. Classify unknown and proprietary fields as required, safely ignorable, or dangerous based on the actual PCZT specification.

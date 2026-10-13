@@ -36,6 +36,16 @@ fn main() -> ExitCode {
 fn run() -> Result<()> {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
+        Some("vault-receive-fixture") => {
+            let destination = args
+                .next()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("fixtures/native-vault/receive-addresses.json"));
+            if args.next().is_some() {
+                bail!("usage: seal-test-host vault-receive-fixture [destination]");
+            }
+            seal_test_host::receive_fixture::write_fixture(&destination)
+        }
         Some("vault-fixture") => {
             let destination = args
                 .next()

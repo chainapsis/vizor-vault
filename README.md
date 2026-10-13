@@ -16,6 +16,8 @@ Android additionally decodes its actual account QR pixels to the original public
 
 A separate bounded inventory service observes only public native storage/key metadata without protected retrieval or prompts. Its `locked` state is not authentication, payload validation or a supported-device claim; unknown or inconsistent observations fail closed.
 
+Receive-address verification also has a native-only one-use C/JNI primitive. It reserves ownership before key access, validates a plain canonical Orchard-only UA and distinguishes default/rotated external addresses, internal change and not-owned addresses against the confirmed vault. Tests regenerate six public vectors and exercise the actual C ABI, exact cancellation and deadlines. Its protected platform retrieval and app camera/result flow remain unconnected; this is separate from the existing app signing evidence.
+
 - [Architecture and QR contract](docs/ARCHITECTURE.md): companion/signer responsibilities, validation boundaries, and proposed modules.
 - [Security and key lifecycle](docs/SECURITY.md): trust assumptions, custody, backup, recovery, installation, and updates.
 - [G1 reference contract](docs/G1_REFERENCE.md): pinned compatibility baseline, supported software profile, assurance matrix, transport, and native boundary.

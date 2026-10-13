@@ -24,6 +24,94 @@ impl Drop for NativeBuffer {
     }
 }
 
+fn address_bytes(
+    env: &JNIEnv<'_>,
+    array: &JByteArray<'_>,
+) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+    let count = env
+        .get_array_length(array)
+        .map_err(|_| SealNativeStatus::InvalidInput)? as usize;
+    if !(1..=seal_core::MAX_RECEIVE_ADDRESS_BYTES).contains(&count) {
+        return Err(SealNativeStatus::InvalidInput);
+    }
+    env.convert_byte_array(array)
+        .map(Zeroizing::new)
+        .map_err(|_| SealNativeStatus::InvalidInput)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginAddressScan<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        vault_api::deliver_scan_handle(
+            seal_address_scan_begin(),
+            |status, handle| native_packet(&env, status, handle),
+            |handle| seal_native_cancel_handle(handle),
+        )
+        .unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_validateAddressCandidate<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    address: JByteArray<'local>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        match address_bytes(&env, &address) {
+            // SAFETY: Bounded zeroizing address storage outlives the native call.
+            Ok(bytes) => unsafe { seal_address_validate_candidate(bytes.as_ptr(), bytes.len()) },
+            Err(status) => status,
+        }
+    }))
+    .unwrap_or(SealNativeStatus::Internal) as jint
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_verifyVaultAddress<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    handle: JByteArray<'local>,
+    payload: JByteArray<'local>,
+    address: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(handle) = native_token(&env, &handle) else {
+            return ptr::null_mut();
+        };
+        let result = match (
+            fixed_bytes::<PAYLOAD_BYTES>(&env, &payload),
+            address_bytes(&env, &address),
+        ) {
+            // SAFETY: Both owned zeroizing inputs remain immutable through return.
+            (Ok(payload), Ok(address)) => unsafe {
+                seal_vault_verify_address(
+                    handle,
+                    payload.as_ptr(),
+                    payload.len(),
+                    address.as_ptr(),
+                    address.len(),
+                )
+            },
+            (Err(status), _) | (_, Err(status)) => {
+                address_api::SealAddressVerificationResult::failure(status)
+            }
+        };
+        address_api::deliver_address_result(
+            result,
+            handle,
+            |status, packet| native_packet(&env, status, packet),
+            |handle| seal_native_cancel_handle(handle),
+        )
+        .unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultBeginReviewScan<'local>(
     env: JNIEnv<'local>,

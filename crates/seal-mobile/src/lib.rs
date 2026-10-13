@@ -1,10 +1,15 @@
 //! Shared mobile request owner and separate JSON/direct-native boundaries.
 
+mod address_api;
 mod display;
 mod native_api;
 #[cfg(target_os = "android")]
 mod vault_android;
 mod vault_api;
+pub use address_api::{
+    SealAddressVerificationResult, seal_address_scan_begin, seal_address_validate_candidate,
+    seal_vault_verify_address,
+};
 pub use native_api::{
     SealNativeBinding, SealNativeDisplayResult, SealNativeFinishResult, SealNativeLeaseResult,
     SealNativeStatus, SealNativeToken, seal_native_abort, seal_native_begin,
@@ -88,6 +93,7 @@ struct ScanningSession {
 enum SessionState {
     #[default]
     Idle,
+    Address(address_api::AddressSession),
     Scanning(ScanningSession),
     Reviewing(PendingSession),
     Authorizing(native_api::AuthorizingSession),
@@ -418,6 +424,9 @@ impl SessionOwner {
     fn is_expired(&self, now: Instant) -> bool {
         match &self.state {
             SessionState::Idle => false,
+            SessionState::Address(address) => {
+                now.saturating_duration_since(address.opened_at) >= SESSION_TIMEOUT
+            }
             SessionState::Scanning(scanning) => {
                 now.saturating_duration_since(scanning.opened_at) >= SESSION_TIMEOUT
             }
@@ -445,6 +454,7 @@ impl SessionOwner {
     fn active_handle(&self) -> Option<[u8; HANDLE_BYTES]> {
         match &self.state {
             SessionState::Idle => None,
+            SessionState::Address(address) => Some(address.handle),
             SessionState::Scanning(scanning) => Some(scanning.handle),
             SessionState::Reviewing(pending) => Some(pending.handle),
             SessionState::Authorizing(pending) => Some(pending.handle),

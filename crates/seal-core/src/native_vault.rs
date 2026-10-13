@@ -29,6 +29,14 @@ pub enum VaultError {
     SigningFailed,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum VaultAddressError {
+    InvalidAddress,
+    UnsupportedReceiverSet,
+    NotOwned,
+    DerivationFailed,
+}
+
 /// Owns a phrase only while a native backup-confirmation screen is active.
 pub struct VaultDraft {
     material: VaultMaterial,
@@ -210,10 +218,27 @@ impl VaultMaterial {
         Ok(material)
     }
 
-    pub fn verify_address(&self, address: &str) -> Result<crate::AddressOwnership, VaultError> {
-        let seed = self.seed()?;
-        crate::validate_orchard_only_address(NetworkId::Testnet, address, seed.as_slice())
-            .map_err(|_| VaultError::DerivationFailed)
+    pub fn verify_address(
+        &self,
+        address: &str,
+    ) -> Result<crate::AddressOwnership, VaultAddressError> {
+        crate::validate_orchard_only_address_format(NetworkId::Testnet, address).map_err(
+            |error| match error {
+                crate::Error::UnsupportedReceiverSet => VaultAddressError::UnsupportedReceiverSet,
+                _ => VaultAddressError::InvalidAddress,
+            },
+        )?;
+        let seed = self
+            .seed()
+            .map_err(|_| VaultAddressError::DerivationFailed)?;
+        crate::validate_orchard_only_address(NetworkId::Testnet, address, seed.as_slice()).map_err(
+            |error| match error {
+                crate::Error::AddressNotOwned => VaultAddressError::NotOwned,
+                crate::Error::UnsupportedReceiverSet => VaultAddressError::UnsupportedReceiverSet,
+                crate::Error::InvalidAddress => VaultAddressError::InvalidAddress,
+                _ => VaultAddressError::DerivationFailed,
+            },
+        )
     }
 
     /// Consumes the exact operation; the seed never leaves this module.
@@ -249,6 +274,34 @@ pub fn english_word(index: u16) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn address_errors_preserve_not_owned_and_unsupported_types() {
+        let vault = confirmed(&synthetic_words());
+        let vectors: serde_json::Value = serde_json::from_slice(include_bytes!(
+            "../../../fixtures/native-vault/receive-addresses.json"
+        ))
+        .unwrap();
+        for case in vectors["cases"].as_array().unwrap() {
+            let result = vault.verify_address(case["address"].as_str().unwrap());
+            match case["ownership"].as_str().unwrap() {
+                "external" => assert_eq!(result.unwrap().scope, crate::AddressScope::External),
+                "internal" => assert_eq!(result.unwrap().scope, crate::AddressScope::Internal),
+                "not_owned" => assert_eq!(result.err(), Some(VaultAddressError::NotOwned)),
+                _ => unreachable!(),
+            }
+        }
+        assert_eq!(
+            vault
+                .verify_address("tmHQF7bVtsvvFHtLjR2SWUAhKQTSbpNozsc")
+                .err(),
+            Some(VaultAddressError::UnsupportedReceiverSet)
+        );
+        assert_eq!(
+            vault.verify_address("not an address").err(),
+            Some(VaultAddressError::InvalidAddress)
+        );
+    }
 
     fn synthetic_words() -> [u16; WORD_COUNT] {
         // Published BIP39 entropy-zero vector: 23 times abandon, then art.

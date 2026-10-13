@@ -95,6 +95,30 @@ typedef struct SealVaultScanResult {
 } SealVaultScanResult;
 SealVaultScanResult seal_vault_begin_review_scan(const uint8_t *input, size_t len);
 
+/* Plain canonical Testnet Orchard-only UA, 1..128 bytes; no URI/normalization.
+ * Begin reserves camera ownership without key access. Candidate validation is
+ * stateless. Verification consumes the exact address handle once after fresh
+ * protected retrieval; it cannot authorize spending. Cancel with the exact
+ * originating handle. The original 120-second deadline is never renewed. */
+SealVaultScanResult seal_address_scan_begin(void);
+uint32_t seal_address_validate_candidate(const uint8_t *input, size_t len);
+typedef struct SealAddressVerificationResult {
+  uint32_t status;
+  uint32_t ownership; /* 1 external, 2 internal/change, 3 not owned */
+  uint32_t address_len;
+  uint8_t canonical_address[128];
+} SealAddressVerificationResult;
+/* Failure fields and unused address tail are zero. A successful not-owned
+ * result is not a verified receive address. Internal ownership is distinct.
+ * Invalid inputs rejected before claim leave the owner intact. Every platform
+ * terminal path must cancel this exact handle and confirm status 0, 2 or 5;
+ * unknown cleanup is a sticky custody fault, never a generic reset fallback.
+ * Both borrowed inputs remain unchanged for this call; erase native protected
+ * bytes and owned result copies after use. No UFVK/diversifier index is returned. */
+SealAddressVerificationResult seal_vault_verify_address(SealNativeToken handle,
+    const uint8_t *payload, size_t payload_len,
+    const uint8_t *address, size_t address_len);
+
 #ifdef __cplusplus
 }
 #endif
