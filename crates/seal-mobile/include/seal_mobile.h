@@ -85,6 +85,28 @@ uint32_t seal_vault_abort(SealNativeToken token);
 SealNativeFinishResult seal_vault_export(const uint8_t *input, size_t len);
 uint32_t seal_vault_validate(const uint8_t *input, size_t len);
 
+/* Native-only phrase viewing, distinct from draft/signing capabilities.
+ * Begin is keyless. Fresh protected retrieval is the platform caller's duty.
+ * The exact owner is consumed once, with an original 120-second deadline. */
+typedef struct SealPhraseBeginResult {
+  uint32_t status;
+  SealNativeToken handle;
+} SealPhraseBeginResult;
+SealPhraseBeginResult seal_phrase_reveal_begin(void);
+/* Caller-owned output avoids returning a secret struct by value. Success writes
+ * exactly 24 big-endian u16 English word indices (each <2048). The 48-byte
+ * output is exclusively writable during the call, with no concurrent access,
+ * and must not overlap the borrowed 80-byte protected payload.
+ * Valid output is zeroed before every failure. Null/wrong-size output is never
+ * written. Wrong handle/input size preserves the owner; failure after claim
+ * consumes it. No seed, full phrase string, or Flutter/JSON getter is exposed.
+ * Erase caller output and protected bytes on every path. The platform must
+ * suppress late results, shield and erase displayed words by the original
+ * deadline, then confirm exact cancellation with status 0, 2 or 5. Core expiry
+ * cannot retract bytes already returned to native memory. */
+uint32_t seal_vault_reveal_phrase(SealNativeToken handle,
+    const uint8_t *payload, size_t payload_len, uint8_t *output, size_t output_len);
+
 /* Viewing only: distinct from a draft token or signing authorization lease.
  * Consumes no transaction and exposes no account or protected payload bytes.
  * Native callers must transfer custody resources without resetting the adopted

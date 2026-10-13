@@ -40,6 +40,64 @@ fn address_bytes(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginPhraseReveal<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = seal_phrase_reveal_begin();
+        phrase_api::deliver_phrase_packet(
+            result.status,
+            result.handle,
+            &result.handle.bytes,
+            |status, packet| native_packet(&env, status, packet),
+            |handle| seal_native_cancel_handle(handle),
+        )
+        .unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_revealVaultPhrase<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    handle: JByteArray<'local>,
+    payload: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(handle) = native_token(&env, &handle) else {
+            return ptr::null_mut();
+        };
+        let mut words = Zeroizing::new([0u8; 48]);
+        let status = match fixed_bytes::<PAYLOAD_BYTES>(&env, &payload) {
+            // SAFETY: Separate exact owned input and output outlive this call.
+            Ok(payload) => unsafe {
+                seal_vault_reveal_phrase(
+                    handle,
+                    payload.as_ptr(),
+                    payload.len(),
+                    words.as_mut_ptr(),
+                    words.len(),
+                )
+            },
+            Err(status) => status,
+        };
+        // Both the temporary packet and words are zeroized after JNI copies
+        // into its native-only Java array. The Kotlin owner must erase that copy.
+        phrase_api::deliver_phrase_packet(
+            status,
+            handle,
+            words.as_slice(),
+            |status, packet| native_packet(&env, status, packet),
+            |handle| seal_native_cancel_handle(handle),
+        )
+        .unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginAddressScan<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,

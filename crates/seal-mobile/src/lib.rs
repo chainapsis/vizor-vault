@@ -3,6 +3,7 @@
 mod address_api;
 mod display;
 mod native_api;
+mod phrase_api;
 #[cfg(target_os = "android")]
 mod vault_android;
 mod vault_api;
@@ -15,6 +16,7 @@ pub use native_api::{
     SealNativeStatus, SealNativeToken, seal_native_abort, seal_native_begin,
     seal_native_cancel_handle, seal_native_finish, seal_native_render_response, seal_native_status,
 };
+pub use phrase_api::{SealPhraseBeginResult, seal_phrase_reveal_begin, seal_vault_reveal_phrase};
 pub use vault_api::{
     SealVaultScanResult, seal_vault_abort, seal_vault_begin_review_scan, seal_vault_challenge,
     seal_vault_confirm, seal_vault_create, seal_vault_dictionary, seal_vault_export,
@@ -93,6 +95,7 @@ struct ScanningSession {
 enum SessionState {
     #[default]
     Idle,
+    Phrase(phrase_api::PhraseSession),
     Address(address_api::AddressSession),
     Scanning(ScanningSession),
     Reviewing(PendingSession),
@@ -424,6 +427,9 @@ impl SessionOwner {
     fn is_expired(&self, now: Instant) -> bool {
         match &self.state {
             SessionState::Idle => false,
+            SessionState::Phrase(phrase) => {
+                now.saturating_duration_since(phrase.opened_at) >= SESSION_TIMEOUT
+            }
             SessionState::Address(address) => {
                 now.saturating_duration_since(address.opened_at) >= SESSION_TIMEOUT
             }
@@ -454,6 +460,7 @@ impl SessionOwner {
     fn active_handle(&self) -> Option<[u8; HANDLE_BYTES]> {
         match &self.state {
             SessionState::Idle => None,
+            SessionState::Phrase(phrase) => Some(phrase.handle),
             SessionState::Address(address) => Some(address.handle),
             SessionState::Scanning(scanning) => Some(scanning.handle),
             SessionState::Reviewing(pending) => Some(pending.handle),

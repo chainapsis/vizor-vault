@@ -36,6 +36,7 @@ def main():
         ["cargo", "build", "--locked", "-p", "seal-mobile"],
         ["python3", "scripts/check-mobile-abi.py"],
         ["python3", "scripts/check-mobile-address.py"],
+        ["python3", "scripts/check-mobile-phrase.py"],
         ["python3", "scripts/check-mobile-boundary.py"],
         ["python3", "scripts/check-signer-boundary.py"],
     ]

@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Exercise native-only recovery viewing using the public confirmed vault."""
+
+import ctypes
+import hashlib
+import json
+from pathlib import Path
+import runpy
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+TYPES = runpy.run_path(str(ROOT / "scripts/check-mobile-abi.py"))
+Token, Binding, Buffer, FinishResult, LeaseResult, ScanResult = (
+    TYPES[name] for name in ("Token", "Binding", "Buffer", "FinishResult", "LeaseResult", "ScanResult"))
+
+
+def main():
+    report = ROOT / "artifacts/mobile-phrase-abi.json"
+    report.unlink(missing_ok=True)
+    suffix = ".dylib" if sys.platform == "darwin" else ".so"
+    library = ctypes.CDLL(str(ROOT / "target/debug" / ("libseal_mobile" + suffix)))
+    pointer = ctypes.POINTER(ctypes.c_uint8)
+    functions = {
+        "seal_mobile_call": ([pointer, ctypes.c_size_t], Buffer),
+        "seal_mobile_free": ([Buffer], None),
+        "seal_phrase_reveal_begin": ([], ScanResult),
+        "seal_vault_reveal_phrase": ([Token, pointer, ctypes.c_size_t, pointer, ctypes.c_size_t], ctypes.c_uint32),
+        "seal_native_cancel_handle": ([Token], ctypes.c_uint32),
+        "seal_native_begin": ([Binding], LeaseResult),
+        "seal_address_scan_begin": ([], ScanResult),
+        "seal_vault_create": ([], LeaseResult),
+        "seal_vault_restore": ([pointer, ctypes.c_size_t], LeaseResult),
+        "seal_vault_challenge": ([Token], FinishResult),
+        "seal_vault_confirm": ([Token, pointer, ctypes.c_size_t], FinishResult),
+    }
+    for name, (arguments, result) in functions.items():
+        function = getattr(library, name)
+        function.argtypes, function.restype = arguments, result
+    assert ctypes.sizeof(ScanResult) == 36 and ScanResult.handle.offset == 4
+
+    def array(data):
+        return (ctypes.c_uint8 * len(data)).from_buffer_copy(data)
+
+    def erase(data):
+        ctypes.memset(data, 0, ctypes.sizeof(data))
+
+    def call(command):
+        source = array(json.dumps(command).encode())
+        result = library.seal_mobile_call(source, len(source))
+        try:
+            assert result.data and 0 < result.len <= 256 * 1024
+            return json.loads(ctypes.string_at(result.data, result.len))
+        finally:
+            library.seal_mobile_free(result)
+            erase(source)
+
+    def take(result):
+        try:
+            assert result.status == 0 and result.response.data and 0 < result.response.len <= 80
+            return array(ctypes.string_at(result.response.data, result.response.len))
+        finally:
+            library.seal_mobile_free(result.response)
+
+    def begin():
+        result = library.seal_phrase_reveal_begin()
+        assert result.status == 0 and any(result.handle.bytes)
+        return result.handle
+
+    def pending():
+        result = library.seal_phrase_reveal_begin()
+        assert result.status == 4 and not any(result.handle.bytes)
+
+    def reveal(handle, source, expected_status, length=None):
+        # Canary bytes establish the exact caller-owned output extent.
+        destination = array(b"\xa5" * 50)
+        output = ctypes.cast(ctypes.byref(destination, 1), pointer)
+        try:
+            count = len(source) if length is None and source is not None else length
+            status = library.seal_vault_reveal_phrase(handle, source, count, output, 48)
+            assert status == expected_status
+            assert destination[0] == destination[49] == 0xa5
+            if status == 0:
+                assert all(destination[index] == words[index - 1] for index in range(1, 49))
+                assert all(int.from_bytes(destination[index:index + 2], "big") < 2048 for index in range(1, 49, 2))
+            else:
+                assert not any(destination[1:49])
+        finally:
+            erase(destination)
+
+    assert call({"op": "reset"}) == {"ok": True}
+    words = array(b"\0\0" * 23 + b"\0\x66")
+    payload = None
+    try:
+        draft = library.seal_vault_restore(words, len(words))
+        assert draft.status == 0
+        pending()
+        positions = take(library.seal_vault_challenge(draft.lease))
+        answers = array(b"".join(bytes(words[position * 2:position * 2 + 2]) for position in positions))
+        try:
+            payload = take(library.seal_vault_confirm(draft.lease, answers, len(answers)))
+        finally:
+            erase(positions)
+            erase(answers)
+        assert len(payload) == 80
+        handle = begin()
+        pending()
+        assert library.seal_vault_create().status == 4
+        assert library.seal_vault_restore(words, len(words)).status == 4
+        assert library.seal_address_scan_begin().status == 4
+        binding = Binding()
+        binding.handle = handle
+        assert library.seal_native_begin(binding).status == 2
+        account = (ROOT / "fixtures/native-vault/account-export.cbor").read_bytes().hex()
+        assert call({"op": "scanbegin", "account": account}) == {"ok": False, "error": "session_pending"}
+        for operation in ("phrase", "words", "revealphrase", "reveal", "seed", "recover"):
+            assert call({"op": operation, "handle": bytes(handle.bytes).hex()}) == {"ok": False, "error": "invalid_json"}
+        reveal(Token(), payload, 2)
+        reveal(handle, None, 1, 80)
+        for count in (0, 79, 81):
+            # Wrong lengths are rejected before the protected region is read.
+            reveal(handle, payload, 1, count)
+        untouched = array(b"\xa5" * 49)
+        try:
+            assert library.seal_vault_reveal_phrase(handle, payload, len(payload), None, 48) == 1
+            for count in (0, 47, 49):
+                assert library.seal_vault_reveal_phrase(handle, payload, len(payload), untouched, count) == 1
+                assert all(byte == 0xa5 for byte in untouched)
+        finally:
+            erase(untouched)
+        reveal(handle, payload, 0)
+        reveal(handle, payload, 4)
+        pending()
+        assert library.seal_native_cancel_handle(handle) == 0
+        reveal(handle, payload, 2)
+
+        for offset in (0, 8, 10, 11, 15, 16, 48, 79):
+            bad = array(bytes(payload))
+            bad[offset] ^= 1
+            handle = begin()
+            try:
+                reveal(handle, bad, 1)
+                reveal(handle, payload, 2)
+                assert library.seal_native_cancel_handle(handle) == 2
+            finally:
+                erase(bad)
+
+        stale = begin()
+        assert library.seal_native_cancel_handle(stale) == 0
+        current = begin()
+        reveal(stale, payload, 2)
+        assert library.seal_native_cancel_handle(stale) == 2
+        reveal(current, payload, 0)
+        assert library.seal_native_cancel_handle(current) == 0
+        address = library.seal_address_scan_begin()
+        assert address.status == 0
+        pending()
+        assert library.seal_native_cancel_handle(address.handle) == 0
+        request = call({"op": "scanbegin", "account": account})
+        assert request["ok"] is True
+        pending()
+        assert call({"op": "cancel", "handle": request["handle"]}) == {"ok": True}
+    finally:
+        if payload is not None:
+            erase(payload)
+        erase(words)
+        assert call({"op": "reset"}) == {"ok": True}
+    report.parent.mkdir(exist_ok=True)
+    report.write_text(json.dumps({
+        "schema": "seal.mobile-phrase-abi.v1", "result": "passed", "syntheticOnly": True,
+        "librarySha256": hashlib.sha256(Path(library._name).read_bytes()).hexdigest(),
+        "checks": ["fixed keyless begin layout and exact caller-owned 48-byte output",
+                   "actual public confirmed vault and exact 24 BE English indices",
+                   "zero failures, output canaries and invalid output preservation",
+                   "draft/request/address mutual exclusion without spending authority",
+                   "pre-admission rejection preserves one-use owner",
+                   "corrupt profile, entropy or commitment consumes the operation",
+                   "stale reveal/cancellation preserves replacement", "no JSON phrase getter"],
+        "notEstablished": ["platform protected retrieval", "native phrase-viewing UI",
+                           "JNI runtime delivery", "real OS authentication or capture protection"],
+    }, indent=2) + "\n")
+    print("Native phrase C ABI passed; native viewing UI and platform acceptance remain separate.")
+
+
+if __name__ == "__main__":
+    main()
