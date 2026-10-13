@@ -11,6 +11,7 @@ import 'app_controller.dart';
 import 'app_theme.dart';
 import 'qr_camera.dart';
 import 'request_screen.dart';
+import 'phrase_screen.dart';
 import 'seal_screen.dart';
 
 class ProductShell extends StatelessWidget {
@@ -34,6 +35,7 @@ class ProductShell extends StatelessWidget {
         AppStage.checklist => PreparationScreen(controller: controller),
         AppStage.protection => ProtectionScreen(controller: controller),
         AppStage.accountReveal => AccountScreen(controller: controller),
+        AppStage.phraseView => PhraseScreen(controller: controller),
         AppStage.shell => MainShell(controller: controller),
         AppStage.requestReview => RequestScreen(
           controller: controller.requests,
@@ -566,10 +568,18 @@ class SecurityScreen extends StatelessWidget {
                 ? 'Vault stored on this phone'
                 : 'No confirmed vault',
             body: controller.hasLockedVault
-                ? 'Protection: ${_profileLabel(controller.inventory?.profile)}. Recovery phrase viewing requires a separate native access flow.'
+                ? 'Protection: ${_profileLabel(controller.inventory?.profile)}. Authenticate separately to view recovery words.'
                 : 'Create or restore a vault from Device protection. Recovery words stay in native controls.',
           ),
           const SizedBox(height: 16),
+          if (controller.hasLockedVault) ...[
+            OutlinedButton.icon(
+              onPressed: controller.busy ? null : controller.openPhraseView,
+              icon: const Icon(Icons.key_outlined),
+              label: const Text('View recovery words'),
+            ),
+            const SizedBox(height: 16),
+          ],
           OutlinedButton(
             onPressed: controller.busy ? null : controller.runCapabilityProbe,
             child: const Text('Inspect again'),

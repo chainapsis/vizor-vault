@@ -7,6 +7,7 @@ import '../data/address_service.dart';
 import '../data/camera_service.dart';
 import '../data/native_service.dart';
 import '../data/privacy_events.dart';
+import '../data/phrase_service.dart';
 import '../data/recovery_service.dart';
 import '../data/review_scan_service.dart';
 import '../data/vault_service.dart';
@@ -25,6 +26,7 @@ enum AppStage {
   accountReveal,
   requestReview,
   addressCheck,
+  phraseView,
 }
 
 enum AppSection { home, security, settings }
@@ -39,6 +41,7 @@ class AppController extends ChangeNotifier {
     this.signer, {
     VaultService? vaultService,
     RecoveryService? recoveryService,
+    PhraseService? phraseService,
     AccountService? accountService,
     ReviewScanService? reviewScanService,
     CameraService? requestCameraService,
@@ -49,6 +52,7 @@ class AppController extends ChangeNotifier {
     AppStage initialStage = AppStage.loading,
   }) : _vault = vaultService ?? PlatformVaultService(),
        _recovery = recoveryService ?? PlatformRecoveryService(),
+       _phrase = phraseService ?? PlatformPhraseService(),
        _account = accountService ?? PlatformAccountService(),
        _waitForHiddenFrame = waitForHiddenFrame ?? Future<void>.value,
        _accountNow = accountNow ?? _newAccountClock(),
@@ -78,6 +82,7 @@ class AppController extends ChangeNotifier {
   final AddressController addresses;
   final VaultService _vault;
   final RecoveryService _recovery;
+  final PhraseService _phrase;
   final AccountService _account;
   final Future<void> Function() _waitForHiddenFrame;
   final Duration Function() _accountNow;
@@ -92,6 +97,12 @@ class AppController extends ChangeNotifier {
   String? recoveryMessage;
   bool inventoryBusy = false;
   bool recoveryBusy = false;
+  bool phraseBusy = false;
+  bool phraseAcknowledged = false;
+  String? phraseMessage;
+  String? _phraseId;
+  int _phraseEpoch = 0;
+  bool _phraseClosing = false;
   bool accountBusy = false;
   bool accountAcknowledged = false;
   AccountDisplay? accountDisplay;
@@ -116,6 +127,7 @@ class AppController extends ChangeNotifier {
       signer.busy ||
       inventoryBusy ||
       recoveryBusy ||
+      phraseBusy ||
       accountBusy ||
       requests.busy ||
       requests.hasCleanupFault ||
@@ -149,14 +161,19 @@ class AppController extends ChangeNotifier {
       if (stage == AppStage.accountReveal && !accountBusy) {
         unawaited(closeAccountReveal());
       }
+      if (stage == AppStage.phraseView && !phraseBusy) {
+        phraseAcknowledged = false;
+      }
     } else {
       _resume?.complete();
       _resume = null;
       if (!recoveryBusy &&
+          !phraseBusy &&
           !accountBusy &&
           stage != AppStage.syntheticReview &&
           stage != AppStage.requestReview &&
           stage != AppStage.addressCheck &&
+          stage != AppStage.phraseView &&
           stage != AppStage.accountReveal) {
         unawaited(refreshInventory());
       }
@@ -169,6 +186,7 @@ class AppController extends ChangeNotifier {
         !_active ||
         inventoryBusy ||
         recoveryBusy ||
+        phraseBusy ||
         accountBusy ||
         stage == AppStage.requestReview ||
         requests.hasOwner ||
@@ -222,7 +240,8 @@ class AppController extends ChangeNotifier {
     } else if (observed.state == VaultState.locked &&
         stage != AppStage.syntheticReview &&
         stage != AppStage.requestReview &&
-        stage != AppStage.accountReveal) {
+        stage != AppStage.accountReveal &&
+        stage != AppStage.phraseView) {
       stage = AppStage.shell;
     }
     notifyListeners();
@@ -284,6 +303,127 @@ class AppController extends ChangeNotifier {
         notifyListeners();
       }
     }
+  }
+
+  void openPhraseView() {
+    if (busy ||
+        _setupCleanupFault ||
+        !hasLockedVault ||
+        stage != AppStage.shell) {
+      return;
+    }
+    phraseAcknowledged = false;
+    phraseMessage = null;
+    stage = AppStage.phraseView;
+    notifyListeners();
+  }
+
+  void acknowledgePhrase(bool value) {
+    if (busy || stage != AppStage.phraseView) return;
+    phraseAcknowledged = value;
+    notifyListeners();
+  }
+
+  Future<void> launchPhraseView() async {
+    if (busy ||
+        !hasLockedVault ||
+        !phraseAcknowledged ||
+        stage != AppStage.phraseView ||
+        _setupCleanupFault) {
+      return;
+    }
+    final epoch = ++_phraseEpoch;
+    final id = newPrivateOperationId();
+    _phraseId = id;
+    phraseBusy = true;
+    phraseAcknowledged = false;
+    phraseMessage = null;
+    notifyListeners();
+    try {
+      await signer.cancel();
+      if (_disposed || !_active || epoch != _phraseEpoch) return;
+      final outcome = await _phrase.launch(id);
+      if (_disposed || epoch != _phraseEpoch) return;
+      phraseMessage = outcome == PhraseOutcome.closed
+          ? 'Recovery words hidden.'
+          : 'Phrase viewing cancelled.';
+    } on NativeFailure catch (failure) {
+      if (_disposed || epoch != _phraseEpoch) return;
+      if (failure.code == 'vault_storage') _setupCleanupFault = true;
+      if (!PlatformPhraseService.terminalFailures.contains(failure.code) &&
+          failure.code != 'phrase_not_supported') {
+        var uncertain = false;
+        try {
+          await _phrase.cancel(id);
+        } catch (_) {
+          uncertain = true;
+        }
+        if (_disposed || epoch != _phraseEpoch) return;
+        if (uncertain) _setupCleanupFault = true;
+      }
+      phraseMessage = _setupCleanupFault
+          ? 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.'
+          : switch (failure.code) {
+              'vault_denied' => 'Device authentication was denied. Your recovery words were not shown.',
+              'vault_expired' =>
+                'Phrase viewing expired. Start again in a private space.',
+              'vault_unavailable' || 'phrase_not_supported' =>
+                'Phrase viewing is unavailable on this device.',
+              _ => 'Phrase viewing did not complete. Try again while this app is active.',
+            };
+    } catch (_) {
+      var uncertain = false;
+      try {
+        await _phrase.cancel(id);
+      } catch (_) {
+        uncertain = true;
+      }
+      if (_disposed || epoch != _phraseEpoch) return;
+      if (uncertain) _setupCleanupFault = true;
+      phraseMessage =
+          'Phrase viewing did not complete. Inspect storage before continuing.';
+    } finally {
+      if (!_disposed && epoch == _phraseEpoch) {
+        _phraseId = null;
+        while (!_disposed && epoch == _phraseEpoch) {
+          if (!_active) {
+            _resume ??= Completer<void>();
+            await _resume!.future;
+          }
+          if (_disposed || epoch != _phraseEpoch || await _readInventory()) {
+            break;
+          }
+        }
+        if (!_disposed && epoch == _phraseEpoch) {
+          phraseBusy = false;
+          if (_setupCleanupFault) stage = AppStage.storageBlocked;
+          notifyListeners();
+        }
+      }
+    }
+  }
+
+  Future<void> closePhraseView() async {
+    if (_disposed || _phraseClosing || stage != AppStage.phraseView) return;
+    _phraseClosing = true;
+    ++_phraseEpoch;
+    phraseBusy = true;
+    phraseAcknowledged = false;
+    final id = _phraseId;
+    notifyListeners();
+    try {
+      if (id != null) await _phrase.cancel(id);
+    } catch (_) {
+      _setupCleanupFault = true;
+    }
+    if (_disposed) return;
+    _phraseId = null;
+    phraseBusy = false;
+    _phraseClosing = false;
+    stage = _setupCleanupFault ? AppStage.storageBlocked : AppStage.loading;
+    if (_setupCleanupFault) recoveryMessage = 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.';
+    notifyListeners();
+    await refreshInventory();
   }
 
   bool isPreparationChecked(int index) =>
@@ -601,6 +741,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> goBack() async {
+    if (stage == AppStage.phraseView) {
+      await closePhraseView();
+      return;
+    }
     if (stage == AppStage.addressCheck) {
       await closeAddressCheck();
       return;
@@ -631,6 +775,7 @@ class AppController extends ChangeNotifier {
       case AppStage.accountReveal:
       case AppStage.requestReview:
       case AppStage.addressCheck:
+      case AppStage.phraseView:
         return;
     }
     notifyListeners();
@@ -646,6 +791,12 @@ class AppController extends ChangeNotifier {
     ++_navigationEpoch;
     ++_inventoryEpoch;
     ++_accountEpoch;
+    ++_phraseEpoch;
+    final phraseId = _phraseId;
+    _phraseId = null;
+    if (phraseId != null) {
+      unawaited(_phrase.cancel(phraseId).catchError((_) {}));
+    }
     unawaited(_privacySubscription?.cancel());
     _accountTimeout?.cancel();
     accountDisplay?.close();
