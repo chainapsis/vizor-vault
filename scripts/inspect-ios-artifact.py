@@ -36,7 +36,7 @@ def main():
         architectures = subprocess.check_output(["lipo", "-archs", str(path)], text=True).split()
         symbols = subprocess.check_output(["nm", "-gU", str(path)], text=True)
         assert not any(test_symbol in symbols for test_symbol in (
-            "testKeychain", "beforeCreateCommit", "SyntheticVaultKeychain",
+            "testKeychain", "beforeCreateCommit", "beforeReviewDelivery", "SyntheticVaultKeychain",
             "testMode", "testCapture", "testShieldVisible", "RecoveryTests",
         )), "Release must exclude synthetic custody adapters and race hooks"
         counts = {symbol: sum(line.split()[-1] == symbol

@@ -12,6 +12,18 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 TEST = "VaultTests/testActualNativeSigningRetainsResponseUntilExplicitDiscard()"
 RECOVERY_TEST = "VaultTests/testNativeRecoveryControlsRestoreExportAndSignTheOriginalRequest()"
+SCAN_TESTS = [f"VaultTests/{name}()" for name in (
+    "testCustodyAdmissionTicketIncludesTransitionAndRejectsStaleScanAdoption",
+    "testProtectedScanReturnsOnlyNativeHandleAndPreservesOriginalDeadline",
+    "testProtectedScanTransfersExactOwnershipWithoutGlobalReset",
+    "testRejectedProtectedScanPreservesStorageAndAnOccupiedRequest",
+    "testBackgroundBeforeScanAdoptionRejectsLateProtectedCopyUntilDrain",
+    "testBackgroundAfterNativeScanAdoptionCancelsExactHandleBeforeReplacement",
+    "testScanDeadlineBeforeOrAfterNativeAdoptionDoesNotWaitForTimer",
+    "testDeliveredScanCannotTransferAfterOriginalDeadline",
+    "testUnconfirmedScanCleanupLatchesFaultWithoutResetFallback",
+    "testInvalidScanResultsNeverResolveCleanupUncertainty",
+)]
 
 
 def attachment(bundle, test, pattern, maximum):
@@ -45,6 +57,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("xcresult", type=Path)
     args = parser.parse_args()
+    reports = [ROOT / "artifacts/ios-native-vault-verification.json",
+               ROOT / "artifacts/ios-native-recovery/report.json",
+               ROOT / "artifacts/ios-native-scan-verification.json"]
+    for report in reports:
+        report.unlink(missing_ok=True)
     bundle = args.xcresult.resolve(strict=True)
     summary = json.loads(subprocess.check_output([
         "xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(bundle),
@@ -53,6 +70,13 @@ def main():
     assert summary["expectedFailures"] == 0 and summary["skippedTests"] == 0
     devices = summary["devicesAndConfigurations"]
     assert devices and all(item["device"]["platform"] == "iOS Simulator" for item in devices)
+    for test in SCAN_TESTS:
+        details = json.loads(subprocess.check_output([
+            "xcrun", "xcresulttool", "get", "test-results", "test-details", "--path", str(bundle),
+            "--test-id", test, "--compact",
+        ], text=True))
+        assert details["testIdentifier"] == test and details["testResult"] == "Passed"
+        assert details["testRuns"] and all(run["result"] == "Passed" for run in details["testRuns"])
 
     response = attachment(bundle, TEST, "*native-vault-signing-response*", 70 * 1024)
     artifact = ROOT / "artifacts/ios-native-vault-response.cbor"
@@ -81,7 +105,14 @@ def main():
         "capture_sha256": captures,
         "scope": "actual UIKit recovery controls, backup confirmation, native vault persistence, explicit account export and one-use signing with a test-target-only synthetic Keychain; independent original-PCZT verification; no OS authentication, whole-app E2E, real capture behavior or physical custody claim",
     }, indent=2) + "\n")
-    print("iOS native vault and recovery UI: simulator responses independently verified against the original PCZT.")
+    reports[2].write_text(json.dumps({
+        "result": "passed", "xcresult": str(bundle), "required_tests": SCAN_TESTS,
+        "passed_tests": summary["passedTests"], "devices": [item["device"] for item in devices],
+        "scope": "protected native scan adoption, deadline and cleanup races, exact transfer without reset, stale cancellation preserving replacement, and malformed-result faults; actual C owner with a test-only synthetic Keychain",
+        "not_established": ["NativeBridge channel and actual camera/review composition", "whole-app signing E2E",
+                            "OS authentication", "capture/privacy on physical devices", "offline distribution"],
+    }, indent=2) + "\n")
+    print("iOS native vault/recovery and protected scan transfer passed; simulator responses independently verified against the original PCZT.")
 
 
 if __name__ == "__main__":

@@ -84,9 +84,15 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   var abortStatus: UInt32?
   var resetSucceeds = true
   var resets = 0
+  var cancelStatus: UInt32?
+  var cancellations = 0
   func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult { seal_native_begin(binding) }
   func abortDraft(_ token: SealNativeToken) -> UInt32 { abortStatus ?? seal_vault_abort(token) }
   func abortSigning(_ lease: SealNativeToken) -> UInt32 { abortStatus ?? seal_native_abort(lease, 1) }
+  func cancelHandle(_ handle: SealNativeToken) -> UInt32 {
+    cancellations += 1
+    return cancelStatus ?? seal_native_cancel_handle(handle)
+  }
   func reset() -> Bool { resets += 1; return resetSucceeds && IOSNativeOwner.reset() }
 }
 
@@ -727,12 +733,275 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(callbacks, 1)
   }
 
-  private func create(_ coordinator: IOSVaultCoordinator, expected: IOSVaultFailure? = nil) {
+  func testCustodyAdmissionTicketIncludesTransitionAndRejectsStaleScanAdoption() {
+    let admission = IOSRustAdmission()
+    let previous = admission.ticket()
+    let captured = admission.transitionWithTicket { $0 }
+    XCTAssertFalse(admission.isCurrent(previous))
+    XCTAssertTrue(admission.isCurrent(captured))
+    XCTAssertEqual(admission.dispatch(captured) { 7 }, 7)
+    admission.transition {}
+    var adopted = false
+    XCTAssertNil(admission.dispatch(captured) { adopted = true })
+    XCTAssertFalse(adopted)
+  }
+
+  func testProtectedScanReturnsOnlyNativeHandleAndPreservesOriginalDeadline() {
+    let keychain = SyntheticVaultKeychain()
+    let sessions = FaultVaultSessions()
+    let clock = VaultTestClock()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, now: clock.now, sessions: sessions)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator, deadline: 400)
+    let owner = scan(coordinator, deadline: 220)!
+    XCTAssertEqual(owner.deadline, 220)
+    let handle = owner.copyHandle()!
+    XCTAssertEqual(withUnsafeBytes(of: handle.bytes) { $0.count }, 32)
+    XCTAssertEqual(seal_native_status(handle), 6)
+    XCTAssertEqual(keychain.readPolicies.last?.reuse, 0)
+    XCTAssertEqual(keychain.readPolicies.last?.reason, "Authenticate to review a request for this account.")
+    XCTAssertEqual(nativeJSON(["op": "scanbegin", "account": fixture("account-export", "cbor").hex])["error"] as? String, "session_pending")
+    XCTAssertEqual(seal_vault_create().status, 4)
+    XCTAssertTrue(coordinator.isBusy)
+    awaitCleanup(coordinator)
+    XCTAssertNil(owner.copyHandle())
+    XCTAssertEqual(sessions.cancellations, 1)
+    XCTAssertEqual(sessions.resets, 0)
+    XCTAssertFalse(coordinator.hasCleanupFault)
+  }
+
+  func testProtectedScanTransfersExactOwnershipWithoutGlobalReset() {
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    let owner = scan(coordinator)!
+    let handle = owner.copyHandle()!
+    onMain { coordinator.transferReviewScan(handle: SealNativeToken()) { XCTAssertEqual($0.failure, .cancelled) } }
+    XCTAssertNotNil(owner.copyHandle())
+    XCTAssertTrue(coordinator.isBusy)
+    let transferred = expectation(description: "protected read drained without reset")
+    onMain { coordinator.transferReviewScan(handle: handle) { result in
+      XCTAssertNil(result.failure)
+      transferred.fulfill()
+    } }
+    wait(for: [transferred], timeout: 8)
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertNil(owner.copyHandle())
+    XCTAssertEqual(sessions.cancellations, 0)
+    XCTAssertEqual(sessions.resets, 0)
+    XCTAssertEqual(nativeJSON(["op": "scanbegin", "account": fixture("account-export", "cbor").hex])["error"] as? String, "session_pending")
+    XCTAssertEqual(seal_native_cancel_handle(handle), 0)
+    let replacement = scan(coordinator)!
+    let nextHandle = replacement.copyHandle()!
+    XCTAssertNotEqual(withUnsafeBytes(of: handle.bytes) { Data($0) }, withUnsafeBytes(of: nextHandle.bytes) { Data($0) })
+    XCTAssertEqual(seal_native_cancel_handle(handle), 2)
+    XCTAssertNotNil(replacement.copyHandle())
+    XCTAssertEqual(seal_vault_create().status, 4)
+    awaitCleanup(coordinator)
+    XCTAssertEqual(sessions.resets, 0)
+  }
+
+  func testRejectedProtectedScanPreservesStorageAndAnOccupiedRequest() {
+    let keychain = SyntheticVaultKeychain()
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    keychain.copyFailure = errSecAuthFailed
+    XCTAssertNil(scan(coordinator, expected: .denied))
+    keychain.copyFailure = nil
+    for length in [0, 79, 80, 81] {
+      keychain.replaceSyntheticRecord(Data(repeating: 255, count: length))
+      XCTAssertNil(scan(coordinator, expected: .corrupt))
+    }
+    let (token, answers) = draft()
+    let confirmed = answers.withUnsafeBytes { seal_vault_confirm(token, $0.baseAddress, $0.count) }
+    defer { seal_mobile_free(confirmed.response) }
+    XCTAssertEqual(confirmed.status, 0)
+    keychain.replaceSyntheticRecord(Data(bytes: confirmed.response.data!, count: confirmed.response.len))
+    let binding = reviewedBinding()
+    XCTAssertNil(scan(coordinator, expected: .native))
+    let original = seal_native_begin(binding)
+    XCTAssertEqual(original.status, 0)
+    XCTAssertEqual(seal_native_abort(original.lease, 1), 0)
+    XCTAssertEqual(sessions.cancellations, 0)
+    XCTAssertEqual(sessions.resets, 0)
+    XCTAssertFalse(coordinator.hasCleanupFault)
+    let owner = scan(coordinator)!
+    XCTAssertNotNil(owner.copyHandle())
+    awaitCleanup(coordinator)
+  }
+
+  func testBackgroundBeforeScanAdoptionRejectsLateProtectedCopyUntilDrain() {
+    let keychain = SyntheticVaultKeychain()
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    let reading = expectation(description: "protected read pending")
+    let resume = DispatchSemaphore(value: 0)
+    keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
+    let cancelled = expectation(description: "late read rejected after drain")
+    onMain { coordinator.beginReviewScan(deadline: IOSMonotonicClock.now() + 120) { result in
+      XCTAssertEqual(result.failure, .cancelled)
+      cancelled.fulfill()
+    } }
+    wait(for: [reading], timeout: 8)
+    onMain {
+      coordinator.didEnterBackground()
+      coordinator.didBecomeActive()
+      coordinator.beginReviewScan(deadline: IOSMonotonicClock.now() + 120) { XCTAssertEqual($0.failure, .busy) }
+    }
+    keychain.onCopy = nil
+    resume.signal()
+    wait(for: [cancelled], timeout: 8)
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertEqual(sessions.cancellations, 0)
+    XCTAssertEqual(sessions.resets, 0)
+    let replacement = scan(coordinator)!
+    XCTAssertNotNil(replacement.copyHandle())
+    awaitCleanup(coordinator)
+  }
+
+  func testBackgroundAfterNativeScanAdoptionCancelsExactHandleBeforeReplacement() {
+    let sessions = FaultVaultSessions()
+    let derived = expectation(description: "native scan adopted before main delivery")
+    let resume = DispatchSemaphore(value: 0)
+    var first = true
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions,
+      beforeReviewDelivery: {
+        if first { first = false; derived.fulfill(); _ = resume.wait(timeout: .now() + 8) }
+      })
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    let cancelled = expectation(description: "exact late scan cleanup acknowledged")
+    onMain { coordinator.beginReviewScan(deadline: IOSMonotonicClock.now() + 120) { result in
+      XCTAssertEqual(result.failure, .cancelled)
+      cancelled.fulfill()
+    } }
+    wait(for: [derived], timeout: 8)
+    XCTAssertEqual(seal_vault_create().status, 4)
+    onMain {
+      coordinator.didEnterBackground()
+      coordinator.didBecomeActive()
+      coordinator.beginReviewScan(deadline: IOSMonotonicClock.now() + 120) { XCTAssertEqual($0.failure, .busy) }
+    }
+    resume.signal()
+    wait(for: [cancelled], timeout: 8)
+    XCTAssertEqual(sessions.cancellations, 1)
+    XCTAssertEqual(sessions.resets, 0)
+    let replacement = scan(coordinator)!
+    XCTAssertNotNil(replacement.copyHandle())
+    awaitCleanup(coordinator)
+  }
+
+  func testScanDeadlineBeforeOrAfterNativeAdoptionDoesNotWaitForTimer() {
+    for afterAdoption in [false, true] {
+      let keychain = SyntheticVaultKeychain()
+      let sessions = FaultVaultSessions()
+      let clock = VaultTestClock()
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain, now: clock.now, sessions: sessions,
+        beforeReviewDelivery: { if afterAdoption { clock.set(220) } })
+      onMain { coordinator.didBecomeActive() }
+      create(coordinator, deadline: 400)
+      if !afterAdoption { keychain.onCopy = { clock.set(220) } }
+      XCTAssertNil(scan(coordinator, deadline: 220, expected: .expired))
+      XCTAssertEqual(sessions.cancellations, afterAdoption ? 1 : 0)
+      XCTAssertEqual(sessions.resets, 0)
+      XCTAssertFalse(coordinator.isBusy)
+      let draft = seal_vault_create()
+      XCTAssertEqual(draft.status, 0)
+      XCTAssertEqual(seal_vault_abort(draft.lease), 0)
+    }
+  }
+
+  func testDeliveredScanCannotTransferAfterOriginalDeadline() {
+    let clock = VaultTestClock()
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), now: clock.now, sessions: sessions)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator, deadline: 400)
+    let owner = scan(coordinator, deadline: 220)!
+    let handle = owner.copyHandle()!
+    clock.set(220)
+    let done = expectation(description: "expired transfer cleans originating handle")
+    onMain { coordinator.transferReviewScan(handle: handle) { result in
+      XCTAssertEqual(result.failure, .expired)
+      done.fulfill()
+    } }
+    wait(for: [done], timeout: 8)
+    XCTAssertNil(owner.copyHandle())
+    XCTAssertEqual(sessions.cancellations, 1)
+    XCTAssertEqual(sessions.resets, 0)
+    XCTAssertFalse(coordinator.isBusy)
+  }
+
+  func testUnconfirmedScanCleanupLatchesFaultWithoutResetFallback() {
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    let owner = scan(coordinator)!
+    let handle = owner.copyHandle()!
+    sessions.cancelStatus = 9
+    awaitCleanup(coordinator, expected: .storage)
+    XCTAssertTrue(coordinator.hasCleanupFault)
+    XCTAssertNotNil(owner.copyHandle())
+    onMain { coordinator.beginReviewScan(deadline: IOSMonotonicClock.now() + 120) { XCTAssertEqual($0.failure, .storage) } }
+    XCTAssertEqual(sessions.resets, 0)
+    sessions.cancelStatus = nil
+    XCTAssertTrue(owner.close())
+    XCTAssertEqual(seal_native_status(handle), 6)
+    XCTAssertTrue(coordinator.hasCleanupFault)
+  }
+
+  func testInvalidScanResultsNeverResolveCleanupUncertainty() {
+    for (status, nonzero) in [(UInt32(0), false), (5, false), (11, false), (1, true), (9, true)] {
+      var cancelled = 0
+      let owner = IOSVaultScanHandleOwner(deadline: 220) { _ in cancelled += 1; return 0 }
+      XCTAssertTrue(owner.beginAdoption())
+      var result = SealVaultScanResult()
+      result.status = status
+      if nonzero { withUnsafeMutableBytes(of: &result.handle.bytes) { $0.initializeMemory(as: UInt8.self, repeating: 7) } }
+      XCTAssertEqual(owner.accept(result).failure, .storage)
+      XCTAssertNil(owner.copyHandle())
+      XCTAssertFalse(owner.close())
+      XCTAssertEqual(cancelled, nonzero ? 1 : 0)
+      XCTAssertFalse(owner.close())
+      XCTAssertEqual(cancelled, nonzero ? 1 : 0)
+    }
+    for status: UInt32 in [1, 4, 9] {
+      let owner = IOSVaultScanHandleOwner(deadline: 220) { _ in XCTFail("Rejected input has no handle to cancel"); return 9 }
+      XCTAssertTrue(owner.beginAdoption())
+      var result = SealVaultScanResult()
+      result.status = status
+      XCTAssertEqual(owner.accept(result).failure, status == 1 ? .corrupt : .native)
+      XCTAssertTrue(owner.close())
+    }
+  }
+
+  @discardableResult
+  private func scan(_ coordinator: IOSVaultCoordinator, deadline: TimeInterval = IOSMonotonicClock.now() + 120,
+                    expected: IOSVaultFailure? = nil) -> IOSVaultScanHandleOwner? {
+    let done = expectation(description: "protected local scan prepared")
+    var owner: IOSVaultScanHandleOwner?
+    onMain { coordinator.beginReviewScan(deadline: deadline) { result in
+      XCTAssertEqual(result.failure, expected)
+      owner = try? result.get()
+      done.fulfill()
+    } }
+    wait(for: [done], timeout: 8)
+    return owner
+  }
+
+  private func create(_ coordinator: IOSVaultCoordinator, expected: IOSVaultFailure? = nil,
+                      deadline: TimeInterval? = nil) {
     let (token, answers) = draft()
     let done = expectation(description: "confirmed vault stored")
     onMain {
       answers.withUnsafeBytes {
-        coordinator.createConfirmedDraft(token: token, answers: $0, deadline: IOSMonotonicClock.now() + 300) { result in
+        coordinator.createConfirmedDraft(token: token, answers: $0, deadline: deadline ?? IOSMonotonicClock.now() + 300) { result in
           XCTAssertEqual(result.failure, expected)
           done.fulfill()
         }
