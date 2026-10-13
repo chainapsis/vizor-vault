@@ -1,6 +1,6 @@
 # Private Vizor integration bundle
 
-This directory is the durable, private input to the Vizor integration workflow. Three patches implement an independent account codec, native owned UR sessions, atomic account/binding storage, Flutter bootstrap/import recovery, unsupported-operation gates and a feature-owned Flutter scan controller. The controller is separately tested; camera/route wiring remains outstanding. The bundle has public interoperability vectors, a paired manifest, guarded remote-free assemblies and an executable verifier. Its scope is `account-storage-and-operation-gates`. Scanning/birthday onboarding and transaction execution remain outstanding.
+This directory is the durable, private input to the Vizor integration workflow. Six patches implement an independent account codec, native owned UR sessions, atomic account/binding storage, Flutter bootstrap/import recovery, unsupported-operation gates and dedicated account-scanning onboarding. Desktop/mobile birthday, persona and credential routes retain the exact canonical draft. The camera and scan owner drain before route replacement or a fresh scan. The bundle has public interoperability vectors, a paired manifest, guarded remote-free assemblies and an executable native verifier. Its scope remains `account-storage-and-operation-gates`; Flutter controller, camera and route checks run separately. Actual camera/native import composition and transaction execution remain outstanding.
 
 ## Bundle shape
 
@@ -13,6 +13,9 @@ integration/vizor/
   patches/0001-*.patch
   patches/0002-*.patch
   patches/0003-*.patch
+  patches/0004-*.patch
+  patches/0005-*.patch
+  patches/0006-*.patch
 ```
 
 `pairing.toml` has this strict schema. The placeholder values below are documentation, not a usable manifest.
@@ -74,7 +77,7 @@ bash scripts/verify-vizor-integration.sh \
 
 Each invocation requires a new output path. The development checkout is already populated and is never reused as a materialization destination. The runner verifies 229 tests from pinned assemblies: 20 protocol, 22 host, 31 named companion, 26 Keystone, 46 account-key, 54 voting API, 8 voting-session and 22 Gift Card input tests. It regenerates both public account vectors. Original envelopes, pinned vectors and the private Vizor copy must match exactly. Atomic `report.json` records scope, revisions, tree, patch/vector/compiler/verifier hashes, test names/log hashes, source preservation and verified push guards. A zero-test or skipped-test result fails.
 
-By default builds use new targets. Optional `--reuse-cache` reuses only private ignored Cargo targets and records the choice. This is not a clean rebuild claim. Cargo offline mode limits dependency resolution; it does not provide an OS network sandbox. Flutter checks run separately. No onboarding/camera pairing, transaction submission or physical-device acceptance follows from this pass. The account-storage and operation contract is specified in [COMPANION_INTEGRATION.md](../../docs/COMPANION_INTEGRATION.md).
+By default builds use new targets. Optional `--reuse-cache` reuses only private ignored Cargo targets and records the choice. This is not a clean rebuild claim. Cargo offline mode limits dependency resolution; it does not provide an OS network sandbox. Flutter checks run separately. No Flutter onboarding/camera pairing, transaction submission or physical-device acceptance follows from this native pass. The account-storage and operation contract is specified in [COMPANION_INTEGRATION.md](../../docs/COMPANION_INTEGRATION.md).
 
 `fixtures/companion-account/vectors.json` originates in the PoC's independent protocol implementation. The companion has a test-only copy, not a dependency on the PoC decoder. Regenerate with `seal-test-host companion-account-vectors <destination.json>` from the paired PoC revision. The fingerprint is untrusted derivation metadata; current pairing policy is testnet/account zero with capabilities 3.
 

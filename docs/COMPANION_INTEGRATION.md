@@ -1,6 +1,6 @@
 # Private Vizor Companion Integration Contract
 
-This specification defines private source storage, reproduction and companion acceptance. The private bundle implements an independent bounded account-export decoder, native owned UR sessions, atomic account import and metadata storage, and Flutter account models, bootstrap and interrupted-import recovery. Unsupported transaction operations fail closed. The three full-index patches have public interoperability vectors, a paired manifest, guarded local assemblies and an executable verifier. Its scope is `account-storage-and-operation-gates`. Account-scanning onboarding, birthday UI and transaction execution remain outstanding.
+This specification defines private source storage, reproduction and companion acceptance. The private bundle implements an independent bounded account-export decoder, native owned UR sessions, atomic account import and metadata storage, and Flutter account models, bootstrap and interrupted-import recovery. Unsupported transaction operations fail closed. The six full-index patches include dedicated account-scanning onboarding, shared birthday selection and account setup on desktop and mobile. Public interoperability vectors, a paired manifest, guarded local assemblies and an executable native verifier preserve the source. The native verifier scope remains `account-storage-and-operation-gates`; Flutter checks run separately. Camera acquisition, native Flutter import composition and transaction execution still require app-level integration evidence.
 
 ## Source storage and confidentiality
 
@@ -13,6 +13,9 @@ integration/vizor/
   patches/0001-*.patch
   patches/0002-*.patch
   patches/0003-*.patch
+  patches/0004-*.patch
+  patches/0005-*.patch
+  patches/0006-*.patch
 scripts/materialize-vizor-integration.py
 scripts/test-vizor-materializer.py
 scripts/verify-vizor-integration.sh
@@ -53,7 +56,7 @@ The receipt records the manifest, ordered patch hashes, observed PoC revision/tr
 
 The default uses new build directories. Explicit `--reuse-cache` uses only private ignored caches and records that choice; it is not source-only rebuild evidence. Cargo's offline dependency mode does not sandbox test/build process networking. Cargo searches ancestor workspaces, so the PoC excludes `artifacts` from its workspace; a metadata regression verifies that assembled Vizor retains its own workspace, lockfile, patch tables and profiles. See the [Cargo workspace reference](https://doc.rust-lang.org/cargo/reference/workspaces.html#the-members-and-exclude-fields).
 
-Generated records stay in ignored `artifacts/`; source, tests, patch series and the manifest carry the repeatable contract in the private repository. Local-only goal and review notes are not reproduction inputs. Flutter regression checks run separately from this Cargo verifier. A bounded pass does not establish onboarding/camera pairing, transaction execution, a complete audit or physical acceptance.
+Generated records stay in ignored `artifacts/`; source, tests, patch series and the manifest carry the repeatable contract in the private repository. Local-only goal and review notes are not reproduction inputs. Flutter regression checks run separately from this Cargo verifier. A bounded native pass does not establish Flutter onboarding, camera pairing, transaction execution, a complete audit or physical acceptance.
 
 ## Account and protocol boundary
 
@@ -76,7 +79,19 @@ An owned scan is terminal after completion, error or cancellation. Its original 
 
 The native scan API owns a random UUID and Rust `Instant` from open through completion. Dart cannot supply the clock. Cancellation closes only the matching owner; stale calls cannot retire a replacement. A completed payload is re-decoded and admitted again by the dedicated import API. Generic hardware import cannot assign Offline or unavailable identity.
 
-The feature-owned Flutter controller serializes native open/retirement and accepts one receive at a time with no frame backlog. It bounds decoded strings before native ingress, deduplicates camera frames, and retains at most 256 frames and 512 KiB. Its UI timer can only shorten the native lifetime. Completion copies a bounded canonical draft with its exact network; late results, network replacement and disposal cannot publish an old draft. Disposal clears draft/listeners/frame bookkeeping. A process-lifetime retirement queue retains an ambiguous exact owner and retries it before another controller opens; retirement snapshots cannot await their own pending open. These controller tests use injected native results. Actual camera, route and lifecycle call sites are still required and must use this owner rather than the global Keystone decoder.
+The feature-owned Flutter controller serializes native open/retirement and accepts one receive at a time with no frame backlog. It bounds decoded strings before native ingress, deduplicates camera frames, and retains at most 256 frames and 512 KiB. Its UI timer can only shorten the native lifetime. Completion copies a bounded canonical draft with its exact network; late results, network replacement and disposal cannot publish an old draft. Disposal clears draft/listeners/frame bookkeeping. A process-lifetime retirement queue retains an ambiguous exact owner and retries it before another controller opens; retirement snapshots cannot await their own pending open. These controller tests use injected native results. Dedicated camera, route and lifecycle call sites use this owner; the global Keystone decoder is not involved.
+
+## Account-scanning onboarding
+
+The testnet hardware picker offers a distinct offline signer. Desktop and mobile use dedicated scan and birthday routes with one immutable canonical draft; account zero needs no account-selection step. Desktop reuses the shared wallet-birthday component and mobile delegates the same selection to its existing height/date interface. The companion never requests a mnemonic from the signer. First-wallet setup prepares credentials, imports the account and commits credentials in that order; an already configured wallet skips credential creation.
+
+The feature owns its camera controller, decoded-frame subscription and retirement. The pinned scanner's initial forced stop drains its shared listener before automatic start; the native account scan opens only after that initialization succeeds. Backgrounding, cancellation, completion, network change and route departure stop admission immediately and await exact native/camera retirement. A pending camera start must drain before replacement. Uncertain platform stop/dispose remains a sticky failure; SDK state flags cannot stand in for a successful platform acknowledgement.
+
+Navigation observes the pinned router's resolved parse without introducing asynchronous startup for ordinary routes. Each owned parse has a fresh generation; only its committed result may release the pending-navigation barrier. An invalid target returning to the same scan, an asynchronous downstream redirect, superseded parsing, and mobile imperative/system pops cannot restart scanning early or reuse an old camera's retirement receipt. A fresh scan invalidates all previous settlement callbacks. Network drift removes the canonical draft from downstream routes; import independently rechecks the scanned, stored and current RPC networks before account or journal mutation.
+
+Scan errors expose fixed messages and a deliberate retry. The camera surface is removed after interruption; narrow layouts and enlarged text can scroll to the error and retry action. Camera widgets, route tests and setup tests use injected public frames, platform-channel acknowledgements and recording account/security adapters. They verify UI and ownership composition, not physical camera acquisition, actual native import through Flutter or an end-to-end companion transaction.
+
+## Authoritative import
 
 An admitted account is testnet/account zero with capabilities 3. Its birthday must be between 1 and `u32::MAX`; it is supplied separately because AccountExport v1 has none. Account, initial receive address and `ext_vizor_offline_accounts` binding are written in one wallet extension transaction. Metadata insert or account deletion failure rolls back all account-scoped changes. No mnemonic is imported into the online companion.
 
