@@ -242,6 +242,34 @@ class RecoverySessionTest {
         assertTrue(f.native.owned)
         assertTrue(f.native.tokenReferences.all { bytes -> bytes.all { it == 0.toByte() } })
         assertEquals(AndroidRecoverySession.Phase.CLOSED, f.session.phase)
+        assertCode(VaultFailureCode.STORAGE) { f.session.close() }
+        assertEquals(1, f.native.resets)
+    }
+
+    @Test fun failedBeginCannotResetAnExistingNativeOwner() {
+        val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
+        f.enterPhrase()
+        f.native.owned = true
+        f.native.restoreStatus = 9
+        assertCode(VaultFailureCode.NATIVE) { f.session.beginConfirmation() }
+        assertTrue(f.native.owned)
+        assertEquals(0, f.native.resets)
+        assertEquals(0, f.native.aborts)
+    }
+
+    @Test fun staleAdmissionCannotResetAReplacementOwnerAfterUnknownAbort() {
+        val admission = AndroidRustAdmission()
+        val first = admission.ticket()
+        val native = SyntheticRecoveryNative()
+        val guarded = object : RecoveryNative by native {
+            override fun reset() = admission.dispatch(first) { native.reset() } ?: false
+        }
+        val session = AndroidRecoverySession(guarded, { 0 }, AndroidRecoverySession.Mode.CREATE)
+        admission.transition { Unit }
+        native.abortStatus = 6
+        assertCode(VaultFailureCode.STORAGE) { session.close() }
+        assertEquals(0, native.resets)
+        assertTrue(native.owned)
     }
 
     private fun assertCode(expected: VaultFailureCode, body: () -> Unit) {

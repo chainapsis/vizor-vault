@@ -12,14 +12,14 @@ internal interface RecoveryNative {
     fun reset(): Boolean
 }
 
-internal object DirectRecoveryNative : RecoveryNative {
+internal class DirectRecoveryNative(private val resetIfOwned: () -> Boolean) : RecoveryNative {
     override fun dictionary() = NativeBridge.vaultDictionary()
     override fun create() = NativeBridge.vaultCreate()
     override fun restore(indices: ByteArray) = NativeBridge.vaultRestore(indices)
     override fun words(token: ByteArray) = NativeBridge.vaultWords(token)
     override fun challenge(token: ByteArray) = NativeBridge.vaultChallenge(token)
     override fun abort(token: ByteArray) = NativeBridge.vaultAbort(token)
-    override fun reset() = NativeBridge.resetOwner()
+    override fun reset() = resetIfOwned()
 }
 
 /// Native-only secret state. There is no text-input connection, phrase String,
@@ -48,6 +48,7 @@ internal class AndroidRecoverySession(
     private val prefix = CharArray(8)
     private var token: ByteArray? = null
     private var positions: ByteArray? = null
+    private var cleanupFailed = false
 
     init {
         val data = payload(native.dictionary(), null, 20 * 1024)
@@ -207,7 +208,10 @@ internal class AndroidRecoverySession(
     }
 
     override fun close() {
-        if (phase == Phase.CLOSED) return
+        if (phase == Phase.CLOSED) {
+            if (cleanupFailed) throw VaultFailure(VaultFailureCode.STORAGE)
+            return
+        }
         phase = Phase.CLOSED
         val current = token
         token = null
@@ -221,7 +225,7 @@ internal class AndroidRecoverySession(
             current?.fill(0)
             eraseBuffers()
         }
-        if (!released) throw VaultFailure(VaultFailureCode.STORAGE)
+        if (!released) { cleanupFailed = true; throw VaultFailure(VaultFailureCode.STORAGE) }
     }
 
     private fun requireInput() {
@@ -241,16 +245,21 @@ internal class AndroidRecoverySession(
 
     private fun takeDraft(call: () -> ByteArray) {
         var received = false
+        var nativeAccepted = false
         try {
             val packet = call()
             received = true
-            token = payload(packet, 32)
+            nativeAccepted = packet.size >= 4 && ByteBuffer.wrap(packet).int == 0
+            val candidate = payload(packet, 32)
+            if (candidate.all { it == 0.toByte() }) { candidate.fill(0); throw VaultFailure(VaultFailureCode.NATIVE) }
+            token = candidate
         } catch (failure: Exception) {
-            // Invalid input is a known pre-draft rejection. ABI failure after a
-            // successful native transition may leave an owner without a token.
-            if ((!received || (failure as? VaultFailure)?.code == VaultFailureCode.NATIVE) &&
+            // Failed native begin owns no draft. Only an ambiguous call or a
+            // malformed success can require a generation-guarded owner reset.
+            if ((!received || nativeAccepted) &&
                 !runCatching { native.reset() }.getOrDefault(false)) {
                 phase = Phase.CLOSED
+                cleanupFailed = true
                 eraseBuffers()
                 throw VaultFailure(VaultFailureCode.STORAGE)
             }

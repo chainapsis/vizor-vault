@@ -33,6 +33,8 @@ class RecoveryInstrumentation : Instrumentation() {
             check(targetContext.packageName == "com.chainapsis.seal.e2e")
             stage = "atomic vault publication"
             verifyAtomicPublication(activity)
+            stage = "recovery draft ownership"
+            verifyDraftOwnership()
             mainNow {
                 activity.nativeVault.cancel()
                 Files.deleteIfExists(activity.testRoot.resolve("vault/vault.bin"))
@@ -166,6 +168,27 @@ class RecoveryInstrumentation : Instrumentation() {
             Files.list(directory).use { entries -> entries.forEach { Files.deleteIfExists(it) } }
             Files.delete(directory)
         }
+    }
+
+    private fun verifyDraftOwnership() {
+        check(NativeBridge.resetOwner())
+        val native = DirectRecoveryNative { false }
+        fun editor() = AndroidRecoverySession(native, SystemClock::elapsedRealtime, AndroidRecoverySession.Mode.CREATE)
+        val first = editor()
+        try { editor(); error("Expected occupied draft rejection") }
+        catch (failure: VaultFailure) { check(failure.code == VaultFailureCode.BUSY) }
+        first.beginConfirmation()
+        check(first.confirmationPosition() != null)
+        first.close()
+        val stale = editor()
+        check(NativeBridge.resetOwner())
+        val replacement = editor()
+        try { stale.close(); error("Expected unconfirmed stale cleanup") }
+        catch (failure: VaultFailure) { check(failure.code == VaultFailureCode.STORAGE) }
+        replacement.beginConfirmation()
+        check(replacement.confirmationPosition() != null)
+        replacement.close()
+        check(NativeBridge.resetOwner())
     }
 
     private fun enterAndConfirm(activity: E2EMainActivity) {

@@ -53,8 +53,12 @@ open class MainActivity : FlutterActivity() {
             rustAdmission.transition {
                 cameraAdmissions.invalidate()?.invoke()
                 if (!NativeBridge.resetOwner()) throw VaultFailure(VaultFailureCode.STORAGE)
-                session = AndroidRecoverySession(DirectRecoveryNative, android.os.SystemClock::elapsedRealtime, mode)
             }
+            val ownerTicket = rustAdmission.ticket()
+            val recoveryNative = DirectRecoveryNative {
+                rustAdmission.dispatch(ownerTicket) { NativeBridge.resetOwner() } ?: false
+            }
+            session = AndroidRecoverySession(recoveryNative, android.os.SystemClock::elapsedRealtime, mode)
             lateinit var overlay: AndroidRecoveryOverlay
             overlay = AndroidRecoveryOverlay(this, session!!, profile, nativeVault) { result ->
                 if (recoveryOverlay === overlay) recoveryOverlay = null
