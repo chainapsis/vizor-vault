@@ -1,0 +1,1529 @@
+From f62f32b3a6095694ad28694ddeda9bc39553b503 Mon Sep 17 00:00:00 2001
+From: Vizor Offline Integration <integration.invalid>
+Date: Wed, 14 Oct 2026 08:39:31 +0900
+Subject: [PATCH 8/8] test(offline): verify native pairing across app restarts
+
+---
+ .../offline_pairing_cleanup_test.dart         |   8 +
+ .../offline_pairing_prepare_test.dart         |   8 +
+ .../offline_pairing_resume_test.dart          |   8 +
+ .../support/offline_pairing_acceptance.dart   | 536 ++++++++++++++++++
+ ios/Runner.xcodeproj/project.pbxproj          |   4 +
+ ios/Runner/AppDelegate.swift                  |   7 +
+ ios/Runner/Info.plist                         |   2 +
+ .../KeychainAccessibilityMigrator.swift       |  10 +-
+ ios/Runner/OfflinePairingTestStorage.swift    |  42 ++
+ ios/Runner/WalletPathResolver.swift           |  15 +-
+ lib/src/core/config/network_config.dart       |  23 +
+ .../offline_wallet_birthday_screen.dart       |   4 +
+ scripts/e2e/flutter-ios-offline-pairing.py    | 274 +++++++++
+ scripts/e2e/offline_pairing_runner_support.py | 147 +++++
+ .../e2e/offline_pairing_storage_tests.swift   |  51 ++
+ scripts/e2e/test-offline-pairing-runner.py    |  90 +++
+ .../config/offline_pairing_storage_test.dart  |  73 +++
+ 17 files changed, 1295 insertions(+), 7 deletions(-)
+ create mode 100644 integration_test/offline_pairing_cleanup_test.dart
+ create mode 100644 integration_test/offline_pairing_prepare_test.dart
+ create mode 100644 integration_test/offline_pairing_resume_test.dart
+ create mode 100644 integration_test/support/offline_pairing_acceptance.dart
+ create mode 100644 ios/Runner/OfflinePairingTestStorage.swift
+ create mode 100644 scripts/e2e/flutter-ios-offline-pairing.py
+ create mode 100644 scripts/e2e/offline_pairing_runner_support.py
+ create mode 100644 scripts/e2e/offline_pairing_storage_tests.swift
+ create mode 100644 scripts/e2e/test-offline-pairing-runner.py
+ create mode 100644 test/core/config/offline_pairing_storage_test.dart
+
+diff --git a/integration_test/offline_pairing_cleanup_test.dart b/integration_test/offline_pairing_cleanup_test.dart
+new file mode 100644
+index 0000000000000000000000000000000000000000..73f22c38f490a6955f204d6c1c5245dee0eb6b8d
+--- /dev/null
++++ b/integration_test/offline_pairing_cleanup_test.dart
+@@ -0,0 +1,8 @@
++@Tags(['mobile'])
++library;
++
++import 'package:flutter_test/flutter_test.dart';
++
++import 'support/offline_pairing_acceptance.dart';
++
++void main() => runOfflinePairingCleanup();
+diff --git a/integration_test/offline_pairing_prepare_test.dart b/integration_test/offline_pairing_prepare_test.dart
+new file mode 100644
+index 0000000000000000000000000000000000000000..83cb5d726350d88bf226bb16b3722afacf19f343
+--- /dev/null
++++ b/integration_test/offline_pairing_prepare_test.dart
+@@ -0,0 +1,8 @@
++@Tags(['mobile'])
++library;
++
++import 'package:flutter_test/flutter_test.dart';
++
++import 'support/offline_pairing_acceptance.dart';
++
++void main() => runOfflinePairingAcceptance(resume: false);
+diff --git a/integration_test/offline_pairing_resume_test.dart b/integration_test/offline_pairing_resume_test.dart
+new file mode 100644
+index 0000000000000000000000000000000000000000..1059f42b31bcbf77c980fccc328f5b9911156e05
+--- /dev/null
++++ b/integration_test/offline_pairing_resume_test.dart
+@@ -0,0 +1,8 @@
++@Tags(['mobile'])
++library;
++
++import 'package:flutter_test/flutter_test.dart';
++
++import 'support/offline_pairing_acceptance.dart';
++
++void main() => runOfflinePairingAcceptance(resume: true);
+diff --git a/integration_test/support/offline_pairing_acceptance.dart b/integration_test/support/offline_pairing_acceptance.dart
+new file mode 100644
+index 0000000000000000000000000000000000000000..55707e9d02bb8a465d764fae976871b15db8db26
+--- /dev/null
++++ b/integration_test/support/offline_pairing_acceptance.dart
+@@ -0,0 +1,536 @@
++import 'dart:async';
++import 'dart:convert';
++import 'dart:io';
++
++import 'package:flutter/foundation.dart' show kDebugMode;
++import 'package:flutter/material.dart';
++import 'package:flutter/services.dart';
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:go_router/go_router.dart';
++import 'package:integration_test/integration_test.dart';
++import 'package:zcash_wallet/app.dart';
++import 'package:zcash_wallet/src/app_bootstrap.dart';
++import 'package:zcash_wallet/src/core/config/network_config.dart';
++import 'package:zcash_wallet/src/core/layout/app_form_factor.dart';
++import 'package:zcash_wallet/src/core/navigation/mobile_onboarding_routes.dart';
++import 'package:zcash_wallet/src/core/storage/app_secure_store.dart';
++import 'package:zcash_wallet/src/core/storage/wallet_paths.dart';
++import 'package:zcash_wallet/src/core/theme/app_theme.dart';
++import 'package:zcash_wallet/src/core/widgets/app_button.dart';
++import 'package:zcash_wallet/src/features/onboarding/offline/offline_account_scan_screen.dart';
++import 'package:zcash_wallet/src/features/onboarding/offline/offline_scan_camera.dart';
++import 'package:zcash_wallet/src/features/onboarding/offline/offline_wallet_birthday_screen.dart';
++import 'package:zcash_wallet/src/features/onboarding/mobile/mobile_onboarding_progress_scope.dart';
++import 'package:zcash_wallet/src/features/onboarding/mobile/mobile_unlock_screen.dart';
++import 'package:zcash_wallet/src/providers/account_provider.dart';
++import 'package:zcash_wallet/src/providers/app_security_provider.dart';
++import 'package:zcash_wallet/src/providers/router_refresh_provider.dart';
++import 'package:zcash_wallet/src/providers/sync_provider.dart';
++import 'package:zcash_wallet/src/providers/wallet_provider.dart';
++import 'package:zcash_wallet/src/rust/api/offline.dart' as native;
++import 'package:zcash_wallet/src/rust/api/sync.dart' as native_sync;
++import 'package:zcash_wallet/src/rust/api/wallet.dart' as native_wallet;
++
++const _expectedBundle = String.fromEnvironment('VIZOR_OFFLINE_PAIRING_BUNDLE');
++const _simulator = String.fromEnvironment('VIZOR_OFFLINE_PAIRING_SIMULATOR');
++const _fixtureUr = String.fromEnvironment('VIZOR_OFFLINE_PAIRING_ACCOUNT_UR');
++const _commitment = String.fromEnvironment('VIZOR_OFFLINE_PAIRING_COMMITMENT');
++const _endpoint = String.fromEnvironment('ZCASH_E2E_LIGHTWALLETD_URL');
++const _password = '258036';
++const _name = 'Offline fixture';
++const _birthday = 2500000;
++const _homeKey = ValueKey('offline_pairing_acceptance_home');
++
++void runOfflinePairingCleanup() {
++  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
++  testWidgets('clears only the exact owned simulator test storage', (
++    tester,
++  ) async {
++    _requireIsolation();
++    final support = await getWalletSupportDirectory();
++    _requireOwnedSupport(support);
++    const channel = MethodChannel(
++      'com.zcash.wallet/keychain_accessibility_migration',
++    );
++    expect(
++      await channel.invokeMethod<String>('offlinePairingTestService'),
++      secureStoreServiceForNetwork('test'),
++    );
++    final store = AppSecureStore.instance;
++    await store.deleteAll();
++    expect(await store.isPasswordConfigured(), isFalse);
++    for (final key in [
++      kWalletDbNameKey,
++      'zcash_accounts',
++      'zcash_active_account',
++      kPendingAccountMnemonicStorageKey,
++    ]) {
++      expect(await store.readPlain(key), isNull);
++    }
++    final output = File('${support.path}/offline-pairing-cleanup.json');
++    expect(output.existsSync(), isFalse);
++    await output.writeAsString(
++      '${jsonEncode({'namespace': kOfflinePairingTestNamespace, 'simulator': _simulator, 'bundle': _expectedBundle, 'pid': pid, 'owned_secure_namespace_cleared': true})}\n',
++      flush: true,
++    );
++    await tester.pumpWidget(const SizedBox.shrink());
++    debugPrint('[offline-pairing] cleaned');
++  });
++}
++
++void runOfflinePairingAcceptance({required bool resume}) {
++  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
++  WidgetController.hitTestWarningShouldBeFatal = true;
++  testWidgets(
++    resume
++        ? 'restores and unlocks the paired native account in a new process'
++        : 'pairs a public account through production onboarding and native storage',
++    (tester) async {
++      _requireIsolation();
++      final support = await getWalletSupportDirectory();
++      _requireOwnedSupport(support);
++      const migrationChannel = MethodChannel(
++        'com.zcash.wallet/keychain_accessibility_migration',
++      );
++      expect(
++        await migrationChannel.invokeMethod<String>(
++          'offlinePairingTestService',
++        ),
++        secureStoreServiceForNetwork('test'),
++      );
++      await expectLater(
++        migrationChannel.invokeMethod<Object?>(
++          'ensureFirstUnlockThisDeviceOnly',
++          {'service': 'com.keplr.vizor.test.secure_store'},
++        ),
++        throwsA(
++          isA<PlatformException>().having(
++            (error) => error.code,
++            'code',
++            'invalid_service',
++          ),
++        ),
++      );
++      final prepared = File('${support.path}/offline-pairing-prepare.json');
++      final resumed = File('${support.path}/offline-pairing-resume.json');
++      final store = AppSecureStore.instance;
++      Map<String, dynamic>? previous;
++      if (resume) {
++        previous =
++            jsonDecode(await prepared.readAsString()) as Map<String, dynamic>;
++        expect(previous['namespace'], kOfflinePairingTestNamespace);
++        expect(previous['bundle'], _expectedBundle);
++        expect(previous['simulator'], _simulator);
++        expect(previous['stage'], 'prepared');
++        expect(previous['pid'], isNot(pid));
++        expect(resumed.existsSync(), isFalse);
++      } else {
++        expect(
++          support.listSync(followLinks: false),
++          isEmpty,
++          reason:
++              'A new identity must never replace existing application data.',
++        );
++        expect(await store.isPasswordConfigured(), isFalse);
++        for (final key in [
++          kWalletDbNameKey,
++          'zcash_accounts',
++          'zcash_active_account',
++          'zcash_wallet_network',
++          kPendingAccountMnemonicStorageKey,
++        ]) {
++          expect(await store.readPlain(key), isNull, reason: key);
++        }
++      }
++      final oldHttpOverrides = HttpOverrides.current;
++      final networkGuard = _RejectUnexpectedHttp();
++      HttpOverrides.global = networkGuard;
++      addTearDown(() => HttpOverrides.global = oldHttpOverrides);
++      await initializeZcashWalletRuntime();
++      expect(native_sync.isSyncRunning(), isFalse);
++      expect(native_sync.isMempoolObserverRunning(), isFalse);
++      final bootstrap = await loadAppBootstrap();
++      expect(bootstrap.hasBlockingFailure, isFalse);
++      expect(bootstrap.rpcEndpointConfig.lightwalletdUrl, _endpoint);
++      expect(bootstrap.initialLocation, resume ? '/unlock' : '/welcome');
++      if (resume) {
++        expect(bootstrap.hasWallet, isTrue);
++        expect(bootstrap.isPasswordConfigured, isTrue);
++        expect(bootstrap.isUnlocked, isFalse);
++        expect(
++          bootstrap.initialAccountState.activeAccountUuid,
++          previous!['uuid'],
++        );
++        expect(bootstrap.initialAccountState.activeAddress, isNull);
++        _expectBinding(bootstrap.initialAccountState);
++      }
++      final camera = _PublicFrameCamera();
++      addTearDown(camera.retire);
++      final container = ProviderContainer(
++        overrides: [
++          appBootstrapProvider.overrideWithValue(bootstrap),
++          offlineScanCameraFactoryProvider.overrideWithValue(() => camera),
++          offlineBirthdayMetadataEnabledProvider.overrideWithValue(false),
++          syncProvider.overrideWith(_NoChainSync.new),
++        ],
++      );
++      addTearDown(container.dispose);
++      await tester.pumpWidget(
++        UncontrolledProviderScope(
++          container: container,
++          child: const _PairingRoutes(),
++        ),
++      );
++      if (resume) {
++        await _passcode(tester);
++      } else {
++        await _tap(tester, 'mobile_welcome_import');
++        await _tap(tester, 'mobile_import_hardware');
++        await _tap(tester, 'mobile_welcome_offline');
++        await _until(
++          tester,
++          () => tester.any(find.text('Waiting for the account QR')),
++          'native account scan admission',
++        );
++        camera.emit(_fixtureUr);
++        await _until(
++          tester,
++          () => tester.any(
++            find.byKey(const ValueKey('mobile_import_birthday_mode_height')),
++          ),
++          'birthday after native QR decoding',
++        );
++        expect(camera.retired, isTrue);
++        await _tap(tester, 'mobile_import_birthday_mode_height');
++        await tester.pump();
++        await tester.enterText(find.byType(TextField), '$_birthday');
++        await tester.pump();
++        await _tap(tester, 'mobile_import_birthday_continue');
++        await _enter(tester, 'mobile_customise_account_name_field', _name);
++        await _tap(tester, 'mobile_customise_account_continue');
++        await _passcode(tester);
++        await _passcode(tester);
++        await _until(
++          tester,
++          () =>
++              tester.any(find.byKey(_homeKey)) ||
++              tester.any(
++                find.byKey(const ValueKey('mobile_biometrics_not_now')),
++              ),
++          'native import and optional biometric setup',
++        );
++        if (!tester.any(find.byKey(_homeKey))) {
++          await _tap(tester, 'mobile_biometrics_not_now');
++        }
++      }
++      await _until(
++        tester,
++        () => tester.any(find.byKey(_homeKey)),
++        'completed native account setup',
++      );
++      expect(container.read(appSecurityProvider).isUnlocked, isTrue);
++      final accounts = await container.read(accountProvider.future);
++      _expectBinding(accounts);
++      final dbPath = await getWalletDbPath();
++      final dbName = dbPath.split(Platform.pathSeparator).last;
++      expect(
++        RegExp(r'^zcash_wallet_[a-f0-9]{24}\.db$').hasMatch(dbName),
++        isTrue,
++      );
++      final nativeAccounts = await native_wallet.listAccounts(
++        dbPath: dbPath,
++        network: 'test',
++      );
++      expect(nativeAccounts, hasLength(1));
++      final nativeAccount = nativeAccounts.single;
++      expect(nativeAccount.uuid, accounts.activeAccountUuid);
++      expect(nativeAccount.name, _name);
++      expect(nativeAccount.unifiedAddress, accounts.activeAddress);
++      expect(nativeAccount.birthdayHeight, _birthday);
++      expect(nativeAccount.zip32AccountIndex, 0);
++      expect(nativeAccount.isHardware, isTrue);
++      expect(nativeAccount.hardwareSignerKind, 'offline');
++      final binding = await native.getOfflineAccountBinding(
++        dbPath: dbPath,
++        walletNetwork: 'test',
++        accountUuid: nativeAccount.uuid,
++      );
++      expect(binding, isNotNull);
++      expect(binding!.protocolVersion, 1);
++      expect(binding.capabilityBits, 3);
++      expect(_hex(binding.accountCommitment), _commitment);
++      expect(
++        await container.read(accountProvider.notifier).getActiveMnemonic(),
++        isNull,
++      );
++      expect(await store.readPlain(kPendingAccountMnemonicStorageKey), isNull);
++      expect(native_sync.isSyncRunning(), isFalse);
++      expect(native_sync.isMempoolObserverRunning(), isFalse);
++      expect(networkGuard.attempts, 0);
++      if (resume) {
++        expect(nativeAccount.uuid, previous!['uuid']);
++        expect(nativeAccount.unifiedAddress, previous['address']);
++        expect(dbName, previous['db_name']);
++      }
++      final receipt = <String, Object>{
++        'schema': 'vizor.offline-pairing-app.v1',
++        'stage': resume ? 'resumed' : 'prepared',
++        'namespace': kOfflinePairingTestNamespace,
++        'bundle': _expectedBundle,
++        'simulator': _simulator,
++        'pid': pid,
++        'uuid': nativeAccount.uuid,
++        'address': nativeAccount.unifiedAddress,
++        'db_name': dbName,
++        'account_commitment': _commitment,
++        'birthday': _birthday,
++        'dart_http_attempts': networkGuard.attempts,
++      };
++      await tester.pumpWidget(const SizedBox.shrink());
++      await tester.pump();
++      if (resume) {
++        _requireOwnedSupport(support);
++        await store.deleteAll();
++        expect(await store.isPasswordConfigured(), isFalse);
++        for (final key in [
++          kWalletDbNameKey,
++          'zcash_accounts',
++          'zcash_active_account',
++        ]) {
++          expect(await store.readPlain(key), isNull);
++        }
++        for (final suffix in ['', '-wal', '-shm']) {
++          final file = File('$dbPath$suffix');
++          if (file.existsSync()) {
++            expect(
++              FileSystemEntity.typeSync(file.path, followLinks: false),
++              FileSystemEntityType.file,
++            );
++            await file.delete();
++          }
++        }
++        receipt['owned_wallet_cleanup'] = true;
++      }
++      final output = resume ? resumed : prepared;
++      expect(output.existsSync(), isFalse);
++      await output.writeAsString('${jsonEncode(receipt)}\n', flush: true);
++      expect(tester.takeException(), isNull);
++      debugPrint('[offline-pairing] ${resume ? 'resumed' : 'prepared'}');
++    },
++    timeout: const Timeout(Duration(minutes: 3)),
++  );
++}
++
++void _requireIsolation() {
++  if (!kDebugMode ||
++      !Platform.isIOS ||
++      kAppFormFactor != AppFormFactor.mobile ||
++      !kOfflinePairingAcceptance ||
++      !RegExp(r'^[a-f0-9]{16}$').hasMatch(kOfflinePairingTestNamespace) ||
++      _expectedBundle != 'com.keplr.vizor' ||
++      !RegExp(r'^[A-F0-9-]{36}$').hasMatch(_simulator) ||
++      kZcashDefaultNetworkName != 'test' ||
++      secureStoreServiceForNetwork('test') !=
++          'com.keplr.vizor.offline_pairing_test.'
++              '$kOfflinePairingTestNamespace.secure_store' ||
++      !RegExp(r'^http://127\.0\.0\.1:[0-9]+$').hasMatch(_endpoint) ||
++      !_fixtureUr.startsWith('ur:bytes/') ||
++      !RegExp(r'^[a-f0-9]{64}$').hasMatch(_commitment)) {
++    throw StateError('Offline pairing acceptance isolation is incomplete.');
++  }
++}
++
++void _requireOwnedSupport(Directory support) {
++  final prefix =
++      '/CoreSimulator/Devices/$_simulator/data/Containers/Data/Application/';
++  if (!support.path.contains(prefix) ||
++      !support.resolveSymbolicLinksSync().contains(prefix) ||
++      !support.path.endsWith('/Library/Application Support') ||
++      FileSystemEntity.typeSync(support.path, followLinks: false) !=
++          FileSystemEntityType.directory) {
++    throw StateError(
++      'Refusing access outside the owned pairing support directory.',
++    );
++  }
++}
++
++void _expectBinding(AccountState state) {
++  expect(state.accounts, hasLength(1));
++  final account = state.activeAccount!;
++  expect(account.name, _name);
++  expect(account.isOfflineSigner, isTrue);
++  expect(account.birthdayHeight, _birthday);
++  expect(account.zip32AccountIndex, 0);
++  expect(account.offlineBinding?.protocolVersion, 1);
++  expect(account.offlineBinding?.capabilityBits, 3);
++  expect(account.offlineBinding?.commitmentHex, _commitment);
++  expect(
++    account.transactionAvailability,
++    AccountTransactionAvailability.offlineUnsupported,
++  );
++  expect(
++    account.requireTransactionAvailable,
++    throwsA(isA<AccountTransactionUnavailableException>()),
++  );
++}
++
++final _routerProvider = Provider<GoRouter>((ref) {
++  final bootstrap = ref.read(appBootstrapProvider);
++  final refresh = ref.read(routerRefreshProvider);
++  ref.listen(walletProvider, (_, _) => refresh.requestRefresh());
++  ref.listen(appSecurityProvider, (_, _) => refresh.requestRefresh());
++  final router = GoRouter(
++    initialLocation: bootstrap.initialLocation,
++    refreshListenable: refresh,
++    redirect: (_, state) {
++      final retired = ref
++          .read(offlineScanRouteOwnerProvider)
++          .retireBeforeNavigation(state.matchedLocation);
++      String? after(bool stopped) => stopped
++          ? appRedirect(ref: ref, bootstrap: bootstrap, state: state)
++          : '/onboarding/offline/scan';
++      return retired is bool ? after(retired) : retired.then(after);
++    },
++    routes: [
++      ...appAuthRoutes(
++        ref,
++        bootstrap,
++        unlockScreen: const MobileUnlockScreen(),
++      ),
++      ...mobileOnboardingRoutes(),
++      GoRoute(
++        path: '/home',
++        builder: (_, _) => const Scaffold(
++          body: Center(child: Text('Offline account ready', key: _homeKey)),
++        ),
++      ),
++    ],
++  );
++  ref.onDispose(router.dispose);
++  return router;
++});
++
++class _PairingRoutes extends ConsumerWidget {
++  const _PairingRoutes();
++  @override
++  Widget build(BuildContext context, WidgetRef ref) {
++    final router = ref.watch(_routerProvider);
++    return MaterialApp.router(
++      routerDelegate: router.routerDelegate,
++      routeInformationProvider: router.routeInformationProvider,
++      routeInformationParser: OfflineScanRouteParser(
++        router: router,
++        owner: ref.read(offlineScanRouteOwnerProvider),
++      ),
++      backButtonDispatcher: router.backButtonDispatcher,
++      builder: (_, child) => AppTheme(
++        data: AppThemeData.dark,
++        child: MobileOnboardingProgressFrame(child: child!),
++      ),
++    );
++  }
++}
++
++class _PublicFrameCamera implements OfflineScanCamera {
++  final _frames = StreamController<String>.broadcast(sync: true);
++  bool retired = false;
++  @override
++  Widget get view => const ColoredBox(color: Colors.black);
++  @override
++  Stream<String> get frames => _frames.stream;
++  @override
++  Future<void> get initialized async {}
++  @override
++  bool get isRunning => !retired;
++  void emit(String frame) => _frames.add(frame);
++  @override
++  Future<bool> retire() async {
++    if (!retired) {
++      retired = true;
++      await _frames.close();
++    }
++    return true;
++  }
++}
++
++class _NoChainSync extends SyncNotifier {
++  @override
++  Future<SyncState> build() async => SyncState();
++  @override
++  bool needsPauseForWalletMutation() => false;
++  @override
++  Future<void> refreshAfterUnlock() async {}
++  @override
++  Future<void> startSyncAnyway({int? latestTipHeight}) async {}
++}
++
++class _RejectUnexpectedHttp extends HttpOverrides {
++  int attempts = 0;
++  @override
++  HttpClient createHttpClient(SecurityContext? context) {
++    attempts++;
++    throw StateError(
++      'Unexpected Dart HTTP in scoped account pairing acceptance.',
++    );
++  }
++}
++
++Future<void> _tap(WidgetTester tester, String key) async {
++  final finder = find.byKey(ValueKey(key));
++  await _until(tester, () {
++    if (!tester.any(finder)) return false;
++    final widget = tester.widget(finder);
++    return widget is! AppButton || widget.onPressed != null;
++  }, 'enabled $key');
++  await tester.ensureVisible(finder);
++  await tester.pump(const Duration(milliseconds: 50));
++  await _until(tester, () => tester.any(finder.hitTestable()), 'hittable $key');
++  await tester.tap(finder);
++  await tester.pump(const Duration(milliseconds: 100));
++}
++
++Future<void> _enter(WidgetTester tester, String key, String value) async {
++  final finder = find.descendant(
++    of: find.byKey(ValueKey(key)),
++    matching: find.byType(EditableText),
++  );
++  await _until(tester, () => tester.any(finder.hitTestable()), 'editable $key');
++  await tester.enterText(finder, value);
++  await tester.pump(const Duration(milliseconds: 100));
++}
++
++Future<void> _passcode(WidgetTester tester) async {
++  await _until(
++    tester,
++    () => tester.any(find.bySemanticsLabel('Digit 2').hitTestable()),
++    'passcode keypad',
++  );
++  for (final digit in _password.split('')) {
++    final finder = find.bySemanticsLabel('Digit $digit');
++    await _until(
++      tester,
++      () => tester.any(finder.hitTestable()),
++      'hittable digit',
++    );
++    await tester.tap(finder);
++    await tester.pump(const Duration(milliseconds: 100));
++  }
++}
++
++Future<void> _until(
++  WidgetTester tester,
++  bool Function() ready,
++  String label,
++) async {
++  final deadline = DateTime.now().add(const Duration(seconds: 30));
++  while (DateTime.now().isBefore(deadline)) {
++    if (ready()) return;
++    await tester.pump(const Duration(milliseconds: 50));
++    await Future<void>.delayed(const Duration(milliseconds: 50));
++  }
++  fail('Timed out waiting for $label.');
++}
++
++String _hex(List<int> bytes) =>
++    bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+diff --git a/ios/Runner.xcodeproj/project.pbxproj b/ios/Runner.xcodeproj/project.pbxproj
+index 2e483030ef1bdd1e72b5977977ed6b7cde52fb44..e8a3d3ea37406a0e97367daadb95a3e3a889c2eb 100644
+--- a/ios/Runner.xcodeproj/project.pbxproj
++++ b/ios/Runner.xcodeproj/project.pbxproj
+@@ -26,6 +26,7 @@
+ 		42257B77B623F2ABAD2A1912 /* DynamicIslandManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A4D4F9C0A149C751B796E19 /* DynamicIslandManager.swift */; };
+ 		5736417E0A4E184E8572693A /* WalletPathResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5736417D0A4E184E8572693A /* WalletPathResolver.swift */; };
+ 		KEYMIG010000000000000001 /* KeychainAccessibilityMigrator.swift in Sources */ = {isa = PBXBuildFile; fileRef = KEYMIG000000000000000001 /* KeychainAccessibilityMigrator.swift */; };
++		0FF1A1E01000000000000001 /* OfflinePairingTestStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FF1A1E00000000000000001 /* OfflinePairingTestStorage.swift */; };
+ 		LEDGERIOS010000000000001 /* LedgerMobileHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = LEDGERIOS000000000000001 /* LedgerMobileHandler.swift */; };
+ 		NUMPADIOS010000000000001 /* NumericKeyboardHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = NUMPADIOS000000000000001 /* NumericKeyboardHandler.swift */; };
+ 		LEDGERIOS010000000000002 /* BleTransport in Frameworks */ = {isa = PBXBuildFile; productRef = LEDGERIOS030000000000001 /* BleTransport */; };
+@@ -112,6 +113,7 @@
+ 		3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = AppFrameworkInfo.plist; path = Flutter/AppFrameworkInfo.plist; sourceTree = "<group>"; };
+ 		5736417D0A4E184E8572693A /* WalletPathResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletPathResolver.swift; sourceTree = "<group>"; };
+ 		KEYMIG000000000000000001 /* KeychainAccessibilityMigrator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainAccessibilityMigrator.swift; sourceTree = "<group>"; };
++		0FF1A1E00000000000000001 /* OfflinePairingTestStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflinePairingTestStorage.swift; sourceTree = "<group>"; };
+ 		LEDGERIOS000000000000001 /* LedgerMobileHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerMobileHandler.swift; sourceTree = "<group>"; };
+ 		NUMPADIOS000000000000001 /* NumericKeyboardHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NumericKeyboardHandler.swift; sourceTree = "<group>"; };
+ 		LEDGERIOS000000000000002 /* LedgerMobileHandlerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerMobileHandlerTests.swift; sourceTree = "<group>"; };
+@@ -296,6 +298,7 @@
+ 				C0A0E0010000000000000002 /* ModalCornerHandler.swift */,
+ 				5736417D0A4E184E8572693A /* WalletPathResolver.swift */,
+ 				KEYMIG000000000000000001 /* KeychainAccessibilityMigrator.swift */,
++				0FF1A1E00000000000000001 /* OfflinePairingTestStorage.swift */,
+ 				LEDGERIOS000000000000001 /* LedgerMobileHandler.swift */,
+ 				NUMPADIOS000000000000001 /* NumericKeyboardHandler.swift */,
+ 				A9E010010000000000000002 /* AppReviewHandler.swift */,
+@@ -589,6 +592,7 @@
+ 				C0A0E0010000000000000001 /* ModalCornerHandler.swift in Sources */,
+ 				5736417E0A4E184E8572693A /* WalletPathResolver.swift in Sources */,
+ 				KEYMIG010000000000000001 /* KeychainAccessibilityMigrator.swift in Sources */,
++				0FF1A1E01000000000000001 /* OfflinePairingTestStorage.swift in Sources */,
+ 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
+ 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
+ 				42257B77B623F2ABAD2A1912 /* DynamicIslandManager.swift in Sources */,
+diff --git a/ios/Runner/AppDelegate.swift b/ios/Runner/AppDelegate.swift
+index dfdf5f50a621b8c84ea9ea81ac4fb6b2d1af78cb..d253ed0f2249f933e28b4bcad328abd66c623351 100644
+--- a/ios/Runner/AppDelegate.swift
++++ b/ios/Runner/AppDelegate.swift
+@@ -15,6 +15,9 @@ import UIKit
+     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+   ) -> Bool {
+     FreshInstallKeychainCleaner.runIfNeeded()
++    if OfflinePairingTestStorage.service != nil {
++      return super.application(application, didFinishLaunchingWithOptions: launchOptions)
++    }
+     BackgroundMigrationManager.shared.registerBackgroundTask()
+ 
+     if #available(iOS 26.0, *) {
+@@ -43,6 +46,10 @@ import UIKit
+   }
+ 
+   override func applicationWillEnterForeground(_ application: UIApplication) {
++    if OfflinePairingTestStorage.service != nil {
++      super.applicationWillEnterForeground(application)
++      return
++    }
+     IronwoodMigrationNotificationGate.shared.enforceOnForeground()
+     if #available(iOS 26.0, *) {
+       BackgroundMigrationManager.shared.handoffToForeground()
+diff --git a/ios/Runner/Info.plist b/ios/Runner/Info.plist
+index 043c5fee361d497463f1045dfd988675340433fc..24f3868548c5d324691633c50588e9e914ebdc99 100644
+--- a/ios/Runner/Info.plist
++++ b/ios/Runner/Info.plist
+@@ -2,6 +2,8 @@
+ <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+ <plist version="1.0">
+ <dict>
++	<key>VizorOfflinePairingNamespace</key>
++	<string>$(VIZOR_OFFLINE_PAIRING_TEST_NAMESPACE)</string>
+ 	<key>UIBackgroundModes</key>
+ 	<array>
+ 		<string>processing</string>
+diff --git a/ios/Runner/KeychainAccessibilityMigrator.swift b/ios/Runner/KeychainAccessibilityMigrator.swift
+index 5884f255653c737ecb12e7c9a3cf0d6ecb96e011..8d088d06bac514c7f1328408669e05c024860804 100644
+--- a/ios/Runner/KeychainAccessibilityMigrator.swift
++++ b/ios/Runner/KeychainAccessibilityMigrator.swift
+@@ -7,12 +7,12 @@ let keychainAccessibilityMigrationChannelName =
+ let keychainAccessibilityMigrationStagingSuffix =
+   ".accessibility-migration-v1"
+ let keychainAccessibilityMigrationVersion = 1
+-let keychainAccessibilityMigrationAllowedServices = [
++let keychainAccessibilityMigrationAllowedServices = OfflinePairingTestStorage.allowedServices(ordinary: [
+   "com.keplr.vizor.secure_store",
+   "com.keplr.vizor.ironwood.secure_store",
+   "com.keplr.vizor.test.secure_store",
+   "com.keplr.vizor.regtest.secure_store",
+-]
++], isolated: OfflinePairingTestStorage.service)
+ 
+ private let keychainAccessibilityTarget =
+   kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String
+@@ -354,6 +354,12 @@ final class KeychainAccessibilityMigrationChannel {
+   )
+ 
+   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
++    #if DEBUG && targetEnvironment(simulator) && VIZOR_OFFLINE_PAIRING_ACCEPTANCE
++      if call.method == "offlinePairingTestService" {
++        result(OfflinePairingTestStorage.service)
++        return
++      }
++    #endif
+     guard call.method == "ensureFirstUnlockThisDeviceOnly" else {
+       result(FlutterMethodNotImplemented)
+       return
+diff --git a/ios/Runner/OfflinePairingTestStorage.swift b/ios/Runner/OfflinePairingTestStorage.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..88b2b7eb8e074028e05310f8ceb183b05c1452f6
+--- /dev/null
++++ b/ios/Runner/OfflinePairingTestStorage.swift
+@@ -0,0 +1,42 @@
++import Foundation
++
++enum OfflinePairingTestStorage {
++  static let service: String? = {
++    #if DEBUG && targetEnvironment(simulator)
++      let namespace =
++        Bundle.main.object(
++          forInfoDictionaryKey: "VizorOfflinePairingNamespace"
++        ) as? String
++      let configured = namespace.map { !$0.isEmpty && !$0.hasPrefix("$(") } ?? false
++      #if VIZOR_OFFLINE_PAIRING_ACCEPTANCE
++        guard configured,
++          let service = isolatedService(
++            namespace: namespace,
++            bundleIdentifier: Bundle.main.bundleIdentifier
++          )
++        else {
++          preconditionFailure("Offline pairing test storage is not isolated.")
++        }
++        return service
++      #else
++        precondition(!configured, "Offline pairing storage requires the simulator test build.")
++        return nil
++      #endif
++    #else
++      return nil
++    #endif
++  }()
++
++  static func isolatedService(namespace: String?, bundleIdentifier: String?) -> String? {
++    guard bundleIdentifier == "com.keplr.vizor",
++      let namespace,
++      namespace.utf8.count == 16,
++      namespace.range(of: "^[a-f0-9]{16}$", options: .regularExpression) != nil
++    else { return nil }
++    return "com.keplr.vizor.offline_pairing_test.\(namespace).secure_store"
++  }
++
++  static func allowedServices(ordinary: [String], isolated: String?) -> [String] {
++    isolated.map { [$0] } ?? ordinary
++  }
++}
+diff --git a/ios/Runner/WalletPathResolver.swift b/ios/Runner/WalletPathResolver.swift
+index 0a13bd0a0605c55400964ac32193d42c40916ad4..ebd45b7fca51d7b5cbbbfbe065cb3c048074044a 100644
+--- a/ios/Runner/WalletPathResolver.swift
++++ b/ios/Runner/WalletPathResolver.swift
+@@ -128,11 +128,16 @@ struct FreshInstallKeychainCleaner {
+             [service + keychainAccessibilityMigrationStagingSuffix, service]
+         }
+ 
+-    static let servicesToClear = [
+-        biometricUnlockService,
+-        ironwoodMigrationBackgroundCredentialService,
+-        ironwoodMigrationOutboxKeyService,
+-    ] + secureStoreServicesToClear
++    static let servicesToClear: [String] = {
++        if OfflinePairingTestStorage.service != nil {
++            return secureStoreServicesToClear
++        }
++        return [
++            biometricUnlockService,
++            ironwoodMigrationBackgroundCredentialService,
++            ironwoodMigrationOutboxKeyService,
++        ] + secureStoreServicesToClear
++    }()
+ 
+     static func runIfNeeded(dependencies: Dependencies = .live) {
+         if dependencies.hasInstallSentinel() {
+diff --git a/lib/src/core/config/network_config.dart b/lib/src/core/config/network_config.dart
+index 65a8b28a2dd09a6c3b1d7725070f06f783b49116..74396613880a18f4a2dd3db2158d56dcd72c8bde 100644
+--- a/lib/src/core/config/network_config.dart
++++ b/lib/src/core/config/network_config.dart
+@@ -1,3 +1,15 @@
++import 'package:flutter/foundation.dart' show kDebugMode;
++
++const kOfflinePairingAcceptance = bool.fromEnvironment(
++  'VIZOR_OFFLINE_PAIRING_ACCEPTANCE',
++);
++const kOfflinePairingTestNamespace = String.fromEnvironment(
++  'VIZOR_OFFLINE_PAIRING_TEST_NAMESPACE',
++);
++
++bool isValidOfflinePairingTestNamespace(String value) =>
++    value.length == 16 && RegExp(r'^[a-f0-9]{16}$').hasMatch(value);
++
+ enum ZcashNetwork {
+   mainnet,
+   testnet,
+@@ -135,6 +147,17 @@ ZcashNetwork zcashNetworkFromName(String networkName) {
+ 
+ String secureStoreServiceForNetwork(String networkName) {
+   final network = normalizeZcashNetworkName(networkName);
++  if (kDebugMode && kOfflinePairingAcceptance) {
++    if (networkName != 'test' ||
++        kZcashDefaultNetworkName != 'test' ||
++        !isValidOfflinePairingTestNamespace(kOfflinePairingTestNamespace)) {
++      throw StateError(
++        'Offline pairing acceptance requires isolated test storage.',
++      );
++    }
++    return 'com.keplr.vizor.offline_pairing_test.'
++        '$kOfflinePairingTestNamespace.secure_store';
++  }
+   if (kZcashIronwoodMasquerade && network == 'main') {
+     return 'com.keplr.vizor.ironwood.secure_store';
+   }
+diff --git a/lib/src/features/onboarding/offline/offline_wallet_birthday_screen.dart b/lib/src/features/onboarding/offline/offline_wallet_birthday_screen.dart
+index 84ae7f2364fc40e2e25cb6f5ca5e10d02a75967d..e13c3c9a430bd9959af5be4ee231102a8c68f055 100644
+--- a/lib/src/features/onboarding/offline/offline_wallet_birthday_screen.dart
++++ b/lib/src/features/onboarding/offline/offline_wallet_birthday_screen.dart
+@@ -12,6 +12,8 @@ import '../shared/onboarding_chrome.dart';
+ import '../shared/onboarding_flow_args.dart';
+ import '../shared/wallet_birthday_screen.dart';
+ 
++final offlineBirthdayMetadataEnabledProvider = Provider<bool>((_) => true);
++
+ class OfflineWalletBirthdayScreen extends ConsumerWidget {
+   const OfflineWalletBirthdayScreen({required this.args, super.key});
+   final OfflineBirthdayArgs args;
+@@ -37,8 +39,10 @@ class OfflineWalletBirthdayScreen extends ConsumerWidget {
+ 
+   @override
+   Widget build(BuildContext context, WidgetRef ref) {
++    final loadMetadata = ref.watch(offlineBirthdayMetadataEnabledProvider);
+     if (kAppFormFactor == AppFormFactor.mobile) {
+       return MobileImportBirthdayScreen(
++        loadChainMetadata: loadMetadata,
+         args: ImportBirthdayArgs(
+           mnemonic: '',
+           initialBirthdayHeight: args.initialBirthdayHeight,
+diff --git a/scripts/e2e/flutter-ios-offline-pairing.py b/scripts/e2e/flutter-ios-offline-pairing.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..dc54facac8e2b3b9b634efba69622ea6b384426a
+--- /dev/null
++++ b/scripts/e2e/flutter-ios-offline-pairing.py
+@@ -0,0 +1,274 @@
++#!/usr/bin/env python3
++"""Pair and unlock a public account in two processes on an owned iOS Simulator."""
++
++from __future__ import annotations
++
++import argparse
++import json
++import os
++from pathlib import Path
++import plistlib
++import re
++import secrets
++import shutil
++import subprocess
++
++from offline_pairing_runner_support import (
++    RpcTripwire, command, digest, read_receipt, source_tree, wait_for_exit,
++)
++
++
++BUNDLE = "com.keplr.vizor"
++
++
++def app_container(root: Path, simulator: str, kind: str) -> Path | None:
++    result = subprocess.run(
++        ["xcrun", "simctl", "get_app_container", simulator, BUNDLE, kind],
++        cwd=root, text=True, capture_output=True,
++    )
++    if result.returncode == 0:
++        return Path(result.stdout.strip())
++    if result.returncode == 2 and "No such file or directory" in result.stderr:
++        return None
++    raise RuntimeError("Could not establish the owned simulator application's state.")
++
++
++def require_owned_simulator(root: Path, resources: Path, owner: str) -> str:
++    record = json.loads(resources.read_text())
++    if not owner or record.get("owner") != owner:
++        raise RuntimeError("The simulator resource record belongs to another task.")
++    selected = record["ios_simulator"]
++    simulator = selected["id"]
++    if not re.fullmatch(r"[A-F0-9-]{36}", simulator):
++        raise RuntimeError("The resource does not identify an iOS Simulator.")
++    devices = json.loads(command(root, "xcrun", "simctl", "list", "devices", "available", "-j"))
++    matches = [device for group in devices["devices"].values() for device in group
++               if device["udid"] == simulator]
++    if len(matches) != 1 or matches[0]["name"] != selected["name"] or matches[0]["state"] != "Booted":
++        raise RuntimeError("The exact task-owned simulator must already be booted.")
++    return simulator
++
++
++def write_report(output: Path, report: dict):
++    pending = output / "report.json.tmp"
++    pending.write_text(json.dumps(report, indent=2) + "\n")
++    pending.replace(output / "report.json")
++
++
++def app_args(phase: str, simulator: str, namespace: str, case: dict, endpoint: str) -> list[str]:
++    return [
++        "fvm", "flutter", "test", f"integration_test/offline_pairing_{phase}_test.dart",
++        "-d", simulator, "--reporter=expanded", "--tags", "mobile", "--run-skipped", "--no-uninstall",
++        "--dart-define=VIZOR_FORM_FACTOR=mobile",
++        "--dart-define=VIZOR_OFFLINE_PAIRING_ACCEPTANCE=true",
++        f"--dart-define=VIZOR_OFFLINE_PAIRING_TEST_NAMESPACE={namespace}",
++        f"--dart-define=VIZOR_OFFLINE_PAIRING_BUNDLE={BUNDLE}",
++        f"--dart-define=VIZOR_OFFLINE_PAIRING_SIMULATOR={simulator}",
++        f"--dart-define=VIZOR_OFFLINE_PAIRING_ACCOUNT_UR={case['single_ur']}",
++        f"--dart-define=VIZOR_OFFLINE_PAIRING_COMMITMENT={case['account_commitment']}",
++        f"--dart-define=ZCASH_E2E_LIGHTWALLETD_URL={endpoint}",
++        "--dart-define=ZCASH_DEFAULT_NETWORK=test",
++    ]
++
++
++def cleanup_failed_application(root: Path, output: Path, report: dict, resources: Path, owner: str):
++    simulator = require_owned_simulator(root, resources, owner)
++    namespace = report["namespace"]
++    if (report.get("preexisting_application") is not False or report.get("bundle") != BUNDLE or
++            report.get("simulator") != simulator or not re.fullmatch(r"[a-f0-9]{16}", namespace)):
++        raise RuntimeError("The failed-run record does not own this application/storage identity.")
++    app = app_container(root, simulator, "app")
++    if app is not None:
++        info = plistlib.loads((app / "Info.plist").read_bytes())
++        if info.get("CFBundleIdentifier") != BUNDLE or info.get("VizorOfflinePairingNamespace") != namespace:
++            raise RuntimeError("The installed application no longer belongs to the failed test run.")
++    fixture = root / "rust/src/wallet/offline/fixtures/account-vectors.json"
++    if digest(fixture) != report["fixture_sha256"]:
++        raise RuntimeError("The synthetic cleanup input no longer matches the failed run.")
++    case = json.loads(fixture.read_text())["cases"][0]
++    configuration = output / "pairing.xcconfig"
++    if digest(configuration) != report["native_test_configuration_sha256"]:
++        raise RuntimeError("The native cleanup storage configuration changed.")
++    environment = dict(os.environ, RUSTUP_TOOLCHAIN="1.95.0", CARGO_NET_OFFLINE="true",
++                       XCODE_XCCONFIG_FILE=str(configuration))
++    log = output / "cleanup.log"
++    with RpcTripwire() as tripwire, log.open("x") as stream:
++        result = subprocess.run(app_args("cleanup", simulator, namespace, case, tripwire.url),
++                                cwd=root, env=environment, stdout=stream, stderr=subprocess.STDOUT)
++        if result.returncode or not re.search(r"\+1:\s+All tests passed!", log.read_text()):
++            raise RuntimeError("The owned native storage cleanup did not pass.")
++        data = app_container(root, simulator, "data")
++        receipt_path = data / "Library/Application Support/offline-pairing-cleanup.json"
++        receipt = json.loads(receipt_path.read_text())
++        if (receipt.get("namespace") != namespace or receipt.get("bundle") != BUNDLE or
++                receipt.get("simulator") != simulator or receipt.get("owned_secure_namespace_cleared") is not True):
++            raise RuntimeError("The native cleanup receipt belongs to another identity.")
++        shutil.copyfile(receipt_path, output / "cleanup.json")
++        wait_for_exit(root, receipt["pid"])
++        if tripwire.settle():
++            raise RuntimeError("Unexpected native RPC during owned test cleanup.")
++    subprocess.run(["xcrun", "simctl", "uninstall", simulator, BUNDLE], cwd=root, check=True)
++    if app_container(root, simulator, "app") is not None:
++        raise RuntimeError("The failed-run application was not removed.")
++    return "exact test namespace cleared and task-created application removed"
++
++
++def verify_swift_storage(root: Path, output: Path, environment: dict):
++    package = output / "swift-storage-tests"
++    source = package / "Sources/OfflinePairingStorage"
++    tests = package / "Tests/OfflinePairingStorageTests"
++    source.mkdir(parents=True)
++    tests.mkdir(parents=True)
++    native = root / "ios/Runner/OfflinePairingTestStorage.swift"
++    test_source = root / "scripts/e2e/offline_pairing_storage_tests.swift"
++    shutil.copyfile(native, source / native.name)
++    shutil.copyfile(test_source, tests / test_source.name)
++    (package / "Package.swift").write_text(
++        '// swift-tools-version: 6.0\nimport PackageDescription\n'
++        'let package = Package(name: "OfflinePairingStorage", platforms: [.macOS(.v14)], '
++        'targets: [.target(name: "OfflinePairingStorage"), '
++        '.testTarget(name: "OfflinePairingStorageTests", dependencies: ["OfflinePairingStorage"])])\n'
++    )
++    log = output / "swift-storage.log"
++    with log.open("x") as stream:
++        subprocess.run(["xcrun", "swift", "test", "--package-path", str(package)],
++                       cwd=root, env=environment, stdout=stream, stderr=subprocess.STDOUT, check=True)
++    if not re.search(r"Test run with 5 tests.*passed", log.read_text()):
++        raise RuntimeError("The five Swift storage isolation tests did not pass.")
++    return {"native_source_sha256": digest(native), "tests_sha256": digest(test_source),
++            "log_sha256": digest(log)}
++
++
++def run(root: Path, output: Path, resources: Path, owner: str):
++    snapshot = source_tree(root)
++    simulator = require_owned_simulator(root, resources, owner)
++    if app_container(root, simulator, "app") is not None:
++        raise RuntimeError("Vizor already exists on the owned simulator; refusing to replace it.")
++    fixture_path = root / "rust/src/wallet/offline/fixtures/account-vectors.json"
++    fixture = json.loads(fixture_path.read_text())
++    if fixture.get("synthetic") is not True or fixture.get("schema") != "vizor.offline-account-vectors.v1":
++        raise RuntimeError("Only the pinned public synthetic account fixture is accepted.")
++    case = fixture["cases"][0]
++    if (case["name"], case["network_id"], case["account_index"], case["capabilities"]) != ("ordinary-send", 2, 0, 3):
++        raise RuntimeError("The account fixture is outside the admitted pairing profile.")
++    if os.environ.get("XCODE_XCCONFIG_FILE"):
++        raise RuntimeError("Unexpected global Xcode overrides would invalidate app identity.")
++    namespace = secrets.token_hex(8)
++    report = {
++        "schema": "vizor.offline-pairing-run.v1", "status": "incomplete",
++        "source": snapshot, "runner_sha256": digest(Path(__file__)),
++        "support_sha256": digest(Path(__file__).with_name("offline_pairing_runner_support.py")),
++        "fixture_sha256": digest(fixture_path), "resource_record_sha256": digest(resources),
++        "namespace": namespace, "bundle": BUNDLE, "simulator": simulator,
++        "preexisting_application": False,
++        "scope": "native-mobile-account-import-and-two-process-passcode-unlock",
++        "camera": "public decoded frame injection; no camera acquisition evidence",
++        "sync": "inert test notifier; no chain or full home acceptance",
++        "custody": "real companion simulator Keychain; no physical key-access evidence",
++        "network_observation": "Dart HTTP-client tripwire and accepted connections at configured loopback RPC; no OS network sandbox",
++        "rpc_listener_quiet_interval_ms": 200,
++        "phases": [],
++    }
++    write_report(output, report)
++    environment = dict(os.environ, RUSTUP_TOOLCHAIN="1.95.0", CARGO_NET_OFFLINE="true")
++    configuration = output / "pairing.xcconfig"
++    configuration.write_text(
++        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[config=Debug][sdk=iphonesimulator*] = "
++        "$(inherited) DEBUG VIZOR_OFFLINE_PAIRING_ACCEPTANCE\n"
++        f"VIZOR_OFFLINE_PAIRING_TEST_NAMESPACE = {namespace}\n"
++    )
++    environment["XCODE_XCCONFIG_FILE"] = str(configuration)
++    report["native_test_configuration_sha256"] = digest(configuration)
++    report["native_startup"] = "fresh-install cleanup restricted to test service; unrelated background startup omitted"
++    try:
++        report["swift_storage_tests"] = verify_swift_storage(root, output, environment)
++        settings = subprocess.run(
++            ["xcrun", "xcodebuild", "-project", "ios/Runner.xcodeproj", "-scheme", "Runner",
++             "-configuration", "Debug", "-sdk", "iphonesimulator", "-showBuildSettings", "-json",
++             "-disableAutomaticPackageResolution", "-skipPackageUpdates"],
++            cwd=root, env=environment, capture_output=True, text=True, check=True,
++        )
++        runner = [entry for entry in json.loads(settings.stdout) if entry["target"] == "Runner"]
++        if len(runner) != 1 or runner[0]["buildSettings"]["PRODUCT_BUNDLE_IDENTIFIER"] != BUNDLE:
++            raise RuntimeError("The debug simulator app does not have the expected isolated-device identity.")
++        resolved = runner[0]["buildSettings"]
++        if ("VIZOR_OFFLINE_PAIRING_ACCEPTANCE" not in resolved.get("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "").split() or
++                resolved.get("VIZOR_OFFLINE_PAIRING_TEST_NAMESPACE") != namespace):
++            raise RuntimeError("Native simulator storage isolation was not enabled in the resolved build.")
++        with RpcTripwire() as tripwire:
++            previous = None
++            for phase in ("prepare", "resume"):
++                args = app_args(phase, simulator, namespace, case, tripwire.url)
++                log = output / f"{phase}.log"
++                print(f"Running {phase} on the exact owned iOS Simulator", flush=True)
++                with log.open("x") as stream:
++                    result = subprocess.run(args, cwd=root, env=environment,
++                                            stdout=stream, stderr=subprocess.STDOUT)
++                record = {"phase": phase, "exit_code": result.returncode, "log_sha256": digest(log)}
++                report["phases"].append(record)
++                write_report(output, report)
++                text = log.read_text()
++                if result.returncode or not re.search(r"\+1:\s+All tests passed!", text):
++                    raise RuntimeError(f"The {phase} app phase did not pass exactly one test; see {log}.")
++                if f"[offline-pairing] {'prepared' if phase == 'prepare' else 'resumed'}" not in text:
++                    raise RuntimeError(f"The {phase} app completion marker is missing.")
++                app = app_container(root, simulator, "app")
++                data = app_container(root, simulator, "data")
++                if app is None or data is None:
++                    raise RuntimeError("The owned application container is missing.")
++                info_path = app / "Info.plist"
++                info = plistlib.loads(info_path.read_bytes())
++                if info.get("CFBundleIdentifier") != BUNDLE or info.get("VizorOfflinePairingNamespace") != namespace:
++                    raise RuntimeError("The installed app does not have the expected bundle identity.")
++                support = data / "Library/Application Support"
++                receipt = read_receipt(support, phase, namespace, case["account_commitment"])
++                if receipt.get("simulator") != simulator:
++                    raise RuntimeError("The app receipt belongs to another simulator.")
++                if previous and (receipt["pid"] == previous["pid"] or any(
++                    receipt[key] != previous[key] for key in ("uuid", "address", "db_name")
++                )):
++                    raise RuntimeError("The resumed app did not restore the same account in a new process.")
++                shutil.copyfile(support / f"offline-pairing-{phase}.json", output / f"{phase}.json")
++                record["receipt_sha256"] = digest(output / f"{phase}.json")
++                record["app_info_sha256"] = digest(info_path)
++                wait_for_exit(root, receipt["pid"])
++                if tripwire.settle():
++                    raise RuntimeError("Unexpected native RPC during scoped account pairing.")
++                previous = receipt
++        report["rpc_tripwire_connections"] = tripwire.connections
++        if tripwire.connections or source_tree(root) != snapshot:
++            raise RuntimeError("The RPC or source/assembly guard changed during app acceptance.")
++        subprocess.run(["xcrun", "simctl", "uninstall", simulator, BUNDLE], cwd=root, check=True)
++        if app_container(root, simulator, "app") is not None:
++            raise RuntimeError("The task-created application was not removed.")
++        report.update(status="passed", owned_secure_namespace_cleared=True,
++                      owned_application_removed=True,
++                      retained_resource="task-owned simulator retained for ongoing MVP acceptance")
++        write_report(output, report)
++    except BaseException as error:
++        report["status"] = "incomplete" if isinstance(error, (KeyboardInterrupt, SystemExit)) else "failed"
++        report["error"] = str(error)
++        report["application_cleanup"] = "not attempted after failure or interruption"
++        write_report(output, report)
++        if isinstance(error, Exception):
++            try:
++                report["application_cleanup"] = cleanup_failed_application(root, output, report, resources, owner)
++            except Exception as cleanup_error:
++                report["cleanup_error"] = str(cleanup_error)
++            write_report(output, report)
++        raise
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--output", type=Path, required=True)
++    parser.add_argument("--resources", type=Path, required=True)
++    parser.add_argument("--owner", required=True)
++    args = parser.parse_args()
++    args.output.mkdir(parents=True, exist_ok=False)
++    run(Path(__file__).resolve().parents[2], args.output.resolve(), args.resources.resolve(), args.owner)
++    print(f"Native pairing and process restart passed: {args.output / 'report.json'}")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/scripts/e2e/offline_pairing_runner_support.py b/scripts/e2e/offline_pairing_runner_support.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..9d095bd1a2a9adce1beacd0a6a60955bf4eb1ecf
+--- /dev/null
++++ b/scripts/e2e/offline_pairing_runner_support.py
+@@ -0,0 +1,147 @@
++#!/usr/bin/env python3
++"""Ownership, source and RPC checks for scoped native account app acceptance."""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import os
++from pathlib import Path
++import re
++import select
++import socket
++import stat
++import subprocess
++import threading
++import time
++
++
++GUARD_SHA256 = "b7ee7b64c9c9a6fbfb09dfe577debddff5e4c9f29e1825ebe756fe149bbde0e6"
++
++
++def digest(path: Path) -> str:
++    return hashlib.sha256(path.read_bytes()).hexdigest()
++
++
++def command(root: Path, *args: str) -> str:
++    return subprocess.check_output(args, cwd=root, text=True).strip()
++
++
++def source_tree(root: Path) -> dict[str, str]:
++    # A staged tree is accepted while developing this private patch. Every
++    # tracked working file must match it, and untracked source is rejected.
++    subprocess.run(["git", "diff", "--exit-code", "--quiet"], cwd=root, check=True)
++    if command(root, "git", "ls-files", "--others", "--exclude-standard"):
++        raise RuntimeError("Stage all source inputs before running pairing acceptance.")
++    git_dir = Path(command(root, "git", "rev-parse", "--absolute-git-dir"))
++    if command(root, "git", "remote") or (git_dir / "objects/info/alternates").exists():
++        raise RuntimeError("Pairing acceptance requires a remote-free private assembly.")
++    hooks = Path(command(root, "git", "config", "--get", "core.hooksPath"))
++    if not hooks.is_absolute():
++        hooks = root / hooks
++    hook = hooks / "pre-push"
++    if not hook.is_file() or digest(hook) != GUARD_SHA256:
++        raise RuntimeError("The private assembly push guard is missing or changed.")
++    probe = subprocess.run([str(hook)], cwd=root, capture_output=True)
++    if probe.returncode != 97:
++        raise RuntimeError("The private assembly push guard did not deny the probe.")
++    return {
++        "head": command(root, "git", "rev-parse", "HEAD"),
++        "tree": command(root, "git", "write-tree"),
++        "push_guard_sha256": GUARD_SHA256,
++    }
++
++
++class RpcTripwire:
++    def __init__(self):
++        self.socket = socket.socket()
++        self.socket.bind(("127.0.0.1", 0))
++        self.socket.listen()
++        self.socket.setblocking(False)
++        self.url = f"http://127.0.0.1:{self.socket.getsockname()[1]}"
++        self.connections = 0
++        self.failure = None
++        self.stopped = threading.Event()
++        self.accept_lock = threading.Lock()
++        self.worker = threading.Thread(target=self._receive, daemon=True)
++
++    def _receive(self):
++        try:
++            while not self.stopped.is_set():
++                if select.select([self.socket], [], [], 0.2)[0]:
++                    self._drain()
++        except Exception as error:
++            self.failure = error
++
++    def _drain(self):
++        with self.accept_lock:
++            if self.failure is not None:
++                raise RuntimeError("The RPC tripwire observation failed.") from self.failure
++            while True:
++                try:
++                    peer, _ = self.socket.accept()
++                except BlockingIOError:
++                    return self.connections
++                self.connections += 1
++                peer.close()
++
++    def settle(self):
++        # After child exit, observe a quiet listener interval as well as draining
++        # queued peers: connect() may return before the kernel exposes accept().
++        self._drain()
++        while select.select([self.socket], [], [], 0.2)[0]:
++            self._drain()
++        return self._drain()
++
++    def __enter__(self):
++        self.worker.start()
++        return self
++
++    def __exit__(self, *_):
++        self.stopped.set()
++        self.worker.join(timeout=2)
++        if self.worker.is_alive():
++            raise RuntimeError("The RPC tripwire did not stop.")
++        self.settle()
++        self.socket.close()
++
++
++def read_receipt(support: Path, phase: str, namespace: str, commitment: str) -> dict:
++    path = support / f"offline-pairing-{phase}.json"
++    if not stat.S_ISREG(path.lstat().st_mode):
++        raise RuntimeError("A phase receipt is not an owned regular file.")
++    receipt = json.loads(path.read_text())
++    bundle = "com.keplr.vizor"
++    expected = {
++        "schema": "vizor.offline-pairing-app.v1",
++        "stage": "prepared" if phase == "prepare" else "resumed",
++        "namespace": namespace,
++        "bundle": bundle,
++        "birthday": 2500000,
++        "account_commitment": commitment,
++        "dart_http_attempts": 0,
++    }
++    if any(receipt.get(key) != value for key, value in expected.items()):
++        raise RuntimeError("A phase receipt does not match this synthetic acceptance run.")
++    if not isinstance(receipt.get("pid"), int) or receipt["pid"] <= 0:
++        raise RuntimeError("The app process identity is invalid.")
++    if not re.fullmatch(r"zcash_wallet_[a-f0-9]{24}\.db", receipt.get("db_name", "")):
++        raise RuntimeError("The owned database name is invalid.")
++    if phase == "resume" and receipt.get("owned_wallet_cleanup") is not True:
++        raise RuntimeError("The resumed app did not finish its owned storage cleanup.")
++    return receipt
++
++
++def wait_for_exit(root: Path, process_id: int):
++    deadline = time.monotonic() + 20
++    while time.monotonic() < deadline:
++        result = subprocess.run(
++            ["ps", "-p", str(process_id), "-o", "pid="],
++            cwd=root, capture_output=True, text=True,
++        )
++        if result.returncode == 1 and not result.stdout.strip():
++            return
++        if result.returncode not in (0, 1):
++            raise RuntimeError("Could not verify the previous app process exit.")
++        time.sleep(0.2)
++    raise RuntimeError("The previous owned test app is still running; no signal was sent.")
+diff --git a/scripts/e2e/offline_pairing_storage_tests.swift b/scripts/e2e/offline_pairing_storage_tests.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..d544af05bcc725353a0f5b5753917d7575783af4
+--- /dev/null
++++ b/scripts/e2e/offline_pairing_storage_tests.swift
+@@ -0,0 +1,51 @@
++import Testing
++
++@testable import OfflinePairingStorage
++
++struct OfflinePairingStorageTests {
++  @Test(arguments: [
++    "", "1234", "123456789abcdeF0", "123456789abcdef00", "../123456789abcd", "123456789abcdef0\n",
++  ])
++  func rejectsMalformedNamespaces(_ namespace: String) {
++    #expect(
++      OfflinePairingTestStorage.isolatedService(
++        namespace: namespace, bundleIdentifier: "com.keplr.vizor"
++      ) == nil)
++  }
++
++  @Test(arguments: ["com.keplr.vizor.other", "com.chainapsis.seal", ""])
++  func rejectsAnotherApplication(_ bundle: String) {
++    #expect(
++      OfflinePairingTestStorage.isolatedService(
++        namespace: "123456789abcdef0", bundleIdentifier: bundle
++      ) == nil)
++  }
++
++  @Test func acceptsOnlyTheExactOwnedService() throws {
++    let service = try #require(
++      OfflinePairingTestStorage.isolatedService(
++        namespace: "123456789abcdef0", bundleIdentifier: "com.keplr.vizor"
++      ))
++    #expect(service == "com.keplr.vizor.offline_pairing_test.123456789abcdef0.secure_store")
++    #expect(
++      OfflinePairingTestStorage.isolatedService(namespace: nil, bundleIdentifier: "com.keplr.vizor")
++        == nil)
++  }
++
++  @Test func isolationExcludesEveryOrdinaryService() throws {
++    let ordinary = ["com.keplr.vizor.secure_store", "com.keplr.vizor.test.secure_store"]
++    let service = try #require(
++      OfflinePairingTestStorage.isolatedService(
++        namespace: "123456789abcdef0", bundleIdentifier: "com.keplr.vizor"
++      ))
++    let allowed = OfflinePairingTestStorage.allowedServices(ordinary: ordinary, isolated: service)
++    #expect(allowed == [service])
++    #expect(Set(allowed).isDisjoint(with: ordinary))
++  }
++
++  @Test func ordinaryBuildsKeepTheirServiceList() {
++    let ordinary = ["com.keplr.vizor.secure_store", "com.keplr.vizor.regtest.secure_store"]
++    #expect(
++      OfflinePairingTestStorage.allowedServices(ordinary: ordinary, isolated: nil) == ordinary)
++  }
++}
+diff --git a/scripts/e2e/test-offline-pairing-runner.py b/scripts/e2e/test-offline-pairing-runner.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..2e74b49ba9821b7deef704a3358e6d527da6caa0
+--- /dev/null
++++ b/scripts/e2e/test-offline-pairing-runner.py
+@@ -0,0 +1,90 @@
++#!/usr/bin/env python3
++"""Check ownership and receipt rejection without launching an app."""
++
++import importlib.util
++import json
++from pathlib import Path
++import socket
++import tempfile
++import unittest
++
++
++SCRIPT = Path(__file__).with_name("offline_pairing_runner_support.py")
++SPEC = importlib.util.spec_from_file_location("pairing_runner", SCRIPT)
++runner = importlib.util.module_from_spec(SPEC)
++SPEC.loader.exec_module(runner)
++
++
++class ReceiptTests(unittest.TestCase):
++    def setUp(self):
++        self.temporary = tempfile.TemporaryDirectory()
++        self.addCleanup(self.temporary.cleanup)
++        self.support = Path(self.temporary.name)
++        self.namespace = "123456789abcdef0"
++        self.commitment = "1" * 64
++        self.receipt = {
++            "schema": "vizor.offline-pairing-app.v1",
++            "stage": "resumed",
++            "namespace": self.namespace,
++            "bundle": "com.keplr.vizor",
++            "birthday": 2500000,
++            "account_commitment": self.commitment,
++            "dart_http_attempts": 0,
++            "pid": 123,
++            "db_name": "zcash_wallet_" + "a" * 24 + ".db",
++            "owned_wallet_cleanup": True,
++        }
++        self.path = self.support / "offline-pairing-resume.json"
++
++    def read(self):
++        self.path.write_text(json.dumps(self.receipt))
++        return runner.read_receipt(self.support, "resume", self.namespace, self.commitment)
++
++    def test_accepts_the_owned_completed_receipt(self):
++        self.assertEqual(self.read(), self.receipt)
++
++    def test_rejects_a_different_run_or_incomplete_phase(self):
++        for key, value in {
++            "namespace": "fedcba9876543210",
++            "stage": "prepared",
++            "account_commitment": "2" * 64,
++            "dart_http_attempts": 1,
++            "owned_wallet_cleanup": False,
++            "pid": 0,
++            "db_name": "../../another.db",
++        }.items():
++            with self.subTest(key=key):
++                previous = self.receipt[key]
++                self.receipt[key] = value
++                with self.assertRaises(RuntimeError):
++                    self.read()
++                self.receipt[key] = previous
++
++    def test_rejects_a_symlink_receipt(self):
++        target = self.support / "target"
++        target.write_text(json.dumps(self.receipt))
++        self.path.symlink_to(target)
++        with self.assertRaisesRegex(RuntimeError, "regular file"):
++            runner.read_receipt(self.support, "resume", self.namespace, self.commitment)
++
++
++class RuntimeOwnershipTests(unittest.TestCase):
++    def test_observes_a_new_connection_before_the_worker_starts(self):
++        tripwire = runner.RpcTripwire()
++        self.addCleanup(tripwire.socket.close)
++        peer = socket.create_connection(tripwire.socket.getsockname())
++        self.addCleanup(peer.close)
++        self.assertEqual(tripwire.connections, 0)
++        self.assertEqual(tripwire.settle(), 1)
++
++    def test_worker_observation_failure_cannot_report_zero(self):
++        tripwire = runner.RpcTripwire()
++        self.addCleanup(tripwire.socket.close)
++        tripwire.failure = OSError('synthetic observer failure')
++        with self.assertRaisesRegex(RuntimeError, 'observation failed'):
++            tripwire.settle()
++
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/test/core/config/offline_pairing_storage_test.dart b/test/core/config/offline_pairing_storage_test.dart
+new file mode 100644
+index 0000000000000000000000000000000000000000..9179a5b0ea9158e6fd9fdaba924757d0433e34bb
+--- /dev/null
++++ b/test/core/config/offline_pairing_storage_test.dart
+@@ -0,0 +1,73 @@
++import 'package:flutter/foundation.dart' show kDebugMode;
++import 'package:flutter_test/flutter_test.dart';
++import 'package:zcash_wallet/src/core/config/network_config.dart';
++
++void main() {
++  final acceptance = kDebugMode && kOfflinePairingAcceptance;
++  final validInputs =
++      kZcashDefaultNetworkName == 'test' &&
++      isValidOfflinePairingTestNamespace(kOfflinePairingTestNamespace);
++
++  test(
++    'storage namespaces accept only exactly sixteen lowercase hex bytes',
++    () {
++      expect(isValidOfflinePairingTestNamespace('123456789abcdef0'), isTrue);
++      for (final value in [
++        '',
++        '1234',
++        '123456789abcdeF0',
++        '123456789abcdef00',
++        '../123456789abcd',
++        '123456789abcdef0\n',
++      ]) {
++        expect(
++          isValidOfflinePairingTestNamespace(value),
++          isFalse,
++          reason: value,
++        );
++      }
++    },
++  );
++
++  if (!acceptance) {
++    test('ordinary builds keep their existing storage services', () {
++      expect(
++        secureStoreServiceForNetwork('main'),
++        kZcashIronwoodMasquerade
++            ? 'com.keplr.vizor.ironwood.secure_store'
++            : 'com.keplr.vizor.secure_store',
++      );
++      expect(
++        secureStoreServiceForNetwork('test'),
++        'com.keplr.vizor.test.secure_store',
++      );
++      expect(
++        secureStoreServiceForNetwork('regtest'),
++        'com.keplr.vizor.regtest.secure_store',
++      );
++    });
++    return;
++  }
++  for (final network in ['main', 'regtest', 'test ', 'unknown']) {
++    test('acceptance rejects the $network storage network', () {
++      expect(() => secureStoreServiceForNetwork(network), throwsStateError);
++    });
++  }
++  if (!validInputs) {
++    test('acceptance rejects invalid or missing storage isolation inputs', () {
++      expect(() => secureStoreServiceForNetwork('test'), throwsStateError);
++    });
++    return;
++  }
++  test('the accepted service is unique and distinct from ordinary testnet', () {
++    expect(
++      secureStoreServiceForNetwork('test'),
++      'com.keplr.vizor.offline_pairing_test.'
++      '$kOfflinePairingTestNamespace.secure_store',
++    );
++    expect(
++      secureStoreServiceForNetwork('test'),
++      isNot('com.keplr.vizor.test.secure_store'),
++    );
++  });
++}
+-- 
+2.54.0 (Apple Git-157)
+
