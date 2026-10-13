@@ -237,6 +237,23 @@ pub(super) fn with_owner<T>(f: impl FnOnce(&mut SessionOwner) -> T) -> Result<T,
     Ok(f(&mut owner))
 }
 
+/// Exact request-handle cancellation; it never resets a replacement owner.
+#[unsafe(no_mangle)]
+pub extern "C" fn seal_native_cancel_handle(handle: SealNativeToken) -> SealNativeStatus {
+    catch_unwind(|| {
+        with_owner(
+            |owner| match owner.cancel_handle(handle.bytes, Instant::now()) {
+                Ok(()) => SealNativeStatus::Ok,
+                Err(StableError::SessionExpired) => SealNativeStatus::Expired,
+                Err(StableError::InvalidHandle) => SealNativeStatus::InvalidHandle,
+                Err(_) => SealNativeStatus::Internal,
+            },
+        )
+        .unwrap_or(SealNativeStatus::Internal)
+    })
+    .unwrap_or(SealNativeStatus::Internal)
+}
+
 fn finish_authenticated(
     owner: &Mutex<SessionOwner>,
     lease: SealNativeToken,

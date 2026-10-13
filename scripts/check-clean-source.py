@@ -18,6 +18,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main():
+    artifacts = ROOT / "artifacts"
+    artifacts.mkdir(exist_ok=True)
+    report = artifacts / "clean-source.json"
+    report.unlink(missing_ok=True)
     names = subprocess.check_output([
         "git", "ls-files", "--cached", "--others", "--exclude-standard", "-z",
     ], cwd=ROOT).split(b"\0")
@@ -27,10 +31,15 @@ def main():
         ["cargo", "test", "--locked", "-p", "seal-protocol"],
         ["cargo", "test", "--locked", "-p", "seal-core"],
         ["cargo", "test", "--locked", "-p", "seal-test-host"],
+        ["cargo", "test", "--locked", "-p", "seal-core", "--features", "native-vault"],
+        ["cargo", "test", "--locked", "-p", "seal-mobile"],
+        ["cargo", "build", "--locked", "-p", "seal-mobile"],
+        ["python3", "scripts/check-mobile-abi.py"],
+        ["python3", "scripts/check-mobile-boundary.py"],
         ["python3", "scripts/check-signer-boundary.py"],
     ]
     started = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="seal-g1-clean-") as directory:
+    with tempfile.TemporaryDirectory(prefix="seal-rust-clean-") as directory:
         clean = Path(directory)
         environment = dict(os.environ)
         environment["CARGO_TARGET_DIR"] = str(clean / "target")
@@ -44,10 +53,8 @@ def main():
             hashes[name] = hashlib.sha256(source.read_bytes()).hexdigest()
         for command in commands:
             subprocess.run(command, cwd=clean, env=environment, check=True)
-    artifacts = ROOT / "artifacts"
-    artifacts.mkdir(exist_ok=True)
-    (artifacts / "clean-source.json").write_text(json.dumps({
-        "scope": "clean source snapshot including uncommitted G1 delivery",
+    report.write_text(json.dumps({
+        "scope": "clean Rust source snapshot including pending delivery",
         "commands": commands,
         "elapsed_seconds": time.monotonic() - started,
         "shared_inputs": "Rust toolchain and Cargo download cache; separate empty target directory",

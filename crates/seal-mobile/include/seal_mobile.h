@@ -43,6 +43,8 @@ typedef struct SealNativeFinishResult {
 
 SealNativeLeaseResult seal_native_begin(SealNativeBinding binding);
 uint32_t seal_native_status(SealNativeToken lease);
+/* Exact originating request handle, never an authentication lease. */
+uint32_t seal_native_cancel_handle(SealNativeToken handle);
 /* Terminal reason: 1 cancellation, 2 denied, 3 unavailable. Also discards the
  * exact completed-response lease; it cannot authorize or re-sign anything. */
 uint32_t seal_native_abort(SealNativeToken lease, uint32_t reason);
@@ -70,6 +72,16 @@ uint32_t seal_vault_abort(SealNativeToken token);
  * The native caller supplies exactly 80 bytes and clears its own plaintext. */
 SealNativeFinishResult seal_vault_export(const uint8_t *input, size_t len);
 uint32_t seal_vault_validate(const uint8_t *input, size_t len);
+
+/* Viewing only: distinct from a draft token or signing authorization lease.
+ * Consumes no transaction and exposes no account or protected payload bytes.
+ * Native callers must transfer custody resources without resetting the adopted
+ * scan, or verify exact-handle cancellation on a failed/late handoff. */
+typedef struct SealVaultScanResult {
+  uint32_t status;
+  SealNativeToken handle;
+} SealVaultScanResult;
+SealVaultScanResult seal_vault_begin_review_scan(const uint8_t *input, size_t len);
 
 #ifdef __cplusplus
 }

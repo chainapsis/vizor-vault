@@ -164,6 +164,19 @@ impl VaultMaterial {
         .map_err(|_| VaultError::DerivationFailed)
     }
 
+    /// Consumes authenticated material into a local viewing context. This grants
+    /// no signing authority and does not return account bytes to a platform UI.
+    pub fn into_review_context(self) -> Result<crate::AccountContext, VaultError> {
+        let export = self.account_export()?;
+        let canonical = Zeroizing::new(export.canonical_ufvk);
+        crate::AccountContext::from_ufvk(
+            export.network,
+            canonical.as_str(),
+            export.account_commitment,
+        )
+        .map_err(|_| VaultError::DerivationFailed)
+    }
+
     /// Canonical plaintext for one authenticated, atomic platform record.
     pub fn protected_payload(&self) -> Result<Zeroizing<[u8; PAYLOAD_BYTES]>, VaultError> {
         let mut payload = Zeroizing::new([0; PAYLOAD_BYTES]);

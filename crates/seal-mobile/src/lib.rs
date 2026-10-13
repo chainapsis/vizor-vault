@@ -7,12 +7,13 @@ mod vault_android;
 mod vault_api;
 pub use native_api::{
     SealNativeBinding, SealNativeFinishResult, SealNativeLeaseResult, SealNativeStatus,
-    SealNativeToken, seal_native_abort, seal_native_begin, seal_native_finish, seal_native_status,
+    SealNativeToken, seal_native_abort, seal_native_begin, seal_native_cancel_handle,
+    seal_native_finish, seal_native_status,
 };
 pub use vault_api::{
-    seal_vault_abort, seal_vault_challenge, seal_vault_confirm, seal_vault_create,
-    seal_vault_dictionary, seal_vault_export, seal_vault_restore, seal_vault_validate,
-    seal_vault_words,
+    SealVaultScanResult, seal_vault_abort, seal_vault_begin_review_scan, seal_vault_challenge,
+    seal_vault_confirm, seal_vault_create, seal_vault_dictionary, seal_vault_export,
+    seal_vault_restore, seal_vault_validate, seal_vault_words,
 };
 
 use std::{
@@ -266,6 +267,23 @@ impl SessionOwner {
             account_export.account_commitment,
         )
         .map_err(|_| StableError::InvalidAccount)?;
+        let handle = self.scan_begin_account(account, now)?;
+        serialize_json(&ScanBeginResponse {
+            ok: true,
+            handle: hex::encode(handle),
+            status: "scanning",
+        })
+    }
+
+    fn scan_begin_account(
+        &mut self,
+        account: AccountContext,
+        now: Instant,
+    ) -> Result<[u8; HANDLE_BYTES], StableError> {
+        self.clear_expired(now);
+        if !matches!(self.state, SessionState::Idle) || vault_api::has_draft(now) {
+            return Err(StableError::SessionPending);
+        }
         let handle = random_handle()?;
         self.state = SessionState::Scanning(ScanningSession {
             handle,
@@ -273,11 +291,7 @@ impl SessionOwner {
             account,
             reassembler: UrReassembler::new(),
         });
-        serialize_json(&ScanBeginResponse {
-            ok: true,
-            handle: hex::encode(handle),
-            status: "scanning",
-        })
+        Ok(handle)
     }
 
     fn scan_frame(
@@ -364,6 +378,15 @@ impl SessionOwner {
 
     fn cancel(&mut self, handle_hex: &str, now: Instant) -> Result<Vec<u8>, StableError> {
         let handle = decode_handle(handle_hex)?;
+        self.cancel_handle(handle, now)?;
+        serialize_json(&OkResponse { ok: true })
+    }
+
+    fn cancel_handle(
+        &mut self,
+        handle: [u8; HANDLE_BYTES],
+        now: Instant,
+    ) -> Result<(), StableError> {
         if self.is_expired(now) {
             self.state = SessionState::Idle;
             return Err(StableError::SessionExpired);
@@ -372,7 +395,7 @@ impl SessionOwner {
             return Err(StableError::InvalidHandle);
         }
         self.state = SessionState::Idle;
-        serialize_json(&OkResponse { ok: true })
+        Ok(())
     }
 
     fn review_for_handle(&self, handle: [u8; HANDLE_BYTES]) -> Result<Vec<u8>, StableError> {

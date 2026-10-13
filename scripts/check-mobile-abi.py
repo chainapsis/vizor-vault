@@ -28,6 +28,10 @@ class LeaseResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("lease", Token)]
 
 
+class ScanResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("handle", Token)]
+
+
 class FinishResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("response", Buffer)]
 
@@ -43,6 +47,8 @@ def main():
     library.seal_native_begin.restype = LeaseResult
     library.seal_native_status.argtypes = [Token]
     library.seal_native_status.restype = ctypes.c_uint32
+    library.seal_native_cancel_handle.argtypes = [Token]
+    library.seal_native_cancel_handle.restype = ctypes.c_uint32
     library.seal_native_abort.argtypes = [Token, ctypes.c_uint32]
     library.seal_native_abort.restype = ctypes.c_uint32
     library.seal_native_finish.argtypes = [Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
@@ -65,6 +71,9 @@ def main():
     library.seal_vault_export.restype = FinishResult
     library.seal_vault_validate.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
     library.seal_vault_validate.restype = ctypes.c_uint32
+    library.seal_vault_begin_review_scan.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
+    library.seal_vault_begin_review_scan.restype = ScanResult
+    assert ctypes.sizeof(ScanResult) == 36
 
     def take(result):
         try:
@@ -184,6 +193,32 @@ def main():
     assert take(library.seal_vault_words(newer))[0] == 0
     assert library.seal_vault_abort(newer) == 0
 
+    for length in (0, 32, 64, 79, 80, 81):
+        rejected = library.seal_vault_begin_review_scan(None, length)
+        assert rejected.status == 1 and bytes(rejected.handle.bytes) == bytes(32)
+    for source in (payload[:79], payload + b"\x00", bytes(80)):
+        rejected = secret_call(library.seal_vault_begin_review_scan, source)
+        assert rejected.status == 1 and bytes(rejected.handle.bytes) == bytes(32)
+    draft = library.seal_vault_create().lease
+    rejected = secret_call(library.seal_vault_begin_review_scan, payload)
+    assert rejected.status == 4 and bytes(rejected.handle.bytes) == bytes(32)
+    assert library.seal_vault_abort(draft) == 0
+    first = secret_call(library.seal_vault_begin_review_scan, payload)
+    assert first.status == 0 and bytes(first.handle.bytes) != bytes(32)
+    assert library.seal_native_status(first.handle) == 6
+    invalid_lease = secret_call(library.seal_native_finish, payload, first.handle)
+    assert take(invalid_lease) == (6, b"")
+    rejected = secret_call(library.seal_vault_begin_review_scan, payload)
+    assert rejected.status == 4 and bytes(rejected.handle.bytes) == bytes(32)
+    assert library.seal_vault_create().status == 4
+    assert call(command) == {"ok": False, "error": "session_pending"}
+    assert library.seal_native_cancel_handle(first.handle) == 0
+    second = secret_call(library.seal_vault_begin_review_scan, payload)
+    assert second.status == 0 and bytes(second.handle.bytes) != bytes(first.handle.bytes)
+    assert library.seal_native_cancel_handle(first.handle) == 2
+    assert library.seal_native_cancel_handle(second.handle) == 0
+    assert call({"op": "vaultreviewscan"}) == {"ok": False, "error": "invalid_json"}
+
     def native_review():
         opened = call(command)
         assert opened["ok"] is True
@@ -294,7 +329,7 @@ def main():
                    "one-use backup confirmation", "canonical real account export",
                    "payload metadata/entropy/account corruption", "raw seed rejected"],
     }, indent=2) + "\n")
-    print("Mobile C ABI: frozen review, BIP39 vault and direct native one-use signing passed.")
+    print("Mobile C ABI: frozen review, vault-derived scan handles, BIP39 vault and direct native one-use signing passed.")
 
 
 if __name__ == "__main__":

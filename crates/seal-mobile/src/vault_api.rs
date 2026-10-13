@@ -8,6 +8,49 @@ use seal_core::native_vault::{
 const DRAFT_TIMEOUT: Duration = Duration::from_secs(300);
 static DRAFT: OnceLock<Mutex<DraftOwner>> = OnceLock::new();
 
+/// A viewing-session handle, distinct from a recovery token or signing lease.
+#[repr(C)]
+pub struct SealVaultScanResult {
+    pub status: SealNativeStatus,
+    pub handle: SealNativeToken,
+}
+
+impl SealVaultScanResult {
+    fn failure(status: SealNativeStatus) -> Self {
+        Self {
+            status,
+            handle: SealNativeToken {
+                bytes: [0; HANDLE_BYTES],
+            },
+        }
+    }
+}
+
+#[cfg(any(test, target_os = "android"))]
+pub(super) fn deliver_scan_handle<T>(
+    result: SealVaultScanResult,
+    deliver: impl FnOnce(SealNativeStatus, &[u8]) -> Result<T, SealNativeStatus>,
+    cancel: impl FnOnce(SealNativeToken) -> SealNativeStatus,
+) -> Result<T, SealNativeStatus> {
+    let delivered = catch_unwind(AssertUnwindSafe(|| {
+        deliver(result.status, &result.handle.bytes)
+    }))
+    .unwrap_or(Err(SealNativeStatus::Internal));
+    if delivered.is_err() && result.status == SealNativeStatus::Ok {
+        // Attempt exact cleanup before reporting failed delivery. A stale
+        // handle cancellation still preserves any independently replaced owner.
+        let cleaned = catch_unwind(AssertUnwindSafe(|| cancel(result.handle)))
+            .unwrap_or(SealNativeStatus::Internal);
+        if !matches!(
+            cleaned,
+            SealNativeStatus::Ok | SealNativeStatus::Expired | SealNativeStatus::InvalidHandle
+        ) {
+            return Err(SealNativeStatus::Internal);
+        }
+    }
+    delivered
+}
+
 struct PendingDraft {
     token: Zeroizing<[u8; HANDLE_BYTES]>,
     opened_at: Instant,
@@ -387,6 +430,56 @@ pub unsafe extern "C" fn seal_vault_export(input: *const u8, len: usize) -> Seal
     )
 }
 
+fn begin_review_scan(
+    owner: &mut SessionOwner,
+    payload: &[u8],
+    now: Instant,
+) -> Result<SealNativeToken, SealNativeStatus> {
+    owner.clear_expired(now);
+    if !matches!(owner.state, SessionState::Idle) || has_draft(now) {
+        return Err(SealNativeStatus::Pending);
+    }
+    let context = VaultMaterial::from_protected_payload(payload)
+        .map_err(|_| SealNativeStatus::InvalidInput)?
+        .into_review_context()
+        .map_err(|_| SealNativeStatus::Internal)?;
+    owner
+        .scan_begin_account(context, now)
+        .map(|bytes| SealNativeToken { bytes })
+        .map_err(|error| match error {
+            StableError::SessionPending => SealNativeStatus::Pending,
+            _ => SealNativeStatus::Internal,
+        })
+}
+
+/// Adopts a vault-derived viewing context in the shared scan/review owner.
+/// This performs no approval or signing. The trusted native caller must enforce
+/// protected retrieval and exact-owner transfer/cleanup before exposing a handle.
+/// # Safety
+/// `input` must be readable for `len` bytes and cleared by the native caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seal_vault_begin_review_scan(
+    input: *const u8,
+    len: usize,
+) -> SealVaultScanResult {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if input.is_null() || len != PAYLOAD_BYTES {
+            return Err(SealNativeStatus::InvalidInput);
+        }
+        // SAFETY: The native caller borrows this fixed payload for the call.
+        let payload = unsafe { std::slice::from_raw_parts(input, len) };
+        native_api::with_owner(|owner| begin_review_scan(owner, payload, Instant::now()))?
+    }))
+    .unwrap_or(Err(SealNativeStatus::Internal));
+    match result {
+        Ok(handle) => SealVaultScanResult {
+            status: SealNativeStatus::Ok,
+            handle,
+        },
+        Err(status) => SealVaultScanResult::failure(status),
+    }
+}
+
 /// Validates an authenticated payload without disclosing a viewing key.
 /// # Safety
 /// `input` must be readable for `len` bytes and cleared by the native caller.
@@ -426,6 +519,187 @@ mod tests {
         let mut words = Zeroizing::new(vec![0; WORD_COUNT]);
         words[23] = 102;
         words
+    }
+
+    fn review_payload() -> Zeroizing<[u8; PAYLOAD_BYTES]> {
+        let words = words();
+        let draft = VaultDraft::restore(&words).unwrap();
+        let answers = Zeroizing::new(
+            draft
+                .confirmation_positions()
+                .iter()
+                .map(|position| words[*position as usize])
+                .collect::<Vec<_>>(),
+        );
+        draft
+            .confirm(&answers)
+            .unwrap()
+            .protected_payload()
+            .unwrap()
+    }
+
+    #[test]
+    fn protected_review_scan_derives_the_local_account_and_only_reaches_review() {
+        let now = Instant::now();
+        let payload = review_payload();
+        let mut owner = SessionOwner::default();
+        let token = begin_review_scan(&mut owner, payload.as_slice(), now).unwrap();
+        assert_ne!(token.bytes, [0; HANDLE_BYTES]);
+        assert!(matches!(owner.state, SessionState::Scanning(_)));
+        let request = Message::decode(include_bytes!(
+            "../../../fixtures/native-vault/request.cbor"
+        ))
+        .unwrap();
+        let mut encoder = seal_protocol::UrFragmentEncoder::new(&request, 250).unwrap();
+        for _ in 0..encoder.fragment_count() {
+            owner
+                .scan_frame(
+                    &hex::encode(token.bytes),
+                    &encoder.next_fragment().unwrap(),
+                    now,
+                )
+                .unwrap();
+        }
+        assert!(matches!(owner.state, SessionState::Reviewing(_)));
+        let review: serde_json::Value =
+            serde_json::from_slice(&owner.review(&hex::encode(token.bytes), now).unwrap()).unwrap();
+        let expected: serde_json::Value =
+            serde_json::from_str(include_str!("../../../fixtures/native-vault/review.json"))
+                .unwrap();
+        assert_eq!(review["review"], expected);
+        assert_eq!(review["handle"], hex::encode(token.bytes));
+    }
+
+    #[test]
+    fn rejected_payload_never_opens_a_scan_or_replaces_an_occupied_owner() {
+        let now = Instant::now();
+        let payload = review_payload();
+        let mut owner = SessionOwner::default();
+        for length in [0, 32, 64, 79, 81] {
+            let mut invalid = Zeroizing::new(vec![0; length]);
+            let count = length.min(payload.len());
+            invalid[..count].copy_from_slice(&payload[..count]);
+            assert!(matches!(
+                begin_review_scan(&mut owner, &invalid, now),
+                Err(SealNativeStatus::InvalidInput)
+            ));
+            assert!(matches!(owner.state, SessionState::Idle));
+        }
+        for index in [0, 8, 10, 11, 15, 16, 48, 79] {
+            let mut corrupt = Zeroizing::new(*payload);
+            corrupt[index] ^= 1;
+            assert!(matches!(
+                begin_review_scan(&mut owner, corrupt.as_slice(), now),
+                Err(SealNativeStatus::InvalidInput)
+            ));
+            assert!(matches!(owner.state, SessionState::Idle));
+        }
+        let first = begin_review_scan(&mut owner, payload.as_slice(), now).unwrap();
+        assert!(matches!(
+            begin_review_scan(&mut owner, payload.as_slice(), now),
+            Err(SealNativeStatus::Pending)
+        ));
+        owner.cancel(&hex::encode(first.bytes), now).unwrap();
+        let second = begin_review_scan(&mut owner, payload.as_slice(), now).unwrap();
+        assert_ne!(first.bytes, second.bytes);
+        assert!(owner.cancel(&hex::encode(first.bytes), now).is_err());
+        assert!(
+            matches!(&owner.state, SessionState::Scanning(scan) if scan.handle == second.bytes)
+        );
+    }
+
+    #[test]
+    fn protected_scan_keeps_its_original_deadline_through_frames_and_duplicates() {
+        let now = Instant::now();
+        let payload = review_payload();
+        let mut owner = SessionOwner::default();
+        let handle = begin_review_scan(&mut owner, payload.as_slice(), now).unwrap();
+        let request = Message::decode(include_bytes!(
+            "../../../fixtures/native-vault/request.cbor"
+        ))
+        .unwrap();
+        let mut encoder = seal_protocol::UrFragmentEncoder::new(&request, 250).unwrap();
+        assert!(encoder.fragment_count() > 1);
+        let first = encoder.next_fragment().unwrap();
+        owner
+            .scan_frame(
+                &hex::encode(handle.bytes),
+                &first,
+                now + Duration::from_secs(59),
+            )
+            .unwrap();
+        owner
+            .scan_frame(
+                &hex::encode(handle.bytes),
+                &first,
+                now + Duration::from_secs(119),
+            )
+            .unwrap();
+        assert!(matches!(
+            owner.scan_frame(
+                &hex::encode(handle.bytes),
+                &encoder.next_fragment().unwrap(),
+                now + SESSION_TIMEOUT
+            ),
+            Err(StableError::SessionExpired)
+        ));
+        assert!(matches!(owner.state, SessionState::Idle));
+    }
+
+    #[test]
+    fn scan_abi_is_handle_only_and_rejects_invalid_regions_with_zero_output() {
+        assert_eq!(std::mem::size_of::<SealVaultScanResult>(), 36);
+        for length in [0, 32, 64, 79, 80, 81, usize::MAX] {
+            // SAFETY: Null regions are rejected before any dereference.
+            let result = unsafe { seal_vault_begin_review_scan(std::ptr::null(), length) };
+            assert_eq!(result.status, SealNativeStatus::InvalidInput);
+            assert_eq!(result.handle.bytes, [0; HANDLE_BYTES]);
+        }
+    }
+
+    #[test]
+    fn failed_or_panicking_handle_delivery_cancels_only_its_accepted_scan() {
+        let payload = review_payload();
+        let now = Instant::now();
+        for panic_delivery in [false, true] {
+            let mut owner = SessionOwner::default();
+            let handle = begin_review_scan(&mut owner, payload.as_slice(), now).unwrap();
+            let result: Result<(), SealNativeStatus> = deliver_scan_handle(
+                SealVaultScanResult {
+                    status: SealNativeStatus::Ok,
+                    handle,
+                },
+                |_, _| {
+                    if panic_delivery {
+                        panic!("controlled native packet failure");
+                    }
+                    Err(SealNativeStatus::Internal)
+                },
+                |handle| match owner.cancel_handle(handle.bytes, now) {
+                    Ok(()) => SealNativeStatus::Ok,
+                    Err(_) => SealNativeStatus::Internal,
+                },
+            );
+            assert_eq!(result, Err(SealNativeStatus::Internal));
+            assert!(matches!(owner.state, SessionState::Idle));
+        }
+        let mut owner = SessionOwner::default();
+        let first = begin_review_scan(&mut owner, payload.as_slice(), now).unwrap();
+        owner.cancel_handle(first.bytes, now).unwrap();
+        let newer = begin_review_scan(&mut owner, payload.as_slice(), now).unwrap();
+        let result: Result<(), SealNativeStatus> = deliver_scan_handle(
+            SealVaultScanResult {
+                status: SealNativeStatus::Ok,
+                handle: first,
+            },
+            |_, _| Err(SealNativeStatus::Internal),
+            |handle| match owner.cancel_handle(handle.bytes, now) {
+                Err(StableError::InvalidHandle) => SealNativeStatus::InvalidHandle,
+                _ => panic!("stale cancellation changed owner"),
+            },
+        );
+        assert_eq!(result, Err(SealNativeStatus::Internal));
+        assert!(matches!(&owner.state, SessionState::Scanning(scan) if scan.handle == newer.bytes));
     }
 
     #[test]

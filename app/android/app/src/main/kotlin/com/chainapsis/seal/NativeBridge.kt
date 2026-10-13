@@ -20,6 +20,8 @@ internal object NativeBridge {
     external fun vaultConfirm(token: ByteArray, answers: ByteArray): ByteArray
     external fun vaultAbort(token: ByteArray): Int
     external fun vaultExport(authenticated: ByteArray): ByteArray
+    external fun vaultBeginReviewScan(authenticated: ByteArray): ByteArray
+    external fun cancelNativeHandle(handle: ByteArray): Int
     external fun vaultValidate(authenticated: ByteArray): Int
     external fun publishVaultRecord(directory: ByteArray, temporaryName: ByteArray): Int
 

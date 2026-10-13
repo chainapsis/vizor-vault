@@ -127,6 +127,8 @@ The canonical plaintext vault record is exactly 80 bytes: an 8-byte domain marke
 
 Owned entropy, seed, index and payload buffers use zeroization. The pinned BIP39 mnemonic also zeroizes on destruction. Upstream spending-key types, runtime copies, OS-managed buffers and a compromised process remain outside a perfect-erasure guarantee. The public synthetic BIP39 fixture is distinct from the original raw-seed reference; no recovery or signing path treats entropy as that old raw seed.
 
+The direct-native vault-to-review primitive returns only an opaque scan handle and retains its derived viewing context inside the bounded Rust request owner. It zeroizes owned spending material and its temporary canonical UFVK string. The dependency's `FullViewingKey` and temporary decoded UFVK structures lack a complete zeroization contract; ending the owner drops them but does not prove overwrite. Treat this residual viewing-data memory lifetime as an audit constraint, without claiming perfect erasure or extending the session. Protected platform retrieval, transfer cleanup and actual app scanning remain separate integration requirements.
+
 The offline signer provides a process for writing the recovery phrase on paper and confirming the backup. Cloud backup, device transfer, seed QR export, clipboard, share sheet, and automatic digital backup are excluded from the product flow.
 
 On Android, `allowBackup=false`, legacy backup rules, data-extraction rules, and no-backup storage must be verified against the actual target SDK and supported OEM devices.
