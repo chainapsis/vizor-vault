@@ -38,7 +38,7 @@ The 120-second lifetime begins at `scanbegin`, includes frame accumulation and r
 
 The Android native adapter additionally accepts a purpose-specific version/id start after camera permission and fresh protected vault retrieval; it derives the account context in Rust and returns only a scan handle. It registers that exact camera handle before reply, drains custody resources without resetting the scan and retains ownership through immutable review. Its native timer bounds authentication, scan and review together; final handoff failures immediately cancel the exact request. A stale cancellation cannot reset a replacement, and unconfirmed cleanup blocks further custody. Native covers remain until the matching hidden-content acknowledgement. The complete channel/cleanup contract is in [G2_MOBILE.md](G2_MOBILE.md#vault-derived-scan-primitive).
 
-This adapter does not change the QR wire format or authorize signing. The shared Flutter scan action and iOS protected-read transfer have not yet been connected. JVM ownership tests and direct-JNI transfer checks do not establish whole-app camera/review E2E or physical QR usability.
+This adapter does not change the QR wire format or authorize signing. iOS additionally has a purpose-specific protected-read/coordinator transfer into the same Rust scan owner, with an original deadline, admission-ticket exclusion and exact cleanup. Its NativeBridge/camera composition and the shared Flutter real-account scan action have not yet been connected. JVM ownership tests, direct-JNI checks and iOS coordinator/C-ABI tests do not establish whole-app camera/review E2E or physical QR usability.
 
 ## Bounds
 
