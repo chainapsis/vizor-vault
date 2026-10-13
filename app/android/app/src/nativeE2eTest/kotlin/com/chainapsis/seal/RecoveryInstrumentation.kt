@@ -36,6 +36,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(targetContext.packageName == "com.chainapsis.seal.e2e")
                 val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
                 Files.deleteIfExists(root.resolve("vault/vault.bin"))
+                Files.deleteIfExists(root.resolve("vault/vault.expected"))
                 Files.deleteIfExists(root.resolve("key-marker"))
             }
             val activity = startActivitySync(Intent(targetContext, E2EMainActivity::class.java)
@@ -47,6 +48,8 @@ class RecoveryInstrumentation : Instrumentation() {
             verifyAtomicPublication(activity)
             stage = "read-only vault inventory"
             verifyInventoryHeaders(activity)
+            stage = "durable vault expectation"
+            verifyVaultExpectations(activity)
             stage = "recovery draft ownership"
             verifyDraftOwnership()
             if (appFlow) {
@@ -54,6 +57,7 @@ class RecoveryInstrumentation : Instrumentation() {
             } else mainNow {
                 activity.nativeVault.cancel()
                 Files.deleteIfExists(activity.testRoot.resolve("vault/vault.bin"))
+                Files.deleteIfExists(activity.testRoot.resolve("vault/vault.expected"))
                 Files.deleteIfExists(activity.testRoot.resolve("key-marker"))
                 val content = activity.findViewById<ViewGroup>(android.R.id.content)
                 var underlyingTouches = 0
@@ -144,6 +148,7 @@ class RecoveryInstrumentation : Instrumentation() {
             mainNow {
                 stage = "cleanup-fault recovery"
                 Files.deleteIfExists(activity.testRoot.resolve("vault/vault.bin"))
+                Files.deleteIfExists(activity.testRoot.resolve("vault/vault.expected"))
                 Files.deleteIfExists(activity.testRoot.resolve("key-marker"))
                 activity.beginRestore()
             }
@@ -780,6 +785,57 @@ class RecoveryInstrumentation : Instrumentation() {
             Files.delete(path)
             android.system.Os.mkfifo(path.toString(), 0x180); reject()
         } finally {
+            Files.deleteIfExists(path)
+            Files.delete(directory)
+        }
+    }
+
+    private fun verifyVaultExpectations(activity: E2EMainActivity) {
+        val directory = Files.createTempDirectory(activity.testRoot, "expectation-")
+        val path = directory.resolve("vault.expected")
+        val alias = directory.resolve("alias")
+        val marker = FileVaultExpectations(directory)
+        fun reject() {
+            try { marker.read(); error("Expected corrupt expectation") }
+            catch (failure: VaultFailure) { check(failure.code == VaultFailureCode.CORRUPT) }
+        }
+        try {
+            val absent = directory.resolve("absent")
+            check(FileVaultExpectations(absent).read() == null && !Files.exists(absent))
+            check(marker.read() == null && !Files.exists(path))
+            marker.commitNew(AndroidVaultProfile.STRONGBOX)
+            val bytes = Files.readAllBytes(path)
+            val modified = Files.getLastModifiedTime(path)
+            check(FileVaultExpectations(directory).read() == AndroidVaultProfile.STRONGBOX)
+            check(Files.getLastModifiedTime(path) == modified)
+            try { marker.commitNew(AndroidVaultProfile.TEE); error("Cannot replace an expectation") }
+            catch (failure: VaultFailure) { check(failure.code == VaultFailureCode.STORAGE) }
+            check(Files.readAllBytes(path).contentEquals(bytes))
+            val noKey = object : VaultKeys {
+                override fun contains() = false
+                override fun load(): VaultWrappingKey = error("No key")
+                override fun generate(profile: AndroidVaultProfile): VaultWrappingKey = error("Read-only")
+                override fun deleteCreated(key: VaultWrappingKey): Unit = error("Read-only")
+            }
+            check(inspectVaultInventory(noKey, FileVaultExpectations(directory), { false }, { error("No blob") }).state == VaultInventoryState.MISSING)
+            android.system.Os.chmod(directory.toString(), 0x1ED); reject()
+            android.system.Os.chmod(directory.toString(), 0x1C0)
+            android.system.Os.chmod(path.toString(), 0x1A4); reject()
+            android.system.Os.chmod(path.toString(), 0x180)
+            try {
+                Files.createLink(alias, path); reject(); Files.delete(alias)
+            } catch (_: java.nio.file.AccessDeniedException) {
+                // Android app SELinux forbids hard links; denial must preserve
+                // the original marker and must not create the alias.
+                check(!Files.exists(alias) && marker.read() == AndroidVaultProfile.STRONGBOX)
+            }
+            for (length in listOf(0, 15, 16, 17)) { Files.write(path, ByteArray(length)); reject() }
+            Files.delete(path)
+            Files.createSymbolicLink(path, alias); reject(); Files.delete(path)
+            Files.createDirectory(path); reject(); Files.delete(path)
+            android.system.Os.mkfifo(path.toString(), 0x180); reject()
+        } finally {
+            Files.deleteIfExists(alias)
             Files.deleteIfExists(path)
             Files.delete(directory)
         }

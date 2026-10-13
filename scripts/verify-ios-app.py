@@ -215,7 +215,7 @@ def main():
                            "actual Flutter response QR pixels decode to the fresh canonical response and original-PCZT signatures/effects",
                            "scan acknowledgement hides response and exact cleanup precedes handoff guidance/home"],
               "syntheticCustodyOnly": True,
-              "notEstablished": ["LocalAuthentication or system Keychain custody", "AVFoundation sensor capture or pixel decoding",
+              "notEstablished": ["LocalAuthentication or system Keychain custody", "physical complete-file-protection enforcement (synthetic Simulator observation)", "AVFoundation sensor capture or pixel decoding",
                                  "physical privacy/distribution", "runtime network isolation", "private Vizor integration"]}
     report["verified"] += ["plain-address QR pixels independently decoded by macOS Vision",
                            "native address purpose and stop acknowledgement before fresh protected read",

@@ -81,7 +81,7 @@ class E2EMainActivity : MainActivity() {
     internal override fun inspectNativeInventory(): AndroidVaultInventory {
         inventoryReads.incrementAndGet()
         val path = testRoot.resolve("vault/vault.bin")
-        return inspectVaultInventory(testKeys, { Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) }, { inspectAndroidVaultHeader(path) }).also { lastInventoryState = it.state }
+        return inspectVaultInventory(testKeys, FileVaultExpectations(path.parent), { Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) }, { inspectAndroidVaultHeader(path) }).also { lastInventoryState = it.state }
     }
 
     internal override fun inspectCapabilities(): Map<String, Any> = mapOf(
@@ -138,7 +138,7 @@ class E2EMainActivity : MainActivity() {
                     }
                 }
             }
-            AndroidVaultStore(testKeys, blobs, native)
+            AndroidVaultStore(testKeys, blobs, native, FileVaultExpectations(testRoot.resolve("vault")))
         }, admission, testAuth, E2EVaultScheduler(), sessions, onAdmission)
     }
 

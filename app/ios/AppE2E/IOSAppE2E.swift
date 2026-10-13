@@ -1,5 +1,6 @@
 #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
 import AVFoundation
+import Darwin
 import Flutter
 import Foundation
 import LocalAuthentication
@@ -8,6 +9,26 @@ import UIKit
 
 // Compiled only for the isolated Simulator app. No system Keychain operation
 // is performed; the only stored phrase comes from public test UI input.
+// Simulator file protection observations are synthetic; syscalls, backup
+// exclusion and the system protection setter still execute on actual files.
+private final class IOSAppE2EFileProtection: IOSVaultExpectationTestProtection {
+  private struct Identity: Hashable { let device: Int32; let inode: UInt64 }
+  private var protected: Set<Identity> = []
+  private func identity(_ url: URL) throws -> Identity {
+    var info = stat()
+    guard lstat(url.path, &info) == 0 else { throw IOSVaultFailure.unavailable }
+    return Identity(device: info.st_dev, inode: info.st_ino)
+  }
+  func apply(_ url: URL) throws {
+    try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
+    protected.insert(try identity(url))
+  }
+  func verify(_ url: URL) throws {
+    guard protected.contains(try identity(url)) else { throw IOSVaultFailure.corrupt }
+  }
+  func remove(_ url: URL) throws { protected.remove(try identity(url)) }
+}
+
 enum IOSAppE2E {
   static let keychain = IOSAppE2EKeychain()
   private static var captures: [[String: Any]] = []
@@ -24,12 +45,19 @@ enum IOSAppE2E {
     for file in [evidence, signedResponse] {
       if FileManager.default.fileExists(atPath: file.path) { try! FileManager.default.removeItem(at: file) }
     }
+    // This excluded test package stores only a public fixture in memory. Reset
+    // its matching installation marker together with that synthetic custody.
+    let directory = IOSFileVaultExpectations.forApp().directory
+    if FileManager.default.fileExists(atPath: directory.path) {
+      try! FileManager.default.removeItem(at: directory)
+    }
+    let expectations = IOSFileVaultExpectations(testDirectory: directory, testProtection: IOSAppE2EFileProtection())
     captures = []
     addressCaptures = []
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, admission: admission, sessions: IOSAppE2ESessions())
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: expectations, admission: admission, sessions: IOSAppE2ESessions())
     return NativeBridge(testVault: coordinator, admission: admission,
-      testInventory: { IOSVaultInventory.inspect(keychain: keychain) }, testCapabilities: {
+      testInventory: { IOSVaultInventory.inspect(keychain: keychain, expectations: expectations) }, testCapabilities: {
         ["platform": "ios", "status": "available", "physicalValidation": false,
          "details": ["Synthetic test Keychain only. No OS custody evidence."],
          "profiles": [["id": "ios-keychain-user-presence", "status": "available",
