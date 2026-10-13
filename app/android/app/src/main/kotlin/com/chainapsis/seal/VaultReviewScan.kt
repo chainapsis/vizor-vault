@@ -30,8 +30,8 @@ internal class AndroidVaultReviewScan(
         var handle: ByteArray? = null
         var hex: String? = null
         var timer: AutoCloseable? = null
-        var published = false
-        val cancellations = mutableListOf<(Result<Boolean>) -> Unit>()
+        var cleanup: Result<Boolean>? = null
+        val acknowledgements = mutableListOf<(Result<Boolean>) -> Unit>()
     }
 
     @Volatile private var operation: Operation? = null
@@ -70,13 +70,14 @@ internal class AndroidVaultReviewScan(
             activeFailure(current)?.let { retire(current, it); return@beginReviewScan }
             val registered = runCatching { registerCamera(current.hex!!) }.getOrDefault(false)
             if (!registered) { retire(current, VaultFailureCode.NATIVE); return@beginReviewScan }
+            if (operation !== current || current.phase != Phase.PREPARING) return@beginReviewScan
+            activeFailure(current)?.let { retire(current, it); return@beginReviewScan }
             current.phase = Phase.TRANSFERRING
             coordinator.transferReviewScan(current.handle!!) { cleanup ->
                 if (operation !== current || current.phase == Phase.RETIRING) return@transferReviewScan
                 if (cleanup.isFailure) { retire(current, VaultFailureCode.STORAGE); return@transferReviewScan }
                 activeFailure(current)?.let { retire(current, it); return@transferReviewScan }
                 current.phase = Phase.SCANNING
-                current.published = true
                 val callback = current.completion
                 current.completion = null
                 if (runCatching { callback?.invoke(Result.success(current.hex!!)) }.isFailure) {
@@ -101,6 +102,7 @@ internal class AndroidVaultReviewScan(
             retire(current, VaultFailureCode.NATIVE)
             return false
         }
+        if (operation !== current || current.phase != Phase.SCANNING) return false
         // A deadline/fault can change while the registry releases the camera.
         // A rejected final result must immediately retire the remaining owner.
         activeFailure(current)?.let { retire(current, it); return false }
@@ -110,15 +112,25 @@ internal class AndroidVaultReviewScan(
 
     fun ownsHandle(handle: String): Boolean = operation?.hex == handle
 
-    fun cancel(id: String, completion: (Result<Boolean>) -> Unit) {
+    fun cancel(id: String): Boolean {
+        scheduler.requireMain()
+        val current = operation?.takeIf { it.id == id } ?: return false
+        retire(current, VaultFailureCode.CANCELLED)
+        return true
+    }
+
+    fun acknowledgeHidden(id: String, completion: (Result<Boolean>) -> Unit) {
         scheduler.requireMain()
         val current = operation
         if (current == null || current.id != id) {
             completion(if (hasCleanupFault) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else Result.success(false))
             return
         }
-        current.cancellations.add(completion)
-        retire(current, VaultFailureCode.CANCELLED)
+        if (current.phase != Phase.RETIRING) {
+            completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return
+        }
+        current.acknowledgements.add(completion)
+        finishAcknowledged(current)
     }
 
     fun interrupt() {
@@ -142,7 +154,7 @@ internal class AndroidVaultReviewScan(
         if (operation !== current || current.phase == Phase.RETIRING) return
         current.phase = Phase.RETIRING
         current.timer?.close()
-        if (current.published && runCatching { revoke(current.id) }.isFailure) cleanupFault = true
+        if (runCatching { revoke(current.id) }.isFailure) cleanupFault = true
         current.hex?.let { if (runCatching { clearCamera(it) }.isFailure) cleanupFault = true }
         current.handle?.let { handle ->
             val status = runCatching { cancelNative(handle) }.getOrNull()
@@ -152,7 +164,6 @@ internal class AndroidVaultReviewScan(
         // late handle. Await its serial-worker cleanup even on lifecycle loss.
         coordinator.cancel { cleanup ->
             if (cleanup.isFailure) cleanupFault = true
-            if (operation === current) operation = null
             current.handle?.fill(0)
             current.handle = null
             current.hex = null
@@ -160,10 +171,17 @@ internal class AndroidVaultReviewScan(
             current.completion = null
             val failure = VaultFailure(if (hasCleanupFault) VaultFailureCode.STORAGE else reason)
             runCatching { callback?.invoke(Result.failure(failure)) }
-            val cancelled: Result<Boolean> = if (hasCleanupFault) Result.failure(failure) else Result.success(true)
-            current.cancellations.toList().also { current.cancellations.clear() }.forEach { callback ->
-                runCatching { callback(cancelled) }
-            }
+            current.cleanup = if (hasCleanupFault) Result.failure(failure) else Result.success(true)
+            finishAcknowledged(current)
+        }
+    }
+
+    private fun finishAcknowledged(current: Operation) {
+        if (operation !== current || current.acknowledgements.isEmpty()) return
+        val cleanup = current.cleanup ?: return
+        operation = null
+        current.acknowledgements.toList().also { current.acknowledgements.clear() }.forEach { callback ->
+            runCatching { callback(cleanup) }
         }
     }
 }

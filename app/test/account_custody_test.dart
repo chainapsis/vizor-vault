@@ -112,6 +112,10 @@ void main() {
       expect(app.accountDisplay, same(replacement));
       expect(account.cancellations, [account.reveals.first]);
       expect(account.reveals[0], isNot(account.reveals[1]));
+      account.privacy.add(account.reveals.first);
+      await Future<void>.delayed(Duration.zero);
+      expect(app.accountDisplay, same(replacement));
+      expect(replacement?.isClosed, isFalse);
     },
   );
 
@@ -122,10 +126,10 @@ void main() {
       await app.revealAccount();
       final display = app.accountDisplay!;
       hiddenFrame = Completer<void>();
-      account.privacy.add(null);
+      account.privacy.add(account.reveals.last);
       expect(display.isClosed, isTrue);
       expect(account.cancellations, isEmpty);
-      account.privacy.add(null);
+      account.privacy.add(account.reveals.last);
       hiddenFrame!.complete();
       await Future<void>.delayed(Duration.zero);
       expect(account.cancellations, account.reveals);
@@ -154,7 +158,7 @@ void main() {
       result.complete(late);
       await Future<void>.delayed(Duration.zero);
       expect(app.accountDisplay, isNull);
-      account.privacy.add(null);
+      account.privacy.add(account.reveals.last);
       await pending;
       expect(late.isClosed, isTrue);
       expect(app.accountDisplay, isNull);

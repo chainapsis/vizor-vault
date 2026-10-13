@@ -6,14 +6,14 @@ import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/vault_service.dart';
 
 class RecordingAccountService implements AccountService {
-  final privacy = StreamController<void>.broadcast(sync: true);
+  final privacy = StreamController<String>.broadcast(sync: true);
   final reveals = <String>[];
   final cancellations = <String>[];
   Future<AccountDisplay> Function()? onReveal;
   Future<void> Function()? onCancel;
 
   @override
-  Stream<void> get privacyRevocations => privacy.stream;
+  Stream<String> get privacyRevocations => privacy.stream;
   @override
   Future<AccountDisplay> reveal(String id) async {
     reveals.add(id);

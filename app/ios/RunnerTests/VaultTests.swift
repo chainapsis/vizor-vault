@@ -1372,6 +1372,35 @@ final class VaultTests: XCTestCase {
     onMain { XCTAssertFalse(bridge.requiresPrivacyCover); bridge.releaseCamera(camera) }
   }
 
+  func testNativeAccountPrivacyEventCarriesExactPurposeAndIdentity() {
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), admission: admission)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testCameraAuthorized: { true })
+    let messenger = NativeBridgeTestMessenger()
+    onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+    create(coordinator)
+    let id = String(repeating: "c", count: 64)
+    let arguments: [String: Any] = ["version": 1, "id": id]
+    let reply = bridgeCall(messenger, "revealAccount", arguments) as! [String: Any]
+    XCTAssertEqual(reply["id"] as? String, id)
+    XCTAssertNotNil(reply["display"] as? FlutterStandardTypedData)
+    var observed: [String: Any]?
+    messenger.outbound = { call in
+      XCTAssertEqual(call.method, "privacyRevoked")
+      observed = call.arguments as? [String: Any]
+    }
+    onMain { bridge.willResignActive(); XCTAssertTrue(bridge.requiresPrivacyCover) }
+    XCTAssertEqual(Set(observed!.keys), ["version", "kind", "id"])
+    XCTAssertEqual(observed?["kind"] as? String, "account")
+    XCTAssertEqual(observed?["id"] as? String, id)
+    let stale = ["version": 1, "id": String(repeating: "d", count: 64)] as [String: Any]
+    XCTAssertEqual((bridgeCall(messenger, "cancelAccountReveal", stale) as? [String: Any])?["status"] as? String, "absent")
+    onMain { XCTAssertTrue(bridge.requiresPrivacyCover) }
+    XCTAssertEqual((bridgeCall(messenger, "cancelAccountReveal", arguments) as? [String: Any])?["status"] as? String, "closed")
+    onMain { XCTAssertFalse(bridge.requiresPrivacyCover) }
+  }
+
   private func bridgeCall(_ messenger: NativeBridgeTestMessenger, _ method: String, _ arguments: Any?) -> Any? {
     let done = expectation(description: "native MethodChannel replies to \(method)")
     var value: Any?

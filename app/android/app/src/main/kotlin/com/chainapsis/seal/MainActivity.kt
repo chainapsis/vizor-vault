@@ -29,7 +29,7 @@ open class MainActivity : FlutterActivity() {
         { id ->
             reviewPrivacyId = id
             coverReviewDisplay()
-            accountChannel?.invokeMethod("privacyRevoked", null)
+            accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "reviewScan", "id" to id))
         },
     ) }
     internal open fun createNativeVault(
@@ -160,8 +160,16 @@ open class MainActivity : FlutterActivity() {
                     "cancelVaultReviewScan" -> {
                         val id = VaultReviewScanRequest.parse(call.arguments)
                         if (id == null) result.error("invalid_argument", "Invalid review cancellation.", null)
-                        else reviewScans.cancel(id) { cleanup ->
-                            if (cleanup.isFailure) result.error("vault_storage", "Custody cleanup was not confirmed.", null)
+                        else result.success(mapOf("version" to 1, "status" to if (reviewScans.cancel(id)) "revoked" else "absent"))
+                    }
+                    "acknowledgeVaultReviewScanHidden" -> {
+                        val id = VaultReviewScanRequest.parse(call.arguments)
+                        if (id == null) result.error("invalid_argument", "Invalid hidden acknowledgement.", null)
+                        else reviewScans.acknowledgeHidden(id) { cleanup ->
+                            if (cleanup.isFailure) {
+                                val code = (cleanup.exceptionOrNull() as? VaultFailure)?.code ?: VaultFailureCode.STORAGE
+                                result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Private review closure was not confirmed.", null)
+                            }
                             else {
                                 if (reviewPrivacyId == id) {
                                     reviewPrivacyId = null
@@ -370,7 +378,7 @@ open class MainActivity : FlutterActivity() {
         val expiry = Runnable {
             if (accountDisplayId == id) {
                 coverAccountDisplay()
-                accountChannel?.invokeMethod("privacyRevoked", null)
+                accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "account", "id" to id))
             }
         }
         accountExpiry = expiry
@@ -389,9 +397,9 @@ open class MainActivity : FlutterActivity() {
         isForeground = false
         val ownedReview = reviewScans.hasOwner || reviewScans.hasCleanupFault || reviewPrivacyId != null
         reviewScans.interrupt()
-        if (accountDisplayId != null) {
+        accountDisplayId?.let { id ->
             coverAccountDisplay()
-            accountChannel?.invokeMethod("privacyRevoked", null)
+            accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "account", "id" to id))
         }
         recoveryOverlay?.close()
         nativeVault.pause()

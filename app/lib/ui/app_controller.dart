@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../data/account_service.dart';
 import '../data/native_service.dart';
+import '../data/privacy_events.dart';
 import '../data/recovery_service.dart';
 import '../data/vault_service.dart';
 import 'seal_controller.dart';
@@ -42,8 +43,8 @@ class AppController extends ChangeNotifier {
        _accountNow = accountNow ?? _newAccountClock(),
        stage = initialStage {
     signer.addListener(_forwardSignerChange);
-    _privacySubscription = _account.privacyRevocations.listen((_) {
-      if (!_disposed && stage == AppStage.accountReveal) {
+    _privacySubscription = _account.privacyRevocations.listen((id) {
+      if (!_disposed && stage == AppStage.accountReveal && id == _accountId) {
         unawaited(closeAccountReveal());
       }
     });
@@ -58,7 +59,7 @@ class AppController extends ChangeNotifier {
   static const _accountLifetime = Duration(seconds: 120);
   static const _accountExpiredMessage =
       'Account reveal expired. Authenticate again to show a new QR.';
-  StreamSubscription<void>? _privacySubscription;
+  StreamSubscription<String>? _privacySubscription;
   AppStage stage;
   AppSection section = AppSection.home;
   VaultInventory? inventory;
@@ -269,7 +270,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     final epoch = ++_accountEpoch;
-    final id = newAccountRevealId();
+    final id = newPrivateOperationId();
     final deadline = _accountNow() + _accountLifetime;
     _accountId = id;
     accountBusy = true;

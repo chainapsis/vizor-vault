@@ -1,17 +1,9 @@
 import 'dart:convert';
-import 'dart:async';
-import 'dart:math';
 
 import 'package:flutter/services.dart';
 
 import 'native_service.dart';
-
-String newAccountRevealId() {
-  final random = Random.secure();
-  return hexBytes(
-    Uint8List.fromList(List.generate(32, (_) => random.nextInt(256))),
-  );
-}
+import 'privacy_events.dart';
 
 class AccountQrFrame {
   AccountQrFrame._(this.size, this._modules);
@@ -149,28 +141,18 @@ class AccountDisplay {
 }
 
 abstract interface class AccountService {
-  Stream<void> get privacyRevocations;
+  Stream<String> get privacyRevocations;
   Future<AccountDisplay> reveal(String id);
   Future<void> cancel(String id);
 }
 
 class PlatformAccountService implements AccountService {
   static const _channel = MethodChannel('com.chainapsis.seal/native');
-  static final _privacy = StreamController<void>.broadcast(sync: true);
-  static bool _listening = false;
-
-  PlatformAccountService() {
-    if (!_listening) {
-      _listening = true;
-      _channel.setMethodCallHandler((call) async {
-        if (call.method == 'privacyRevoked' && call.arguments == null) {
-          _privacy.add(null);
-        }
-      });
-    }
-  }
+  final PlatformPrivacyEvents _privacy;
+  PlatformAccountService() : _privacy = PlatformPrivacyEvents.instance;
   @override
-  Stream<void> get privacyRevocations => _privacy.stream;
+  Stream<String> get privacyRevocations =>
+      _privacy.forOperation(PrivateOperation.account);
 
   @override
   Future<AccountDisplay> reveal(String id) async {

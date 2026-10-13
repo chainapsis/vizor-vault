@@ -1,0 +1,160 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/account_service.dart';
+import 'package:seal/data/native_service.dart';
+import 'package:seal/data/review_scan_service.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('com.chainapsis.seal/native');
+  const codec = StandardMethodCodec();
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  final id = 'ab' * 32;
+  final other = 'cd' * 32;
+  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  Future<void> event(Object? arguments, {String method = 'privacyRevoked'}) =>
+      messenger.handlePlatformMessage(
+        channel.name,
+        codec.encodeMethodCall(MethodCall(method, arguments)),
+        (_) {},
+      );
+
+  test('one native handler routes only exact version, purpose and operation identities', () async {
+    final accounts = <String>[];
+    final scans = <String>[];
+    final first = PlatformAccountService().privacyRevocations.listen(
+      accounts.add,
+    );
+    final second = PlatformReviewScanService().privacyRevocations.listen(
+      scans.add,
+    );
+    // Constructing more services cannot replace another service's handler.
+    PlatformAccountService();
+    PlatformReviewScanService();
+    await event({'version': 1, 'kind': 'account', 'id': id});
+    await event({'version': 1, 'kind': 'reviewScan', 'id': other});
+    expect(accounts, [id]);
+    expect(scans, [other]);
+    for (final invalid in [
+      null,
+      {'version': true, 'kind': 'account', 'id': id},
+      {'version': 1.0, 'kind': 'account', 'id': id},
+      {'version': 2, 'kind': 'account', 'id': id},
+      {'version': 1, 'kind': 'unknown', 'id': id},
+      {'version': 1, 'kind': 'reviewScan', 'id': '$id\n'},
+      {'version': 1, 'kind': 'reviewScan', 'id': id.toUpperCase()},
+      {'version': 1, 'kind': 'reviewScan', 'id': id, 'extra': true},
+    ]) {
+      await event(invalid);
+    }
+    await event({
+      'version': 1,
+      'kind': 'account',
+      'id': other,
+    }, method: 'unknown');
+    expect(accounts, [id]);
+    expect(scans, [other]);
+    await first.cancel();
+    await second.cancel();
+  });
+
+  test('scan start carries only version and id and requires a matching bounded reply', () async {
+    final service = PlatformReviewScanService();
+    var reply = <String, Object>{'version': 1, 'id': id, 'handle': other};
+    var calls = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls++;
+      expect(call.method, 'startVaultReviewScan');
+      expect(call.arguments, {'version': 1, 'id': id});
+      return reply;
+    });
+    final session = await service.start(id);
+    expect(session.id, id);
+    expect(session.handle, other);
+    for (final malformed in <Map<String, Object>>[
+      {'version': 1.0, 'id': id, 'handle': other},
+      {'version': 1, 'id': other, 'handle': other},
+      {'version': 1, 'id': id, 'handle': '$other\n'},
+      {'version': 1, 'id': id, 'handle': other.toUpperCase()},
+      {'version': 1, 'id': id, 'handle': other, 'account': 'forbidden'},
+      {'version': 1, 'id': id},
+    ]) {
+      reply = malformed;
+      await expectLater(service.start(id), throwsA(isA<NativeFailure>()));
+    }
+    final before = calls;
+    await expectLater(service.start('invalid'), throwsA(isA<NativeFailure>()));
+    expect(calls, before);
+  });
+
+  test('cancellation and hidden ACK remain separate and bypass an unresolved auth reply', () async {
+    final service = PlatformReviewScanService();
+    final authentication = Completer<Map<String, Object>>();
+    final methods = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.arguments, {'version': 1, 'id': id});
+      methods.add(call.method);
+      return switch (call.method) {
+        'startVaultReviewScan' => authentication.future,
+        'cancelVaultReviewScan' => {'version': 1, 'status': 'revoked'},
+        'acknowledgeVaultReviewScanHidden' => {
+          'version': 1,
+          'status': 'closed',
+        },
+        _ => throw StateError('Unexpected method'),
+      };
+    });
+    final pending = service.start(id);
+    await service.cancel(id);
+    expect(methods, ['startVaultReviewScan', 'cancelVaultReviewScan']);
+    await service.acknowledgeHidden(id);
+    expect(methods.last, 'acknowledgeVaultReviewScanHidden');
+    authentication.complete({'version': 1, 'id': id, 'handle': other});
+    expect((await pending).handle, other);
+  });
+
+  test('wrong closure phases and provider details cannot become a successful cleanup', () async {
+    final service = PlatformReviewScanService();
+    for (final malformed in [
+      {'version': 1, 'status': 'pending'},
+      {'version': 1, 'status': 'revoked'},
+      {'version': 1.0, 'status': 'closed'},
+      {'version': 1, 'status': 'closed', 'extra': true},
+    ]) {
+      messenger.setMockMethodCallHandler(channel, (_) async => malformed);
+      await expectLater(
+        service.acknowledgeHidden(id),
+        throwsA(isA<NativeFailure>()),
+      );
+    }
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => {'version': 1, 'status': 'closed'},
+    );
+    await expectLater(service.cancel(id), throwsA(isA<NativeFailure>()));
+    for (final code in [
+      'vault_busy',
+      'vault_storage',
+      'private-provider-detail',
+    ]) {
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => throw PlatformException(code: code),
+      );
+      await expectLater(
+        service.start(id),
+        throwsA(
+          isA<NativeFailure>().having(
+            (failure) => failure.code,
+            'code',
+            code == 'private-provider-detail' ? 'scan_unavailable' : code,
+          ),
+        ),
+      );
+    }
+  });
+}

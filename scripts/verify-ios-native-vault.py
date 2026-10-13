@@ -33,6 +33,7 @@ SCAN_TESTS = [f"VaultTests/{name}()" for name in (
     "testNativeReviewChannelRequiresPermissionAndSeparateHiddenAck",
     "testNativeGenericCameraLifecycleExactCleanupPreservesReplacement",
     "testNativeReviewCameraRejectsMalformedRequestAndRetainsCoverUntilAck",
+    "testNativeAccountPrivacyEventCarriesExactPurposeAndIdentity",
 )]
 
 

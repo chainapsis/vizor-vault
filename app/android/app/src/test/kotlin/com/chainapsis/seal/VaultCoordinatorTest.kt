@@ -156,6 +156,47 @@ class VaultCoordinatorTest {
 
     private fun fixture() = Fixture(temporary.newFolder().toPath())
 
+    private fun acknowledgeReview(f: Fixture, id: String = "ab".repeat(32)) {
+        var result: Result<Boolean>? = null
+        f.reviewScans.acknowledgeHidden(id) { result = it }
+        f.scheduler.drain()
+        assertTrue(result!!.getOrThrow())
+    }
+
+    @Test fun hiddenScanAcknowledgementCannotPrecedeRevocationOrCloseReplacement() {
+        val f = fixture()
+        f.existingVault()
+        val id = "ab".repeat(32)
+        var first: Result<String>? = null
+        f.reviewScans.start(id) { first = it }
+        f.scheduler.drain()
+        f.success()
+        var early: Result<Boolean>? = null
+        f.reviewScans.acknowledgeHidden(id) { early = it }
+        assertEquals(VaultFailureCode.BUSY, (early!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.reviewScans.allowsCamera(first!!.getOrThrow()))
+        assertTrue(f.reviewScans.cancel(id))
+        assertTrue(f.reviewScans.hasOwner)
+        assertNull(f.native.activeScan)
+        assertEquals(1, f.revocations)
+        var stale: Result<Boolean>? = null
+        f.reviewScans.acknowledgeHidden("cd".repeat(32)) { stale = it }
+        assertFalse(stale!!.getOrThrow())
+        assertTrue(f.reviewScans.hasOwner)
+        acknowledgeReview(f, id)
+        var second: Result<String>? = null
+        val next = "cd".repeat(32)
+        f.reviewScans.start(next) { second = it }
+        f.scheduler.drain()
+        f.success()
+        assertFalse(f.reviewScans.cancel(id))
+        f.reviewScans.acknowledgeHidden(id) { assertFalse(it.getOrThrow()) }
+        assertTrue(f.reviewScans.allowsCamera(second!!.getOrThrow()))
+        f.reviewScans.cancel(next)
+        acknowledgeReview(f, next)
+        assertEquals(0, f.sessions.resets)
+    }
+
     @Test fun creationWaitsForExactCryptoObjectThenCompletesOnce() {
         val f = fixture()
         val previousAdmission = f.admission.ticket()
@@ -560,12 +601,13 @@ class VaultCoordinatorTest {
         assertFalse(f.reviewScans.allowsCamera(handle))
         assertTrue(f.reviewScans.hasOwner)
         var stale: Result<Boolean>? = null
-        f.reviewScans.cancel("cd".repeat(32)) { stale = it }
+        f.reviewScans.acknowledgeHidden("cd".repeat(32)) { stale = it }
         assertFalse(stale!!.getOrThrow())
         assertTrue(f.reviewScans.hasOwner)
         assertNotNull(f.native.activeScan)
         var closed: Result<Boolean>? = null
-        f.reviewScans.cancel(id) { closed = it }
+        assertTrue(f.reviewScans.cancel(id))
+        f.reviewScans.acknowledgeHidden(id) { closed = it }
         assertTrue(closed!!.getOrThrow())
         assertFalse(f.reviewScans.hasOwner)
         assertNull(f.native.activeScan)
@@ -603,6 +645,7 @@ class VaultCoordinatorTest {
             f.scheduler.drain()
             f.success()
             assertEquals(VaultFailureCode.NATIVE, (replies.single().exceptionOrNull() as VaultFailure).code)
+            acknowledgeReview(f)
             assertFalse(f.reviewScans.hasOwner)
             assertNull(f.native.activeScan)
             assertFalse(f.coordinator.isBusy)
@@ -624,7 +667,8 @@ class VaultCoordinatorTest {
         assertTrue(f.coordinator.isBusy)
         assertNotNull(f.native.activeScan)
         var cancelled: Result<Boolean>? = null
-        f.reviewScans.cancel(id) { cancelled = it }
+        assertTrue(f.reviewScans.cancel(id))
+        f.reviewScans.acknowledgeHidden(id) { cancelled = it }
         assertNull(cancelled)
         assertTrue(replies.isEmpty())
         assertTrue(f.reviewScans.hasOwner)
@@ -657,6 +701,7 @@ class VaultCoordinatorTest {
         f.success()
         assertEquals(VaultFailureCode.CANCELLED, (replies.single().exceptionOrNull() as VaultFailure).code)
         assertNull(f.native.activeScan)
+        acknowledgeReview(f)
         assertFalse(f.reviewScans.hasOwner)
         assertEquals(1, f.native.cancelledHandles.size)
         assertEquals(0, f.sessions.resets)
@@ -674,6 +719,7 @@ class VaultCoordinatorTest {
         f.scheduler.clock += 120_000
         f.scheduler.drain()
         assertEquals(VaultFailureCode.EXPIRED, (replies.single().exceptionOrNull() as VaultFailure).code)
+        acknowledgeReview(f)
         assertFalse(f.reviewScans.hasOwner)
         assertNull(f.native.activeScan)
         assertEquals(0, f.sessions.resets)
@@ -696,6 +742,7 @@ class VaultCoordinatorTest {
             assertFalse(f.reviewScans.allowsCamera(handle))
             f.scheduler.timers.first().fire()
             f.scheduler.drain()
+            acknowledgeReview(f)
             assertFalse(f.reviewScans.hasOwner)
             assertNull(f.native.activeScan)
             assertEquals(1, f.revocations)
@@ -715,6 +762,7 @@ class VaultCoordinatorTest {
         f.success()
         assertEquals(1, callbackCount)
         assertNull(f.native.activeScan)
+        acknowledgeReview(f)
         assertFalse(f.reviewScans.hasOwner)
         assertFalse(f.reviewScans.hasCleanupFault)
         assertEquals(1, f.revocations)
@@ -732,7 +780,8 @@ class VaultCoordinatorTest {
         assertTrue(started!!.isSuccess)
         f.native.cancelStatus = 9
         var cleanup: Result<Boolean>? = null
-        f.reviewScans.cancel(id) { cleanup = it }
+        assertTrue(f.reviewScans.cancel(id))
+        f.reviewScans.acknowledgeHidden(id) { cleanup = it }
         assertEquals(VaultFailureCode.STORAGE, (cleanup!!.exceptionOrNull() as VaultFailure).code)
         assertTrue(f.reviewScans.hasCleanupFault)
         var retry: Result<String>? = null
@@ -780,6 +829,7 @@ class VaultCoordinatorTest {
             assertFalse(completed)
             assertNull(f.native.activeScan)
             assertFalse(f.cameras.hasOwner)
+            acknowledgeReview(f)
             assertFalse(f.reviewScans.hasOwner)
             assertEquals(1, f.revocations)
             assertEquals(1, f.native.cancelledHandles.size)

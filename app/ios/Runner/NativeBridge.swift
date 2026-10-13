@@ -321,9 +321,10 @@ final class NativeBridge {
 
   func revokeAccountDisplay(cancelPending: Bool) {
     precondition(Thread.isMainThread)
+    let revokedId = accountDisplayId ?? (cancelPending ? accountRevealId : nil)
     if cancelPending, let id = accountRevealId { beginAccountCleanup(id) }
-    if accountDisplayId != nil || (cancelPending && accountCleanup.isBusy) {
-      channel?.invokeMethod("privacyRevoked", arguments: nil)
+    if let revokedId {
+      channel?.invokeMethod("privacyRevoked", arguments: ["version": 1, "kind": "account", "id": revokedId])
     }
   }
 
