@@ -46,7 +46,11 @@ final class IOSLifecycleGate {
 /// Payloads stay as bounded UTF-8 JSON bytes. This bridge deliberately exposes
 /// no secret payload or generic signing/authorization operation.
 final class NativeBridge {
+  #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+  static let shared = IOSAppE2E.makeBridge()
+  #else
   static let shared = NativeBridge()
+  #endif
 
   static let channelName = "com.chainapsis.seal/native"
   static let maximumPayloadBytes = 256 * 1024
@@ -104,14 +108,26 @@ final class NativeBridge {
   #if DEBUG
   private var testPresentationSafe: (() -> Bool)?
   private var testCameraAuthorized: (() -> Bool)?
+  private var testInventory: (() -> IOSVaultInventory)?
+  private var testCapabilities: (() -> [String: Any])?
   init(testVault: IOSVaultCoordinator, admission: IOSRustAdmission,
-       testPresentationSafe: @escaping () -> Bool, testCameraAuthorized: @escaping () -> Bool) {
+       testPresentationSafe: (() -> Bool)? = nil, testCameraAuthorized: (() -> Bool)? = nil,
+       testInventory: (() -> IOSVaultInventory)? = nil, testCapabilities: (() -> [String: Any])? = nil) {
     vault = testVault
     rustAdmission = admission
     self.testPresentationSafe = testPresentationSafe
     self.testCameraAuthorized = testCameraAuthorized
+    self.testInventory = testInventory
+    self.testCapabilities = testCapabilities
   }
   #endif
+
+  private func inspectVaultInventory() -> IOSVaultInventory {
+    #if DEBUG
+    if let testInventory { return testInventory() }
+    #endif
+    return IOSVaultInventory.inspect()
+  }
 
   private var cameraAuthorized: Bool {
     #if DEBUG
@@ -458,7 +474,7 @@ final class NativeBridge {
       }
       let ownerTicket = rustAdmission.ticket()
       rustQueue.async {
-        let inventory = IOSVaultInventory.inspect()
+        let inventory = self.inspectVaultInventory()
         DispatchQueue.main.async {
           guard self.lifecycleGate.isCurrent(ticket), self.rustAdmission.isCurrent(ownerTicket) else {
             result(Self.flutterError(code: "vault_inactive", message: "Recovery was interrupted.")); return
@@ -495,7 +511,7 @@ final class NativeBridge {
       }
       let ownerTicket = rustAdmission.ticket()
       rustQueue.async {
-        let inventory = IOSVaultInventory.inspect()
+        let inventory = self.inspectVaultInventory()
         DispatchQueue.main.async {
           guard self.lifecycleGate.isCurrent(ticket), self.rustAdmission.isCurrent(ownerTicket), !self.custodyUnavailable else {
             result(Self.flutterError(code: "vault_inactive", message: "Vault inventory was interrupted.")); return
@@ -578,6 +594,13 @@ final class NativeBridge {
         return
       }
       DispatchQueue.global(qos: .userInitiated).async {
+        #if DEBUG
+        if let testCapabilities = self.testCapabilities {
+          let response = testCapabilities()
+          DispatchQueue.main.async { result(response) }
+          return
+        }
+        #endif
         let response = IOSCapabilityProbe.run()
         DispatchQueue.main.async { result(response.asDictionary) }
       }

@@ -21,6 +21,7 @@ def main():
     assert info.get("UIFileSharingEnabled") is False
     assert info.get("LSSupportsOpeningDocumentsInPlace") is False
     assert not list(bundle.rglob("*seal_mobile*")), "Rust must link into one image"
+    assert not (bundle / "seal-app-e2e").exists(), "Release must exclude app test fixtures"
     expected_symbols = ("_seal_mobile_call", "_seal_mobile_free")
     images = []
     magic = {bytes.fromhex(value) for value in (
@@ -39,6 +40,7 @@ def main():
             "testKeychain", "beforeCreateCommit", "beforeReviewDelivery", "beforeScanTransferDrain", "SyntheticVaultKeychain",
             "testMode", "testCapture", "testShieldVisible", "RecoveryTests",
             "testVault", "testPresentationSafe", "testCameraAuthorized", "NativeBridgeTestMessenger",
+            "testInventory", "testCapabilities", "IOSAppE2E", "IOSAppE2EQrFactory", "IOSAppE2EQrView",
         )), "Release must exclude synthetic custody adapters and race hooks"
         counts = {symbol: sum(line.split()[-1] == symbol
                   for line in symbols.splitlines() if line.split()) for symbol in expected_symbols}
@@ -62,7 +64,7 @@ def main():
         "rust_symbols": "one call and one free in the main image; no embedded Rust library",
         "macho_images": images,
         "camera_purpose_present": True, "microphone_photos_purpose_absent": True,
-        "face_id_purpose_present": True, "test_custody_symbols_absent": True,
+        "face_id_purpose_present": True, "test_custody_symbols_absent": True, "test_fixtures_absent": True,
         "file_sharing": False, "open_documents_in_place": False,
         "dynamic_dependencies": dependencies.splitlines()[1:],
         "limits": "System/Flutter frameworks have networking APIs. Inspection does not prove runtime no-network behavior, OS radio state, custody, backup or update acceptance.",

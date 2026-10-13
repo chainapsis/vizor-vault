@@ -46,6 +46,10 @@ def verify_request_captures(raw):
     if match is None or len(match.group(1).encode()) > 256 * 1024:
         raise RuntimeError("Missing or oversized native review capture")
     captures = json.loads(match.group(1))
+    return verify_native_review_captures(captures)
+
+
+def verify_native_review_captures(captures):
     if not isinstance(captures, list) or len(captures) != 2:
         raise RuntimeError("Expected two complete Flutter request operations")
     expected_review = json.loads((ROOT / "fixtures/native-vault/review.json").read_text())

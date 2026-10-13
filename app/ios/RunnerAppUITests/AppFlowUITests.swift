@@ -1,0 +1,141 @@
+import XCTest
+
+final class AppFlowUITests: XCTestCase {
+  private var app: XCUIApplication!
+  override func setUpWithError() throws {
+    continueAfterFailure = false
+    app = XCUIApplication(bundleIdentifier: "com.chainapsis.seal.e2e")
+    app.launchArguments = ["--seal-app-e2e"]
+    allowOwnedCameraPromptIfPresent()
+    app.launch()
+  }
+
+  func testNativeRecoveryAccountAndProtectedRequestReview() throws {
+    tap("Get started")
+    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
+    tap("Check device protection")
+    tap("Inspect protection")
+    tap("Create vault")
+    tap("Cancel")
+    reveal("Vault setup cancelled.")
+    tap("Restore recovery phrase")
+    wait("Restore your vault")
+    for _ in 0..<23 { word(false) }
+    word(true)
+    tap("Confirm recovery words")
+    for _ in 0..<3 {
+      let challenge = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "^Enter word [0-9]+$")).firstMatch
+      XCTAssertTrue(challenge.waitForExistence(timeout: 10))
+      word(challenge.label == "Enter word 24")
+    }
+    tap("Protect vault")
+    wait("Vault locked")
+    tap("Show account QR")
+    tap("I understand this shares viewing access")
+    tap("Reveal account QR")
+    authenticate("Deny")
+    wait("Authentication was cancelled. Reveal the account only when you are ready.")
+    tap("I understand this shares viewing access")
+    tap("Reveal account QR")
+    authenticate("Allow")
+    wait("Scan with Vizor")
+    tap("Hide account QR")
+    wait("Vault locked")
+    for _ in 0..<6 { app.swipeDown() }
+    tap("Scan signing request")
+    wait("Review before you sign")
+    let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "review", withExtension: "json"))
+    let review = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+    let external = review["external"] as! [String: Any]
+    let change = review["change"] as! [String: Any]
+    func amount(_ value: Int64) -> String { String(format: "%lld.%08lld ZEC", value / 100_000_000, value % 100_000_000) }
+    let payment = (external["amount_zat"] as! NSNumber).int64Value
+    let fee = (review["fee_zat"] as! NSNumber).int64Value
+    let memo = String(bytes: (external["memo"] as! [Int]).map(UInt8.init), encoding: .utf8)!.trimmingCharacters(in: CharacterSet(charactersIn: "\0"))
+    for _ in 0..<2 {
+      tap("Start scan")
+      allowCameraIfPrompted()
+      authenticate("Allow")
+      wait("Review payment")
+      for label in ["Payment amount", amount(payment), "Recipient", external["address"] as! String,
+                    "Fee", amount(fee), "Total debit", amount(payment + fee), "Verified change",
+                    amount((change["amount_zat"] as! NSNumber).int64Value)] { reveal(label) }
+      tap("Change address")
+      reveal(change["address"] as! String)
+      for label in ["Memo", memo, "Network / pool", "testnet / ironwood", "Expiry height",
+                    String((review["expiry_height"] as! NSNumber).int64Value), "Account 0 on this signer"] { reveal(label) }
+      tap("Discard request")
+      wait("Start scan")
+      XCTAssertFalse(element("Payment amount").exists)
+    }
+    tap("Close request")
+    wait("Vault locked")
+  }
+
+  private func word(_ last: Bool) {
+    tap("a")
+    if last { tap("r"); tap("t") }
+    tap(last ? "art" : "abandon")
+  }
+  private func authenticate(_ action: String) {
+    let alert = app.alerts["Synthetic key access"]
+    XCTAssertTrue(alert.waitForExistence(timeout: 15))
+    alert.buttons[action].tap()
+  }
+  private func allowCameraIfPrompted() {
+    for _ in 0..<50 {
+      if app.alerts["Synthetic key access"].exists { return }
+      if allowOwnedCameraPromptIfPresent() { return }
+      RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+  }
+  @discardableResult
+  private func allowOwnedCameraPromptIfPresent() -> Bool {
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    let alert = springboard.alerts.firstMatch
+    guard alert.exists, alert.label.contains("Seal"),
+          alert.label.localizedCaseInsensitiveContains("camera") || alert.label.contains("카메라") else { return false }
+    let allow = alert.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Allow", "허용")).firstMatch
+    XCTAssertTrue(allow.exists)
+    allow.tap()
+    return true
+  }
+  private func element(_ label: String) -> XCUIElement {
+    let predicate = NSPredicate(format: "label == %@ OR label BEGINSWITH %@ OR label ENDSWITH %@ OR label CONTAINS %@",
+      label, label + "\n", "\n" + label, "\n" + label + "\n")
+    let button = app.buttons.matching(predicate).firstMatch
+    if button.exists { return button }
+    return app.descendants(matching: .any).matching(predicate).firstMatch
+  }
+  private func wait(_ label: String) { XCTAssertTrue(element(label).waitForExistence(timeout: 15), "Missing public UI label: \(label)") }
+  private func reveal(_ label: String) {
+    for _ in 0..<16 {
+      if element(label).exists && element(label).isHittable { return }
+      app.swipeUp()
+    }
+    let screenshot = XCTAttachment(screenshot: app.screenshot())
+    screenshot.lifetime = .keepAlways
+    add(screenshot)
+    let labels = ["Device protection", "Vault setup cancelled.", "Vault storage needs attention",
+                  "Vault setup did not complete. Inspect storage before trying again.", "Create vault", "Restore recovery phrase"]
+      .map { "\($0):exists=\(element($0).exists),visible=\(element($0).exists && element($0).isHittable)" }
+    let tree = app.debugDescription.split(separator: "\n").filter { $0.contains("Vault") || $0.contains("cancelled") || $0.contains("recovery") }
+    let state = XCTAttachment(string: labels.joined(separator: "\n") + "\n" + tree.joined(separator: "\n"))
+    state.lifetime = .keepAlways
+    add(state)
+    XCTFail("Public UI field is not visible: \(label)")
+  }
+  private func tap(_ label: String) {
+    for _ in 0..<16 {
+      let value = element(label)
+      if value.exists && value.isHittable && value.isEnabled { value.tap(); return }
+      app.swipeUp()
+    }
+    for _ in 0..<16 {
+      let value = element(label)
+      if value.exists && value.isHittable && value.isEnabled { value.tap(); return }
+      app.swipeDown()
+    }
+    XCTFail("Public UI action is not available: \(label)")
+  }
+}

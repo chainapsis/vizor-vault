@@ -1,0 +1,222 @@
+#if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+import AVFoundation
+import Flutter
+import Foundation
+import LocalAuthentication
+import Security
+import UIKit
+
+// Compiled only for the isolated Simulator app. No system Keychain operation
+// is performed; the only stored phrase comes from public test UI input.
+enum IOSAppE2E {
+  static let keychain = IOSAppE2EKeychain()
+  private static var captures: [[String: Any]] = []
+  private static let evidence = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    .appendingPathComponent("seal-app-e2e-evidence.json")
+
+  static func makeBridge() -> NativeBridge {
+    precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
+    precondition(ProcessInfo.processInfo.arguments.contains("--seal-app-e2e"))
+    try! FileManager.default.createDirectory(at: evidence.deletingLastPathComponent(), withIntermediateDirectories: true)
+    if FileManager.default.fileExists(atPath: evidence.path) { try! FileManager.default.removeItem(at: evidence) }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, admission: admission)
+    return NativeBridge(testVault: coordinator, admission: admission,
+      testInventory: { IOSVaultInventory.inspect(keychain: keychain) }, testCapabilities: {
+        ["platform": "ios", "status": "available", "physicalValidation": false,
+         "details": ["Synthetic test Keychain only. No OS custody evidence."],
+         "profiles": [["id": "ios-keychain-user-presence", "status": "available",
+                       "reason": "Excluded Simulator test adapter."]]]
+      })
+  }
+
+  static func begin(_ handle: String) -> Int {
+    precondition(Thread.isMainThread && captures.count < 4)
+    captures.append(["handle": handle, "responses": [[String: Any]]()])
+    return captures.count - 1
+  }
+
+  static func record(_ data: Data, index: Int) {
+    precondition(Thread.isMainThread && data.count <= 128 * 1024)
+    let response = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+    precondition(response["ok"] as? Bool == true && response["handle"] as? String == captures[index]["handle"] as? String)
+    var responses = captures[index]["responses"] as! [[String: Any]]
+    precondition(responses.count < 128)
+    responses.append(response)
+    captures[index]["responses"] = responses
+    if response["review"] != nil { captures[index]["final"] = response }
+    let bytes = try! JSONSerialization.data(withJSONObject: [
+      "schema": "seal.ios-app-review.v1", "captures": captures,
+      "nativeCreations": keychain.creations, "protectedReads": keychain.reads,
+      "cameraAuthorization": AVCaptureDevice.authorizationStatus(for: .video).rawValue,
+    ], options: [.sortedKeys])
+    precondition(bytes.count <= 256 * 1024)
+    try! bytes.write(to: evidence, options: [.atomic])
+  }
+}
+
+final class IOSAppE2EKeychain: IOSVaultKeychain {
+  private let lock = NSLock()
+  private var record: Data?
+  private var metadata: [String: Any]?
+  private var creationCount = 0
+  private var readCount = 0
+  var creations: Int { lock.lock(); defer { lock.unlock() }; return creationCount }
+  var reads: Int { lock.lock(); defer { lock.unlock() }; return readCount }
+
+  func add(_ query: CFDictionary) -> OSStatus {
+    lock.lock(); defer { lock.unlock() }
+    guard record == nil else { return errSecDuplicateItem }
+    var values = query as! [String: Any]
+    guard let value = values.removeValue(forKey: kSecValueData as String),
+          CFGetTypeID(value as CFTypeRef) == CFDataGetTypeID() else { return errSecParam }
+    let bytes = value as! CFData
+    guard CFDataGetLength(bytes) == 80, let pointer = CFDataGetBytePtr(bytes) else { return errSecParam }
+    record = Data(bytes: pointer, count: 80)
+    values.removeValue(forKey: kSecUseAuthenticationContext as String)
+    values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
+    metadata = values
+    creationCount += 1
+    return errSecSuccess
+  }
+
+  func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
+    let values = query as! [String: Any]
+    let context = values[kSecUseAuthenticationContext as String] as! LAContext
+    lock.lock()
+    let data = record
+    let attributes = metadata
+    let inventory = values[kSecReturnAttributes as String] as? Bool == true
+    if !inventory { readCount += 1 }
+    lock.unlock()
+    guard let data, let attributes else { return (errSecItemNotFound, nil) }
+    if inventory {
+      precondition(context.interactionNotAllowed && context.touchIDAuthenticationAllowableReuseDuration == 0)
+      return (errSecSuccess, attributes as CFDictionary)
+    }
+    precondition(!Thread.isMainThread && !context.interactionNotAllowed && context.touchIDAuthenticationAllowableReuseDuration == 0)
+    let status = IOSAppE2EAuthentication().authorize()
+    return status == errSecSuccess ? (status, data as CFData) : (status, nil)
+  }
+}
+
+// SecItemCopyMatching normally blocks its worker. This synthetic replacement
+// waits for a test UIAlert action and never presents or evaluates LAContext.
+private final class IOSAppE2EAuthentication {
+  private let condition = NSCondition()
+  private var status: OSStatus?
+  private weak var alert: UIAlertController?
+  private var observer: NSObjectProtocol?
+
+  func authorize() -> OSStatus {
+    DispatchQueue.main.async {
+      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive }
+      guard let presenter = scene?.windows.first(where: { $0.isKeyWindow })?.rootViewController,
+            presenter.presentedViewController == nil else { self.finish(errSecNotAvailable); return }
+      let alert = UIAlertController(title: "Synthetic key access",
+        message: "Public test fixture only. This is not OS authentication.", preferredStyle: .alert)
+      alert.addAction(UIAlertAction(title: "Allow", style: .default) { _ in self.finish(errSecSuccess) })
+      alert.addAction(UIAlertAction(title: "Deny", style: .cancel) { _ in self.finish(errSecUserCanceled) })
+      self.alert = alert
+      self.observer = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,
+        object: nil, queue: .main) { _ in self.finish(errSecUserCanceled); alert.dismiss(animated: false) }
+      presenter.present(alert, animated: false)
+    }
+    condition.lock()
+    let deadline = Date().addingTimeInterval(40)
+    while status == nil && condition.wait(until: deadline) {}
+    let result = status ?? errSecUserCanceled
+    condition.unlock()
+    DispatchQueue.main.async {
+      if let observer = self.observer { NotificationCenter.default.removeObserver(observer) }
+      self.alert?.dismiss(animated: false)
+    }
+    return result
+  }
+
+  private func finish(_ value: OSStatus) {
+    condition.lock(); if status == nil { status = value }; condition.signal(); condition.unlock()
+  }
+}
+
+final class IOSAppE2EQrFactory: NSObject, FlutterPlatformViewFactory {
+  private let messenger: FlutterBinaryMessenger
+  private let bridge: NativeBridge
+  init(messenger: FlutterBinaryMessenger, bridge: NativeBridge) { self.messenger = messenger; self.bridge = bridge }
+  func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol { FlutterStandardMessageCodec.sharedInstance() }
+  func create(withFrame frame: CGRect, viewIdentifier viewId: Int64, arguments: Any?) -> FlutterPlatformView {
+    IOSAppE2EQrView(frame: frame, viewId: viewId, arguments: arguments, messenger: messenger, bridge: bridge)
+  }
+}
+
+final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
+  private let surface: UILabel
+  private let channel: FlutterMethodChannel
+  private let bridge: NativeBridge
+  private let admission: IOSCameraAdmission
+  private let capture: Int
+  private let frames: [String]
+  private var closed = false
+  private var started = false
+  private lazy var coordinator = IOSQrFrameCoordinator(submit: { [weak self] frame, completion in
+    guard let self else { completion(IOSQrCameraResponse.error("camera_inactive")); return }
+    self.bridge.submitScanFrame(admission: self.admission, fragment: frame, completion: completion)
+  }, emit: { [weak self] response, delivered in
+    guard let self else { delivered(); return }
+    IOSAppE2E.record(response, index: self.capture)
+    self.channel.invokeMethod("result", arguments: FlutterStandardTypedData(bytes: response), result: { _ in delivered() })
+  }, stop: { [weak self] in self?.closed = true })
+
+  init(frame: CGRect, viewId: Int64, arguments: Any?, messenger: FlutterBinaryMessenger, bridge: NativeBridge) {
+    let values = arguments as! [String: Any]
+    precondition(Set(values.keys) == ["handle"])
+    let handle = values["handle"] as! String
+    admission = bridge.reserveCamera(viewId: viewId, handle: handle)!
+    self.bridge = bridge
+    capture = IOSAppE2E.begin(handle)
+    let data = try! Data(contentsOf: Bundle.main.url(forResource: "request-frames", withExtension: "json", subdirectory: "seal-app-e2e")!)
+    precondition(data.count <= 96 * 1024)
+    frames = (try! JSONSerialization.jsonObject(with: data) as! [String: Any])["frames"] as! [String]
+    precondition((1...128).contains(frames.count) && frames.allSatisfy(IOSQrFrameValidator.isValidFragment))
+    channel = FlutterMethodChannel(name: "com.chainapsis.seal/qr-camera/\(viewId)", binaryMessenger: messenger)
+    surface = UILabel(frame: frame)
+    surface.text = "Injected public UR frames. Camera sensor is not exercised."
+    surface.numberOfLines = 0
+    super.init()
+    precondition(bridge.attachCamera(admission, close: { [weak self] in self?.stop() }))
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { result(nil); return }
+      precondition(call.arguments == nil || call.arguments is NSNull)
+      switch call.method {
+      case "start":
+        result(nil)
+        if !self.started && !self.closed { self.started = true; self.submit(0) }
+      case "stop": self.stop(); result(nil)
+      default: result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+  func view() -> UIView { surface }
+  private func submit(_ index: Int) {
+    guard !closed else { return }
+    coordinator.receive(frames[index]) { [weak self] in
+      DispatchQueue.main.async {
+        guard let self, !self.closed else { return }
+        precondition(index + 1 < self.frames.count)
+        self.submit(index + 1)
+      }
+    }
+  }
+  private func stop() {
+    closed = true
+    coordinator.invalidate()
+    bridge.releaseCamera(admission)
+  }
+  deinit {
+    channel.setMethodCallHandler(nil)
+    let owner = bridge, token = admission
+    DispatchQueue.main.async { owner.releaseCamera(token) }
+  }
+}
+#endif

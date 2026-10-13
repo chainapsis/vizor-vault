@@ -24,8 +24,13 @@ import UIKit
       messenger: messenger,
       bridge: NativeBridge.shared
     )
+    #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+    let factory = IOSAppE2EQrFactory(messenger: messenger, bridge: NativeBridge.shared)
+    #else
+    let factory = registration.viewFactory
+    #endif
     registrar.register(
-      registration.viewFactory,
+      factory,
       withId: IOSQrCameraRegistration.viewType
     )
     qrCameraRegistration = registration
