@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Verify the private bundle using exact, guarded local source assemblies.
 
-The initial bundle verifies the independent account codec only. It does not
-establish application pairing, transaction execution or physical acceptance.
+The bundle verifies account admission/storage and unsupported-operation gates.
+It does not establish application onboarding, transaction execution or physical
+acceptance. Flutter checks remain a separate application validation lane.
 """
 
 from __future__ import annotations
@@ -31,8 +32,27 @@ POC_CHECKS = [
     ["cargo", "test", "--locked", "--offline", "-p", "seal-protocol"],
     ["cargo", "test", "--locked", "--offline", "-p", "seal-test-host"],
 ]
-VIZOR_CHECKS = [["cargo", "test", "--locked", "--offline", "--manifest-path", "rust/Cargo.toml", "--lib", selector] for selector in ("wallet::offline::", "wallet::keystone::")]
+VIZOR_REGRESSION_COUNTS = {
+    "wallet::keystone::": 26,
+    "wallet::keys::": 46,
+    "api::voting::": 54,
+    "api::voting_session::": 8,
+    "wallet::sync::send::gift_card_input::": 22,
+}
+VIZOR_CHECKS = [["cargo", "test", "--locked", "--offline", "--manifest-path", "rust/Cargo.toml", "--lib", selector] for selector in ("wallet::offline::", *VIZOR_REGRESSION_COUNTS)]
 REQUIRED_VIZOR_TESTS = {
+    'session::tests::exact_owner_cancellation_cannot_close_a_replacement',
+    'session::tests::deadline_includes_wait_before_first_frame_and_allows_new_owner',
+    'session::tests::malformed_input_and_clock_rollback_are_terminal_only_for_the_owner',
+    'storage_tests::unsupported_signers_cannot_warm_voting_or_store_signatures_or_ballots',
+    'storage_tests::offline_import_persists_distinct_identity_birthday_binding_and_receive_address',
+    'storage_tests::metadata_insert_failure_rolls_back_library_account_and_receive_address',
+    'storage_tests::invalid_metadata_preserves_offline_identity_without_verified_binding',
+    'storage_tests::metadata_types_lengths_capabilities_and_authoritative_account_are_checked',
+    'storage_tests::explicit_unknown_key_source_never_becomes_software_or_another_vendor',
+    'storage_tests::metadata_delete_failure_rolls_back_account_and_address_cleanup',
+    'storage_tests::unsupported_imports_and_invalid_birthday_never_create_a_database',
+    'storage_tests::unsupported_signers_cannot_create_proposals_migrations_or_reach_network_signing_paths',
     "qr::tests::unique_fragment_bookkeeping_accepts_maximum_then_rejects_and_disposes",
     "qr::tests::same_metadata_primary_payload_conflict_closes_and_disposes_the_scan",
     "qr::tests::noncanonical_or_trailing_inner_cbor_and_bad_bytewords_fail_terminally",
@@ -105,10 +125,13 @@ def verify_test_output(arguments: list[str], output: str) -> dict:
     if "wallet::offline::" in arguments:
         expected = {"wallet::offline::" + name for name in REQUIRED_VIZOR_TESTS}
         if set(passed) != expected or len(passed) != len(expected):
-            raise VerificationError("The actual Vizor account-codec test set is incomplete")
-    elif "wallet::keystone::" in arguments:
-        if len(passed) != 26 or any(not name.startswith("wallet::keystone::") for name in passed):
-            raise VerificationError("The adjacent Keystone codec regression set is incomplete")
+            raise VerificationError("The actual Vizor account storage test set is incomplete")
+    elif arguments[-1] in VIZOR_REGRESSION_COUNTS:
+        selector = arguments[-1]
+        if len(passed) != VIZOR_REGRESSION_COUNTS[selector] or any(not name.startswith(selector) for name in passed):
+            raise VerificationError("The adjacent signer regression set is incomplete")
+        if selector == "wallet::sync::send::gift_card_input::" and selector + "tests::a_confirmed_card_never_bypasses_an_unavailable_source_signer" not in passed:
+            raise VerificationError("The actual Gift Card source denial regression is missing")
     elif "seal-protocol" in arguments:
         if len(passed) != 20:
             raise VerificationError("The actual pinned protocol test set is incomplete")
@@ -147,7 +170,7 @@ def source_snapshot(path: Path) -> dict:
 
 
 def test_command(command: str) -> list[str]:
-    # Commands are arguments, never shell source. Keep this first bundle to
+    # Commands are arguments, never shell source. Keep this bounded bundle to
     # offline Cargo tests instead of executing arbitrary manifest programs.
     if any(char in command for char in "\n\r;|&<>$`"):
         raise VerificationError("Manifest test commands may not contain shell syntax")
@@ -223,7 +246,7 @@ def verify(arguments: argparse.Namespace) -> dict:
     poc_commands = [test_command(value) for value in manifest["poc_commands"]]
     vizor_commands = [test_command(value) for value in manifest["vizor_commands"]]
     if poc_commands != POC_CHECKS or vizor_commands != VIZOR_CHECKS:
-        raise VerificationError("Manifest checks do not match the independent account-codec verification scope")
+        raise VerificationError("Manifest checks do not match the account storage and operation gate verification scope")
     source = arguments.source.absolute()
     output = arguments.output.absolute()
     MATERIALIZER["reject_symlink_components"](output, allow_missing_leaf=True)
@@ -240,13 +263,13 @@ def verify(arguments: argparse.Namespace) -> dict:
     vizor = output / "vizor-source"
     receipt = {
         "schema": "vizor.private-integration-verification.v1", "status": "running",
-        "scope": "independent-account-codec", "manifest": "integration/vizor/pairing.toml", "manifest_sha256": bundle_hash,
+        "scope": "account-storage-and-operation-gates", "manifest": "integration/vizor/pairing.toml", "manifest_sha256": bundle_hash,
         "verifier_sources": {name: MATERIALIZER["sha256"](ROOT / "scripts" / name) for name in ("verify-vizor-integration.py", "verify-vizor-integration.sh", "materialize-vizor-integration.py")},
         "poc_revision": manifest["poc_revision"], "vizor_base": manifest["base_commit"],
         "expected_tree": manifest["expected_tree"], "checks": [],
         "patches": [{"path": str(path.relative_to(manifest_path.parent)), "sha256": MATERIALIZER["sha256"](path)} for path in manifest["patches"]],
         "cache_reused": arguments.reuse_cache,
-        "limitations": ["No app pairing or account import", "No transaction execution", "No physical device acceptance", "Cargo offline dependency mode; no process network sandbox"],
+        "limitations": ["No Flutter onboarding or camera acceptance", "Flutter regression checks run separately", "No transaction execution", "No physical device acceptance", "Cargo offline dependency mode; no process network sandbox"],
     }
     poc_target = ROOT / "target" if arguments.reuse_cache else output / "poc-target"
     vizor_target = ROOT / "artifacts/vizor-integration-target" if arguments.reuse_cache else output / "vizor-target"

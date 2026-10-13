@@ -78,10 +78,10 @@ class VerifierTest(unittest.TestCase):
         before = RUNNER["source_snapshot"](self.source)
         report = self.run_verify()
         self.assertEqual(report["status"], "pass")
-        self.assertEqual(report["scope"], "independent-account-codec")
+        self.assertEqual(report["scope"], "account-storage-and-operation-gates")
         self.assertTrue(report["read_only_sources_preserved"])
         self.assertEqual(before, RUNNER["source_snapshot"](self.source))
-        self.assertEqual(len(self.calls), 5)
+        self.assertEqual(len(self.calls), len(RUNNER["POC_CHECKS"]) + len(RUNNER["VIZOR_CHECKS"]) + 1)
         self.assertFalse(report["cache_reused"])
         self.assertEqual(report["observed_poc_revision"], self.fixture.poc_revision)
         self.assertEqual(report["observed_vizor_tree"], report["expected_tree"])
@@ -188,7 +188,7 @@ class VerifierTest(unittest.TestCase):
         with self.assertRaises(VerificationError):
             validate(command, "test result: ok. 0 passed; 0 failed;\n")
         complete = "\n".join("test wallet::offline::" + name + " ... ok" for name in RUNNER["REQUIRED_VIZOR_TESTS"])
-        self.assertEqual(validate(command, complete)["passed"], 19)
+        self.assertEqual(validate(command, complete)["passed"], 31)
         with self.assertRaises(VerificationError):
             validate(command, complete.replace(" ... ok", " ... ignored", 1))
 
@@ -199,6 +199,21 @@ class VerifierTest(unittest.TestCase):
                 RUNNER["publish_report"](self.output, {"status": "pass"})
         self.assertFalse((self.output / "report.json").exists())
         self.assertEqual(json.loads((self.output / "report.pending.json").read_text()), {"status": "pass"})
+
+    def test_adjacent_regressions_require_their_scope_and_card_source_guard(self):
+        validate = RUNNER["verify_test_output"]
+        for command in RUNNER["VIZOR_CHECKS"][1:]:
+            with self.assertRaises(VerificationError):
+                validate(command, "test result: ok. 0 passed; 0 failed;\n")
+            with self.assertRaises(VerificationError):
+                validate(command, "test unrelated::case ... ok\n")
+        command = RUNNER["VIZOR_CHECKS"][-1]
+        selector = command[-1]
+        required = selector + "tests::a_confirmed_card_never_bypasses_an_unavailable_source_signer"
+        output = "\n".join("test " + name + " ... ok" for name in [required] + [selector + f"tests::synthetic_{index}" for index in range(21)])
+        self.assertEqual(validate(command, output)["passed"], 22)
+        with self.assertRaises(VerificationError):
+            validate(command, output.replace(required, selector + "tests::unrelated"))
 
     def test_external_cargo_configuration_created_during_checks_cannot_pass(self):
         cargo_home = self.fixture.root / "cargo-home"
