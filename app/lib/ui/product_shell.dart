@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import '../data/capability.dart';
 import '../data/recovery_service.dart';
-import '../data/vault_service.dart';
 import 'account_screen.dart';
 import 'address_screen.dart';
 import 'app_controller.dart';
@@ -13,6 +12,8 @@ import 'qr_camera.dart';
 import 'request_screen.dart';
 import 'phrase_screen.dart';
 import 'seal_screen.dart';
+import 'recovery_guide.dart';
+import 'vault_problem.dart';
 
 class ProductShell extends StatelessWidget {
   const ProductShell({super.key, required this.controller, this.cameraBuilder});
@@ -36,6 +37,7 @@ class ProductShell extends StatelessWidget {
         AppStage.protection => ProtectionScreen(controller: controller),
         AppStage.accountReveal => AccountScreen(controller: controller),
         AppStage.phraseView => PhraseScreen(controller: controller),
+        AppStage.recoveryGuide => RecoveryGuide(controller: controller),
         AppStage.shell => MainShell(controller: controller),
         AppStage.requestReview => RequestScreen(
           controller: controller.requests,
@@ -65,7 +67,7 @@ class StorageScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final loading =
         controller.stage == AppStage.loading || controller.inventoryBusy;
-    final state = controller.inventory?.state;
+    final problem = controller.storageProblem;
     return Scaffold(
       body: SafeArea(
         child: _Page(
@@ -81,34 +83,43 @@ class StorageScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 24),
                   Text(
-                    loading
-                        ? 'Checking vault storage'
-                        : 'Vault storage needs attention',
+                    loading ? 'Checking vault storage' : problem.title,
                     style: Theme.of(context).textTheme.headlineSmall,
                   ),
                   const SizedBox(height: 12),
                   Text(
                     loading
                         ? 'Inspecting this phone’s stored vault metadata.'
-                        : controller.recoveryMessage ??
-                              switch (state) {
-                                VaultState.missing => 'This installation previously stored a vault, but its protected storage is missing. Keep your recovery backup before taking any recovery steps.',
-                                VaultState.inconsistent => 'The vault and its protection metadata do not match. Keep your recovery backup and inspect this device before continuing.',
-                                VaultState.corrupt => 'The stored vault record could not be read safely. Keep your recovery backup before taking any recovery steps.',
-                                _ => 'Storage could not be inspected. Return to this app and try again.',
-                              },
+                        : problem.description,
                     style: Theme.of(context).textTheme.bodyLarge,
                   ),
                   const SizedBox(height: 24),
                   if (loading)
                     const CircularProgressIndicator()
-                  else
-                    OutlinedButton(
-                      onPressed: controller.busy
-                          ? null
-                          : controller.refreshInventory,
-                      child: const Text('Inspect storage again'),
-                    ),
+                  else ...[
+                    if (problem.canInspect)
+                      FilledButton(
+                        onPressed: controller.busy
+                            ? null
+                            : controller.refreshInventory,
+                        child: const Text('Inspect storage again'),
+                      ),
+                    const SizedBox(height: 12),
+                    if (problem.canInspect)
+                      OutlinedButton(
+                        onPressed: controller.canOpenRecoveryGuide
+                            ? controller.openRecoveryGuide
+                            : null,
+                        child: const Text('Review recovery steps'),
+                      )
+                    else
+                      FilledButton(
+                        onPressed: controller.canOpenRecoveryGuide
+                            ? controller.openRecoveryGuide
+                            : null,
+                        child: const Text('Review recovery steps'),
+                      ),
+                  ],
                 ],
               ),
             ),
@@ -580,6 +591,15 @@ class SecurityScreen extends StatelessWidget {
               label: const Text('View recovery words'),
             ),
             const SizedBox(height: 16),
+            TextButton(
+              onPressed: controller.canOpenRecoveryGuide
+                  ? () => controller.openRecoveryGuide(
+                      topic: RecoveryTopic.phraseExposure,
+                    )
+                  : null,
+              child: const Text('My recovery words may be exposed'),
+            ),
+            const SizedBox(height: 16),
           ],
           OutlinedButton(
             onPressed: controller.busy ? null : controller.runCapabilityProbe,
@@ -612,7 +632,19 @@ class SettingsScreen extends StatelessWidget {
         const Divider(height: 1),
         const _SettingRow(label: 'Product transport', value: 'QR only'),
         const Divider(height: 1),
-        const _SettingRow(label: 'App capability', value: 'Synthetic review'),
+        const _SettingRow(
+          label: 'App capability',
+          value: 'Ordinary testnet signing',
+        ),
+        const Divider(height: 1),
+        const _SettingRow(
+          label: 'Key access',
+          value: 'Device authentication for each protected action',
+        ),
+        const SizedBox(height: 20),
+        const Text(
+          'Use this phone’s screen lock to restrict access to the app. There is no separate app PIN. Leaving the app clears private presentations; device authentication is still required for each protected action.',
+        ),
         const SizedBox(height: 28),
         const _UnavailableNotice(
           title: 'Offline updates are not configured',

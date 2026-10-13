@@ -219,7 +219,9 @@ void main() {
       expect(app.stage, AppStage.storageBlocked);
       expect(vault.inspections, 1);
       expect(app.canAttemptRecovery, isFalse);
-      expect(find.text(AddressController.cleanupMessage), findsOneWidget);
+      expect(find.text('Private cleanup is unconfirmed'), findsOneWidget);
+      expect(find.text('Inspect storage again'), findsNothing);
+      expect(find.text('Review recovery steps'), findsOneWidget);
     },
   );
 }

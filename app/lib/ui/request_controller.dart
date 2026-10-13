@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import '../data/camera_service.dart';
 import '../data/native_service.dart';
+import '../data/custody_fault.dart';
 import '../data/privacy_events.dart';
 import '../data/review.dart';
 import '../data/review_scan_service.dart';
@@ -33,6 +34,9 @@ class _RequestOperation {
   final Duration deadline;
   ReviewScanSession? session;
   Future<void>? cleanup;
+  int? cleanupGeneration;
+  bool awaitingNativeFailure = false;
+  CustodyFault? terminalFault;
 }
 
 /// Owns presentation, never account bytes, a seed or spending authorization.
@@ -48,6 +52,10 @@ class RequestController extends ChangeNotifier {
        _now = now ?? _requestClock() {
     _privacy = _service.privacyRevocations.listen((id) {
       if (_operation?.id == id) {
+        if (phase == RequestPhase.authenticating ||
+            phase == RequestPhase.authorizing) {
+          _operation!.awaitingNativeFailure = true;
+        }
         unawaited(
           close(
             message: 'Request closed. Start a new scan when you are ready.',
@@ -74,6 +82,7 @@ class RequestController extends ChangeNotifier {
   bool _active = true;
   bool _disposed = false;
   bool _cleanupFault = false;
+  CustodyFault? _custodyFault;
   RequestPhase phase = RequestPhase.idle;
   TransactionReview? review;
   SigningResponseDisplay? response;
@@ -83,6 +92,7 @@ class RequestController extends ChangeNotifier {
 
   bool get hasOwner => _operation != null;
   bool get hasCleanupFault => _cleanupFault;
+  CustodyFault? get custodyFault => _custodyFault;
   bool get covered => !_active;
   bool get busy =>
       !_active ||
@@ -96,6 +106,7 @@ class RequestController extends ChangeNotifier {
       !_disposed &&
       _active &&
       !_cleanupFault &&
+      _custodyFault == null &&
       phase == RequestPhase.idle &&
       !hasOwner;
   String? get operationId => _operation?.id;
@@ -103,6 +114,7 @@ class RequestController extends ChangeNotifier {
       !_disposed &&
       _active &&
       !_cleanupFault &&
+      _custodyFault == null &&
       phase == RequestPhase.reviewing &&
       review != null &&
       hasOwner;
@@ -180,7 +192,12 @@ class RequestController extends ChangeNotifier {
       phase = RequestPhase.scanning;
       _notify();
     } catch (failure) {
+      if (current.cleanup != null) {
+        await _lateFailure(current, failure);
+        return;
+      }
       if (identical(_operation, current) && current.cleanup == null) {
+        if (failure is CustodyFault) _custodyFault ??= failure;
         if (failure is NativeFailure && failure.code == 'vault_storage') {
           _cleanupFault = true;
         }
@@ -188,6 +205,7 @@ class RequestController extends ChangeNotifier {
           message: switch (failure) {
             NativeFailure(code: 'vault_expired') => expiredMessage,
             NativeFailure(code: 'vault_denied' || 'vault_cancelled') => 'Authentication was cancelled. Start a new scan when you are ready.',
+            CustodyFault() => 'Protected vault access failed. Review recovery steps before another protected action.',
             _ => 'The request could not be opened. Keep your recovery backup and retry while active.',
           },
         );
@@ -297,7 +315,12 @@ class RequestController extends ChangeNotifier {
       _notify();
     } catch (failure) {
       pending?.close();
+      if (current.cleanup != null) {
+        await _lateFailure(current, failure);
+        return;
+      }
       if (identical(_operation, current) && current.cleanup == null) {
+        if (failure is CustodyFault) _custodyFault ??= failure;
         if (failure is NativeFailure && failure.code == 'vault_storage') {
           _cleanupFault = true;
         }
@@ -306,6 +329,7 @@ class RequestController extends ChangeNotifier {
             NativeFailure(code: 'vault_expired') => expiredMessage,
             NativeFailure(code: 'vault_denied' || 'vault_cancelled') =>
               'Signing stopped. Scan a new request when you are ready.',
+            CustodyFault() => 'Protected vault access failed. Review recovery steps before another protected action.',
             _ => 'Signed response unavailable. Check Vizor before starting a new request.',
           },
         );
@@ -337,7 +361,7 @@ class RequestController extends ChangeNotifier {
   Future<void> close({String? message}) {
     final current = _operation;
     if (current?.cleanup case final pending?) return pending;
-    ++_generation;
+    if (current != null || phase == RequestPhase.permission) ++_generation;
     _wake();
     _timeout?.cancel();
     _timeout = null;
@@ -348,12 +372,15 @@ class RequestController extends ChangeNotifier {
     expectedFragments = 0;
     this.message = message;
     if (current == null) {
-      phase = _cleanupFault ? RequestPhase.blocked : RequestPhase.idle;
+      phase = _cleanupFault || _custodyFault != null
+          ? RequestPhase.blocked
+          : RequestPhase.idle;
       _notify();
       return Future<void>.value();
     }
     final done = Completer<void>();
     current.cleanup = done.future;
+    current.cleanupGeneration = _generation;
     phase = RequestPhase.closing;
     // Hide before native revoke can reenter through the synchronous event stream.
     _notify();
@@ -371,10 +398,47 @@ class RequestController extends ChangeNotifier {
       _cleanupFault = true;
     }
     if (identical(_operation, current)) _operation = null;
-    phase = _cleanupFault ? RequestPhase.blocked : RequestPhase.idle;
+    _custodyFault ??= current.terminalFault;
+    phase = _cleanupFault || _custodyFault != null
+        ? RequestPhase.blocked
+        : RequestPhase.idle;
     if (_cleanupFault) message = cleanupMessage;
     _notify();
     done.complete();
+  }
+
+  Future<void> _lateFailure(_RequestOperation current, Object failure) async {
+    if (_disposed ||
+        current.cleanupGeneration != _generation ||
+        (failure is! CustodyFault && !current.awaitingNativeFailure)) {
+      return;
+    }
+    if (failure is CustodyFault) current.terminalFault ??= failure;
+    await current.cleanup;
+    if (_disposed ||
+        _operation != null ||
+        current.cleanupGeneration != _generation) {
+      return;
+    }
+    _custodyFault ??= current.terminalFault;
+    if (failure is NativeFailure && failure.code == 'vault_storage') {
+      _cleanupFault = true;
+    }
+    phase = _cleanupFault || _custodyFault != null
+        ? RequestPhase.blocked
+        : RequestPhase.idle;
+    message = _cleanupFault
+        ? cleanupMessage
+        : _custodyFault != null
+        ? 'Protected vault access failed. Review recovery steps before another protected action.'
+        : 'Authentication was cancelled. Start a new scan when you are ready.';
+    _notify();
+  }
+
+  // A different protected route may start only after exact cleanup. Its new
+  // generation must not inherit an old method reply that arrived after its ACK.
+  void invalidateRetiredFailures() {
+    if (!hasOwner && !busy) ++_generation;
   }
 
   void onLifecycle(AppLifecycleState state) {

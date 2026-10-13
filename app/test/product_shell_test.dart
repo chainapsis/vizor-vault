@@ -369,7 +369,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Vault storage needs attention'), findsOneWidget);
+    expect(find.text('Vault records do not match'), findsOneWidget);
     expect(find.text('Create vault'), findsNothing);
     expect(find.text('Get started'), findsNothing);
     vault.state = VaultState.missing;
@@ -381,8 +381,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Vault storage needs attention'), findsOneWidget);
-    expect(find.textContaining('previously stored a vault'), findsOneWidget);
+    expect(find.text('Protected storage is missing'), findsOneWidget);
+    expect(
+      find.textContaining('protected vault needed by this app'),
+      findsOneWidget,
+    );
     expect(find.text('Create vault'), findsNothing);
     expect(find.text('Get started'), findsNothing);
   });

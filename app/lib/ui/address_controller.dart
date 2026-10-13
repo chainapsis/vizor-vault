@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import '../data/address_service.dart';
 import '../data/camera_service.dart';
 import '../data/native_service.dart';
+import '../data/custody_fault.dart';
 import '../data/privacy_events.dart';
 
 enum AddressPhase {
@@ -27,6 +28,7 @@ class _AddressOperation {
   Future<void>? cleanup;
   int? cleanupGeneration;
   bool awaitingNativeFailure = false;
+  CustodyFault? terminalFault;
 }
 
 Duration Function() _clock() {
@@ -73,11 +75,13 @@ class AddressController extends ChangeNotifier {
   Completer<void>? _resume;
   int _generation = 0;
   bool _active = true, _disposed = false, _cleanupFault = false;
+  CustodyFault? _custodyFault;
   AddressPhase phase = AddressPhase.idle;
   AddressVerification? verification;
   String? message;
   bool get hasOwner => _operation != null;
   bool get hasCleanupFault => _cleanupFault;
+  CustodyFault? get custodyFault => _custodyFault;
   bool get covered => !_active;
   bool get busy =>
       !_active ||
@@ -91,6 +95,7 @@ class AddressController extends ChangeNotifier {
       !_disposed &&
       _active &&
       !_cleanupFault &&
+      _custodyFault == null &&
       phase == AddressPhase.idle &&
       !hasOwner;
   String? get operationId => _operation?.id;
@@ -242,7 +247,10 @@ class AddressController extends ChangeNotifier {
     } catch (failure) {
       if (_current(current)) {
         await _failed(failure);
-      } else if (current.awaitingNativeFailure && current.cleanup != null) {
+      } else if ((current.awaitingNativeFailure || failure is CustodyFault) &&
+          current.cleanup != null &&
+          _generation == current.cleanupGeneration) {
+        if (failure is CustodyFault) current.terminalFault ??= failure;
         // Native cover/revocation precedes the protected-read error. Retain
         // its explanation only after cleanup and only for this last operation.
         await current.cleanup;
@@ -252,7 +260,10 @@ class AddressController extends ChangeNotifier {
           if (failure is NativeFailure && failure.code == 'vault_storage') {
             _cleanupFault = true;
           }
-          phase = _cleanupFault ? AddressPhase.blocked : AddressPhase.idle;
+          _custodyFault ??= current.terminalFault;
+          phase = _cleanupFault || _custodyFault != null
+              ? AddressPhase.blocked
+              : AddressPhase.idle;
           message = _cleanupFault ? cleanupMessage : _failureMessage(failure);
           _notify();
         }
@@ -264,11 +275,12 @@ class AddressController extends ChangeNotifier {
     NativeFailure(code: 'vault_expired') => expiredMessage,
     NativeFailure(code: 'vault_denied' || 'vault_cancelled') =>
       'Authentication was cancelled. Start a new scan when you are ready.',
-    NativeFailure(code: 'vault_missing' || 'vault_corrupt') => 'This vault could not be accessed safely. Keep your recovery backup before taking recovery steps.',
+    CustodyFault() => 'Protected vault access failed. Review recovery steps before another protected action.',
     _ => 'The address could not be checked. Retry while this app is active.',
   };
 
   Future<void> _failed(Object failure) {
+    if (failure is CustodyFault) _custodyFault ??= failure;
     if (failure is NativeFailure && failure.code == 'vault_storage') {
       _cleanupFault = true;
     }
@@ -278,7 +290,7 @@ class AddressController extends ChangeNotifier {
   Future<void> close({String? message}) {
     final current = _operation;
     if (current?.cleanup case final pending?) return pending;
-    ++_generation;
+    if (current != null || phase == AddressPhase.permission) ++_generation;
     _wake();
     _timeout?.cancel();
     _timeout = null;
@@ -288,7 +300,9 @@ class AddressController extends ChangeNotifier {
     current?.pending = null;
     this.message = message;
     if (current == null) {
-      phase = _cleanupFault ? AddressPhase.blocked : AddressPhase.idle;
+      phase = _cleanupFault || _custodyFault != null
+          ? AddressPhase.blocked
+          : AddressPhase.idle;
       _notify();
       return Future<void>.value();
     }
@@ -310,10 +324,17 @@ class AddressController extends ChangeNotifier {
       _cleanupFault = true;
     }
     if (identical(_operation, current)) _operation = null;
-    phase = _cleanupFault ? AddressPhase.blocked : AddressPhase.idle;
+    _custodyFault ??= current.terminalFault;
+    phase = _cleanupFault || _custodyFault != null
+        ? AddressPhase.blocked
+        : AddressPhase.idle;
     if (_cleanupFault) message = cleanupMessage;
     _notify();
     done.complete();
+  }
+
+  void invalidateRetiredFailures() {
+    if (!hasOwner && !busy) ++_generation;
   }
 
   void onLifecycle(AppLifecycleState state) {

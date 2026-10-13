@@ -1,0 +1,137 @@
+import 'package:flutter/material.dart';
+
+import 'app_controller.dart';
+import 'vault_problem.dart';
+
+/// Guidance does not retrieve keys, erase storage, replace a vault or reconnect
+/// the device. Ordinary device faults and possible word exposure stay distinct.
+class RecoveryGuide extends StatelessWidget {
+  const RecoveryGuide({super.key, required this.controller});
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final exposure = controller.recoveryTopic == RecoveryTopic.phraseExposure;
+    final steps = exposure
+        ? const [
+            (
+              'Create a fresh wallet',
+              'Use different recovery words on another prepared offline signer.',
+            ),
+            (
+              'Move funds with Vizor',
+              'If protected access still works, use your existing signer to authorize the move. Otherwise, restore the old wallet on another prepared offline signer first. Keep access to the old wallet until Vizor confirms the move to the fresh wallet.',
+            ),
+            (
+              'Retire the old signer last',
+              'Verify the new account and any required transfer before removing old custody. This guide does not erase a vault.',
+            ),
+          ]
+        : const [
+            (
+              'Keep your recovery backup',
+              'Keep this phone and your backup. Do not overwrite its storage or reinstall the app as a repair.',
+            ),
+            (
+              'Restore on another signer',
+              'Prepare another offline phone, then enter your existing recovery words directly in its native recovery screen.',
+            ),
+            (
+              'Verify before using it',
+              'Check that the restored account and receiving address match your existing account. Retire the old signer only after verifying recovery.',
+            ),
+          ];
+    return Scaffold(
+      appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Back',
+          onPressed: controller.closeRecoveryGuide,
+          icon: const Icon(Icons.arrow_back),
+        ),
+        title: const Text('Recovery'),
+      ),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: ListView(
+              key: ValueKey(controller.recoveryTopic),
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+              children: [
+                if (controller.guideProblem case final problem?) ...[
+                  Text(
+                    problem.title,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(problem.description),
+                  const SizedBox(height: 28),
+                ],
+                Text(
+                  exposure
+                      ? 'Protect a fresh wallet'
+                      : 'Recover on another signer',
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  exposure
+                      ? 'Restoring the same recovery words does not make them secret again.'
+                      : 'A device or storage fault does not by itself prove that your recovery words were exposed.',
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
+                const SizedBox(height: 32),
+                for (final (index, step) in steps.indexed) ...[
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      '${index + 1}. ${step.$1}',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(step.$2, style: Theme.of(context).textTheme.bodyLarge),
+                  const SizedBox(height: 28),
+                ],
+                const Divider(),
+                const SizedBox(height: 16),
+                Text(
+                  'Recovery words stay offline',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Enter recovery words only in the signer’s native recovery screen. Never send them through QR or enter them in Vizor.',
+                ),
+                const SizedBox(height: 24),
+                TextButton(
+                  onPressed: controller.canOpenRecoveryGuide
+                      ? () => controller.openRecoveryGuide(
+                          topic: exposure
+                              ? RecoveryTopic.deviceFault
+                              : RecoveryTopic.phraseExposure,
+                        )
+                      : null,
+                  child: Text(
+                    exposure
+                        ? 'This is a device or storage fault'
+                        : 'My recovery words may be exposed',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton(
+                  onPressed: controller.closeRecoveryGuide,
+                  child: Text(
+                    controller.guideFromStorage
+                        ? 'Back to storage status'
+                        : 'Back to security',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,213 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/custody_fault.dart';
+import 'package:seal/data/native_service.dart';
+import 'package:seal/data/vault_service.dart';
+import 'package:seal/ui/app_controller.dart';
+import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/product_shell.dart';
+import 'package:seal/ui/seal_controller.dart';
+import 'package:seal/ui/vault_problem.dart';
+
+import 'support/address_fakes.dart';
+import 'support/custody_fakes.dart';
+import 'support/phrase_fakes.dart';
+import 'support/request_fakes.dart';
+
+void main() {
+  setUpAll(() async {
+    final geist = FontLoader('Geist')
+      ..addFont(rootBundle.load('assets/fonts/Geist-Regular.ttf'))
+      ..addFont(rootBundle.load('assets/fonts/Geist-SemiBold.ttf'));
+    final icons = FontLoader('MaterialIcons')
+      ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+    await Future.wait([geist.load(), icons.load()]);
+  });
+
+  for (final brightness in Brightness.values) {
+    for (final compact in [false, true]) {
+      for (final surface in [
+        'fault',
+        'cleanup',
+        'device-guide',
+        'exposure-guide',
+        'security-guide',
+      ]) {
+        testWidgets('$surface in ${brightness.name}, compact=$compact', (
+          tester,
+        ) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = compact
+              ? const Size(320, 720)
+              : const Size(390, 844);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          addTearDown(tester.view.resetPhysicalSize);
+          final native = CustodyObservationNative();
+          final signer = SealController(native);
+          final phrase = RecordingPhraseService();
+          final account = RecordingAccountService();
+          final request = RecordingReviewScanService();
+          final address = RecordingAddressService();
+          final vault = MemoryVaultService(
+            state: VaultState.locked,
+            profile: 'android-strongbox',
+          );
+          final app = AppController(
+            signer,
+            vaultService: vault,
+            phraseService: phrase,
+            accountService: account,
+            reviewScanService: request,
+            addressService: address,
+          );
+          addTearDown(() async {
+            app.dispose();
+            signer.dispose();
+            await account.privacy.close();
+            await request.privacy.close();
+            await address.privacy.close();
+          });
+          await app.refreshInventory();
+          if (surface != 'security-guide') {
+            phrase.onLaunch = () => Future.error(
+              surface == 'cleanup'
+                  ? const NativeFailure('invalid_phrase_result')
+                  : const CustodyFault.corrupt(),
+            );
+            if (surface == 'cleanup') {
+              phrase.onCancel = () =>
+                  Future.error(const NativeFailure('vault_storage'));
+            }
+            app.openPhraseView();
+            app.acknowledgePhrase(true);
+            await app.launchPhraseView();
+            expect(app.stage, AppStage.storageBlocked);
+          }
+          if (surface.endsWith('guide')) {
+            if (surface == 'security-guide') {
+              app.selectSection(AppSection.security);
+            }
+            app.openRecoveryGuide(
+              topic: surface == 'device-guide'
+                  ? RecoveryTopic.deviceFault
+                  : RecoveryTopic.phraseExposure,
+            );
+          }
+          final boundary = GlobalKey();
+          final semantics = tester.ensureSemantics();
+          try {
+            await tester.pumpWidget(
+              RepaintBoundary(
+                key: boundary,
+                child: MaterialApp(
+                  debugShowCheckedModeBanner: false,
+                  theme: buildAppTheme(brightness),
+                  builder: (context, child) => MediaQuery(
+                    data: MediaQuery.of(
+                      context,
+                    ).copyWith(textScaler: TextScaler.linear(compact ? 2 : 1)),
+                    child: child!,
+                  ),
+                  home: ProductShell(controller: app),
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+            expect(tester.takeException(), isNull);
+            expect(find.text('Inspect storage again'), findsNothing);
+            if (surface != 'security-guide') {
+              expect(
+                find.text('Vault data could not be validated'),
+                surface == 'cleanup' ? findsNothing : findsOneWidget,
+              );
+            }
+            if (surface == 'cleanup') {
+              expect(
+                find.textContaining('Close and reopen this app'),
+                findsOneWidget,
+              );
+            }
+            await expectLater(
+              tester,
+              meetsGuideline(labeledTapTargetGuideline),
+            );
+            await expectLater(
+              tester,
+              meetsGuideline(androidTapTargetGuideline),
+            );
+            final image =
+                boundary.currentContext!.findRenderObject()!
+                    as RenderRepaintBoundary;
+            await tester.runAsync(() async {
+              final raster = await image.toImage();
+              final png = await raster.toByteData(
+                format: ui.ImageByteFormat.png,
+              );
+              final destination = File(
+                '../artifacts/flutter-captures/recovery-$surface-${brightness.name}-${compact ? '320-200' : '390'}.png',
+              );
+              await destination.parent.create(recursive: true);
+              await destination.writeAsBytes(png!.buffer.asUint8List());
+              raster.dispose();
+            });
+            if (surface == 'exposure-guide') {
+              await tester.scrollUntilVisible(
+                find.textContaining('If protected access still works'),
+                250,
+              );
+              expect(
+                find.textContaining('Otherwise, restore the old wallet'),
+                findsOneWidget,
+              );
+            }
+            final terminal = find.text(
+              surface.endsWith('guide')
+                  ? (surface == 'security-guide'
+                        ? 'Back to security'
+                        : 'Back to storage status')
+                  : 'Review recovery steps',
+            );
+            await tester.scrollUntilVisible(terminal, 250);
+            await tester.pumpAndSettle();
+            expect(terminal.hitTestable(), findsOneWidget);
+            if (surface.endsWith('guide')) {
+              await tester.tap(terminal);
+              await tester.pumpAndSettle();
+              expect(
+                app.stage,
+                surface == 'security-guide'
+                    ? AppStage.shell
+                    : AppStage.storageBlocked,
+              );
+            } else {
+              await tester.tap(terminal);
+              await tester.pumpAndSettle();
+              expect(app.stage, AppStage.recoveryGuide);
+              if (surface == 'cleanup') {
+                expect(
+                  find.textContaining('Close and reopen this app'),
+                  findsOneWidget,
+                );
+              }
+            }
+            expect(
+              phrase.launches,
+              hasLength(surface == 'security-guide' ? 0 : 1),
+            );
+            expect(account.reveals, isEmpty);
+            expect(request.starts, isEmpty);
+            expect(address.starts, isEmpty);
+            expect(tester.takeException(), isNull);
+          } finally {
+            semantics.dispose();
+          }
+        });
+      }
+    }
+  }
+}

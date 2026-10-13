@@ -11,6 +11,8 @@ import '../data/phrase_service.dart';
 import '../data/recovery_service.dart';
 import '../data/review_scan_service.dart';
 import '../data/vault_service.dart';
+import '../data/custody_fault.dart';
+import 'vault_problem.dart';
 import 'seal_controller.dart';
 import 'request_controller.dart';
 import 'address_controller.dart';
@@ -27,6 +29,15 @@ enum AppStage {
   requestReview,
   addressCheck,
   phraseView,
+  recoveryGuide,
+}
+
+class _PrivateRead {
+  _PrivateRead(this.id);
+  final String id;
+  Future<void>? cleanup;
+  int? cleanupEpoch;
+  int? cleanupRoute;
 }
 
 enum AppSection { home, security, settings }
@@ -115,6 +126,7 @@ class AppController extends ChangeNotifier {
   final Set<int> _checkedPreparationItems = <int>{};
   int? preparationErrorIndex;
   var _navigationEpoch = 0;
+  var _privateRouteEpoch = 0;
   var _inventoryEpoch = 0;
   var _disposed = false;
   var _active = true;
@@ -124,6 +136,99 @@ class AppController extends ChangeNotifier {
   bool _establishedInventoryFault = false;
   bool _setupCleanupFault = false;
   bool _returnToPreviewAfterInventory = false;
+  CustodyFault? _ownCustodyFault;
+  _PrivateRead? _accountRead, _phraseRead;
+  Future<void>? _accountCleanup, _phraseCleanup;
+  bool _accountReturnHomeAfterCleanup = false;
+  AppStage _guideOrigin = AppStage.storageBlocked;
+  RecoveryTopic recoveryTopic = RecoveryTopic.deviceFault;
+  VaultProblem? guideProblem;
+
+  CustodyFault? get custodyFault =>
+      _ownCustodyFault ?? requests.custodyFault ?? addresses.custodyFault;
+  bool get _privateWork =>
+      recoveryBusy ||
+      phraseBusy ||
+      accountBusy ||
+      _phraseId != null ||
+      _accountId != null ||
+      _accountClosing ||
+      _phraseClosing ||
+      requests.hasOwner ||
+      addresses.hasOwner ||
+      signer.busy;
+  bool get canOpenRecoveryGuide =>
+      !_disposed &&
+      _active &&
+      !inventoryBusy &&
+      !_privateWork &&
+      (stage == AppStage.storageBlocked ||
+          stage == AppStage.shell ||
+          stage == AppStage.recoveryGuide);
+  bool get guideFromStorage => _guideOrigin == AppStage.storageBlocked;
+  VaultProblem get storageProblem {
+    if (_setupCleanupFault ||
+        requests.hasCleanupFault ||
+        addresses.hasCleanupFault) {
+      return const VaultProblem.cleanup();
+    }
+    if (custodyFault case final fault?) return VaultProblem.custody(fault.kind);
+    if (_expectedCreatedProfile != null) {
+      return const VaultProblem.observation(VaultProblemKind.setupUnverified);
+    }
+    return VaultProblem.observation(switch (inventory?.state) {
+      VaultState.empty when _establishedProfile != null =>
+        VaultProblemKind.missing,
+      VaultState.locked
+          when _establishedProfile != null &&
+              inventory?.profile != _establishedProfile =>
+        VaultProblemKind.profileChanged,
+      VaultState.missing => VaultProblemKind.missing,
+      VaultState.corrupt => VaultProblemKind.corrupt,
+      VaultState.inconsistent => VaultProblemKind.inconsistent,
+      _ => VaultProblemKind.unavailable,
+    });
+  }
+
+  void _newPrivateRoute() {
+    ++_navigationEpoch;
+    ++_privateRouteEpoch;
+    requests.invalidateRetiredFailures();
+    addresses.invalidateRetiredFailures();
+  }
+
+  void _blockAfterCleanup() {
+    if (_disposed || _privateWork || stage == AppStage.recoveryGuide) return;
+    if (custodyFault != null ||
+        _setupCleanupFault ||
+        requests.hasCleanupFault ||
+        addresses.hasCleanupFault) {
+      ++_inventoryEpoch;
+      inventoryBusy = false;
+      phraseAcknowledged = false;
+      accountAcknowledged = false;
+      stage = AppStage.storageBlocked;
+    }
+  }
+
+  Future<void> _latePrivateFault(
+    _PrivateRead read,
+    CustodyFault fault, {
+    required bool phrase,
+  }) async {
+    bool matches() =>
+        !_disposed &&
+        identical(phrase ? _phraseRead : _accountRead, read) &&
+        read.cleanup != null &&
+        read.cleanupEpoch == (phrase ? _phraseEpoch : _accountEpoch) &&
+        read.cleanupRoute == _privateRouteEpoch;
+    if (!matches()) return;
+    _ownCustodyFault ??= fault;
+    await read.cleanup;
+    if (!matches()) return;
+    _blockAfterCleanup();
+    notifyListeners();
+  }
 
   bool get busy =>
       signer.busy ||
@@ -138,6 +243,9 @@ class AppController extends ChangeNotifier {
       !_active;
   bool get hasLockedVault =>
       !_setupCleanupFault &&
+      custodyFault == null &&
+      !requests.hasCleanupFault &&
+      !addresses.hasCleanupFault &&
       _expectedCreatedProfile == null &&
       inventory?.state == VaultState.locked &&
       (_establishedProfile == null ||
@@ -149,6 +257,7 @@ class AppController extends ChangeNotifier {
       !_setupCleanupFault &&
       _expectedCreatedProfile == null &&
       _establishedProfile == null &&
+      custodyFault == null &&
       inventory?.state == VaultState.empty &&
       selectedProfile != null &&
       recoveryProfiles.contains(selectedProfile) &&
@@ -182,7 +291,8 @@ class AppController extends ChangeNotifier {
           stage != AppStage.requestReview &&
           stage != AppStage.addressCheck &&
           stage != AppStage.phraseView &&
-          stage != AppStage.accountReveal) {
+          stage != AppStage.accountReveal &&
+          stage != AppStage.recoveryGuide) {
         unawaited(refreshInventory());
       }
     }
@@ -200,6 +310,7 @@ class AppController extends ChangeNotifier {
         requests.hasOwner ||
         requests.hasCleanupFault ||
         stage == AppStage.addressCheck ||
+        stage == AppStage.recoveryGuide ||
         addresses.hasOwner ||
         addresses.hasCleanupFault) {
       return;
@@ -222,7 +333,7 @@ class AppController extends ChangeNotifier {
     if (_disposed || !_active || epoch != _inventoryEpoch) return false;
     inventoryBusy = false;
     inventory = observed;
-    if (_setupCleanupFault) {
+    if (_setupCleanupFault || custodyFault != null) {
       stage = AppStage.storageBlocked;
     } else if (_expectedCreatedProfile != null) {
       if (observed?.state == VaultState.locked &&
@@ -263,6 +374,7 @@ class AppController extends ChangeNotifier {
       stage = AppStage.shell;
     }
     if (!_setupCleanupFault &&
+        custodyFault == null &&
         _expectedCreatedProfile == null &&
         observed?.state == VaultState.locked &&
         (_establishedProfile == null ||
@@ -291,6 +403,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> launchRecovery(RecoveryMode mode) async {
     if (!canAttemptRecovery) return;
+    _newPrivateRoute();
     final profile = selectedProfile!;
     recoveryBusy = true;
     recoveryMessage = null;
@@ -342,6 +455,7 @@ class AppController extends ChangeNotifier {
         stage != AppStage.shell) {
       return;
     }
+    _newPrivateRoute();
     phraseAcknowledged = false;
     phraseMessage = null;
     stage = AppStage.phraseView;
@@ -364,6 +478,8 @@ class AppController extends ChangeNotifier {
     }
     final epoch = ++_phraseEpoch;
     final id = newPrivateOperationId();
+    final read = _PrivateRead(id);
+    _phraseRead = read;
     _phraseId = id;
     phraseBusy = true;
     phraseAcknowledged = false;
@@ -378,7 +494,13 @@ class AppController extends ChangeNotifier {
           ? 'Recovery words hidden.'
           : 'Phrase viewing cancelled.';
     } on NativeFailure catch (failure) {
-      if (_disposed || epoch != _phraseEpoch) return;
+      if (_disposed || epoch != _phraseEpoch) {
+        if (failure is CustodyFault) {
+          await _latePrivateFault(read, failure, phrase: true);
+        }
+        return;
+      }
+      if (failure is CustodyFault) _ownCustodyFault ??= failure;
       if (failure.code == 'vault_storage') _setupCleanupFault = true;
       if (!PlatformPhraseService.terminalFailures.contains(failure.code) &&
           failure.code != 'phrase_not_supported') {
@@ -426,34 +548,50 @@ class AppController extends ChangeNotifier {
         }
         if (!_disposed && epoch == _phraseEpoch) {
           phraseBusy = false;
-          if (_setupCleanupFault) stage = AppStage.storageBlocked;
+          _blockAfterCleanup();
           notifyListeners();
         }
       }
     }
   }
 
-  Future<void> closePhraseView() async {
-    if (_disposed || _phraseClosing || stage != AppStage.phraseView) return;
+  Future<void> closePhraseView() {
+    if (_phraseClosing) return _phraseCleanup ?? Future<void>.value();
+    if (_disposed || stage != AppStage.phraseView) return Future<void>.value();
     _phraseClosing = true;
-    ++_phraseEpoch;
+    final done = Completer<void>();
+    _phraseCleanup = done.future;
+    final epoch = ++_phraseEpoch;
     phraseBusy = true;
     phraseAcknowledged = false;
     final id = _phraseId;
-    notifyListeners();
-    try {
-      if (id != null) await _phrase.cancel(id);
-    } catch (_) {
-      _setupCleanupFault = true;
+    final read = _phraseRead?.id == id && id != null ? _phraseRead : null;
+    _phraseRead = read;
+    if (read != null) {
+      read.cleanup = done.future;
+      read.cleanupEpoch = epoch;
+      read.cleanupRoute = _privateRouteEpoch;
     }
-    if (_disposed) return;
-    _phraseId = null;
-    phraseBusy = false;
-    _phraseClosing = false;
-    stage = _setupCleanupFault ? AppStage.storageBlocked : AppStage.loading;
-    if (_setupCleanupFault) recoveryMessage = 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.';
     notifyListeners();
-    await refreshInventory();
+    unawaited(() async {
+      try {
+        if (id != null) await _phrase.cancel(id);
+      } catch (_) {
+        _setupCleanupFault = true;
+      }
+      if (!_disposed && epoch == _phraseEpoch) {
+        _phraseId = null;
+        phraseBusy = false;
+        _phraseClosing = false;
+        stage = AppStage.loading;
+        _blockAfterCleanup();
+        if (_setupCleanupFault) recoveryMessage = 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.';
+        notifyListeners();
+      }
+      if (!_disposed && epoch == _phraseEpoch) await refreshInventory();
+      done.complete();
+    }());
+    return done.future;
   }
 
   bool isPreparationChecked(int index) =>
@@ -466,6 +604,7 @@ class AppController extends ChangeNotifier {
         _setupCleanupFault) {
       return;
     }
+    _newPrivateRoute();
     accountAcknowledged = false;
     accountMessage = null;
     stage = AppStage.accountReveal;
@@ -486,6 +625,7 @@ class AppController extends ChangeNotifier {
         requests.hasOwner) {
       return;
     }
+    _newPrivateRoute();
     stage = AppStage.requestReview;
     notifyListeners();
   }
@@ -499,6 +639,7 @@ class AppController extends ChangeNotifier {
         requests.hasOwner) {
       return;
     }
+    _newPrivateRoute();
     stage = AppStage.addressCheck;
     notifyListeners();
   }
@@ -555,6 +696,8 @@ class AppController extends ChangeNotifier {
     final epoch = ++_accountEpoch;
     final id = newPrivateOperationId();
     final deadline = _accountNow() + _accountLifetime;
+    final read = _PrivateRead(id);
+    _accountRead = read;
     _accountId = id;
     accountBusy = true;
     accountMessage = null;
@@ -610,55 +753,55 @@ class AppController extends ChangeNotifier {
       accountDisplay = display;
     } on NativeFailure catch (failure) {
       if (!_disposed && epoch == _accountEpoch) {
-        if (failure.code == 'vault_storage') {
-          _setupCleanupFault = true;
-          stage = AppStage.storageBlocked;
-        }
+        if (failure is CustodyFault) _ownCustodyFault ??= failure;
+        if (failure.code == 'vault_storage') _setupCleanupFault = true;
         accountMessage = switch (failure.code) {
           'vault_expired' => _accountExpiredMessage,
           'vault_denied' || 'vault_cancelled' => 'Authentication was cancelled. Reveal the account only when you are ready.',
           'vault_storage' => 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.',
           _ => 'The account could not be revealed. Keep your recovery backup and inspect this device before retrying.',
         };
+      } else if (failure is CustodyFault) {
+        await _latePrivateFault(read, failure, phrase: false);
       }
     } catch (_) {
       if (!_disposed && epoch == _accountEpoch) accountMessage = 'The account could not be revealed. Try again while this app is active.';
     } finally {
       if (!_disposed && epoch == _accountEpoch) {
         if (accountDisplay == null) {
-          try {
-            await _account.cancel(id);
-          } catch (_) {
-            _setupCleanupFault = true;
-          }
-          if (!_disposed && epoch == _accountEpoch) {
-            _accountId = null;
-            accountAcknowledged = false;
-            _accountTimeout?.cancel();
-            _accountTimeout = null;
-            if (_setupCleanupFault) stage = AppStage.storageBlocked;
-          }
-        }
-        if (!_disposed && epoch == _accountEpoch) {
+          await closeAccountReveal(returnHome: false, message: accountMessage);
+        } else {
           accountBusy = false;
-          if (_setupCleanupFault) recoveryMessage = 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.';
           notifyListeners();
         }
       }
     }
   }
 
-  Future<void> closeAccountReveal({
-    bool returnHome = true,
-    String? message,
-  }) async {
-    if (_accountClosing ||
-        (stage != AppStage.accountReveal && _accountId == null)) {
-      return;
+  Future<void> closeAccountReveal({bool returnHome = true, String? message}) {
+    if (_accountClosing) {
+      _accountReturnHomeAfterCleanup |= returnHome;
+      if (message != null) accountMessage = message;
+      return _accountCleanup ?? Future<void>.value();
+    }
+    if (stage != AppStage.accountReveal && _accountId == null) {
+      return Future<void>.value();
     }
     _accountClosing = true;
-    final epoch = ++_accountEpoch;
+    _accountReturnHomeAfterCleanup = returnHome;
+    final done = Completer<void>();
+    _accountCleanup = done.future;
     final id = _accountId;
+    // Closing an already hidden page is public navigation, not a replacement
+    // protected read. Keep its last retired reply eligible for fault handling.
+    final epoch = id == null ? _accountEpoch : ++_accountEpoch;
+    final read = _accountRead?.id == id && id != null ? _accountRead : null;
+    if (id != null) _accountRead = read;
+    if (read != null) {
+      read.cleanup = done.future;
+      read.cleanupEpoch = epoch;
+      read.cleanupRoute = _privateRouteEpoch;
+    }
     _accountId = null;
     _accountTimeout?.cancel();
     _accountTimeout = null;
@@ -673,21 +816,58 @@ class AppController extends ChangeNotifier {
     accountBusy = id != null;
     if (returnHome) stage = AppStage.loading;
     if (!_disposed) notifyListeners();
-    try {
-      await _waitForHiddenFrame();
-      if (id != null) await _account.cancel(id);
-    } catch (_) {
-      _setupCleanupFault = true;
+    unawaited(() async {
+      try {
+        if (id != null) {
+          await _waitForHiddenFrame();
+          await _account.cancel(id);
+        }
+      } catch (_) {
+        _setupCleanupFault = true;
+      }
+      _accountClosing = false;
+      if (!_disposed && epoch == _accountEpoch) {
+        accountBusy = false;
+        if (_accountReturnHomeAfterCleanup) stage = AppStage.loading;
+        _blockAfterCleanup();
+        if (_setupCleanupFault) recoveryMessage = 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.';
+        notifyListeners();
+      }
+      if (!_disposed &&
+          epoch == _accountEpoch &&
+          _accountReturnHomeAfterCleanup) {
+        await refreshInventory();
+      }
+      done.complete();
+    }());
+    return done.future;
+  }
+
+  void openRecoveryGuide({RecoveryTopic topic = RecoveryTopic.deviceFault}) {
+    if (!canOpenRecoveryGuide) return;
+    if (stage != AppStage.recoveryGuide) {
+      _guideOrigin = stage;
+      guideProblem = stage == AppStage.storageBlocked ? storageProblem : null;
     }
-    _accountClosing = false;
-    if (_disposed || epoch != _accountEpoch) return;
-    accountBusy = false;
-    if (_setupCleanupFault) {
-      stage = AppStage.storageBlocked;
-      recoveryMessage = 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.';
-    }
+    ++_navigationEpoch;
+    ++_inventoryEpoch;
+    recoveryTopic = topic;
+    stage = AppStage.recoveryGuide;
     notifyListeners();
-    if (returnHome) await refreshInventory();
+  }
+
+  Future<void> closeRecoveryGuide() async {
+    if (_disposed || stage != AppStage.recoveryGuide || !_active) return;
+    ++_navigationEpoch;
+    guideProblem = null;
+    if (_guideOrigin == AppStage.storageBlocked) {
+      stage = AppStage.storageBlocked;
+      notifyListeners();
+    } else {
+      stage = AppStage.loading;
+      notifyListeners();
+      await refreshInventory();
+    }
   }
 
   bool get preparationComplete => _checkedPreparationItems.length == 4;
@@ -773,6 +953,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> goBack() async {
+    if (stage == AppStage.recoveryGuide) {
+      await closeRecoveryGuide();
+      return;
+    }
     if (stage == AppStage.phraseView) {
       await closePhraseView();
       return;
@@ -792,6 +976,7 @@ class AppController extends ChangeNotifier {
     if (busy) return;
     switch (stage) {
       case AppStage.loading:
+      case AppStage.recoveryGuide:
       case AppStage.storageBlocked:
       case AppStage.welcome:
         return;
@@ -814,7 +999,9 @@ class AppController extends ChangeNotifier {
   }
 
   void _forwardSignerChange() {
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    _blockAfterCleanup();
+    notifyListeners();
   }
 
   @override
