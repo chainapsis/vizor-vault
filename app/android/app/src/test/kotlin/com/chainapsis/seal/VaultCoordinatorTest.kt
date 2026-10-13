@@ -615,6 +615,67 @@ class VaultCoordinatorTest {
         assertEquals(0, f.sessions.resets)
     }
 
+    @Test fun creationCompletionWaitsForPreparedCleanupBeforeInventoryAdmission() {
+        val f = fixture()
+        var delivered = false
+        f.coordinator.createConfirmedDraft(AndroidVaultProfile.STRONGBOX, ByteArray(32) { 7 },
+            ByteArray(6) { 2 }, f.scheduler.now() + 300_000) {
+            assertFalse(f.coordinator.isBusy)
+            assertTrue(f.blobs.contains())
+            assertTrue(it.isSuccess)
+            delivered = true
+        }
+        f.scheduler.drain()
+        f.auth.prompts.single().let { it.success(it.cipher) }
+        f.scheduler.workerOne()
+        f.scheduler.mainOne()
+        assertTrue(f.blobs.contains())
+        assertTrue(f.coordinator.isBusy)
+        assertFalse(delivered)
+        f.scheduler.workerOne()
+        assertFalse(delivered)
+        f.scheduler.mainOne()
+        assertTrue(delivered)
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun cancellationDuringCommittedCreationCleanupWaitsWithoutAbortingConsumedDraft() {
+        val f = fixture()
+        f.create()
+        f.scheduler.drain()
+        f.auth.prompts.single().let { it.success(it.cipher) }
+        f.scheduler.workerOne()
+        f.scheduler.mainOne()
+        var acknowledged = false
+        f.coordinator.pause()
+        f.coordinator.cancel { assertTrue(it.isSuccess); acknowledged = true }
+        assertTrue(f.results.isEmpty())
+        assertFalse(acknowledged)
+        f.scheduler.drain()
+        assertTrue(acknowledged)
+        assertEquals(1, f.results.size)
+        assertTrue(f.blobs.contains())
+        assertTrue(f.sessions.abortedDrafts.isEmpty())
+        assertEquals(0, f.sessions.resets)
+    }
+
+    @Test fun rejectedCreationCleanupDispatchReportsStorageFaultInsteadOfCompletion() {
+        val f = fixture()
+        f.create()
+        f.scheduler.drain()
+        f.auth.prompts.single().let { it.success(it.cipher) }
+        f.scheduler.workerOne()
+        f.scheduler.rejectNextWorker = true
+        f.scheduler.mainOne()
+        assertEquals(VaultFailureCode.STORAGE, f.failure())
+        assertTrue(f.coordinator.hasCleanupFault)
+        assertFalse(f.coordinator.isBusy)
+        assertTrue(f.blobs.contains())
+        f.coordinator.cancel { assertEquals(VaultFailureCode.STORAGE, (it.exceptionOrNull() as VaultFailure).code) }
+        f.scheduler.drain()
+        assertEquals(1, f.results.size)
+    }
+
     @Test fun creationWaitsForExactCryptoObjectThenCompletesOnce() {
         val f = fixture()
         val previousAdmission = f.admission.ticket()

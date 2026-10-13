@@ -489,11 +489,29 @@ internal class AndroidVaultCoordinator(
         lifetime.cancel(current.ticket)
         current.phase = Phase.FINISHED
         current.timer?.close()
-        current.prepared.getAndSet(null)?.let(::closeLater)
-        current.intent.erase()
+        val prepared = current.prepared.getAndSet(null)
         val callback = current.completion
         current.completion = null
-        callback?.invoke(result)
+        // A completed creation may be followed immediately by inventory. Keep
+        // custody busy until its exact prepared resources have left the worker.
+        cleanupsPending++
+        fun finished() {
+            cleanupsPending--
+            try {
+                callback?.invoke(if (cleanupFault) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else result)
+            } finally { notifyCleanupWaiters() }
+        }
+        try {
+            scheduler.worker {
+                if (runCatching { prepared?.close() }.isFailure) cleanupFault = true
+                current.intent.erase()
+                scheduler.main { finished() }
+            }
+        } catch (_: Exception) {
+            current.intent.erase()
+            cleanupFault = true
+            finished()
+        }
     }
 
     private fun retire(
