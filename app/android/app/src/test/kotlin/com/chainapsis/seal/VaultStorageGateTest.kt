@@ -1,0 +1,214 @@
+package com.chainapsis.seal
+
+import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class VaultStorageGateTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    private class Fixture(path: Path) {
+        val gate = AndroidVaultStorageGate()
+        val keys = SyntheticVaultKeys()
+        val native = SyntheticVaultNative()
+        val expectations = SyntheticVaultExpectations()
+        val blobs = jvmVaultBlobs(path)
+        val first = AndroidVaultStore(keys, blobs, native, expectations, gate)
+        val second = AndroidVaultStore(keys, blobs, native, expectations, gate)
+        val lifetime = AndroidVaultLifetime().also { it.resume() }
+        val ticket = lifetime.reserve()
+
+        fun create() = first.prepareCreation(AndroidVaultProfile.STRONGBOX).use {
+            it.confirmAndPersist(it.cipher, ByteArray(32), ByteArray(6), lifetime, ticket)
+        }
+    }
+
+    private fun fixture() = Fixture(temporary.newFolder().toPath())
+    private fun rejects(code: VaultFailureCode, body: () -> Unit) {
+        try { body(); fail("Expected a stable custody rejection") }
+        catch (failure: VaultFailure) { assertEquals(code, failure.code) }
+    }
+
+    @Test fun reservationExcludesEveryPreparedUseAndCannotBeReleasedByAnOldTicket() {
+        val f = fixture()
+        val old = f.gate.reserveRemoval()
+        rejects(VaultFailureCode.BUSY) { f.first.prepareCreation(AndroidVaultProfile.STRONGBOX) }
+        rejects(VaultFailureCode.BUSY) { f.second.prepareAccountExport() }
+        rejects(VaultFailureCode.BUSY) { f.gate.reserveRemoval() }
+        assertNull(f.keys.current)
+        assertEquals(0, f.native.confirmations)
+        old.close()
+        val current = f.gate.reserveRemoval()
+        old.close()
+        old.block()
+        rejects(VaultFailureCode.CANCELLED) { old.requireCurrent() }
+        current.requireCurrent()
+        rejects(VaultFailureCode.BUSY) { f.second.prepareAccountExport() }
+        current.close()
+        f.create()
+    }
+
+    @Test fun preparedCreationBlocksRemovalUntilCancellationOrConfirmedCommitDrains() {
+        val f = fixture()
+        val pending = f.first.prepareCreation(AndroidVaultProfile.STRONGBOX)
+        rejects(VaultFailureCode.BUSY) { f.gate.reserveRemoval() }
+        pending.close()
+        pending.close()
+        assertNull(f.keys.current)
+        f.gate.reserveRemoval().close()
+        f.create()
+        f.gate.reserveRemoval().close()
+        assertNotNull(f.keys.current)
+    }
+
+    @Test fun preparedReadFromEitherStoreBlocksRemovalThroughUseAndExactCleanup() {
+        val f = fixture()
+        f.create()
+        val first = f.first.prepareAccountExport()
+        val second = f.second.prepareReviewScan()
+        rejects(VaultFailureCode.BUSY) { f.gate.reserveRemoval() }
+        first.finish(first.cipher, f.lifetime, f.ticket).fill(0)
+        first.close()
+        rejects(VaultFailureCode.BUSY) { f.gate.reserveRemoval() }
+        second.finish(second.cipher, f.lifetime, f.ticket).fill(0)
+        rejects(VaultFailureCode.BUSY) { f.gate.reserveRemoval() }
+        second.close()
+        assertNull(f.native.activeScan)
+        f.gate.reserveRemoval().use { it.requireCurrent() }
+    }
+
+    @Test fun cleanPreparationAndNativeFailuresReleaseTheirUseAfterCleanup() {
+        val f = fixture()
+        f.keys.observed = f.keys.observed.copy(hardwareAuthentication = false)
+        rejects(VaultFailureCode.UNAVAILABLE) { f.first.prepareCreation(AndroidVaultProfile.STRONGBOX) }
+        assertNull(f.keys.current)
+        f.gate.reserveRemoval().close()
+        f.keys.observed = SyntheticVaultKeys.observation()
+        f.create()
+        f.native.exportStatus = 9
+        val read = f.second.prepareAccountExport()
+        rejects(VaultFailureCode.NATIVE) { read.finish(read.cipher, f.lifetime, f.ticket) }
+        rejects(VaultFailureCode.BUSY) { f.gate.reserveRemoval() }
+        read.close()
+        f.gate.reserveRemoval().close()
+    }
+
+    @Test fun staleUseCannotFaultOrReleaseAReplacement() {
+        val gate = AndroidVaultStorageGate()
+        val old = gate.acquireUse()
+        old.close()
+        val current = gate.acquireUse()
+        old.close()
+        old.block()
+        rejects(VaultFailureCode.BUSY) { gate.reserveRemoval() }
+        current.close()
+        gate.reserveRemoval().use { it.requireCurrent() }
+    }
+
+    @Test fun concurrentLastCloseUseAndRemovalNeverAdmitOverlappingOwners() {
+        val worker = Executors.newFixedThreadPool(2)
+        try {
+            repeat(80) {
+                val gate = AndroidVaultStorageGate()
+                val old = gate.acquireUse()
+                val start = CountDownLatch(1)
+                val reserved = CountDownLatch(1)
+                val release = CountDownLatch(1)
+                val removal = worker.submit<Boolean> {
+                    check(start.await(5, TimeUnit.SECONDS))
+                    try {
+                        gate.reserveRemoval().use {
+                            reserved.countDown()
+                            check(release.await(5, TimeUnit.SECONDS))
+                        }
+                        true
+                    } catch (failure: VaultFailure) {
+                        assertEquals(VaultFailureCode.BUSY, failure.code)
+                        reserved.countDown()
+                        false
+                    }
+                }
+                start.countDown()
+                old.close()
+                assertTrue(reserved.await(5, TimeUnit.SECONDS))
+                var admitted: AndroidVaultStorageGate.Use? = null
+                var rejected = false
+                try { admitted = gate.acquireUse() }
+                catch (failure: VaultFailure) { assertEquals(VaultFailureCode.BUSY, failure.code); rejected = true }
+                release.countDown()
+                val removalAdmitted = removal.get(5, TimeUnit.SECONDS)
+                assertEquals(removalAdmitted, rejected)
+                admitted?.close()
+                gate.reserveRemoval().close()
+            }
+        } finally { worker.shutdownNow() }
+    }
+
+    @Test fun failedPreparationAndAuthenticationDenialReleaseOnlyTheirOwnUse() {
+        val f = fixture()
+        rejects(VaultFailureCode.CUSTODY_MISSING) { f.first.prepareAccountExport() }
+        f.gate.reserveRemoval().close()
+        f.create()
+        val read = f.second.prepareAccountExport()
+        rejects(VaultFailureCode.DENIED) { read.finish(null, f.lifetime, f.ticket) }
+        rejects(VaultFailureCode.BUSY) { f.gate.reserveRemoval() }
+        read.close()
+        read.close()
+        f.gate.reserveRemoval().close()
+        assertEquals(0, f.native.exports)
+    }
+
+    @Test fun removalWaitsForRunningNativeUseEvenWhenCloseRacesIt() {
+        val f = fixture()
+        f.create()
+        val entered = CountDownLatch(1)
+        val drain = CountDownLatch(1)
+        val closing = CountDownLatch(1)
+        val worker = Executors.newFixedThreadPool(2)
+        val read = f.first.prepareReviewScan()
+        f.native.afterScan = { entered.countDown(); check(drain.await(5, TimeUnit.SECONDS)) }
+        try {
+            val use = worker.submit { read.finish(read.cipher, f.lifetime, f.ticket).fill(0) }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val close = worker.submit { closing.countDown(); read.close() }
+            assertTrue(closing.await(5, TimeUnit.SECONDS))
+            rejects(VaultFailureCode.BUSY) { f.gate.reserveRemoval() }
+            assertFalse(close.isDone)
+            drain.countDown()
+            use.get(5, TimeUnit.SECONDS)
+            close.get(5, TimeUnit.SECONDS)
+            assertNull(f.native.activeScan)
+            assertEquals(1, f.native.cancelledHandles.size)
+            f.gate.reserveRemoval().close()
+        } finally { drain.countDown(); worker.shutdownNow() }
+    }
+
+    @Test fun uncertainExactCleanupBlocksRemovalAndOtherStoresForTheProcess() {
+        val f = fixture()
+        f.create()
+        val read = f.first.prepareReviewScan()
+        read.finish(read.cipher, f.lifetime, f.ticket).fill(0)
+        f.native.cancelThrows = true
+        rejects(VaultFailureCode.STORAGE) { read.close() }
+        rejects(VaultFailureCode.STORAGE) { f.gate.reserveRemoval() }
+        rejects(VaultFailureCode.STORAGE) { f.second.prepareAccountExport() }
+        rejects(VaultFailureCode.STORAGE) { f.second.prepareCreation(AndroidVaultProfile.STRONGBOX) }
+        assertNotNull(f.keys.current)
+        assertNotNull(f.expectations.profile)
+    }
+
+    @Test fun uncertainCreationCleanupBlocksOtherStoresInsteadOfGrantingRemoval() {
+        val f = fixture()
+        val creation = f.first.prepareCreation(AndroidVaultProfile.STRONGBOX)
+        f.keys.cleanupNoop = true
+        rejects(VaultFailureCode.STORAGE) { creation.close() }
+        rejects(VaultFailureCode.STORAGE) { f.gate.reserveRemoval() }
+        rejects(VaultFailureCode.STORAGE) { f.second.prepareAccountExport() }
+        assertNotNull(f.keys.current)
+    }
+}

@@ -156,7 +156,7 @@ class VaultStoreTest {
         val keys = SyntheticVaultKeys()
         val native = SyntheticVaultNative()
         val expectations = SyntheticVaultExpectations()
-        val store = AndroidVaultStore(keys, blobs, native, expectations)
+        val store = AndroidVaultStore(keys, blobs, native, expectations, AndroidVaultStorageGate())
         val lifetime = AndroidVaultLifetime().also { it.resume() }
         var ticket = lifetime.reserve()
 
@@ -350,7 +350,7 @@ class VaultStoreTest {
             fails(VaultFailureCode.STORAGE) { creation.close() }
             assertNotNull(f.keys.current)
             assertFalse(f.blobs.contains())
-            fails(VaultFailureCode.ALREADY_EXISTS) { f.store.prepareCreation(AndroidVaultProfile.STRONGBOX) }
+            fails(VaultFailureCode.STORAGE) { f.store.prepareCreation(AndroidVaultProfile.STRONGBOX) }
         }
     }
 
@@ -475,7 +475,7 @@ class VaultStoreTest {
         var synchronizedPath: Path? = null
         fails(VaultFailureCode.STORAGE) {
             val blobs = jvmVaultBlobs(child) { synchronizedPath = it; throw java.io.IOException() }
-            AndroidVaultStore(keys, blobs, SyntheticVaultNative(), SyntheticVaultExpectations()).prepareCreation(AndroidVaultProfile.STRONGBOX)
+            AndroidVaultStore(keys, blobs, SyntheticVaultNative(), SyntheticVaultExpectations(), AndroidVaultStorageGate()).prepareCreation(AndroidVaultProfile.STRONGBOX)
         }
         assertEquals(parent, synchronizedPath)
         assertNull(keys.current)

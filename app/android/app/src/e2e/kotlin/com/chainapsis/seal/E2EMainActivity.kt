@@ -138,7 +138,7 @@ class E2EMainActivity : MainActivity() {
                     }
                 }
             }
-            AndroidVaultStore(testKeys, blobs, native, FileVaultExpectations(testRoot.resolve("vault")))
+            AndroidVaultStore(testKeys, blobs, native, FileVaultExpectations(testRoot.resolve("vault")), AndroidVaultStorageGate.process)
         }, admission, testAuth, E2EVaultScheduler(), sessions, onAdmission)
     }
 

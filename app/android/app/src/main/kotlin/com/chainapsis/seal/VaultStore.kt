@@ -280,6 +280,7 @@ internal class AndroidVaultStore(
     private val blobs: VaultBlobs,
     private val native: VaultNativeAccess,
     private val expectations: VaultExpectations,
+    private val storageGate: AndroidVaultStorageGate,
 ) {
     private fun requireProfile(profile: AndroidVaultProfile, key: VaultWrappingKey) {
         if (!AndroidVaultPolicy.accepts(profile, key.observation)) {
@@ -288,30 +289,34 @@ internal class AndroidVaultStore(
     }
 
     fun prepareCreation(profile: AndroidVaultProfile): Creation = guarded {
-        synchronized(CREATION_LOCK) {
-            if (expectations.read() != null || keys.contains() || blobs.contains()) throw VaultFailure(VaultFailureCode.ALREADY_EXISTS)
-            val key = keys.generate(profile)
-            try {
-                requireProfile(profile, key)
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(Cipher.ENCRYPT_MODE, key.key)
-                cipher.updateAAD(VaultEnvelope.aad(profile))
-                Creation(profile, key, cipher)
-            } catch (failure: Exception) {
-                cleanupCreated(key)
-                throw failure
+        val use = storageGate.acquireUse()
+        try {
+            synchronized(CREATION_LOCK) {
+                if (expectations.read() != null || keys.contains() || blobs.contains()) throw VaultFailure(VaultFailureCode.ALREADY_EXISTS)
+                val key = keys.generate(profile)
+                try {
+                    requireProfile(profile, key)
+                    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                    cipher.init(Cipher.ENCRYPT_MODE, key.key)
+                    cipher.updateAAD(VaultEnvelope.aad(profile))
+                    Creation(profile, key, cipher, use)
+                } catch (failure: Exception) {
+                    try { cleanupCreated(key) } catch (cleanup: Exception) { use.block(); throw cleanup }
+                    throw failure
+                }
             }
-        }
+        } catch (failure: Exception) { use.close(); throw failure }
     }
 
     inner class Creation internal constructor(
         private val profile: AndroidVaultProfile,
         private val key: VaultWrappingKey,
         val cipher: Cipher,
+        private val use: AndroidVaultStorageGate.Use,
     ) : AutoCloseable {
         private val consumed = AtomicBoolean(false)
 
-        fun confirmAndPersist(
+        @Synchronized fun confirmAndPersist(
             authenticated: Cipher?, token: ByteArray, answers: ByteArray,
             lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket,
         ) = guarded {
@@ -343,12 +348,18 @@ internal class AndroidVaultStore(
                 } finally { payload.fill(0) }
             } finally {
                 answers.fill(0)
-                if (claimed) synchronized(CREATION_LOCK) { cleanupCreated(key) }
+                if (claimed) try {
+                    synchronized(CREATION_LOCK) { cleanupCreated(key) }
+                } catch (failure: Exception) { use.block(); throw failure }
+                finally { use.close() }
             }
         }
 
-        override fun close() {
-            if (consumed.compareAndSet(false, true)) synchronized(CREATION_LOCK) { cleanupCreated(key) }
+        @Synchronized override fun close() {
+            if (consumed.compareAndSet(false, true)) try {
+                synchronized(CREATION_LOCK) { cleanupCreated(key) }
+            } catch (failure: Exception) { use.block(); throw failure }
+            finally { use.close() }
         }
     }
 
@@ -376,21 +387,24 @@ internal class AndroidVaultStore(
 
     private fun prepareRead(purpose: ReadPurpose, lease: ByteArray? = null,
         addressHandle: ByteArray? = null, address: ByteArray? = null, phraseHandle: ByteArray? = null): Read = custodyGuarded {
-        synchronized(CREATION_LOCK) {
-            val expected = expectations.read() ?: throw VaultFailure(VaultFailureCode.MISSING)
-            if (!blobs.contains() || !keys.contains()) throw VaultFailure(VaultFailureCode.MISSING)
-            val encoded = blobs.read()
-            val envelope = try { VaultEnvelope.parse(encoded) } finally { encoded.fill(0) }
-            try {
-                if (envelope.profile != expected) throw VaultFailure(VaultFailureCode.CORRUPT)
-                val key = keys.load()
-                requireProfile(envelope.profile, key)
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(Cipher.DECRYPT_MODE, key.key, GCMParameterSpec(128, envelope.iv))
-                cipher.updateAAD(VaultEnvelope.aad(envelope.profile))
-                Read(cipher, envelope, purpose, lease?.copyOf(), addressHandle?.copyOf(), address?.copyOf(), phraseHandle?.copyOf())
-            } catch (failure: Exception) { envelope.close(); throw failure }
-        }
+        val use = storageGate.acquireUse()
+        try {
+            synchronized(CREATION_LOCK) {
+                val expected = expectations.read() ?: throw VaultFailure(VaultFailureCode.MISSING)
+                if (!blobs.contains() || !keys.contains()) throw VaultFailure(VaultFailureCode.MISSING)
+                val encoded = blobs.read()
+                val envelope = try { VaultEnvelope.parse(encoded) } finally { encoded.fill(0) }
+                try {
+                    if (envelope.profile != expected) throw VaultFailure(VaultFailureCode.CORRUPT)
+                    val key = keys.load()
+                    requireProfile(envelope.profile, key)
+                    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                    cipher.init(Cipher.DECRYPT_MODE, key.key, GCMParameterSpec(128, envelope.iv))
+                    cipher.updateAAD(VaultEnvelope.aad(envelope.profile))
+                    Read(cipher, envelope, purpose, lease?.copyOf(), addressHandle?.copyOf(), address?.copyOf(), phraseHandle?.copyOf(), use)
+                } catch (failure: Exception) { envelope.close(); throw failure }
+            }
+        } catch (failure: Exception) { use.close(); throw failure }
     }
 
     inner class Read internal constructor(
@@ -401,12 +415,13 @@ internal class AndroidVaultStore(
         private val addressHandle: ByteArray?,
         private val address: ByteArray?,
         private val phraseHandle: ByteArray?,
+        private val use: AndroidVaultStorageGate.Use,
     ) : AutoCloseable {
         private val consumed = AtomicBoolean(false)
         private var adoptedScan: ByteArray? = null
         private var scanCleanupUncertain = false
 
-        fun finish(
+        @Synchronized fun finish(
             authenticated: Cipher?, lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket,
         ): ByteArray = guarded {
             if (!consumed.compareAndSet(false, true)) throw VaultFailure(VaultFailureCode.CANCELLED)
@@ -488,15 +503,18 @@ internal class AndroidVaultStore(
         }
 
         @Synchronized override fun close() {
-            if (consumed.compareAndSet(false, true)) { envelope.close(); lease?.fill(0); addressHandle?.fill(0); address?.fill(0); phraseHandle?.fill(0) }
-            adoptedScan?.let { handle ->
-                val status = try { native.cancelHandle(handle) }
-                    catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
-                if (status !in setOf(0, 2, 5)) throw VaultFailure(VaultFailureCode.STORAGE)
-                adoptedScan = null
-                handle.fill(0)
-            }
-            if (scanCleanupUncertain) throw VaultFailure(VaultFailureCode.STORAGE)
+            try {
+                if (consumed.compareAndSet(false, true)) { envelope.close(); lease?.fill(0); addressHandle?.fill(0); address?.fill(0); phraseHandle?.fill(0) }
+                adoptedScan?.let { handle ->
+                    val status = try { native.cancelHandle(handle) }
+                        catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
+                    if (status !in setOf(0, 2, 5)) throw VaultFailure(VaultFailureCode.STORAGE)
+                    adoptedScan = null
+                    handle.fill(0)
+                }
+                if (scanCleanupUncertain) throw VaultFailure(VaultFailureCode.STORAGE)
+            } catch (failure: Exception) { use.block(); throw failure }
+            finally { use.close() }
         }
     }
 
@@ -532,6 +550,7 @@ internal class AndroidVaultStore(
             FileVaultBlobs(context.noBackupFilesDir.toPath().resolve("vault-v1"), ::publishAndroidVaultRecord, ::syncVaultDirectory),
             DirectVaultNativeAccess,
             FileVaultExpectations(context.noBackupFilesDir.toPath().resolve("vault-v1")),
+            AndroidVaultStorageGate.process,
         ) }
 
         private fun nativePayload(packet: ByteArray, exactSize: Int? = null, maximumSize: Int = 70 * 1024): ByteArray {
