@@ -5,6 +5,8 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val nativeE2e = providers.gradleProperty("sealNativeE2e").map { it == "true" }.orElse(false)
+
 android {
     namespace = "com.chainapsis.seal"
     compileSdk = flutter.compileSdkVersion
@@ -25,6 +27,7 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        if (nativeE2e.get()) testInstrumentationRunner = "com.chainapsis.seal.RecoveryInstrumentation"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -37,7 +40,42 @@ android {
             // configured for this prototype.
             signingConfig = signingConfigs.getByName("debug")
         }
+        create("e2e") {
+            initWith(getByName("release"))
+            // Cross-APK instrumentation calls native controls directly. Keep
+            // those test-only entry points stable without changing Release.
+            isMinifyEnabled = false
+            isShrinkResources = false
+            applicationIdSuffix = ".e2e"
+            versionNameSuffix = "-e2e"
+            matchingFallbacks += listOf("release")
+        }
     }
+    if (nativeE2e.get()) {
+        testBuildType = "e2e"
+        sourceSets.getByName("androidTest").java.srcDir("src/nativeE2eTest/kotlin")
+    }
+}
+
+abstract class GenerateE2eAssets : DefaultTask() {
+    @get:InputDirectory abstract val source: DirectoryProperty
+    @get:OutputDirectory abstract val output: DirectoryProperty
+    @get:Inject abstract val files: FileSystemOperations
+
+    @TaskAction fun generate() {
+        files.sync {
+            from(source) { include("account-export.cbor", "request.cbor") }
+            into(output.dir("native-vault"))
+        }
+    }
+}
+
+val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
+    source.set(rootProject.file("../../fixtures/native-vault"))
+    output.set(layout.buildDirectory.dir("generated/e2eAssets"))
+}
+androidComponents.onVariants(androidComponents.selector().withBuildType("e2e")) { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(prepareE2eFixtures, GenerateE2eAssets::output)
 }
 
 val buildSealMobileNative by tasks.registering(Exec::class) {

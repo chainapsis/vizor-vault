@@ -1,0 +1,120 @@
+package com.chainapsis.seal
+
+import android.app.AlertDialog
+import android.os.Handler
+import android.os.Looper
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.Executors
+import javax.crypto.Cipher
+import javax.crypto.spec.SecretKeySpec
+
+// This entire source set is excluded from production Release. It implements no
+// Keystore/hardware authentication claim and accepts only public test fixtures.
+internal class E2EVaultKeys(private val path: Path) : VaultKeys {
+    var cleanupNoop = false
+    private val observation = VaultKeyObservation(36, 2, 256, 3, setOf("GCM"), setOf("NoPadding"),
+        true, true, true, 3, -1, true, false)
+    override fun contains() = Files.exists(path)
+    private fun key() = VaultWrappingKey(SecretKeySpec(ByteArray(32) { 0x35 }, "AES"), observation)
+    override fun load(): VaultWrappingKey { check(contains()); return key() }
+    override fun generate(profile: AndroidVaultProfile): VaultWrappingKey {
+        check(profile == AndroidVaultProfile.STRONGBOX && !contains())
+        Files.createDirectories(path.parent)
+        Files.write(path, byteArrayOf(1))
+        return key()
+    }
+    override fun deleteCreated(key: VaultWrappingKey) { if (!cleanupNoop) Files.deleteIfExists(path) }
+}
+
+internal class E2EVaultAuthenticator(private val activity: E2EMainActivity) : VaultAuthenticator {
+    var dialog: AlertDialog? = null
+    override fun authenticate(cipher: Cipher, reason: String, success: (Cipher?) -> Unit,
+        failure: (VaultFailureCode) -> Unit): AutoCloseable {
+        var completed = false
+        val prompt = AlertDialog.Builder(activity)
+            .setTitle("Synthetic key access")
+            .setMessage("Test adapter. This does not verify Android authentication.")
+            .setPositiveButton("Allow") { _, _ -> if (!completed) { completed = true; success(cipher) } }
+            .setNegativeButton("Deny") { _, _ -> if (!completed) { completed = true; failure(VaultFailureCode.DENIED) } }
+            .setOnCancelListener { if (!completed) { completed = true; failure(VaultFailureCode.CANCELLED) } }
+            .create()
+        dialog = prompt
+        prompt.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        prompt.show()
+        return AutoCloseable { completed = true; prompt.dismiss(); if (dialog === prompt) dialog = null }
+    }
+}
+
+private class E2EVaultScheduler : VaultScheduler {
+    private val handler = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor()
+    override fun now() = android.os.SystemClock.elapsedRealtime()
+    override fun requireMain() { check(Looper.myLooper() == Looper.getMainLooper()) }
+    override fun worker(body: () -> Unit) { worker.execute(body) }
+    override fun main(body: () -> Unit) { handler.post(body) }
+    override fun timeout(milliseconds: Long, body: () -> Unit): AutoCloseable {
+        val runnable = Runnable(body)
+        handler.postDelayed(runnable, milliseconds)
+        return AutoCloseable { handler.removeCallbacks(runnable) }
+    }
+}
+
+class E2EMainActivity : MainActivity() {
+    internal val testRoot by lazy { noBackupFilesDir.toPath().resolve("e2e-recovery").also {
+        Files.createDirectories(it)
+        syncVaultDirectory(noBackupFilesDir.toPath())
+    } }
+    internal val testAuth by lazy { E2EVaultAuthenticator(this) }
+    internal val testKeys by lazy { E2EVaultKeys(testRoot.resolve("key-marker")) }
+    internal var recoveryResult: Result<Unit>? = null
+    internal var fileFailure: String? = null
+
+    internal override fun createNativeVault(admission: AndroidRustAdmission, onAdmission: () -> Unit): AndroidVaultCoordinator {
+        val native = object : VaultNativeAccess {
+            override fun confirm(token: ByteArray, answers: ByteArray) = NativeBridge.vaultConfirm(token, answers)
+            override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
+            override fun export(payload: ByteArray) = NativeBridge.vaultExport(payload)
+            override fun finish(lease: ByteArray, payload: ByteArray) = NativeBridge.finishNativeOperation(lease, payload)
+        }
+        val sessions = object : VaultNativeSessions {
+            override fun begin(binding: ByteArray): ByteArray {
+                val packet = NativeBridge.beginNativeOperation(binding)
+                try {
+                    check(packet.size == 36 && java.nio.ByteBuffer.wrap(packet).int == 0)
+                    return packet.copyOfRange(4, 36)
+                } finally { packet.fill(0) }
+            }
+            override fun status(lease: ByteArray) = NativeBridge.nativeOperationStatus(lease)
+            override fun abortSigning(lease: ByteArray, reason: Int) = NativeBridge.abortNativeOperation(lease, reason)
+            override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
+            override fun reset() = NativeBridge.resetOwner()
+        }
+        return AndroidVaultCoordinator({
+            val disk = FileVaultBlobs(testRoot.resolve("vault"), ::publishAndroidVaultRecord, ::syncVaultDirectory)
+            val blobs = object : VaultBlobs {
+                override fun contains() = disk.contains()
+                override fun read() = disk.read()
+                override fun commitNew(record: ByteArray) {
+                    try { disk.commitNew(record) }
+                    catch (error: Exception) {
+                        val frame = error.stackTrace.firstOrNull { it.className.startsWith("com.chainapsis.seal") }
+                        fileFailure = "${error.javaClass.simpleName}/${frame?.methodName}:${frame?.lineNumber}"
+                        throw error
+                    }
+                }
+            }
+            AndroidVaultStore(testKeys, blobs, native)
+        }, admission, testAuth, E2EVaultScheduler(), sessions, onAdmission)
+    }
+
+    internal fun beginRestore() {
+        recoveryResult = null
+        presentRecovery(AndroidRecoverySession.Mode.RESTORE, AndroidVaultProfile.STRONGBOX) { recoveryResult = it }
+    }
+
+    internal fun beginCreate() {
+        recoveryResult = null
+        presentRecovery(AndroidRecoverySession.Mode.CREATE, AndroidVaultProfile.STRONGBOX) { recoveryResult = it }
+    }
+}

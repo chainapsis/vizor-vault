@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.view.MotionEvent
+import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
@@ -13,15 +14,69 @@ import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
-class MainActivity : FlutterActivity() {
+open class MainActivity : FlutterActivity() {
     private val probeExecutor = Executors.newSingleThreadExecutor()
     private val cameraAdmissions = CameraAdmissionRegistry()
     private val rustAdmission = AndroidRustAdmission()
-    internal val nativeVault by lazy { AndroidVaultCoordinator.forActivity(this, rustAdmission) {
+    internal val nativeVault by lazy { createNativeVault(rustAdmission) {
         cameraAdmissions.invalidate()?.invoke()
     } }
+    internal open fun createNativeVault(
+        admission: AndroidRustAdmission, onAdmission: () -> Unit,
+    ): AndroidVaultCoordinator = AndroidVaultCoordinator.forActivity(this, admission, onAdmission)
+
+    private var recoveryOverlay: AndroidRecoveryOverlay? = null
+    private var recoveryStarting = false
+    private var recoveryFault = false
+    private var recoveryBack: AutoCloseable? = null
+    private val custodyBusy get() = nativeVault.isBusy || recoveryStarting || recoveryOverlay != null || recoveryFault || nativeVault.hasCleanupFault
     @Volatile private var isForeground = false
     private var pendingCameraPermission: MethodChannel.Result? = null
+
+    internal fun presentRecovery(
+        mode: AndroidRecoverySession.Mode, profile: AndroidVaultProfile, completion: (Result<Unit>) -> Unit,
+    ) {
+        if (!isForeground) { completion(Result.failure(VaultFailure(VaultFailureCode.INACTIVE))); return }
+        if (recoveryFault || nativeVault.hasCleanupFault) {
+            completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return
+        }
+        if (custodyBusy) { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
+        recoveryStarting = true
+        var session: AndroidRecoverySession? = null
+        var presented: AndroidRecoveryOverlay? = null
+        var reported = false
+        var presentationFailure: Result<Unit>? = null
+        fun report(result: Result<Unit>) {
+            if (!reported) { reported = true; completion(presentationFailure ?: result) }
+        }
+        try {
+            rustAdmission.transition {
+                cameraAdmissions.invalidate()?.invoke()
+                if (!NativeBridge.resetOwner()) throw VaultFailure(VaultFailureCode.STORAGE)
+                session = AndroidRecoverySession(DirectRecoveryNative, android.os.SystemClock::elapsedRealtime, mode)
+            }
+            lateinit var overlay: AndroidRecoveryOverlay
+            overlay = AndroidRecoveryOverlay(this, session!!, profile, nativeVault) { result ->
+                if (recoveryOverlay === overlay) recoveryOverlay = null
+                recoveryBack?.close()
+                recoveryBack = null
+                if ((result.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.STORAGE) recoveryFault = true
+                report(result)
+            }
+            presented = overlay
+            recoveryOverlay = overlay
+            overlay.present(findViewById<ViewGroup>(android.R.id.content))
+            if (Build.VERSION.SDK_INT >= 33) recoveryBack = RecoveryBack.register(this) { overlay.close() }
+        } catch (error: Exception) {
+            val cleanup = runCatching { session?.close() }
+            recoveryOverlay = null
+            val code = if (cleanup.isFailure) VaultFailureCode.STORAGE else AndroidVaultStore.failureCode(error)
+            if (code == VaultFailureCode.STORAGE) recoveryFault = true
+            presentationFailure = Result.failure(VaultFailure(code))
+            presented?.close()
+            report(presentationFailure)
+        } finally { recoveryStarting = false }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -29,7 +84,25 @@ class MainActivity : FlutterActivity() {
             window.setHideOverlayWindows(true)
         }
         window.decorView.filterTouchesWhenObscured = true
+        window.decorView.importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        window.decorView.importantForContentCapture = android.view.View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
         super.onCreate(savedInstanceState)
+    }
+
+    // Android 31/32 route Back through this framework method.
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        val overlay = recoveryOverlay
+        if (overlay != null) overlay.close() else super.onBackPressed()
+    }
+
+    private object RecoveryBack {
+        fun register(activity: MainActivity, close: () -> Unit): AutoCloseable {
+            val callback = android.window.OnBackInvokedCallback(close)
+            activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
+            return AutoCloseable { activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback) }
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -100,6 +173,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onPause() {
         isForeground = false
+        recoveryOverlay?.close()
         nativeVault.pause()
         cameraAdmissions.invalidate()?.invoke()
         resetNativeSession()
@@ -108,6 +182,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onStop() {
         isForeground = false
+        recoveryOverlay?.close()
         nativeVault.stop()
         pendingCameraPermission?.success(false)
         pendingCameraPermission = null
@@ -117,6 +192,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        recoveryOverlay?.close()
         nativeVault.stop()
         pendingCameraPermission?.success(false)
         pendingCameraPermission = null
@@ -148,17 +224,19 @@ class MainActivity : FlutterActivity() {
         if (!isForeground) {
             return SESSION_INACTIVE
         }
-        if (nativeVault.isBusy) {
+        if (recoveryFault) return NATIVE_UNAVAILABLE
+        if (custodyBusy) {
             val command = payload.decodeJsonOrNull()
             if (command?.length() == 1 && command.optString("op") == "reset") {
                 nativeVault.cancel()
+                recoveryOverlay?.close()
             } else {
                 return SESSION_PENDING
             }
         }
         return try {
             rustAdmission.dispatch(rustAdmission.ticket()) {
-                if (!isForeground || nativeVault.isBusy) return@dispatch SESSION_INACTIVE
+                if (!isForeground || custodyBusy) return@dispatch SESSION_INACTIVE
                 val response = NativeBridge.call(payload).takeIf { it.size <= MAX_NATIVE_BYTES } ?: INTERNAL_ERROR
                 observeNativeCall(payload, response)
                 response
@@ -169,15 +247,15 @@ class MainActivity : FlutterActivity() {
     }
 
     internal fun reserveCamera(viewId: Int, handle: String): CameraAdmission? {
-        if (!isForeground || nativeVault.isBusy) return null
+        if (!isForeground || custodyBusy) return null
         return cameraAdmissions.reserve(viewId, handle)
     }
 
     internal fun attachCamera(admission: CameraAdmission, close: () -> Unit): Boolean =
-        isForeground && !nativeVault.isBusy && cameraAdmissions.attach(admission, close)
+        isForeground && !custodyBusy && cameraAdmissions.attach(admission, close)
 
     internal fun isCameraActive(admission: CameraAdmission): Boolean =
-        isForeground && !nativeVault.isBusy && cameraAdmissions.isActive(admission)
+        isForeground && !custodyBusy && cameraAdmissions.isActive(admission)
 
     internal fun dispatchCameraFrame(admission: CameraAdmission, payload: ByteArray): ByteArray? {
         if (payload.size > MAX_NATIVE_BYTES || !isCameraActive(admission)) return null

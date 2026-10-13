@@ -1,0 +1,244 @@
+package com.chainapsis.seal
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Bundle
+import android.os.SystemClock
+import android.util.Base64
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.TextView
+import java.nio.file.Files
+import java.io.ByteArrayOutputStream
+import org.json.JSONObject
+
+/// Native component lane through the actual recovery controls and JNI signer.
+/// It does not claim Flutter product E2E, real OS authentication or camera use.
+class RecoveryInstrumentation : Instrumentation() {
+    private var stage = "startup"
+    private var currentActivity: E2EMainActivity? = null
+    override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); start() }
+
+    override fun onStart() {
+        val report = Bundle()
+        try {
+            val activity = startActivitySync(Intent(targetContext, E2EMainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
+            currentActivity = activity
+            waitForIdleSync()
+            check(targetContext.packageName == "com.chainapsis.seal.e2e")
+            stage = "atomic vault publication"
+            verifyAtomicPublication(activity)
+            mainNow {
+                activity.nativeVault.cancel()
+                Files.deleteIfExists(activity.testRoot.resolve("vault/vault.bin"))
+                Files.deleteIfExists(activity.testRoot.resolve("key-marker"))
+                val content = activity.findViewById<ViewGroup>(android.R.id.content)
+                var underlyingTouches = 0
+                val underlying = View(activity).apply {
+                    setOnTouchListener { _, _ -> underlyingTouches++; true }
+                }
+                content.addView(underlying, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                activity.beginRestore()
+                val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
+                check(overlay.isClickable)
+                check(overlay.importantForAutofill == View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS)
+                check(overlay.importantForContentCapture == View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS)
+                check(!overlay.isSaveEnabled && !overlay.isSaveFromParentEnabled)
+                check(descendants(overlay).none { it is android.widget.EditText })
+                val now = SystemClock.uptimeMillis()
+                listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEach { action ->
+                    val event = MotionEvent.obtain(now, now + 10, action, 1f, 1f, 0)
+                    try { check(content.dispatchTouchEvent(event)) } finally { event.recycle() }
+                }
+                check(underlyingTouches == 0)
+                content.removeView(underlying)
+            }
+            capture(activity, report, "restorePng")
+            enterAndConfirm(activity)
+            capture(activity, report, "confirmPng")
+            stage = "protect restored vault"
+            click(activity, "Protect vault")
+            allow(activity)
+            stage = "persist confirmed restoration"
+            await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
+            mainNow { activity.recoveryResult!!.getOrThrow() }
+
+            var account: ByteArray? = null
+            stage = "explicit viewing-key export"
+            mainNow { activity.nativeVault.exportAccount { account = it.getOrThrow() } }
+            allow(activity)
+            await { account != null }
+            val expected = targetContext.assets.open("native-vault/account-export.cbor").use { it.readBytes() }
+            check(account!!.contentEquals(expected))
+            mainNow { activity.nativeVault.discardResponse { check(it.isSuccess) } }
+            await { !activity.nativeVault.isBusy }
+            check(account!!.all { it == 0.toByte() })
+
+            val request = targetContext.assets.open("native-vault/request.cbor").use { it.readBytes() }
+            lateinit var review: JSONObject
+            mainNow {
+                val command = JSONObject().put("op", "open").put("account", hex(expected)).put("request", hex(request))
+                val packet = NativeBridge.call(command.toString().encodeToByteArray())
+                try { review = JSONObject(packet.toString(Charsets.UTF_8)) } finally { packet.fill(0) }
+                check(review.getBoolean("ok"))
+            }
+            val binding = listOf("handle", "requestDigest", "reviewHash", "effectHash")
+                .flatMap { decodeHex(review.getString(it)).toList() }.toByteArray()
+            var response: ByteArray? = null
+            stage = "native signing"
+            mainNow { activity.nativeVault.finishSigning(binding) { response = it.getOrThrow() } }
+            binding.fill(0)
+            allow(activity)
+            await { response != null }
+            report.putString("responseHex", hex(response!!))
+            mainNow { activity.nativeVault.discardResponse { check(it.isSuccess) } }
+            await { !activity.nativeVault.isBusy }
+            check(response!!.all { it == 0.toByte() })
+
+            // Only the isolated test package's public fixture state is removed.
+            // A failed owned-key cleanup must block another draft at presentation.
+            mainNow {
+                stage = "cleanup-fault recovery"
+                Files.deleteIfExists(activity.testRoot.resolve("vault/vault.bin"))
+                Files.deleteIfExists(activity.testRoot.resolve("key-marker"))
+                activity.beginRestore()
+            }
+            enterAndConfirm(activity)
+            click(activity, "Protect vault")
+            await { activity.testAuth.dialog?.isShowing == true }
+            mainNow {
+                activity.testKeys.cleanupNoop = true
+                activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick()
+            }
+            await { activity.recoveryResult != null }
+            mainNow {
+                check((activity.recoveryResult!!.exceptionOrNull() as VaultFailure).code == VaultFailureCode.STORAGE)
+                activity.beginCreate()
+                check((activity.recoveryResult!!.exceptionOrNull() as VaultFailure).code == VaultFailureCode.STORAGE)
+                check(descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay })
+            }
+            report.putString("stream", "Atomic no-replace publication, native recovery, modal isolation, confirmed vault, export, one-use JNI signing and cleanup-fault gating passed. Synthetic custody only.\n")
+            finish(Activity.RESULT_OK, report)
+        } catch (error: Throwable) {
+            val location = error.stackTrace.firstOrNull { it.className.startsWith("com.chainapsis.seal") }
+            report.putString("stream", "Native recovery component failed: ${error.javaClass.simpleName} ${(error as? VaultFailure)?.code?.name ?: ""} during $stage at ${location?.methodName}:${location?.lineNumber}; file ${currentActivity?.fileFailure ?: "none"}\n")
+            finish(Activity.RESULT_CANCELED, report)
+        }
+    }
+
+    private fun mainNow(body: () -> Unit) {
+        var result: Result<Unit>? = null
+        runOnMainSync { result = runCatching(body) }
+        result!!.getOrThrow()
+    }
+
+    private fun verifyAtomicPublication(activity: E2EMainActivity) {
+        val directory = Files.createTempDirectory(activity.testRoot, "publication-")
+        fun candidate(size: Int = 119) = Files.createTempFile(directory, ".vault-", ".tmp").also {
+            Files.write(it, ByteArray(size) { 0x42 })
+        }
+        fun publish(source: java.nio.file.Path) = NativeBridge.publishVaultRecord(
+            directory.toString().encodeToByteArray(), source.fileName.toString().encodeToByteArray())
+        val target = directory.resolve("vault.bin")
+        try {
+            val initial = candidate()
+            check(publish(initial) == 0 && !Files.exists(initial))
+            val replacement = candidate()
+            Files.write(replacement, ByteArray(119) { 0x71 })
+            check(publish(replacement) == 1)
+            check(Files.readAllBytes(target).all { it == 0x42.toByte() })
+            check(Files.exists(replacement))
+            Files.delete(target)
+            Files.createSymbolicLink(target, directory.resolve("absent-target"))
+            check(publish(replacement) == 1 && Files.isSymbolicLink(target))
+            Files.delete(target)
+            val short = candidate(118)
+            check(publish(short) == 3 && !Files.exists(target))
+            val link = directory.resolve(".vault-source-link.tmp")
+            Files.createSymbolicLink(link, replacement)
+            check(publish(link) == 3 && !Files.exists(target))
+        } finally {
+            Files.list(directory).use { entries -> entries.forEach { Files.deleteIfExists(it) } }
+            Files.delete(directory)
+        }
+    }
+
+    private fun enterAndConfirm(activity: E2EMainActivity) {
+        repeat(23) { enterWord(activity, "abandon") }
+        enterWord(activity, "art")
+        click(activity, "Confirm recovery words")
+        repeat(3) {
+            var position = 0
+            mainNow {
+                val title = descendants(activity.window.decorView).filterIsInstance<TextView>()
+                    .map { it.text.toString() }.single { it.matches(Regex("Enter word [0-9]+")) }
+                position = title.substringAfterLast(' ').toInt()
+            }
+            enterWord(activity, if (position == 24) "art" else "abandon")
+        }
+    }
+
+    private fun capture(activity: Activity, report: Bundle, key: String) {
+        mainNow {
+            val view = activity.window.decorView
+            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(android.graphics.Canvas(bitmap))
+            val output = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+            bitmap.recycle()
+            report.putString(key, Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP))
+        }
+    }
+
+    private fun enterWord(activity: E2EMainActivity, word: String) {
+        word.forEach { click(activity, it.toString()) }
+        click(activity, word)
+    }
+
+    private fun click(activity: E2EMainActivity, label: String) {
+        mainNow {
+            val button = descendants(activity.window.decorView).filterIsInstance<Button>().single { it.text.toString() == label }
+            check(button.isEnabled)
+            check(button.performClick())
+        }
+        waitForIdleSync()
+    }
+
+    private fun allow(activity: E2EMainActivity) {
+        var showing = false
+        var failure: VaultFailureCode? = null
+        await {
+            showing = activity.testAuth.dialog?.isShowing == true
+            failure = (activity.recoveryResult?.exceptionOrNull() as? VaultFailure)?.code
+            showing || failure != null
+        }
+        if (!showing) {
+            stage = "$stage / ${failure?.name}"
+            throw VaultFailure(failure ?: VaultFailureCode.NATIVE)
+        }
+        mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick() }
+    }
+
+    private fun await(predicate: () -> Boolean) {
+        repeat(300) {
+            var done = false
+            mainNow { done = predicate() }
+            if (done) return
+            Thread.sleep(50)
+        }
+        error("Native component deadline exceeded")
+    }
+
+    private fun descendants(view: View): Sequence<View> = sequence {
+        yield(view)
+        if (view is ViewGroup) repeat(view.childCount) { yieldAll(descendants(view.getChildAt(it))) }
+    }
+
+    private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
+    private fun decodeHex(value: String) = value.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+}

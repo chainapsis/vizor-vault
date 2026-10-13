@@ -175,6 +175,15 @@ def main():
         libraries = sorted(
             name for name in archive.namelist() if name.startswith("lib/") and name.endswith(".so")
         )
+        test_components_absent = all(
+            marker not in archive.read(name)
+            for name in archive.namelist() if re.fullmatch(r"classes[0-9]*\.dex", name)
+            for marker in (
+                b"E2EMainActivity", b"E2EVaultKeys", b"E2EVaultAuthenticator",
+                b"RecoveryInstrumentation", b"Synthetic key access", b"e2e-recovery",
+            )
+        )
+        test_assets_absent = not any(name.startswith("assets/native-vault/") for name in archive.namelist())
     abis = sorted({name.split("/")[1] for name in libraries})
 
     legacy_domains, legacy_count = excluded_domains(backup_tree)
@@ -236,6 +245,9 @@ def main():
         ),
         "app_permission_is_signature_protected": permission_declaration_is_signature(manifest_tree),
         "native_libraries_are_exact_arm64_set": set(libraries) == EXPECTED_LIBRARIES,
+        "test_custody_components_are_absent": test_components_absent,
+        "test_vault_fixtures_are_absent": test_assets_absent,
+        "test_manifest_components_are_absent": "E2EMainActivity" not in manifest_tree and "RecoveryInstrumentation" not in manifest_tree,
     }
     status = "pass" if all(checks.values()) else "fail"
     try:

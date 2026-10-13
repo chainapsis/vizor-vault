@@ -138,7 +138,7 @@ internal class AndroidVaultCoordinator(
     private val lifetime = AndroidVaultLifetime { scheduler.now() }
     private var operation: Operation? = null
     @Volatile private var cleanupFault = false
-    private var cleanupsPending = 0
+    @Volatile private var cleanupsPending = 0
     private val cleanupWaiters = mutableListOf<(Result<Unit>) -> Unit>()
     val hasCleanupFault: Boolean get() = cleanupFault
     val isBusy: Boolean get() = lifetime.hasPending() || cleanupsPending != 0

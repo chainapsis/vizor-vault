@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application android:label="Offline signer E2E" tools:replace="android:label">
+        <activity android:name="com.chainapsis.seal.MainActivity" tools:node="remove" />
+        <activity android:name="com.chainapsis.seal.E2EMainActivity"
+            android:exported="false"
+            android:theme="@style/LaunchTheme"
+            android:hardwareAccelerated="true"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode">
+            <meta-data android:name="io.flutter.embedding.android.NormalTheme"
+                android:resource="@style/NormalTheme" />
+        </activity>
+    </application>
+</manifest>
