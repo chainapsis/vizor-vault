@@ -50,6 +50,14 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     var confirmations = 0
     var exports = 0
     var signatures = 0
+    var scans = 0
+    var activeScan: ByteArray? = null
+    var scanPacketOverride: ByteArray? = null
+    var scanThrows = false
+    var afterScan: (() -> Unit)? = null
+    var cancelStatus = 0
+    var cancelThrows = false
+    val cancelledHandles = mutableListOf<ByteArray>()
     var afterConfirmation: (() -> Unit)? = null
     var status = 0
     val expected = ByteArray(80) { (it + 1).toByte() }
@@ -65,6 +73,23 @@ internal class SyntheticVaultNative : VaultNativeAccess {
         return if (payload.contentEquals(expected)) 0 else 1
     }
     override fun export(payload: ByteArray): ByteArray { exports++; return packet(byteArrayOf(0xa1.toByte(), 0x01)) }
+    override fun beginReviewScan(payload: ByteArray): ByteArray {
+        scans++
+        val handle = ByteArray(32) { scans.toByte() }
+        activeScan = handle.copyOf()
+        val result = scanPacketOverride?.copyOf() ?: packet(handle)
+        afterScan?.invoke()
+        if (scanThrows) throw VaultFailure(VaultFailureCode.NATIVE)
+        return result.also { secretReferences.add(it) }
+    }
+    override fun cancelHandle(handle: ByteArray): Int {
+        cancelledHandles.add(handle.copyOf())
+        if (cancelThrows) throw IllegalStateException()
+        if (cancelStatus != 0) return cancelStatus
+        if (activeScan?.contentEquals(handle) != true) return 2
+        activeScan = null
+        return 0
+    }
     override fun finish(lease: ByteArray, payload: ByteArray): ByteArray {
         signatures++
         return packet(byteArrayOf(0xa1.toByte(), 0x02))
@@ -345,6 +370,98 @@ class VaultStoreTest {
         fails(VaultFailureCode.DENIED) { wrong.finish(null, f.lifetime, f.ticket) }
         fails(VaultFailureCode.CANCELLED) { wrong.finish(wrong.cipher, f.lifetime, f.ticket) }
         assertEquals(0, f.native.exports)
+    }
+
+    @Test fun protectedReviewReadReturnsOnlyHandleAndCancelsUnlessTransferred() {
+        val f = fixture()
+        f.create()
+        val read = f.store.prepareReviewScan()
+        val handle = read.finish(read.cipher, f.lifetime, f.ticket)
+        assertEquals(32, handle.size)
+        assertArrayEquals(f.native.activeScan, handle)
+        assertEquals(0, f.native.exports)
+        assertEquals(0, f.native.signatures)
+        assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
+        read.close()
+        read.close()
+        assertNull(f.native.activeScan)
+        assertArrayEquals(handle, f.native.cancelledHandles.single())
+    }
+
+    @Test fun reviewReadTransfersOnlyTheExactAcceptedHandleOnce() {
+        val f = fixture()
+        f.create()
+        val read = f.store.prepareReviewScan()
+        val handle = read.finish(read.cipher, f.lifetime, f.ticket)
+        fails(VaultFailureCode.NATIVE) { read.transferReviewScan(ByteArray(32) { 9 }) }
+        read.transferReviewScan(handle)
+        fails(VaultFailureCode.NATIVE) { read.transferReviewScan(handle) }
+        read.close()
+        assertTrue(f.native.cancelledHandles.isEmpty())
+        assertArrayEquals(handle, f.native.activeScan)
+    }
+
+    @Test fun cancellationDuringNativeAdoptionDrainsIntoExactHandleCleanup() {
+        val f = fixture()
+        f.create()
+        val read = f.store.prepareReviewScan()
+        f.native.afterScan = { f.lifetime.background() }
+        fails(VaultFailureCode.CANCELLED) { read.finish(read.cipher, f.lifetime, f.ticket) }
+        assertNotNull(f.native.activeScan)
+        read.close()
+        assertNull(f.native.activeScan)
+        assertEquals(1, f.native.cancelledHandles.size)
+        assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
+    }
+
+    @Test fun unknownNativeScanDeliveryCannotBeReportedAsClean() {
+        val unknown = ByteBuffer.allocate(36).putInt(11).array()
+        val wrongPhase = ByteBuffer.allocate(36).putInt(5).array()
+        for (packet in listOf(ByteArray(4), ByteArray(36), ByteArray(37), unknown, wrongPhase)) {
+            val f = fixture()
+            f.create()
+            f.native.scanPacketOverride = packet
+            val read = f.store.prepareReviewScan()
+            fails(VaultFailureCode.STORAGE) { read.finish(read.cipher, f.lifetime, f.ticket) }
+            fails(VaultFailureCode.STORAGE) { read.close() }
+            assertNotNull(f.native.activeScan)
+        }
+        val f = fixture()
+        f.create()
+        f.native.scanThrows = true
+        val read = f.store.prepareReviewScan()
+        fails(VaultFailureCode.NATIVE) { read.finish(read.cipher, f.lifetime, f.ticket) }
+        fails(VaultFailureCode.STORAGE) { read.close() }
+    }
+
+    @Test fun onlyDocumentedRejectionWithZeroHandleProvesNoAdoption() {
+        for (status in listOf(1, 4, 9)) {
+            val f = fixture()
+            f.create()
+            f.native.scanPacketOverride = ByteBuffer.allocate(36).putInt(status).array()
+            f.native.afterScan = { f.native.activeScan = null }
+            val read = f.store.prepareReviewScan()
+            fails(if (status == 1) VaultFailureCode.CORRUPT else VaultFailureCode.NATIVE) {
+                read.finish(read.cipher, f.lifetime, f.ticket)
+            }
+            read.close()
+            assertTrue(f.native.cancelledHandles.isEmpty())
+        }
+    }
+
+    @Test fun unconfirmedScanCancellationFailsWithoutResettingAnotherHandle() {
+        val f = fixture()
+        f.create()
+        val read = f.store.prepareReviewScan()
+        val handle = read.finish(read.cipher, f.lifetime, f.ticket)
+        f.native.cancelStatus = 9
+        fails(VaultFailureCode.STORAGE) { read.close() }
+        assertArrayEquals(handle, f.native.activeScan)
+        val replacement = ByteArray(32) { 8 }
+        f.native.activeScan = replacement
+        f.native.cancelStatus = 0
+        read.close()
+        assertArrayEquals(replacement, f.native.activeScan)
     }
 
     @Test fun nativeAdmissionAndForegroundCommitRejectStaleOperations() {

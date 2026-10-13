@@ -254,6 +254,8 @@ internal interface VaultNativeAccess {
     fun confirm(token: ByteArray, answers: ByteArray): ByteArray
     fun validate(payload: ByteArray): Int
     fun export(payload: ByteArray): ByteArray
+    fun beginReviewScan(payload: ByteArray): ByteArray
+    fun cancelHandle(handle: ByteArray): Int
     fun finish(lease: ByteArray, payload: ByteArray): ByteArray
 }
 
@@ -261,6 +263,8 @@ private object DirectVaultNativeAccess : VaultNativeAccess {
     override fun confirm(token: ByteArray, answers: ByteArray) = NativeBridge.vaultConfirm(token, answers)
     override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
     override fun export(payload: ByteArray) = NativeBridge.vaultExport(payload)
+    override fun beginReviewScan(payload: ByteArray) = NativeBridge.vaultBeginReviewScan(payload)
+    override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
     override fun finish(lease: ByteArray, payload: ByteArray) = NativeBridge.finishNativeOperation(lease, payload)
 }
 
@@ -335,14 +339,18 @@ internal class AndroidVaultStore(
         }
     }
 
-    fun prepareAccountExport(): Read = prepareRead(null)
+    internal enum class ReadPurpose { ACCOUNT_EXPORT, REVIEW_SCAN, SIGN }
+
+    fun prepareAccountExport(): Read = prepareRead(ReadPurpose.ACCOUNT_EXPORT)
+
+    fun prepareReviewScan(): Read = prepareRead(ReadPurpose.REVIEW_SCAN)
 
     fun prepareSigning(lease: ByteArray): Read {
         if (lease.size != 32) throw VaultFailure(VaultFailureCode.NATIVE)
-        return prepareRead(lease)
+        return prepareRead(ReadPurpose.SIGN, lease)
     }
 
-    private fun prepareRead(lease: ByteArray?): Read = guarded {
+    private fun prepareRead(purpose: ReadPurpose, lease: ByteArray? = null): Read = guarded {
         synchronized(CREATION_LOCK) {
             if (!blobs.contains() || !keys.contains()) throw VaultFailure(VaultFailureCode.MISSING)
             val encoded = blobs.read()
@@ -353,7 +361,7 @@ internal class AndroidVaultStore(
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(Cipher.DECRYPT_MODE, key.key, GCMParameterSpec(128, envelope.iv))
                 cipher.updateAAD(VaultEnvelope.aad(envelope.profile))
-                Read(cipher, envelope, lease?.copyOf())
+                Read(cipher, envelope, purpose, lease?.copyOf())
             } catch (failure: Exception) { envelope.close(); throw failure }
         }
     }
@@ -361,9 +369,12 @@ internal class AndroidVaultStore(
     inner class Read internal constructor(
         val cipher: Cipher,
         private val envelope: VaultEnvelope,
+        private val purpose: ReadPurpose,
         private val lease: ByteArray?,
     ) : AutoCloseable {
         private val consumed = AtomicBoolean(false)
+        private var adoptedScan: ByteArray? = null
+        private var scanCleanupUncertain = false
 
         fun finish(
             authenticated: Cipher?, lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket,
@@ -379,8 +390,11 @@ internal class AndroidVaultStore(
                     if (payload.size != VaultEnvelope.PLAINTEXT_BYTES || native.validate(payload) != 0) {
                         throw VaultFailure(VaultFailureCode.CORRUPT)
                     }
-                    val packet = if (lease == null) native.export(payload) else native.finish(lease, payload)
-                    val result = nativePayload(packet)
+                    val result = when (purpose) {
+                        ReadPurpose.ACCOUNT_EXPORT -> nativePayload(native.export(payload))
+                        ReadPurpose.REVIEW_SCAN -> beginScan(payload)
+                        ReadPurpose.SIGN -> nativePayload(native.finish(lease!!, payload))
+                    }
                     if (!lifetime.isActive(ticket)) {
                         result.fill(0)
                         lifetime.requireActive(ticket)
@@ -390,8 +404,50 @@ internal class AndroidVaultStore(
             } finally { envelope.close(); lease?.fill(0) }
         }
 
-        override fun close() {
+        @Synchronized private fun beginScan(payload: ByteArray): ByteArray {
+            // A failed JNI delivery can hide whether adoption occurred. Without
+            // an exact handle, fail closed rather than reset another owner.
+            scanCleanupUncertain = true
+            val packet = native.beginReviewScan(payload)
+            val result: ByteArray
+            try {
+                if (packet.size != 36) throw VaultFailure(VaultFailureCode.STORAGE)
+                val status = ByteBuffer.wrap(packet).int
+                if (status !in setOf(0, 1, 4, 9)) throw VaultFailure(VaultFailureCode.STORAGE)
+                if (status != 0 && packet.asSequence().drop(4).all { it == 0.toByte() }) {
+                    scanCleanupUncertain = false
+                }
+                result = nativePayload(packet, 32)
+            } finally { packet.fill(0) }
+            if (result.all { it == 0.toByte() }) {
+                result.fill(0)
+                throw VaultFailure(VaultFailureCode.STORAGE)
+            }
+            adoptedScan = result.copyOf()
+            scanCleanupUncertain = false
+            return result
+        }
+
+        // The native receiver must already own this exact handle and its
+        // original deadline. This moves ownership; it grants no signing lease.
+        @Synchronized fun transferReviewScan(expected: ByteArray) {
+            val handle = adoptedScan
+            if (purpose != ReadPurpose.REVIEW_SCAN || !consumed.get() || scanCleanupUncertain ||
+                handle == null || !handle.contentEquals(expected)) throw VaultFailure(VaultFailureCode.NATIVE)
+            adoptedScan = null
+            handle.fill(0)
+        }
+
+        @Synchronized override fun close() {
             if (consumed.compareAndSet(false, true)) { envelope.close(); lease?.fill(0) }
+            adoptedScan?.let { handle ->
+                val status = try { native.cancelHandle(handle) }
+                    catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
+                if (status !in setOf(0, 2, 5)) throw VaultFailure(VaultFailureCode.STORAGE)
+                adoptedScan = null
+                handle.fill(0)
+            }
+            if (scanCleanupUncertain) throw VaultFailure(VaultFailureCode.STORAGE)
         }
     }
 

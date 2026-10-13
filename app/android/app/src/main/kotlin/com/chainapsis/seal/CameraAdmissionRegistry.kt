@@ -19,6 +19,8 @@ internal class CameraAdmissionRegistry {
     private var scanHandle: String? = null
     private var entry: Entry? = null
 
+    val hasOwner: Boolean get() = synchronized(lock) { scanHandle != null || entry != null }
+
     fun beginScan(handle: String): Boolean =
         synchronized(lock) {
             if (!CameraFramePolicy.isValidHandle(handle) || entry != null) return@synchronized false

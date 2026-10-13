@@ -63,7 +63,7 @@ internal interface VaultScheduler {
     fun timeout(milliseconds: Long, body: () -> Unit): AutoCloseable
 }
 
-private class SystemVaultScheduler : VaultScheduler {
+internal class SystemVaultScheduler : VaultScheduler {
     private val main = Handler(Looper.getMainLooper())
     override fun now() = SystemClock.elapsedRealtime()
     override fun requireMain() { check(Looper.myLooper() == Looper.getMainLooper()) }
@@ -114,13 +114,18 @@ internal class AndroidVaultCoordinator(
     private val onCustodyAdmission: () -> Unit,
 ) {
     private enum class Phase { PREPARING, AUTHENTICATING, RUNNING, RESPONDED, FINISHED }
-    private class Intent(
-        val profile: AndroidVaultProfile? = null,
-        val draft: ByteArray? = null,
-        val answers: ByteArray? = null,
-        val lease: ByteArray? = null,
-    ) {
-        fun erase() { draft?.fill(0); answers?.fill(0); lease?.fill(0) }
+    private sealed interface Intent {
+        class Create(val profile: AndroidVaultProfile, val draft: ByteArray, val answers: ByteArray) : Intent
+        data object AccountExport : Intent
+        data object ReviewScan : Intent
+        class Sign(val lease: ByteArray) : Intent
+        fun erase() {
+            when (this) {
+                is Create -> { draft.fill(0); answers.fill(0) }
+                is Sign -> lease.fill(0)
+                AccountExport, ReviewScan -> Unit
+            }
+        }
     }
     private class Operation(
         val ticket: AndroidVaultLifetime.Ticket, val intent: Intent,
@@ -172,6 +177,44 @@ internal class AndroidVaultCoordinator(
         } else retire(current, null, completion)
     }
 
+    fun beginReviewScan(completion: (Result<ByteArray?>) -> Unit) {
+        scheduler.requireMain()
+        start(Intent.ReviewScan, completion)
+    }
+
+    // Called only after the native camera/review owner retains this exact
+    // handle. Protected-read cleanup must not reset the adopted Rust scan.
+    fun transferReviewScan(handle: ByteArray, completion: (Result<Unit>) -> Unit) {
+        scheduler.requireMain()
+        val current = operation
+        if (current == null || current.phase != Phase.RESPONDED || current.intent != Intent.ReviewScan ||
+            current.response?.contentEquals(handle) != true) {
+            completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
+            return
+        }
+        activeFailure(current.ticket)?.let { retire(current, it, completion); return }
+        val prepared = current.prepared.get() as? AndroidVaultStore.Read
+        val moved = runCatching { prepared?.transferReviewScan(handle) ?: throw VaultFailure(VaultFailureCode.NATIVE) }
+        if (moved.isFailure) { retire(current, stableFailure(moved.exceptionOrNull()!!), completion); return }
+        cleanupsPending++
+        operation = null
+        lifetime.cancel(current.ticket)
+        current.phase = Phase.FINISHED
+        current.timer?.close()
+        current.response?.fill(0)
+        current.response = null
+        current.prepared.set(null)
+        scheduler.worker {
+            if (runCatching { prepared?.close() }.isFailure) cleanupFault = true
+            current.intent.erase()
+            scheduler.main {
+                cleanupsPending--
+                completion(cleanupResult())
+                notifyCleanupWaiters()
+            }
+        }
+    }
+
     fun createConfirmedDraft(
         profile: AndroidVaultProfile, token: ByteArray, answers: ByteArray, deadline: Long,
         completion: (Result<ByteArray?>) -> Unit,
@@ -185,13 +228,13 @@ internal class AndroidVaultCoordinator(
             completion(Result.failure(VaultFailure(VaultFailureCode.EXPIRED)))
             return false
         }
-        val intent = Intent(profile, token.copyOf(), answers.copyOf())
+        val intent = Intent.Create(profile, token.copyOf(), answers.copyOf())
         return start(intent, completion, deadline = deadline)
     }
 
     fun exportAccount(completion: (Result<ByteArray?>) -> Unit) {
         scheduler.requireMain()
-        start(Intent(), completion)
+        start(Intent.AccountExport, completion)
     }
 
     fun finishSigning(binding: ByteArray, completion: (Result<ByteArray?>) -> Unit) {
@@ -205,7 +248,7 @@ internal class AndroidVaultCoordinator(
                 ticket = lifetime.reserve(scheduler.now() + 120_000)
                 onCustodyAdmission()
                 beginAttempted = true
-                Intent(lease = sessions.begin(binding))
+                Intent.Sign(sessions.begin(binding))
             }
         } catch (failure: Exception) {
             ticket?.let { lifetime.cancel(it) }
@@ -253,10 +296,11 @@ internal class AndroidVaultCoordinator(
                 lifetime.requireActive(ticket)
                 if (cleanupFault) throw VaultFailure(VaultFailureCode.STORAGE)
                 val store = store()
-                val prepared = when {
-                    intent.profile != null -> store.prepareCreation(intent.profile)
-                    intent.lease != null -> store.prepareSigning(intent.lease)
-                    else -> store.prepareAccountExport()
+                val prepared = when (intent) {
+                    is Intent.Create -> store.prepareCreation(intent.profile)
+                    is Intent.Sign -> store.prepareSigning(intent.lease)
+                    Intent.AccountExport -> store.prepareAccountExport()
+                    Intent.ReviewScan -> store.prepareReviewScan()
                 }
                 current.prepared.set(prepared)
                 if (!lifetime.isCurrent(ticket)) {
@@ -277,7 +321,7 @@ internal class AndroidVaultCoordinator(
     }
 
     private fun authenticate(current: Operation) {
-        val leaseStatus = try { current.intent.lease?.let { sessions.status(it) } }
+        val leaseStatus = try { (current.intent as? Intent.Sign)?.lease?.let { sessions.status(it) } }
             catch (failure: Exception) { retire(current, stableFailure(failure)); return }
         if (leaseStatus != null && leaseStatus != 0) {
             retire(current, VaultFailure(if (leaseStatus == 5) VaultFailureCode.EXPIRED else VaultFailureCode.NATIVE)); return
@@ -314,7 +358,8 @@ internal class AndroidVaultCoordinator(
             val result: Result<ByteArray?> = runCatching {
                 when (val prepared = ownedPrepared) {
                     is AndroidVaultStore.Creation -> {
-                        prepared.confirmAndPersist(cipher, current.intent.draft!!, current.intent.answers!!,
+                        val intent = current.intent as Intent.Create
+                        prepared.confirmAndPersist(cipher, intent.draft, intent.answers,
                             lifetime, current.ticket)
                         null
                     }
@@ -334,7 +379,7 @@ internal class AndroidVaultCoordinator(
                 if (result.getOrNull() != null) {
                     current.phase = Phase.RESPONDED
                     current.response = result.getOrNull()
-                    current.prepared.getAndSet(null)?.let(::closeLater)
+                    if (current.intent != Intent.ReviewScan) current.prepared.getAndSet(null)?.let(::closeLater)
                     val callback = current.completion
                     current.completion = null
                     callback?.invoke(result)
@@ -399,14 +444,17 @@ internal class AndroidVaultCoordinator(
     }
 
     private fun releaseNative(intent: Intent, reason: Int = 1): Boolean = admission.transition {
+        // Review adoption can still be running on the serial worker. Its Read
+        // retains the handle and cancels it after derivation drains in retire.
+        if (intent == Intent.ReviewScan || intent == Intent.AccountExport) return@transition true
         // Expired means the native owner has already removed its state. Other
         // nonzero statuses are not proof of cleanup, including a consumed draft.
         val released = runCatching {
-            val statuses = listOfNotNull(
-                intent.lease?.let { sessions.abortSigning(it, reason) },
-                intent.draft?.let { sessions.abortDraft(it) },
-            )
-            statuses.all { it == 0 || it == 5 }
+            val status = when (intent) {
+                is Intent.Sign -> sessions.abortSigning(intent.lease, reason)
+                is Intent.Create -> sessions.abortDraft(intent.draft)
+            }
+            status == 0 || status == 5
         }.getOrDefault(false)
         released || runCatching { sessions.reset() }.getOrDefault(false)
     }
@@ -437,10 +485,11 @@ internal class AndroidVaultCoordinator(
         else -> null
     }
 
-    private fun reason(intent: Intent): String = when {
-        intent.draft != null -> "Protect the confirmed recovery phrase."
-        intent.lease != null -> "Sign the reviewed transaction."
-        else -> "Reveal this account's viewing key."
+    private fun reason(intent: Intent): String = when (intent) {
+        is Intent.Create -> "Protect the confirmed recovery phrase."
+        is Intent.Sign -> "Sign the reviewed transaction."
+        Intent.AccountExport -> "Reveal this account's viewing key."
+        Intent.ReviewScan -> "Authenticate to review a request for this account."
     }
 
     private fun stableFailure(failure: Throwable): VaultFailure =

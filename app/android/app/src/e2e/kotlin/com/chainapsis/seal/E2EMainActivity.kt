@@ -91,6 +91,8 @@ class E2EMainActivity : MainActivity() {
             override fun confirm(token: ByteArray, answers: ByteArray) = NativeBridge.vaultConfirm(token, answers)
             override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
             override fun export(payload: ByteArray) = NativeBridge.vaultExport(payload)
+            override fun beginReviewScan(payload: ByteArray) = NativeBridge.vaultBeginReviewScan(payload)
+            override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
             override fun finish(lease: ByteArray, payload: ByteArray) = NativeBridge.finishNativeOperation(lease, payload)
         }
         val sessions = object : VaultNativeSessions {

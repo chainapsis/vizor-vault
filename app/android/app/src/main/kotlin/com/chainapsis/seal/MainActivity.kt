@@ -21,6 +21,17 @@ open class MainActivity : FlutterActivity() {
     internal val nativeVault by lazy { createNativeVault(rustAdmission) {
         cameraAdmissions.invalidate()?.invoke()
     } }
+    private val reviewScans by lazy { AndroidVaultReviewScan(
+        nativeVault, SystemVaultScheduler(), { isForeground }, { cameraAdmissions.hasOwner },
+        { handle -> rustAdmission.transition { cameraAdmissions.beginScan(handle) } },
+        { handle -> rustAdmission.transition { cameraAdmissions.clearHandle(handle)?.invoke() } },
+        { handle -> rustAdmission.transition { NativeBridge.cancelNativeHandle(handle) } },
+        { id ->
+            reviewPrivacyId = id
+            coverReviewDisplay()
+            accountChannel?.invokeMethod("privacyRevoked", null)
+        },
+    ) }
     internal open fun createNativeVault(
         admission: AndroidRustAdmission, onAdmission: () -> Unit,
     ): AndroidVaultCoordinator = AndroidVaultCoordinator.forActivity(this, admission, onAdmission)
@@ -38,7 +49,10 @@ open class MainActivity : FlutterActivity() {
     private val accountHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var accountExpiry: Runnable? = null
     private var accountPrivacyCover: android.view.View? = null
-    private val custodyBusy get() = nativeVault.isBusy || recoveryStarting || recoveryOverlay != null || accountRevealId != null || accountDisplayId != null || recoveryFault || nativeVault.hasCleanupFault
+    private var reviewPrivacyId: String? = null
+    private var reviewPrivacyCover: android.view.View? = null
+    private val custodyUnavailable get() = nativeVault.isBusy || recoveryStarting || recoveryOverlay != null || accountRevealId != null || accountDisplayId != null || recoveryFault || nativeVault.hasCleanupFault
+    private val custodyBusy get() = custodyUnavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || reviewPrivacyId != null
     @Volatile private var isForeground = false
     private var pendingCameraPermission: MethodChannel.Result? = null
 
@@ -124,6 +138,40 @@ open class MainActivity : FlutterActivity() {
             .also { accountChannel = it }
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "startVaultReviewScan" -> {
+                        val id = VaultReviewScanRequest.parse(call.arguments)
+                        when {
+                            id == null -> result.error("invalid_argument", "Invalid review scan.", null)
+                            !isForeground -> result.error("vault_inactive", "Review scan is unavailable now.", null)
+                            reviewScans.hasCleanupFault || recoveryFault -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
+                            custodyBusy || cameraAdmissions.hasOwner -> result.error("vault_busy", "Review scan is unavailable now.", null)
+                            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ->
+                                result.error("vault_camera_permission", "Camera permission is required.", null)
+                            else -> reviewScans.start(id) { completion ->
+                                completion.fold({ handle ->
+                                    result.success(mapOf("version" to 1, "id" to id, "handle" to handle))
+                                }, { failure ->
+                                    val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
+                                    result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Review scan did not complete.", null)
+                                })
+                            }
+                        }
+                    }
+                    "cancelVaultReviewScan" -> {
+                        val id = VaultReviewScanRequest.parse(call.arguments)
+                        if (id == null) result.error("invalid_argument", "Invalid review cancellation.", null)
+                        else reviewScans.cancel(id) { cleanup ->
+                            if (cleanup.isFailure) result.error("vault_storage", "Custody cleanup was not confirmed.", null)
+                            else {
+                                if (reviewPrivacyId == id) {
+                                    reviewPrivacyId = null
+                                    reviewPrivacyCover?.let { (it.parent as? ViewGroup)?.removeView(it) }
+                                    reviewPrivacyCover = null
+                                }
+                                result.success(mapOf("version" to 1, "status" to if (cleanup.getOrThrow()) "closed" else "absent"))
+                            }
+                        }
+                    }
                     "revealAccount" -> {
                         val id = AccountReveal.parse(call.arguments)
                         when {
@@ -225,7 +273,7 @@ open class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 if (call.method != "permission") {
                     result.notImplemented()
-                } else if (call.arguments != null || !isForeground) {
+                } else if (call.arguments != null || !isForeground || custodyBusy) {
                     result.success(false)
                 } else if (
                     ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
@@ -307,6 +355,17 @@ open class MainActivity : FlutterActivity() {
         accountPrivacyCover = cover
     }
 
+    private fun coverReviewDisplay() {
+        if (reviewPrivacyCover != null) return
+        val parent = findViewById<ViewGroup>(android.R.id.content)
+        val cover = android.view.View(this)
+        cover.setBackgroundColor(android.graphics.Color.BLACK)
+        cover.isClickable = true
+        cover.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        parent.addView(cover, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        reviewPrivacyCover = cover
+    }
+
     private fun expireAccountDisplay(id: String, deadline: Long) {
         val expiry = Runnable {
             if (accountDisplayId == id) {
@@ -323,11 +382,13 @@ open class MainActivity : FlutterActivity() {
         isForeground = true
         nativeVault.resume()
         // Inactivity discards every review, camera and key-access intent.
-        if (!nativeVault.isBusy) resetNativeSession()
+        if (!nativeVault.isBusy && !reviewScans.hasOwner && !reviewScans.hasCleanupFault && reviewPrivacyId == null) resetNativeSession()
     }
 
     override fun onPause() {
         isForeground = false
+        val ownedReview = reviewScans.hasOwner || reviewScans.hasCleanupFault || reviewPrivacyId != null
+        reviewScans.interrupt()
         if (accountDisplayId != null) {
             coverAccountDisplay()
             accountChannel?.invokeMethod("privacyRevoked", null)
@@ -335,19 +396,21 @@ open class MainActivity : FlutterActivity() {
         recoveryOverlay?.close()
         nativeVault.pause()
         cameraAdmissions.invalidate()?.invoke()
-        resetNativeSession()
+        if (!ownedReview) resetNativeSession()
         super.onPause()
     }
 
     override fun onStop() {
         isForeground = false
+        val ownedReview = reviewScans.hasOwner || reviewScans.hasCleanupFault || reviewPrivacyId != null
+        reviewScans.interrupt()
         if (accountDisplayId != null) coverAccountDisplay()
         recoveryOverlay?.close()
         nativeVault.stop()
         pendingCameraPermission?.success(false)
         pendingCameraPermission = null
         cameraAdmissions.invalidate()?.invoke()
-        resetNativeSession()
+        if (!ownedReview) resetNativeSession()
         super.onStop()
     }
 
@@ -355,6 +418,7 @@ open class MainActivity : FlutterActivity() {
         accountExpiry?.let(accountHandler::removeCallbacks)
         accountExpiry = null
         recoveryOverlay?.close()
+        reviewScans.interrupt()
         nativeVault.stop()
         pendingCameraPermission?.success(false)
         pendingCameraPermission = null
@@ -387,6 +451,8 @@ open class MainActivity : FlutterActivity() {
             return SESSION_INACTIVE
         }
         if (recoveryFault) return NATIVE_UNAVAILABLE
+        if (reviewScans.hasCleanupFault) return NATIVE_UNAVAILABLE
+        if (reviewScans.hasOwner || reviewPrivacyId != null) return SESSION_PENDING
         if (custodyBusy) {
             val command = payload.decodeJsonOrNull()
             if (command?.length() == 1 && command.optString("op") == "reset") {
@@ -409,15 +475,19 @@ open class MainActivity : FlutterActivity() {
     }
 
     internal fun reserveCamera(viewId: Int, handle: String): CameraAdmission? {
-        if (!isForeground || custodyBusy) return null
+        if (!cameraAllowed(handle)) return null
         return cameraAdmissions.reserve(viewId, handle)
     }
 
     internal fun attachCamera(admission: CameraAdmission, close: () -> Unit): Boolean =
-        isForeground && !custodyBusy && cameraAdmissions.attach(admission, close)
+        cameraAllowed(admission.handle) && cameraAdmissions.attach(admission, close)
 
     internal fun isCameraActive(admission: CameraAdmission): Boolean =
-        isForeground && !custodyBusy && cameraAdmissions.isActive(admission)
+        cameraAllowed(admission.handle) && cameraAdmissions.isActive(admission)
+
+    private fun cameraAllowed(handle: String): Boolean =
+        isForeground && !custodyUnavailable && !reviewScans.hasCleanupFault && reviewPrivacyId == null &&
+            (!reviewScans.hasOwner || reviewScans.allowsCamera(handle))
 
     internal fun dispatchCameraFrame(admission: CameraAdmission, payload: ByteArray): ByteArray? {
         if (payload.size > MAX_NATIVE_BYTES || !isCameraActive(admission)) return null
@@ -432,11 +502,15 @@ open class MainActivity : FlutterActivity() {
         return response?.takeIf { rustAdmission.isCurrent(ticket) && isCameraActive(admission) }
     }
 
-    internal fun completeCamera(admission: CameraAdmission): Boolean =
-        isForeground && cameraAdmissions.complete(admission)
+    internal fun completeCamera(admission: CameraAdmission): Boolean = rustAdmission.transition {
+        if (!isForeground || !cameraAdmissions.isActive(admission)) false
+        else if (reviewScans.hasOwner) reviewScans.completeReview(admission.handle) { cameraAdmissions.complete(admission) }
+        else cameraAllowed(admission.handle) && cameraAdmissions.complete(admission)
+    }
 
     internal fun cancelCamera(admission: CameraAdmission) {
         if (!isCameraActive(admission)) return
+        if (reviewScans.ownsHandle(admission.handle)) { reviewScans.cancelHandle(admission.handle); return }
         runCatching {
             rustAdmission.dispatch(rustAdmission.ticket()) { NativeBridge.call(
                 JSONObject()
@@ -450,7 +524,9 @@ open class MainActivity : FlutterActivity() {
     }
 
     internal fun releaseCamera(admission: CameraAdmission) {
-        cameraAdmissions.release(admission)
+        if (cameraAdmissions.release(admission) && reviewScans.ownsHandle(admission.handle)) {
+            reviewScans.cancelHandle(admission.handle)
+        }
     }
 
     private fun observeNativeCall(payload: ByteArray, response: ByteArray) {

@@ -60,11 +60,13 @@ private class ManualVaultAuthenticator : VaultAuthenticator {
         }
     }
     val prompts = mutableListOf<Prompt>()
+    val reasons = mutableListOf<String>()
     var cancelCallsBack = false
     var succeedSynchronously = false
     override fun authenticate(
         cipher: Cipher, reason: String, success: (Cipher?) -> Unit, failure: (VaultFailureCode) -> Unit,
     ): AutoCloseable = Prompt(cipher, success, failure, cancelCallsBack).also {
+        reasons.add(reason)
         prompts.add(it)
         if (succeedSynchronously) success(cipher)
     }
@@ -122,6 +124,17 @@ class VaultCoordinatorTest {
         val coordinator = AndroidVaultCoordinator({ store }, admission, auth, scheduler, sessions) {
             cameras.invalidate()?.invoke()
         }
+        var foreground = true
+        var registerSucceeds = true
+        var registerThrows = false
+        var revocations = 0
+        val reviewScans = AndroidVaultReviewScan(coordinator, scheduler, { foreground }, { cameras.hasOwner }, { handle ->
+            admission.transition {
+                if (registerThrows) throw IllegalStateException()
+                registerSucceeds && cameras.beginScan(handle)
+            }
+        }, { handle -> admission.transition { cameras.clearHandle(handle)?.invoke() } },
+            { handle -> admission.transition { native.cancelHandle(handle) } }, { revocations++ })
         val results = mutableListOf<Result<ByteArray?>>()
         init { coordinator.resume() }
 
@@ -352,6 +365,408 @@ class VaultCoordinatorTest {
         f.scheduler.drain()
         assertFalse(f.coordinator.isBusy)
         assertEquals(1, f.results.size)
+    }
+
+    @Test fun reviewScanTransfersAfterProtectedReadCleanupWithoutResetOrSigning() {
+        val f = fixture()
+        f.existingVault()
+        f.coordinator.beginReviewScan { f.results.add(it) }
+        f.scheduler.drain()
+        assertEquals("Authenticate to review a request for this account.", f.auth.reasons.single())
+        assertEquals(0, f.native.scans)
+        f.success()
+        val borrowed = f.results.single().getOrThrow()!!
+        val owned = borrowed.copyOf()
+        val hex = owned.joinToString("") { "%02x".format(it) }
+        assertEquals(32, borrowed.size)
+        assertTrue(f.coordinator.isBusy)
+        assertTrue(f.cameras.beginScan(hex))
+        var transferred: Result<Unit>? = null
+        f.coordinator.transferReviewScan(owned) { transferred = it }
+        assertNull(transferred)
+        assertTrue(f.coordinator.isBusy)
+        assertTrue(borrowed.all { it == 0.toByte() })
+        f.scheduler.drain()
+        assertTrue(transferred!!.isSuccess)
+        assertFalse(f.coordinator.isBusy)
+        assertArrayEquals(owned, f.native.activeScan)
+        assertNotNull(f.cameras.reserve(1, hex))
+        assertEquals(0, f.sessions.resets)
+        assertEquals(0, f.sessions.begins)
+        assertEquals(0, f.native.exports)
+        assertEquals(0, f.native.signatures)
+        assertTrue(f.native.cancelledHandles.isEmpty())
+    }
+
+    @Test fun deniedReviewScanNeverDecryptsOrAdopts() {
+        val f = fixture()
+        f.existingVault()
+        f.coordinator.beginReviewScan { f.results.add(it) }
+        f.scheduler.drain()
+        f.auth.prompts.single().failure(VaultFailureCode.DENIED)
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.DENIED, f.failure())
+        assertEquals(0, f.native.scans)
+        assertEquals(0, f.sessions.resets)
+    }
+
+    @Test fun cancellationInsideScanAdoptionBlocksReplacementUntilExactCleanup() {
+        val f = fixture()
+        f.existingVault()
+        f.coordinator.beginReviewScan { f.results.add(it) }
+        f.scheduler.drain()
+        var cleanup: Result<Unit>? = null
+        var replacement: Result<ByteArray?>? = null
+        f.native.afterScan = {
+            f.scheduler.mainNow {
+                f.coordinator.cancel { cleanup = it }
+                f.coordinator.beginReviewScan { replacement = it }
+                assertNull(cleanup)
+                assertNotNull(f.native.activeScan)
+                assertTrue(f.coordinator.isBusy)
+            }
+        }
+        f.success()
+        assertEquals(VaultFailureCode.BUSY, (replacement!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(cleanup!!.isSuccess)
+        assertEquals(VaultFailureCode.CANCELLED, f.failure())
+        assertNull(f.native.activeScan)
+        assertEquals(1, f.native.cancelledHandles.size)
+        assertEquals(0, f.sessions.resets)
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun lateScanMainCallbackCannotPublishAfterBackgroundOrOriginalDeadline() {
+        for (background in listOf(false, true)) {
+            val f = fixture()
+            f.existingVault()
+            f.coordinator.beginReviewScan { f.results.add(it) }
+            f.scheduler.drain()
+            f.auth.prompts.single().let { it.success(it.cipher) }
+            f.scheduler.workerOne()
+            assertNotNull(f.native.activeScan)
+            assertTrue(f.results.isEmpty())
+            if (background) { f.coordinator.pause(); f.coordinator.resume() }
+            else f.scheduler.clock += 120_000
+            f.scheduler.drain()
+            assertEquals(if (background) VaultFailureCode.CANCELLED else VaultFailureCode.EXPIRED, f.failure())
+            assertNull(f.native.activeScan)
+            assertEquals(1, f.native.cancelledHandles.size)
+            assertEquals(0, f.sessions.resets)
+        }
+    }
+
+    @Test fun failedScanRegistrationCanCancelTheRetainedOwnerBeforeRetry() {
+        val f = fixture()
+        f.existingVault()
+        f.coordinator.beginReviewScan { f.results.add(it) }
+        f.scheduler.drain()
+        f.success()
+        val old = f.results.single().getOrThrow()!!
+        var cleanup: Result<Unit>? = null
+        f.coordinator.cancel { cleanup = it }
+        assertTrue(old.all { it == 0.toByte() })
+        assertNull(cleanup)
+        f.scheduler.drain()
+        assertTrue(cleanup!!.isSuccess)
+        assertNull(f.native.activeScan)
+        f.coordinator.beginReviewScan { f.results.add(it) }
+        f.scheduler.drain()
+        f.success()
+        val replacement = f.results.last().getOrThrow()!!.copyOf()
+        var stale: Result<Unit>? = null
+        f.coordinator.transferReviewScan(ByteArray(32) { 1 }) { stale = it }
+        assertEquals(VaultFailureCode.CANCELLED, (stale!!.exceptionOrNull() as VaultFailure).code)
+        assertArrayEquals(replacement, f.native.activeScan)
+        assertTrue(f.coordinator.isBusy)
+    }
+
+    @Test fun failedExactScanCleanupLatchesStorageFaultWithoutGlobalReset() {
+        for (throws in listOf(false, true)) {
+            val f = fixture()
+            f.existingVault()
+            f.coordinator.beginReviewScan { f.results.add(it) }
+            f.scheduler.drain()
+            f.success()
+            f.native.cancelStatus = 9
+            f.native.cancelThrows = throws
+            var cleanup: Result<Unit>? = null
+            f.coordinator.cancel { cleanup = it }
+            f.scheduler.drain()
+            assertEquals(VaultFailureCode.STORAGE, (cleanup!!.exceptionOrNull() as VaultFailure).code)
+            assertTrue(f.coordinator.hasCleanupFault)
+            f.coordinator.exportAccount { f.results.add(it) }
+            assertEquals(VaultFailureCode.STORAGE, (f.results.last().exceptionOrNull() as VaultFailure).code)
+            assertEquals(0, f.sessions.resets)
+        }
+    }
+
+    @Test fun unknownScanDeliveryLatchesFaultBeforeReplacement() {
+        val f = fixture()
+        f.existingVault()
+        f.native.scanThrows = true
+        f.coordinator.beginReviewScan { f.results.add(it) }
+        f.scheduler.drain()
+        f.success()
+        assertEquals(VaultFailureCode.STORAGE, f.failure())
+        assertTrue(f.coordinator.hasCleanupFault)
+        assertEquals(0, f.sessions.resets)
+        assertNotNull(f.native.activeScan)
+    }
+
+    @Test fun reviewScanChannelSchemaAcceptsOnlyExactVersionAndOpaqueId() {
+        val id = "ab".repeat(32)
+        assertEquals(id, VaultReviewScanRequest.parse(mapOf("version" to 1, "id" to id)))
+        for (arguments in listOf(null, mapOf("version" to 1L, "id" to id),
+            mapOf("version" to 2, "id" to id), mapOf("version" to 1, "id" to id.uppercase()),
+            mapOf("version" to 1, "id" to "ab"), mapOf("version" to 1, "id" to id, "account" to ByteArray(80)))) {
+            assertNull(VaultReviewScanRequest.parse(arguments))
+        }
+    }
+
+    @Test fun nativeScanOwnerRetainsTheSameRequestAfterCameraCompletes() {
+        val f = fixture()
+        f.existingVault()
+        val id = "ab".repeat(32)
+        var result: Result<String>? = null
+        f.reviewScans.start(id) { result = it }
+        f.scheduler.drain()
+        f.success()
+        val handle = result!!.getOrThrow()
+        assertFalse(f.coordinator.isBusy)
+        assertTrue(f.reviewScans.hasOwner)
+        assertTrue(f.reviewScans.allowsCamera(handle))
+        assertFalse(f.reviewScans.allowsCamera("ee".repeat(32)))
+        val camera = f.cameras.reserve(1, handle)!!
+        assertTrue(f.reviewScans.completeReview(handle) { f.cameras.complete(camera) })
+        assertFalse(f.reviewScans.allowsCamera(handle))
+        assertTrue(f.reviewScans.hasOwner)
+        var stale: Result<Boolean>? = null
+        f.reviewScans.cancel("cd".repeat(32)) { stale = it }
+        assertFalse(stale!!.getOrThrow())
+        assertTrue(f.reviewScans.hasOwner)
+        assertNotNull(f.native.activeScan)
+        var closed: Result<Boolean>? = null
+        f.reviewScans.cancel(id) { closed = it }
+        assertTrue(closed!!.getOrThrow())
+        assertFalse(f.reviewScans.hasOwner)
+        assertNull(f.native.activeScan)
+        assertEquals(1, f.revocations)
+        assertEquals(0, f.sessions.resets)
+        assertEquals(0, f.native.exports)
+        assertEquals(0, f.native.signatures)
+        assertEquals(1, f.native.cancelledHandles.size)
+    }
+
+    @Test fun scanOwnerRejectsAnotherStartAndPreservesCurrentRequestOnStaleId() {
+        val f = fixture()
+        f.existingVault()
+        val id = "ab".repeat(32)
+        var first: Result<String>? = null
+        f.reviewScans.start(id) { first = it }
+        f.scheduler.drain()
+        f.success()
+        var second: Result<String>? = null
+        f.reviewScans.start("cd".repeat(32)) { second = it }
+        assertEquals(VaultFailureCode.BUSY, (second!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.reviewScans.allowsCamera(first!!.getOrThrow()))
+        assertEquals(1, f.native.scans)
+        assertTrue(f.native.cancelledHandles.isEmpty())
+    }
+
+    @Test fun failedCameraRegistrationCleansExactScanAndReportsOnce() {
+        for (throws in listOf(false, true)) {
+            val f = fixture()
+            f.existingVault()
+            f.registerSucceeds = false
+            f.registerThrows = throws
+            val replies = mutableListOf<Result<String>>()
+            f.reviewScans.start("ab".repeat(32)) { replies.add(it) }
+            f.scheduler.drain()
+            f.success()
+            assertEquals(VaultFailureCode.NATIVE, (replies.single().exceptionOrNull() as VaultFailure).code)
+            assertFalse(f.reviewScans.hasOwner)
+            assertNull(f.native.activeScan)
+            assertFalse(f.coordinator.isBusy)
+            assertFalse(f.reviewScans.hasCleanupFault)
+            assertEquals(0, f.sessions.resets)
+        }
+    }
+
+    @Test fun cancellingScanTransferWaitsForDrainAndNeverPublishesHandle() {
+        val f = fixture()
+        f.existingVault()
+        val id = "ab".repeat(32)
+        val replies = mutableListOf<Result<String>>()
+        f.reviewScans.start(id) { replies.add(it) }
+        f.scheduler.drain()
+        f.auth.prompts.single().let { it.success(it.cipher) }
+        f.scheduler.workerOne()
+        f.scheduler.mainOne()
+        assertTrue(f.coordinator.isBusy)
+        assertNotNull(f.native.activeScan)
+        var cancelled: Result<Boolean>? = null
+        f.reviewScans.cancel(id) { cancelled = it }
+        assertNull(cancelled)
+        assertTrue(replies.isEmpty())
+        assertTrue(f.reviewScans.hasOwner)
+        var second: Result<String>? = null
+        f.reviewScans.start("cd".repeat(32)) { second = it }
+        assertEquals(VaultFailureCode.BUSY, (second!!.exceptionOrNull() as VaultFailure).code)
+        f.scheduler.drain()
+        assertTrue(cancelled!!.getOrThrow())
+        assertEquals(VaultFailureCode.CANCELLED, (replies.single().exceptionOrNull() as VaultFailure).code)
+        assertNull(f.native.activeScan)
+        assertFalse(f.reviewScans.hasOwner)
+        assertEquals(0, f.sessions.resets)
+    }
+
+    @Test fun scanOwnerCleansLateAdoptionAfterInterruptAndBlocksReplacement() {
+        val f = fixture()
+        f.existingVault()
+        val replies = mutableListOf<Result<String>>()
+        f.reviewScans.start("ab".repeat(32)) { replies.add(it) }
+        f.scheduler.drain()
+        f.native.afterScan = {
+            f.scheduler.mainNow {
+                f.foreground = false
+                f.reviewScans.interrupt()
+                f.coordinator.pause()
+                assertTrue(f.reviewScans.hasOwner)
+                assertTrue(replies.isEmpty())
+            }
+        }
+        f.success()
+        assertEquals(VaultFailureCode.CANCELLED, (replies.single().exceptionOrNull() as VaultFailure).code)
+        assertNull(f.native.activeScan)
+        assertFalse(f.reviewScans.hasOwner)
+        assertEquals(1, f.native.cancelledHandles.size)
+        assertEquals(0, f.sessions.resets)
+    }
+
+    @Test fun originalScanDeadlineIsCheckedAfterTransferWithoutWaitingForTimer() {
+        val f = fixture()
+        f.existingVault()
+        val replies = mutableListOf<Result<String>>()
+        f.reviewScans.start("ab".repeat(32)) { replies.add(it) }
+        f.scheduler.drain()
+        f.auth.prompts.single().let { it.success(it.cipher) }
+        f.scheduler.workerOne()
+        f.scheduler.mainOne()
+        f.scheduler.clock += 120_000
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.EXPIRED, (replies.single().exceptionOrNull() as VaultFailure).code)
+        assertFalse(f.reviewScans.hasOwner)
+        assertNull(f.native.activeScan)
+        assertEquals(0, f.sessions.resets)
+    }
+
+    @Test fun nativeTimerCancelsUnattachedScanAndReviewedRequestAtOriginalDeadline() {
+        for (reviewed in listOf(false, true)) {
+            val f = fixture()
+            f.existingVault()
+            var result: Result<String>? = null
+            f.reviewScans.start("ab".repeat(32)) { result = it }
+            f.scheduler.drain()
+            f.success()
+            val handle = result!!.getOrThrow()
+            if (reviewed) {
+                val camera = f.cameras.reserve(1, handle)!!
+                assertTrue(f.reviewScans.completeReview(handle) { f.cameras.complete(camera) })
+            }
+            f.scheduler.clock += 120_000
+            assertFalse(f.reviewScans.allowsCamera(handle))
+            f.scheduler.timers.first().fire()
+            f.scheduler.drain()
+            assertFalse(f.reviewScans.hasOwner)
+            assertNull(f.native.activeScan)
+            assertEquals(1, f.revocations)
+        }
+    }
+
+    @Test fun failedHandleDeliveryCancelsTransferredOwnerAndCamera() {
+        val f = fixture()
+        f.existingVault()
+        var callbackCount = 0
+        f.reviewScans.start("ab".repeat(32)) { result ->
+            result.getOrThrow()
+            callbackCount++
+            throw IllegalStateException()
+        }
+        f.scheduler.drain()
+        f.success()
+        assertEquals(1, callbackCount)
+        assertNull(f.native.activeScan)
+        assertFalse(f.reviewScans.hasOwner)
+        assertFalse(f.reviewScans.hasCleanupFault)
+        assertEquals(1, f.revocations)
+        assertEquals(0, f.sessions.resets)
+    }
+
+    @Test fun nativeScanCleanupFaultBlocksRetryAfterTransfer() {
+        val f = fixture()
+        f.existingVault()
+        var started: Result<String>? = null
+        val id = "ab".repeat(32)
+        f.reviewScans.start(id) { started = it }
+        f.scheduler.drain()
+        f.success()
+        assertTrue(started!!.isSuccess)
+        f.native.cancelStatus = 9
+        var cleanup: Result<Boolean>? = null
+        f.reviewScans.cancel(id) { cleanup = it }
+        assertEquals(VaultFailureCode.STORAGE, (cleanup!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.reviewScans.hasCleanupFault)
+        var retry: Result<String>? = null
+        f.reviewScans.start("cd".repeat(32)) { retry = it }
+        assertEquals(VaultFailureCode.STORAGE, (retry!!.exceptionOrNull() as VaultFailure).code)
+        assertNotNull(f.native.activeScan)
+        assertEquals(0, f.sessions.resets)
+    }
+
+    @Test fun existingCameraOwnerRejectsProtectedScanWithoutInvalidatingAnything() {
+        val f = fixture()
+        f.existingVault()
+        val handle = "ee".repeat(32)
+        assertTrue(f.cameras.beginScan(handle))
+        val camera = f.cameras.reserve(1, handle)!!
+        var closes = 0
+        assertTrue(f.cameras.attach(camera) { closes++ })
+        var result: Result<String>? = null
+        f.reviewScans.start("ab".repeat(32)) { result = it }
+        assertEquals(VaultFailureCode.BUSY, (result!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.cameras.isActive(camera))
+        assertEquals(0, closes)
+        assertTrue(f.auth.prompts.isEmpty())
+        assertEquals(0, f.native.scans)
+        assertFalse(f.reviewScans.hasOwner)
+    }
+
+    @Test fun finalCameraHandoffFailureImmediatelyRetiresTheExactRequest() {
+        for (deadline in listOf(false, true)) {
+            val f = fixture()
+            f.existingVault()
+            var result: Result<String>? = null
+            f.reviewScans.start("ab".repeat(32)) { result = it }
+            f.scheduler.drain()
+            f.success()
+            val handle = result!!.getOrThrow()
+            val camera = f.cameras.reserve(1, handle)!!
+            val completed = f.reviewScans.completeReview(handle) {
+                if (!deadline) false else {
+                    assertTrue(f.cameras.complete(camera))
+                    f.scheduler.clock += 120_000
+                    true
+                }
+            }
+            assertFalse(completed)
+            assertNull(f.native.activeScan)
+            assertFalse(f.cameras.hasOwner)
+            assertFalse(f.reviewScans.hasOwner)
+            assertEquals(1, f.revocations)
+            assertEquals(1, f.native.cancelledHandles.size)
+            assertEquals(0, f.sessions.resets)
+        }
     }
 
     @Test fun signingDisplayIsErasedImmediatelyOnStop() {
