@@ -69,6 +69,21 @@ class E2EMainActivity : MainActivity() {
     internal val testKeys by lazy { E2EVaultKeys(testRoot.resolve("key-marker")) }
     internal var recoveryResult: Result<Unit>? = null
     internal var fileFailure: String? = null
+    internal val inventoryReads = java.util.concurrent.atomic.AtomicInteger()
+
+    internal override fun inspectNativeInventory(): AndroidVaultInventory {
+        inventoryReads.incrementAndGet()
+        val path = testRoot.resolve("vault/vault.bin")
+        return inspectVaultInventory(testKeys, { Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) }, { inspectAndroidVaultHeader(path) })
+    }
+
+    internal override fun inspectCapabilities(): Map<String, Any> = mapOf(
+        "platform" to "android", "status" to "available", "physicalValidation" to false,
+        "details" to listOf("Synthetic test adapter. No Keystore or authentication evidence."),
+        "profiles" to listOf(mapOf("id" to "android-strongbox", "status" to "available",
+            "securityLevel" to "strongbox", "hardwareAuthentication" to true,
+            "reason" to "Synthetic test adapter only.")),
+    )
 
     internal override fun createNativeVault(admission: AndroidRustAdmission, onAdmission: () -> Unit): AndroidVaultCoordinator {
         val native = object : VaultNativeAccess {

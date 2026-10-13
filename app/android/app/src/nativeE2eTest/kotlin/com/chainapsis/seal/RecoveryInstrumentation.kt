@@ -12,6 +12,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
+import android.view.accessibility.AccessibilityNodeInfo
 import java.nio.file.Files
 import java.io.ByteArrayOutputStream
 import org.json.JSONObject
@@ -21,11 +22,22 @@ import org.json.JSONObject
 class RecoveryInstrumentation : Instrumentation() {
     private var stage = "startup"
     private var currentActivity: E2EMainActivity? = null
-    override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); start() }
+    private var appFlow = false
+    override fun onCreate(arguments: Bundle?) {
+        super.onCreate(arguments)
+        appFlow = arguments?.getString("lane") == "app"
+        start()
+    }
 
     override fun onStart() {
         val report = Bundle()
         try {
+            if (appFlow) {
+                check(targetContext.packageName == "com.chainapsis.seal.e2e")
+                val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
+                Files.deleteIfExists(root.resolve("vault/vault.bin"))
+                Files.deleteIfExists(root.resolve("key-marker"))
+            }
             val activity = startActivitySync(Intent(targetContext, E2EMainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
             currentActivity = activity
@@ -37,7 +49,9 @@ class RecoveryInstrumentation : Instrumentation() {
             verifyInventoryHeaders(activity)
             stage = "recovery draft ownership"
             verifyDraftOwnership()
-            mainNow {
+            if (appFlow) {
+                verifyAppNavigation(activity)
+            } else mainNow {
                 activity.nativeVault.cancel()
                 Files.deleteIfExists(activity.testRoot.resolve("vault/vault.bin"))
                 Files.deleteIfExists(activity.testRoot.resolve("key-marker"))
@@ -69,8 +83,15 @@ class RecoveryInstrumentation : Instrumentation() {
             click(activity, "Protect vault")
             allow(activity)
             stage = "persist confirmed restoration"
-            await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
-            mainNow { activity.recoveryResult!!.getOrThrow() }
+            if (appFlow) {
+                awaitFlutter("Vault locked")
+                check(activity.inventoryReads.get() >= 5)
+                mainNow { check(!activity.nativeVault.isBusy && activity.recoveryResult == null) }
+                report.putBoolean("flutterRecoveryFlow", true)
+            } else {
+                await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
+                mainNow { activity.recoveryResult!!.getOrThrow() }
+            }
 
             var account: ByteArray? = null
             stage = "explicit viewing-key export"
@@ -133,6 +154,68 @@ class RecoveryInstrumentation : Instrumentation() {
             report.putString("stream", "Native recovery component failed: ${error.javaClass.simpleName} ${(error as? VaultFailure)?.code?.name ?: ""} during $stage at ${location?.methodName}:${location?.lineNumber}; file ${currentActivity?.fileFailure ?: "none"}\n")
             finish(Activity.RESULT_CANCELED, report)
         }
+    }
+
+    private fun verifyAppNavigation(activity: E2EMainActivity) {
+        stage = "Flutter bootstrap and preparation"
+        clickFlutter("Get started")
+        for (title in listOf("Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space")) {
+            clickFlutter(title)
+        }
+        clickFlutter("Check device protection")
+        clickFlutter("Inspect protection")
+        stage = "Flutter creation launch and native cancellation"
+        clickFlutter("Create vault")
+        await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
+        click(activity, "Cancel")
+        awaitFlutter("Vault setup cancelled.")
+        stage = "Flutter restoration launch"
+        clickFlutter("Restore recovery phrase")
+        await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
+    }
+
+    private fun flutterNode(label: String): AccessibilityNodeInfo? {
+        val root = uiAutomation.rootInActiveWindow ?: return null
+        fun matches(node: AccessibilityNodeInfo) = sequenceOf(node.text, node.contentDescription)
+            .filterNotNull().any { it.toString().lineSequence().any { line -> line == label } }
+        fun visit(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+            if (matches(node)) return node
+            repeat(node.childCount) { node.getChild(it)?.let { child -> visit(child)?.let { found -> return found } } }
+            return null
+        }
+        return visit(root)
+    }
+
+    private fun awaitFlutter(label: String) {
+        repeat(300) {
+            if (flutterNode(label) != null) return
+            Thread.sleep(50)
+        }
+        error("Flutter screen deadline exceeded for public label $label")
+    }
+
+    private fun clickFlutter(label: String) {
+        stage = "Flutter action: $label"
+        repeat(40) {
+            var node = flutterNode(label)
+            if (node != null) {
+                while (node != null) {
+                    if (node.isEnabled && node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                        Thread.sleep(150)
+                        return
+                    }
+                    node = node.parent
+                }
+            }
+            fun scroll(node: AccessibilityNodeInfo): Boolean {
+                if (node.isScrollable && node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) return true
+                repeat(node.childCount) { node.getChild(it)?.let { if (scroll(it)) return true } }
+                return false
+            }
+            uiAutomation.rootInActiveWindow?.let { scroll(it) }
+            Thread.sleep(200)
+        }
+        error("Flutter action unavailable for public label $label")
     }
 
     private fun mainNow(body: () -> Unit) {

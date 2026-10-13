@@ -29,6 +29,7 @@ def main():
     parser.add_argument("--serial", required=True, help="task-owned emulator-NNNN serial")
     parser.add_argument("--avd", required=True, help="expected task-owned AVD name")
     parser.add_argument("--skip-build", action="store_true")
+    parser.add_argument("--app-flow", action="store_true", help="drive actual Flutter setup and native recovery through app controls")
     args = parser.parse_args()
     if re.fullmatch(r"emulator-[0-9]+", args.serial) is None:
         raise RuntimeError("This lane refuses physical devices")
@@ -45,7 +46,7 @@ def main():
     if run(target + ["shell", "settings", "get", "global", "airplane_mode_on"]).strip() != "1":
         raise RuntimeError("Prepare this test emulator in airplane mode before running")
 
-    output = ROOT / "artifacts/android-recovery"
+    output = ROOT / ("artifacts/android-app-recovery" if args.app_flow else "artifacts/android-recovery")
     output.mkdir(parents=True, exist_ok=True)
     if not args.skip_build:
         with (output / "build.log").open("w") as log:
@@ -60,7 +61,7 @@ def main():
             raise RuntimeError("APK package is outside the isolated test lane")
         run(target + ["install", "-r", apk])
 
-    raw = run(target + ["shell", "am", "instrument", "-r", "-w",
+    raw = run(target + ["shell", "am", "instrument", "-r", "-w", "-e", "lane", "app" if args.app_flow else "component",
                        PACKAGE + ".test/com.chainapsis.seal.RecoveryInstrumentation"], timeout=180)
     (output / "instrumentation.txt").write_text(raw)
     if not re.search(r"^INSTRUMENTATION_CODE: -1\s*$", raw, re.MULTILINE):
@@ -83,7 +84,7 @@ def main():
                         "verify-vault-response", response_path], timeout=180)
     (output / "verification.json").write_text(verification)
     report = {
-        "schema": "seal.android-native-recovery-component.v1",
+        "schema": "seal.android-app-recovery.v1" if args.app_flow else "seal.android-native-recovery-component.v1",
         "status": "pass",
         "emulator": {"serial": args.serial, "avd": args.avd,
                      "sdk": run(target + ["shell", "getprop", "ro.build.version.sdk"]).strip(),
@@ -99,8 +100,14 @@ def main():
                            "runtime network isolation or device air gap"],
         "syntheticCustodyOnly": True,
     }
+    if args.app_flow:
+        if not re.search(r"^INSTRUMENTATION_RESULT: flutterRecoveryFlow=true\s*$", raw, re.MULTILINE):
+            raise RuntimeError("No successful actual Flutter recovery flow acknowledgement")
+        report["verified"].remove("modal touch isolation")
+        report["verified"] += ["Flutter bootstrap and preparation", "Flutter exact-profile launch channel", "native creation cancellation returned to Flutter", "native restoration completion returned to locked Flutter Home", "fresh post-recovery inventory"]
+        report["notEstablished"] = ["real Keystore or OS authentication", "whole-app signing E2E", "camera QR exchange", "physical custody or offline distribution", "runtime network isolation or device air gap"]
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
-    print("Android native recovery component passed; synthetic custody only.")
+    print("Android Flutter recovery flow passed; synthetic custody only." if args.app_flow else "Android native recovery component passed; synthetic custody only.")
     print(f"Evidence: {output / 'report.json'}")
 
 
