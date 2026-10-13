@@ -1,6 +1,6 @@
 # Private Vizor integration bundle
 
-This directory is the durable, private input to the Vizor integration workflow. The first bundle contains an independent canonical account decoder and bounded owned UR scan, public cross-implementation vectors and tests. It has a paired manifest, full-index patch, guarded remote-free development checkout and executable reproduction verifier. Its scope is `independent-account-codec`. Application account import/birthday/bootstrap/UI and transaction execution remain outstanding.
+This directory is the durable, private input to the Vizor integration workflow. Two patches implement an independent account codec, native owned UR sessions, atomic account/binding storage, Flutter bootstrap/import recovery and unsupported-operation gates. The bundle has public interoperability vectors, a paired manifest, guarded remote-free assemblies and an executable verifier. Its scope is `account-storage-and-operation-gates`. Scanning/birthday onboarding and transaction execution remain outstanding.
 
 ## Bundle shape
 
@@ -11,6 +11,7 @@ integration/vizor/
   README.md
   pairing.toml
   patches/0001-*.patch
+  patches/0002-*.patch
 ```
 
 `pairing.toml` has this strict schema. The placeholder values below are documentation, not a usable manifest.
@@ -60,7 +61,7 @@ The push guard prevents an ordinary accidental push and pins the local hook path
 
 Materialization only assembles source. It reports the manifest's PoC and Vizor verification commands but does not execute them. Running those commands, collecting results and accepting the integration remain a separate workflow.
 
-## Verify the account-codec bundle
+## Verify the account-storage bundle
 
 The verifier uses the canonical manifest and a new output directory below private ignored artifacts:
 
@@ -70,9 +71,9 @@ bash scripts/verify-vizor-integration.sh \
   --output /Users/rowan/keplr-workspace/vizor-offline-wallet-poc/artifacts/companion-account-run
 ```
 
-Each invocation requires a new output path. The development checkout is already populated and is never reused as a materialization destination. The runner assembles pinned PoC and patched Vizor, verifies all 20 protocol, 22 host, 19 named companion and 26 adjacent Keystone codec tests, and regenerates both public account vectors. Original envelopes, pinned vectors and the private Vizor copy must match exactly. Atomic `report.json` records scope, revisions, tree, patch/vector/compiler/verifier hashes, test names/log hashes, source preservation and verified push guards. A zero-test or skipped-test result fails.
+Each invocation requires a new output path. The development checkout is already populated and is never reused as a materialization destination. The runner verifies 229 tests from pinned assemblies: 20 protocol, 22 host, 31 named companion, 26 Keystone, 46 account-key, 54 voting API, 8 voting-session and 22 Gift Card input tests. It regenerates both public account vectors. Original envelopes, pinned vectors and the private Vizor copy must match exactly. Atomic `report.json` records scope, revisions, tree, patch/vector/compiler/verifier hashes, test names/log hashes, source preservation and verified push guards. A zero-test or skipped-test result fails.
 
-By default builds use new targets. Optional `--reuse-cache` reuses only private ignored Cargo targets and records the choice. This is not a clean rebuild claim. Cargo offline mode limits dependency resolution; it does not provide an OS network sandbox. No application pairing, transaction submission or physical-device acceptance follows from an account-codec pass.
+By default builds use new targets. Optional `--reuse-cache` reuses only private ignored Cargo targets and records the choice. This is not a clean rebuild claim. Cargo offline mode limits dependency resolution; it does not provide an OS network sandbox. Flutter checks run separately. No onboarding/camera pairing, transaction submission or physical-device acceptance follows from this pass. The account-storage and operation contract is specified in [COMPANION_INTEGRATION.md](../../docs/COMPANION_INTEGRATION.md).
 
 `fixtures/companion-account/vectors.json` originates in the PoC's independent protocol implementation. The companion has a test-only copy, not a dependency on the PoC decoder. Regenerate with `seal-test-host companion-account-vectors <destination.json>` from the paired PoC revision. The fingerprint is untrusted derivation metadata; current pairing policy is testnet/account zero with capabilities 3.
 

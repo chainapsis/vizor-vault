@@ -1,6 +1,6 @@
 # Private Vizor Companion Integration Contract
 
-This specification defines private source storage, reproduction and companion acceptance. The first private bundle implements an independent bounded account-export decoder and owned UR scan, with public cross-implementation vectors, a paired manifest, full-index patch, guarded local assemblies and an executable verification runner. Application account import, birthday selection, persistence/bootstrap, UI routing and transaction execution remain unconnected. This bundle's accepted scope is `independent-account-codec`.
+This specification defines private source storage, reproduction and companion acceptance. The private bundle implements an independent bounded account-export decoder, native owned UR sessions, atomic account import and metadata storage, and Flutter account models, bootstrap and interrupted-import recovery. Unsupported transaction operations fail closed. The two full-index patches have public interoperability vectors, a paired manifest, guarded local assemblies and an executable verifier. Its scope is `account-storage-and-operation-gates`. Account-scanning onboarding, birthday UI and transaction execution remain outstanding.
 
 ## Source storage and confidentiality
 
@@ -11,6 +11,7 @@ integration/vizor/
   README.md
   pairing.toml
   patches/0001-*.patch
+  patches/0002-*.patch
 scripts/materialize-vizor-integration.py
 scripts/test-vizor-materializer.py
 scripts/verify-vizor-integration.sh
@@ -45,20 +46,20 @@ It initializes a standalone destination with no remote, disables inherited Git c
 
 Materialization is distinct from integration verification. The command prints the manifest's explicit PoC and Vizor test commands but never executes them or claims their results.
 
-The verifier assembles the exact pinned PoC and patched Vizor in a new private `artifacts/` directory. It executes only the bounded manifest's locked offline Cargo tests and the pinned public vector generator, without shell evaluation. Current checks require all 20 protocol, 22 host, 19 named companion and 26 adjacent Keystone codec tests, with no failed or skipped case. An exit code with zero matching tests cannot pass. Generated vectors must match both the pinned PoC and private Vizor copy byte for byte, and each envelope must match its original fixture.
+The verifier assembles the exact pinned PoC and patched Vizor in a new private `artifacts/` directory. It executes only the manifest's locked offline Cargo tests and pinned public vector generator, without shell evaluation. The contract requires 229 tests: 20 protocol, 22 host, 31 named companion, 26 Keystone, 46 account-key, 54 voting API, 8 voting-session and 22 Gift Card input tests. No case may fail or be skipped. A zero-test result cannot pass. Generated vectors must match both the pinned PoC and private Vizor copy byte for byte, and each envelope must match its original fixture.
 
 The receipt records the manifest, ordered patch hashes, observed PoC revision/tree, resulting Vizor tree, exact toolchain paths/versions/hashes, verifier source hashes, commands, test names and log hashes. Checks reverify remote-free assemblies, their push guards, unchanged source state and bundle inputs. Unexpected Cargo configuration or a changed compiler executable fails verification. Reports are published atomically; failures and interruptions retain a failed or incomplete record.
 
 The default uses new build directories. Explicit `--reuse-cache` uses only private ignored caches and records that choice; it is not source-only rebuild evidence. Cargo's offline dependency mode does not sandbox test/build process networking. Cargo searches ancestor workspaces, so the PoC excludes `artifacts` from its workspace; a metadata regression verifies that assembled Vizor retains its own workspace, lockfile, patch tables and profiles. See the [Cargo workspace reference](https://doc.rust-lang.org/cargo/reference/workspaces.html#the-members-and-exclude-fields).
 
-Generated records stay in ignored `artifacts/`; source, tests, patch series and the manifest carry the repeatable contract in the private repository. Local-only goal and review notes are not reproduction inputs. The bounded pass does not establish application pairing, transaction execution, a complete audit or physical acceptance.
+Generated records stay in ignored `artifacts/`; source, tests, patch series and the manifest carry the repeatable contract in the private repository. Local-only goal and review notes are not reproduction inputs. Flutter regression checks run separately from this Cargo verifier. A bounded pass does not establish onboarding/camera pairing, transaction execution, a complete audit or physical acceptance.
 
 ## Account and protocol boundary
 
-The first integration base is `857c047c6bb7de47f41025e7b8f47ab950b73bb4`. The independent account codec adds no application import or signing API. The following requirements remain for the pairing and transaction slices:
+The integration base is `857c047c6bb7de47f41025e7b8f47ab950b73bb4`. The current account-storage slice enforces the following contract; transaction requirements remain for the next slice:
 
 - PoC `AccountExport` carries network, account index, seed fingerprint, UFVK, capabilities and account commitment, but no birthday height. Vizor hardware account import requires a birthday. The initial pairing design reuses Vizor's birthday selection after account QR import; automatic birthday import requires an explicit protocol revision. Host input cannot expand signer capabilities.
-- Vizor's Dart/Rust signer kinds and persisted key sources currently distinguish Keystone and Ledger. Add a distinct offline signer kind across import, persistence, bootstrap, account display and send routing. An unknown explicit signer kind must fail closed instead of becoming Keystone or a software account.
+- Dart/Rust signer kinds distinguish Keystone, Ledger, Offline and unavailable. Offline uses the distinct key source `vizor.hardware.offline.v1`. An explicit unknown source remains hardware/unavailable; only an absent native source identifies software. Legacy backfill accepts only Keystone/Ledger and never overwrites an explicit source.
 - Persist advertised protocol/capabilities and commitment with the account in one Rust DB transaction. Recompute the commitment from authoritative DB network/index/UFVK during bootstrap; missing or inconsistent metadata leaves that account unavailable. Deletion removes the metadata in the account's deletion transaction. Secure-store UI metadata cannot widen signer capabilities.
 - Desktop/mobile send and broadcast routes need an offline-signer payload and lifecycle. Reusing Keystone's screen structure is permissible; reusing its incompatible application wire format is not.
 - Match request ID, account commitment, request digest, review binding, exact action set and signature locations to the original pending PCZT. Verify every signature against that PCZT's actual sighash and keys before applying it. Do not trust response hashes or indexes as proof by themselves.
@@ -69,6 +70,22 @@ The initial supported product slice is the reference ordinary Ironwood send desc
 The decoder checks the exact canonical v1 account array, real network-specific UFVK decoding/re-encoding, known capabilities and independently recomputed commitment. Its separate local pairing policy admits only testnet/account zero with capability bits 3. The fingerprint is untrusted derivation metadata outside the account commitment; neither the commitment nor QR framing authenticates a peer. No birthday is inferred.
 
 An owned scan is terminal after completion, error or cancellation. Its original 120-second monotonic lifetime includes the wait before the first frame. It validates the canonical `ur:bytes` wrapper and fountain metadata before fountain ingestion, rejects conflicting primary fragments and mixed sessions, and bounds account envelopes to 1,536 bytes, UFVKs to 1,024 bytes, frames to 4,096 bytes, source parts to 128, sequences to 1,024, unique fragments to 256, attempts to 512 and cumulative input to 512 KiB. Errors and diagnostics exclude the viewing key, fingerprint and account commitment. These software limits have no physical-camera measurement claim.
+
+## Authoritative account storage and operation gates
+
+The native scan API owns a random UUID and Rust `Instant` from open through completion. Dart cannot supply the clock. Cancellation closes only the matching owner; stale calls cannot retire a replacement. A completed payload is re-decoded and admitted again by the dedicated import API. Generic hardware import cannot assign Offline or unavailable identity.
+
+An admitted account is testnet/account zero with capabilities 3. Its birthday must be between 1 and `u32::MAX`; it is supplied separately because AccountExport v1 has none. Account, initial receive address and `ext_vizor_offline_accounts` binding are written in one wallet extension transaction. Metadata insert or account deletion failure rolls back all account-scoped changes. No mnemonic is imported into the online companion.
+
+Bootstrap reads native key source, index, UFVK and metadata from one SQLite snapshot and recomputes the commitment. It checks metadata type and length before allocating the commitment. Missing, malformed or mismatched metadata leaves Offline unavailable; an inspection error blocks startup. Stored Flutter UI metadata grants no capability. Interrupted import validates signer kind, index and verified binding before treating an existing account as recovered. Name, profile and order may be restored from the journal; birthday remains authoritative in the wallet DB, including existing legacy birthday normalization.
+
+This intermediate slice disables all Offline transaction signing. Advertising capability bits does not activate a companion route. Send, Swap/Pay, Gift Card funding, shielding, migration preparation and voting mutation/signature storage reject Offline/unavailable sources before proposal stores, secrets, provider intents, sidecar writes or new network work. Relevant native entries independently re-check the source. Existing signed migration outbox reconciliation and cleanup remain available.
+
+Gift Card receipt spends from its isolated software card wallet; the recipient supplies an address and does not sign the card's spend. An Offline recipient therefore does not bypass the source guard and is not excluded from receipt. Tests use only public synthetic card material with no funds. Native tests keep the confirmed CardInput path gated when the source is relabeled Offline/unavailable; Flutter regression checks verify that an Offline recipient still reaches the isolated card source.
+
+Enabling ordinary Offline signing later requires an operation/profile-specific availability policy. Changing a global Offline flag to available would also release unrelated Swap, Gift Card, voting and migration routes. Each expanded profile must pass its own schema, review, native-owner and independent-host acceptance before exposure.
+
+The separate Flutter lane requires the pinned Flutter SDK and cached locked dependencies. Run `fvm flutter pub get --offline` and `fvm flutter analyze --no-pub`, then the account model/bootstrap/recovery, send, payment-link, migration, swap and voting regressions. Every mobile-targeted test invocation uses `--tags mobile --run-skipped --dart-define=VIZOR_FORM_FACTOR=mobile`. Source checks and widget tests do not establish camera, simulator app flows or physical acceptance.
 
 ## Required integration verification
 
