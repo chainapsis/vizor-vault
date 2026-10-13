@@ -1,15 +1,52 @@
 import Foundation
 
+final class IOSVaultReviewBinding {
+  private var value: SealNativeBinding
+  private let handle: String
+  private var closed = false
+  private init(_ value: SealNativeBinding, handle: String) { self.value = value; self.handle = handle }
+  func matchesHandle(_ handle: String) -> Bool { !closed && self.handle == handle }
+  func matches(_ other: IOSVaultReviewBinding) -> Bool {
+    guard !closed, !other.closed else { return false }
+    return withUnsafeBytes(of: value) { first in withUnsafeBytes(of: other.value) { first.elementsEqual($0) } }
+  }
+  func withBinding<T>(_ body: (SealNativeBinding) -> T) -> T? { closed ? nil : body(value) }
+  func close() {
+    closed = true
+    withUnsafeMutableBytes(of: &value) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+  }
+  deinit { close() }
+
+  static func fromCompleted(_ source: [String: Any], handle: String) -> IOSVaultReviewBinding? {
+    let fields = ["handle", "requestDigest", "reviewHash", "effectHash"]
+    guard Set(source.keys) == Set(fields + ["ok", "review"]),
+          let ok = source["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue,
+          source["review"] is [String: Any], source["handle"] as? String == handle else { return nil }
+    let values = fields.compactMap { source[$0] as? String }
+    guard values.count == 4, values.allSatisfy(IOSQrFrameValidator.isValidHandle) else { return nil }
+    var binding = SealNativeBinding()
+    withUnsafeMutableBytes(of: &binding) { bytes in
+      for (field, value) in values.enumerated() {
+        let hex = Array(value.utf8)
+        func digit(_ value: UInt8) -> UInt8 { value <= 57 ? value - 48 : value - 87 }
+        for index in 0..<32 { bytes[field * 32 + index] = digit(hex[index * 2]) * 16 + digit(hex[index * 2 + 1]) }
+      }
+    }
+    return IOSVaultReviewBinding(binding, handle: handle)
+  }
+}
+
 /// Holds the original request through camera completion and immutable review.
 /// The channel id and viewing handle do not approve spending or authorize a read.
 final class IOSVaultReviewScan {
-  private enum Phase { case preparing, transferring, scanning, reviewing, retiring }
+  private enum Phase { case preparing, transferring, scanning, completing, reviewing, retiring }
   private final class Operation {
     let id: String
     let deadline: TimeInterval
     var phase = Phase.preparing
     var handle: SealNativeToken?
     var hex: String?
+    var binding: IOSVaultReviewBinding?
     var timer: DispatchWorkItem?
     var completion: ((Result<String, IOSVaultFailure>) -> Void)?
     var cleanup: Result<Void, IOSVaultFailure>?
@@ -94,12 +131,15 @@ final class IOSVaultReviewScan {
     return true
   }
 
-  func completeReview(_ handle: String, completeCamera: () -> Bool) -> Bool {
+  func completeReview(_ handle: String, binding: IOSVaultReviewBinding, completeCamera: () -> Bool) -> Bool {
     precondition(Thread.isMainThread)
-    guard let current = operation, current.hex == handle, current.phase == .scanning else { return false }
-    if let failure = activeFailure(current) { retire(current, reason: failure); return false }
+    guard let current = operation, current.hex == handle, current.phase == .scanning else { binding.close(); return false }
+    guard binding.matchesHandle(handle) else { binding.close(); retire(current, reason: .native); return false }
+    if let failure = activeFailure(current) { binding.close(); retire(current, reason: failure); return false }
+    current.binding = binding
+    current.phase = .completing
     guard completeCamera() else { retire(current, reason: .native); return false }
-    guard operation === current, current.phase == .scanning else { return false }
+    guard operation === current, current.phase == .completing else { return false }
     if let failure = activeFailure(current) { retire(current, reason: failure); return false }
     current.phase = .reviewing
     return true
@@ -148,6 +188,8 @@ final class IOSVaultReviewScan {
     guard operation === current, current.phase != .retiring else { return }
     current.phase = .retiring
     current.timer?.cancel()
+    current.binding?.close()
+    current.binding = nil
     // The synchronous shield notification precedes camera shutdown and Flutter.
     revoke(current.id)
     if let hex = current.hex { clearCamera(hex) }

@@ -232,7 +232,11 @@ final class NativeBridge {
           if IOSQrCameraResponse.classify(response) == .terminal {
             let committed: Bool
             if self.reviewScans.ownsHandle(handle) {
-              committed = self.reviewScans.completeReview(handle) { self.cameraAdmissions.complete(admission) }
+              guard let binding = IOSVaultReviewBinding.fromCompleted(value, handle: handle) else {
+                self.reviewScans.cancelHandle(handle)
+                completion(IOSQrCameraResponse.error("camera_native")); return
+              }
+              committed = self.reviewScans.completeReview(handle, binding: binding) { self.cameraAdmissions.complete(admission) }
             } else { committed = self.cameraAdmissions.complete(admission) }
             guard committed else { completion(IOSQrCameraResponse.error("camera_inactive")); return }
           }

@@ -115,7 +115,7 @@ internal class E2EReviewQrView(
                 check(parsed.getBoolean("ok") && parsed.getString("handle") == admission.handle)
                 val final = parsed.has("review")
                 if (final) {
-                    check(index == frames.lastIndex && activity.completeCamera(admission))
+                    check(index == frames.lastIndex && activity.completeCamera(admission, response))
                     closed = true
                     worker.shutdown()
                 } else check(index < frames.lastIndex && parsed.getString("status") in setOf("incomplete", "duplicate"))

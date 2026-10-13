@@ -238,7 +238,7 @@ internal class QrCameraView(
 
     private fun deliverFinal(admission: CameraAdmission, response: ByteArray) {
         mainHandler.post {
-            if (closed || !activity.completeCamera(admission)) {
+            if (closed || !activity.completeCamera(admission, response)) {
                 analyzing.set(false)
                 return@post
             }

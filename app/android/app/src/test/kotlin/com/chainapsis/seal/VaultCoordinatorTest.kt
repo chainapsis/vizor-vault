@@ -159,6 +159,40 @@ class VaultCoordinatorTest {
 
     private fun fixture() = Fixture(temporary.newFolder().toPath())
 
+    private fun reviewBinding(handle: String) = VaultReviewBinding.fromCompleted(mapOf(
+        "ok" to true, "handle" to handle, "review" to emptyMap<String, Any>(),
+        "requestDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32), "effectHash" to "03".repeat(32),
+    ), handle)!!
+
+    @Test fun completedReviewBindingIsExactImmutableAndErasedOnClose() {
+        val handle = "ab".repeat(32)
+        val fields = mutableMapOf<String, Any>("ok" to true, "handle" to handle, "review" to emptyMap<String, Any>(),
+            "requestDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32), "effectHash" to "03".repeat(32))
+        val binding = VaultReviewBinding.fromCompleted(fields, handle)!!
+        val borrowed = binding.withBytes { it }!!
+        fields["requestDigest"] = "04".repeat(32)
+        assertTrue(binding.matches(reviewBinding(handle)))
+        assertFalse(binding.matches(VaultReviewBinding.fromCompleted(fields, handle)!!))
+        assertArrayEquals(ByteArray(32) { 0xab.toByte() } + ByteArray(32) { 1 } + ByteArray(32) { 2 } + ByteArray(32) { 3 }, borrowed)
+        binding.close()
+        assertTrue(borrowed.all { it == 0.toByte() })
+        assertNull(binding.withBytes { it.size })
+        assertFalse(binding.matchesHandle(handle))
+    }
+
+    @Test fun malformedCompletedBindingCannotReachReview() {
+        val handle = "ab".repeat(32)
+        val source = mapOf<String, Any>("ok" to true, "handle" to handle, "review" to emptyMap<String, Any>(),
+            "requestDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32), "effectHash" to "03".repeat(32))
+        for ((key, value) in listOf("ok" to 1, "review" to "invalid", "handle" to handle.uppercase(),
+            "requestDigest" to "a".repeat(63), "reviewHash" to "a".repeat(64) + "\n", "effectHash" to "AB".repeat(32))) {
+            assertNull(VaultReviewBinding.fromCompleted(source + (key to value), handle))
+        }
+        assertNull(VaultReviewBinding.fromCompleted(source + ("extra" to true), handle))
+        assertNull(VaultReviewBinding.fromCompleted(source - "effectHash", handle))
+        assertNull(VaultReviewBinding.fromCompleted(source, "cd".repeat(32)))
+    }
+
     @Test fun nativeBeginPacketCopiesOnlyAnExactSuccessAndErasesInput() {
         val lease = ByteArray(32) { (it + 1).toByte() }
         val packet = ByteBuffer.allocate(36).putInt(0).put(lease).array()
@@ -625,7 +659,7 @@ class VaultCoordinatorTest {
         assertTrue(f.reviewScans.allowsCamera(handle))
         assertFalse(f.reviewScans.allowsCamera("ee".repeat(32)))
         val camera = f.cameras.reserve(1, handle)!!
-        assertTrue(f.reviewScans.completeReview(handle) { f.cameras.complete(camera) })
+        assertTrue(f.reviewScans.completeReview(handle, reviewBinding(handle)) { f.cameras.complete(camera) })
         assertFalse(f.reviewScans.allowsCamera(handle))
         assertTrue(f.reviewScans.hasOwner)
         var stale: Result<Boolean>? = null
@@ -644,6 +678,32 @@ class VaultCoordinatorTest {
         assertEquals(0, f.native.exports)
         assertEquals(0, f.native.signatures)
         assertEquals(1, f.native.cancelledHandles.size)
+    }
+
+    @Test fun completedReviewOwnsBindingAndRejectsReentrantHandoffUntilRetirement() {
+        val f = fixture()
+        f.existingVault()
+        val id = "ab".repeat(32)
+        var scan: Result<String>? = null
+        f.reviewScans.start(id) { scan = it }
+        f.scheduler.drain()
+        f.success()
+        val handle = scan!!.getOrThrow()
+        val camera = f.cameras.reserve(10, handle)!!
+        assertTrue(f.cameras.attach(camera) {})
+        val binding = reviewBinding(handle)
+        val duplicate = reviewBinding(handle)
+        assertTrue(f.reviewScans.completeReview(handle, binding) {
+            assertFalse(f.reviewScans.completeReview(handle, duplicate) { fail("Reentrant completion"); false })
+            f.cameras.complete(camera)
+        })
+        assertNull(duplicate.withBytes { it.size })
+        assertNotNull(binding.withBytes { it.size })
+        assertFalse(f.reviewScans.allowsCamera(handle))
+        assertTrue(f.reviewScans.cancel(id))
+        assertNull(binding.withBytes { it.size })
+        acknowledgeReview(f, id)
+        assertEquals(0, f.sessions.resets)
     }
 
     @Test fun scanOwnerRejectsAnotherStartAndPreservesCurrentRequestOnStaleId() {
@@ -764,7 +824,7 @@ class VaultCoordinatorTest {
             val handle = result!!.getOrThrow()
             if (reviewed) {
                 val camera = f.cameras.reserve(1, handle)!!
-                assertTrue(f.reviewScans.completeReview(handle) { f.cameras.complete(camera) })
+                assertTrue(f.reviewScans.completeReview(handle, reviewBinding(handle)) { f.cameras.complete(camera) })
             }
             f.scheduler.clock += 120_000
             assertFalse(f.reviewScans.allowsCamera(handle))
@@ -847,7 +907,7 @@ class VaultCoordinatorTest {
             f.success()
             val handle = result!!.getOrThrow()
             val camera = f.cameras.reserve(1, handle)!!
-            val completed = f.reviewScans.completeReview(handle) {
+            val completed = f.reviewScans.completeReview(handle, reviewBinding(handle)) {
                 if (!deadline) false else {
                     assertTrue(f.cameras.complete(camera))
                     f.scheduler.clock += 120_000

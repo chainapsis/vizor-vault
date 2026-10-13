@@ -183,6 +183,41 @@ final class VaultTests: XCTestCase {
     for value in invalid { XCTAssertNil(IOSAccountReveal.parse(value)) }
   }
 
+  func testCompletedReviewBindingIsExactImmutableAndClosedWithItsOwner() {
+    let handle = String(repeating: "ab", count: 32)
+    var source: [String: Any] = ["ok": true, "handle": handle, "review": [String: Any](),
+      "requestDigest": String(repeating: "01", count: 32), "reviewHash": String(repeating: "02", count: 32),
+      "effectHash": String(repeating: "03", count: 32)]
+    let binding = IOSVaultReviewBinding.fromCompleted(source, handle: handle)!
+    source["requestDigest"] = String(repeating: "04", count: 32)
+    XCTAssertTrue(binding.matches(reviewBinding(handle)))
+    XCTAssertFalse(binding.matches(IOSVaultReviewBinding.fromCompleted(source, handle: handle)!))
+    XCTAssertEqual(binding.withBinding { withUnsafeBytes(of: $0) { Data($0) } },
+      Data(repeating: 0xab, count: 32) + Data(repeating: 1, count: 32) + Data(repeating: 2, count: 32) + Data(repeating: 3, count: 32))
+    binding.close()
+    XCTAssertNil(binding.withBinding { _ in true })
+    XCTAssertFalse(binding.matchesHandle(handle))
+  }
+
+  func testMalformedCompletedReviewBindingCannotReachReview() {
+    let handle = String(repeating: "ab", count: 32)
+    let source: [String: Any] = ["ok": true, "handle": handle, "review": [String: Any](),
+      "requestDigest": String(repeating: "01", count: 32), "reviewHash": String(repeating: "02", count: 32),
+      "effectHash": String(repeating: "03", count: 32)]
+    let invalid: [(String, Any)] = [("ok", 1), ("review", "invalid"), ("handle", handle.uppercased()),
+      ("requestDigest", String(repeating: "a", count: 63)), ("reviewHash", String(repeating: "a", count: 64) + "\n"),
+      ("effectHash", String(repeating: "AB", count: 32)), ("extra", true)]
+    for (key, value) in invalid {
+      var candidate = source
+      candidate[key] = value
+      XCTAssertNil(IOSVaultReviewBinding.fromCompleted(candidate, handle: handle))
+    }
+    var missing = source
+    missing.removeValue(forKey: "effectHash")
+    XCTAssertNil(IOSVaultReviewBinding.fromCompleted(missing, handle: handle))
+    XCTAssertNil(IOSVaultReviewBinding.fromCompleted(source, handle: String(repeating: "cd", count: 32)))
+  }
+
   func testCancelledAccountAcknowledgementJoinsCleanupAndPreservesFailure() {
     let owner = IOSAccountCleanup()
     owner.reserve("first")
@@ -1226,7 +1261,7 @@ final class VaultTests: XCTestCase {
       let handle = startReview(owner, id: "current")!
       let camera = registry.reserve(viewId: 4, handle: handle)!
       onMain {
-        if reviewing { XCTAssertTrue(owner.completeReview(handle) { registry.complete(camera) }) }
+        if reviewing { XCTAssertTrue(owner.completeReview(handle, binding: reviewBinding(handle)) { registry.complete(camera) }) }
         XCTAssertFalse(coordinator.willResignActive(allowIdleReset: false))
         owner.interrupt()
         coordinator.didEnterBackground(allowIdleReset: false)
@@ -1243,6 +1278,33 @@ final class VaultTests: XCTestCase {
       onMain { XCTAssertFalse(owner.cancel(id: "current")); owner.cancel(id: "replacement") }
       acknowledgeReview(owner, id: "replacement")
     }
+  }
+
+  func testCompletedReviewOwnsBindingAndRejectsReentrantHandoffUntilRetirement() {
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions)
+    let registry = IOSCameraAdmissionRegistry()
+    let owner = reviewOwner(coordinator, registry: registry, sessions: sessions)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    let handle = startReview(owner, id: "current")!
+    let camera = registry.reserve(viewId: 10, handle: handle)!
+    XCTAssertTrue(registry.attach(camera) {})
+    let binding = reviewBinding(handle)
+    let duplicate = reviewBinding(handle)
+    onMain {
+      XCTAssertTrue(owner.completeReview(handle, binding: binding) {
+        XCTAssertFalse(owner.completeReview(handle, binding: duplicate) { XCTFail("Reentrant completion"); return false })
+        return registry.complete(camera)
+      })
+      XCTAssertNil(duplicate.withBinding { _ in true })
+      XCTAssertNotNil(binding.withBinding { _ in true })
+      XCTAssertFalse(owner.allowsCamera(handle))
+      XCTAssertTrue(owner.cancel(id: "current"))
+      XCTAssertNil(binding.withBinding { _ in true })
+    }
+    acknowledgeReview(owner, id: "current")
+    XCTAssertEqual(sessions.resets, 0)
   }
 
   func testReviewOwnerAuthInactivityPreservesOriginalDeadlineAndWaitsForActiveScene() {
@@ -1336,7 +1398,7 @@ final class VaultTests: XCTestCase {
       let handle = startReview(owner, id: "current")!
       let camera = registry.reserve(viewId: 3, handle: handle)!
       onMain {
-        XCTAssertFalse(owner.completeReview(handle) {
+        XCTAssertFalse(owner.completeReview(handle, binding: reviewBinding(handle)) {
           XCTAssertTrue(registry.complete(camera))
           if deadlineCrossing { clock.set(220) } else { owner.interrupt() }
           return true
@@ -1651,6 +1713,12 @@ final class VaultTests: XCTestCase {
   private func reviewedSigningOperation() -> (binding: SealNativeBinding, deadline: TimeInterval) {
     let deadline = IOSMonotonicClock.now() + 120
     return (reviewedBinding(), deadline)
+  }
+
+  private func reviewBinding(_ handle: String) -> IOSVaultReviewBinding {
+    IOSVaultReviewBinding.fromCompleted(["ok": true, "handle": handle, "review": [String: Any](),
+      "requestDigest": String(repeating: "01", count: 32), "reviewHash": String(repeating: "02", count: 32),
+      "effectHash": String(repeating: "03", count: 32)], handle: handle)!
   }
 
   private func reviewedBinding() -> SealNativeBinding {

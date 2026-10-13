@@ -514,9 +514,18 @@ open class MainActivity : FlutterActivity() {
         return response?.takeIf { rustAdmission.isCurrent(ticket) && isCameraActive(admission) }
     }
 
-    internal fun completeCamera(admission: CameraAdmission): Boolean = rustAdmission.transition {
+    internal fun completeCamera(admission: CameraAdmission, response: ByteArray): Boolean = rustAdmission.transition {
         if (!isForeground || !cameraAdmissions.isActive(admission)) false
-        else if (reviewScans.hasOwner) reviewScans.completeReview(admission.handle) { cameraAdmissions.complete(admission) }
+        else if (reviewScans.hasOwner) {
+            val value = response.takeIf { it.size <= MAX_CAMERA_RESULT_BYTES }?.decodeJsonOrNull()
+            val fields = value?.keys()?.asSequence()?.associateWith { key ->
+                val item = value.get(key)
+                if (key == "review" && item is JSONObject) item.keys().asSequence().associateWith { item.get(it) } else item
+            }
+            val binding = fields?.let { VaultReviewBinding.fromCompleted(it, admission.handle) }
+            if (binding == null) { reviewScans.cancelHandle(admission.handle); false }
+            else reviewScans.completeReview(admission.handle, binding) { cameraAdmissions.complete(admission) }
+        }
         else cameraAllowed(admission.handle) && cameraAdmissions.complete(admission)
     }
 

@@ -18,6 +18,9 @@ SIGNING_TESTS = [f"VaultTests/{name}()" for name in (
     "testSigningOriginalDeadlineExpiresDuringProtectedReadWithoutUiTimer",
     "testKnownBeginRejectionsNeverResetButUnknownStatusBlocksCustody",
     "testMalformedBeginStatusTokenPairsBlockBeforeProtectedRetrieval",
+    "testCompletedReviewBindingIsExactImmutableAndClosedWithItsOwner",
+    "testMalformedCompletedReviewBindingCannotReachReview",
+    "testCompletedReviewOwnsBindingAndRejectsReentrantHandoffUntilRetirement",
 )]
 SCAN_TESTS = [f"VaultTests/{name}()" for name in (
     "testCustodyAdmissionTicketIncludesTransitionAndRejectsStaleScanAdoption",

@@ -9,6 +9,32 @@ internal object VaultReviewScanRequest {
     }
 }
 
+internal class VaultReviewBinding private constructor(
+    private val handle: String,
+    private val bytes: ByteArray,
+) : AutoCloseable {
+    private var closed = false
+    fun matchesHandle(value: String) = !closed && handle == value
+    fun matches(other: VaultReviewBinding) = !closed && !other.closed && bytes.contentEquals(other.bytes)
+    fun <T> withBytes(body: (ByteArray) -> T): T? = if (closed) null else body(bytes)
+    override fun close() { closed = true; bytes.fill(0) }
+
+    companion object {
+        private val fields = listOf("handle", "requestDigest", "reviewHash", "effectHash")
+        fun fromCompleted(source: Map<*, *>, handle: String): VaultReviewBinding? {
+            if (source.keys != (fields + listOf("ok", "review")).toSet() || source["ok"] != true ||
+                source["review"] !is Map<*, *> || source["handle"] != handle) return null
+            val values = fields.map { source[it] as? String ?: return null }
+            if (values.any { value -> value.length != 64 || value.any { it !in '0'..'9' && it !in 'a'..'f' } }) return null
+            val bytes = ByteArray(128)
+            values.forEachIndexed { field, value ->
+                repeat(32) { index -> bytes[field * 32 + index] = value.substring(index * 2, index * 2 + 2).toInt(16).toByte() }
+            }
+            return VaultReviewBinding(handle, bytes)
+        }
+    }
+}
+
 // Native ownership survives the camera-to-review handoff. The random channel id
 // identifies this operation; neither it nor its viewing handle approves a spend.
 internal class AndroidVaultReviewScan(
@@ -21,7 +47,7 @@ internal class AndroidVaultReviewScan(
     private val cancelNative: (ByteArray) -> Int,
     private val revoke: (String) -> Unit,
 ) {
-    private enum class Phase { PREPARING, TRANSFERRING, SCANNING, REVIEWING, RETIRING }
+    private enum class Phase { PREPARING, TRANSFERRING, SCANNING, COMPLETING, REVIEWING, RETIRING }
     private class Operation(
         val id: String, val deadline: Long,
         var completion: ((Result<String>) -> Unit)?,
@@ -29,6 +55,7 @@ internal class AndroidVaultReviewScan(
         @Volatile var phase = Phase.PREPARING
         var handle: ByteArray? = null
         var hex: String? = null
+        var binding: VaultReviewBinding? = null
         var timer: AutoCloseable? = null
         var cleanup: Result<Boolean>? = null
         val acknowledgements = mutableListOf<(Result<Boolean>) -> Unit>()
@@ -93,16 +120,21 @@ internal class AndroidVaultReviewScan(
             foreground() && scheduler.now() < current.deadline && !hasCleanupFault
     }
 
-    fun completeReview(handle: String, completeCamera: () -> Boolean): Boolean {
+    fun completeReview(handle: String, binding: VaultReviewBinding, completeCamera: () -> Boolean): Boolean {
         scheduler.requireMain()
-        val current = operation ?: return false
-        if (current.hex != handle || current.phase != Phase.SCANNING) return false
-        activeFailure(current)?.let { retire(current, it); return false }
+        val current = operation
+        if (current == null || current.hex != handle || current.phase != Phase.SCANNING) {
+            binding.close(); return false
+        }
+        if (!binding.matchesHandle(handle)) { binding.close(); retire(current, VaultFailureCode.NATIVE); return false }
+        activeFailure(current)?.let { binding.close(); retire(current, it); return false }
+        current.binding = binding
+        current.phase = Phase.COMPLETING
         if (!runCatching(completeCamera).getOrDefault(false)) {
             retire(current, VaultFailureCode.NATIVE)
             return false
         }
-        if (operation !== current || current.phase != Phase.SCANNING) return false
+        if (operation !== current || current.phase != Phase.COMPLETING) return false
         // A deadline/fault can change while the registry releases the camera.
         // A rejected final result must immediately retire the remaining owner.
         activeFailure(current)?.let { retire(current, it); return false }
@@ -154,6 +186,8 @@ internal class AndroidVaultReviewScan(
         if (operation !== current || current.phase == Phase.RETIRING) return
         current.phase = Phase.RETIRING
         current.timer?.close()
+        current.binding?.close()
+        current.binding = null
         if (runCatching { revoke(current.id) }.isFailure) cleanupFault = true
         current.hex?.let { if (runCatching { clearCamera(it) }.isFailure) cleanupFault = true }
         current.handle?.let { handle ->
