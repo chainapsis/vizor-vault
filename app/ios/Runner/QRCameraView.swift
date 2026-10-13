@@ -466,6 +466,7 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     for name in [
       UIApplication.willResignActiveNotification,
       UIApplication.didEnterBackgroundNotification,
+      NativeBridge.custodyAdmission,
     ] {
       observers.append(NotificationCenter.default.addObserver(
         forName: name,

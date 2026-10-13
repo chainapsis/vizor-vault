@@ -1,0 +1,448 @@
+import XCTest
+import UIKit
+@testable import Runner
+
+final class NativeRecoveryTestUI {
+  let window: UIWindow
+  let presenter = UIViewController()
+  let controller: IOSRecoveryViewController
+  private weak var previousKeyWindow: UIWindow?
+  init(_ controller: IOSRecoveryViewController, shown: @escaping () -> Void) throws {
+    precondition(Thread.isMainThread)
+    self.controller = controller
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .first { $0.activationState == .foregroundActive })
+    previousKeyWindow = scene.windows.first { $0.isKeyWindow }
+    window = UIWindow(windowScene: scene)
+    window.rootViewController = presenter
+    window.makeKeyAndVisible()
+    presenter.view.layoutIfNeeded()
+    presenter.present(controller, animated: false, completion: shown)
+    controller.view.layoutIfNeeded()
+  }
+  func hide() { controller.close(); window.isHidden = true; previousKeyWindow?.makeKey() }
+  func click(_ label: String) throws {
+    let button = try XCTUnwrap(Self.descendants(controller.view).compactMap { $0 as? UIButton }
+      .first { $0.configuration?.title == label || $0.currentTitle == label })
+    XCTAssertTrue(button.isEnabled)
+    button.sendActions(for: .touchUpInside)
+  }
+  func enter(_ word: String) throws {
+    for letter in word { try click(String(letter)) }
+    try click(word)
+  }
+  func restoreAndConfirm() throws {
+    for _ in 0..<23 { try enter("abandon") }
+    try enter("art")
+    try click("Confirm recovery words")
+    for _ in 0..<3 {
+      let label = try XCTUnwrap(Self.descendants(controller.view).compactMap { ($0 as? UILabel)?.text }
+        .first { $0.range(of: "^Enter word [0-9]+$", options: .regularExpression) != nil })
+      try enter(label == "Enter word 24" ? "art" : "abandon")
+    }
+  }
+  func capture() -> Data {
+    controller.view.layoutIfNeeded()
+    return UIGraphicsImageRenderer(bounds: controller.view.bounds).image { _ in
+      controller.view.drawHierarchy(in: controller.view.bounds, afterScreenUpdates: true)
+    }.pngData()!
+  }
+  static func descendants(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(descendants) }
+}
+
+private final class ManualRecoveryCommitter: IOSRecoveryCommitter {
+  var accept = true
+  var token: SealNativeToken?
+  var submitted: ((Result<Void, IOSVaultFailure>) -> Void)?
+  var cleanup: ((Result<Void, IOSVaultFailure>) -> Void)?
+  var cancels = 0
+  func protectRecovery(token: SealNativeToken, answers: UnsafeRawBufferPointer, deadline: TimeInterval,
+                       completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool {
+    if !accept { completion(.failure(.busy)); return false }
+    XCTAssertEqual(answers.count, 6)
+    self.token = token
+    submitted = completion
+    return true
+  }
+  func cancelRecovery(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
+    cancels += 1
+    if let token { XCTAssertEqual(seal_vault_abort(token), 0); self.token = nil }
+    cleanup = completion
+  }
+}
+
+private final class RecoveryFaultNative: IOSRecoveryNative {
+  private let direct = IOSDirectRecoveryNative()
+  var abortStatus: UInt32?
+  var resetSucceeds = true
+  var failWords = false
+  var zeroRestoreToken = false
+  var aborts = 0
+  var resets = 0
+  func dictionary() -> SealNativeFinishResult { direct.dictionary() }
+  func create() -> SealNativeLeaseResult { direct.create() }
+  func restore(_ bytes: UnsafeRawBufferPointer) -> SealNativeLeaseResult {
+    zeroRestoreToken ? SealNativeLeaseResult(status: 0, lease: SealNativeToken()) : direct.restore(bytes)
+  }
+  func words(_ token: SealNativeToken) -> SealNativeFinishResult {
+    failWords ? SealNativeFinishResult(status: 9, response: SealMobileBuffer(data: nil, len: 0)) : direct.words(token)
+  }
+  func challenge(_ token: SealNativeToken) -> SealNativeFinishResult { direct.challenge(token) }
+  func abort(_ token: SealNativeToken) -> UInt32 { aborts += 1; return abortStatus ?? direct.abort(token) }
+  func reset() -> Bool { resets += 1; return resetSucceeds && direct.reset() }
+}
+
+final class RecoveryTests: XCTestCase {
+  override func setUp() { super.setUp(); XCTAssertTrue(IOSNativeOwner.reset()) }
+  override func tearDown() { XCTAssertTrue(IOSNativeOwner.reset()); super.tearDown() }
+
+  func testGeneratedDraftShowsOnlyBoundedIndividualWordsAndClosesOnce() throws {
+    let native = RecoveryFaultNative()
+    let session = try IOSRecoverySession(mode: .create, native: native)
+    XCTAssertEqual(session.phase, .revealing)
+    XCTAssertEqual(session.selectedCount, 24)
+    for position in 0..<24 { XCTAssertTrue((0..<2048).contains(try XCTUnwrap(session.wordIndex(at: position)))) }
+    XCTAssertNil(try session.wordIndex(at: 24))
+    XCTAssertNoThrow(try session.close().get())
+    XCTAssertNoThrow(try session.close().get())
+    XCTAssertEqual(native.aborts, 1)
+    XCTAssertEqual(session.selectedCount, 0)
+    XCTAssertThrowsError(try session.wordIndex(at: 0))
+  }
+
+  func testRestoreConfirmsThreeDistinctPositionsAndRevisitingDoesNotRenewDeadline() throws {
+    var time: TimeInterval = 100
+    let session = try IOSRecoverySession(mode: .restore, now: { time })
+    try restoreWords(session)
+    XCTAssertEqual(try session.wordIndex(at: 23), 102)
+    try session.beginConfirmation()
+    var requested: [Int] = []
+    for _ in 0..<3 {
+      let position = try XCTUnwrap(session.confirmationPosition())
+      requested.append(position)
+      try enterWord(session, position == 23 ? "art" : "abandon")
+    }
+    XCTAssertEqual(Set(requested).count, 3)
+    XCTAssertNil(try session.confirmationPosition())
+    XCTAssertNil(try session.wordIndex(at: 0))
+    time = 399
+    try session.showWordsAgain()
+    XCTAssertEqual(session.deadline, 400)
+    XCTAssertEqual(session.answerCount, 0)
+    try session.beginConfirmation()
+    XCTAssertEqual(try session.confirmationPosition(), requested[0])
+    time = 400
+    XCTAssertThrowsError(try session.requireLive()) { XCTAssertEqual($0 as? IOSVaultFailure, .expired) }
+    XCTAssertEqual(session.phase, .closed)
+  }
+
+  func testInvalidChecksumCanBeCorrectedWithoutReplacingAnAcceptedDraft() throws {
+    let session = try IOSRecoverySession(mode: .restore)
+    for _ in 0..<24 { try enterWord(session, "abandon") }
+    XCTAssertThrowsError(try session.beginConfirmation()) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
+    XCTAssertEqual(session.phase, .entering)
+    XCTAssertEqual(session.selectedCount, 24)
+    try session.eraseLast()
+    try enterWord(session, "art")
+    try session.beginConfirmation()
+    XCTAssertEqual(session.phase, .confirming)
+    XCTAssertNoThrow(try session.close().get())
+  }
+
+  func testInputPrefixIsBoundedAndDeletionClearsSelectedWords() throws {
+    let session = try IOSRecoverySession(mode: .restore)
+    for _ in 0..<20 { try session.type(97) }
+    XCTAssertEqual(session.prefixLength, 8)
+    for _ in 0..<8 { try session.eraseLast() }
+    XCTAssertEqual(session.prefixLength, 0)
+    try enterWord(session, "abandon")
+    try session.eraseLast()
+    XCTAssertEqual(session.selectedCount, 0)
+    XCTAssertNil(try session.wordIndex(at: 0))
+    XCTAssertNoThrow(try session.close().get())
+  }
+
+  func testExpiredEntryCannotCreateOrCommitADraftWithoutATimer() throws {
+    var time: TimeInterval = 100
+    let native = RecoveryFaultNative()
+    let session = try IOSRecoverySession(mode: .restore, native: native, now: { time })
+    try restoreWords(session)
+    time = 400
+    XCTAssertThrowsError(try session.beginConfirmation()) { XCTAssertEqual($0 as? IOSVaultFailure, .expired) }
+    XCTAssertEqual(native.aborts, 0)
+    XCTAssertEqual(session.selectedCount, 0)
+    var accepted = false
+    XCTAssertThrowsError(try session.commit { _, _ in accepted = true; return true })
+    XCTAssertFalse(accepted)
+  }
+
+  func testAcceptedNativeConfirmationTransfersCancellationAndErasesEditorState() throws {
+    let native = RecoveryFaultNative()
+    let session = try IOSRecoverySession(mode: .restore, native: native)
+    try restoreWords(session)
+    try confirmWords(session)
+    XCTAssertTrue(try session.commit { token, answers in
+      let result = seal_vault_confirm(token, answers.baseAddress?.assumingMemoryBound(to: UInt8.self), answers.count)
+      defer { seal_mobile_free(result.response) }
+      XCTAssertEqual(result.status, 0)
+      XCTAssertEqual(result.response.len, 80)
+      return result.status == 0
+    })
+    XCTAssertEqual(session.phase, .committing)
+    XCTAssertEqual(session.answerCount, 0)
+    XCTAssertEqual(session.selectedCount, 0)
+    XCTAssertNoThrow(try session.close().get())
+    XCTAssertEqual(native.aborts, 0)
+  }
+
+  func testRejectedNativeAdmissionRetainsExactDraftCleanupWithEditor() throws {
+    let native = RecoveryFaultNative()
+    let session = try IOSRecoverySession(mode: .restore, native: native)
+    try restoreWords(session)
+    try confirmWords(session)
+    XCTAssertFalse(try session.commit { _, _ in false })
+    XCTAssertEqual(session.phase, .closed)
+    XCTAssertEqual(native.aborts, 1)
+    XCTAssertEqual(native.resets, 0)
+    XCTAssertEqual(session.answerCount, 0)
+  }
+
+  func testUnconfirmedAbortRequiresResetAndKeepsCleanupFailureTerminal() throws {
+    let native = RecoveryFaultNative()
+    native.abortStatus = 6
+    native.resetSucceeds = false
+    var faults = 0
+    let session = try IOSRecoverySession(mode: .create, native: native, cleanupFailure: { faults += 1 })
+    XCTAssertThrowsError(try session.close().get()) { XCTAssertEqual($0 as? IOSVaultFailure, .storage) }
+    XCTAssertThrowsError(try session.close().get()) { XCTAssertEqual($0 as? IOSVaultFailure, .storage) }
+    XCTAssertEqual(native.aborts, 1)
+    XCTAssertEqual(native.resets, 1)
+    XCTAssertEqual(faults, 1)
+    XCTAssertEqual(session.selectedCount, 0)
+  }
+
+  func testFailedWordReadRetiresTheExactCreatedDraft() {
+    let native = RecoveryFaultNative()
+    native.failWords = true
+    XCTAssertThrowsError(try IOSRecoverySession(mode: .create, native: native))
+    XCTAssertEqual(native.aborts, 1)
+  }
+
+  func testRejectedSecondBeginPreservesTheExistingNativeDraft() throws {
+    let first = try IOSRecoverySession(mode: .create)
+    XCTAssertThrowsError(try IOSRecoverySession(mode: .create)) { XCTAssertEqual($0 as? IOSVaultFailure, .busy) }
+    XCTAssertNoThrow(try first.beginConfirmation())
+    XCTAssertNotNil(try first.confirmationPosition())
+    XCTAssertNoThrow(try first.close().get())
+  }
+
+  func testLateCloseWithoutCurrentAdmissionCannotResetAReplacementDraft() throws {
+    let first = try IOSRecoverySession(mode: .create)
+    XCTAssertTrue(IOSNativeOwner.reset())
+    let replacement = try IOSRecoverySession(mode: .create)
+    XCTAssertThrowsError(try first.close().get()) { XCTAssertEqual($0 as? IOSVaultFailure, .storage) }
+    XCTAssertNoThrow(try replacement.beginConfirmation())
+    XCTAssertNotNil(try replacement.confirmationPosition())
+    XCTAssertNoThrow(try replacement.close().get())
+  }
+
+  func testUnconfirmedMalformedSuccessImmediatelyErasesAndPermanentlyClosesRestoreInput() throws {
+    let native = RecoveryFaultNative()
+    native.zeroRestoreToken = true
+    native.resetSucceeds = false
+    var faults = 0
+    let session = try IOSRecoverySession(mode: .restore, native: native, cleanupFailure: { faults += 1 })
+    try restoreWords(session)
+    XCTAssertThrowsError(try session.beginConfirmation()) { XCTAssertEqual($0 as? IOSVaultFailure, .storage) }
+    XCTAssertEqual(session.phase, .closed)
+    XCTAssertEqual(session.selectedCount, 0)
+    XCTAssertThrowsError(try session.close().get()) { XCTAssertEqual($0 as? IOSVaultFailure, .storage) }
+    XCTAssertThrowsError(try session.type(97))
+    XCTAssertEqual(native.resets, 1)
+    XCTAssertEqual(faults, 1)
+  }
+
+  func testSynchronousRejectedSubmissionCannotCancelAnotherCustodyOperation() throws {
+    let session = try IOSRecoverySession(mode: .restore)
+    try restoreWords(session); try confirmWords(session)
+    let committer = ManualRecoveryCommitter(); committer.accept = false
+    let submission = IOSRecoverySubmission(session: session, committer: committer)
+    var callbacks = 0
+    try submission.submit { result in
+      self.assertFailure(result, .busy)
+      submission.cancel { self.assertSuccess($0); callbacks += 1 }
+    }
+    XCTAssertEqual(callbacks, 1)
+    XCTAssertEqual(committer.cancels, 0)
+    XCTAssertEqual(session.phase, .closed)
+  }
+
+  func testAcceptedSubmissionAcknowledgesCancellationOnlyAfterOwnedCleanup() throws {
+    let session = try IOSRecoverySession(mode: .restore)
+    try restoreWords(session); try confirmWords(session)
+    let committer = ManualRecoveryCommitter()
+    let submission = IOSRecoverySubmission(session: session, committer: committer)
+    try submission.submit { _ in XCTFail("Closing must suppress the late creation callback") }
+    var closed = 0
+    submission.cancel { self.assertSuccess($0); closed += 1 }
+    submission.cancel { self.assertSuccess($0); closed += 1 }
+    XCTAssertEqual(committer.cancels, 1)
+    XCTAssertEqual(closed, 0)
+    committer.submitted?(.success(()))
+    XCTAssertEqual(closed, 0)
+    committer.cleanup?(.success(()))
+    XCTAssertEqual(closed, 2)
+    XCTAssertEqual(session.phase, .closed)
+  }
+
+  func testInitiallyCapturedOrUnknownUIHasNoDraftOrSecretControls() throws {
+    for state in [IOSRecoveryViewController.CaptureState.captured, .unknown] {
+      let done = expectation(description: "unsafe display rejected")
+      let shown = expectation(description: "native presentation completed")
+      let native = RecoveryFaultNative()
+      var ui: NativeRecoveryTestUI?
+      try onMain {
+        let controller = IOSRecoveryViewController(testMode: .create, native: native,
+          committer: ManualRecoveryCommitter(), capture: { state }) { result in
+            self.assertFailure(result, .unavailable)
+            done.fulfill()
+          }
+        ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+        XCTAssertTrue(controller.testShieldVisible)
+        XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIButton }.isEmpty)
+      }
+      wait(for: [shown, done], timeout: 8)
+      XCTAssertEqual(native.aborts, 0)
+      XCTAssertEqual(native.resets, 0)
+      onMain { ui?.hide() }
+    }
+  }
+
+  func testCaptureDuringOwnedProtectionKeepsShieldThroughTerminalCleanup() throws {
+    let committer = ManualRecoveryCommitter()
+    var capture = IOSRecoveryViewController.CaptureState.safe
+    let done = expectation(description: "capture cancellation acknowledged")
+    let shown = expectation(description: "native presentation completed")
+    var callbacks = 0
+    var ui: NativeRecoveryTestUI?
+    try onMain {
+      let controller = IOSRecoveryViewController(testMode: .restore, committer: committer, capture: { capture }) { result in
+        self.assertFailure(result, .unavailable)
+        callbacks += 1; done.fulfill()
+      }
+      ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+    }
+    defer { onMain { ui?.hide() } }
+    wait(for: [shown], timeout: 8)
+    try onMain {
+      let controller = ui!.controller
+      XCTAssertFalse(controller.testShieldVisible)
+      XCTAssertFalse(NativeRecoveryTestUI.descendants(controller.view).contains { $0 is UITextInput })
+      try ui!.restoreAndConfirm()
+      try ui!.click("Protect vault")
+      capture = .captured
+      controller.testCaptureChanged()
+      controller.testCaptureChanged()
+      XCTAssertTrue(controller.testShieldVisible)
+      XCTAssertEqual(committer.cancels, 1)
+      XCTAssertEqual(callbacks, 0)
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIButton }.isEmpty)
+      capture = .safe
+      controller.testCaptureChanged()
+      XCTAssertTrue(controller.testShieldVisible)
+      committer.cleanup?(.success(()))
+    }
+    wait(for: [done], timeout: 8)
+    XCTAssertEqual(callbacks, 1)
+  }
+
+  func testCaptureStartingDuringInitialRenderNeverRevealsSecretControls() throws {
+    let native = RecoveryFaultNative()
+    let shown = expectation(description: "native presentation completed")
+    let done = expectation(description: "unsafe render retired")
+    var reads = 0
+    var ui: NativeRecoveryTestUI?
+    try onMain {
+      let controller = IOSRecoveryViewController(testMode: .create, native: native,
+        committer: ManualRecoveryCommitter(), capture: {
+          reads += 1
+          return reads == 1 ? .safe : .captured
+        }) { result in self.assertFailure(result, .unavailable); done.fulfill() }
+      ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+    }
+    defer { onMain { ui?.hide() } }
+    wait(for: [shown, done], timeout: 8)
+    onMain {
+      XCTAssertTrue(ui!.controller.testShieldVisible)
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { $0 as? UIButton }.isEmpty)
+    }
+    XCTAssertEqual(reads, 2)
+    XCTAssertEqual(native.aborts, 1)
+  }
+
+  func testCancelledExternalDisappearanceKeepsSecretsHiddenAndCompletesOnce() throws {
+    let native = RecoveryFaultNative()
+    let shown = expectation(description: "native presentation completed")
+    let done = expectation(description: "cancelled transition retired")
+    var callbacks = 0
+    var ui: NativeRecoveryTestUI?
+    try onMain {
+      let controller = IOSRecoveryViewController(testMode: .create, native: native,
+        committer: ManualRecoveryCommitter(), capture: { .safe }) { result in
+          self.assertFailure(result, .cancelled); callbacks += 1; done.fulfill()
+        }
+      ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+    }
+    defer { onMain { ui?.hide() } }
+    wait(for: [shown], timeout: 8)
+    onMain {
+      let controller = ui!.controller
+      XCTAssertFalse(controller.testShieldVisible)
+      controller.beginAppearanceTransition(false, animated: true)
+      XCTAssertTrue(controller.testShieldVisible)
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIButton }.isEmpty)
+      XCTAssertEqual(native.aborts, 1)
+      XCTAssertEqual(callbacks, 0)
+      // Model UIKit cancelling the transition without sending didDisappear.
+      controller.beginAppearanceTransition(true, animated: true)
+      controller.endAppearanceTransition()
+      XCTAssertTrue(controller.testShieldVisible)
+    }
+    wait(for: [done], timeout: 8)
+    XCTAssertEqual(callbacks, 1)
+    XCTAssertEqual(native.aborts, 1)
+    onMain { XCTAssertNil(ui!.controller.presentingViewController) }
+  }
+
+  private func enterWord(_ session: IOSRecoverySession, _ word: String) throws {
+    for letter in word.utf8 { try session.type(letter) }
+    let index = try XCTUnwrap(session.dictionary.firstIndex(of: word))
+    XCTAssertTrue(try session.candidates().contains(index))
+    try session.select(index)
+  }
+  private func assertSuccess(_ result: Result<Void, IOSVaultFailure>, file: StaticString = #filePath, line: UInt = #line) {
+    if case .failure(let error) = result { XCTFail("Unexpected recovery failure: \(error)", file: file, line: line) }
+  }
+  private func assertFailure(_ result: Result<Void, IOSVaultFailure>, _ expected: IOSVaultFailure,
+                             file: StaticString = #filePath, line: UInt = #line) {
+    switch result {
+    case .failure(let error): XCTAssertEqual(error, expected, file: file, line: line)
+    case .success: XCTFail("Expected a terminal recovery failure", file: file, line: line)
+    }
+  }
+  private func restoreWords(_ session: IOSRecoverySession) throws {
+    for _ in 0..<23 { try enterWord(session, "abandon") }
+    try enterWord(session, "art")
+  }
+  private func confirmWords(_ session: IOSRecoverySession) throws {
+    try session.beginConfirmation()
+    for _ in 0..<3 {
+      let position = try XCTUnwrap(session.confirmationPosition())
+      try enterWord(session, position == 23 ? "art" : "abandon")
+    }
+  }
+  private func onMain<T>(_ action: () throws -> T) rethrows -> T {
+    if Thread.isMainThread { return try action() }
+    return try DispatchQueue.main.sync(execute: action)
+  }
+}

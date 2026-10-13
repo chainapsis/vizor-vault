@@ -49,18 +49,55 @@ final class NativeBridge {
 
   static let channelName = "com.chainapsis.seal/native"
   static let maximumPayloadBytes = 256 * 1024
+  static let custodyAdmission = Notification.Name("com.chainapsis.seal.nativeCustodyAdmission")
 
   private let rustQueue = DispatchQueue(label: "com.chainapsis.seal.native-rust")
   private let lifecycleGate = IOSLifecycleGate()
   private let rustAdmission: IOSRustAdmission
   let vault: IOSVaultCoordinator
-  private var custodyUnavailable: Bool { vault.isBusy || vault.hasCleanupFault }
+  private let recoveryAdmission = IOSRecoveryAdmission()
+  private var recoveryPresenter: IOSRecoveryViewController?
+  private var custodyUnavailable: Bool { vault.isBusy || vault.hasCleanupFault || recoveryAdmission.unavailable }
   private var channel: FlutterMethodChannel?
 
   private init() {
     let admission = IOSRustAdmission()
     rustAdmission = admission
     vault = IOSVaultCoordinator(admission: admission)
+  }
+
+  func presentRecovery(mode: IOSRecoverySession.Mode, from presenter: UIViewController,
+                       completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
+    precondition(Thread.isMainThread)
+    guard lifecycleGate.ticketIfActive() != nil else { completion(.failure(.inactive)); return }
+    guard !vault.hasCleanupFault else { completion(.failure(.storage)); return }
+    guard !vault.isBusy, presenter.viewIfLoaded?.window != nil,
+          presenter.presentedViewController == nil, !presenter.isBeingDismissed, !presenter.isBeingPresented
+    else { completion(.failure(.busy)); return }
+    if let failure = recoveryAdmission.reserve() { completion(.failure(failure)); return }
+    let cleared = rustAdmission.transition {
+      NotificationCenter.default.post(name: Self.custodyAdmission, object: nil)
+      return IOSNativeOwner.reset()
+    }
+    guard cleared else {
+      recoveryAdmission.finish(.failure(.storage)); completion(.failure(.storage)); return
+    }
+    let ownerTicket = rustAdmission.ticket()
+    let native = IOSDirectRecoveryNative { [rustAdmission] in
+      rustAdmission.dispatch(ownerTicket) { IOSNativeOwner.reset() } ?? false
+    }
+    weak var presented: IOSRecoveryViewController?
+    let controller = IOSRecoveryViewController(mode: mode, native: native,
+      committer: IOSRecoveryVaultCommitter(coordinator: vault),
+      cleanupFailure: { [recoveryAdmission] in recoveryAdmission.latchFault() }) { [weak self] result in
+        guard let self else { return }
+        if self.recoveryPresenter === presented { self.recoveryPresenter = nil }
+        self.recoveryAdmission.finish(result)
+        completion(result)
+      }
+    presented = controller
+    recoveryPresenter = controller
+    presenter.present(controller, animated: false)
   }
 
   func submitScanFrame(
@@ -128,6 +165,7 @@ final class NativeBridge {
     // Close the admission gate before waiting on the Rust queue. A nativeCall
     // already queued for the old generation will be rejected before dispatch.
     lifecycleGate.didBecomeInactive()
+    recoveryPresenter?.close()
     // Invalidate protected retrieval before waiting on Rust. Authentication runs
     // on its own worker, so this queue never waits on a Keychain prompt.
     vault.didEnterBackground()
@@ -135,6 +173,7 @@ final class NativeBridge {
 
   func willResignActive() {
     lifecycleGate.didBecomeInactive()
+    recoveryPresenter?.close()
     // Only an expected protected Keychain read may survive temporary inactivity.
     // The privacy cover stays visible; actual background always resets everything.
     vault.willResignActive()
@@ -169,9 +208,10 @@ final class NativeBridge {
       if custodyUnavailable {
         let command = try? JSONSerialization.jsonObject(with: payload.data) as? [String: Any]
         if command?.count == 1, command?["op"] as? String == "reset" {
+          recoveryPresenter?.close()
           vault.cancel { cleanup in
             guard self.lifecycleGate.isCurrent(ticket) else { result(Self.inactiveFlutterError()); return }
-            guard case .success = cleanup else {
+            guard case .success = cleanup, !self.recoveryAdmission.hasFault else {
               result(Self.flutterError(code: "native_failure", message: "Native custody cleanup could not be confirmed."))
               return
             }

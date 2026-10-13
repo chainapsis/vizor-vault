@@ -2,6 +2,7 @@ import Foundation
 import LocalAuthentication
 import Security
 import XCTest
+import UIKit
 @testable import Runner
 
 // This test-only Keychain implements no OS authentication guarantee. Its only
@@ -331,6 +332,51 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(coordinator.isBusy)
     XCTAssertEqual(nativeJSON(["op": "open", "account": fixture("account-export", "cbor").hex,
                                "request": fixture("request", "cbor").hex])["ok"] as? Bool, true)
+  }
+
+  func testNativeRecoveryControlsRestoreExportAndSignTheOriginalRequest() throws {
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain())
+    let done = expectation(description: "native restore controls protect the fixture")
+    let shown = expectation(description: "native recovery presented")
+    var ui: NativeRecoveryTestUI?
+    var failure: Error?
+    onMain {
+      coordinator.didBecomeActive()
+      let controller = IOSRecoveryViewController(testMode: .restore,
+        committer: IOSRecoveryVaultCommitter(coordinator: coordinator), capture: { .safe }) { result in
+          XCTAssertNil(result.failure); done.fulfill()
+        }
+      do {
+        ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+      } catch { failure = error; controller.close() }
+    }
+    defer { onMain { ui?.hide() } }
+    if let failure { throw failure }
+    wait(for: [shown], timeout: 8)
+    onMain {
+      do {
+        let restore = XCTAttachment(data: ui!.capture(), uniformTypeIdentifier: "public.png")
+        restore.name = "native-recovery-restore.png"; restore.lifetime = .keepAlways; add(restore)
+        try ui!.restoreAndConfirm()
+        let confirm = XCTAttachment(data: ui!.capture(), uniformTypeIdentifier: "public.png")
+        confirm.name = "native-recovery-confirm.png"; confirm.lifetime = .keepAlways; add(confirm)
+        try ui!.click("Protect vault")
+      } catch { failure = error; ui?.controller.close() }
+    }
+    if let failure { throw failure }
+    wait(for: [done], timeout: 8)
+    XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
+    let signed = expectation(description: "restored native vault signs original PCZT")
+    var handle: IOSVaultDisplayBuffer?
+    onMain { coordinator.finishSigning(binding: reviewedBinding()) { result in
+      XCTAssertNil(result.failure); handle = try? result.get(); signed.fulfill()
+    } }
+    wait(for: [signed], timeout: 8)
+    let response = try XCTUnwrap(handle?.withBytes { Data(buffer: $0) })
+    let attachment = XCTAttachment(data: response, uniformTypeIdentifier: "public.data")
+    attachment.name = "native-recovery-signing-response.cbor"; attachment.lifetime = .keepAlways; add(attachment)
+    discard(coordinator)
+    XCTAssertNil(handle?.withBytes { $0.count })
   }
 
   func testOriginalDeadlineGatesReadAndCommitWithoutRunningTheUITimer() {

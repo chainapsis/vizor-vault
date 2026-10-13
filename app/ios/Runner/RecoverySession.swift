@@ -1,0 +1,289 @@
+import Darwin
+import Foundation
+
+protocol IOSRecoveryNative {
+  func dictionary() -> SealNativeFinishResult
+  func create() -> SealNativeLeaseResult
+  func restore(_ bytes: UnsafeRawBufferPointer) -> SealNativeLeaseResult
+  func words(_ token: SealNativeToken) -> SealNativeFinishResult
+  func challenge(_ token: SealNativeToken) -> SealNativeFinishResult
+  func abort(_ token: SealNativeToken) -> UInt32
+  func reset() -> Bool
+}
+
+struct IOSDirectRecoveryNative: IOSRecoveryNative {
+  private let resetIfOwned: () -> Bool
+  init(resetIfOwned: @escaping () -> Bool = { false }) { self.resetIfOwned = resetIfOwned }
+  func dictionary() -> SealNativeFinishResult { seal_vault_dictionary() }
+  func create() -> SealNativeLeaseResult { seal_vault_create() }
+  func restore(_ bytes: UnsafeRawBufferPointer) -> SealNativeLeaseResult {
+    seal_vault_restore(bytes.baseAddress?.assumingMemoryBound(to: UInt8.self), bytes.count)
+  }
+  func words(_ token: SealNativeToken) -> SealNativeFinishResult { seal_vault_words(token) }
+  func challenge(_ token: SealNativeToken) -> SealNativeFinishResult { seal_vault_challenge(token) }
+  func abort(_ token: SealNativeToken) -> UInt32 { seal_vault_abort(token) }
+  func reset() -> Bool { resetIfOwned() }
+}
+
+private final class IOSRecoveryBytes {
+  let pointer: UnsafeMutablePointer<UInt8>
+  let count: Int
+
+  init(_ count: Int) {
+    self.count = count
+    pointer = .allocate(capacity: count)
+    pointer.initialize(repeating: 0, count: count)
+  }
+
+  deinit { erase(); pointer.deallocate() }
+  func erase() { _ = memset_s(pointer, count, 0, count) }
+  subscript(_ index: Int) -> UInt8 {
+    get { precondition((0..<count).contains(index)); return pointer[index] }
+    set { precondition((0..<count).contains(index)); pointer[index] = newValue }
+  }
+  func index(at position: Int) -> Int { Int(self[position * 2]) * 256 + Int(self[position * 2 + 1]) }
+  func setIndex(_ value: Int, at position: Int) {
+    self[position * 2] = UInt8(value >> 8)
+    self[position * 2 + 1] = UInt8(value & 255)
+  }
+  func borrow<T>(_ body: (UnsafeRawBufferPointer) throws -> T) rethrows -> T {
+    try body(UnsafeRawBufferPointer(start: pointer, count: count))
+  }
+}
+
+/// Owns native-only bounded secret indices and input. The painter resolves one
+/// public dictionary entry at a time; there is no complete-phrase getter.
+final class IOSRecoverySession {
+  enum Mode { case create, restore }
+  enum Phase { case entering, revealing, confirming, committing, closed }
+
+  let dictionary: [String]
+  let deadline: TimeInterval
+  private(set) var phase: Phase
+  private(set) var selectedCount = 0
+  private(set) var answerCount = 0
+  private(set) var prefixLength = 0
+
+  private let native: IOSRecoveryNative
+  private let now: () -> TimeInterval
+  private let cleanupFailure: () -> Void
+  private let indices = IOSRecoveryBytes(48)
+  private let answers = IOSRecoveryBytes(6)
+  private let prefix = IOSRecoveryBytes(8)
+  private let positions = IOSRecoveryBytes(3)
+  private var hasChallenge = false
+  private var token: SealNativeToken?
+  private var terminalFailure: IOSVaultFailure?
+
+  init(mode: Mode, native: IOSRecoveryNative = IOSDirectRecoveryNative(),
+       now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
+       cleanupFailure: @escaping () -> Void = {}) throws {
+    self.native = native
+    self.now = now
+    self.cleanupFailure = cleanupFailure
+    deadline = now() + 300
+    phase = mode == .create ? .revealing : .entering
+    dictionary = try Self.withResult(native.dictionary(), maximum: 20 * 1024) { bytes in
+      guard let text = String(bytes: bytes, encoding: .ascii), text.last == "\n" else { throw IOSVaultFailure.native }
+      let words = text.dropLast().split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+      guard words.count == 2048, Set(words).count == 2048, words == words.sorted(),
+            words.allSatisfy({ (1...8).contains($0.utf8.count) && $0.utf8.allSatisfy { (97...122).contains($0) } })
+      else { throw IOSVaultFailure.native }
+      return words
+    }
+    if mode == .create {
+      do { try takeDraft(native.create()); try readWords() }
+      catch { let cleanup = close(); throw cleanup.failure ?? error }
+    }
+  }
+
+  deinit { _ = close() }
+
+  func requireLive() throws {
+    guard phase != .closed else { throw IOSVaultFailure.cancelled }
+    if now() >= deadline { throw close().failure ?? IOSVaultFailure.expired }
+  }
+
+  func type(_ letter: UInt8) throws {
+    try requireInput()
+    guard canEnter, (97...122).contains(letter), prefixLength < prefix.count else { return }
+    prefix[prefixLength] = letter
+    prefixLength += 1
+  }
+
+  func eraseLast() throws {
+    try requireInput()
+    if prefixLength > 0 { prefixLength -= 1; prefix[prefixLength] = 0 }
+    else if phase == .entering, selectedCount > 0 {
+      selectedCount -= 1; indices.setIndex(0, at: selectedCount)
+    } else if phase == .confirming, answerCount > 0 {
+      answerCount -= 1; answers.setIndex(0, at: answerCount)
+    }
+  }
+
+  func candidates() throws -> [Int] {
+    try requireInput()
+    guard canEnter, prefixLength > 0 else { return [] }
+    var result: [Int] = []
+    for index in dictionary.indices {
+      let word = dictionary[index].utf8
+      if word.count >= prefixLength,
+         zip(word, 0..<prefixLength).allSatisfy({ $0.0 == prefix[$0.1] }) {
+        result.append(index)
+        if result.count == 6 { break }
+      }
+    }
+    return result
+  }
+
+  func select(_ index: Int) throws {
+    try requireInput()
+    guard try candidates().contains(index) else { throw IOSVaultFailure.corrupt }
+    if phase == .entering {
+      guard selectedCount < 24 else { throw IOSVaultFailure.corrupt }
+      indices.setIndex(index, at: selectedCount); selectedCount += 1
+    } else {
+      guard answerCount < 3 else { throw IOSVaultFailure.corrupt }
+      answers.setIndex(index, at: answerCount); answerCount += 1
+    }
+    erasePrefix()
+  }
+
+  func wordIndex(at position: Int) throws -> Int? {
+    try requireLive()
+    guard (phase == .entering || phase == .revealing), (0..<selectedCount).contains(position) else { return nil }
+    return indices.index(at: position)
+  }
+
+  func drawPrefix(_ draw: (UnsafeBufferPointer<UInt8>) -> Void) throws {
+    try requireInput()
+    draw(UnsafeBufferPointer(start: prefix.pointer, count: prefixLength))
+  }
+
+  func beginConfirmation() throws {
+    try requireLive()
+    if phase == .entering {
+      guard selectedCount == 24 else { throw IOSVaultFailure.corrupt }
+      // Invalid checksum leaves no draft; the input remains editable.
+      try indices.borrow { try takeDraft(native.restore($0)) }
+    } else if phase != .revealing { throw IOSVaultFailure.cancelled }
+    guard let token else { throw IOSVaultFailure.native }
+    do {
+      if !hasChallenge {
+        try Self.withResult(native.challenge(token), exact: 3) { bytes in
+          guard bytes.allSatisfy({ $0 < 24 }), Set(bytes).count == 3 else { throw IOSVaultFailure.native }
+          positions.pointer.update(from: bytes.baseAddress!, count: 3)
+        }
+        hasChallenge = true
+      }
+      try requireLive()
+      indices.erase(); answers.erase(); erasePrefix()
+      selectedCount = 0; answerCount = 0; phase = .confirming
+    } catch { let cleanup = close(); throw cleanup.failure ?? error }
+  }
+
+  func confirmationPosition() throws -> Int? {
+    try requireLive()
+    guard phase == .confirming, answerCount < 3, hasChallenge else { return nil }
+    return Int(positions[answerCount])
+  }
+
+  func showWordsAgain() throws {
+    try requireLive()
+    guard phase == .confirming else { throw IOSVaultFailure.cancelled }
+    do { try readWords() }
+    catch { let cleanup = close(); throw cleanup.failure ?? error }
+    answers.erase(); answerCount = 0; erasePrefix(); phase = .revealing
+  }
+
+  /// Acceptance synchronously copies the answers inside the native coordinator.
+  /// Rejected admission cannot cancel a different signing/export operation.
+  func commit(_ accept: (SealNativeToken, UnsafeRawBufferPointer) -> Bool) throws -> Bool {
+    try requireLive()
+    guard phase == .confirming, answerCount == 3, let token else { throw IOSVaultFailure.corrupt }
+    phase = .committing
+    let accepted = answers.borrow { accept(token, $0) }
+    if accepted { self.token = nil; eraseBuffers() }
+    else if let failure = close().failure { throw failure }
+    return accepted
+  }
+
+  @discardableResult
+  func close() -> Result<Void, IOSVaultFailure> {
+    guard phase != .closed else { return terminalFailure.map { .failure($0) } ?? .success(()) }
+    phase = .closed
+    let owned = token
+    token = nil
+    var released = true
+    if let owned {
+      let status = native.abort(owned)
+      released = status == 0 || status == 5 || native.reset()
+    }
+    eraseBuffers()
+    if !released { return .failure(failCleanup()) }
+    return .success(())
+  }
+
+  private var canEnter: Bool { phase == .entering ? selectedCount < 24 : answerCount < 3 }
+  private func requireInput() throws {
+    try requireLive()
+    guard phase == .entering || phase == .confirming else { throw IOSVaultFailure.cancelled }
+  }
+  private func erasePrefix() { prefix.erase(); prefixLength = 0 }
+  private func eraseBuffers() {
+    indices.erase(); answers.erase(); prefix.erase(); positions.erase()
+    selectedCount = 0; answerCount = 0; prefixLength = 0; hasChallenge = false
+  }
+  private func takeDraft(_ result: SealNativeLeaseResult) throws {
+    guard result.status == 0 else {
+      // Every failed begin leaves this caller without a draft. In particular,
+      // Pending belongs to another owner and must never trigger global reset.
+      switch result.status {
+      case 1: throw IOSVaultFailure.corrupt
+      case 4: throw IOSVaultFailure.busy
+      case 5: throw IOSVaultFailure.expired
+      case 7: throw IOSVaultFailure.unavailable
+      default: throw IOSVaultFailure.native
+      }
+    }
+    var lease = result.lease
+    guard withUnsafeBytes(of: &lease, { $0.contains { $0 != 0 } }) else {
+      if !native.reset() { throw failCleanup() }
+      throw IOSVaultFailure.native
+    }
+    token = lease
+    try requireLive()
+  }
+  private func failCleanup() -> IOSVaultFailure {
+    let firstFailure = terminalFailure == nil
+    terminalFailure = .storage
+    phase = .closed
+    token = nil
+    eraseBuffers()
+    if firstFailure { cleanupFailure() }
+    return .storage
+  }
+  private func readWords() throws {
+    guard let token else { throw IOSVaultFailure.native }
+    try Self.withResult(native.words(token), exact: 48) { bytes in
+      guard (0..<24).allSatisfy({ Int(bytes[$0 * 2]) * 256 + Int(bytes[$0 * 2 + 1]) < 2048 })
+      else { throw IOSVaultFailure.native }
+      indices.pointer.update(from: bytes.baseAddress!, count: 48)
+    }
+    try requireLive()
+    selectedCount = 24
+  }
+  private static func withResult<T>(_ result: SealNativeFinishResult, exact: Int? = nil,
+                                    maximum: Int = 48,
+                                    _ body: (UnsafeBufferPointer<UInt8>) throws -> T) throws -> T {
+    defer { seal_mobile_free(result.response) }
+    guard result.status == 0 else { throw result.status == 5 ? IOSVaultFailure.expired : IOSVaultFailure.native }
+    guard let pointer = result.response.data, result.response.len > 0, result.response.len <= maximum,
+          exact == nil || result.response.len == exact else { throw IOSVaultFailure.native }
+    return try body(UnsafeBufferPointer(start: pointer, count: result.response.len))
+  }
+}
+
+private extension Result where Failure == IOSVaultFailure {
+  var failure: IOSVaultFailure? { if case .failure(let failure) = self { return failure }; return nil }
+}

@@ -37,6 +37,7 @@ def main():
         symbols = subprocess.check_output(["nm", "-gU", str(path)], text=True)
         assert not any(test_symbol in symbols for test_symbol in (
             "testKeychain", "beforeCreateCommit", "SyntheticVaultKeychain",
+            "testMode", "testCapture", "testShieldVisible", "RecoveryTests",
         )), "Release must exclude synthetic custody adapters and race hooks"
         counts = {symbol: sum(line.split()[-1] == symbol
                   for line in symbols.splitlines() if line.split()) for symbol in expected_symbols}
