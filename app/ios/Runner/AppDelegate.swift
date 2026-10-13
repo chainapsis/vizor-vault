@@ -16,7 +16,10 @@ import UIKit
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let registrar = engineBridge.applicationRegistrar
     let messenger = registrar.messenger()
-    NativeBridge.shared.configure(messenger: messenger)
+    let presentationRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "SealNativeRecovery")
+    NativeBridge.shared.configure(messenger: messenger, presenter: { [weak presentationRegistrar] in
+      presentationRegistrar?.viewController
+    })
     let registration = IOSQrCameraRegistration(
       messenger: messenger,
       bridge: NativeBridge.shared

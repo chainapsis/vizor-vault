@@ -93,6 +93,29 @@ private final class RecoveryFaultNative: IOSRecoveryNative {
 }
 
 final class RecoveryTests: XCTestCase {
+  func testRecoveryLaunchRejectsExpansionWrongPlatformAndNonintegerVersion() {
+    let request: [String: Any] = ["version": 1, "mode": "restore", "profile": "ios-keychain-user-presence"]
+    XCTAssertEqual(IOSRecoveryLaunch.parse(request)?.mode, .restore)
+    XCTAssertEqual(IOSRecoveryLaunch.parse(request.merging(["mode": "create"]) { _, new in new })?.mode, .create)
+    let changes: [[String: Any]] = [
+      ["version": true], ["version": 1.0], ["version": 2], ["mode": "reveal"],
+      ["profile": "android-strongbox"], ["profile": "software"], ["words": Data()],
+    ]
+    for change in changes { XCTAssertNil(IOSRecoveryLaunch.parse(request.merging(change) { _, new in new })) }
+    for invalid: Any? in [nil, Data(), [:], ["version": 1, "mode": "restore"]] {
+      XCTAssertNil(IOSRecoveryLaunch.parse(invalid))
+    }
+  }
+
+  func testRecoveryLaunchStatusDoesNotConvertFaultsToCancellation() {
+    XCTAssertEqual(IOSRecoveryLaunch.completed(.success(()))?["status"] as? String, "completed")
+    XCTAssertEqual(IOSRecoveryLaunch.completed(.failure(.cancelled))?["status"] as? String, "cancelled")
+    for failure: IOSVaultFailure in [.inactive, .busy, .expired, .denied, .unavailable,
+                                    .alreadyExists, .missing, .corrupt, .storage, .native] {
+      XCTAssertNil(IOSRecoveryLaunch.completed(.failure(failure)))
+    }
+  }
+
   override func setUp() { super.setUp(); XCTAssertTrue(IOSNativeOwner.reset()) }
   override func tearDown() { XCTAssertTrue(IOSNativeOwner.reset()); super.tearDown() }
 

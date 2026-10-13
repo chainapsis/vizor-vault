@@ -43,7 +43,7 @@ final class IOSLifecycleGate {
 /// Non-secret Flutter entry point into the process-wide Rust mobile session owner.
 ///
 /// Payloads stay as bounded UTF-8 JSON bytes. This bridge deliberately exposes
-/// no vault, seed, signing, or authorization operation.
+/// no secret payload or generic signing/authorization operation.
 final class NativeBridge {
   static let shared = NativeBridge()
 
@@ -59,6 +59,7 @@ final class NativeBridge {
   private var recoveryPresenter: IOSRecoveryViewController?
   private var custodyUnavailable: Bool { vault.isBusy || vault.hasCleanupFault || recoveryAdmission.unavailable }
   private var channel: FlutterMethodChannel?
+  private var recoveryPresentationSource: () -> UIViewController? = { nil }
 
   private init() {
     let admission = IOSRustAdmission()
@@ -150,7 +151,8 @@ final class NativeBridge {
     }
   }
 
-  func configure(messenger: FlutterBinaryMessenger) {
+  func configure(messenger: FlutterBinaryMessenger, presenter: @escaping () -> UIViewController?) {
+    recoveryPresentationSource = presenter
     let channel = FlutterMethodChannel(
       name: Self.channelName,
       binaryMessenger: messenger
@@ -186,6 +188,49 @@ final class NativeBridge {
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
+    case "launchRecovery":
+      guard let launch = IOSRecoveryLaunch.parse(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid recovery launch.")); return
+      }
+      guard let ticket = lifecycleGate.ticketIfActive() else {
+        result(Self.flutterError(code: "vault_inactive", message: "Recovery is unavailable now.")); return
+      }
+      guard !vault.hasCleanupFault, !recoveryAdmission.hasFault else {
+        result(Self.flutterError(code: "vault_storage", message: "Recovery cleanup was not confirmed.")); return
+      }
+      guard !custodyUnavailable else {
+        result(Self.flutterError(code: "vault_busy", message: "Recovery is unavailable now.")); return
+      }
+      let ownerTicket = rustAdmission.ticket()
+      rustQueue.async {
+        let inventory = IOSVaultInventory.inspect()
+        DispatchQueue.main.async {
+          guard self.lifecycleGate.isCurrent(ticket), self.rustAdmission.isCurrent(ownerTicket) else {
+            result(Self.flutterError(code: "vault_inactive", message: "Recovery was interrupted.")); return
+          }
+          guard !self.vault.hasCleanupFault, !self.recoveryAdmission.hasFault else {
+            result(Self.flutterError(code: "vault_storage", message: "Recovery cleanup was not confirmed.")); return
+          }
+          guard !self.custodyUnavailable else {
+            result(Self.flutterError(code: "vault_busy", message: "Recovery is unavailable now.")); return
+          }
+          guard inventory == .empty else {
+            result(Self.flutterError(code: "vault_not_empty", message: "Vault setup requires empty storage.")); return
+          }
+          guard let presenter = self.recoveryPresentationSource() else {
+            result(Self.flutterError(code: "vault_inactive", message: "Recovery presentation is unavailable.")); return
+          }
+          self.presentRecovery(mode: launch.mode, from: presenter) { completion in
+            if let value = IOSRecoveryLaunch.completed(completion) { result(value) }
+            else {
+              let failure: IOSVaultFailure
+              switch completion { case .failure(let value): failure = value; case .success: failure = .native }
+              let code = failure == .alreadyExists ? "already_exists" : String(describing: failure)
+              result(Self.flutterError(code: "vault_\(code)", message: "Recovery did not complete."))
+            }
+          }
+        }
+      }
     case "vaultInventory":
       guard call.arguments == nil else {
         result(Self.flutterError(code: "invalid_argument", message: "Vault inventory takes no arguments.")); return

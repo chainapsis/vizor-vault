@@ -25,6 +25,9 @@ open class MainActivity : FlutterActivity() {
         admission: AndroidRustAdmission, onAdmission: () -> Unit,
     ): AndroidVaultCoordinator = AndroidVaultCoordinator.forActivity(this, admission, onAdmission)
 
+    internal open fun inspectNativeInventory(): AndroidVaultInventory = AndroidVaultStore.inventoryForApp(this)
+    internal open fun inspectCapabilities(): Map<String, Any> = CapabilityProbe(applicationContext).probe()
+
     private var recoveryOverlay: AndroidRecoveryOverlay? = null
     private var recoveryStarting = false
     private var recoveryFault = false
@@ -114,13 +117,45 @@ open class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "launchRecovery" -> {
+                        val launch = RecoveryLaunch.parse(call.arguments)
+                        if (launch == null) result.error("invalid_argument", "Invalid recovery launch.", null)
+                        else if (!isForeground) result.error("vault_inactive", "Recovery is unavailable now.", null)
+                        else if (recoveryFault || nativeVault.hasCleanupFault) result.error("vault_storage", "Recovery cleanup was not confirmed.", null)
+                        else if (custodyBusy) result.error("vault_busy", "Recovery is unavailable now.", null)
+                        else {
+                            val ticket = rustAdmission.ticket()
+                            probeExecutor.execute {
+                                val inventory = inspectNativeInventory()
+                                runOnUiThread {
+                                    when {
+                                        !isForeground || !rustAdmission.isCurrent(ticket) ->
+                                            result.error("vault_inactive", "Recovery was interrupted.", null)
+                                        recoveryFault || nativeVault.hasCleanupFault ->
+                                            result.error("vault_storage", "Recovery cleanup was not confirmed.", null)
+                                        custodyBusy -> result.error("vault_busy", "Recovery is unavailable now.", null)
+                                        inventory.state != VaultInventoryState.EMPTY ->
+                                            result.error("vault_not_empty", "Vault setup requires empty storage.", null)
+                                        else -> presentRecovery(launch.mode, launch.profile) { completion ->
+                                            val value = RecoveryLaunch.completed(completion)
+                                            if (value != null) result.success(value)
+                                            else {
+                                                val code = (completion.exceptionOrNull() as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
+                                                result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Recovery did not complete.", null)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     "vaultInventory" -> {
                         if (call.arguments != null) result.error("invalid_argument", "Vault inventory takes no arguments.", null)
                         else if (!isForeground || custodyBusy) result.error("vault_busy", "Vault inventory is unavailable now.", null)
                         else {
                             val ticket = rustAdmission.ticket()
                             probeExecutor.execute {
-                                val inventory = AndroidVaultStore.inventoryForApp(this)
+                                val inventory = inspectNativeInventory()
                                 runOnUiThread {
                                     if (!isForeground || !rustAdmission.isCurrent(ticket) || custodyBusy)
                                         result.error("vault_inactive", "Vault inventory was interrupted.", null)
@@ -139,7 +174,7 @@ open class MainActivity : FlutterActivity() {
                         } else {
                             probeExecutor.execute {
                                 val response =
-                                    runCatching { CapabilityProbe(applicationContext).probe() }
+                                    runCatching { inspectCapabilities() }
                                         .getOrElse {
                                             unverifiedProbe("Capability probe failed.")
                                         }
