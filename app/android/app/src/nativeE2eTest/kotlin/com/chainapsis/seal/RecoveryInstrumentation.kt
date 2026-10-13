@@ -50,6 +50,8 @@ class RecoveryInstrumentation : Instrumentation() {
             verifyInventoryHeaders(activity)
             stage = "durable vault expectation"
             verifyVaultExpectations(activity)
+            stage = "held-directory vault removal"
+            verifyVaultRemovalFiles(activity, report)
             stage = "recovery draft ownership"
             verifyDraftOwnership()
             if (appFlow) {
@@ -168,7 +170,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 check((activity.recoveryResult!!.exceptionOrNull() as VaultFailure).code == VaultFailureCode.STORAGE)
                 check(descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay })
             }
-            report.putString("stream", "Atomic no-replace publication, native recovery, modal isolation, confirmed vault, export, protected scan transfer, one-use JNI signing and cleanup-fault gating passed. Synthetic custody only.\n")
+            report.putString("stream", "Atomic no-replace publication, held-directory file retirement, native recovery, modal isolation, confirmed vault, export, protected scan transfer, one-use JNI signing and cleanup-fault gating passed. Synthetic custody only.\n")
             finish(Activity.RESULT_OK, report)
         } catch (error: Throwable) {
             val location = error.stackTrace.firstOrNull { it.className.startsWith("com.chainapsis.seal") }
@@ -762,6 +764,94 @@ class RecoveryInstrumentation : Instrumentation() {
         var result: Result<Unit>? = null
         runOnMainSync { result = runCatching(body) }
         result!!.getOrThrow()
+    }
+
+    private fun verifyVaultRemovalFiles(activity: E2EMainActivity, report: Bundle) {
+        val root = Files.createTempDirectory(activity.testRoot, "retirement-")
+        fun candidate(name: String): java.nio.file.Path {
+            val path = Files.createDirectory(root.resolve(name))
+            android.system.Os.chmod(path.toString(), 0x1C0)
+            Files.write(path.resolve("vault.bin"), ByteArray(119))
+            android.system.Os.chmod(path.resolve("vault.bin").toString(), 0x180)
+            FileVaultExpectations(path).commitNew(AndroidVaultProfile.STRONGBOX)
+            Files.write(path.resolve("neighbor"), "public-neighbor-fixture".encodeToByteArray())
+            return path
+        }
+        fun begin(path: java.nio.file.Path): ByteArray = consumeNativeBeginPacket(NativeBridge.beginVaultRemovalFiles(path.toString().encodeToByteArray()))
+        try {
+            val path = candidate("complete")
+            for ((name, size) in listOf(".vault-public.tmp" to 80, ".vault-interrupted.tmp" to 0)) {
+                Files.write(path.resolve(name), ByteArray(size))
+                android.system.Os.chmod(path.resolve(name).toString(), 0x180)
+            }
+            val trace = mutableListOf<String>()
+            var key = true
+            val gate = AndroidVaultStorageGate()
+            val removal = AndroidVaultRemoval(gate, object : VaultRemovalKeys {
+                override fun deleteFixed() {
+                    trace.add("key-delete")
+                    check(!Files.exists(path.resolve("vault.bin")) && FileVaultExpectations(path).read() != null)
+                    key = false
+                }
+                override fun requireAbsent() { trace.add("key-absence"); check(!key) }
+            }) {
+                trace.add("files-open")
+                val files = NativeVaultRemovalFiles.open(path)
+                object : VaultRemovalFiles {
+                    override fun removeCiphertext() { trace.add("ciphertext-delete"); files.removeCiphertext() }
+                    override fun requireCiphertextAbsent() { trace.add("ciphertext-absence"); files.requireCiphertextAbsent() }
+                    override fun removeMarker() { trace.add("marker-delete"); files.removeMarker() }
+                    override fun requireEmpty() { trace.add("files-absence"); files.requireEmpty() }
+                    override fun close() { trace.add("files-close"); files.close() }
+                }
+            }
+            gate.reserveRemoval().use { removal.perform(it) }
+            check(!key && FileVaultExpectations(path).read() == null)
+            check(Files.list(path).use { it.iterator().asSequence().map { p -> p.fileName.toString() }.toList() } == listOf("neighbor"))
+            check(Files.readAllBytes(path.resolve("neighbor")).contentEquals("public-neighbor-fixture".encodeToByteArray()))
+
+            val partial = candidate("partial")
+            Files.delete(partial.resolve("vault.bin"))
+            NativeVaultRemovalFiles.open(partial).use {
+                it.removeCiphertext(); it.requireCiphertextAbsent(); it.removeMarker(); it.requireEmpty()
+            }
+            val unsafe = candidate("unsafe")
+            Files.createSymbolicLink(unsafe.resolve(".vault-stale.tmp"), unsafe.resolve("neighbor"))
+            NativeVaultRemovalFiles.open(unsafe).use {
+                check(runCatching { it.removeCiphertext() }.exceptionOrNull() is VaultFailure)
+            }
+            check(Files.exists(unsafe.resolve("vault.bin")) && FileVaultExpectations(unsafe).read() != null)
+            check(Files.readAllBytes(unsafe.resolve("neighbor")).contentEquals("public-neighbor-fixture".encodeToByteArray()))
+
+            val malformed = candidate("malformed")
+            Files.write(malformed.resolve("vault.expected"), ByteArray(16))
+            check(runCatching { NativeVaultRemovalFiles.open(malformed) }.exceptionOrNull() is VaultFailure)
+            check(Files.readAllBytes(malformed.resolve("vault.expected")).contentEquals(ByteArray(16)))
+            check(Files.exists(malformed.resolve("vault.bin")))
+            val absent = root.resolve("absent")
+            check(runCatching { NativeVaultRemovalFiles.open(absent) }.exceptionOrNull() is VaultFailure)
+            check(!Files.exists(absent))
+
+            val oldPath = candidate("old-owner")
+            val currentPath = candidate("new-owner")
+            val old = begin(oldPath)
+            check(NativeBridge.closeVaultRemovalFiles(old) == 0)
+            val current = begin(currentPath)
+            check(NativeBridge.closeVaultRemovalFiles(old) == 2)
+            check(NativeBridge.stepVaultRemovalFiles(old, 0) == 2)
+            check(NativeBridge.stepVaultRemovalFiles(current, 0) == 0)
+            check(NativeBridge.closeVaultRemovalFiles(current) == 0)
+            old.fill(0); current.fill(0)
+            check(Files.exists(oldPath.resolve("vault.bin")) && FileVaultExpectations(currentPath).read() != null)
+            val expectedTrace = listOf("files-open", "ciphertext-delete", "key-delete", "key-absence", "ciphertext-absence", "marker-delete", "files-absence", "key-absence", "files-close")
+            check(trace == expectedTrace)
+            report.putString("vaultRemovalCases", JSONObject()
+                .put("schema", "seal.android-vault-removal-files.v1").put("syntheticOnly", true)
+                .put("trace", org.json.JSONArray(trace))
+                .put("cases", org.json.JSONArray(listOf("complete", "partial", "unsafeTemporary", "malformedMarker", "noDirectoryCreation", "staleOwner", "neighborPreserved"))).toString())
+        } finally {
+            Files.walk(root).use { it.sorted(java.util.Comparator.reverseOrder()).forEach { path -> Files.delete(path) } }
+        }
     }
 
     private fun verifyAtomicPublication(activity: E2EMainActivity) {

@@ -99,6 +99,22 @@ class AppEvidenceTests(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises(RuntimeError):
                 ADDRESS_LANE["verify_custody_fault_cases"](cases)
 
+    def test_native_file_removal_evidence_requires_all_cases_and_marker_last_order(self):
+        valid = {"schema": "seal.android-vault-removal-files.v1", "syntheticOnly": True,
+                 "trace": ["files-open", "ciphertext-delete", "key-delete", "key-absence", "ciphertext-absence", "marker-delete", "files-absence", "key-absence", "files-close"],
+                 "cases": ["complete", "partial", "unsafeTemporary", "malformedMarker", "noDirectoryCreation", "staleOwner", "neighborPreserved"]}
+        ADDRESS_LANE["verify_vault_removal_cases"](valid)
+        for mutation in ("schema", "numeric_scope", "missing_case", "reordered", "missing_verification", "extra"):
+            cases = copy.deepcopy(valid)
+            if mutation == "schema": cases["schema"] = "other"
+            elif mutation == "numeric_scope": cases["syntheticOnly"] = 1
+            elif mutation == "missing_case": cases["cases"].pop()
+            elif mutation == "reordered": cases["trace"][1], cases["trace"][5] = cases["trace"][5], cases["trace"][1]
+            elif mutation == "missing_verification": cases["trace"].pop(3)
+            else: cases["extra"] = True
+            with self.subTest(mutation=mutation), self.assertRaises(RuntimeError):
+                ADDRESS_LANE["verify_vault_removal_cases"](cases)
+
     def test_phrase_pages_cases_and_synthetic_marker_are_strict(self):
         valid = {"syntheticOnly": True, "cases": ["denied", "fourPages", "hide", "background"], "wordCounts": [6, 6, 6, 6]}
         LANE["verify_phrase_cases"](valid)

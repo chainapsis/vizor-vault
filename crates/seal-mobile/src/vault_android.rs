@@ -15,6 +15,79 @@ use std::{
     os::unix::fs::MetadataExt,
 };
 
+static REMOVAL_FILES: crate::vault_files::VaultFileOwners =
+    crate::vault_files::VaultFileOwners::new();
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginVaultRemovalFiles<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    directory: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let opened = (|| {
+            let length = env
+                .get_array_length(&directory)
+                .map_err(|_| SealNativeStatus::InvalidInput)?;
+            if !(1..=4096).contains(&length) {
+                return Err(SealNativeStatus::InvalidInput);
+            }
+            let bytes = env
+                .convert_byte_array(&directory)
+                .map_err(|_| SealNativeStatus::InvalidInput)?;
+            let path = CString::new(bytes).map_err(|_| SealNativeStatus::InvalidInput)?;
+            REMOVAL_FILES.begin(path)
+        })();
+        let (status, token) = match opened {
+            Ok(token) => (SealNativeStatus::Ok, token),
+            Err(status) => (status, [0; 32]),
+        };
+        match native_packet(&env, status, &token) {
+            Ok(packet) => packet,
+            Err(_) => {
+                if status == SealNativeStatus::Ok {
+                    let _ = REMOVAL_FILES.close(&token);
+                }
+                ptr::null_mut()
+            }
+        }
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_stepVaultRemovalFiles<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    token: JByteArray<'local>,
+    stage: jint,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        let token = match native_token(&env, &token) {
+            Ok(token) => token,
+            Err(status) => return status as jint,
+        };
+        if stage < 0 {
+            return SealNativeStatus::InvalidInput as jint;
+        }
+        REMOVAL_FILES.step(&token.bytes, stage as u32) as jint
+    }))
+    .unwrap_or(SealNativeStatus::Internal as jint)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_closeVaultRemovalFiles<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    token: JByteArray<'local>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| match native_token(&env, &token) {
+        Ok(token) => REMOVAL_FILES.close(&token.bytes) as jint,
+        Err(status) => status as jint,
+    }))
+    .unwrap_or(SealNativeStatus::Internal as jint)
+}
+
 struct NativeBuffer(SealNativeFinishResult);
 impl Drop for NativeBuffer {
     fn drop(&mut self) {

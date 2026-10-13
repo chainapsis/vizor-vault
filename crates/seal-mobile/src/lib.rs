@@ -7,6 +7,8 @@ mod phrase_api;
 #[cfg(target_os = "android")]
 mod vault_android;
 mod vault_api;
+#[cfg(any(target_os = "android", all(test, unix)))]
+mod vault_files;
 pub use address_api::{
     SealAddressVerificationResult, seal_address_scan_begin, seal_address_validate_candidate,
     seal_vault_verify_address,

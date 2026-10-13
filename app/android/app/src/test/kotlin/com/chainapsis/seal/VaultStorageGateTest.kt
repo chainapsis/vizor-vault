@@ -110,6 +110,22 @@ class VaultStorageGateTest {
         gate.reserveRemoval().use { it.requireCurrent() }
     }
 
+    @Test fun completedOrCancelledRemovalInvalidatesQueuedPublicInventoryWithoutAnAbaGap() {
+        val gate = AndroidVaultStorageGate()
+        val ticket = gate.observationTicket()!!
+        assertTrue(gate.isObservationCurrent(ticket))
+        val inspection = gate.acquireUse()
+        rejects(VaultFailureCode.BUSY) { gate.reserveRemoval() }
+        assertTrue(gate.isObservationCurrent(ticket))
+        inspection.close()
+        gate.reserveRemoval().use {
+            assertNull(gate.observationTicket())
+            assertFalse(gate.isObservationCurrent(ticket))
+        }
+        assertFalse(gate.isObservationCurrent(ticket))
+        assertTrue(gate.isObservationCurrent(gate.observationTicket()!!))
+    }
+
     @Test fun concurrentLastCloseUseAndRemovalNeverAdmitOverlappingOwners() {
         val worker = Executors.newFixedThreadPool(2)
         try {

@@ -73,8 +73,8 @@ open class MainActivity : FlutterActivity() {
     private var reviewPrivacyId: String? = null
     private var addressPrivacyId: String? = null
     private var reviewPrivacyCover: android.view.View? = null
-    private val custodyFault get() = recoveryFault || phraseFault || nativeVault.hasCleanupFault || reviewScans.hasCleanupFault || addressScans.hasCleanupFault
-    private val custodyUnavailable get() = nativeVault.isBusy || recoveryStarting || recoveryOverlay != null || phraseStarting || phraseOverlay != null || accountRevealId != null || accountDisplayId != null || recoveryFault || phraseFault || nativeVault.hasCleanupFault
+    private val custodyFault get() = AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || phraseFault || nativeVault.hasCleanupFault || reviewScans.hasCleanupFault || addressScans.hasCleanupFault
+    private val custodyUnavailable get() = AndroidVaultStorageGate.process.removalPending || AndroidVaultStorageGate.process.hasCleanupFault || nativeVault.isBusy || recoveryStarting || recoveryOverlay != null || phraseStarting || phraseOverlay != null || accountRevealId != null || accountDisplayId != null || recoveryFault || phraseFault || nativeVault.hasCleanupFault
     private val custodyBusy get() = custodyUnavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || reviewPrivacyId != null ||
         addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null
     @Volatile private var isForeground = false
@@ -361,14 +361,16 @@ open class MainActivity : FlutterActivity() {
                         else if (custodyBusy) result.error("vault_busy", "Recovery is unavailable now.", null)
                         else {
                             val ticket = rustAdmission.ticket()
+                            val storageTicket = AndroidVaultStorageGate.process.observationTicket()
                             probeExecutor.execute {
                                 val inventory = inspectNativeInventory()
                                 runOnUiThread {
                                     when {
-                                        !isForeground || !rustAdmission.isCurrent(ticket) ->
-                                            result.error("vault_inactive", "Recovery was interrupted.", null)
                                         custodyFault ->
                                             result.error("vault_storage", "Recovery cleanup was not confirmed.", null)
+                                        !isForeground || !rustAdmission.isCurrent(ticket) || storageTicket == null ||
+                                            !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket) ->
+                                            result.error("vault_inactive", "Recovery was interrupted.", null)
                                         custodyBusy -> result.error("vault_busy", "Recovery is unavailable now.", null)
                                         inventory.state != VaultInventoryState.EMPTY ->
                                             result.error("vault_not_empty", "Vault setup requires empty storage.", null)
@@ -387,13 +389,17 @@ open class MainActivity : FlutterActivity() {
                     }
                     "vaultInventory" -> {
                         if (call.arguments != null) result.error("invalid_argument", "Vault inventory takes no arguments.", null)
+                        else if (custodyFault) result.error("vault_storage", "Custody cleanup was not confirmed.", null)
                         else if (!isForeground || custodyBusy) result.error("vault_busy", "Vault inventory is unavailable now.", null)
                         else {
                             val ticket = rustAdmission.ticket()
+                            val storageTicket = AndroidVaultStorageGate.process.observationTicket()
                             probeExecutor.execute {
                                 val inventory = inspectNativeInventory()
                                 runOnUiThread {
-                                    if (!isForeground || !rustAdmission.isCurrent(ticket) || custodyBusy)
+                                    if (custodyFault) result.error("vault_storage", "Custody cleanup was not confirmed.", null)
+                                    else if (!isForeground || !rustAdmission.isCurrent(ticket) || custodyBusy || storageTicket == null ||
+                                        !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket))
                                         result.error("vault_inactive", "Vault inventory was interrupted.", null)
                                     else result.success(inventory.wire())
                                 }
@@ -608,6 +614,8 @@ open class MainActivity : FlutterActivity() {
         if (!isForeground) {
             return SESSION_INACTIVE
         }
+        if (AndroidVaultStorageGate.process.hasCleanupFault) return NATIVE_UNAVAILABLE
+        if (AndroidVaultStorageGate.process.removalPending) return SESSION_PENDING
         if (recoveryFault) return NATIVE_UNAVAILABLE
         if (phraseFault) return NATIVE_UNAVAILABLE
         if (phraseOverlay != null || phraseStarting) return SESSION_PENDING
@@ -735,6 +743,7 @@ open class MainActivity : FlutterActivity() {
         runCatching { JSONObject(toString(Charsets.UTF_8)) }.getOrNull()
 
     private fun resetNativeSession() {
+        if (AndroidVaultStorageGate.process.removalPending || AndroidVaultStorageGate.process.hasCleanupFault) return
         try {
             rustAdmission.transition { NativeBridge.call(RESET_SESSION) }
         } catch (_: Throwable) {

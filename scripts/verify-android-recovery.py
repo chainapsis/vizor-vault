@@ -141,6 +141,15 @@ def verify_custody_fault_cases(cases):
         raise RuntimeError("Missing or reordered custody-fault UI cases")
 
 
+def verify_vault_removal_cases(cases):
+    if not isinstance(cases, dict) or set(cases) != {"schema", "syntheticOnly", "trace", "cases"} or \
+            cases["schema"] != "seal.android-vault-removal-files.v1" or cases["syntheticOnly"] is not True:
+        raise RuntimeError("Invalid native file-removal evidence")
+    if cases["trace"] != ["files-open", "ciphertext-delete", "key-delete", "key-absence", "ciphertext-absence", "marker-delete", "files-absence", "key-absence", "files-close"] or \
+            cases["cases"] != ["complete", "partial", "unsafeTemporary", "malformedMarker", "noDirectoryCreation", "staleOwner", "neighborPreserved"]:
+        raise RuntimeError("Missing native file-removal ordering or failure cases")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True, help="task-owned emulator-NNNN serial")
@@ -210,6 +219,12 @@ def main():
         raise RuntimeError(failure.group(0) if failure else "Native recovery instrumentation failed")
     if not re.search(r"^INSTRUMENTATION_RESULT: nativeReviewScanTransfer=true\s*$", raw, re.MULTILINE):
         raise RuntimeError("No successful protected native scan transfer acknowledgement")
+    removal = re.search(r"^INSTRUMENTATION_RESULT: vaultRemovalCases=([^\r\n]{1,8192})\s*$", raw, re.MULTILINE)
+    if removal is None:
+        raise RuntimeError("Missing native vault file-removal acknowledgement")
+    removal_cases = json.loads(removal.group(1))
+    verify_vault_removal_cases(removal_cases)
+    (output / "vault-removal-cases.json").write_text(json.dumps(removal_cases, indent=2) + "\n")
     response = re.search(r"^INSTRUMENTATION_RESULT: responseHex=([0-9a-f]{2,262144})\s*$", raw, re.MULTILINE)
     if response is None or len(response.group(1)) % 2:
         raise RuntimeError("No bounded fresh native signing response")
@@ -234,11 +249,15 @@ def main():
                      "sdk": run(target + ["shell", "getprop", "ro.build.version.sdk"]).strip(),
                      "airplaneMode": True},
         "apks": installed,
+        "vaultRemovalCases": str((output / "vault-removal-cases.json").relative_to(ROOT)),
         "verified": ["atomic no-replace publication", "existing and symlink target preservation", "invalid publication rejection", "native draft ownership isolation", "read-only vault header and unsafe file rejection", "native word controls", "modal touch isolation", "confirmed BIP39 restore",
                      "encrypted native vault", "explicit account export", "one-use JNI signing",
                      "protected native scan handle-only adoption and transfer without reset",
                      "stale exact JNI cancellation preserves the replacement scan",
                      "delivered response erasure", "cleanup-fault presentation gate",
+                     "held-directory native file retirement, marker-last ordering and strict absence",
+                     "interrupted ciphertext temporaries, unsafe-file refusal and neighbor preservation",
+                     "stale exact file-owner tokens preserve replacement reservations",
                      "independent original-PCZT signature verification"],
         "notEstablished": ["real Keystore or OS authentication", "whole Flutter app E2E",
                            "camera QR exchange", "physical custody or offline distribution",

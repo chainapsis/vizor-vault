@@ -47,10 +47,16 @@ internal interface VaultKeys {
     fun deleteCreated(key: VaultWrappingKey)
 }
 
-private class SystemVaultKeys : VaultKeys {
+private class SystemVaultKeys : VaultKeys, VaultRemovalKeys {
     private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     override fun contains(): Boolean = store.containsAlias(ALIAS)
+
+    override fun deleteFixed() { freshStore().deleteEntry(ALIAS) }
+    override fun requireAbsent() {
+        if (freshStore().containsAlias(ALIAS)) throw VaultFailure(VaultFailureCode.STORAGE)
+    }
+    private fun freshStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     override fun generate(profile: AndroidVaultProfile): VaultWrappingKey {
         if (Build.VERSION.SDK_INT < 31) throw VaultFailure(VaultFailureCode.UNAVAILABLE)
@@ -533,16 +539,20 @@ internal class AndroidVaultStore(
     companion object {
         private val CREATION_LOCK = Any()
 
+        fun removalForApp(context: Context) = AndroidVaultRemoval(AndroidVaultStorageGate.process, SystemVaultKeys()) {
+            NativeVaultRemovalFiles.open(context.noBackupFilesDir.toPath().resolve("vault-v1"))
+        }
+
         fun inventoryForApp(context: Context): AndroidVaultInventory = try {
             // Do not instantiate FileVaultBlobs here: its creation path prepares
             // directories durably before key generation. Inventory is read-only.
             val path = context.noBackupFilesDir.toPath().resolve("vault-v1/vault.bin")
-            synchronized(CREATION_LOCK) {
+            AndroidVaultStorageGate.process.acquireUse().use { synchronized(CREATION_LOCK) {
                 inspectVaultInventory(SystemVaultKeys(), FileVaultExpectations(path.parent), {
                     try { Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS); true }
                     catch (_: java.nio.file.NoSuchFileException) { false }
                 }, { inspectAndroidVaultHeader(path) })
-            }
+            } }
         } catch (_: Exception) { AndroidVaultInventory(VaultInventoryState.UNAVAILABLE) }
 
         fun forApp(context: Context): AndroidVaultStore = guarded { AndroidVaultStore(

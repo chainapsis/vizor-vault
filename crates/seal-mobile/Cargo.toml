@@ -24,5 +24,8 @@ zeroize = "1"
 jni = { version = "0.21", default-features = false }
 libc = "=0.2.189"
 
+[dev-dependencies]
+libc = "=0.2.189"
+
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
