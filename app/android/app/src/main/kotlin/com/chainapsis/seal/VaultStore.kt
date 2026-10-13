@@ -375,7 +375,7 @@ internal class AndroidVaultStore(
     }
 
     private fun prepareRead(purpose: ReadPurpose, lease: ByteArray? = null,
-        addressHandle: ByteArray? = null, address: ByteArray? = null, phraseHandle: ByteArray? = null): Read = guarded {
+        addressHandle: ByteArray? = null, address: ByteArray? = null, phraseHandle: ByteArray? = null): Read = custodyGuarded {
         synchronized(CREATION_LOCK) {
             val expected = expectations.read() ?: throw VaultFailure(VaultFailureCode.MISSING)
             if (!blobs.contains() || !keys.contains()) throw VaultFailure(VaultFailureCode.MISSING)
@@ -414,15 +414,21 @@ internal class AndroidVaultStore(
                 if (authenticated !== cipher) throw VaultFailure(VaultFailureCode.DENIED)
                 lifetime.requireActive(ticket)
                 synchronized(CREATION_LOCK) {
-                    if (expectations.read() != envelope.profile) throw VaultFailure(VaultFailureCode.CORRUPT)
+                    custodyGuarded {
+                        if (expectations.read() != envelope.profile) throw VaultFailure(VaultFailureCode.CORRUPT)
+                    }
                 }
                 val payload = try { cipher.doFinal(envelope.ciphertext) }
-                    catch (_: javax.crypto.AEADBadTagException) { throw VaultFailure(VaultFailureCode.CORRUPT) }
+                    catch (_: javax.crypto.AEADBadTagException) { throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT) }
                 try {
                     lifetime.requireActive(ticket)
-                    if (payload.size != VaultEnvelope.PLAINTEXT_BYTES || native.validate(payload) != 0) {
-                        throw VaultFailure(VaultFailureCode.CORRUPT)
+                    if (payload.size != VaultEnvelope.PLAINTEXT_BYTES) throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
+                    when (native.validate(payload)) {
+                        0 -> Unit
+                        1 -> throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
+                        else -> throw VaultFailure(VaultFailureCode.NATIVE)
                     }
+                    lifetime.requireActive(ticket)
                     val result = when (purpose) {
                         ReadPurpose.ACCOUNT_EXPORT -> nativePayload(native.export(payload))
                         ReadPurpose.REVIEW_SCAN -> beginScan(payload)
@@ -533,12 +539,12 @@ internal class AndroidVaultStore(
                 if (packet.size < 4 || packet.size > 4 + maximumSize) throw VaultFailure(VaultFailureCode.NATIVE)
                 when (ByteBuffer.wrap(packet).int) {
                     0 -> Unit
-                    1 -> throw VaultFailure(VaultFailureCode.CORRUPT)
+                    1 -> throw VaultFailure(VaultFailureCode.NATIVE)
                     5 -> throw VaultFailure(VaultFailureCode.EXPIRED)
                     else -> throw VaultFailure(VaultFailureCode.NATIVE)
                 }
                 if (packet.size == 4) throw VaultFailure(VaultFailureCode.NATIVE)
-                if (exactSize != null && packet.size != 4 + exactSize) throw VaultFailure(VaultFailureCode.CORRUPT)
+                if (exactSize != null && packet.size != 4 + exactSize) throw VaultFailure(VaultFailureCode.NATIVE)
                 return packet.copyOfRange(4, packet.size)
             } finally { packet.fill(0) }
         }
@@ -557,5 +563,14 @@ internal class AndroidVaultStore(
 
         private fun <T> guarded(body: () -> T): T = try { body() }
             catch (failure: Exception) { throw VaultFailure(failureCode(failure)) }
+
+        // Only the fixed protected storage boundary can classify custody faults.
+        // Operation output and untrusted request errors never enter this helper.
+        private fun <T> custodyGuarded(body: () -> T): T = try { guarded(body) }
+            catch (failure: VaultFailure) { throw VaultFailure(when (failure.code) {
+                VaultFailureCode.MISSING -> VaultFailureCode.CUSTODY_MISSING
+                VaultFailureCode.CORRUPT -> VaultFailureCode.CUSTODY_CORRUPT
+                else -> failure.code
+            }) }
     }
 }

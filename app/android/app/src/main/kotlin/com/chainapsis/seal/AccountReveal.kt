@@ -9,7 +9,7 @@ internal object AccountReveal {
     }
 
     fun display(account: ByteArray): ByteArray {
-        if (account.isEmpty() || account.size > 1536) throw VaultFailure(VaultFailureCode.CORRUPT)
+        if (account.isEmpty() || account.size > 1536) throw VaultFailure(VaultFailureCode.NATIVE)
         val hex = CharArray(account.size * 2)
         val alphabet = "0123456789abcdef"
         account.forEachIndexed { i, byte ->

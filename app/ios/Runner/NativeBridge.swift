@@ -442,7 +442,7 @@ final class NativeBridge {
       addressScans.start(id: id) { completion in
         switch completion {
         case .success(let handle): result(["version": 1, "id": id, "handle": handle])
-        case .failure(let failure): result(Self.flutterError(code: "vault_\(failure)", message: "Address scan did not complete."))
+        case .failure(let failure): result(Self.flutterError(code: failure.channelCode, message: "Address scan did not complete."))
         }
       }
     case "verifyVaultAddress":
@@ -452,7 +452,7 @@ final class NativeBridge {
       addressScans.verify(id: id) { completion in
         switch completion {
         case .success(let verification): result(["version": 1, "id": id, "verification": verification])
-        case .failure(let failure): result(Self.flutterError(code: "vault_\(failure)", message: "Address verification did not complete."))
+        case .failure(let failure): result(Self.flutterError(code: failure.channelCode, message: "Address verification did not complete."))
         }
       }
     case "cancelVaultAddressScan":
@@ -469,7 +469,7 @@ final class NativeBridge {
         case .success(let closed):
           if !self.requiresPrivacyCover { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
           result(["version": 1, "status": closed ? "closed" : "absent"])
-        case .failure(let failure): result(Self.flutterError(code: "vault_\(failure)", message: "Private address closure was not confirmed."))
+        case .failure(let failure): result(Self.flutterError(code: failure.channelCode, message: "Private address closure was not confirmed."))
         }
       }
     case "startVaultReviewScan":
@@ -490,7 +490,7 @@ final class NativeBridge {
         switch completion {
         case .success(let handle): result(["version": 1, "id": id, "handle": handle])
         case .failure(let failure):
-          result(Self.flutterError(code: "vault_\(failure)", message: "Review scan did not complete."))
+          result(Self.flutterError(code: failure.channelCode, message: "Review scan did not complete."))
         }
       }
     case "approveVaultReview":
@@ -500,7 +500,7 @@ final class NativeBridge {
       reviewScans.approve(approval) { completion in
         switch completion {
         case .failure(let failure):
-          result(Self.flutterError(code: "vault_\(failure)", message: "Signing did not complete. Scan a new request."))
+          result(Self.flutterError(code: failure.channelCode, message: "Signing did not complete. Scan a new request."))
         case .success(let display):
           guard let payload = display?.withBytes({ Data(buffer: $0) }) else {
             self.reviewScans.cancel(id: approval.id)
@@ -525,7 +525,7 @@ final class NativeBridge {
           if !self.requiresPrivacyCover { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
           result(["version": 1, "status": closed ? "closed" : "absent"])
         case .failure(let failure):
-          result(Self.flutterError(code: "vault_\(failure)", message: "Private review closure was not confirmed."))
+          result(Self.flutterError(code: failure.channelCode, message: "Private review closure was not confirmed."))
         }
       }
     case "revealAccount":
@@ -584,7 +584,7 @@ final class NativeBridge {
         result(Self.flutterError(code: "vault_unavailable", message: "Private display is unavailable now.")); return
       }
       if let failure = phraseAdmission.reserve() {
-        result(Self.flutterError(code: "vault_\(failure)", message: "Phrase viewing is unavailable now.")); return
+        result(Self.flutterError(code: failure.channelCode, message: "Phrase viewing is unavailable now.")); return
       }
       var presented: IOSPhraseViewController!
       let controller = IOSPhraseViewController(id: id, coordinator: vault) { [weak self] completion in
@@ -595,7 +595,7 @@ final class NativeBridge {
         switch completion {
         case .success: result(["version": 1, "id": id, "status": "closed"])
         case .failure(.cancelled): result(["version": 1, "id": id, "status": "cancelled"])
-        case .failure(let failure): result(Self.flutterError(code: "vault_\(failure)", message: "Phrase viewing did not complete."))
+        case .failure(let failure): result(Self.flutterError(code: failure.channelCode, message: "Phrase viewing did not complete."))
         }
       }
       presented = controller
@@ -654,8 +654,7 @@ final class NativeBridge {
             else {
               let failure: IOSVaultFailure
               switch completion { case .failure(let value): failure = value; case .success: failure = .native }
-              let code = failure == .alreadyExists ? "already_exists" : String(describing: failure)
-              result(Self.flutterError(code: "vault_\(code)", message: "Recovery did not complete."))
+              result(Self.flutterError(code: failure.channelCode, message: "Recovery did not complete."))
             }
           }
         }
@@ -773,8 +772,7 @@ final class NativeBridge {
     let deadline = IOSMonotonicClock.now() + 120
     func failed(_ failure: IOSVaultFailure) {
       if accountRevealId == id { accountRevealId = nil }
-      let code = failure == .alreadyExists ? "already_exists" : String(describing: failure)
-      result(Self.flutterError(code: "vault_\(code)", message: "Account reveal did not complete."))
+      result(Self.flutterError(code: failure.channelCode, message: "Account reveal did not complete."))
     }
     cameraAdmissions.invalidate()?()
     let cleared = rustAdmission.transition {
@@ -794,7 +792,7 @@ final class NativeBridge {
         guard self.lifecycleGate.ticketIfActive() != nil else { conversionFailure = .cancelled; return nil }
         guard self.accountDisplayIsSafe else { conversionFailure = .unavailable; return nil }
         guard IOSMonotonicClock.now() < deadline else { conversionFailure = .expired; return nil }
-        guard !bytes.isEmpty, bytes.count <= 1536 else { conversionFailure = .corrupt; return nil }
+        guard !bytes.isEmpty, bytes.count <= 1536 else { conversionFailure = .native; return nil }
         let hex = bytes.map { String(format: "%02x", $0) }.joined()
         guard var input = Self.jsonData(["op": "displayaccount", "account": hex]) else { return nil }
         defer { input.resetBytes(in: input.startIndex..<input.endIndex) }

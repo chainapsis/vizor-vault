@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 
 import 'native_service.dart';
+import 'custody_fault.dart';
 import 'privacy_events.dart';
 import 'review.dart';
 import 'signing_response_display.dart';
@@ -127,21 +128,21 @@ class PlatformReviewScanService implements ReviewScanService {
     }
   }
 
-  static NativeFailure _stable(String code) => NativeFailure(
-    const {
-          'vault_inactive',
-          'vault_busy',
-          'vault_expired',
-          'vault_denied',
-          'vault_cancelled',
-          'vault_unavailable',
-          'vault_camera_permission',
-          'vault_missing',
-          'vault_corrupt',
-          'vault_storage',
-          'vault_native',
-        }.contains(code)
-        ? code
-        : 'scan_unavailable',
-  );
+  static NativeFailure _stable(String code) =>
+      CustodyFault.fromCode(code) ??
+      NativeFailure(
+        const {
+              'vault_inactive',
+              'vault_busy',
+              'vault_expired',
+              'vault_denied',
+              'vault_cancelled',
+              'vault_unavailable',
+              'vault_camera_permission',
+              'vault_storage',
+              'vault_native',
+            }.contains(code)
+            ? code
+            : 'scan_unavailable',
+      );
 }

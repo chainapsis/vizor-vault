@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 
 import 'native_service.dart';
+import 'custody_fault.dart';
 import 'privacy_events.dart';
 import 'qr_frame.dart';
 
@@ -161,20 +162,20 @@ class PlatformAccountService implements AccountService {
     }
   }
 
-  static NativeFailure _stable(String code) => NativeFailure(
-    const {
-          'vault_inactive',
-          'vault_busy',
-          'vault_expired',
-          'vault_denied',
-          'vault_cancelled',
-          'vault_unavailable',
-          'vault_missing',
-          'vault_corrupt',
-          'vault_storage',
-          'vault_native',
-        }.contains(code)
-        ? code
-        : 'account_unavailable',
-  );
+  static NativeFailure _stable(String code) =>
+      CustodyFault.fromCode(code) ??
+      NativeFailure(
+        const {
+              'vault_inactive',
+              'vault_busy',
+              'vault_expired',
+              'vault_denied',
+              'vault_cancelled',
+              'vault_unavailable',
+              'vault_storage',
+              'vault_native',
+            }.contains(code)
+            ? code
+            : 'account_unavailable',
+      );
 }

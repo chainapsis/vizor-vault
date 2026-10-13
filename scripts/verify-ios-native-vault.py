@@ -96,6 +96,10 @@ STORAGE_TESTS = [f"VaultTests/{name}()" for name in (
     "testExpectationCodecRejectsEveryExpandedOrAlteredField",
     "testProductionFileExpectationNeverSubstitutesMissingSystemProtection",
     "testFileExpectationPersistsPrivatelyAndInspectionNeverCreatesOrReplacesIt",
+    "testCustodyWireCodesAreDistinctFromDraftAndOperationFailures",
+    "testSemanticProtectedRecordCorruptionStopsEveryPurposeBeforeNativeUse",
+    "testGenericNativeRejectionAfterValidProtectedReadIsNeverCustodyCorruption",
+    "testNativeAddressStatusOneDoesNotClassifyValidCustodyAsCorrupt",
 )]
 
 

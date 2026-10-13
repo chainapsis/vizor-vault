@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 
 import 'native_service.dart';
+import 'custody_fault.dart';
 import 'privacy_events.dart';
 
 enum PhraseOutcome { closed, cancelled }
@@ -21,8 +22,8 @@ class PlatformPhraseService implements PhraseService {
     'vault_expired',
     'vault_denied',
     'vault_unavailable',
-    'vault_missing',
-    'vault_corrupt',
+    'vault_custody_missing',
+    'vault_custody_corrupt',
     'vault_storage',
     'vault_native',
   };
@@ -64,11 +65,12 @@ class PlatformPhraseService implements PhraseService {
       // An unimplemented handler did not admit a native viewing operation.
       throw const NativeFailure('phrase_not_supported');
     } on PlatformException catch (error) {
-      throw NativeFailure(
-        terminalFailures.contains(error.code)
-            ? error.code
-            : 'phrase_unavailable',
-      );
+      throw CustodyFault.fromCode(error.code) ??
+          NativeFailure(
+            terminalFailures.contains(error.code)
+                ? error.code
+                : 'phrase_unavailable',
+          );
     } catch (_) {
       throw const NativeFailure('phrase_unavailable');
     }

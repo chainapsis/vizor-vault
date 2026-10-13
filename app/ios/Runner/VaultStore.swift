@@ -6,6 +6,25 @@ import Security
 enum IOSVaultFailure: Error, Equatable {
   case inactive, busy, cancelled, expired, denied, unavailable
   case alreadyExists, missing, corrupt, storage, native
+  case custodyMissing, custodyCorrupt
+
+  var channelCode: String {
+    switch self {
+    case .custodyMissing: return "vault_custody_missing"
+    case .custodyCorrupt: return "vault_custody_corrupt"
+    case .alreadyExists: return "vault_already_exists"
+    default: return "vault_\(self)"
+    }
+  }
+
+  // Apply only to errors from fixed protected storage or its decoded payload.
+  var custodyReadFailure: Self {
+    switch self {
+    case .missing: return .custodyMissing
+    case .corrupt: return .custodyCorrupt
+    default: return self
+    }
+  }
 
   static func keychain(_ status: OSStatus) -> Self {
     switch status {
@@ -161,7 +180,7 @@ fileprivate final class IOSNativeVaultBuffer {
   func publicResult(maximumBytes: Int = 70 * 1024) -> Result<IOSVaultReadResult, IOSVaultFailure> {
     guard status == 0 else {
       guard allocation.data == nil, allocation.len == 0 else { return .failure(.native) }
-      return .failure(status == 1 ? .corrupt : (status == 5 ? .expired : .native))
+      return .failure(status == 5 ? .expired : .native)
     }
     guard withBytes({ $0.count <= maximumBytes }) == true else { return .failure(.native) }
     return .success(.display(IOSVaultDisplayBuffer(self)))
@@ -215,7 +234,7 @@ final class IOSVaultScanHandleOwner {
     }
     if [UInt32(1), 4, 9].contains(result.status), !nonzero {
       state = .closed
-      return .failure(result.status == 1 ? .corrupt : .native)
+      return .failure(.native)
     }
     state = .uncertain(nonzero ? result.handle : nil)
     return .failure(.storage)
@@ -388,27 +407,35 @@ private final class IOSVaultStore {
     defer { context.invalidate() }
     guard isCurrent() else { return .failure(.cancelled) }
     do {
-      guard try IOSVaultStorage.withLock({ try expectations.read() }) else { return .failure(.missing) }
-    } catch let failure as IOSVaultFailure { return .failure(failure) }
+      guard try IOSVaultStorage.withLock({ try expectations.read() }) else { return .failure(.custodyMissing) }
+    } catch let failure as IOSVaultFailure { return .failure(failure.custodyReadFailure) }
     catch { return .failure(.unavailable) }
     return autoreleasepool {
       guard beginRead() else { return .failure(.cancelled) }
       let (status, object) = keychain.copy(IOSVaultQueries.retrieval(context: context))
       endRead()
-      guard status == errSecSuccess else { return .failure(.keychain(status)) }
+      guard status == errSecSuccess else { return .failure(IOSVaultFailure.keychain(status).custodyReadFailure) }
       guard isCurrent() else { return .failure(.cancelled) }
       do {
-        guard try IOSVaultStorage.withLock({ try expectations.read() }) else { return .failure(.corrupt) }
-      } catch let failure as IOSVaultFailure { return .failure(failure) }
+        guard try IOSVaultStorage.withLock({ try expectations.read() }) else { return .failure(.custodyCorrupt) }
+      } catch let failure as IOSVaultFailure { return .failure(failure.custodyReadFailure) }
       catch { return .failure(.unavailable) }
       guard let object, CFGetTypeID(object) == CFDataGetTypeID() else {
-        return .failure(.corrupt)
+        return .failure(.custodyCorrupt)
       }
       // CFData is OS-managed. Borrow without a Swift seed array; its erasure is
       // outside our control. Rust clears its own copy before returning.
       let value = unsafeBitCast(object, to: CFData.self)
       guard CFDataGetLength(value) == IOSVaultQueries.payloadBytes,
-            let pointer = CFDataGetBytePtr(value) else { return .failure(.corrupt) }
+            let pointer = CFDataGetBytePtr(value) else { return .failure(.custodyCorrupt) }
+      // Validate the authenticated record before any purpose-specific primitive.
+      // Generic native status codes after this point cannot prove key corruption.
+      switch seal_vault_validate(pointer, IOSVaultQueries.payloadBytes) {
+      case 0: break
+      case 1: return .failure(.custodyCorrupt)
+      default: return .failure(.native)
+      }
+      guard isCurrent() else { return .failure(.cancelled) }
       let result: SealNativeFinishResult
       switch intent {
       case .sign(let lease):

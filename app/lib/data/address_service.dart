@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 
 import 'native_service.dart';
+import 'custody_fault.dart';
 import 'privacy_events.dart';
 
 class AddressScanSession {
@@ -150,23 +151,22 @@ class PlatformAddressService implements AddressService {
         'id': id,
       });
     } on PlatformException catch (failure) {
-      throw NativeFailure(
-        const {
-              'vault_inactive',
-              'vault_busy',
-              'vault_expired',
-              'vault_denied',
-              'vault_cancelled',
-              'vault_unavailable',
-              'vault_camera_permission',
-              'vault_missing',
-              'vault_corrupt',
-              'vault_storage',
-              'vault_native',
-            }.contains(failure.code)
-            ? failure.code
-            : 'address_unavailable',
-      );
+      throw CustodyFault.fromCode(failure.code) ??
+          NativeFailure(
+            const {
+                  'vault_inactive',
+                  'vault_busy',
+                  'vault_expired',
+                  'vault_denied',
+                  'vault_cancelled',
+                  'vault_unavailable',
+                  'vault_camera_permission',
+                  'vault_storage',
+                  'vault_native',
+                }.contains(failure.code)
+                ? failure.code
+                : 'address_unavailable',
+          );
     } catch (_) {
       throw const NativeFailure('address_unavailable');
     }

@@ -1038,7 +1038,7 @@ final class VaultTests: XCTestCase {
       onMain { reopened.didBecomeActive() }
       create(reopened, expected: .alreadyExists)
       XCTAssertEqual(keychain.additionMetadata.count, afterWrite ? 1 : 2)
-      if !afterWrite { XCTAssertNil(export(reopened, expected: .missing)) }
+      if !afterWrite { XCTAssertNil(export(reopened, expected: .custodyMissing)) }
     }
   }
 
@@ -1050,16 +1050,16 @@ final class VaultTests: XCTestCase {
     create(coordinator)
     for failure in [IOSVaultFailure.corrupt, .unavailable] {
       marker.readFailure = failure
-      XCTAssertNil(export(coordinator, expected: failure))
+      XCTAssertNil(export(coordinator, expected: failure.custodyReadFailure))
       XCTAssertEqual(keychain.contexts.count, 0)
     }
     marker.readFailure = nil
     marker.present = false
-    XCTAssertNil(export(coordinator, expected: .missing))
+    XCTAssertNil(export(coordinator, expected: .custodyMissing))
     XCTAssertEqual(keychain.contexts.count, 0)
     marker.present = true
     keychain.onCopy = { marker.present = false }
-    XCTAssertNil(export(coordinator, expected: .corrupt))
+    XCTAssertNil(export(coordinator, expected: .custodyCorrupt))
     XCTAssertEqual(keychain.contexts.count, 1)
     XCTAssertEqual(keychain.additionMetadata.count, 1)
   }
@@ -1177,20 +1177,104 @@ final class VaultTests: XCTestCase {
     awaitCleanup(coordinator)
     // This subsequent worker result is queued after the old commit callback,
     // so awaiting it also drains that callback before the no-add assertion.
-    XCTAssertNil(export(coordinator, expected: .missing))
+    XCTAssertNil(export(coordinator, expected: .custodyMissing))
     XCTAssertEqual(callbacks, 1)
     XCTAssertEqual(keychain.additionMetadata.count, 0)
+  }
+
+  func testCustodyWireCodesAreDistinctFromDraftAndOperationFailures() {
+    XCTAssertEqual(IOSVaultFailure.custodyMissing.channelCode, "vault_custody_missing")
+    XCTAssertEqual(IOSVaultFailure.custodyCorrupt.channelCode, "vault_custody_corrupt")
+    XCTAssertEqual(IOSVaultFailure.corrupt.channelCode, "vault_corrupt")
+    XCTAssertEqual(IOSVaultFailure.native.channelCode, "vault_native")
+    XCTAssertEqual(IOSVaultFailure.alreadyExists.channelCode, "vault_already_exists")
+  }
+
+  func testSemanticProtectedRecordCorruptionStopsEveryPurposeBeforeNativeUse() {
+    let keychain = SyntheticVaultKeychain()
+    let sessions = FaultVaultSessions()
+    var finishes = 0
+    sessions.finishOverride = {
+      finishes += 1
+      return SealNativeFinishResult(status: 1, response: SealMobileBuffer(data: nil, len: 0))
+    }
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    keychain.replaceSyntheticRecord(Data(repeating: 255, count: 80))
+    XCTAssertNil(export(coordinator, expected: .custodyCorrupt))
+    XCTAssertNil(scan(coordinator, expected: .custodyCorrupt))
+    XCTAssertNil(revealPhrase(coordinator, expected: .custodyCorrupt))
+    XCTAssertEqual(sessions.phraseWrites, 0)
+    let address = Array((receiveCases()[1]["address"] as! String).utf8)
+    let candidate = address.withUnsafeBufferPointer { IOSAddressBytes($0) }
+    defer { candidate.close() }
+    var addressHandle = seal_address_scan_begin().handle
+    defer { withUnsafeMutableBytes(of: &addressHandle) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+    let addressDone = expectation(description: "protected record rejected before address purpose")
+    onMain { coordinator.verifyAddress(handle: addressHandle, candidate: candidate, deadline: IOSMonotonicClock.now() + 120) {
+      XCTAssertEqual($0.failure, .custodyCorrupt); addressDone.fulfill()
+    } }
+    wait(for: [addressDone], timeout: 8)
+    let reviewed = reviewedSigningOperation()
+    let done = expectation(description: "protected record rejected before signing")
+    onMain { coordinator.finishSigning(binding: reviewed.binding, deadline: reviewed.deadline) {
+      XCTAssertEqual($0.failure, .custodyCorrupt); done.fulfill()
+    } }
+    wait(for: [done], timeout: 8)
+    XCTAssertEqual(finishes, 0)
+    XCTAssertTrue(sessions.renderedResponses.isEmpty)
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertFalse(coordinator.hasCleanupFault)
+  }
+
+  func testGenericNativeRejectionAfterValidProtectedReadIsNeverCustodyCorruption() {
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    sessions.phraseWriteOverride = { _ in 1 }
+    XCTAssertNil(revealPhrase(coordinator, expected: .native))
+    XCTAssertEqual(sessions.phraseWrites, 1)
+    var finishes = 0
+    sessions.finishOverride = {
+      finishes += 1
+      return SealNativeFinishResult(status: 1, response: SealMobileBuffer(data: nil, len: 0))
+    }
+    let reviewed = reviewedSigningOperation()
+    let done = expectation(description: "generic rejection remains operation local")
+    onMain { coordinator.finishSigning(binding: reviewed.binding, deadline: reviewed.deadline) {
+      XCTAssertEqual($0.failure, .native); done.fulfill()
+    } }
+    wait(for: [done], timeout: 8)
+    XCTAssertEqual(finishes, 1)
+    XCTAssertFalse(coordinator.hasCleanupFault)
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
+  }
+
+  func testNativeAddressStatusOneDoesNotClassifyValidCustodyAsCorrupt() {
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
+    let address = Array((receiveCases()[1]["address"] as! String).utf8)
+    address.withUnsafeBufferPointer { candidate in
+      var result = SealAddressVerificationResult()
+      result.status = 1
+      XCTAssertEqual(IOSAddressVerificationResult.accept(&result, expected: candidate).failure, .native)
+    }
+    XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
   func testDeniedMissingAndCorruptItemsFailWithoutDisclosure() {
     let keychain = SyntheticVaultKeychain()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations())
     onMain { coordinator.didBecomeActive() }
-    XCTAssertNil(export(coordinator, expected: .missing))
+    XCTAssertNil(export(coordinator, expected: .custodyMissing))
     create(coordinator)
     for (status, failure): (OSStatus, IOSVaultFailure) in [
       (errSecUserCanceled, .cancelled), (errSecAuthFailed, .denied),
-      (errSecInteractionNotAllowed, .unavailable), (errSecDecode, .corrupt),
+      (errSecInteractionNotAllowed, .unavailable), (errSecDecode, .custodyCorrupt),
     ] {
       keychain.copyFailure = status
       XCTAssertNil(export(coordinator, expected: failure))
@@ -1198,7 +1282,7 @@ final class VaultTests: XCTestCase {
     keychain.copyFailure = nil
     for length in [0, 79, 80, 81, 4096] {
       keychain.replaceSyntheticRecord(Data(repeating: 255, count: length))
-      XCTAssertNil(export(coordinator, expected: .corrupt))
+      XCTAssertNil(export(coordinator, expected: .custodyCorrupt))
     }
   }
 
@@ -2094,7 +2178,7 @@ final class VaultTests: XCTestCase {
     keychain.copyFailure = nil
     for length in [0, 79, 80, 81] {
       keychain.replaceSyntheticRecord(Data(repeating: 255, count: length))
-      XCTAssertNil(scan(coordinator, expected: .corrupt))
+      XCTAssertNil(scan(coordinator, expected: .custodyCorrupt))
     }
     let (token, answers) = draft()
     let confirmed = answers.withUnsafeBytes { seal_vault_confirm(token, $0.baseAddress, $0.count) }
@@ -2257,7 +2341,7 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(owner.beginAdoption())
       var result = SealVaultScanResult()
       result.status = status
-      XCTAssertEqual(owner.accept(result).failure, status == 1 ? .corrupt : .native)
+      XCTAssertEqual(owner.accept(result).failure, .native)
       XCTAssertTrue(owner.close())
     }
   }
