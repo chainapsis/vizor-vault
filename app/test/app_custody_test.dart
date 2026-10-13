@@ -21,7 +21,12 @@ void main() {
     signer = SealController(native);
     vault = MemoryVaultService();
     recovery = RecordingRecoveryService();
-    app = AppController(signer, vaultService: vault, recoveryService: recovery);
+    app = AppController(
+      signer,
+      vaultService: vault,
+      recoveryService: recovery,
+      accountService: RecordingAccountService(),
+    );
   });
   tearDown(() {
     app.dispose();
@@ -143,6 +148,7 @@ void main() {
         signer,
         vaultService: vault,
         recoveryService: recovery,
+        accountService: RecordingAccountService(),
       );
       completion.complete(RecoveryOutcome.completed);
       await first;

@@ -178,7 +178,7 @@ void main() {
         isFalse,
       );
       expect(
-        find.text('Account pairing is awaiting app integration'),
+        find.text('Share viewing access with your intended companion'),
         findsOneWidget,
       );
       await tester.scrollUntilVisible(find.text('Open synthetic review'), 200);

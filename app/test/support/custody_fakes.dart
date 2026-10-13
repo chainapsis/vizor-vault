@@ -1,6 +1,32 @@
+import 'dart:async';
+
+import 'package:seal/data/account_service.dart';
 import 'package:seal/data/native_service.dart';
 import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/vault_service.dart';
+
+class RecordingAccountService implements AccountService {
+  final privacy = StreamController<void>.broadcast(sync: true);
+  final reveals = <String>[];
+  final cancellations = <String>[];
+  Future<AccountDisplay> Function()? onReveal;
+  Future<void> Function()? onCancel;
+
+  @override
+  Stream<void> get privacyRevocations => privacy.stream;
+  @override
+  Future<AccountDisplay> reveal(String id) async {
+    reveals.add(id);
+    if (onReveal == null) throw const NativeFailure('vault_denied');
+    return onReveal!();
+  }
+
+  @override
+  Future<void> cancel(String id) async {
+    cancellations.add(id);
+    await onCancel?.call();
+  }
+}
 
 class MemoryVaultService implements VaultService {
   MemoryVaultService({this.state = VaultState.empty, this.profile});

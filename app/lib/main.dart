@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'data/account_service.dart';
 import 'data/native_service.dart';
 import 'data/recovery_service.dart';
 import 'data/vault_service.dart';
@@ -22,6 +23,7 @@ class SealApp extends StatefulWidget {
     this.startInSyntheticReview = false,
     this.vaultService,
     this.recoveryService,
+    this.accountService,
   });
 
   final SealController controller;
@@ -29,6 +31,7 @@ class SealApp extends StatefulWidget {
   final bool startInSyntheticReview;
   final VaultService? vaultService;
   final RecoveryService? recoveryService;
+  final AccountService? accountService;
 
   @override
   State<SealApp> createState() => _SealAppState();
@@ -39,6 +42,8 @@ class _SealAppState extends State<SealApp> with WidgetsBindingObserver {
     widget.controller,
     vaultService: widget.vaultService,
     recoveryService: widget.recoveryService,
+    accountService: widget.accountService,
+    waitForHiddenFrame: () => WidgetsBinding.instance.endOfFrame,
     initialStage: widget.startInSyntheticReview
         ? AppStage.syntheticReview
         : AppStage.loading,

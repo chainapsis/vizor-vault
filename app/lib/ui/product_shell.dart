@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../data/capability.dart';
 import '../data/recovery_service.dart';
 import '../data/vault_service.dart';
+import 'account_screen.dart';
 import 'app_controller.dart';
 import 'app_theme.dart';
 import 'qr_camera.dart';
@@ -30,6 +31,7 @@ class ProductShell extends StatelessWidget {
         AppStage.welcome => WelcomeScreen(onContinue: controller.begin),
         AppStage.checklist => PreparationScreen(controller: controller),
         AppStage.protection => ProtectionScreen(controller: controller),
+        AppStage.accountReveal => AccountScreen(controller: controller),
         AppStage.shell => MainShell(controller: controller),
         AppStage.syntheticReview => SealScreen(
           controller: controller.signer,
@@ -478,10 +480,18 @@ class HomeScreen extends StatelessWidget {
           detail: 'Requires an accepted native vault and signer',
         ),
         const Divider(height: 1),
-        const _DisabledActionRow(
-          icon: Icons.qr_code_2,
-          title: 'Show account QR',
-          detail: 'Account pairing is awaiting app integration',
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.qr_code_2),
+          title: const Text('Show account QR'),
+          subtitle: const Text(
+            'Share viewing access with your intended companion',
+          ),
+          trailing: const Icon(Icons.chevron_right),
+          enabled: controller.hasLockedVault && !controller.busy,
+          onTap: controller.hasLockedVault && !controller.busy
+              ? controller.openAccountReveal
+              : null,
         ),
         const SizedBox(height: 28),
         Text(

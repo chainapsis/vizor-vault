@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../data/account_service.dart';
 import '../data/native_service.dart';
 import '../data/recovery_service.dart';
 import '../data/vault_service.dart';
@@ -15,25 +16,49 @@ enum AppStage {
   protection,
   shell,
   syntheticReview,
+  accountReveal,
 }
 
 enum AppSection { home, security, settings }
+
+Duration Function() _newAccountClock() {
+  final watch = Stopwatch()..start();
+  return () => watch.elapsed;
+}
 
 class AppController extends ChangeNotifier {
   AppController(
     this.signer, {
     VaultService? vaultService,
     RecoveryService? recoveryService,
+    AccountService? accountService,
+    Future<void> Function()? waitForHiddenFrame,
+    Duration Function()? accountNow,
     AppStage initialStage = AppStage.loading,
   }) : _vault = vaultService ?? PlatformVaultService(),
        _recovery = recoveryService ?? PlatformRecoveryService(),
+       _account = accountService ?? PlatformAccountService(),
+       _waitForHiddenFrame = waitForHiddenFrame ?? Future<void>.value,
+       _accountNow = accountNow ?? _newAccountClock(),
        stage = initialStage {
     signer.addListener(_forwardSignerChange);
+    _privacySubscription = _account.privacyRevocations.listen((_) {
+      if (!_disposed && stage == AppStage.accountReveal) {
+        unawaited(closeAccountReveal());
+      }
+    });
   }
 
   final SealController signer;
   final VaultService _vault;
   final RecoveryService _recovery;
+  final AccountService _account;
+  final Future<void> Function() _waitForHiddenFrame;
+  final Duration Function() _accountNow;
+  static const _accountLifetime = Duration(seconds: 120);
+  static const _accountExpiredMessage =
+      'Account reveal expired. Authenticate again to show a new QR.';
+  StreamSubscription<void>? _privacySubscription;
   AppStage stage;
   AppSection section = AppSection.home;
   VaultInventory? inventory;
@@ -41,6 +66,15 @@ class AppController extends ChangeNotifier {
   String? recoveryMessage;
   bool inventoryBusy = false;
   bool recoveryBusy = false;
+  bool accountBusy = false;
+  bool accountAcknowledged = false;
+  AccountDisplay? accountDisplay;
+  AccountDisplay? _pendingAccountDisplay;
+  String? accountMessage;
+  String? _accountId;
+  int _accountEpoch = 0;
+  Timer? _accountTimeout;
+  bool _accountClosing = false;
   final Set<int> _checkedPreparationItems = <int>{};
   int? preparationErrorIndex;
   var _navigationEpoch = 0;
@@ -52,7 +86,8 @@ class AppController extends ChangeNotifier {
   bool _setupCleanupFault = false;
   bool _returnToPreviewAfterInventory = false;
 
-  bool get busy => signer.busy || inventoryBusy || recoveryBusy || !_active;
+  bool get busy =>
+      signer.busy || inventoryBusy || recoveryBusy || accountBusy || !_active;
   bool get hasLockedVault => inventory?.state == VaultState.locked;
   List<RecoveryProfile> get recoveryProfiles =>
       signer.capability?.recoveryProfiles ?? const [];
@@ -73,10 +108,16 @@ class AppController extends ChangeNotifier {
     if (!active) {
       ++_inventoryEpoch;
       inventoryBusy = false;
+      if (stage == AppStage.accountReveal && !accountBusy) {
+        unawaited(closeAccountReveal());
+      }
     } else {
       _resume?.complete();
       _resume = null;
-      if (!recoveryBusy && stage != AppStage.syntheticReview) {
+      if (!recoveryBusy &&
+          !accountBusy &&
+          stage != AppStage.syntheticReview &&
+          stage != AppStage.accountReveal) {
         unawaited(refreshInventory());
       }
     }
@@ -84,7 +125,9 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> refreshInventory() async {
-    if (_disposed || !_active || inventoryBusy || recoveryBusy) return;
+    if (_disposed || !_active || inventoryBusy || recoveryBusy || accountBusy) {
+      return;
+    }
     await _readInventory();
   }
 
@@ -127,7 +170,8 @@ class AppController extends ChangeNotifier {
           : AppStage.welcome;
       _returnToPreviewAfterInventory = false;
     } else if (observed.state == VaultState.locked &&
-        stage != AppStage.syntheticReview) {
+        stage != AppStage.syntheticReview &&
+        stage != AppStage.accountReveal) {
       stage = AppStage.shell;
     }
     notifyListeners();
@@ -193,6 +237,174 @@ class AppController extends ChangeNotifier {
 
   bool isPreparationChecked(int index) =>
       _checkedPreparationItems.contains(index);
+
+  void openAccountReveal() {
+    if (busy ||
+        !hasLockedVault ||
+        stage != AppStage.shell ||
+        _setupCleanupFault) {
+      return;
+    }
+    accountAcknowledged = false;
+    accountMessage = null;
+    stage = AppStage.accountReveal;
+    notifyListeners();
+  }
+
+  void acknowledgeAccount(bool value) {
+    if (busy || stage != AppStage.accountReveal || accountDisplay != null) {
+      return;
+    }
+    accountAcknowledged = value;
+    notifyListeners();
+  }
+
+  Future<void> revealAccount() async {
+    if (busy ||
+        !hasLockedVault ||
+        !accountAcknowledged ||
+        stage != AppStage.accountReveal ||
+        accountDisplay != null ||
+        _setupCleanupFault) {
+      return;
+    }
+    final epoch = ++_accountEpoch;
+    final id = newAccountRevealId();
+    final deadline = _accountNow() + _accountLifetime;
+    _accountId = id;
+    accountBusy = true;
+    accountMessage = null;
+    _accountTimeout = Timer(
+      _accountLifetime,
+      () => unawaited(
+        closeAccountReveal(returnHome: false, message: _accountExpiredMessage),
+      ),
+    );
+    notifyListeners();
+    try {
+      await signer.cancel();
+      if (_disposed || epoch != _accountEpoch || !_active) return;
+      if (_accountNow() >= deadline) {
+        await closeAccountReveal(
+          returnHome: false,
+          message: _accountExpiredMessage,
+        );
+        return;
+      }
+      final display = await _account.reveal(id);
+      if (_disposed ||
+          epoch != _accountEpoch ||
+          stage != AppStage.accountReveal) {
+        display.close();
+        return;
+      }
+      _pendingAccountDisplay = display;
+      // A protected read may finish before Flutter receives the resumed event
+      // from the OS prompt. Keep presentation hidden within the original window.
+      while (!_disposed && epoch == _accountEpoch && !_active) {
+        _resume ??= Completer<void>();
+        await _resume!.future;
+      }
+      if (identical(_pendingAccountDisplay, display)) {
+        _pendingAccountDisplay = null;
+      }
+      if (_disposed ||
+          epoch != _accountEpoch ||
+          !_active ||
+          stage != AppStage.accountReveal) {
+        display.close();
+        return;
+      }
+      if (_accountNow() >= deadline) {
+        display.close();
+        await closeAccountReveal(
+          returnHome: false,
+          message: _accountExpiredMessage,
+        );
+        return;
+      }
+      accountDisplay = display;
+    } on NativeFailure catch (failure) {
+      if (!_disposed && epoch == _accountEpoch) {
+        if (failure.code == 'vault_storage') {
+          _setupCleanupFault = true;
+          stage = AppStage.storageBlocked;
+        }
+        accountMessage = switch (failure.code) {
+          'vault_expired' => _accountExpiredMessage,
+          'vault_denied' || 'vault_cancelled' => 'Authentication was cancelled. Reveal the account only when you are ready.',
+          'vault_storage' => 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.',
+          _ => 'The account could not be revealed. Keep your recovery backup and inspect this device before retrying.',
+        };
+      }
+    } catch (_) {
+      if (!_disposed && epoch == _accountEpoch) accountMessage = 'The account could not be revealed. Try again while this app is active.';
+    } finally {
+      if (!_disposed && epoch == _accountEpoch) {
+        if (accountDisplay == null) {
+          try {
+            await _account.cancel(id);
+          } catch (_) {
+            _setupCleanupFault = true;
+          }
+          if (!_disposed && epoch == _accountEpoch) {
+            _accountId = null;
+            accountAcknowledged = false;
+            _accountTimeout?.cancel();
+            _accountTimeout = null;
+            if (_setupCleanupFault) stage = AppStage.storageBlocked;
+          }
+        }
+        if (!_disposed && epoch == _accountEpoch) {
+          accountBusy = false;
+          if (_setupCleanupFault) recoveryMessage = 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.';
+          notifyListeners();
+        }
+      }
+    }
+  }
+
+  Future<void> closeAccountReveal({
+    bool returnHome = true,
+    String? message,
+  }) async {
+    if (_accountClosing ||
+        (stage != AppStage.accountReveal && _accountId == null)) {
+      return;
+    }
+    _accountClosing = true;
+    final epoch = ++_accountEpoch;
+    final id = _accountId;
+    _accountId = null;
+    _accountTimeout?.cancel();
+    _accountTimeout = null;
+    accountDisplay?.close();
+    accountDisplay = null;
+    _pendingAccountDisplay?.close();
+    _pendingAccountDisplay = null;
+    _resume?.complete();
+    _resume = null;
+    accountAcknowledged = false;
+    accountMessage = message;
+    accountBusy = id != null;
+    if (returnHome) stage = AppStage.loading;
+    if (!_disposed) notifyListeners();
+    try {
+      await _waitForHiddenFrame();
+      if (id != null) await _account.cancel(id);
+    } catch (_) {
+      _setupCleanupFault = true;
+    }
+    _accountClosing = false;
+    if (_disposed || epoch != _accountEpoch) return;
+    accountBusy = false;
+    if (_setupCleanupFault) {
+      stage = AppStage.storageBlocked;
+      recoveryMessage = 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.';
+    }
+    notifyListeners();
+    if (returnHome) await refreshInventory();
+  }
 
   bool get preparationComplete => _checkedPreparationItems.length == 4;
 
@@ -275,6 +487,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> goBack() async {
+    if (stage == AppStage.accountReveal) {
+      await closeAccountReveal();
+      return;
+    }
     if (busy) return;
     switch (stage) {
       case AppStage.loading:
@@ -290,6 +506,8 @@ class AppController extends ChangeNotifier {
       case AppStage.syntheticReview:
         await closeSyntheticReview();
         return;
+      case AppStage.accountReveal:
+        return;
     }
     notifyListeners();
   }
@@ -303,6 +521,27 @@ class AppController extends ChangeNotifier {
     _disposed = true;
     ++_navigationEpoch;
     ++_inventoryEpoch;
+    ++_accountEpoch;
+    unawaited(_privacySubscription?.cancel());
+    _accountTimeout?.cancel();
+    accountDisplay?.close();
+    accountDisplay = null;
+    _pendingAccountDisplay?.close();
+    _pendingAccountDisplay = null;
+    final id = _accountId;
+    _accountId = null;
+    if (id != null) {
+      // Native retains its privacy cover until the replacement frame hides QR.
+      // If no frame can be observed during engine teardown, do not acknowledge.
+      unawaited(() async {
+        try {
+          await _waitForHiddenFrame();
+          await _account.cancel(id);
+        } catch (_) {
+          /* Native custody stays blocked until lifecycle teardown. */
+        }
+      }());
+    }
     _resume?.complete();
     _resume = null;
     signer.removeListener(_forwardSignerChange);

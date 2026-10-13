@@ -1,0 +1,275 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/account_service.dart';
+import 'package:seal/data/native_service.dart';
+import 'package:seal/data/recovery_service.dart';
+import 'package:seal/data/vault_service.dart';
+import 'package:seal/ui/app_controller.dart';
+import 'package:seal/ui/seal_controller.dart';
+
+import 'account_service_test.dart' show fixture;
+import 'support/custody_fakes.dart';
+
+void main() {
+  late SealController signer;
+  late MemoryVaultService vault;
+  late RecordingAccountService account;
+  late AppController app;
+  var disposed = false;
+  var accountTime = Duration.zero;
+  Completer<void>? hiddenFrame;
+  setUp(() {
+    disposed = false;
+    accountTime = Duration.zero;
+    hiddenFrame = null;
+    signer = SealController(CustodyObservationNative());
+    vault = MemoryVaultService(
+      state: VaultState.locked,
+      profile: RecoveryProfile.androidStrongBox.wireId,
+    );
+    account = RecordingAccountService();
+    account.onReveal = () async => AccountDisplay.fromNative(fixture());
+    app = AppController(
+      signer,
+      vaultService: vault,
+      accountService: account,
+      waitForHiddenFrame: () => hiddenFrame?.future ?? Future<void>.value(),
+      accountNow: () => accountTime,
+    );
+  });
+  tearDown(() async {
+    if (hiddenFrame != null && !hiddenFrame!.isCompleted) {
+      hiddenFrame!.complete();
+    }
+    if (!disposed) app.dispose();
+    await Future<void>.delayed(Duration.zero);
+    await account.privacy.close();
+    signer.dispose();
+  });
+  Future<void> open() async {
+    await app.refreshInventory();
+    app.openAccountReveal();
+    app.acknowledgeAccount(true);
+  }
+
+  test(
+    'only locked storage plus explicit acknowledgement can reveal',
+    () async {
+      vault.state = VaultState.empty;
+      await app.refreshInventory();
+      app.stage = AppStage.shell;
+      app.openAccountReveal();
+      expect(app.stage, AppStage.shell);
+      vault.state = VaultState.locked;
+      await app.refreshInventory();
+      app.openAccountReveal();
+      await app.revealAccount();
+      expect(account.reveals, isEmpty);
+      app.acknowledgeAccount(true);
+      await app.revealAccount();
+      expect(account.reveals.single, matches(RegExp(r'^[a-f0-9]{64}$')));
+      expect(app.accountDisplay, isNotNull);
+      await app.revealAccount();
+      expect(account.reveals, hasLength(1));
+    },
+  );
+
+  test('hide erases modules before frame acknowledgement and exact native cancellation', () async {
+    await open();
+    await app.revealAccount();
+    final display = app.accountDisplay!;
+    hiddenFrame = Completer<void>();
+    final close = app.closeAccountReveal();
+    expect(display.isClosed, isTrue);
+    expect(app.accountDisplay, isNull);
+    expect(account.cancellations, isEmpty);
+    expect(app.accountBusy, isTrue);
+    hiddenFrame!.complete();
+    await close;
+    expect(account.cancellations, account.reveals);
+    expect(app.stage, AppStage.shell);
+  });
+
+  test(
+    'late reveal after close cannot display or cancel a replacement owner',
+    () async {
+      await open();
+      final old = Completer<AccountDisplay>();
+      account.onReveal = () => old.future;
+      final first = app.revealAccount();
+      await Future<void>.delayed(Duration.zero);
+      await app.closeAccountReveal();
+      app.openAccountReveal();
+      app.acknowledgeAccount(true);
+      account.onReveal = () async => AccountDisplay.fromNative(fixture());
+      await app.revealAccount();
+      final replacement = app.accountDisplay;
+      final stale = AccountDisplay.fromNative(fixture());
+      old.complete(stale);
+      await first;
+      expect(stale.isClosed, isTrue);
+      expect(app.accountDisplay, same(replacement));
+      expect(account.cancellations, [account.reveals.first]);
+      expect(account.reveals[0], isNot(account.reveals[1]));
+    },
+  );
+
+  test(
+    'native privacy signal immediately hides QR and awaits the hidden frame',
+    () async {
+      await open();
+      await app.revealAccount();
+      final display = app.accountDisplay!;
+      hiddenFrame = Completer<void>();
+      account.privacy.add(null);
+      expect(display.isClosed, isTrue);
+      expect(account.cancellations, isEmpty);
+      account.privacy.add(null);
+      hiddenFrame!.complete();
+      await Future<void>.delayed(Duration.zero);
+      expect(account.cancellations, account.reveals);
+      expect(app.stage, AppStage.shell);
+    },
+  );
+
+  test(
+    'inactivity hides delivered QR; late authenticated data is erased',
+    () async {
+      await open();
+      await app.revealAccount();
+      final display = app.accountDisplay!;
+      app.setActive(false);
+      expect(display.isClosed, isTrue);
+      await Future<void>.delayed(Duration.zero);
+      app.setActive(true);
+      await Future<void>.delayed(Duration.zero);
+      await open();
+      final result = Completer<AccountDisplay>();
+      account.onReveal = () => result.future;
+      final pending = app.revealAccount();
+      await Future<void>.delayed(Duration.zero);
+      app.setActive(false);
+      final late = AccountDisplay.fromNative(fixture());
+      result.complete(late);
+      await Future<void>.delayed(Duration.zero);
+      expect(app.accountDisplay, isNull);
+      account.privacy.add(null);
+      await pending;
+      expect(late.isClosed, isTrue);
+      expect(app.accountDisplay, isNull);
+    },
+  );
+
+  test(
+    'unmount cleanup waits for a replacement frame before acknowledging',
+    () async {
+      await open();
+      await app.revealAccount();
+      final display = app.accountDisplay!;
+      hiddenFrame = Completer<void>();
+      app.dispose();
+      disposed = true;
+      expect(display.isClosed, isTrue);
+      expect(account.cancellations, isEmpty);
+      hiddenFrame!.complete();
+      await Future<void>.delayed(Duration.zero);
+      expect(account.cancellations, account.reveals);
+    },
+  );
+
+  test(
+    'cleanup failure latches custody even when fresh inventory is locked',
+    () async {
+      await open();
+      await app.revealAccount();
+      account.onCancel = () =>
+          Future.error(const NativeFailure('vault_storage'));
+      await app.closeAccountReveal();
+      expect(app.stage, AppStage.storageBlocked);
+      await app.refreshInventory();
+      app.openAccountReveal();
+      expect(app.stage, AppStage.storageBlocked);
+      expect(account.reveals, hasLength(1));
+    },
+  );
+
+  test(
+    'native expiry removes acknowledgement and requires fresh authentication',
+    () async {
+      await open();
+      account.onReveal = () =>
+          Future.error(const NativeFailure('vault_expired'));
+      await app.revealAccount();
+      expect(app.accountMessage, contains('expired'));
+      expect(app.accountAcknowledged, isFalse);
+      expect(account.cancellations, account.reveals);
+    },
+  );
+
+  testWidgets('original 120 second window includes authentication time', (
+    tester,
+  ) async {
+    await open();
+    final response = Completer<AccountDisplay>();
+    account.onReveal = () => response.future;
+    final pending = app.revealAccount();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 121));
+    expect(app.accountMessage, contains('expired'));
+    expect(account.cancellations, account.reveals);
+    final late = AccountDisplay.fromNative(fixture());
+    response.complete(late);
+    await pending;
+    expect(late.isClosed, isTrue);
+    expect(app.accountDisplay, isNull);
+  });
+
+  test('protected read completed during OS prompt handoff waits for resumed presentation', () async {
+    await open();
+    final result = Completer<AccountDisplay>();
+    account.onReveal = () => result.future;
+    final pending = app.revealAccount();
+    await Future<void>.delayed(Duration.zero);
+    app.setActive(false);
+    final display = AccountDisplay.fromNative(fixture());
+    result.complete(display);
+    await Future<void>.delayed(Duration.zero);
+    expect(app.accountDisplay, isNull);
+    expect(display.isClosed, isFalse);
+    app.setActive(true);
+    await pending;
+    expect(app.accountDisplay, same(display));
+    expect(app.stage, AppStage.accountReveal);
+    expect(account.cancellations, isEmpty);
+  });
+
+  test('resume before an overdue timer cannot publish an expired QR', () async {
+    await open();
+    final result = Completer<AccountDisplay>();
+    account.onReveal = () => result.future;
+    var published = false;
+    app.addListener(() {
+      if (app.accountDisplay != null) published = true;
+    });
+    final pending = app.revealAccount();
+    await Future<void>.delayed(Duration.zero);
+    app.setActive(false);
+    final display = AccountDisplay.fromNative(fixture());
+    result.complete(display);
+    await Future<void>.delayed(Duration.zero);
+    expect(display.isClosed, isFalse);
+
+    // Advance only the monotonic observation, leaving the Timer undelivered.
+    accountTime = const Duration(seconds: 121);
+    app.setActive(true);
+    await pending;
+    expect(published, isFalse);
+    expect(app.accountDisplay, isNull);
+    expect(display.isClosed, isTrue);
+    expect(account.cancellations, account.reveals);
+    expect(app.accountMessage, contains('expired'));
+    expect(app.accountAcknowledged, isFalse);
+    expect(app.accountBusy, isFalse);
+  });
+}
