@@ -252,7 +252,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 scrollFlutterToTop()
                 awaitFlutter(label)
                 Thread.sleep(150)
-                val screen = uiAutomation.takeScreenshot() ?: error("No public QR screenshot")
+                val screen = publicScreenshot(qrPrefix = "ur:bytes/$index-2/")
                 try {
                     check(screen.width in 1..4096 && screen.height in 1..4096)
                     val output = ByteArrayOutputStream()
@@ -357,7 +357,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
                 try {
                     Thread.sleep(150)
-                    val screen = uiAutomation.takeScreenshot() ?: error("No Flutter signed-response screenshot")
+                    val screen = publicScreenshot(qrPrefix = "ur:bytes/")
                     try {
                         check(screen.width in 1..4096 && screen.height in 1..4096)
                         val output = ByteArrayOutputStream()
@@ -421,6 +421,12 @@ class RecoveryInstrumentation : Instrumentation() {
                     else -> "Address does not belong to this account"
                 }
                 awaitFlutter(title)
+                mainNow {
+                    val dark = activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+                        android.content.res.Configuration.UI_MODE_NIGHT_YES
+                    check(androidx.core.view.WindowInsetsControllerCompat(activity.window, activity.window.decorView)
+                        .isAppearanceLightStatusBars == !dark)
+                }
                 val item = (0 until cases.length()).map { cases.getJSONObject(it) }.single { it.getString("name") == name }
                 revealFlutter(item.getString("address"))
                 revealFlutter("Zcash testnet · Account 0 · Orchard")
@@ -430,7 +436,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     // Wait for the excluded test window's public-fixture
                     // capture permission to reach the compositor.
                     Thread.sleep(200)
-                    val screen = uiAutomation.takeScreenshot() ?: error("No public address screenshot")
+                    val screen = publicScreenshot(checkStatusContrast = true)
                     try {
                         val colors = mutableSetOf<Int>()
                         var samples = 0
@@ -463,6 +469,46 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         report.putString("flutterAddressCaptures", activity.addressCaptures.snapshot().toString())
         report.putBoolean("flutterAddressFlow", true)
+    }
+
+    private fun publicScreenshot(qrPrefix: String? = null, checkStatusContrast: Boolean = false): Bitmap {
+        repeat(30) {
+            val image = uiAutomation.takeScreenshot() ?: error("No public-fixture screenshot")
+            check(image.width in 1..4096 && image.height in 1..4096)
+            var visible = true
+            if (qrPrefix != null) {
+                val pixels = IntArray(image.width * image.height)
+                image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
+                visible = runCatching {
+                    val source = com.google.zxing.RGBLuminanceSource(image.width, image.height, pixels)
+                    val reader = com.google.zxing.qrcode.QRCodeReader()
+                    try {
+                        val decoded = reader.decode(com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(source)))
+                        decoded.text.length in 1..4096 && decoded.text.startsWith(qrPrefix)
+                    } finally { reader.reset() }
+                }.getOrDefault(false)
+                pixels.fill(0)
+            }
+            if (checkStatusContrast) {
+                var minimum = 255
+                var maximum = 0
+                for (y in image.height / 100 until image.height / 20) {
+                    for (x in image.width / 20 until image.width / 3) {
+                        val color = image.getPixel(x, y)
+                        val gray = ((color shr 16 and 255) + (color shr 8 and 255) + (color and 255)) / 3
+                        minimum = minOf(minimum, gray)
+                        maximum = maxOf(maximum, gray)
+                    }
+                }
+                val background = image.getPixel(image.width / 2, image.height / 40)
+                val backgroundGray = ((background shr 16 and 255) + (background shr 8 and 255) + (background and 255)) / 3
+                visible = visible && if (backgroundGray < 128) maximum - backgroundGray >= 100 else backgroundGray - minimum >= 100
+            }
+            if (visible) return image
+            image.recycle()
+            Thread.sleep(100)
+        }
+        error("Public-fixture pixels did not reach the required visible state")
     }
 
     private fun scrollFlutterForward(): Boolean {
