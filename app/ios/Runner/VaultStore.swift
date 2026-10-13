@@ -37,6 +37,7 @@ private struct IOSSystemVaultKeychain: IOSVaultKeychain {
 
 enum IOSVaultQueries {
   static let payloadBytes = 80
+  static let policyMarker = Data("seal-vault-v1/bip39-english-24/testnet/0/80/user-presence".utf8)
 
   static func identity() -> [String: Any] {
     [
@@ -54,6 +55,7 @@ enum IOSVaultQueries {
     ) else { return nil }
     var query = identity()
     query[kSecAttrAccessControl as String] = access
+    query[kSecAttrGeneric as String] = policyMarker
     query[kSecValueData as String] = value
     query[kSecUseAuthenticationContext as String] = context
     return query as CFDictionary
@@ -65,6 +67,52 @@ enum IOSVaultQueries {
     query[kSecReturnData as String] = true
     query[kSecUseAuthenticationContext as String] = context
     return query as CFDictionary
+  }
+
+  static func inventory(context: LAContext) -> CFDictionary {
+    var query = identity()
+    query[kSecMatchLimit as String] = kSecMatchLimitOne
+    query[kSecReturnAttributes as String] = true
+    query[kSecUseAuthenticationContext as String] = context
+    return query as CFDictionary
+  }
+}
+
+/// LOCKED means public metadata matches the creation contract. It does not
+/// attest ACL flags or validate payload integrity without protected retrieval.
+enum IOSVaultInventory: String {
+  case empty, locked, inconsistent, corrupt, unavailable
+
+  var wire: [String: Any] {
+    var value: [String: Any] = ["version": 1, "state": rawValue]
+    if self == .locked { value["profile"] = "ios-keychain-user-presence" }
+    return value
+  }
+
+  static func inspect(keychain: IOSVaultKeychain = IOSSystemVaultKeychain()) -> Self {
+    let context = LAContext()
+    context.interactionNotAllowed = true
+    context.touchIDAuthenticationAllowableReuseDuration = 0
+    defer { context.invalidate() }
+    let (status, result) = keychain.copy(IOSVaultQueries.inventory(context: context))
+    switch status {
+    case errSecItemNotFound: return .empty
+    case errSecDecode: return .corrupt
+    case errSecSuccess: break
+    default: return .unavailable
+    }
+    guard let result, CFGetTypeID(result) == CFDictionaryGetTypeID(),
+          let attributes = result as? [String: Any] else { return .inconsistent }
+    guard attributes[kSecAttrService as String] as? String == "com.chainapsis.seal.vault.v1",
+          attributes[kSecAttrAccount as String] as? String == "bip39-english-24-testnet-0",
+          attributes[kSecAttrSynchronizable as String] as? Bool == false,
+          attributes[kSecAttrAccessible as String] as? String == kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly as String,
+          attributes[kSecAttrGeneric as String] as? Data == IOSVaultQueries.policyMarker,
+          attributes[kSecValueData as String] == nil,
+          let access = attributes[kSecAttrAccessControl as String],
+          CFGetTypeID(access as CFTypeRef) == SecAccessControlGetTypeID()
+    else { return .inconsistent }
+    return .locked
   }
 }
 

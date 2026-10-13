@@ -43,6 +43,7 @@ internal interface VaultKeys {
     fun contains(): Boolean
     fun generate(profile: AndroidVaultProfile): VaultWrappingKey
     fun load(): VaultWrappingKey
+    fun observationForInventory(): VaultKeyObservation = load().observation
     fun deleteCreated(key: VaultWrappingKey)
 }
 
@@ -79,6 +80,9 @@ private class SystemVaultKeys : VaultKeys {
             ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
         return inspect(key)
     }
+
+    override fun observationForInventory(): VaultKeyObservation =
+        inspect(requireInventoryKey(store.getKey(ALIAS, null))).observation
 
     override fun deleteCreated(key: VaultWrappingKey) {
         // The store's process-wide lock excludes every other creator. Never
@@ -210,6 +214,7 @@ internal class VaultEnvelope private constructor(
     override fun close() { iv.fill(0); ciphertext.fill(0) }
 
     companion object {
+        const val HEADER_BYTES = 11
         const val PLAINTEXT_BYTES = 80
         const val BYTES = 8 + 2 + 1 + 12 + PLAINTEXT_BYTES + 16
         private val MAGIC = byteArrayOf(0x56, 0x5a, 0x41, 0x56, 0x4c, 0x54, 0x31, 0)
@@ -229,13 +234,18 @@ internal class VaultEnvelope private constructor(
         fun parse(bytes: ByteArray): VaultEnvelope {
             if (bytes.size != BYTES) throw VaultFailure(VaultFailureCode.CORRUPT)
             val source = ByteBuffer.wrap(bytes)
-            val marker = ByteArray(8).also { source.get(it) }
-            if (!marker.contentEquals(MAGIC) || source.short.toInt() != 1) {
-                throw VaultFailure(VaultFailureCode.CORRUPT)
-            }
-            val profile = AndroidVaultProfile.fromTag(source.get())
+            val profile = parseHeader(bytes.copyOfRange(0, HEADER_BYTES))
+            source.position(HEADER_BYTES)
             return VaultEnvelope(profile, ByteArray(12).also { source.get(it) },
                 ByteArray(PLAINTEXT_BYTES + 16).also { source.get(it) })
+        }
+
+        fun parseHeader(bytes: ByteArray): AndroidVaultProfile {
+            if (bytes.size != HEADER_BYTES) throw VaultFailure(VaultFailureCode.CORRUPT)
+            val source = ByteBuffer.wrap(bytes)
+            val marker = ByteArray(8).also { source.get(it) }
+            if (!marker.contentEquals(MAGIC) || source.short.toInt() != 1) throw VaultFailure(VaultFailureCode.CORRUPT)
+            return AndroidVaultProfile.fromTag(source.get())
         }
     }
 }
@@ -399,6 +409,18 @@ internal class AndroidVaultStore(
 
     companion object {
         private val CREATION_LOCK = Any()
+
+        fun inventoryForApp(context: Context): AndroidVaultInventory = try {
+            // Do not instantiate FileVaultBlobs here: its creation path prepares
+            // directories durably before key generation. Inventory is read-only.
+            val path = context.noBackupFilesDir.toPath().resolve("vault-v1/vault.bin")
+            synchronized(CREATION_LOCK) {
+                inspectVaultInventory(SystemVaultKeys(), {
+                    try { Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS); true }
+                    catch (_: java.nio.file.NoSuchFileException) { false }
+                }, { inspectAndroidVaultHeader(path) })
+            }
+        } catch (_: Exception) { AndroidVaultInventory(VaultInventoryState.UNAVAILABLE) }
 
         fun forApp(context: Context): AndroidVaultStore = guarded { AndroidVaultStore(
             SystemVaultKeys(),

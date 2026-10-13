@@ -90,7 +90,7 @@ def main():
                      "airplaneMode": True},
         "apks": [{"path": str(apk.relative_to(ROOT)),
                   "sha256": hashlib.sha256(apk.read_bytes()).hexdigest()} for apk in apks],
-        "verified": ["atomic no-replace publication", "existing and symlink target preservation", "invalid publication rejection", "native word controls", "modal touch isolation", "confirmed BIP39 restore",
+        "verified": ["atomic no-replace publication", "existing and symlink target preservation", "invalid publication rejection", "native draft ownership isolation", "read-only vault header and unsafe file rejection", "native word controls", "modal touch isolation", "confirmed BIP39 restore",
                      "encrypted native vault", "explicit account export", "one-use JNI signing",
                      "delivered response erasure", "cleanup-fault presentation gate",
                      "independent original-PCZT signature verification"],

@@ -33,6 +33,8 @@ class RecoveryInstrumentation : Instrumentation() {
             check(targetContext.packageName == "com.chainapsis.seal.e2e")
             stage = "atomic vault publication"
             verifyAtomicPublication(activity)
+            stage = "read-only vault inventory"
+            verifyInventoryHeaders(activity)
             stage = "recovery draft ownership"
             verifyDraftOwnership()
             mainNow {
@@ -189,6 +191,36 @@ class RecoveryInstrumentation : Instrumentation() {
         check(replacement.confirmationPosition() != null)
         replacement.close()
         check(NativeBridge.resetOwner())
+    }
+
+    private fun verifyInventoryHeaders(activity: E2EMainActivity) {
+        val directory = Files.createTempDirectory(activity.testRoot, "inventory-")
+        val path = directory.resolve("vault.bin")
+        val record = VaultEnvelope.encrypted(AndroidVaultProfile.STRONGBOX, ByteArray(12), ByteArray(96)).use { it.encode() }
+        fun reject() {
+            try { inspectAndroidVaultHeader(path); error("Expected corrupt file metadata") }
+            catch (failure: VaultFailure) { check(failure.code == VaultFailureCode.CORRUPT) }
+        }
+        try {
+            Files.createFile(path, java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
+                java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")))
+            Files.write(path, record)
+            val modified = Files.getLastModifiedTime(path)
+            check(inspectAndroidVaultHeader(path) == AndroidVaultProfile.STRONGBOX)
+            check(Files.readAllBytes(path).contentEquals(record) && Files.getLastModifiedTime(path) == modified)
+            android.system.Os.chmod(path.toString(), 0x1A4)
+            reject()
+            android.system.Os.chmod(path.toString(), 0x180)
+            Files.write(path, ByteArray(118)); reject()
+            Files.write(path, ByteArray(119)); reject()
+            Files.delete(path)
+            Files.createSymbolicLink(path, directory.resolve("missing")); reject()
+            Files.delete(path)
+            android.system.Os.mkfifo(path.toString(), 0x180); reject()
+        } finally {
+            Files.deleteIfExists(path)
+            Files.delete(directory)
+        }
     }
 
     private fun enterAndConfirm(activity: E2EMainActivity) {

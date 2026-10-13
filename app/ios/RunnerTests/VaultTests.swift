@@ -57,6 +57,29 @@ private final class SyntheticVaultKeychain: IOSVaultKeychain {
   }
 }
 
+private final class InventoryKeychain: IOSVaultKeychain {
+  var status: OSStatus = errSecSuccess
+  var result: CFTypeRef?
+  var copies = 0
+  var contexts: [LAContext] = []
+  func add(_ query: CFDictionary) -> OSStatus { XCTFail("Inventory cannot mutate Keychain"); return errSecParam }
+  func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
+    copies += 1
+    let query = query as! [String: Any]
+    XCTAssertEqual(query[kSecReturnAttributes as String] as? Bool, true)
+    for key in [kSecReturnData, kSecReturnRef, kSecReturnPersistentRef, kSecUseAuthenticationUI] {
+      XCTAssertNil(query[key as String])
+    }
+    XCTAssertEqual(query[kSecMatchLimit as String] as? String, kSecMatchLimitOne as String)
+    XCTAssertEqual(query[kSecAttrSynchronizable as String] as? Bool, false)
+    let context = query[kSecUseAuthenticationContext as String] as! LAContext
+    XCTAssertTrue(context.interactionNotAllowed)
+    XCTAssertEqual(context.touchIDAuthenticationAllowableReuseDuration, 0)
+    contexts.append(context)
+    return (status, result)
+  }
+}
+
 private final class FaultVaultSessions: IOSVaultNativeSessions {
   var abortStatus: UInt32?
   var resetSucceeds = true
@@ -147,6 +170,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(metadata[kSecUseDataProtectionKeychain as String] as? Bool, true)
     XCTAssertEqual(metadata[kSecAttrService as String] as? String, "com.chainapsis.seal.vault.v1")
     XCTAssertNotNil(metadata[kSecAttrAccessControl as String])
+    XCTAssertEqual(metadata[kSecAttrGeneric as String] as? Data, IOSVaultQueries.policyMarker)
     XCTAssertTrue(keychain.creationPolicies[0].noninteractive)
     XCTAssertEqual(keychain.creationPolicies[0].reuse, 0)
     XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
@@ -185,6 +209,62 @@ final class VaultTests: XCTestCase {
     let result = seal_vault_words(token)
     defer { seal_mobile_free(result.response) }
     XCTAssertNotEqual(result.status, 0)
+  }
+
+  func testInventoryUsesOnlyNoninteractiveAttributesAndNeverReturnsSecretData() {
+    let keychain = InventoryKeychain()
+    let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .userPresence, nil)!
+    let attributes: [String: Any] = [
+      kSecAttrService as String: "com.chainapsis.seal.vault.v1",
+      kSecAttrAccount as String: "bip39-english-24-testnet-0",
+      kSecAttrSynchronizable as String: false,
+      kSecAttrAccessible as String: kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
+      kSecAttrAccessControl as String: access,
+      kSecAttrGeneric as String: IOSVaultQueries.policyMarker,
+    ]
+    keychain.result = attributes as CFDictionary
+    XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain), .locked)
+    XCTAssertEqual(IOSVaultInventory.locked.wire["profile"] as? String, "ios-keychain-user-presence")
+    XCTAssertEqual(Set(IOSVaultInventory.locked.wire.keys), ["version", "state", "profile"])
+    for (key, value) in [
+      (kSecAttrService as String, "wrong" as Any), (kSecAttrAccount as String, "wrong" as Any),
+      (kSecAttrSynchronizable as String, true as Any),
+      (kSecAttrAccessible as String, kSecAttrAccessibleAfterFirstUnlock as Any),
+      (kSecAttrAccessControl as String, "invalid" as Any), (kSecAttrGeneric as String, Data() as Any),
+      (kSecValueData as String, Data([0]) as Any),
+    ] {
+      var altered = attributes; altered[key] = value
+      keychain.result = altered as CFDictionary
+      XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain), .inconsistent)
+    }
+    for key in attributes.keys {
+      var altered = attributes; altered.removeValue(forKey: key)
+      keychain.result = altered as CFDictionary
+      XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain), .inconsistent)
+    }
+    keychain.result = Data([0]) as CFData
+    XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain), .inconsistent)
+    XCTAssertEqual(keychain.copies, 15)
+    for context in keychain.contexts {
+      var error: NSError?
+      XCTAssertFalse(context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error))
+      XCTAssertEqual(error?.code, LAError.invalidContext.rawValue)
+    }
+  }
+
+  func testFailedInventoryNeverTreatsAuthenticationOrStorageFailureAsAnEmptyVault() {
+    let keychain = InventoryKeychain()
+    for (status, expected) in [
+      (errSecItemNotFound, IOSVaultInventory.empty), (errSecDecode, .corrupt),
+      (errSecInteractionNotAllowed, .unavailable), (errSecNotAvailable, .unavailable),
+      (errSecAuthFailed, .unavailable), (errSecMissingEntitlement, .unavailable),
+      (errSecParam, .unavailable), (errSecUserCanceled, .unavailable),
+    ] {
+      keychain.status = status
+      XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain), expected)
+    }
+    XCTAssertEqual(keychain.copies, 8)
+    XCTAssertEqual(Set(IOSVaultInventory.empty.wire.keys), ["version", "state"])
   }
 
   func testBackgroundAfterConfirmationCannotCommitLateMaterial() {

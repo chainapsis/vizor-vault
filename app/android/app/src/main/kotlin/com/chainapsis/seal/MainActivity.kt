@@ -114,6 +114,21 @@ open class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "vaultInventory" -> {
+                        if (call.arguments != null) result.error("invalid_argument", "Vault inventory takes no arguments.", null)
+                        else if (!isForeground || custodyBusy) result.error("vault_busy", "Vault inventory is unavailable now.", null)
+                        else {
+                            val ticket = rustAdmission.ticket()
+                            probeExecutor.execute {
+                                val inventory = AndroidVaultStore.inventoryForApp(this)
+                                runOnUiThread {
+                                    if (!isForeground || !rustAdmission.isCurrent(ticket) || custodyBusy)
+                                        result.error("vault_inactive", "Vault inventory was interrupted.", null)
+                                    else result.success(inventory.wire())
+                                }
+                            }
+                        }
+                    }
                     "nativeCall" -> {
                         val payload = call.arguments as? ByteArray
                         result.success(nativeCall(payload))

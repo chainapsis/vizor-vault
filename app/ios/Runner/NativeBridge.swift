@@ -186,6 +186,23 @@ final class NativeBridge {
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
+    case "vaultInventory":
+      guard call.arguments == nil else {
+        result(Self.flutterError(code: "invalid_argument", message: "Vault inventory takes no arguments.")); return
+      }
+      guard !custodyUnavailable, let ticket = lifecycleGate.ticketIfActive() else {
+        result(Self.flutterError(code: "vault_busy", message: "Vault inventory is unavailable now.")); return
+      }
+      let ownerTicket = rustAdmission.ticket()
+      rustQueue.async {
+        let inventory = IOSVaultInventory.inspect()
+        DispatchQueue.main.async {
+          guard self.lifecycleGate.isCurrent(ticket), self.rustAdmission.isCurrent(ownerTicket), !self.custodyUnavailable else {
+            result(Self.flutterError(code: "vault_inactive", message: "Vault inventory was interrupted.")); return
+          }
+          result(inventory.wire)
+        }
+      }
     case "nativeCall":
       guard let payload = call.arguments as? FlutterStandardTypedData else {
         result(Self.flutterError(
