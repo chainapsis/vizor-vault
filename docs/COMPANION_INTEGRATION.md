@@ -1,10 +1,10 @@
 # Private Vizor Companion Integration Contract
 
-This specification defines storage, reproduction and validation of future Vizor integration. The guarded local materializer and its synthetic tests now exist. No Vizor integration implementation, pairing manifest, confidential patch series, integration test runner or assembled checkout exists yet. The current synthetic host is not Vizor integration.
+This specification defines private source storage, reproduction and companion acceptance. The first private bundle implements an independent bounded account-export decoder and owned UR scan, with public cross-implementation vectors, a paired manifest, full-index patch, guarded local assemblies and an executable verification runner. Application account import, birthday selection, persistence/bootstrap, UI routing and transaction execution remain unconnected. This bundle's accepted scope is `independent-account-codec`.
 
 ## Source storage and confidentiality
 
-The durable integration delta belongs in this private PoC repository. Its proposed layout is:
+The durable integration delta belongs in this private PoC repository:
 
 ```text
 integration/vizor/
@@ -14,13 +14,15 @@ integration/vizor/
 scripts/materialize-vizor-integration.py
 scripts/test-vizor-materializer.py
 scripts/verify-vizor-integration.sh
+scripts/verify-vizor-integration.py
+scripts/test-vizor-integration-verifier.py
 ```
 
-The verification runner remains future work. See `integration/vizor/README.md` for the exact materializer command and manifest example.
+See `integration/vizor/README.md` for materialization, verification and the strict manifest schema.
 
 The patch series contains both Vizor implementation and Vizor-side tests, exported from local commits with full indexes and binary patch support. It does not contain a copied Vizor checkout, build output, environment files, real wallet data or signing assets. Small synthetic fixture copies are permitted only with checks against the canonical PoC fixture hashes.
 
-The assembled application should live at `/Users/rowan/keplr-workspace/vizor-wallet-offline-local`, in a standalone local Git checkout with **no network remote** and a deny-all pre-push hook. This path is reserved; it has not been created. A linked worktree of the existing Vizor clone inherits its public remote configuration and is therefore not the default for this integration. The assembled checkout is disposable; the private patch series is its durable backup.
+Development source lives at `/Users/rowan/keplr-workspace/vizor-wallet-offline-local` on `rowan/offline-companion`, in a standalone local Git checkout with **no network remote**, no object alternates and a deny-all pre-push hook. Reproduction uses a new guarded checkout for each run. A linked worktree of the existing Vizor clone inherits its public remote configuration and is therefore not the default for this integration. The assembled checkout is disposable; the private patch series is its durable backup.
 
 Never modify or move local or remote `main` in `/Users/rowan/keplr-workspace/vizor-wallet`. Keep unrelated work intact. Do not push integration changes, patches, assembled source, test fixtures or review artifacts to a public repository or PR. Feature branches and draft PRs in a public repository remain public. Local commits are permitted within an authorized integration task. Any private remote delivery requires explicit authorization and a current visibility/access check. Repository visibility and access settings must not be changed as a workaround.
 
@@ -43,19 +45,30 @@ It initializes a standalone destination with no remote, disables inherited Git c
 
 Materialization is distinct from integration verification. The command prints the manifest's explicit PoC and Vizor test commands but never executes them or claims their results.
 
-The verification runner records the PoC commit, Vizor base, patch hashes, resulting Vizor tree, toolchain versions, test commands and results together. It rejects unexpected source changes. Generated records stay in ignored `artifacts/`; source, tests, patch series and the manifest carry the repeatable contract in the private repository. Local-only goal and review notes are not reproduction inputs.
+The verifier assembles the exact pinned PoC and patched Vizor in a new private `artifacts/` directory. It executes only the bounded manifest's locked offline Cargo tests and the pinned public vector generator, without shell evaluation. Current checks require all 20 protocol, 22 host, 19 named companion and 26 adjacent Keystone codec tests, with no failed or skipped case. An exit code with zero matching tests cannot pass. Generated vectors must match both the pinned PoC and private Vizor copy byte for byte, and each envelope must match its original fixture.
+
+The receipt records the manifest, ordered patch hashes, observed PoC revision/tree, resulting Vizor tree, exact toolchain paths/versions/hashes, verifier source hashes, commands, test names and log hashes. Checks reverify remote-free assemblies, their push guards, unchanged source state and bundle inputs. Unexpected Cargo configuration or a changed compiler executable fails verification. Reports are published atomically; failures and interruptions retain a failed or incomplete record.
+
+The default uses new build directories. Explicit `--reuse-cache` uses only private ignored caches and records that choice; it is not source-only rebuild evidence. Cargo's offline dependency mode does not sandbox test/build process networking. Cargo searches ancestor workspaces, so the PoC excludes `artifacts` from its workspace; a metadata regression verifies that assembled Vizor retains its own workspace, lockfile, patch tables and profiles. See the [Cargo workspace reference](https://doc.rust-lang.org/cargo/reference/workspaces.html#the-members-and-exclude-fields).
+
+Generated records stay in ignored `artifacts/`; source, tests, patch series and the manifest carry the repeatable contract in the private repository. Local-only goal and review notes are not reproduction inputs. The bounded pass does not establish application pairing, transaction execution, a complete audit or physical acceptance.
 
 ## Account and protocol boundary
 
-The inspected Vizor baseline is `d7279650cfde8fbb20c820193b40d56bdc7037d0`. These observations must be checked again against the selected integration base:
+The first integration base is `857c047c6bb7de47f41025e7b8f47ab950b73bb4`. The independent account codec adds no application import or signing API. The following requirements remain for the pairing and transaction slices:
 
 - PoC `AccountExport` carries network, account index, seed fingerprint, UFVK, capabilities and account commitment, but no birthday height. Vizor hardware account import requires a birthday. The initial pairing design reuses Vizor's birthday selection after account QR import; automatic birthday import requires an explicit protocol revision. Host input cannot expand signer capabilities.
 - Vizor's Dart/Rust signer kinds and persisted key sources currently distinguish Keystone and Ledger. Add a distinct offline signer kind across import, persistence, bootstrap, account display and send routing. An unknown explicit signer kind must fail closed instead of becoming Keystone or a software account.
+- Persist advertised protocol/capabilities and commitment with the account in one Rust DB transaction. Recompute the commitment from authoritative DB network/index/UFVK during bootstrap; missing or inconsistent metadata leaves that account unavailable. Deletion removes the metadata in the account's deletion transaction. Secure-store UI metadata cannot widen signer capabilities.
 - Desktop/mobile send and broadcast routes need an offline-signer payload and lifecycle. Reusing Keystone's screen structure is permissible; reusing its incompatible application wire format is not.
 - Match request ID, account commitment, request digest, review binding, exact action set and signature locations to the original pending PCZT. Verify every signature against that PCZT's actual sighash and keys before applying it. Do not trust response hashes or indexes as proof by themselves.
 - Keep proposal ownership through proof/finalization, submission and durable result persistence. Cancellation and late responses must not affect another proposal. Clearly distinguish signing completion from submission and confirmation.
 
 The initial supported product slice is the reference ordinary Ironwood send described in [G1_REFERENCE.md](G1_REFERENCE.md). TEX flows, swaps, payment-link batches, voting and migrations require separate support and verification before exposure. Both companion and signer enforce the supported slice. Vizor retains sync, RPC, proving, finalization and broadcast; the signer retains only bounded QR exchange, local validation, review and authorized signing.
+
+The decoder checks the exact canonical v1 account array, real network-specific UFVK decoding/re-encoding, known capabilities and independently recomputed commitment. Its separate local pairing policy admits only testnet/account zero with capability bits 3. The fingerprint is untrusted derivation metadata outside the account commitment; neither the commitment nor QR framing authenticates a peer. No birthday is inferred.
+
+An owned scan is terminal after completion, error or cancellation. Its original 120-second monotonic lifetime includes the wait before the first frame. It validates the canonical `ur:bytes` wrapper and fountain metadata before fountain ingestion, rejects conflicting primary fragments and mixed sessions, and bounds account envelopes to 1,536 bytes, UFVKs to 1,024 bytes, frames to 4,096 bytes, source parts to 128, sequences to 1,024, unique fragments to 256, attempts to 512 and cumulative input to 512 KiB. Errors and diagnostics exclude the viewing key, fingerprint and account commitment. These software limits have no physical-camera measurement claim.
 
 ## Required integration verification
 

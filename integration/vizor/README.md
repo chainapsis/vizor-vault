@@ -1,10 +1,10 @@
 # Private Vizor integration bundle
 
-This directory is the durable, private input to the Vizor integration workflow. The materializer and its synthetic tests exist. An actual pairing manifest, confidential patch series, integration runner and assembled checkout do not exist yet, so this repository does not claim a working Vizor integration.
+This directory is the durable, private input to the Vizor integration workflow. The first bundle contains an independent canonical account decoder and bounded owned UR scan, public cross-implementation vectors and tests. It has a paired manifest, full-index patch, guarded remote-free development checkout and executable reproduction verifier. Its scope is `independent-account-codec`. Application account import/birthday/bootstrap/UI and transaction execution remain outstanding.
 
 ## Bundle shape
 
-An authorized integration change will add this structure:
+The bundle uses this structure:
 
 ```text
 integration/vizor/
@@ -49,7 +49,7 @@ Use an existing read-only local clone that identifies `chainapsis/vizor-wallet` 
 python3 scripts/materialize-vizor-integration.py \
   --manifest integration/vizor/pairing.toml \
   --source /Users/rowan/keplr-workspace/vizor-wallet \
-  --destination /Users/rowan/keplr-workspace/vizor-wallet-offline-local
+  --destination /Users/rowan/keplr-workspace/vizor-wallet-offline-reproduction
 ```
 
 The destination must be absent or an empty directory outside the source tree. The materializer validates the complete bundle and source before creating it. It then initializes a standalone repository, installs and verifies a deny-all `pre-push` hook, imports the pinned base through a local object fetch, and applies the patch series with three-way recovery disabled. It configures no remote and no object alternates. It finishes only when the checkout is clean and its tree exactly matches `expected_tree`.
@@ -60,12 +60,29 @@ The push guard prevents an ordinary accidental push and pins the local hook path
 
 Materialization only assembles source. It reports the manifest's PoC and Vizor verification commands but does not execute them. Running those commands, collecting results and accepting the integration remain a separate workflow.
 
+## Verify the account-codec bundle
+
+The verifier uses the canonical manifest and a new output directory below private ignored artifacts:
+
+```bash
+bash scripts/verify-vizor-integration.sh \
+  --source /Users/rowan/keplr-workspace/vizor-wallet \
+  --output /Users/rowan/keplr-workspace/vizor-offline-wallet-poc/artifacts/companion-account-run
+```
+
+Each invocation requires a new output path. The development checkout is already populated and is never reused as a materialization destination. The runner assembles pinned PoC and patched Vizor, verifies all 20 protocol, 22 host, 19 named companion and 26 adjacent Keystone codec tests, and regenerates both public account vectors. Original envelopes, pinned vectors and the private Vizor copy must match exactly. Atomic `report.json` records scope, revisions, tree, patch/vector/compiler/verifier hashes, test names/log hashes, source preservation and verified push guards. A zero-test or skipped-test result fails.
+
+By default builds use new targets. Optional `--reuse-cache` reuses only private ignored Cargo targets and records the choice. This is not a clean rebuild claim. Cargo offline mode limits dependency resolution; it does not provide an OS network sandbox. No application pairing, transaction submission or physical-device acceptance follows from an account-codec pass.
+
+`fixtures/companion-account/vectors.json` originates in the PoC's independent protocol implementation. The companion has a test-only copy, not a dependency on the PoC decoder. Regenerate with `seal-test-host companion-account-vectors <destination.json>` from the paired PoC revision. The fingerprint is untrusted derivation metadata; current pairing policy is testnet/account zero with capabilities 3.
+
 ## Verify the materializer
 
 The synthetic test suite creates only temporary repositories and uses no network:
 
 ```bash
 python3 scripts/test-vizor-materializer.py
+python3 scripts/test-vizor-integration-verifier.py
 ```
 
-It covers full-index binary patches, manifest and source binding, hashes and tree identity, traversal and symlink rejection, empty and nonempty destinations, source preservation, the no-remote/guard invariants, inherited Git configuration and partial-apply cleanup.
+Materializer tests cover full-index binary patches, manifest/source binding, hashes/tree identity, traversal/symlinks, empty/nonempty destinations, source preservation, no-remote/guard invariants, inherited Git configuration and partial-apply cleanup. Verifier tests use disposable Git repositories and synthetic checks for pinned assemblies, real nested Cargo workspace discovery, failures, zero/ignored tests, clean HEAD changes, source/manifest/vector/config/compiler mutations and atomic report publication. This suite does not run Cargo builds or provide the actual companion test result; the real verifier does.
