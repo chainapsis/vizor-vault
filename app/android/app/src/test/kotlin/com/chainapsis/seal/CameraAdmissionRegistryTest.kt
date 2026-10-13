@@ -23,6 +23,20 @@ class CameraAdmissionRegistryTest {
     }
 
     @Test
+    fun `a reserved scan cannot be replaced before its camera view attaches`() {
+        val registry = CameraAdmissionRegistry()
+        assertTrue(registry.beginScan(firstHandle))
+        assertFalse(registry.beginScan(secondHandle))
+        assertFalse(registry.beginScan(firstHandle))
+        assertNull(registry.clearHandle(secondHandle))
+        assertNull(registry.reserve(5, secondHandle))
+        val original = registry.reserve(5, firstHandle)!!
+        assertTrue(registry.complete(original))
+        assertTrue(registry.beginScan(secondHandle))
+        assertNotNull(registry.reserve(6, secondHandle))
+    }
+
+    @Test
     fun `lifecycle invalidation closes once and rejects every stale callback`() {
         val registry = CameraAdmissionRegistry()
         var closes = 0

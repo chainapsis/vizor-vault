@@ -23,7 +23,9 @@ internal class CameraAdmissionRegistry {
 
     fun beginScan(handle: String): Boolean =
         synchronized(lock) {
-            if (!CameraFramePolicy.isValidHandle(handle) || entry != null) return@synchronized false
+            if (!CameraFramePolicy.isValidHandle(handle) || scanHandle != null || entry != null) {
+                return@synchronized false
+            }
             scanHandle = handle
             true
         }
