@@ -410,6 +410,24 @@ class VaultCoordinatorTest {
         assertEquals(0, f.sessions.resets)
     }
 
+    @Test fun expiredScanTransferReportsFailureAfterConfirmedCleanup() {
+        val f = fixture()
+        f.existingVault()
+        f.coordinator.beginReviewScan { f.results.add(it) }
+        f.scheduler.drain()
+        f.success()
+        val handle = f.results.single().getOrThrow()!!.copyOf()
+        f.scheduler.clock += 120_000
+        var transferred: Result<Unit>? = null
+        f.coordinator.transferReviewScan(handle) { transferred = it }
+        assertNull(transferred)
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.EXPIRED, (transferred!!.exceptionOrNull() as VaultFailure).code)
+        assertNull(f.native.activeScan)
+        assertFalse(f.coordinator.hasCleanupFault)
+        assertEquals(0, f.sessions.resets)
+    }
+
     @Test fun cancellationInsideScanAdoptionBlocksReplacementUntilExactCleanup() {
         val f = fixture()
         f.existingVault()

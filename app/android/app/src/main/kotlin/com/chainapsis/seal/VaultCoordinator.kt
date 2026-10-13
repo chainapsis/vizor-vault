@@ -192,10 +192,17 @@ internal class AndroidVaultCoordinator(
             completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
             return
         }
-        activeFailure(current.ticket)?.let { retire(current, it, completion); return }
+        activeFailure(current.ticket)?.let { failure ->
+            retire(current, failure) { cleanup -> completion(if (cleanup.isFailure) cleanup else Result.failure(failure)) }
+            return
+        }
         val prepared = current.prepared.get() as? AndroidVaultStore.Read
         val moved = runCatching { prepared?.transferReviewScan(handle) ?: throw VaultFailure(VaultFailureCode.NATIVE) }
-        if (moved.isFailure) { retire(current, stableFailure(moved.exceptionOrNull()!!), completion); return }
+        if (moved.isFailure) {
+            val failure = stableFailure(moved.exceptionOrNull()!!)
+            retire(current, failure) { cleanup -> completion(if (cleanup.isFailure) cleanup else Result.failure(failure)) }
+            return
+        }
         cleanupsPending++
         operation = null
         lifetime.cancel(current.ticket)
