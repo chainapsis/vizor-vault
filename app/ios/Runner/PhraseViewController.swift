@@ -6,6 +6,7 @@ final class IOSPhraseViewController: UIViewController {
   enum CaptureState { case safe, captured, unknown }
   let id: String
   private let coordinator: IOSVaultCoordinator
+  private let storageOwner: IOSVaultStorageGate.Owner
   private let deadline: TimeInterval
   private var completion: ((Result<Void, IOSVaultFailure>) -> Void)?
   private var words: IOSPhraseWords?
@@ -33,8 +34,10 @@ final class IOSPhraseViewController: UIViewController {
   func setTestCapture(_ capture: @escaping () -> CaptureState) { testCapture = capture }
   #endif
 
-  init(id: String, coordinator: IOSVaultCoordinator, completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
+  init(id: String, coordinator: IOSVaultCoordinator, storageOwner: IOSVaultStorageGate.Owner,
+       completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     self.id = id; self.coordinator = coordinator; self.completion = completion
+    self.storageOwner = storageOwner
     deadline = IOSMonotonicClock.now() + 120
     super.init(nibName: nil, bundle: nil)
     modalPresentationStyle = .fullScreen
@@ -42,7 +45,10 @@ final class IOSPhraseViewController: UIViewController {
     restorationIdentifier = nil
   }
   required init?(coder: NSCoder) { nil }
-  deinit { observers.forEach(NotificationCenter.default.removeObserver); expiry?.invalidate() }
+  deinit {
+    observers.forEach(NotificationCenter.default.removeObserver); expiry?.invalidate()
+    if completion != nil { storageOwner.abandon() }
+  }
 
   override func viewDidLoad() {
     super.viewDidLoad()
@@ -110,7 +116,7 @@ final class IOSPhraseViewController: UIViewController {
       try IOSRecoveryStyle.registerFonts()
       dictionary = try IOSRecoveryDictionary.load()
       started = true
-      coordinator.revealPhrase(id: id, deadline: deadline, conceal: { [weak self] failure in
+      coordinator.withStorageOwner(storageOwner) { coordinator.revealPhrase(id: id, deadline: deadline, conceal: { [weak self] failure in
         self?.finish(.failure(failure))
       }) { [weak self] result in
         guard let self, !self.closed else { if case .success(let words) = result { words.close() }; return }
@@ -122,7 +128,7 @@ final class IOSPhraseViewController: UIViewController {
           self.words = words
           self.render()
         }
-      }
+      } }
       guard !closed else { return }
       let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
         guard let self else { return }
@@ -234,10 +240,12 @@ final class IOSPhraseViewController: UIViewController {
     guard let result = finishResult, completion != nil else { return }
     if disappearanceStarted && !disappeared { return }
     if disappeared || presentingViewController == nil {
+      if case .failure(.storage) = result { storageOwner.block() }
       let callback = completion; completion = nil
       let callbacks = closeWaiters; closeWaiters.removeAll()
       callback?(result)
       callbacks.forEach { $0(cleanupResult ?? .failure(.storage)) }
+      storageOwner.close()
       return
     }
     guard !dismissalScheduled else { return }

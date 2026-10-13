@@ -41,6 +41,7 @@ def main():
             "testMode", "testCapture", "setTestCapture", "testShieldVisible", "RecoveryTests",
             "testVault", "testPresentationSafe", "testCameraAuthorized", "NativeBridgeTestMessenger",
             "testInventory", "testCapabilities", "testProtection", "testDirectory", "testBeforeRemoval", "IOSVaultExpectationTestProtection", "SyntheticVaultFileProtection", "IOSAppE2E", "IOSAppE2EQrFactory", "IOSAppE2EQrView",
+            "testBeforeGenericDispatch", "testGenericResult", "testGenericReset",
         )), "Release must exclude synthetic custody adapters and race hooks"
         assert not any(name in path.read_bytes() for name in (
             b"IOSVaultExpectationTestProtection", b"SyntheticVaultFileProtection",

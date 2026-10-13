@@ -61,12 +61,16 @@ final class NativeBridge {
   private let cameraAdmissions = IOSCameraAdmissionRegistry()
   private let rustAdmission: IOSRustAdmission
   let vault: IOSVaultCoordinator
+  private var storageGate: IOSVaultStorageGate { vault.storageGate }
+  private lazy var genericWork = IOSGenericNativeWork(gate: storageGate)
+  private lazy var cameraPermission = IOSCameraPermissionOwner(gate: storageGate)
   private let recoveryAdmission = IOSRecoveryAdmission()
   private var recoveryPresenter: IOSRecoveryViewController?
   private let phraseAdmission = IOSRecoveryAdmission()
   private var phrasePresenter: IOSPhraseViewController?
   private var accountRevealId: String?
   private var accountDisplayId: String?
+  private var accountStorageOwner: IOSVaultStorageGate.Owner?
   private let accountCleanup = IOSAccountCleanup()
   private var accountDisplayExpiry: DispatchWorkItem?
   private lazy var reviewScans = IOSVaultReviewScan(coordinator: vault,
@@ -108,7 +112,8 @@ final class NativeBridge {
   static let accountDisplayClosed = Notification.Name("com.chainapsis.seal.accountDisplayClosed")
   static let accountDisplayRevoked = Notification.Name("com.chainapsis.seal.accountDisplayRevoked")
   private var custodyUnavailable: Bool {
-    vault.isBusy || vault.hasCleanupFault || recoveryAdmission.unavailable || phraseAdmission.unavailable || hasAccountReveal ||
+    vault.isBusy || vault.hasCleanupFault || storageGate.removalPending || cameraPermission.isPending ||
+      recoveryAdmission.unavailable || phraseAdmission.unavailable || hasAccountReveal ||
       reviewScans.hasOwner || reviewScans.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault
   }
   private var channel: FlutterMethodChannel?
@@ -125,15 +130,23 @@ final class NativeBridge {
   private var testCameraAuthorized: (() -> Bool)?
   private var testInventory: (() -> IOSVaultInventory)?
   private var testCapabilities: (() -> [String: Any])?
+  private var testBeforeGenericDispatch: (() -> Void)?
+  private var testGenericResult: ((Data?) -> Data?)?
+  private var testGenericReset: (() -> Bool)?
   init(testVault: IOSVaultCoordinator, admission: IOSRustAdmission,
        testPresentationSafe: (() -> Bool)? = nil, testCameraAuthorized: (() -> Bool)? = nil,
-       testInventory: (() -> IOSVaultInventory)? = nil, testCapabilities: (() -> [String: Any])? = nil) {
+       testInventory: (() -> IOSVaultInventory)? = nil, testCapabilities: (() -> [String: Any])? = nil,
+       testBeforeGenericDispatch: (() -> Void)? = nil, testGenericResult: ((Data?) -> Data?)? = nil,
+       testGenericReset: (() -> Bool)? = nil) {
     vault = testVault
     rustAdmission = admission
     self.testPresentationSafe = testPresentationSafe
     self.testCameraAuthorized = testCameraAuthorized
     self.testInventory = testInventory
     self.testCapabilities = testCapabilities
+    self.testBeforeGenericDispatch = testBeforeGenericDispatch
+    self.testGenericResult = testGenericResult
+    self.testGenericReset = testGenericReset
   }
   #endif
 
@@ -152,8 +165,18 @@ final class NativeBridge {
   }
 
   func presentRecovery(mode: IOSRecoverySession.Mode, from presenter: UIViewController,
+                       storageOwner suppliedOwner: IOSVaultStorageGate.Owner? = nil,
                        completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
+    let root: IOSVaultStorageGate.Owner
+    do {
+      if let suppliedOwner {
+        guard suppliedOwner.belongs(to: storageGate), suppliedOwner.isCurrent else { throw IOSVaultFailure.cancelled }
+        root = suppliedOwner
+      } else { root = try storageGate.reserveOwner() }
+    } catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }
+    var presentedOwner = false
+    defer { if !presentedOwner { root.close() } }
     guard lifecycleGate.ticketIfActive() != nil else { completion(.failure(.inactive)); return }
     guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault else { completion(.failure(.storage)); return }
     guard !custodyUnavailable, presenter.viewIfLoaded?.window != nil,
@@ -163,26 +186,30 @@ final class NativeBridge {
     cameraAdmissions.invalidate()?()
     let cleared = rustAdmission.transition {
       NotificationCenter.default.post(name: Self.custodyAdmission, object: nil)
-      return IOSNativeOwner.reset()
+      return root.isCurrent && IOSNativeOwner.reset()
     }
     guard cleared else {
+      root.block()
       recoveryAdmission.finish(.failure(.storage)); completion(.failure(.storage)); return
     }
     let ownerTicket = rustAdmission.ticket()
     let native = IOSDirectRecoveryNative { [rustAdmission] in
-      rustAdmission.dispatch(ownerTicket) { IOSNativeOwner.reset() } ?? false
+      rustAdmission.dispatch(ownerTicket) { root.isCurrent && IOSNativeOwner.reset() } ?? false
     }
     weak var presented: IOSRecoveryViewController?
     let controller = IOSRecoveryViewController(mode: mode, native: native,
-      committer: IOSRecoveryVaultCommitter(coordinator: vault),
-      cleanupFailure: { [recoveryAdmission] in recoveryAdmission.latchFault() }) { [weak self] result in
-        guard let self else { return }
+      committer: IOSRecoveryVaultCommitter(coordinator: vault, storageOwner: root),
+      cleanupFailure: { [recoveryAdmission] in root.block(); recoveryAdmission.latchFault() }) { [weak self] result in
+        guard let self else { root.abandon(); completion(.failure(.storage)); return }
         if self.recoveryPresenter === presented { self.recoveryPresenter = nil }
         self.recoveryAdmission.finish(result)
+        if case .failure(.storage) = result { root.block() }
         completion(result)
+        root.close()
       }
     presented = controller
     recoveryPresenter = controller
+    presentedOwner = true
     presenter.present(controller, animated: false)
   }
 
@@ -193,7 +220,11 @@ final class NativeBridge {
   ) {
     precondition(Thread.isMainThread)
     let handle = admission.handle
+    guard let root = cameraStorageOwner(handle), let frameUse = try? root.acquireUse() else {
+      completion(IOSQrCameraResponse.error("camera_inactive")); return
+    }
     if admission.purpose == .receiveAddress {
+      defer { frameUse.close() }
       guard cameraAdmissions.isActive(admission), cameraCanStart(handle) else {
         completion(IOSQrCameraResponse.error("camera_inactive")); return
       }
@@ -214,12 +245,14 @@ final class NativeBridge {
           payload.count <= Self.maximumPayloadBytes
     else {
       DispatchQueue.main.async {
+        defer { frameUse.close() }
         completion(IOSQrCameraResponse.error("camera_invalid_frame"))
       }
       return
     }
     guard cameraAdmissions.isActive(admission), cameraCanStart(handle), let ticket = lifecycleGate.ticketIfActive() else {
       DispatchQueue.main.async {
+        defer { frameUse.close() }
         completion(IOSQrCameraResponse.error("camera_inactive"))
       }
       return
@@ -228,11 +261,12 @@ final class NativeBridge {
     let admissionTicket = rustAdmission.ticket()
     rustQueue.async {
       let response: Data? = self.rustAdmission.dispatch(admissionTicket) {
-        guard self.lifecycleGate.isCurrent(ticket), self.cameraAdmissions.isActive(admission) else { return nil }
+        guard frameUse.isCurrent, self.lifecycleGate.isCurrent(ticket), self.cameraAdmissions.isActive(admission) else { return nil }
         return Self.callRust(payload)
       } ?? nil
       DispatchQueue.main.async {
-        guard self.lifecycleGate.isCurrent(ticket),
+        defer { frameUse.close() }
+        guard frameUse.isCurrent, self.lifecycleGate.isCurrent(ticket),
               self.rustAdmission.isCurrent(admissionTicket), self.cameraAdmissions.isActive(admission),
               self.cameraCanStart(handle) else {
           completion(IOSQrCameraResponse.error("camera_inactive"))
@@ -277,6 +311,21 @@ final class NativeBridge {
     return lifecycleGate.ticketIfActive() != nil && !custodyUnavailable && !cameraAdmissions.hasOwner
   }
 
+  func requestCameraPermission(reply: @escaping (Bool) -> Void) {
+    precondition(Thread.isMainThread)
+    guard canRequestCameraPermission else { reply(false); return }
+    do {
+      try cameraPermission.request({ completed in
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized: completed(true)
+        case .notDetermined: AVCaptureDevice.requestAccess(for: .video, completionHandler: completed)
+        case .denied, .restricted: completed(false)
+        @unknown default: completed(false)
+        }
+      }, reply: reply)
+    } catch { reply(false) }
+  }
+
   private func cameraCanStart(_ handle: String) -> Bool {
     guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe, cameraAuthorized, !vault.isBusy,
           !vault.hasCleanupFault, !recoveryAdmission.unavailable, !phraseAdmission.unavailable, !hasAccountReveal else { return false }
@@ -289,6 +338,17 @@ final class NativeBridge {
     precondition(Thread.isMainThread)
     guard cameraCanStart(handle) else { return nil }
     return cameraAdmissions.reserve(viewId: viewId, handle: handle)
+  }
+
+  private func cameraStorageOwner(_ handle: String) -> IOSVaultStorageGate.Owner? {
+    reviewScans.storageOwner(for: handle) ?? addressScans.storageOwner(for: handle) ?? genericWork.storageOwner(for: handle)
+  }
+
+  func acquireCameraUse(_ admission: IOSCameraAdmission) -> IOSVaultStorageGate.Use? {
+    precondition(Thread.isMainThread)
+    guard cameraAdmissions.isActive(admission), cameraCanStart(admission.handle),
+          let root = cameraStorageOwner(admission.handle) else { return nil }
+    return try? root.acquireUse()
   }
 
   func attachCamera(_ admission: IOSCameraAdmission, close: @escaping () -> Void) -> Bool {
@@ -314,18 +374,18 @@ final class NativeBridge {
     else if addressScans.ownsHandle(admission.handle) { addressScans.cancelHandle(admission.handle) }
     else if let token = Self.nativeToken(admission.handle) {
       let status = rustAdmission.transition { seal_native_cancel_handle(token) }
-      if ![0, 2, 5].contains(status) { recoveryAdmission.latchFault() }
+      let released = [UInt32(0), 2, 5].contains(status)
+      genericWork.interrupt(verified: released)
+      if !released { recoveryAdmission.latchFault() }
     }
   }
 
   private func closeGenericCamera() {
-    guard !reviewScans.hasOwner, !addressScans.hasOwner, let handle = cameraAdmissions.ownedHandle else { return }
-    let close = rustAdmission.transition { cameraAdmissions.clearHandle(handle) }
-    close?()
-    if let token = Self.nativeToken(handle) {
-      let status = rustAdmission.transition { seal_native_cancel_handle(token) }
-      if ![0, 2, 5].contains(status) { recoveryAdmission.latchFault() }
-    }
+    guard genericWork.hasOwner else { return }
+    let verified = rustAdmission.transition { resetGenericNative() }
+    cameraAdmissions.invalidate()?()
+    genericWork.interrupt(verified: verified)
+    if !verified { recoveryAdmission.latchFault() }
   }
 
   func configure(messenger: FlutterBinaryMessenger, presenter: @escaping () -> UIViewController?) {
@@ -344,6 +404,7 @@ final class NativeBridge {
     // Close the admission gate before waiting on the Rust queue. A nativeCall
     // already queued for the old generation will be rejected before dispatch.
     lifecycleGate.didBecomeInactive()
+    cameraPermission.interrupt()
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
     let externalOwner = phraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || cameraAdmissions.hasOwner
     reviewScans.interrupt()
@@ -396,10 +457,11 @@ final class NativeBridge {
   }
 
   private func beginAccountCleanup(_ id: String) {
+    let root = accountStorageOwner
     accountRevealId = nil
     accountCleanup.reserve(id)
     vault.cancel { cleanup in
-      if case .failure = cleanup { self.recoveryAdmission.latchFault() }
+      if case .failure = cleanup { root?.block(); self.recoveryAdmission.latchFault() }
       self.accountCleanup.finish(id, cleanup)
     }
   }
@@ -550,18 +612,25 @@ final class NativeBridge {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid account cancellation.")); return
       }
       if accountDisplayId == id {
+        let root = accountStorageOwner
         accountDisplayId = nil
         accountDisplayExpiry?.cancel()
         accountDisplayExpiry = nil
         NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil)
         result(["version": 1, "status": "closed"])
+        if accountStorageOwner === root { accountStorageOwner = nil }
+        root?.close()
         return
       }
       if accountRevealId == id { beginAccountCleanup(id) }
+      let root = accountStorageOwner
       if accountCleanup.join(id, completion: { cleanup in
         if !self.hasAccountReveal { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
         if case .failure = cleanup { result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")) }
         else { result(["version": 1, "status": "closed"]) }
+        if case .failure = cleanup { root?.block() }
+        if self.accountStorageOwner === root { self.accountStorageOwner = nil }
+        root?.close()
       }) { return }
       if !hasAccountReveal { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
       result(["version": 1, "status": "absent"])
@@ -583,11 +652,16 @@ final class NativeBridge {
             !presenter.isBeingDismissed, !presenter.isBeingPresented, presenter.presentedViewController == nil else {
         result(Self.flutterError(code: "vault_unavailable", message: "Private display is unavailable now.")); return
       }
+      let root: IOSVaultStorageGate.Owner
+      do { root = try storageGate.reserveOwner() }
+      catch { result(Self.flutterError(code: ((error as? IOSVaultFailure) ?? .storage).channelCode,
+        message: "Phrase viewing is unavailable now.")); return }
       if let failure = phraseAdmission.reserve() {
+        root.close()
         result(Self.flutterError(code: failure.channelCode, message: "Phrase viewing is unavailable now.")); return
       }
       var presented: IOSPhraseViewController!
-      let controller = IOSPhraseViewController(id: id, coordinator: vault) { [weak self] completion in
+      let controller = IOSPhraseViewController(id: id, coordinator: vault, storageOwner: root) { [weak self] completion in
         guard let self else { return }
         if self.phrasePresenter === presented { self.phrasePresenter = nil }
         self.phraseAdmission.finish(completion)
@@ -630,11 +704,20 @@ final class NativeBridge {
       guard !custodyUnavailable else {
         result(Self.flutterError(code: "vault_busy", message: "Recovery is unavailable now.")); return
       }
+      let root: IOSVaultStorageGate.Owner
+      let preflight: IOSVaultStorageGate.Use
+      do {
+        root = try storageGate.reserveOwner()
+        do { preflight = try root.acquireUse() } catch { root.close(); throw error }
+      } catch { result(Self.flutterError(code: ((error as? IOSVaultFailure) ?? .storage).channelCode,
+        message: "Recovery is unavailable now.")); return }
       let ownerTicket = rustAdmission.ticket()
       rustQueue.async {
-        let inventory = self.inspectVaultInventory()
+        let inventory = preflight.isCurrent ? self.inspectVaultInventory() : .unavailable
         DispatchQueue.main.async {
-          guard self.lifecycleGate.isCurrent(ticket), self.rustAdmission.isCurrent(ownerTicket) else {
+          var transferred = false
+          defer { preflight.close(); if !transferred { root.close() } }
+          guard preflight.isCurrent, self.lifecycleGate.isCurrent(ticket), self.rustAdmission.isCurrent(ownerTicket) else {
             result(Self.flutterError(code: "vault_inactive", message: "Recovery was interrupted.")); return
           }
           guard !self.vault.hasCleanupFault, !self.reviewScans.hasCleanupFault, !self.addressScans.hasCleanupFault, !self.recoveryAdmission.hasFault, !self.phraseAdmission.hasFault else {
@@ -649,7 +732,7 @@ final class NativeBridge {
           guard let presenter = self.recoveryPresentationSource() else {
             result(Self.flutterError(code: "vault_inactive", message: "Recovery presentation is unavailable.")); return
           }
-          self.presentRecovery(mode: launch.mode, from: presenter) { completion in
+          self.presentRecovery(mode: launch.mode, from: presenter, storageOwner: root) { completion in
             if let value = IOSRecoveryLaunch.completed(completion) { result(value) }
             else {
               let failure: IOSVaultFailure
@@ -657,6 +740,7 @@ final class NativeBridge {
               result(Self.flutterError(code: failure.channelCode, message: "Recovery did not complete."))
             }
           }
+          transferred = true
         }
       }
     case "vaultInventory":
@@ -666,11 +750,17 @@ final class NativeBridge {
       guard !custodyUnavailable, let ticket = lifecycleGate.ticketIfActive() else {
         result(Self.flutterError(code: "vault_busy", message: "Vault inventory is unavailable now.")); return
       }
+      let observation: IOSVaultStorageGate.Observation
+      do { observation = try storageGate.acquireObservation() }
+      catch { result(Self.flutterError(code: ((error as? IOSVaultFailure) ?? .storage).channelCode,
+        message: "Vault inventory is unavailable now.")); return }
       let ownerTicket = rustAdmission.ticket()
       rustQueue.async {
-        let inventory = self.inspectVaultInventory()
+        let inventory = observation.isCurrent ? self.inspectVaultInventory() : .unavailable
         DispatchQueue.main.async {
-          guard self.lifecycleGate.isCurrent(ticket), self.rustAdmission.isCurrent(ownerTicket), !self.custodyUnavailable else {
+          defer { observation.close() }
+          guard observation.isCurrent, self.lifecycleGate.isCurrent(ticket),
+                self.rustAdmission.isCurrent(ownerTicket), !self.custodyUnavailable else {
             result(Self.flutterError(code: "vault_inactive", message: "Vault inventory was interrupted.")); return
           }
           result(inventory.wire)
@@ -696,6 +786,10 @@ final class NativeBridge {
         return
       }
       if custodyUnavailable {
+        if cameraPermission.isPending || storageGate.removalPending || storageGate.hasCleanupFault {
+          result(Self.flutterError(code: storageGate.hasCleanupFault ? "native_failure" : "session_pending",
+            message: "Native work is unavailable now.")); return
+        }
         if phraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault {
           result(Self.flutterError(code: "session_pending", message: "A protected review is pending.")); return
         }
@@ -716,31 +810,7 @@ final class NativeBridge {
           return
         }
       }
-      let admissionTicket = rustAdmission.ticket()
-      rustQueue.async {
-        let response: Data? = self.rustAdmission.dispatch(admissionTicket) {
-          guard self.lifecycleGate.isCurrent(ticket) else { return nil }
-          return Self.callRust(payload.data)
-        } ?? nil
-        DispatchQueue.main.async {
-          guard self.lifecycleGate.isCurrent(ticket),
-                self.rustAdmission.isCurrent(admissionTicket) else {
-            result(Self.inactiveFlutterError())
-            return
-          }
-          guard let response else {
-            result(Self.flutterError(
-              code: "native_failure",
-              message: "The native core returned no response."
-            ))
-            return
-          }
-          guard self.observeNativeCall(payload.data, response: response) else {
-            result(Self.flutterError(code: "session_pending", message: "Camera ownership could not be transferred.")); return
-          }
-          result(FlutterStandardTypedData(bytes: response))
-        }
-      }
+      dispatchGeneric(payload.data, ticket: ticket, result: result)
 
     case "probeCapabilities":
       guard call.arguments == nil || call.arguments is NSNull else {
@@ -768,19 +838,29 @@ final class NativeBridge {
   }
 
   private func revealAccount(id: String, result: @escaping FlutterResult) {
+    let root: IOSVaultStorageGate.Owner
+    do { root = try storageGate.reserveOwner() }
+    catch { result(Self.flutterError(code: ((error as? IOSVaultFailure) ?? .storage).channelCode,
+      message: "Account reveal is unavailable now.")); return }
+    accountStorageOwner = root
     accountRevealId = id
     let deadline = IOSMonotonicClock.now() + 120
     func failed(_ failure: IOSVaultFailure) {
       if accountRevealId == id { accountRevealId = nil }
+      if failure == .storage { root.block() }
       result(Self.flutterError(code: failure.channelCode, message: "Account reveal did not complete."))
+      if !hasAccountReveal {
+        if accountStorageOwner === root { accountStorageOwner = nil }
+        root.close()
+      }
     }
     cameraAdmissions.invalidate()?()
     let cleared = rustAdmission.transition {
       NotificationCenter.default.post(name: Self.custodyAdmission, object: nil)
-      return IOSNativeOwner.reset()
+      return root.isCurrent && IOSNativeOwner.reset()
     }
     guard cleared else { recoveryAdmission.latchFault(); failed(.storage); return }
-    vault.exportAccount { completion in
+    vault.withStorageOwner(root) { vault.exportAccount { completion in
       let buffer: IOSVaultDisplayBuffer?
       switch completion {
       case .failure(let failure): failed(failure); return
@@ -819,27 +899,136 @@ final class NativeBridge {
         self.expireAccountDisplay(id, deadline: deadline)
         result(["version": 1, "id": id, "display": FlutterStandardTypedData(bytes: display)])
       }
+    } }
+  }
+
+  private func resetGenericNative() -> Bool {
+    #if DEBUG
+    if let testGenericReset { return testGenericReset() }
+    #endif
+    return IOSNativeOwner.reset()
+  }
+
+  private func cleanupGeneric(_ scope: IOSGenericNativeWork.Call) -> Bool {
+    if let verified = scope.verifiedInterruption { return verified }
+    let verified = rustAdmission.transition { resetGenericNative() }
+    cameraAdmissions.invalidate()?()
+    genericWork.interrupt(verified: verified)
+    if !verified { recoveryAdmission.latchFault() }
+    return verified
+  }
+
+  private func dispatchGeneric(_ input: Data, ticket: IOSLifecycleGate.Ticket, result: @escaping FlutterResult) {
+    let scope: IOSGenericNativeWork.Call
+    do { scope = try genericWork.reserve() }
+    catch {
+      result(Self.flutterError(code: storageGate.hasCleanupFault ? "native_failure" : "session_pending",
+        message: "A native operation is pending.")); return
+    }
+    let admissionTicket = rustAdmission.ticket()
+    rustQueue.async {
+      #if DEBUG
+      self.testBeforeGenericDispatch?()
+      #endif
+      var response: Data? = self.rustAdmission.dispatch(admissionTicket) {
+        guard scope.use.isCurrent, self.lifecycleGate.isCurrent(ticket) else { return nil }
+        return Self.callRust(input)
+      } ?? nil
+      #if DEBUG
+      if let transform = self.testGenericResult { response = transform(response) }
+      #endif
+      let deliveredResponse = response
+      DispatchQueue.main.async {
+        guard scope.isCurrent, self.lifecycleGate.isCurrent(ticket), self.rustAdmission.isCurrent(admissionTicket) else {
+          let verified = self.cleanupGeneric(scope)
+          self.genericWork.finish(scope, outcome: verified ? .release : .fault) {
+            result(verified ? Self.inactiveFlutterError() : Self.flutterError(code: "native_failure", message: "Native cleanup was not confirmed."))
+          }
+          return
+        }
+        guard let response = deliveredResponse,
+              let outcome = self.observeNativeCall(input, response: response, scope: scope) else {
+          let verified = self.cleanupGeneric(scope)
+          self.genericWork.finish(scope, outcome: verified ? .release : .fault) {
+            result(Self.flutterError(code: "native_failure", message: "Native output was not confirmed."))
+          }
+          return
+        }
+        // A failed first call may already have mutated native state. Only a
+        // verified reset, while its original root is held, establishes release.
+        if case .retain(nil) = outcome {
+          let verified = self.cleanupGeneric(scope)
+          self.genericWork.finish(scope, outcome: verified ? .release : .fault) {
+            result(verified ? FlutterStandardTypedData(bytes: response) : Self.flutterError(code: "native_failure", message: "Native cleanup was not confirmed."))
+          }
+        } else {
+          self.genericWork.finish(scope, outcome: outcome) { result(FlutterStandardTypedData(bytes: response)) }
+        }
+      }
     }
   }
 
-  private func observeNativeCall(_ input: Data, response: Data) -> Bool {
-    guard let command = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
+  private func observeNativeCall(_ input: Data, response: Data,
+                                 scope: IOSGenericNativeWork.Call) -> IOSGenericNativeWork.Outcome? {
+    guard !response.isEmpty, response.count <= Self.maximumPayloadBytes,
           let value = try? JSONSerialization.jsonObject(with: response) as? [String: Any],
-          value["ok"] as? Bool == true else { return true }
-    switch command["op"] as? String {
-    case "scanbegin":
-      guard let handle = value["handle"] as? String, let token = Self.nativeToken(handle) else { return false }
-      guard cameraAdmissions.beginScan(handle, purpose: .requestReview) else {
-        let status = rustAdmission.transition { seal_native_cancel_handle(token) }
-        if ![0, 2, 5].contains(status) { recoveryAdmission.latchFault() }
-        return false
+          let ok = value["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID() else { return nil }
+    let keys = Set(value.keys)
+    if !ok.boolValue {
+      guard keys == ["ok", "error"], let error = value["error"] as? String,
+            (1...64).contains(error.utf8.count), error.utf8.allSatisfy({ $0 < 128 }) else { return nil }
+      let command = (try? JSONSerialization.jsonObject(with: input)) as? [String: Any]
+      let operation = command?["op"] as? String
+      // Errors can consume the Rust scan or clear an expired session. Verify
+      // fixed reset before releasing their root; an error alone proves no idle.
+      if error == "session_expired" ||
+          ((operation == "open" || operation == "scanbegin") && error != "session_pending") ||
+          (operation == "scanframe" && command?["handle"] as? String == scope.priorHandle) {
+        return .retain(nil)
       }
-    case "reset": cameraAdmissions.invalidate()?()
-    case "cancel":
-      if let handle = command["handle"] as? String { cameraAdmissions.clearHandle(handle)?() }
-    default: break
+      return .retain(scope.priorHandle)
     }
-    return true
+    guard let command = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
+          let operation = command["op"] as? String else { return nil }
+    let reviewKeys: Set<String> = ["ok", "handle", "review", "reviewHash", "requestDigest", "effectHash"]
+    switch operation {
+    case "open", "review":
+      guard keys == reviewKeys, let handle = value["handle"] as? String,
+            let binding = IOSVaultReviewBinding.fromCompleted(value, handle: handle) else { return nil }
+      binding.close()
+      if operation == "review", handle != scope.priorHandle || handle != command["handle"] as? String { return nil }
+      if operation == "open" { cameraAdmissions.invalidate()?() }
+      return .retain(handle)
+    case "scanbegin":
+      guard keys == ["ok", "handle", "status"], value["status"] as? String == "scanning",
+            let handle = value["handle"] as? String, Self.nativeToken(handle) != nil,
+            cameraAdmissions.beginScan(handle, purpose: .requestReview) else { return nil }
+      return .retain(handle)
+    case "scanframe":
+      guard let handle = value["handle"] as? String, handle == scope.priorHandle,
+            handle == command["handle"] as? String else { return nil }
+      if keys == reviewKeys {
+        guard let binding = IOSVaultReviewBinding.fromCompleted(value, handle: handle) else { return nil }
+        binding.close()
+      } else {
+        guard keys == ["ok", "handle", "status", "uniqueFragments", "expectedFragments"],
+              IOSQrCameraResponse.classify(response) == .progress else { return nil }
+      }
+      return .retain(handle)
+    case "cancel", "reset":
+      guard keys == ["ok"] else { return nil }
+      if operation == "cancel" {
+        guard let handle = command["handle"] as? String,
+              scope.priorHandle == nil || scope.priorHandle == handle else { return nil }
+        cameraAdmissions.clearHandle(handle)?()
+      } else { cameraAdmissions.invalidate()?() }
+      return .release
+    case "displayaccount":
+      guard keys == ["ok", "kind", "protocolVersion", "network", "accountIndex", "accountCommitment", "seedFingerprint", "frames"],
+            value["kind"] as? String == "account", value["frames"] is [[String: Any]] else { return nil }
+      return scope.priorHandle.map { .retain($0) } ?? .release
+    default: return nil
+    }
   }
 
   private static func nativeToken(_ hex: String) -> SealNativeToken? {
