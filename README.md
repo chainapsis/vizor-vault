@@ -32,7 +32,7 @@ Receive-address verification uses a separate keyless native scan owner. Both pla
 
 Only product and technical specifications under `docs/` are versioned. The `.gitignore` explicitly allows the specifications linked above. Goals, execution plans, review reports, and research notes remain local and are not required to read a fresh checkout.
 
-Protected retrieval has distinct typed missing/corrupt faults. They block further protected actions after exact cleanup and cannot be cleared by a public metadata check. Recovery guidance separates an ordinary device fault from possible word exposure, keeps words in native recovery UI and never erases or repairs custody. The MVP uses native protection on each key access and lifecycle concealment without a separate custom app PIN. Both native removal primitives and Android native final confirmation exist; shared Flutter retirement, iOS final intent and physical recovery acceptance remain outstanding.
+Protected retrieval has distinct typed missing/corrupt faults. They block further protected actions after exact cleanup and cannot be cleared by a public metadata check. Recovery guidance separates an ordinary device fault from possible word exposure, keeps words in native recovery UI and never erases or repairs custody. The MVP uses native protection on each key access and lifecycle concealment without a separate custom app PIN. Both native removal primitives and Android native final confirmation exist. Shared Flutter retirement connects exact native receipts to a fresh empty inventory; iOS final intent and physical recovery acceptance remain outstanding.
 
 ## Current decisions
 

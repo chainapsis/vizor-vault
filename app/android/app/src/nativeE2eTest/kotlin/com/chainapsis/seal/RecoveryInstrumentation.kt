@@ -154,6 +154,7 @@ class RecoveryInstrumentation : Instrumentation() {
             if (appFlow) {
                 verifyCustodyFaultNavigation(activity, report)
                 activity = verifyNativeRetirement(activity, report)
+                activity = verifyFlutterRetirement(activity, report)
                 currentActivity = activity
             }
 
@@ -374,6 +375,95 @@ class RecoveryInstrumentation : Instrumentation() {
         return activity
     }
 
+    private fun verifyFlutterRetirement(initialActivity: E2EMainActivity, report: Bundle): E2EMainActivity {
+        // Native component fixtures have completed removal. Start a fresh
+        // Flutter engine once, then keep it for both complete product flows.
+        stage = "Flutter retirement fresh empty bootstrap"
+        val monitor = addMonitor(E2EMainActivity::class.java.name, null, false)
+        val activity = try {
+            mainNow { initialActivity.recreate() }
+            waitForMonitorWithTimeout(monitor, 8_000) as? E2EMainActivity ?: error("No fresh fixture Activity")
+        } finally { removeMonitor(monitor) }
+        currentActivity = activity
+        await { activity.hasWindowFocus() }
+        awaitFlutter("Get started")
+        val paths = listOf(activity.testRoot.resolve("vault/vault.bin"),
+            activity.testRoot.resolve("vault/vault.expected"), activity.testRoot.resolve("key-marker"))
+        val removals = E2EVaultKeys.removals.get()
+        var protectedReadDelta = 0
+        var emptyInventories = 0
+        fun restore() {
+            verifyAppNavigation(activity)
+            enterAndConfirm(activity)
+            click(activity, "Protect vault"); allow(activity)
+            awaitFlutter("Vault locked")
+            mainNow { check(activity.lastInventoryState == VaultInventoryState.LOCKED) }
+        }
+        fun openFinal() {
+            clickFlutter("Remove wallet from this phone")
+            awaitFlutter("Keep access before removal")
+            mainNow { check(descendants(activity.window.decorView).none { it is AndroidRetirementOverlay }) }
+            clickFlutter("Review removal on this phone")
+            await { descendants(activity.window.decorView).any { it is AndroidRetirementOverlay } }
+        }
+        fun remove() {
+            val reads = E2EVaultKeys.protectedReads.get()
+            mainNow {
+                val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRetirementOverlay>().single()
+                val checkbox = descendants(overlay).filterIsInstance<android.widget.CheckBox>().single()
+                check(checkbox.isEnabled && !checkbox.isChecked)
+                checkbox.performClick(); check(checkbox.isChecked)
+            }
+            click(activity, "Remove wallet")
+            awaitFlutter("Wallet removed from this phone. Any other copies are unchanged.")
+            awaitFlutter("Get started")
+            mainNow {
+                check(activity.lastInventoryState == VaultInventoryState.EMPTY)
+                check(!AndroidVaultStorageGate.process.removalPending)
+                check(descendants(activity.window.decorView).none { it is AndroidRetirementOverlay })
+                check(activity.testAuth.dialog == null)
+            }
+            check(paths.none { Files.exists(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) })
+            protectedReadDelta += E2EVaultKeys.protectedReads.get() - reads
+            emptyInventories++
+        }
+
+        restore()
+        clickFlutter("Security"); awaitFlutter("Vault stored on this phone")
+        stage = "Flutter healthy retirement cancellation"
+        val original = paths.map { Files.readAllBytes(it) }
+        openFinal(); click(activity, "Keep wallet")
+        awaitFlutter("Removal cancelled. Your wallet has not been removed by this attempt.")
+        paths.forEachIndexed { index, path -> check(Files.readAllBytes(path).contentEquals(original[index])) }
+        original.forEach { it.fill(0) }
+        clickFlutter("Keep wallet"); awaitFlutter("Vault stored on this phone")
+
+        stage = "Flutter corrupt-vault retirement and semantic-fault clearing"
+        val ciphertext = Files.readAllBytes(paths[0])
+        ciphertext[ciphertext.lastIndex] = (ciphertext.last().toInt() xor 1).toByte()
+        Files.write(paths[0], ciphertext); ciphertext.fill(0)
+        clickFlutter("View recovery words")
+        clickFlutter("I am in a private place and will keep these words secret")
+        clickFlutter("Authenticate to view words"); allow(activity)
+        awaitFlutter("Vault data could not be validated")
+        check(flutterNode("Inspect storage again") == null)
+        openFinal(); remove()
+
+        stage = "Flutter fresh restoration after exact removed receipt and empty proof"
+        restore()
+        clickFlutter("Security"); awaitFlutter("Vault stored on this phone")
+        stage = "Flutter healthy-vault retirement and fresh empty proof"
+        openFinal(); remove()
+        check(protectedReadDelta == 0 && emptyInventories == 2)
+        check(E2EVaultKeys.removals.get() == removals + 2)
+        report.putString("flutterRetirementCases", JSONObject()
+            .put("schema", "seal.android-retirement-app.v1").put("syntheticOnly", true)
+            .put("cases", org.json.JSONArray(listOf("cancelledHealthy", "corruptVault", "freshEmptyAfterRemoval", "freshRestore", "healthyVault", "nativeConfirmation", "noProtectedReadDuringRemoval")))
+            .put("verifiedRemovals", 2).put("freshEmptyInventories", emptyInventories)
+            .put("protectedReadsDuringRemoval", protectedReadDelta).put("preconfirmBytesUnchanged", true).toString())
+        return activity
+    }
+
     private fun verifyAppNavigation(activity: E2EMainActivity) {
         stage = "Flutter bootstrap and preparation"
         clickFlutter("Get started")
@@ -381,7 +471,7 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter(title)
         }
         clickFlutter("Check device protection")
-        clickFlutter("Inspect protection")
+        clickFlutter(listOf("Inspect protection", "Check again"))
         stage = "Flutter creation launch and native cancellation"
         clickFlutter("Create vault")
         await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
@@ -867,10 +957,12 @@ class RecoveryInstrumentation : Instrumentation() {
         error("Flutter screen deadline exceeded")
     }
 
-    private fun clickFlutter(label: String) {
-        stage = "Flutter action: $label"
+    private fun clickFlutter(label: String) = clickFlutter(listOf(label))
+
+    private fun clickFlutter(labels: List<String>) {
+        stage = "Flutter action: ${labels.joinToString(" or ")}"
         repeat(40) {
-            var node = flutterNode(label, action = true)
+            var node = labels.firstNotNullOfOrNull { flutterNode(it, action = true) }
             if (node?.isVisibleToUser == true) {
                 while (node != null) {
                     if (node.isEnabled && node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
@@ -888,14 +980,14 @@ class RecoveryInstrumentation : Instrumentation() {
             uiAutomation.rootInActiveWindow?.let { scroll(it) }
             Thread.sleep(200)
         }
-        val found = flutterNode(label)
+        val found = labels.firstNotNullOfOrNull { flutterNode(it) }
         val bounds = android.graphics.Rect()
         found?.getBoundsInScreen(bounds)
         val candidates = mutableListOf<String>()
         fun inspect(node: AccessibilityNodeInfo) {
             sequenceOf(node.text, node.contentDescription).filterNotNull().forEach {
                 val value = it.toString()
-                if (value.contains(label) && value.length < 160) candidates.add(value.replace('\n', '|'))
+                if (labels.any { value.contains(it) } && value.length < 160) candidates.add(value.replace('\n', '|'))
             }
             repeat(node.childCount) { node.getChild(it)?.let(::inspect) }
         }

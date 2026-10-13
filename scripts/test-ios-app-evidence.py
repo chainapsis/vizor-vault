@@ -49,6 +49,21 @@ class AppEvidenceTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     ADDRESS_LANE["verify_native_retirement_cases"](altered)
 
+    def test_flutter_retirement_requires_exact_complete_app_evidence(self):
+        valid = {"schema": "seal.android-retirement-app.v1", "syntheticOnly": True,
+                 "cases": ["cancelledHealthy", "corruptVault", "freshEmptyAfterRemoval", "freshRestore", "healthyVault", "nativeConfirmation", "noProtectedReadDuringRemoval"],
+                 "verifiedRemovals": 2, "freshEmptyInventories": 2,
+                 "protectedReadsDuringRemoval": 0, "preconfirmBytesUnchanged": True}
+        ADDRESS_LANE["verify_flutter_retirement_cases"](valid)
+        for field, value in (("verifiedRemovals", True), ("verifiedRemovals", 1),
+                             ("freshEmptyInventories", 1), ("protectedReadsDuringRemoval", False),
+                             ("protectedReadsDuringRemoval", 1), ("syntheticOnly", 1),
+                             ("preconfirmBytesUnchanged", False), ("cases", valid["cases"][:-1])):
+            with self.subTest(field=field, value=value):
+                altered = copy.deepcopy(valid); altered[field] = value
+                with self.assertRaises(RuntimeError):
+                    ADDRESS_LANE["verify_flutter_retirement_cases"](altered)
+
     def test_different_or_additional_test_is_rejected(self):
         for mutation in ("different", "additional", "skipped", "missing"):
             with self.subTest(mutation=mutation):

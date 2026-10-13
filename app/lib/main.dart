@@ -5,6 +5,7 @@ import 'data/address_service.dart';
 import 'data/camera_service.dart';
 import 'data/native_service.dart';
 import 'data/recovery_service.dart';
+import 'data/retirement_service.dart';
 import 'data/phrase_service.dart';
 import 'data/review_scan_service.dart';
 import 'data/vault_service.dart';
@@ -28,6 +29,7 @@ class SealApp extends StatefulWidget {
     this.vaultService,
     this.recoveryService,
     this.phraseService,
+    this.retirementService,
     this.accountService,
     this.reviewScanService,
     this.requestCameraService,
@@ -41,6 +43,7 @@ class SealApp extends StatefulWidget {
   final VaultService? vaultService;
   final RecoveryService? recoveryService;
   final PhraseService? phraseService;
+  final RetirementService? retirementService;
   final AccountService? accountService;
   final ReviewScanService? reviewScanService;
   final CameraService? requestCameraService;
@@ -57,6 +60,7 @@ class _SealAppState extends State<SealApp> with WidgetsBindingObserver {
     vaultService: widget.vaultService,
     recoveryService: widget.recoveryService,
     phraseService: widget.phraseService,
+    retirementService: widget.retirementService,
     accountService: widget.accountService,
     reviewScanService: widget.reviewScanService,
     requestCameraService: widget.requestCameraService,

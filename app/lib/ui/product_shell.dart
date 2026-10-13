@@ -13,6 +13,7 @@ import 'request_screen.dart';
 import 'phrase_screen.dart';
 import 'seal_screen.dart';
 import 'recovery_guide.dart';
+import 'retirement_screen.dart';
 import 'vault_problem.dart';
 
 class ProductShell extends StatelessWidget {
@@ -32,12 +33,16 @@ class ProductShell extends StatelessWidget {
       child: switch (controller.stage) {
         AppStage.loading ||
         AppStage.storageBlocked => StorageScreen(controller: controller),
-        AppStage.welcome => WelcomeScreen(onContinue: controller.begin),
+        AppStage.welcome => WelcomeScreen(
+          onContinue: controller.begin,
+          notice: controller.retirementMessage,
+        ),
         AppStage.checklist => PreparationScreen(controller: controller),
         AppStage.protection => ProtectionScreen(controller: controller),
         AppStage.accountReveal => AccountScreen(controller: controller),
         AppStage.phraseView => PhraseScreen(controller: controller),
         AppStage.recoveryGuide => RecoveryGuide(controller: controller),
+        AppStage.retirement => RetirementScreen(controller: controller),
         AppStage.shell => MainShell(controller: controller),
         AppStage.requestReview => RequestScreen(
           controller: controller.requests,
@@ -119,6 +124,13 @@ class StorageScreen extends StatelessWidget {
                             : null,
                         child: const Text('Review recovery steps'),
                       ),
+                    if (controller.canOpenRetirement) ...[
+                      const SizedBox(height: 24),
+                      TextButton(
+                        onPressed: controller.openRetirement,
+                        child: const Text('Remove wallet from this phone'),
+                      ),
+                    ],
                   ],
                 ],
               ),
@@ -131,9 +143,10 @@ class StorageScreen extends StatelessWidget {
 }
 
 class WelcomeScreen extends StatelessWidget {
-  const WelcomeScreen({super.key, required this.onContinue});
+  const WelcomeScreen({super.key, required this.onContinue, this.notice});
 
   final VoidCallback onContinue;
+  final String? notice;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -147,6 +160,10 @@ class WelcomeScreen extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (notice case final message?) ...[
+                      Semantics(liveRegion: true, child: Text(message)),
+                      const SizedBox(height: 24),
+                    ],
                     const Spacer(),
                     const _SignetMark(size: 108),
                     const SizedBox(height: 32),
@@ -605,6 +622,13 @@ class SecurityScreen extends StatelessWidget {
             onPressed: controller.busy ? null : controller.runCapabilityProbe,
             child: const Text('Inspect again'),
           ),
+          if (controller.canOpenRetirement) ...[
+            const SizedBox(height: 28),
+            TextButton(
+              onPressed: controller.openRetirement,
+              child: const Text('Remove wallet from this phone'),
+            ),
+          ],
         ],
       ),
     );

@@ -57,7 +57,7 @@ internal class AndroidRetirementOverlay(
         column.addView(text("Remove wallet from this phone", 28f, semibold, ink))
         column.addView(text("This phone will stop signing for this wallet. Keep a recovery copy, or verify that your funds have moved to another wallet, before continuing.", 16f, regular, body), row(20))
         column.addView(text("If your recovery words may be exposed, move funds to fresh recovery words first. Removal does not make exposed words secret again.", 16f, regular, body), row(16))
-        column.addView(text("This removes the vault kept by this app. Other copies remain.", 14f, regular, body), row(16))
+        column.addView(text("Only this phone’s copy is removed. Any other copies are unchanged.", 14f, regular, body), row(16))
         acknowledgment.apply {
             text = "I have a recovery copy or have verified that my funds moved"
             setTextColor(ink); typeface = regular; setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)

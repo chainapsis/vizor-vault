@@ -131,6 +131,17 @@ def verify_native_retirement_cases(value):
         raise RuntimeError("Incomplete or inconsistent native retirement evidence")
 
 
+def verify_flutter_retirement_cases(value):
+    expected = {"schema", "syntheticOnly", "cases", "verifiedRemovals", "freshEmptyInventories", "protectedReadsDuringRemoval", "preconfirmBytesUnchanged"}
+    if not isinstance(value, dict) or set(value) != expected or value["schema"] != "seal.android-retirement-app.v1" or \
+            value["syntheticOnly"] is not True or value["preconfirmBytesUnchanged"] is not True or \
+            value["cases"] != ["cancelledHealthy", "corruptVault", "freshEmptyAfterRemoval", "freshRestore", "healthyVault", "nativeConfirmation", "noProtectedReadDuringRemoval"] or \
+            type(value["verifiedRemovals"]) is not int or value["verifiedRemovals"] != 2 or \
+            type(value["freshEmptyInventories"]) is not int or value["freshEmptyInventories"] != 2 or \
+            type(value["protectedReadsDuringRemoval"]) is not int or value["protectedReadsDuringRemoval"] != 0:
+        raise RuntimeError("Incomplete or inconsistent Flutter retirement evidence")
+
+
 def verify_native_address_captures(captures):
     names = ["rotated_external", "rotated_external", "internal_change", "other_account"]
     cases = {item["name"]: item for item in json.loads((ROOT / "fixtures/native-vault/receive-addresses.json").read_text())["cases"]}
@@ -191,7 +202,7 @@ def main():
 
     output = ROOT / ("artifacts/android-app-recovery" if args.app_flow else "artifacts/android-recovery")
     output.mkdir(parents=True, exist_ok=True)
-    for name in ("report.json", "request-review.json", "request-frames.json", "response.cbor", "app-signed-response.cbor", "verification.json", "instrumentation.txt", "installed-app.apk", "installed-test.apk"):
+    for name in ("report.json", "request-review.json", "request-frames.json", "response.cbor", "app-signed-response.cbor", "verification.json", "instrumentation.txt", "installed-app.apk", "installed-test.apk", "native-retirement-cases.json", "flutter-retirement-cases.json", "retirement-confirm.png"):
         (output / name).unlink(missing_ok=True)
     source = source_identity()
     head = run(["git", "rev-parse", "HEAD"]).strip()
@@ -298,6 +309,14 @@ def main():
         (output / "retirement-confirm.png").write_bytes(retirement_png)
         report["nativeRetirementCases"] = retirement_cases
         report["verified"] += ["native retirement component: final checkbox/cancel, unchanged preconfirm custody, Activity recreation after commit, no protected key read, exact replay and healthy/corrupt fixture absence"]
+        flutter_retirement = re.findall(r"^INSTRUMENTATION_RESULT: flutterRetirementCases=([^\r\n]{1,2048})$", raw, re.MULTILINE)
+        if len(flutter_retirement) != 1:
+            raise RuntimeError("Missing or ambiguous complete Flutter retirement flow")
+        flutter_retirement_cases = json.loads(flutter_retirement[0])
+        verify_flutter_retirement_cases(flutter_retirement_cases)
+        (output / "flutter-retirement-cases.json").write_text(json.dumps(flutter_retirement_cases, indent=2) + "\n")
+        report["flutterRetirementCases"] = flutter_retirement_cases
+        report["verified"] += ["actual Flutter native retirement: healthy cancellation, corrupt protected fault, exact removed receipt plus fresh empty inventory, fresh restoration and healthy removal without protected retrieval"]
         report["undeliveredScanStartCleanup"] = True
         report["verified"] += ["undelivered review/address start replies retire exact native handles and release process exclusion"]
         if not re.search(r"^INSTRUMENTATION_RESULT: flutterRecoveryFlow=true\s*$", raw, re.MULTILINE):
@@ -388,7 +407,7 @@ def main():
                                "throwing launch/waiter callbacks cannot strand another native closure acknowledgement"]
         report["appSigningResponseSha256"] = hashlib.sha256(app_response.read_bytes()).hexdigest()
         report["cameraInput"] = "pre-granted harness permission; excluded view injects public UR frames and Vision-decoded plain addresses"
-        report["notEstablished"] = ["real Keystore or OS authentication", "OS camera permission prompt", "CameraX acquisition or ZXing pixel decoding", "physical screen-to-camera QR exchange", "physical custody or offline distribution", "runtime network isolation or device air gap", "private Vizor integration", "Flutter retirement entry/receipt/fresh-empty state transition", "iOS native retirement UI/channel"]
+        report["notEstablished"] = ["real Keystore or OS authentication", "OS camera permission prompt", "CameraX acquisition or ZXing pixel decoding", "physical screen-to-camera QR exchange", "physical custody or offline distribution", "runtime network isolation or device air gap", "private Vizor integration", "iOS native retirement UI/channel"]
     verify_sources(source, head)
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     print("Android Flutter recovery, account, review and signing/response QR passed; synthetic custody and injected frames only." if args.app_flow else "Android native recovery component passed; synthetic custody only.")

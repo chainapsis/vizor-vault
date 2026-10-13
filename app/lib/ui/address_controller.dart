@@ -337,6 +337,27 @@ class AddressController extends ChangeNotifier {
     if (!hasOwner && !busy) ++_generation;
   }
 
+  bool get canAcceptVerifiedRetirement =>
+      !_disposed &&
+      _active &&
+      !hasOwner &&
+      !busy &&
+      !_cleanupFault &&
+      const {AddressPhase.idle, AddressPhase.blocked}.contains(phase);
+
+  /// Clears semantic custody failure only after the app's exact receipt and
+  /// fresh empty proof. A cleanup fault cannot be cleared through retirement.
+  void acceptVerifiedVaultRetirement() {
+    if (!canAcceptVerifiedRetirement) {
+      throw const NativeFailure('vault_storage');
+    }
+    ++_generation;
+    _custodyFault = null;
+    message = null;
+    phase = AddressPhase.idle;
+    _notify();
+  }
+
   void onLifecycle(AppLifecycleState state) {
     _active = state == AppLifecycleState.resumed;
     if (_active) {

@@ -9,6 +9,7 @@ import '../data/native_service.dart';
 import '../data/privacy_events.dart';
 import '../data/phrase_service.dart';
 import '../data/recovery_service.dart';
+import '../data/retirement_service.dart';
 import '../data/review_scan_service.dart';
 import '../data/vault_service.dart';
 import '../data/custody_fault.dart';
@@ -30,6 +31,7 @@ enum AppStage {
   addressCheck,
   phraseView,
   recoveryGuide,
+  retirement,
 }
 
 class _PrivateRead {
@@ -38,6 +40,14 @@ class _PrivateRead {
   Future<void>? cleanup;
   int? cleanupEpoch;
   int? cleanupRoute;
+}
+
+class _RetirementAttempt {
+  _RetirementAttempt(this.id);
+  final String id;
+  RetirementStatus? receipt;
+  Completer<RetirementStatus>? pending;
+  Future<void>? task, cancellation;
 }
 
 enum AppSection { home, security, settings }
@@ -53,6 +63,7 @@ class AppController extends ChangeNotifier {
     VaultService? vaultService,
     RecoveryService? recoveryService,
     PhraseService? phraseService,
+    RetirementService? retirementService,
     AccountService? accountService,
     ReviewScanService? reviewScanService,
     CameraService? requestCameraService,
@@ -64,6 +75,7 @@ class AppController extends ChangeNotifier {
   }) : _vault = vaultService ?? PlatformVaultService(),
        _recovery = recoveryService ?? PlatformRecoveryService(),
        _phrase = phraseService ?? PlatformPhraseService(),
+       _retirement = retirementService ?? PlatformRetirementService(),
        _account = accountService ?? PlatformAccountService(),
        _waitForHiddenFrame = waitForHiddenFrame ?? Future<void>.value,
        _accountNow = accountNow ?? _newAccountClock(),
@@ -94,6 +106,7 @@ class AppController extends ChangeNotifier {
   final VaultService _vault;
   final RecoveryService _recovery;
   final PhraseService _phrase;
+  final RetirementService _retirement;
   final AccountService _account;
   final Future<void> Function() _waitForHiddenFrame;
   final Duration Function() _accountNow;
@@ -111,6 +124,10 @@ class AppController extends ChangeNotifier {
   bool phraseBusy = false;
   bool phraseAcknowledged = false;
   String? phraseMessage;
+  bool retirementBusy = false;
+  String? retirementMessage;
+  _RetirementAttempt? _retirementAttempt;
+  AppStage _retirementOrigin = AppStage.shell;
   String? _phraseId;
   int _phraseEpoch = 0;
   bool _phraseClosing = false;
@@ -150,6 +167,7 @@ class AppController extends ChangeNotifier {
       recoveryBusy ||
       phraseBusy ||
       accountBusy ||
+      _retirementAttempt != null ||
       _phraseId != null ||
       _accountId != null ||
       _accountClosing ||
@@ -198,7 +216,12 @@ class AppController extends ChangeNotifier {
   }
 
   void _blockAfterCleanup() {
-    if (_disposed || _privateWork || stage == AppStage.recoveryGuide) return;
+    if (_disposed ||
+        _privateWork ||
+        stage == AppStage.recoveryGuide ||
+        stage == AppStage.retirement) {
+      return;
+    }
     if (custodyFault != null ||
         _setupCleanupFault ||
         requests.hasCleanupFault ||
@@ -236,12 +259,15 @@ class AppController extends ChangeNotifier {
       recoveryBusy ||
       phraseBusy ||
       accountBusy ||
+      retirementBusy ||
+      _retirementAttempt != null ||
       requests.busy ||
       requests.hasCleanupFault ||
       addresses.busy ||
       addresses.hasCleanupFault ||
       !_active;
   bool get hasLockedVault =>
+      _retirementAttempt == null &&
       !_setupCleanupFault &&
       custodyFault == null &&
       !requests.hasCleanupFault &&
@@ -275,6 +301,9 @@ class AppController extends ChangeNotifier {
     if (!active) {
       ++_inventoryEpoch;
       inventoryBusy = false;
+      if (_retirementAttempt case final attempt?) {
+        unawaited(_queryRetirement(attempt));
+      }
       if (stage == AppStage.accountReveal && !accountBusy) {
         unawaited(closeAccountReveal());
       }
@@ -287,12 +316,14 @@ class AppController extends ChangeNotifier {
       if (!recoveryBusy &&
           !phraseBusy &&
           !accountBusy &&
+          _retirementAttempt == null &&
           stage != AppStage.syntheticReview &&
           stage != AppStage.requestReview &&
           stage != AppStage.addressCheck &&
           stage != AppStage.phraseView &&
           stage != AppStage.accountReveal &&
-          stage != AppStage.recoveryGuide) {
+          stage != AppStage.recoveryGuide &&
+          stage != AppStage.retirement) {
         unawaited(refreshInventory());
       }
     }
@@ -306,6 +337,8 @@ class AppController extends ChangeNotifier {
         recoveryBusy ||
         phraseBusy ||
         accountBusy ||
+        _retirementAttempt != null ||
+        stage == AppStage.retirement ||
         stage == AppStage.requestReview ||
         requests.hasOwner ||
         requests.hasCleanupFault ||
@@ -843,6 +876,246 @@ class AppController extends ChangeNotifier {
     return done.future;
   }
 
+  bool get _retirementCleanupSafe =>
+      !_setupCleanupFault &&
+      !requests.hasCleanupFault &&
+      !addresses.hasCleanupFault;
+  bool get _hasRetirableStorage =>
+      _establishedProfile != null ||
+      _expectedCreatedProfile != null ||
+      custodyFault != null ||
+      (inventory != null && inventory!.state != VaultState.empty);
+  bool get canOpenRetirement =>
+      !_disposed &&
+      _active &&
+      !busy &&
+      !_privateWork &&
+      _retirementCleanupSafe &&
+      _hasRetirableStorage &&
+      signer.review == null &&
+      signer.scanHandle == null &&
+      const {
+        AppStage.shell,
+        AppStage.storageBlocked,
+        AppStage.recoveryGuide,
+      }.contains(stage);
+  bool get canLaunchRetirement =>
+      !_disposed &&
+      _active &&
+      !busy &&
+      !_privateWork &&
+      _retirementCleanupSafe &&
+      _hasRetirableStorage &&
+      stage == AppStage.retirement;
+  bool get canCheckRetirement =>
+      !_disposed &&
+      _active &&
+      !retirementBusy &&
+      stage == AppStage.retirement &&
+      _retirementAttempt != null &&
+      _retirementCleanupSafe;
+
+  void openRetirement() {
+    if (!canOpenRetirement) return;
+    _retirementOrigin = stage;
+    ++_navigationEpoch;
+    ++_inventoryEpoch;
+    // Public intent and cancellation must preserve eligible late custody faults.
+    // Their generations change only after verified removal and a fresh empty read.
+    retirementMessage = null;
+    stage = AppStage.retirement;
+    notifyListeners();
+  }
+
+  Future<void> launchRetirement() {
+    if (_retirementAttempt case final attempt?) {
+      return attempt.task ?? Future<void>.value();
+    }
+    if (!canLaunchRetirement) return Future<void>.value();
+    final attempt = _RetirementAttempt(newPrivateOperationId());
+    _retirementAttempt = attempt;
+    final task = _awaitRetirement(attempt);
+    unawaited(() async {
+      try {
+        _recordRetirement(attempt, await _retirement.launch(attempt.id));
+      } catch (error) {
+        _retainRetirementFailure(attempt, error);
+        await _queryRetirement(attempt);
+      }
+    }());
+    return task;
+  }
+
+  void _retainRetirementFailure(_RetirementAttempt attempt, Object error) {
+    if (!_disposed &&
+        identical(_retirementAttempt, attempt) &&
+        error is NativeFailure &&
+        error.code == 'vault_storage') {
+      _setupCleanupFault = true;
+    }
+  }
+
+  void _recordRetirement(_RetirementAttempt attempt, RetirementStatus status) {
+    if (_disposed || !identical(_retirementAttempt, attempt)) return;
+    if (status == RetirementStatus.absent) {
+      throw const NativeFailure('retirement_unconfirmed');
+    }
+    if (attempt.receipt != null && attempt.receipt != status) {
+      throw const NativeFailure('vault_storage');
+    }
+    attempt.receipt = status;
+    attempt.pending?.complete(status);
+    attempt.pending = null;
+  }
+
+  Future<void> _queryRetirement(_RetirementAttempt attempt) {
+    if (_disposed || !identical(_retirementAttempt, attempt)) {
+      return Future<void>.value();
+    }
+    if (attempt.receipt != null) return Future<void>.value();
+    if (attempt.cancellation case final pending?) return pending;
+    final done = Completer<void>();
+    attempt.cancellation = done.future;
+    unawaited(() async {
+      try {
+        _recordRetirement(attempt, await _retirement.cancel(attempt.id));
+      } catch (error) {
+        _retainRetirementFailure(attempt, error);
+        attempt.pending?.completeError(
+          const NativeFailure('retirement_unconfirmed'),
+        );
+        attempt.pending = null;
+      } finally {
+        attempt.cancellation = null;
+        done.complete();
+      }
+    }());
+    return done.future;
+  }
+
+  Future<void> _awaitRetirement(_RetirementAttempt attempt) {
+    retirementBusy = true;
+    retirementMessage = null;
+    attempt.pending = attempt.receipt == null
+        ? Completer<RetirementStatus>()
+        : null;
+    final reply = attempt.receipt == null
+        ? attempt.pending!.future
+        : Future.value(attempt.receipt!);
+    final task = _finishRetirement(attempt, reply);
+    attempt.task = task;
+    notifyListeners();
+    return task;
+  }
+
+  Future<void> _finishRetirement(
+    _RetirementAttempt attempt,
+    Future<RetirementStatus> reply,
+  ) async {
+    try {
+      final status = await reply;
+      if (_disposed || !identical(_retirementAttempt, attempt)) return;
+      if (status == RetirementStatus.cancelled) {
+        _retirementAttempt = null;
+        retirementMessage = 'Removal cancelled. Your wallet has not been removed by this attempt.';
+      } else {
+        await _verifyRemovedInventory(attempt);
+      }
+    } catch (error) {
+      _retainRetirementFailure(attempt, error);
+      if (!_disposed && identical(_retirementAttempt, attempt)) {
+        retirementMessage = _retirementCleanupSafe
+            ? 'Removal could not be confirmed. Keep your recovery backup. Check this attempt again before continuing.'
+            : 'Custody cleanup could not be confirmed. Keep your recovery backup and close and reopen the app before continuing.';
+      }
+    } finally {
+      attempt.task = null;
+      if (!_disposed &&
+          (_retirementAttempt == null ||
+              identical(_retirementAttempt, attempt))) {
+        retirementBusy = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> _verifyRemovedInventory(_RetirementAttempt attempt) async {
+    while (!_disposed && identical(_retirementAttempt, attempt)) {
+      if (!_active) {
+        _resume ??= Completer<void>();
+        await _resume!.future;
+        continue;
+      }
+      if (!_retirementCleanupSafe) throw const NativeFailure('vault_storage');
+      final epoch = ++_inventoryEpoch;
+      final observed = await _vault.inventory();
+      if (_disposed || !identical(_retirementAttempt, attempt)) return;
+      if (!_active || epoch != _inventoryEpoch) continue;
+      if (!_retirementCleanupSafe ||
+          !requests.canAcceptVerifiedRetirement ||
+          !addresses.canAcceptVerifiedRetirement) {
+        throw const NativeFailure('vault_storage');
+      }
+      if (observed.state != VaultState.empty) {
+        throw const NativeFailure('retirement_unconfirmed');
+      }
+      ++_inventoryEpoch;
+      ++_navigationEpoch;
+      ++_privateRouteEpoch;
+      ++_accountEpoch;
+      ++_phraseEpoch;
+      _accountRead = null;
+      _phraseRead = null;
+      requests.acceptVerifiedVaultRetirement();
+      addresses.acceptVerifiedVaultRetirement();
+      _establishedProfile = null;
+      _expectedCreatedProfile = null;
+      _establishedInventoryFault = false;
+      _ownCustodyFault = null;
+      guideProblem = null;
+      inventory = observed;
+      selectedProfile = null;
+      _checkedPreparationItems.clear();
+      preparationErrorIndex = null;
+      accountAcknowledged = false;
+      phraseAcknowledged = false;
+      accountMessage = null;
+      phraseMessage = null;
+      recoveryMessage = null;
+      _returnToPreviewAfterInventory = false;
+      _retirementAttempt = null;
+      retirementMessage =
+          'Wallet removed from this phone. Any other copies are unchanged.';
+      section = AppSection.home;
+      stage = AppStage.welcome;
+      return;
+    }
+  }
+
+  Future<void> checkRetirementAgain() {
+    final attempt = _retirementAttempt;
+    if (attempt == null || !canCheckRetirement) return Future<void>.value();
+    final task = _awaitRetirement(attempt);
+    if (attempt.receipt == null) unawaited(_queryRetirement(attempt));
+    return task;
+  }
+
+  Future<void> closeRetirement() async {
+    if (_disposed || !_active || stage != AppStage.retirement) return;
+    if (_retirementAttempt case final attempt?) {
+      await _queryRetirement(attempt);
+      await attempt.task;
+      if (_disposed ||
+          _retirementAttempt != null ||
+          stage != AppStage.retirement) {
+        return;
+      }
+    }
+    stage = _retirementOrigin;
+    _blockAfterCleanup();
+    notifyListeners();
+  }
+
   void openRecoveryGuide({RecoveryTopic topic = RecoveryTopic.deviceFault}) {
     if (!canOpenRecoveryGuide) return;
     if (stage != AppStage.recoveryGuide) {
@@ -865,8 +1138,9 @@ class AppController extends ChangeNotifier {
       notifyListeners();
     } else {
       stage = AppStage.loading;
+      _blockAfterCleanup();
       notifyListeners();
-      await refreshInventory();
+      if (stage != AppStage.storageBlocked) await refreshInventory();
     }
   }
 
@@ -874,6 +1148,7 @@ class AppController extends ChangeNotifier {
 
   void begin() {
     if (busy || stage == AppStage.storageBlocked) return;
+    retirementMessage = null;
     stage = AppStage.checklist;
     notifyListeners();
   }
@@ -953,6 +1228,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> goBack() async {
+    if (stage == AppStage.retirement) {
+      await closeRetirement();
+      return;
+    }
     if (stage == AppStage.recoveryGuide) {
       await closeRecoveryGuide();
       return;
@@ -977,6 +1256,7 @@ class AppController extends ChangeNotifier {
     switch (stage) {
       case AppStage.loading:
       case AppStage.recoveryGuide:
+      case AppStage.retirement:
       case AppStage.storageBlocked:
       case AppStage.welcome:
         return;
@@ -1011,6 +1291,13 @@ class AppController extends ChangeNotifier {
     ++_inventoryEpoch;
     ++_accountEpoch;
     ++_phraseEpoch;
+    if (_retirementAttempt case final attempt?) {
+      unawaited(
+        _retirement
+            .cancel(attempt.id)
+            .then<void>((_) {}, onError: (Object _) {}),
+      );
+    }
     final phraseId = _phraseId;
     _phraseId = null;
     if (phraseId != null) {

@@ -127,6 +127,13 @@ class RecoveryGuide extends StatelessWidget {
                         : 'Back to security',
                   ),
                 ),
+                if (controller.canOpenRetirement) ...[
+                  const SizedBox(height: 16),
+                  TextButton(
+                    onPressed: controller.openRetirement,
+                    child: const Text('Remove wallet from this phone'),
+                  ),
+                ],
               ],
             ),
           ),

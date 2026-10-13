@@ -441,6 +441,27 @@ class RequestController extends ChangeNotifier {
     if (!hasOwner && !busy) ++_generation;
   }
 
+  bool get canAcceptVerifiedRetirement =>
+      !_disposed &&
+      _active &&
+      !hasOwner &&
+      !busy &&
+      !_cleanupFault &&
+      const {RequestPhase.idle, RequestPhase.blocked}.contains(phase);
+
+  /// Called only after the app verifies an exact removal receipt and a new
+  /// empty inventory. Cleanup uncertainty is deliberately not resettable.
+  void acceptVerifiedVaultRetirement() {
+    if (!canAcceptVerifiedRetirement) {
+      throw const NativeFailure('vault_storage');
+    }
+    ++_generation;
+    _custodyFault = null;
+    message = null;
+    phase = RequestPhase.idle;
+    _notify();
+  }
+
   void onLifecycle(AppLifecycleState state) {
     _active = state == AppLifecycleState.resumed;
     if (_active) {
