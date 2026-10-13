@@ -34,6 +34,12 @@ The scan stages are Idle, Scanning and Reviewing. The same owner also has direct
 
 The 120-second lifetime begins at `scanbegin`, includes frame accumulation and review, and never extends on a frame, duplicate, completion or repeated review. Native dispatch enforces expiry; the Flutter timer begins before awaiting native begin so bridge latency cannot extend visible lifetime. Cancel, inactive/background, timeout and disposal remove the camera and invalidate pending UI callbacks. Native platform lifecycle gates independently reject stale/background calls.
 
+## Protected local-account scan admission
+
+The Android native adapter additionally accepts a purpose-specific version/id start after camera permission and fresh protected vault retrieval; it derives the account context in Rust and returns only a scan handle. It registers that exact camera handle before reply, drains custody resources without resetting the scan and retains ownership through immutable review. Its native timer bounds authentication, scan and review together; final handoff failures immediately cancel the exact request. A stale cancellation cannot reset a replacement, and unconfirmed cleanup blocks further custody. Native covers remain until the matching hidden-content acknowledgement. The complete channel/cleanup contract is in [G2_MOBILE.md](G2_MOBILE.md#vault-derived-scan-primitive).
+
+This adapter does not change the QR wire format or authorize signing. The shared Flutter scan action and iOS protected-read transfer have not yet been connected. JVM ownership tests and direct-JNI transfer checks do not establish whole-app camera/review E2E or physical QR usability.
+
 ## Bounds
 
 The [reference protocol](G1_REFERENCE.md) remains authoritative for canonical framing, envelope and transaction parsing. The scan path reuses `UrReassembler` without a Dart transport implementation or unbounded duplicate cache.
