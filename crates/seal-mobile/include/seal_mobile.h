@@ -54,6 +54,18 @@ uint32_t seal_native_abort(SealNativeToken lease, uint32_t reason);
 SealNativeFinishResult seal_native_finish(SealNativeToken lease,
                                         const uint8_t *input, size_t len);
 
+typedef struct SealNativeDisplayResult {
+  uint32_t status;
+  SealMobileBuffer display;
+} SealNativeDisplayResult;
+/* Exact completed lease and canonical response CBOR, borrowed, at most 1536
+ * bytes. No signing or key access. Success returns bounded QR-matrix JSON;
+ * free display once with seal_mobile_free and erase caller-owned CBOR.
+ * Wrong input/lease/hash preserves ownership. Post-admission failure aborts
+ * only this lease; repeated rendering cannot restart signing or presentation. */
+SealNativeDisplayResult seal_native_render_response(SealNativeToken lease,
+                                                   const uint8_t *input, size_t len);
+
 /* Native recovery UI only. Draft lifetime is 300 seconds from create/restore;
  * reset/background clears it. Words never cross a Flutter channel. */
 SealNativeFinishResult seal_vault_dictionary(void); /* 2048 public words + LF */

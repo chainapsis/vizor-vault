@@ -6,9 +6,9 @@ mod native_api;
 mod vault_android;
 mod vault_api;
 pub use native_api::{
-    SealNativeBinding, SealNativeFinishResult, SealNativeLeaseResult, SealNativeStatus,
-    SealNativeToken, seal_native_abort, seal_native_begin, seal_native_cancel_handle,
-    seal_native_finish, seal_native_status,
+    SealNativeBinding, SealNativeDisplayResult, SealNativeFinishResult, SealNativeLeaseResult,
+    SealNativeStatus, SealNativeToken, seal_native_abort, seal_native_begin,
+    seal_native_cancel_handle, seal_native_finish, seal_native_render_response, seal_native_status,
 };
 pub use vault_api::{
     SealVaultScanResult, seal_vault_abort, seal_vault_begin_review_scan, seal_vault_challenge,
@@ -761,6 +761,45 @@ mod android {
             Err(_) => native_packet(&env, SealNativeStatus::Internal, &[]),
         }
         .unwrap_or(ptr::null_mut())
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_renderNativeResponse<'local>(
+        env: JNIEnv<'local>,
+        _object: JObject<'local>,
+        lease: JByteArray<'local>,
+        response: JByteArray<'local>,
+    ) -> jbyteArray {
+        let mut completed_lease = None;
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let lease = native_token(&env, &lease)?;
+            let length = env
+                .get_array_length(&response)
+                .map_err(|_| SealNativeStatus::InvalidInput)? as usize;
+            if length == 0 || length > native_api::MAX_RESPONSE_DISPLAY_INPUT {
+                return Err(SealNativeStatus::ResponseLimit);
+            }
+            let bytes = Zeroizing::new(
+                env.convert_byte_array(&response)
+                    .map_err(|_| SealNativeStatus::InvalidInput)?,
+            );
+            let display = native_api::render_response_guarded(lease, bytes)?;
+            completed_lease = Some(lease);
+            Ok(display)
+        }));
+        let packet = match result {
+            Ok(Ok(display)) => native_packet(&env, SealNativeStatus::Ok, &display),
+            Ok(Err(status)) => native_packet(&env, status, &[]),
+            Err(_) => native_packet(&env, SealNativeStatus::Internal, &[]),
+        };
+        packet.unwrap_or_else(|_| {
+            // Only successful rendering consumed presentation. Pre-admission
+            // errors must never abort another Ready/Rendered response owner.
+            if let Some(lease) = completed_lease {
+                let _ = seal_native_abort(lease, 3);
+            }
+            ptr::null_mut()
+        })
     }
 
     #[unsafe(no_mangle)]

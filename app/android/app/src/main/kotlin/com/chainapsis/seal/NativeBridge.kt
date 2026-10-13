@@ -12,6 +12,7 @@ internal object NativeBridge {
     external fun nativeOperationStatus(lease: ByteArray): Int
     external fun abortNativeOperation(lease: ByteArray, reason: Int): Int
     external fun finishNativeOperation(lease: ByteArray, authenticated: ByteArray): ByteArray
+    external fun renderNativeResponse(lease: ByteArray, response: ByteArray): ByteArray
     external fun vaultDictionary(): ByteArray
     external fun vaultCreate(): ByteArray
     external fun vaultRestore(words: ByteArray): ByteArray

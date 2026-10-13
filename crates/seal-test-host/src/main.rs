@@ -88,6 +88,40 @@ fn run() -> Result<()> {
                 seal_test_host::qr_fixture::verify_vault_request_frames(&path)
             }
         }
+        Some("response-qr-fixture") => {
+            let response = args
+                .next()
+                .map(PathBuf::from)
+                .context("expected response.cbor")?;
+            let destination = args
+                .next()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("artifacts/response-qr/expected"));
+            if args.next().is_some() {
+                bail!("usage: seal-test-host response-qr-fixture <response.cbor> [destination]");
+            }
+            let bytes = read_mobile_response(response)?;
+            verify_mobile_response_bytes(&bytes, true)?;
+            seal_test_host::qr_fixture::write_response_fixture(&destination, &bytes)
+        }
+        Some("verify-response-frames") => {
+            let frames = args
+                .next()
+                .map(PathBuf::from)
+                .context("expected decoded-frames.json")?;
+            let response = args
+                .next()
+                .map(PathBuf::from)
+                .context("expected response.cbor")?;
+            if args.next().is_some() {
+                bail!(
+                    "usage: seal-test-host verify-response-frames <decoded-frames.json> <response.cbor>"
+                );
+            }
+            let bytes = read_mobile_response(response)?;
+            seal_test_host::qr_fixture::verify_response_frames(&frames, &bytes)?;
+            verify_mobile_response_bytes(&bytes, true)
+        }
         Some("generate") => {
             let destination = args
                 .next()
@@ -109,19 +143,31 @@ fn run() -> Result<()> {
             reprove(base)
         }
         _ => bail!(
-            "usage: seal-test-host <generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | vault-fixture [destination] | verify-mobile-response <response.cbor> | verify-vault-response <response.cbor>>"
+            "usage: seal-test-host <generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | vault-fixture [destination] | verify-mobile-response <response.cbor> | verify-vault-response <response.cbor>>"
         ),
     }
 }
 
 fn verify_mobile_response(path: PathBuf, vault: bool) -> Result<()> {
+    verify_mobile_response_bytes(&read_mobile_response(path)?, vault)
+}
+
+fn read_mobile_response(path: PathBuf) -> Result<Vec<u8>> {
     use std::io::Read;
     // Fixed public fixtures: this CLI never accepts a production account/key.
     let mut bytes = Vec::new();
     fs::File::open(path)?
         .take(seal_protocol::MAX_ENVELOPE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
-    let Message::SigningResponse(response) = Message::decode(&bytes)? else {
+    Ok(bytes)
+}
+
+fn verify_mobile_response_bytes(bytes: &[u8], vault: bool) -> Result<()> {
+    let message = Message::decode(bytes)?;
+    if message.encode()? != bytes {
+        bail!("response must be canonical");
+    }
+    let Message::SigningResponse(response) = message else {
         bail!("expected a canonical signing response");
     };
     let (request_bytes, manifest_bytes, proven_bytes): (&[u8], &[u8], &[u8]) = if vault {

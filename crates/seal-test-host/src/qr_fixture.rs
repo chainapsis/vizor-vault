@@ -36,6 +36,17 @@ pub fn write_vault_request_fixture(destination: &Path) -> Result<()> {
     )
 }
 
+pub fn write_response_fixture(destination: &Path, bytes: &[u8]) -> Result<()> {
+    ensure!(bytes.len() <= 1536, "response exceeds display input bound");
+    let message = Message::decode(bytes)?;
+    ensure!(
+        matches!(message, Message::SigningResponse(_)),
+        "expected signing response"
+    );
+    ensure!(message.encode()? == bytes, "response must be canonical");
+    write_message(destination, bytes, 256, "SigningResponse")
+}
+
 fn write_message(
     destination: &Path,
     bytes: &[u8],
@@ -105,6 +116,18 @@ pub fn verify_account_frames(path: &Path) -> Result<()> {
 
 pub fn verify_vault_request_frames(path: &Path) -> Result<()> {
     verify_frames(path, VAULT_REQUEST, 128)
+}
+
+pub fn verify_response_frames(path: &Path, original: &[u8]) -> Result<()> {
+    ensure!(
+        original.len() <= 1536,
+        "response exceeds display input bound"
+    );
+    ensure!(
+        matches!(Message::decode(original)?, Message::SigningResponse(_)),
+        "expected signing response"
+    );
+    verify_frames(path, original, 6)
 }
 
 fn verify_frames(path: &Path, original: &[u8], maximum_frames: usize) -> Result<()> {
@@ -247,5 +270,35 @@ mod tests {
         assert!(verify_vault_request_frames(&path).is_err());
         fs::write(&path, vec![0; 96 * 1024 + 1]).unwrap();
         assert!(verify_vault_request_frames(&path).is_err());
+    }
+
+    #[test]
+    fn response_frames_require_exact_canonical_complete_response() {
+        let original = include_bytes!("../../../fixtures/native-vault/response.cbor");
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("frames.json");
+        write_response_fixture(directory.path(), original).unwrap();
+        verify_response_frames(&path, original).unwrap();
+        assert!(
+            verify_response_frames(
+                &path,
+                include_bytes!("../../../fixtures/ordinary-send/response.cbor")
+            )
+            .is_err()
+        );
+        assert!(verify_response_frames(&path, ACCOUNT).is_err());
+        assert!(write_response_fixture(directory.path(), ACCOUNT).is_err());
+        assert!(write_response_fixture(directory.path(), &vec![0; 1537]).is_err());
+        let mut report: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let extra = report["frames"][0].clone();
+        report["frames"].as_array_mut().unwrap().push(extra);
+        fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
+        assert!(verify_response_frames(&path, original).is_err());
+        report["frames"] = json!([]);
+        fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
+        assert!(verify_response_frames(&path, original).is_err());
+        fs::write(&path, vec![0; 96 * 1024 + 1]).unwrap();
+        assert!(verify_response_frames(&path, original).is_err());
     }
 }

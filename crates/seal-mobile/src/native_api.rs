@@ -2,25 +2,39 @@
 
 use super::*;
 use seal_core::native_operation::{BeginError, NativeOperation, ReviewBinding};
+use sha2::{Digest, Sha256};
 
 const AUTHENTICATED_BYTES: usize = seal_core::native_vault::PAYLOAD_BYTES;
+pub(super) const MAX_RESPONSE_DISPLAY_INPUT: usize = 1536;
 
 pub(super) struct AuthorizingSession {
     pub(super) handle: [u8; HANDLE_BYTES],
     pub(super) opened_at: Instant,
     operation: NativeOperation,
+    binding: Zeroizing<SealNativeBinding>,
 }
 
 pub(super) struct SigningSession {
     pub(super) handle: [u8; HANDLE_BYTES],
     pub(super) opened_at: Instant,
     lease: Zeroizing<[u8; HANDLE_BYTES]>,
+    binding: Zeroizing<SealNativeBinding>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RenderStage {
+    Ready,
+    Rendering,
+    Rendered,
 }
 
 pub(super) struct RespondedSession {
     pub(super) handle: [u8; HANDLE_BYTES],
     pub(super) opened_at: Instant,
     lease: Zeroizing<[u8; HANDLE_BYTES]>,
+    binding: Zeroizing<SealNativeBinding>,
+    response_sha256: Zeroizing<[u8; 32]>,
+    render_stage: RenderStage,
 }
 
 #[repr(C)]
@@ -36,6 +50,21 @@ pub struct SealNativeBinding {
     pub request_digest: [u8; 32],
     pub review_hash: [u8; 32],
     pub effect_hash: [u8; 32],
+}
+
+impl Zeroize for SealNativeToken {
+    fn zeroize(&mut self) {
+        self.bytes.zeroize();
+    }
+}
+
+impl Zeroize for SealNativeBinding {
+    fn zeroize(&mut self) {
+        self.handle.zeroize();
+        self.request_digest.zeroize();
+        self.review_hash.zeroize();
+        self.effect_hash.zeroize();
+    }
 }
 
 #[repr(u32)]
@@ -64,6 +93,12 @@ pub struct SealNativeLeaseResult {
 pub struct SealNativeFinishResult {
     pub status: SealNativeStatus,
     pub response: SealMobileBuffer,
+}
+
+#[repr(C)]
+pub struct SealNativeDisplayResult {
+    pub status: SealNativeStatus,
+    pub display: SealMobileBuffer,
 }
 
 impl SealNativeLeaseResult {
@@ -138,6 +173,7 @@ impl SessionOwner {
             handle: pending.handle,
             opened_at: pending.opened_at,
             operation,
+            binding: Zeroizing::new(binding),
         });
         Ok(lease)
     }
@@ -197,6 +233,7 @@ impl SessionOwner {
             handle: pending.handle,
             opened_at: pending.opened_at,
             lease: Zeroizing::new(lease.bytes),
+            binding: pending.binding,
         });
         Ok(pending.operation)
     }
@@ -226,8 +263,138 @@ impl SessionOwner {
             handle: pending.handle,
             opened_at: pending.opened_at,
             lease: pending.lease,
+            binding: pending.binding,
+            response_sha256: Zeroizing::new(Sha256::digest(response.as_slice()).into()),
+            render_stage: RenderStage::Ready,
         });
         Ok(response)
+    }
+
+    fn begin_response_display(
+        &mut self,
+        lease: SealNativeToken,
+        response_sha256: &[u8; 32],
+        now: Instant,
+    ) -> Result<Zeroizing<SealNativeBinding>, SealNativeStatus> {
+        self.native_expiry(now)?;
+        let SessionState::Responded(pending) = &mut self.state else {
+            return Err(SealNativeStatus::InvalidLease);
+        };
+        if *pending.lease != lease.bytes {
+            return Err(SealNativeStatus::InvalidLease);
+        }
+        if pending.render_stage != RenderStage::Ready {
+            return Err(if pending.render_stage == RenderStage::Rendering {
+                SealNativeStatus::Pending
+            } else {
+                SealNativeStatus::InvalidLease
+            });
+        }
+        if *pending.response_sha256 != *response_sha256 {
+            return Err(SealNativeStatus::BindingMismatch);
+        }
+        pending.render_stage = RenderStage::Rendering;
+        Ok(Zeroizing::new(*pending.binding))
+    }
+
+    fn commit_response_display(
+        &mut self,
+        lease: SealNativeToken,
+        now: Instant,
+    ) -> Result<(), SealNativeStatus> {
+        self.native_expiry(now)?;
+        let SessionState::Responded(pending) = &mut self.state else {
+            return Err(SealNativeStatus::InvalidLease);
+        };
+        if *pending.lease != lease.bytes || pending.render_stage != RenderStage::Rendering {
+            return Err(SealNativeStatus::InvalidLease);
+        }
+        pending.render_stage = RenderStage::Rendered;
+        Ok(())
+    }
+}
+
+fn render_response_with(
+    owner: &Mutex<SessionOwner>,
+    lease: SealNativeToken,
+    mut response: Zeroizing<Vec<u8>>,
+    render: impl FnOnce(&[u8], &SealNativeBinding) -> Result<Vec<u8>, StableError>,
+) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+    if response.is_empty() || response.len() > MAX_RESPONSE_DISPLAY_INPUT {
+        return Err(SealNativeStatus::ResponseLimit);
+    }
+    let mut accepted = false;
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let fingerprint = Zeroizing::new(Sha256::digest(response.as_slice()).into());
+        let binding = owner
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?
+            .begin_response_display(lease, &fingerprint, Instant::now())?;
+        accepted = true;
+        // QR construction never holds the owner lock or a protected seed.
+        let output = render(&response, &binding).map(Zeroizing::new);
+        response.zeroize();
+        let output = output.map_err(|_| SealNativeStatus::ResponseLimit)?;
+        if output.is_empty() || output.len() > display::MAX_DISPLAY_BYTES {
+            return Err(SealNativeStatus::ResponseLimit);
+        }
+        owner
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?
+            .commit_response_display(lease, Instant::now())?;
+        Ok(output)
+    }))
+    .unwrap_or(Err(SealNativeStatus::Internal));
+    if accepted && result.is_err() {
+        let _ = owner
+            .lock()
+            .map(|mut owner| owner.abort_native(lease, Instant::now()));
+    }
+    result
+}
+
+pub(super) fn render_response_guarded(
+    lease: SealNativeToken,
+    response: Zeroizing<Vec<u8>>,
+) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+    let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
+    render_response_with(owner, lease, response, display::signing_response_display)
+}
+
+/// Converts the exact completed response once, without signing or key access.
+/// Pre-admission failures preserve the owner; accepted conversion failures abort
+/// only this lease. The original request deadline also bounds conversion.
+///
+/// # Safety
+/// `input` must remain readable for `len` bytes during this call. The native
+/// caller owns and erases the original CBOR after conversion, including errors.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seal_native_render_response(
+    lease: SealNativeToken,
+    input: *const u8,
+    len: usize,
+) -> SealNativeDisplayResult {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if input.is_null() || len == 0 {
+            return Err(SealNativeStatus::InvalidInput);
+        }
+        if len > MAX_RESPONSE_DISPLAY_INPUT {
+            return Err(SealNativeStatus::ResponseLimit);
+        }
+        // SAFETY: The native caller supplies a bounded readable borrowed region.
+        let response = Zeroizing::new(unsafe { std::slice::from_raw_parts(input, len) }.to_vec());
+        render_response_guarded(lease, response)
+    }))
+    .unwrap_or(Err(SealNativeStatus::Internal));
+    match result {
+        Ok(mut display) => SealNativeDisplayResult {
+            status: SealNativeStatus::Ok,
+            display: into_buffer(std::mem::take(&mut *display)),
+        },
+        Err(status) => SealNativeDisplayResult {
+            status,
+            display: SealMobileBuffer::empty(),
+        },
     }
 }
 
@@ -447,6 +614,265 @@ mod tests {
         let binding = reviewed(owner, now);
         let lease = owner.begin_native(binding, now).unwrap();
         (binding, lease)
+    }
+
+    fn responded() -> (
+        Arc<Mutex<SessionOwner>>,
+        SealNativeBinding,
+        SealNativeToken,
+        Zeroizing<Vec<u8>>,
+    ) {
+        let mut owner = SessionOwner::default();
+        let (binding, lease) = begin(&mut owner, Instant::now());
+        let owner = Arc::new(Mutex::new(owner));
+        let response = finish_authenticated(&owner, lease, synthetic_payload(true)).unwrap();
+        (owner, binding, lease, response)
+    }
+
+    #[test]
+    fn response_display_contains_only_bound_metadata_and_qr_once() {
+        let (owner, binding, lease, response) = responded();
+        let output = render_response_with(
+            &owner,
+            lease,
+            response.clone(),
+            display::signing_response_display,
+        )
+        .unwrap();
+        assert!(output.len() <= display::MAX_DISPLAY_BYTES);
+        let value: Value = serde_json::from_slice(&output).unwrap();
+        let keys: std::collections::BTreeSet<_> = value
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "ok",
+                "kind",
+                "protocolVersion",
+                "requestId",
+                "accountCommitment",
+                "requestDigest",
+                "reviewHash",
+                "effectHash",
+                "frames"
+            ]
+            .into()
+        );
+        assert_eq!(value["kind"], "signingResponse");
+        assert_eq!(value["protocolVersion"], 1);
+        assert_eq!(value["requestDigest"], hex::encode(binding.request_digest));
+        assert_eq!(value["reviewHash"], hex::encode(binding.review_hash));
+        assert_eq!(value["effectHash"], hex::encode(binding.effect_hash));
+        let Message::SigningResponse(signed) = Message::decode(&response).unwrap() else {
+            panic!()
+        };
+        assert_eq!(value["requestId"], hex::encode(signed.request_id.0));
+        assert_eq!(
+            value["accountCommitment"],
+            hex::encode(signed.account_commitment.0)
+        );
+        let mut encoder =
+            seal_protocol::UrFragmentEncoder::new(&Message::SigningResponse(signed), 256).unwrap();
+        let frames = value["frames"].as_array().unwrap();
+        assert_eq!(frames.len(), encoder.fragment_count());
+        for frame in frames {
+            let qr = qrcode::QrCode::with_error_correction_level(
+                encoder.next_fragment().unwrap().as_bytes(),
+                qrcode::EcLevel::M,
+            )
+            .unwrap();
+            assert_eq!(frame["size"], qr.width());
+            assert!(qr.width() <= 117);
+            assert!(
+                qr.into_colors()
+                    .iter()
+                    .zip(frame["modules"].as_str().unwrap().bytes())
+                    .all(|(color, bit)| (*color == qrcode::Color::Dark) == (bit == b'1'))
+            );
+        }
+        assert!(matches!(
+            render_response_with(&owner, lease, response, display::signing_response_display),
+            Err(SealNativeStatus::InvalidLease)
+        ));
+        let mut current = owner.lock().unwrap();
+        assert!(
+            matches!(&current.state, SessionState::Responded(pending) if pending.render_stage == RenderStage::Rendered)
+        );
+        assert_eq!(
+            current.native_status(lease, Instant::now()),
+            SealNativeStatus::InvalidLease
+        );
+        assert_eq!(
+            current.abort_native(lease, Instant::now()),
+            SealNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn pre_display_wrong_lease_hash_and_lengths_preserve_ready_owner() {
+        let (owner, _, lease, response) = responded();
+        let mut wrong = lease;
+        wrong.bytes[0] ^= 1;
+        assert!(matches!(
+            render_response_with(
+                &owner,
+                wrong,
+                response.clone(),
+                display::signing_response_display
+            ),
+            Err(SealNativeStatus::InvalidLease)
+        ));
+        let mut changed = response.clone();
+        changed[0] ^= 1;
+        assert!(matches!(
+            render_response_with(&owner, lease, changed, display::signing_response_display),
+            Err(SealNativeStatus::BindingMismatch)
+        ));
+        for bytes in [vec![], vec![0; MAX_RESPONSE_DISPLAY_INPUT + 1]] {
+            assert!(matches!(
+                render_response_with(
+                    &owner,
+                    lease,
+                    Zeroizing::new(bytes),
+                    display::signing_response_display
+                ),
+                Err(SealNativeStatus::ResponseLimit)
+            ));
+        }
+        assert!(
+            matches!(&owner.lock().unwrap().state, SessionState::Responded(pending) if pending.render_stage == RenderStage::Ready)
+        );
+        assert!(
+            render_response_with(&owner, lease, response, display::signing_response_display)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn concurrent_duplicate_render_is_rejected_without_aborting_first() {
+        let (owner, _, lease, response) = responded();
+        let fingerprint = Sha256::digest(response.as_slice()).into();
+        owner
+            .lock()
+            .unwrap()
+            .begin_response_display(lease, &fingerprint, Instant::now())
+            .unwrap();
+        assert!(matches!(
+            render_response_with(&owner, lease, response, display::signing_response_display),
+            Err(SealNativeStatus::Pending)
+        ));
+        owner
+            .lock()
+            .unwrap()
+            .commit_response_display(lease, Instant::now())
+            .unwrap();
+        assert_eq!(
+            owner.lock().unwrap().abort_native(lease, Instant::now()),
+            SealNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn accepted_render_failure_empty_oversize_and_panic_are_terminal() {
+        for failure in 0..4 {
+            let (owner, _, lease, response) = responded();
+            let result = render_response_with(&owner, lease, response, |_, _| match failure {
+                0 => Err(StableError::TransportLimit),
+                1 => Ok(vec![]),
+                2 => Ok(vec![0; display::MAX_DISPLAY_BYTES + 1]),
+                _ => panic!("test renderer panic"),
+            });
+            assert!(result.is_err());
+            assert!(matches!(owner.lock().unwrap().state, SessionState::Idle));
+            assert_eq!(
+                owner.lock().unwrap().native_status(lease, Instant::now()),
+                SealNativeStatus::InvalidLease
+            );
+        }
+    }
+
+    #[test]
+    fn cancelled_render_cannot_publish_or_abort_a_replacement() {
+        let (owner, _, lease, response) = responded();
+        let entered = Arc::new(Barrier::new(2));
+        let resume = Arc::new(Barrier::new(2));
+        let worker_owner = Arc::clone(&owner);
+        let worker_entered = Arc::clone(&entered);
+        let worker_resume = Arc::clone(&resume);
+        let worker = thread::spawn(move || {
+            render_response_with(&worker_owner, lease, response, |bytes, binding| {
+                worker_entered.wait();
+                worker_resume.wait();
+                display::signing_response_display(bytes, binding)
+            })
+        });
+        entered.wait();
+        let replacement = {
+            let mut current = owner.lock().unwrap();
+            assert_eq!(
+                current.abort_native(lease, Instant::now()),
+                SealNativeStatus::Ok
+            );
+            begin(&mut current, Instant::now()).1
+        };
+        resume.wait();
+        assert!(matches!(
+            worker.join().unwrap(),
+            Err(SealNativeStatus::InvalidLease)
+        ));
+        assert_eq!(
+            owner
+                .lock()
+                .unwrap()
+                .native_status(replacement, Instant::now()),
+            SealNativeStatus::Ok
+        );
+        assert_eq!(
+            owner
+                .lock()
+                .unwrap()
+                .abort_native(replacement, Instant::now()),
+            SealNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn original_deadline_during_render_withholds_output() {
+        let (owner, _, lease, response) = responded();
+        let result = render_response_with(&owner, lease, response, |bytes, binding| {
+            let output = display::signing_response_display(bytes, binding)?;
+            let mut current = owner.lock().unwrap();
+            let SessionState::Responded(pending) = &mut current.state else {
+                panic!()
+            };
+            pending.opened_at = Instant::now() - SESSION_TIMEOUT;
+            Ok(output)
+        });
+        assert!(matches!(result, Err(SealNativeStatus::Expired)));
+        assert!(matches!(owner.lock().unwrap().state, SessionState::Idle));
+    }
+
+    #[test]
+    fn canonical_display_rejection_after_acceptance_retires_its_lease() {
+        let mut current = SessionOwner::default();
+        let (_, lease) = begin(&mut current, Instant::now());
+        current
+            .take_native_operation(lease, Instant::now())
+            .unwrap();
+        let invalid = Zeroizing::new(vec![0xa0]);
+        current
+            .commit_native_response(lease, Ok(invalid.clone()), Instant::now())
+            .unwrap();
+        let owner = Mutex::new(current);
+        assert!(matches!(
+            render_response_with(&owner, lease, invalid, display::signing_response_display),
+            Err(SealNativeStatus::ResponseLimit)
+        ));
+        assert!(matches!(owner.lock().unwrap().state, SessionState::Idle));
     }
 
     #[test]

@@ -36,7 +36,13 @@ class FinishResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("response", Buffer)]
 
 
+class DisplayResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("display", Buffer)]
+
+
 def main():
+    for name in ("mobile-abi.json", "mobile-response.cbor", "mobile-response-display.json"):
+        (ROOT / "artifacts" / name).unlink(missing_ok=True)
     suffix = ".dylib" if sys.platform == "darwin" else ".so"
     library = ctypes.CDLL(str(ROOT / "target/debug" / ("libseal_mobile" + suffix)))
     library.seal_mobile_call.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
@@ -53,6 +59,10 @@ def main():
     library.seal_native_abort.restype = ctypes.c_uint32
     library.seal_native_finish.argtypes = [Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
     library.seal_native_finish.restype = FinishResult
+    library.seal_native_render_response.argtypes = [Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
+    library.seal_native_render_response.restype = DisplayResult
+    assert ctypes.sizeof(DisplayResult) == ctypes.sizeof(FinishResult)
+    assert DisplayResult.display.offset == FinishResult.response.offset
     for name in ("seal_vault_dictionary",):
         getattr(library, name).argtypes = []
         getattr(library, name).restype = FinishResult
@@ -253,6 +263,19 @@ def main():
         finally:
             ctypes.memset(authenticated, 0, ctypes.sizeof(authenticated))
 
+    def render(lease, response, null=False):
+        source = (ctypes.c_uint8 * len(response)).from_buffer_copy(response)
+        result = library.seal_native_render_response(lease, None if null else source, len(response))
+        try:
+            if result.status == 0:
+                assert result.display.data and 0 < result.display.len <= 96 * 1024
+                return result.status, ctypes.string_at(result.display.data, result.display.len)
+            assert not result.display.data and result.display.len == 0
+            return result.status, b""
+        finally:
+            library.seal_mobile_free(result.display)
+            ctypes.memset(source, 0, ctypes.sizeof(source))
+
     try:
         binding = native_review()
         wrong = Binding.from_buffer_copy(binding)
@@ -306,6 +329,23 @@ def main():
         wrong.bytes[0] ^= 1
         assert library.seal_native_abort(wrong, 1) == 6
         assert call(command) == {"ok":False, "error":"session_pending"}
+        assert render(lease, b"", null=True) == (1, b"")
+        assert render(lease, response, null=True) == (1, b"")
+        assert render(lease, bytes(1537)) == (10, b"")
+        assert render(wrong, response) == (6, b"")
+        changed = bytes([response[0] ^ 1]) + response[1:]
+        assert render(lease, changed) == (3, b"")
+        rendered_status, display = render(lease, response)
+        assert rendered_status == 0
+        value = json.loads(display)
+        assert set(value) == {"ok", "kind", "protocolVersion", "requestId", "accountCommitment", "requestDigest", "reviewHash", "effectHash", "frames"}
+        assert value["ok"] is True and value["kind"] == "signingResponse" and value["protocolVersion"] == 1
+        assert value["requestDigest"] == bytes(binding.request_digest).hex()
+        assert value["reviewHash"] == bytes(binding.review_hash).hex()
+        assert value["effectHash"] == bytes(binding.effect_hash).hex()
+        (ROOT / "artifacts/mobile-response-display.json").write_bytes(display)
+        assert render(lease, response) == (6, b"")
+        assert call(command) == {"ok":False, "error":"session_pending"}
         assert library.seal_native_abort(lease, 1) == 0
         _, newer = native_begin()
         assert library.seal_native_abort(lease, 1) == 6
@@ -327,7 +367,10 @@ def main():
                    "real canonical response once", "stale lease preserves newer operation",
                    "24-word checksum/range/length", "draft exclusion and stable challenge",
                    "one-use backup confirmation", "canonical real account export",
-                   "payload metadata/entropy/account corruption", "raw seed rejected"],
+                   "payload metadata/entropy/account corruption", "raw seed rejected",
+                   "exact completed-response hash/lease and original deadline",
+                   "one-use bounded QR display, explicit free and retained response owner",
+                   "null/oversized/substituted response rejection without owner reset"],
     }, indent=2) + "\n")
     print("Mobile C ABI: frozen review, vault-derived scan handles, BIP39 vault and direct native one-use signing passed.")
 

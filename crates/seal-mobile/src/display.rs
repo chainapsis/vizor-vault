@@ -1,9 +1,11 @@
-//! Bounded, non-authorizing account QR presentation from canonical public data.
+//! Bounded QR presentation, with no spending authorization or key access.
 
-use crate::{StableError, decode_hex, serialize_json};
+use crate::{SealNativeBinding, StableError, decode_hex, serialize_json};
 use qrcode::{Color, EcLevel, QrCode};
 use seal_core::AccountContext;
-use seal_protocol::{AccountCapabilities, Message, NetworkId, PROTOCOL_VERSION, UrFragmentEncoder};
+use seal_protocol::{
+    AccountCapabilities, Message, NetworkId, PROTOCOL_VERSION, PoolId, UrFragmentEncoder,
+};
 use serde::Serialize;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -11,7 +13,7 @@ const MAX_ACCOUNT_BYTES: usize = 1536;
 const FRAGMENT_BYTES: usize = 256;
 const MAX_FRAMES: usize = 6;
 const MAX_SIDE: usize = 117;
-const MAX_DISPLAY_BYTES: usize = 96 * 1024;
+pub(super) const MAX_DISPLAY_BYTES: usize = 96 * 1024;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +25,20 @@ struct AccountDisplay {
     account_index: u32,
     account_commitment: String,
     seed_fingerprint: String,
+    frames: Vec<QrFrame>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SigningResponseDisplay {
+    ok: bool,
+    kind: &'static str,
+    protocol_version: u8,
+    request_id: String,
+    account_commitment: String,
+    request_digest: String,
+    review_hash: String,
+    effect_hash: String,
     frames: Vec<QrFrame>,
 }
 
@@ -63,12 +79,27 @@ pub(crate) fn account_display(account_hex: &str) -> Result<Vec<u8>, StableError>
         account.account_commitment,
     )
     .map_err(|_| StableError::InvalidAccount)?;
-    let mut encoder = UrFragmentEncoder::new(&message, FRAGMENT_BYTES)
-        .map_err(|_| StableError::TransportLimit)?;
+    let frames = qr_frames(&message)?;
+    let display = AccountDisplay {
+        ok: true,
+        kind: "account",
+        protocol_version: PROTOCOL_VERSION,
+        network: "testnet",
+        account_index: account.account_index,
+        account_commitment: hex::encode(account.account_commitment.0),
+        seed_fingerprint: hex::encode(account.seed_fingerprint.0),
+        frames,
+    };
+    bounded_output(&display)
+}
+
+fn qr_frames(message: &Message) -> Result<Vec<QrFrame>, StableError> {
+    let mut encoder =
+        UrFragmentEncoder::new(message, FRAGMENT_BYTES).map_err(|_| StableError::TransportLimit)?;
     if encoder.fragment_count() > MAX_FRAMES {
         return Err(StableError::TransportLimit);
     }
-    let frames = (0..encoder.fragment_count())
+    (0..encoder.fragment_count())
         .map(|_| {
             let frame = Zeroizing::new(
                 encoder
@@ -90,18 +121,43 @@ pub(crate) fn account_display(account_hex: &str) -> Result<Vec<u8>, StableError>
                     .collect(),
             })
         })
-        .collect::<Result<_, _>>()?;
-    let display = AccountDisplay {
-        ok: true,
-        kind: "account",
-        protocol_version: PROTOCOL_VERSION,
-        network: "testnet",
-        account_index: account.account_index,
-        account_commitment: hex::encode(account.account_commitment.0),
-        seed_fingerprint: hex::encode(account.seed_fingerprint.0),
-        frames,
+        .collect()
+}
+
+pub(super) fn signing_response_display(
+    bytes: &[u8],
+    binding: &SealNativeBinding,
+) -> Result<Vec<u8>, StableError> {
+    let message = Message::decode(bytes).map_err(|_| StableError::InvalidInput)?;
+    let Message::SigningResponse(response) = &message else {
+        return Err(StableError::InvalidInput);
     };
-    let mut output = serialize_json(&display)?;
+    if response.request_digest.as_bytes() != &binding.request_digest
+        || response.review_hash.as_bytes() != &binding.review_hash
+        || response.signatures.len() != 1
+        || response.signatures[0].pool != PoolId::Ironwood
+        || response.signatures[0].action_index > 1
+        || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidInput)?).as_slice()
+            != bytes
+    {
+        return Err(StableError::InvalidInput);
+    }
+    let display = SigningResponseDisplay {
+        ok: true,
+        kind: "signingResponse",
+        protocol_version: PROTOCOL_VERSION,
+        request_id: hex::encode(response.request_id.0),
+        account_commitment: hex::encode(response.account_commitment.0),
+        request_digest: hex::encode(response.request_digest.0),
+        review_hash: hex::encode(response.review_hash.0),
+        effect_hash: hex::encode(binding.effect_hash),
+        frames: qr_frames(&message)?,
+    };
+    bounded_output(&display)
+}
+
+fn bounded_output(display: &impl Serialize) -> Result<Vec<u8>, StableError> {
+    let mut output = serialize_json(display)?;
     if output.len() > MAX_DISPLAY_BYTES {
         output.zeroize();
         return Err(StableError::TransportLimit);
