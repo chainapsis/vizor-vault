@@ -10,7 +10,9 @@ import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.platform.PlatformViewFactory
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
@@ -38,6 +40,8 @@ open class MainActivity : FlutterActivity() {
 
     internal open fun inspectNativeInventory(): AndroidVaultInventory = AndroidVaultStore.inventoryForApp(this)
     internal open fun inspectCapabilities(): Map<String, Any> = CapabilityProbe(applicationContext).probe()
+    internal open fun createQrCameraViewFactory(messenger: BinaryMessenger): PlatformViewFactory =
+        QrCameraViewFactory(this, messenger)
 
     private var recoveryOverlay: AndroidRecoveryOverlay? = null
     private var recoveryStarting = false
@@ -297,7 +301,7 @@ open class MainActivity : FlutterActivity() {
             }
         flutterEngine.platformViewsController.registry.registerViewFactory(
             CAMERA_VIEW_TYPE,
-            QrCameraViewFactory(this, flutterEngine.dartExecutor.binaryMessenger),
+            createQrCameraViewFactory(flutterEngine.dartExecutor.binaryMessenger),
         )
     }
 

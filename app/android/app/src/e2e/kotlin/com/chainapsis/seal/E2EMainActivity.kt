@@ -61,6 +61,10 @@ private class E2EVaultScheduler : VaultScheduler {
 }
 
 class E2EMainActivity : MainActivity() {
+    internal val requestCaptures = E2EReviewCaptures()
+    internal override fun createQrCameraViewFactory(messenger: io.flutter.plugin.common.BinaryMessenger) =
+        E2EReviewQrViewFactory(this, messenger, requestCaptures)
+
     internal val testRoot by lazy { noBackupFilesDir.toPath().resolve("e2e-recovery").also {
         Files.createDirectories(it)
         syncVaultDirectory(noBackupFilesDir.toPath())

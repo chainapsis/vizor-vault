@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run isolated recovery/account lanes on an explicitly owned emulator."""
+"""Run isolated recovery/account/review lanes on an explicitly owned emulator."""
 
 import argparse
 import base64
@@ -10,6 +10,7 @@ import re
 import runpy
 import subprocess
 import sys
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,6 +41,52 @@ def decode_capture_packets(raw, index):
     return image
 
 
+def verify_request_captures(raw):
+    match = re.search(r"^INSTRUMENTATION_RESULT: flutterReviewCaptures=([^\r\n]+)$", raw, re.MULTILINE)
+    if match is None or len(match.group(1).encode()) > 256 * 1024:
+        raise RuntimeError("Missing or oversized native review capture")
+    captures = json.loads(match.group(1))
+    if not isinstance(captures, list) or len(captures) != 2:
+        raise RuntimeError("Expected two complete Flutter request operations")
+    expected_review = json.loads((ROOT / "fixtures/native-vault/review.json").read_text())
+    manifest = json.loads((ROOT / "fixtures/native-vault/manifest.json").read_text())
+    binding_keys = {"requestDigest": "request_digest", "reviewHash": "review_hash", "effectHash": "effect_hash"}
+    handles = set()
+    for capture in captures:
+        if not isinstance(capture, dict) or set(capture) != {"handle", "responses", "final"}:
+            raise RuntimeError("Unexpected native review capture shape")
+        handle = capture["handle"]
+        if not isinstance(handle, str) or re.fullmatch(r"[0-9a-f]{64}", handle) is None or handle in handles:
+            raise RuntimeError("Invalid or reused Flutter scan handle")
+        handles.add(handle)
+        responses = capture["responses"]
+        if not isinstance(responses, list) or not 2 <= len(responses) <= 128:
+            raise RuntimeError("Invalid native frame response count")
+        last_unique = 0
+        expected_parts = None
+        for index, response in enumerate(responses):
+            if not isinstance(response, dict) or response.get("ok") is not True or response.get("handle") != handle:
+                raise RuntimeError("Native frame response is not bound to its scan")
+            if index + 1 == len(responses):
+                if set(response) != {"ok", "handle", "review", "reviewHash", "requestDigest", "effectHash"}:
+                    raise RuntimeError("Unexpected final native review fields")
+                if response != capture["final"] or json.dumps(response.get("review"), sort_keys=True) != json.dumps(expected_review, sort_keys=True):
+                    raise RuntimeError("Native review differs from the exact original fixture")
+                for wire, key in binding_keys.items():
+                    if response.get(wire) != manifest[key]:
+                        raise RuntimeError("Native review binding differs from the original request")
+            else:
+                if set(response) != {"ok", "handle", "status", "uniqueFragments", "expectedFragments"} or response["status"] not in {"incomplete", "duplicate"}:
+                    raise RuntimeError("Unexpected frame completion order or fields")
+                unique, expected = response["uniqueFragments"], response["expectedFragments"]
+                if type(unique) is not int or not 1 <= unique <= 256 or type(expected) is not int or not 1 <= expected <= 128:
+                    raise RuntimeError("Invalid native frame progression bounds")
+                if unique < last_unique or (expected_parts is not None and expected != expected_parts):
+                    raise RuntimeError("Native frame progression regressed or changed source count")
+                last_unique, expected_parts = unique, expected
+    return captures
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True, help="task-owned emulator-NNNN serial")
@@ -64,7 +111,8 @@ def main():
 
     output = ROOT / ("artifacts/android-app-recovery" if args.app_flow else "artifacts/android-recovery")
     output.mkdir(parents=True, exist_ok=True)
-    (output / "report.json").unlink(missing_ok=True)
+    for name in ("report.json", "request-review.json", "request-frames.json", "response.cbor", "verification.json", "instrumentation.txt", "installed-app.apk", "installed-test.apk"):
+        (output / name).unlink(missing_ok=True)
     if not args.skip_build:
         with (output / "build.log").open("w") as log:
             subprocess.run(["./gradlew", "-PsealNativeE2e=true", "assembleE2e", "assembleE2eAndroidTest"],
@@ -72,15 +120,34 @@ def main():
                            check=True, timeout=600)
     apks = [ROOT / "app/build/app/outputs/apk/e2e/app-e2e.apk",
             ROOT / "app/build/app/outputs/apk/androidTest/e2e/app-e2e-androidTest.apk"]
-    for apk, expected in zip(apks, (PACKAGE, PACKAGE + ".test")):
+    installed = []
+    for apk, expected, filename in zip(apks, (PACKAGE, PACKAGE + ".test"), ("installed-app.apk", "installed-test.apk")):
         badging = run([aapt, "dump", "badging", apk])
         if not re.search(rf"^package: name='{re.escape(expected)}'", badging, re.MULTILINE):
             raise RuntimeError("APK package is outside the isolated test lane")
+        original_hash = hashlib.sha256(apk.read_bytes()).hexdigest()
         run(target + ["install", "-r", apk])
+        paths = run(target + ["shell", "pm", "path", expected]).splitlines()
+        if len(paths) != 1 or re.fullmatch(r"package:/data/app/[A-Za-z0-9_./=+~\-]+/base\.apk", paths[0]) is None:
+            raise RuntimeError("Installed package does not have one bounded base APK")
+        remote_path = paths[0].removeprefix("package:")
+        evidence = output / filename
+        run(target + ["pull", remote_path, evidence])
+        if hashlib.sha256(evidence.read_bytes()).hexdigest() != original_hash:
+            raise RuntimeError("Installed APK differs from the build selected for this run")
+        installed.append({"package": expected, "remotePath": remote_path, "path": str(evidence.relative_to(ROOT)),
+                          "sha256": original_hash})
+    if args.app_flow:
+        run(target + ["shell", "pm", "grant", PACKAGE, "android.permission.CAMERA"])
 
     raw = run(target + ["shell", "am", "instrument", "-r", "-w", "-e", "lane", "app" if args.app_flow else "component",
                        PACKAGE + ".test/com.chainapsis.seal.RecoveryInstrumentation"], timeout=180)
     (output / "instrumentation.txt").write_text(raw)
+    for item in installed:
+        paths = run(target + ["shell", "pm", "path", item["package"]]).splitlines()
+        digest = run(target + ["shell", "sha256sum", item["remotePath"]]).split()
+        if paths != ["package:" + item["remotePath"]] or not digest or digest[0] != item["sha256"] or hashlib.sha256((ROOT / item["path"]).read_bytes()).hexdigest() != item["sha256"]:
+            raise RuntimeError("Installed APK identity changed during the run")
     if not re.search(r"^INSTRUMENTATION_CODE: -1\s*$", raw, re.MULTILINE):
         failure = re.search(r"Native recovery component failed:[^\n]+", raw)
         raise RuntimeError(failure.group(0) if failure else "Native recovery instrumentation failed")
@@ -108,8 +175,7 @@ def main():
         "emulator": {"serial": args.serial, "avd": args.avd,
                      "sdk": run(target + ["shell", "getprop", "ro.build.version.sdk"]).strip(),
                      "airplaneMode": True},
-        "apks": [{"path": str(apk.relative_to(ROOT)),
-                  "sha256": hashlib.sha256(apk.read_bytes()).hexdigest()} for apk in apks],
+        "apks": installed,
         "verified": ["atomic no-replace publication", "existing and symlink target preservation", "invalid publication rejection", "native draft ownership isolation", "read-only vault header and unsafe file rejection", "native word controls", "modal touch isolation", "confirmed BIP39 restore",
                      "encrypted native vault", "explicit account export", "one-use JNI signing",
                      "protected native scan handle-only adoption and transfer without reset",
@@ -126,6 +192,18 @@ def main():
             raise RuntimeError("No successful actual Flutter recovery flow acknowledgement")
         if not re.search(r"^INSTRUMENTATION_RESULT: flutterAccountFlow=true\s*$", raw, re.MULTILINE):
             raise RuntimeError("No successful actual Flutter account reveal flow acknowledgement")
+        if not re.search(r"^INSTRUMENTATION_RESULT: flutterReviewFlow=true\s*$", raw, re.MULTILINE):
+            raise RuntimeError("No successful actual Flutter request review flow acknowledgement")
+        captures = verify_request_captures(raw)
+        (output / "request-review.json").write_text(json.dumps(captures, indent=2) + "\n")
+        request_frames = output / "request-frames.json"
+        with zipfile.ZipFile(ROOT / installed[0]["path"]) as archive:
+            entry = archive.getinfo("assets/native-vault/request-frames.json")
+            if not 1 <= entry.file_size <= 96 * 1024:
+                raise RuntimeError("Installed test APK has invalid request frame bounds")
+            request_frames.write_bytes(archive.read(entry))
+        run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+             "verify-vault-request-frames", request_frames], timeout=180)
         qr_output = output / "account-qr"
         run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "account-qr-fixture", qr_output], timeout=180)
         for index in (1, 2):
@@ -133,10 +211,12 @@ def main():
         run(["swift", ROOT / "scripts/decode-qr-raster.swift", qr_output], timeout=180)
         run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-account-frames", qr_output / "decoded-frames.json"], timeout=180)
         report["verified"].remove("modal touch isolation")
-        report["verified"] += ["Flutter bootstrap and preparation", "Flutter exact-profile launch channel", "native creation cancellation returned to Flutter", "native restoration completion returned to locked Flutter Home", "fresh post-recovery inventory", "explicit viewing-key warning and acknowledgement", "denied account reveal", "actual Android Flutter QR pixels decoded to exact original public account CBOR", "hide releases native display before a second protected reveal"]
-        report["notEstablished"] = ["real Keystore or OS authentication", "whole-app signing E2E", "camera QR exchange", "physical custody or offline distribution", "runtime network isolation or device air gap"]
+        report["verified"] += ["Flutter bootstrap and preparation", "Flutter exact-profile launch channel", "native creation cancellation returned to Flutter", "native restoration completion returned to locked Flutter Home", "fresh post-recovery inventory", "explicit viewing-key warning and acknowledgement", "denied account reveal", "actual Android Flutter QR pixels decoded to exact original public account CBOR", "hide releases native display before a second protected reveal",
+                               "actual Flutter request route and native protected scan owner", "native camera admission, injected UR frame dispatch and immutable review publication", "full visible recipient, amount, fee, debit, change, memo, network and expiry", "independent exact original review and request/review/effect bindings", "discard and hidden ACK release ownership before a second distinct request"]
+        report["cameraInput"] = "pre-granted harness permission; excluded e2e platform view injects decoded public UR frames"
+        report["notEstablished"] = ["real Keystore or OS authentication", "OS camera permission prompt", "CameraX acquisition or ZXing pixel decoding", "physical screen-to-camera QR exchange", "whole-app signing E2E", "physical custody or offline distribution", "runtime network isolation or device air gap"]
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
-    print("Android Flutter recovery and account flows passed; synthetic custody only." if args.app_flow else "Android native recovery component passed; synthetic custody only.")
+    print("Android Flutter recovery, account and request review flows passed; synthetic custody and injected frames only." if args.app_flow else "Android native recovery component passed; synthetic custody only.")
     print(f"Evidence: {output / 'report.json'}")
 
 

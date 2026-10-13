@@ -180,6 +180,7 @@ def main():
             for name in archive.namelist() if re.fullmatch(r"classes[0-9]*\.dex", name)
             for marker in (
                 b"E2EMainActivity", b"E2EVaultKeys", b"E2EVaultAuthenticator",
+                b"E2EReviewQrViewFactory", b"E2EReviewQrView", b"E2EReviewCaptures",
                 b"RecoveryInstrumentation", b"Synthetic key access", b"e2e-recovery",
                 b"observeAccountDisplay", b"publicAccountDisplay", b"accountQr",
             )

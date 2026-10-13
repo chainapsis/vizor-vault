@@ -59,19 +59,32 @@ android {
 
 abstract class GenerateE2eAssets : DefaultTask() {
     @get:InputDirectory abstract val source: DirectoryProperty
+    @get:InputDirectory abstract val requestQr: DirectoryProperty
     @get:OutputDirectory abstract val output: DirectoryProperty
     @get:Inject abstract val files: FileSystemOperations
 
     @TaskAction fun generate() {
         files.sync {
-            from(source) { include("account-export.cbor", "request.cbor") }
+            from(source) { include("account-export.cbor", "request.cbor", "review.json") }
+            from(requestQr) { include("frames.json"); rename("frames.json", "request-frames.json") }
             into(output.dir("native-vault"))
         }
     }
 }
 
+val e2eRequestQr = layout.buildDirectory.dir("generated/e2eRequestQr")
+val generateE2eRequestQr by tasks.registering(Exec::class) {
+    workingDir = rootProject.file("../..")
+    commandLine("cargo", "run", "--locked", "-p", "seal-test-host", "--",
+        "vault-request-qr-fixture", e2eRequestQr.get().asFile.absolutePath)
+    outputs.dir(e2eRequestQr)
+    outputs.upToDateWhen { false }
+}
+
 val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
+    dependsOn(generateE2eRequestQr)
     source.set(rootProject.file("../../fixtures/native-vault"))
+    requestQr.set(e2eRequestQr)
     output.set(layout.buildDirectory.dir("generated/e2eAssets"))
 }
 androidComponents.onVariants(androidComponents.selector().withBuildType("e2e")) { variant ->

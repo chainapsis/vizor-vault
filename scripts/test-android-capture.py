@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Reject incomplete or substituted instrumentation capture packets."""
 import base64
+import copy
+import json
 from pathlib import Path
 import runpy
 import unittest
 
-decode = runpy.run_path(str(Path(__file__).with_name("verify-android-recovery.py")))["decode_capture_packets"]
+lane = runpy.run_path(str(Path(__file__).with_name("verify-android-recovery.py")))
+decode = lane["decode_capture_packets"]
 
 
 def packet_lines(payload):
@@ -39,6 +42,61 @@ class CapturePacketsTest(unittest.TestCase):
     def test_non_png_capture_fails(self):
         with self.assertRaises(RuntimeError):
             decode("\n".join(packet_lines(b"untrusted capture")), 1)
+
+
+class RequestEvidenceTest(unittest.TestCase):
+    def setUp(self):
+        root = Path(__file__).resolve().parents[1]
+        review = json.loads((root / "fixtures/native-vault/review.json").read_text())
+        manifest = json.loads((root / "fixtures/native-vault/manifest.json").read_text())
+        self.captures = []
+        for index in (1, 2):
+            handle = f"{index:064x}"
+            final = {"ok": True, "handle": handle, "review": copy.deepcopy(review),
+                     "requestDigest": manifest["request_digest"], "reviewHash": manifest["review_hash"],
+                     "effectHash": manifest["effect_hash"]}
+            self.captures.append({"handle": handle, "responses": [
+                {"ok": True, "handle": handle, "status": "incomplete", "uniqueFragments": 1, "expectedFragments": 2}, final], "final": final})
+
+    def verify(self, captures):
+        return lane["verify_request_captures"](
+            "INSTRUMENTATION_RESULT: flutterReviewCaptures=" + json.dumps(captures))
+
+    def test_exact_bound_reviews_and_fresh_replacement_are_accepted(self):
+        self.assertEqual(self.verify(self.captures), self.captures)
+
+    def test_stale_substituted_partial_or_relabelled_evidence_fails(self):
+        def reused(c): c[1] = copy.deepcopy(c[0])
+        def wrong_source(c): c[0]["responses"][0]["handle"] = "0" * 64
+        def bad_binding(c): c[0]["final"]["reviewHash"] = "0" * 64
+        def wrong_amount(c): c[0]["final"]["review"]["fee_zat"] += 1
+        def wrong_type(c): c[0]["final"]["review"]["action_count"] = 2.0
+        def partial(c): c[0]["responses"].pop()
+        def missing(c): c.pop()
+        def premature(c): c[0]["responses"][0]["review"] = c[0]["final"]["review"]
+        def wrong_progress_type(c): c[0]["responses"][0]["uniqueFragments"] = True
+        def missing_count(c): c[0]["responses"][0].pop("expectedFragments")
+        def changed_count(c):
+            progress = copy.deepcopy(c[0]["responses"][0])
+            progress["expectedFragments"] = 3
+            c[0]["responses"].insert(1, progress)
+        def regressed(c):
+            c[0]["responses"][0]["uniqueFragments"] = 2
+            progress = copy.deepcopy(c[0]["responses"][0])
+            progress["uniqueFragments"] = 1
+            c[0]["responses"].insert(1, progress)
+        def extra_final(c): c[0]["final"]["untrusted"] = True
+        for mutate in (reused, wrong_source, bad_binding, wrong_amount, wrong_type, partial, missing, premature,
+                       wrong_progress_type, missing_count, changed_count, regressed, extra_final):
+            captures = copy.deepcopy(self.captures)
+            mutate(captures)
+            with self.subTest(mutation=mutate.__name__), self.assertRaises(RuntimeError):
+                self.verify(captures)
+
+    def test_missing_and_oversized_native_review_packets_fail(self):
+        for raw in ("", "INSTRUMENTATION_RESULT: flutterReviewCaptures=" + "x" * (256 * 1024 + 1)):
+            with self.assertRaises(RuntimeError):
+                lane["verify_request_captures"](raw)
 
 
 if __name__ == "__main__":

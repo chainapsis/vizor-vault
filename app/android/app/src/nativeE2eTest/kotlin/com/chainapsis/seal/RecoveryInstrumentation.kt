@@ -17,7 +17,7 @@ import java.nio.file.Files
 import java.io.ByteArrayOutputStream
 import org.json.JSONObject
 
-/// Separate actual Flutter recovery/account and native component lanes.
+/// Separate actual Flutter recovery/account/review and native component lanes.
 /// Synthetic custody does not establish OS authentication or camera behavior.
 class RecoveryInstrumentation : Instrumentation() {
     private var stage = "startup"
@@ -89,6 +89,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 mainNow { check(!activity.nativeVault.isBusy && activity.recoveryResult == null) }
                 report.putBoolean("flutterRecoveryFlow", true)
                 verifyAccountNavigation(activity, report)
+                verifyRequestNavigation(activity, report)
             } else {
                 await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
                 mainNow { activity.recoveryResult!!.getOrThrow() }
@@ -281,14 +282,83 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun flutterNode(label: String): AccessibilityNodeInfo? {
         val root = uiAutomation.rootInActiveWindow ?: return null
-        fun matches(node: AccessibilityNodeInfo) = sequenceOf(node.text, node.contentDescription)
-            .filterNotNull().any { it.toString().lineSequence().any { line -> line == label } }
+        fun matches(node: AccessibilityNodeInfo): Boolean {
+            if (node.text?.toString() == label) return true
+            val description = node.contentDescription?.toString() ?: return false
+            // Android joins a Flutter label and its semantic state with a comma.
+            return description.lineSequence().any { it == label } || description.startsWith("$label, ")
+        }
         fun visit(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
             if (matches(node)) return node
             repeat(node.childCount) { node.getChild(it)?.let { child -> visit(child)?.let { found -> return found } } }
             return null
         }
         return visit(root)
+    }
+
+    private fun verifyRequestNavigation(activity: E2EMainActivity, report: Bundle) {
+        val expected = targetContext.assets.open("native-vault/review.json").use {
+            JSONObject(it.readBytes().toString(Charsets.UTF_8))
+        }
+        fun amount(value: Long) = "%d.%08d ZEC".format(java.util.Locale.ROOT,
+            value / 100_000_000, value % 100_000_000)
+        val external = expected.getJSONObject("external")
+        val change = expected.getJSONObject("change")
+        val memo = external.getJSONArray("memo")
+        val memoText = ByteArray(memo.length()) { memo.getInt(it).toByte() }
+            .toString(Charsets.UTF_8).trimEnd('\u0000')
+        scrollFlutterToTop()
+        clickFlutter("Scan signing request")
+        awaitFlutter("Review before you sign")
+        repeat(2) { index ->
+            stage = "Flutter protected request ${index + 1}"
+            clickFlutter("Start scan")
+            allow(activity)
+            awaitFlutter("Review payment")
+            await { activity.requestCaptures.snapshot().length() == index + 1 &&
+                activity.requestCaptures.snapshot().getJSONObject(index).has("final") }
+            for (label in listOf("Payment amount", amount(external.getLong("amount_zat")),
+                "Recipient", external.getString("address"), "Fee", amount(expected.getLong("fee_zat")),
+                "Total debit", amount(external.getLong("amount_zat") + expected.getLong("fee_zat")),
+                "Verified change", amount(change.getLong("amount_zat")))) {
+                revealFlutter(label)
+            }
+            clickFlutter("Change address")
+            revealFlutter(change.getString("address"))
+            for (label in listOf("Memo", memoText, "Network / pool", "testnet / ironwood",
+                "Expiry height", expected.getLong("expiry_height").toString(), "Source", "Account 0 on this signer")) {
+                revealFlutter(label)
+            }
+            check(flutterNode("Signed") == null)
+            clickFlutter("Discard request")
+            awaitFlutter("Start scan")
+            check(flutterNode("Review payment") == null && flutterNode("Payment amount") == null)
+        }
+        val captures = activity.requestCaptures.snapshot()
+        check(captures.length() == 2 && captures.getJSONObject(0).getString("handle") !=
+            captures.getJSONObject(1).getString("handle"))
+        report.putString("flutterReviewCaptures", captures.toString())
+        report.putBoolean("flutterReviewFlow", true)
+        clickFlutter("Close request")
+        awaitFlutter("Vault locked")
+    }
+
+    private fun revealFlutter(label: String) {
+        repeat(40) {
+            if (flutterNode(label)?.isVisibleToUser == true) return
+            if (!scrollFlutterForward()) error("Review field unavailable")
+            Thread.sleep(150)
+        }
+        error("Review field deadline exceeded")
+    }
+
+    private fun scrollFlutterForward(): Boolean {
+        fun scroll(node: AccessibilityNodeInfo): Boolean {
+            if (node.isScrollable && node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) return true
+            repeat(node.childCount) { node.getChild(it)?.let { if (scroll(it)) return true } }
+            return false
+        }
+        return uiAutomation.rootInActiveWindow?.let { scroll(it) } ?: false
     }
 
     private fun awaitFlutter(label: String) {
@@ -311,7 +381,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "Flutter action: $label"
         repeat(40) {
             var node = flutterNode(label)
-            if (node != null) {
+            if (node?.isVisibleToUser == true) {
                 while (node != null) {
                     if (node.isEnabled && node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                         Thread.sleep(150)
@@ -328,7 +398,20 @@ class RecoveryInstrumentation : Instrumentation() {
             uiAutomation.rootInActiveWindow?.let { scroll(it) }
             Thread.sleep(200)
         }
-        error("Flutter action unavailable for public label $label")
+        val found = flutterNode(label)
+        val bounds = android.graphics.Rect()
+        found?.getBoundsInScreen(bounds)
+        val candidates = mutableListOf<String>()
+        fun inspect(node: AccessibilityNodeInfo) {
+            sequenceOf(node.text, node.contentDescription).filterNotNull().forEach {
+                val value = it.toString()
+                if (value.contains(label) && value.length < 160) candidates.add(value.replace('\n', '|'))
+            }
+            repeat(node.childCount) { node.getChild(it)?.let(::inspect) }
+        }
+        uiAutomation.rootInActiveWindow?.let(::inspect)
+        stage = "$stage / found=${found != null} clickable=${found?.isClickable} enabled=${found?.isEnabled} visible=${found?.isVisibleToUser} bounds=$bounds candidates=$candidates"
+        error("Flutter action unavailable")
     }
 
     private fun scrollFlutterToTop() {
