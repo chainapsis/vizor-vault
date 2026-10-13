@@ -181,6 +181,7 @@ def main():
             for marker in (
                 b"E2EMainActivity", b"E2EVaultKeys", b"E2EVaultAuthenticator",
                 b"RecoveryInstrumentation", b"Synthetic key access", b"e2e-recovery",
+                b"observeAccountDisplay", b"publicAccountDisplay", b"accountQr",
             )
         )
         test_assets_absent = not any(name.startswith("assets/native-vault/") for name in archive.namelist())

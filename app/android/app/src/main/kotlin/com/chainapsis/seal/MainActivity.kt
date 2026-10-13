@@ -27,7 +27,6 @@ open class MainActivity : FlutterActivity() {
 
     internal open fun inspectNativeInventory(): AndroidVaultInventory = AndroidVaultStore.inventoryForApp(this)
     internal open fun inspectCapabilities(): Map<String, Any> = CapabilityProbe(applicationContext).probe()
-    internal open fun observeAccountDisplay(display: ByteArray) {}
 
     private var recoveryOverlay: AndroidRecoveryOverlay? = null
     private var recoveryStarting = false
@@ -289,7 +288,6 @@ open class MainActivity : FlutterActivity() {
                             accountRevealId = null
                             accountDisplayId = id
                             expireAccountDisplay(id, deadline)
-                            observeAccountDisplay(bytes)
                             result.success(mapOf("version" to 1, "id" to id, "display" to bytes))
                         }
                     }
