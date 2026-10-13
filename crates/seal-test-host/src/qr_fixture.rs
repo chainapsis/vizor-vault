@@ -27,6 +27,62 @@ pub fn write_account_fixture(destination: &Path) -> Result<()> {
     write_message(destination, ACCOUNT, 256, "AccountExport")
 }
 
+/// Export deterministic public vectors for an independent companion codec.
+/// This writes no spending material and does not perform account import.
+pub fn write_companion_account_vectors(destination: &Path) -> Result<()> {
+    let mut cases = Vec::new();
+    for (name, bytes) in [
+        (
+            "ordinary-send",
+            include_bytes!("../../../fixtures/ordinary-send/account-export.cbor").as_slice(),
+        ),
+        ("native-vault", ACCOUNT),
+    ] {
+        let message = Message::decode(bytes)?;
+        let Message::AccountExport(account) = &message else {
+            anyhow::bail!("expected canonical account export");
+        };
+        ensure!(
+            message.encode()? == bytes,
+            "account vector is not canonical"
+        );
+        let mut single = UrFragmentEncoder::new(&message, 1536)?;
+        ensure!(
+            single.fragment_count() == 1,
+            "account exceeds single vector cap"
+        );
+        let single_ur = single.next_fragment()?;
+        let mut multipart = UrFragmentEncoder::new(&message, 256)?;
+        let count = multipart.fragment_count();
+        let frames = (0..count + 12)
+            .map(|_| multipart.next_fragment())
+            .collect::<Result<Vec<_>, _>>()?;
+        cases.push(json!({
+            "name": name,
+            "envelope_hex": hex::encode(bytes),
+            "envelope_sha256": hex::encode(crate::fixture::sha256(bytes)),
+            "network_id": account.network as u8,
+            "account_index": account.account_index,
+            "seed_fingerprint": hex::encode(account.seed_fingerprint.as_bytes()),
+            "capabilities": account.capabilities.0,
+            "account_commitment": hex::encode(account.account_commitment.as_bytes()),
+            "single_ur": single_ur,
+            "fragment_data_bytes": 256,
+            "primary_frames": &frames[..count],
+            "fountain_frames": frames,
+        }));
+    }
+    fs::write(
+        destination,
+        serde_json::to_vec_pretty(&json!({
+            "schema": "vizor.offline-account-vectors.v1",
+            "synthetic": true,
+            "cases": cases,
+        }))?,
+    )?;
+    Ok(())
+}
+
 pub fn write_vault_request_fixture(destination: &Path) -> Result<()> {
     write_message(
         destination,
@@ -194,6 +250,64 @@ mod tests {
     use super::*;
     use seal_protocol::{ReceiveStatus, UrReassembler};
     use std::time::Duration;
+
+    #[test]
+    fn companion_account_vectors_reproduce_both_public_accounts() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("account-vectors.json");
+        write_companion_account_vectors(&path).unwrap();
+        let actual = fs::read(&path).unwrap();
+        assert_eq!(
+            actual,
+            include_bytes!("../../../fixtures/companion-account/vectors.json")
+        );
+        let document: serde_json::Value = serde_json::from_slice(&actual).unwrap();
+        assert_eq!(document["synthetic"], true);
+        let cases = document["cases"].as_array().unwrap();
+        assert_eq!(cases.len(), 2);
+        for (case, original) in cases.iter().zip([
+            include_bytes!("../../../fixtures/ordinary-send/account-export.cbor").as_slice(),
+            ACCOUNT,
+        ]) {
+            assert_eq!(
+                hex::decode(case["envelope_hex"].as_str().unwrap()).unwrap(),
+                original
+            );
+            assert_eq!(
+                case["envelope_sha256"],
+                hex::encode(crate::fixture::sha256(original))
+            );
+            for key in ["single_ur", "primary_frames", "fountain_frames"] {
+                let frames: Vec<&str> = if key == "single_ur" {
+                    vec![case[key].as_str().unwrap()]
+                } else {
+                    let skip = if key == "fountain_frames" {
+                        case["primary_frames"].as_array().unwrap().len()
+                    } else {
+                        0
+                    };
+                    case[key]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .skip(skip)
+                        .map(|frame| frame.as_str().unwrap())
+                        .collect()
+                };
+                let mut receiver = UrReassembler::new();
+                let mut recovered = None;
+                for frame in frames {
+                    if let ReceiveStatus::Complete(message) =
+                        receiver.receive(frame, Duration::ZERO).unwrap()
+                    {
+                        recovered = Some(message.encode().unwrap());
+                        break;
+                    }
+                }
+                assert_eq!(recovered.as_deref(), Some(original));
+            }
+        }
+    }
 
     #[test]
     fn generated_frames_reassemble_exact_frozen_request_and_have_white_quiet_zone() {
