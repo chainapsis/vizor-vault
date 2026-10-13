@@ -1,6 +1,6 @@
-# Synthetic QR Review Transport
+# Mobile QR Transport
 
-The synthetic review screen accepts a QR signing request for its **bundled synthetic test account** and derives the existing immutable native review. That screen has no authorization or signing response. Separate Flutter/native vault setup and native signing components are described in [G2_MOBILE.md](G2_MOBILE.md); real-account scanning and production account pairing are not connected yet. The product name remains undecided. The camera adapters compile for Android and iOS; physical scan usability and supported-device limits require later measurements.
+The synthetic review screen accepts a QR signing request for its **bundled synthetic test account** and derives the existing immutable native review. That screen has no authorization or signing response. A separate protected account-reveal flow displays canonical account QR data derived from the local vault. Flutter/native setup and signing components are described in [G2_MOBILE.md](G2_MOBILE.md); real-account scanning, response display and companion pairing are not connected yet. The product name remains undecided. The camera adapters compile for Android and iOS; physical scan usability and supported-device limits require later measurements.
 
 ## Data and ownership
 
@@ -11,7 +11,7 @@ cargo run --locked -p seal-test-host -- qr-fixture
 open artifacts/qr-fixture/index.html
 ```
 
-The local HTML display embeds all generated SVGs and cycles primary fragments every 250 ms. Pause/resume is explicit; hiding the document pauses animation. It has no network dependencies, request upload, camera access, signature generation or broadcast. SVG, PGM rasters and the frame manifest remain ignored local artifacts. The host-only `qrcode` dependency is pinned to 0.14.1 with SVG only, outside the independently selected mobile graph. See its [rendering API](https://docs.rs/qrcode/0.14.1/qrcode/render/struct.Renderer.html) and [source/license](https://github.com/kennytm/qrcode-rust).
+The local HTML display embeds all generated SVGs and cycles primary fragments every 250 ms. Pause/resume is explicit; hiding the document pauses animation. It has no network dependencies, request upload, camera access, signature generation or broadcast. SVG, PGM rasters and the frame manifest remain ignored local artifacts. The `qrcode` dependency is pinned to 0.14.1: the online host enables SVG, while mobile account presentation disables default features and reads the bounded module matrix directly. The independently selected mobile graph still excludes proving, database and network clients. See its [rendering API](https://docs.rs/qrcode/0.14.1/qrcode/render/struct.Renderer.html) and [source/license](https://github.com/kennytm/qrcode-rust).
 
 On the prototype, select **Scan QR request**. Camera permission is requested before creating a scan session. An OS permission prompt may temporarily make the app inactive. The UI stays covered and waits for an active app before creating a native scan; no request session exists during the prompt. Actual background/hidden/detached transitions discard this intent. An interrupted scan is never automatically resumed. The local fixture-load action remains available for development without a camera.
 
@@ -62,10 +62,30 @@ Both adapters expose a `com.chainapsis.seal/camera` channel with no-argument `pe
 
 No telemetry or ML Kit package is included. Google's [ML Kit data disclosure](https://developers.google.com/ml-kit/android-data-disclosure) describes diagnostics/usage collection; that SDK was not selected for this prototype. Static dependency/artifact inspection does not prove runtime network isolation, OS radio state or physical air gap.
 
+## Account QR display
+
+Protected **Show account** uses the native reveal channel described in [G2_MOBILE.md](G2_MOBILE.md#protected-account-reveal). Rust's non-authorizing JSON operation `{"op":"displayaccount","account":"<canonical AccountExport CBOR hex>"}` verifies the testnet/account-0 export, supported capability bits, key and derived account commitment before encoding primary `ur:bytes` frames. This operation creates presentation only; it cannot export a seed, approve a transaction or advance the signing owner. The protected export itself is a separate direct-native operation.
+
+The exact presentation object has eight keys: `ok:true`, `kind:"account"`, `protocolVersion:1`, `network:"testnet"`, `accountIndex:0`, lowercase 64-character `accountCommitment` and `seedFingerprint`, and `frames`. Each frame has exactly `size` and a row-major binary `modules` string. Flutter receives private viewing data as matrices rather than plaintext keys/fragments, but matrices are recoverable account data and have the same privacy requirements. No matrices or identifiers enter production diagnostics.
+
+| Account display limit | Software cap |
+| --- | ---: |
+| Canonical account CBOR | 1,536 bytes |
+| UR source fragment data | 256 bytes |
+| Primary frames | 6 |
+| QR side | 117 modules |
+| Typed presentation JSON | 96 KiB |
+| Original reveal lifetime, including authentication | 120 seconds |
+
+The display uses error-correction level M, black square modules on white and an explicit four-module quiet zone. It cycles every 500 ms and offers pause/play, next frame and hide. There is no decorative QR styling, clipboard or share action. It shows full account commitment and seed fingerprint; it does not add a hardware identity or birthday. Hiding cannot revoke a copied viewing key. Native expiry/privacy cover, hidden-frame acknowledgement and owned-buffer cleanup remain mandatory even when animation is paused.
+
+`python3 scripts/verify-account-qr.py` regenerates the public synthetic account frames, checks the frozen Dart-test presentation against Rust, captures actual Flutter QR pixels at three display widths, decodes those pixels independently with macOS Vision and reassembles the decoded fragments through the bounded host receiver. Success requires exact byte equality with the original canonical public account CBOR. Reports are ignored local artifacts and distinguish pixel decoding from physical camera usability and companion import. The fixture is test-only and is not a production account or runtime asset.
+
 ## Verification and remaining acceptance
 
 ```bash
 bash scripts/verify-qr.sh host
+python3 scripts/verify-account-qr.py
 bash scripts/verify-qr.sh android
 bash scripts/verify-qr.sh ios
 SEAL_IOS_TEST_DESTINATION='platform=iOS Simulator,id=<simulator UDID>' bash scripts/verify-qr.sh ios-tests
@@ -73,4 +93,4 @@ SEAL_IOS_TEST_DESTINATION='platform=iOS Simulator,id=<simulator UDID>' bash scri
 
 The macOS host lane generates actual QR rasters, decodes them independently with Vision, compares each decoded fragment with its exact original, and sends those decoded strings through the real native C ABI to the frozen review and bindings. It exercises reordered/duplicate input, stale frames, malformed input and cancellation. Rust covers owner state transitions and adversarial framing/validation; Flutter covers permissions, progress, deadlines, stale results and narrow large-text layout. Android/iOS build, native test and final-artifact checks remain separate layers. Vision raster decoding is software evidence, not a camera or physical iOS test.
 
-Full integration remains outstanding: native custody/recovery and operation-bound authentication, true account export/import and birthday-height policy, a distinct Vizor signer kind and bounded companion adapter, signature verification against the original PCZT, separate Vizor regression checks, physical screen-to-camera exchange and maximum-size measurements, and test-chain submission with independent confirmation. Vizor's Keystone batch wire is different from this envelope; sharing PCZT/UR libraries does not establish application compatibility. No signed response is faked to bypass these requirements.
+Full integration remains outstanding: real-account scan/approval/signing/response composition, protected phrase viewing, physical key-access authentication, companion account import and birthday-height policy, a distinct Vizor signer kind and bounded companion adapter, signature verification against the original PCZT in that paired app flow, separate Vizor regression checks, physical screen-to-camera exchange and maximum-size measurements, and test-chain submission with independent confirmation. Vizor's Keystone batch wire is different from this envelope; sharing PCZT/UR libraries does not establish application compatibility. No signed response is faked to bypass these requirements.

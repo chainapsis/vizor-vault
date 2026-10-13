@@ -31,8 +31,8 @@ Reviewer controls, capability labels and simulated native events sit outside the
 | Vault | Create, restore, backup confirmation, phrase viewing on native screens | Native create/restore/confirmation connected to Flutter; Android app recovery lane uses synthetic custody. Protected phrase viewing remains missing | VLT-01, VLT-02, VLT-03 |
 | Vault faults | Invalidated, unreadable, missing key; possible phrase exposure | Public inventory blocks inconsistent/corrupt/unavailable storage. Full recovery/retirement flows remain proposed | VLT-04 |
 | App lock | Lock separate from per-request unlock | Unresolved (D5) | LCK-01 |
-| Home, Security | Account summary, operating status, recovery entry | Locked/empty storage shells implemented; account and protected recovery viewing pending | HOME-01, SEC-01 |
-| Account export | UFVK reveal warning and account QR | Proposed (missing) | ACC-01, ACC-02 |
+| Home, Security | Account summary, operating status, recovery entry | Locked/empty storage shells and account-reveal entry implemented; protected recovery viewing pending | HOME-01, SEC-01 |
+| Account export | UFVK reveal warning and account QR | Connected protected native export and bounded Flutter QR; Android synthetic-custody app lane and independent pixel decoding. Companion import and physical camera acceptance pending | ACC-01, ACC-02 |
 | Birthday handoff | Start height for Vizor scanning | Unresolved (D3) | ACC-02 |
 | Receive check | Local ownership of a scanned address | Proposed | RCV-01 |
 | Camera and scan | Permission, bounded multi-part scan, scan errors | Implemented (software; no physical acceptance) | SCN-01, SCN-02 |
@@ -225,7 +225,7 @@ The current single-request schema, singular external-output review, mobile owner
 
 - Account 0 and testnet remain the bounded initial scope. The current core profile is Ironwood-only. Orchard fixture layouts are future design examples pending a separate supported-profile decision.
 - Fixture fees, heights, addresses and txids are synthetic and are not a fee oracle.
-- The wireframe's 5-minute review value is a placeholder. Native requests expire after 120 seconds; native recovery drafts after 300 seconds. The native recovery profile uses 24 English BIP39 words with no passphrase; its dedicated native screens remain unimplemented.
+- The wireframe's 5-minute review value is a placeholder. Native requests and protected account reveal expire after 120 seconds; native recovery drafts after 300 seconds. The native recovery profile uses 24 English BIP39 words with no passphrase; dedicated create/restore/confirmation screens are connected, while protected phrase viewing remains missing.
 
 ## Open decisions
 
