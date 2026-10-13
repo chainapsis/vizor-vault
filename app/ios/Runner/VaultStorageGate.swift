@@ -1,0 +1,164 @@
+import Foundation
+
+/// One process gate covers native roots, their queued work, public observations
+/// and irreversible removal. A generation check alone cannot prove worker drain.
+final class IOSVaultStorageGate {
+  static let process = IOSVaultStorageGate()
+  private let lock = NSLock()
+  private var owner: Owner?
+  private var removal: Removal?
+  private var observations = 0
+  private var generation: UInt64 = 0
+  private var fault = false
+
+  private func synchronized<T>(_ body: () throws -> T) rethrows -> T {
+    lock.lock(); defer { lock.unlock() }
+    return try body()
+  }
+  private func requireAvailable() throws {
+    if fault { throw IOSVaultFailure.storage }
+  }
+  var hasCleanupFault: Bool { synchronized { fault } }
+  var removalPending: Bool { synchronized { removal != nil } }
+  func hasForeignOwner(_ expected: Owner?) -> Bool {
+    synchronized { owner != nil && owner !== expected }
+  }
+  func reserveOwner() throws -> Owner {
+    try synchronized {
+      try requireAvailable()
+      guard owner == nil, removal == nil, observations == 0 else { throw IOSVaultFailure.busy }
+      generation &+= 1
+      let value = Owner(gate: self)
+      owner = value
+      return value
+    }
+  }
+  func acquireObservation() throws -> Observation {
+    try synchronized {
+      try requireAvailable()
+      guard owner == nil, removal == nil else { throw IOSVaultFailure.busy }
+      observations += 1
+      return Observation(use: Use(gate: self, owner: nil), ticket: generation)
+    }
+  }
+  func reserveRemoval() throws -> Removal {
+    try synchronized {
+      try requireAvailable()
+      guard owner == nil, removal == nil, observations == 0 else { throw IOSVaultFailure.busy }
+      generation &+= 1
+      let value = Removal(gate: self)
+      removal = value
+      return value
+    }
+  }
+
+  /// The generation and queued-work lease are captured in one critical section.
+  /// A ticket without a live lease never authorizes touching storage or Rust.
+  final class Observation {
+    private let use: Use
+    private let ticket: UInt64
+    fileprivate init(use: Use, ticket: UInt64) { self.use = use; self.ticket = ticket }
+    var isCurrent: Bool { use.isObservationCurrent(ticket) }
+    func block() { use.block() }
+    func close() { use.close() }
+  }
+
+  final class Use {
+    private let gate: IOSVaultStorageGate
+    private let owner: Owner?
+    private var closed = false
+    fileprivate init(gate: IOSVaultStorageGate, owner: Owner?) {
+      self.gate = gate; self.owner = owner
+    }
+    deinit { block() }
+    fileprivate func isObservationCurrent(_ ticket: UInt64) -> Bool {
+      gate.synchronized {
+        !closed && owner == nil && !gate.fault && gate.owner == nil &&
+          gate.removal == nil && gate.generation == ticket
+      }
+    }
+    func block() { gate.synchronized { if !closed { gate.fault = true } } }
+    func close() {
+      gate.synchronized {
+        guard !closed else { return }
+        closed = true
+        if let owner { owner.releaseChildLocked() }
+        else { precondition(gate.observations > 0); gate.observations -= 1 }
+      }
+    }
+  }
+
+  /// Exact root ownership survives UI cancellation until every accepted child
+  /// and its cleanup has drained. It carries no seed or platform UI reference.
+  final class Owner {
+    private let gate: IOSVaultStorageGate
+    private var children = 0
+    private var closeRequested = false
+    fileprivate init(gate: IOSVaultStorageGate) { self.gate = gate }
+    var isCurrent: Bool { gate.synchronized { gate.owner === self && !closeRequested && !gate.fault } }
+    func acquireUse() throws -> Use {
+      try gate.synchronized {
+        try gate.requireAvailable()
+        guard gate.removal == nil else { throw IOSVaultFailure.busy }
+        guard gate.owner === self, !closeRequested else { throw IOSVaultFailure.cancelled }
+        children += 1
+        return Use(gate: gate, owner: self)
+      }
+    }
+    func block() { gate.synchronized { if gate.owner === self { gate.fault = true } } }
+    func abandon() {
+      gate.synchronized {
+        guard gate.owner === self else { return }
+        gate.fault = true; closeRequested = true; releaseIfDrainedLocked()
+      }
+    }
+    func close() {
+      gate.synchronized {
+        guard gate.owner === self else { return }
+        closeRequested = true; releaseIfDrainedLocked()
+      }
+    }
+    fileprivate func releaseChildLocked() {
+      precondition(children > 0)
+      children -= 1
+      releaseIfDrainedLocked()
+    }
+    private func releaseIfDrainedLocked() {
+      if closeRequested && children == 0 && gate.owner === self { gate.owner = nil }
+    }
+  }
+
+  final class Removal {
+    private let gate: IOSVaultStorageGate
+    private var running = false
+    private var consumed = false
+    private var closeRequested = false
+    fileprivate init(gate: IOSVaultStorageGate) { self.gate = gate }
+    func belongs(to gate: IOSVaultStorageGate) -> Bool { self.gate === gate }
+    private func requireUncommittedLocked() throws {
+      try gate.requireAvailable()
+      guard gate.removal === self, !consumed, !closeRequested else { throw IOSVaultFailure.cancelled }
+    }
+    func requireUncommitted() throws { try gate.synchronized { try requireUncommittedLocked() } }
+    func commit<T>(_ body: () throws -> T) throws -> T {
+      try gate.synchronized {
+        try requireUncommittedLocked()
+        consumed = true; running = true
+      }
+      // No storage, Rust, UI or caller callback runs while the gate is locked.
+      defer { gate.synchronized {
+        running = false
+        if closeRequested && gate.removal === self { gate.removal = nil }
+      } }
+      do { return try body() }
+      catch { block(); throw error }
+    }
+    func block() { gate.synchronized { if gate.removal === self { gate.fault = true } } }
+    func close() {
+      gate.synchronized {
+        closeRequested = true
+        if !running && gate.removal === self { gate.removal = nil }
+      }
+    }
+  }
+}
