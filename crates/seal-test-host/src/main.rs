@@ -56,12 +56,12 @@ fn run() -> Result<()> {
             }
             verify_mobile_response(path, command == "verify-vault-response")
         }
-        Some(command @ ("qr-fixture" | "account-qr-fixture")) => {
+        Some(command @ ("qr-fixture" | "account-qr-fixture" | "vault-request-qr-fixture")) => {
             let destination = args.next().map(PathBuf::from).unwrap_or_else(|| {
-                PathBuf::from(if command == "account-qr-fixture" {
-                    "artifacts/account-qr/expected"
-                } else {
-                    "artifacts/qr-fixture"
+                PathBuf::from(match command {
+                    "account-qr-fixture" => "artifacts/account-qr/expected",
+                    "vault-request-qr-fixture" => "artifacts/vault-request-qr/expected",
+                    _ => "artifacts/qr-fixture",
                 })
             });
             if args.next().is_some() {
@@ -69,19 +69,24 @@ fn run() -> Result<()> {
             }
             if command == "account-qr-fixture" {
                 seal_test_host::qr_fixture::write_account_fixture(&destination)
+            } else if command == "vault-request-qr-fixture" {
+                seal_test_host::qr_fixture::write_vault_request_fixture(&destination)
             } else {
                 seal_test_host::qr_fixture::write_fixture(&destination)
             }
         }
-        Some("verify-account-frames") => {
-            let path = args
-                .next()
-                .map(PathBuf::from)
-                .context("usage: seal-test-host verify-account-frames <decoded-frames.json>")?;
+        Some(command @ ("verify-account-frames" | "verify-vault-request-frames")) => {
+            let path = args.next().map(PathBuf::from).with_context(|| {
+                format!("usage: seal-test-host {command} <decoded-frames.json>")
+            })?;
             if args.next().is_some() {
-                bail!("usage: seal-test-host verify-account-frames <decoded-frames.json>");
+                bail!("usage: seal-test-host {command} <decoded-frames.json>");
             }
-            seal_test_host::qr_fixture::verify_account_frames(&path)
+            if command == "verify-account-frames" {
+                seal_test_host::qr_fixture::verify_account_frames(&path)
+            } else {
+                seal_test_host::qr_fixture::verify_vault_request_frames(&path)
+            }
         }
         Some("generate") => {
             let destination = args
@@ -104,7 +109,7 @@ fn run() -> Result<()> {
             reprove(base)
         }
         _ => bail!(
-            "usage: seal-test-host <generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | verify-account-frames <decoded-frames.json> | vault-fixture [destination] | verify-mobile-response <response.cbor> | verify-vault-response <response.cbor>>"
+            "usage: seal-test-host <generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | vault-fixture [destination] | verify-mobile-response <response.cbor> | verify-vault-response <response.cbor>>"
         ),
     }
 }

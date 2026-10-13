@@ -9,6 +9,7 @@ use serde_json::json;
 
 const REQUEST: &[u8] = include_bytes!("../../../fixtures/ordinary-send/request.cbor");
 const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
+const VAULT_REQUEST: &[u8] = include_bytes!("../../../fixtures/native-vault/request.cbor");
 const MAX_FRAGMENT_DATA_BYTES: usize = 250;
 const SCALE: usize = 4;
 const QUIET: usize = 4;
@@ -24,6 +25,15 @@ pub fn write_fixture(destination: &Path) -> Result<()> {
 
 pub fn write_account_fixture(destination: &Path) -> Result<()> {
     write_message(destination, ACCOUNT, 256, "AccountExport")
+}
+
+pub fn write_vault_request_fixture(destination: &Path) -> Result<()> {
+    write_message(
+        destination,
+        VAULT_REQUEST,
+        MAX_FRAGMENT_DATA_BYTES,
+        "SigningRequest",
+    )
 }
 
 fn write_message(
@@ -90,6 +100,14 @@ draw();setInterval(()=>{{if(!paused&&!document.hidden){{index=(index+1)%frames.l
 }
 
 pub fn verify_account_frames(path: &Path) -> Result<()> {
+    verify_frames(path, ACCOUNT, 6)
+}
+
+pub fn verify_vault_request_frames(path: &Path) -> Result<()> {
+    verify_frames(path, VAULT_REQUEST, 128)
+}
+
+fn verify_frames(path: &Path, original: &[u8], maximum_frames: usize) -> Result<()> {
     use seal_protocol::{ReceiveStatus, UrReassembler};
     use std::{io::Read, time::Duration};
     let mut bytes = Vec::new();
@@ -102,8 +120,8 @@ pub fn verify_account_frames(path: &Path) -> Result<()> {
         .as_array()
         .context("missing decoded frames")?;
     ensure!(
-        !frames.is_empty() && frames.len() <= 6,
-        "invalid account frame count"
+        !frames.is_empty() && frames.len() <= maximum_frames,
+        "invalid frame count"
     );
     let mut receiver = UrReassembler::new();
     let mut complete = false;
@@ -116,15 +134,15 @@ pub fn verify_account_frames(path: &Path) -> Result<()> {
                 "unexpected frames after completion"
             );
             ensure!(
-                message.encode()? == ACCOUNT,
-                "decoded account differs from original public fixture"
+                message.encode()? == original,
+                "decoded message differs from original public fixture"
             );
             complete = true;
         }
     }
-    ensure!(complete, "account QR did not complete");
+    ensure!(complete, "QR did not complete");
     println!(
-        "Verified decoded QR frames against the original public account CBOR; companion and camera remain unverified."
+        "Verified QR frames against the exact original public CBOR; companion and camera remain unverified."
     );
     Ok(())
 }
@@ -211,5 +229,23 @@ mod tests {
         assert!(verify_account_frames(&path).is_err());
         fs::write(&path, vec![0; 96 * 1024 + 1]).unwrap();
         assert!(verify_account_frames(&path).is_err());
+    }
+
+    #[test]
+    fn vault_request_frames_require_the_original_vault_account_request() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("frames.json");
+        write_vault_request_fixture(directory.path()).unwrap();
+        verify_vault_request_frames(&path).unwrap();
+        assert!(verify_account_frames(&path).is_err());
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        manifest["frames"].as_array_mut().unwrap().pop();
+        fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        assert!(verify_vault_request_frames(&path).is_err());
+        write_fixture(directory.path()).unwrap();
+        assert!(verify_vault_request_frames(&path).is_err());
+        fs::write(&path, vec![0; 96 * 1024 + 1]).unwrap();
+        assert!(verify_vault_request_frames(&path).is_err());
     }
 }
