@@ -1,6 +1,6 @@
 # Private Vizor Companion Integration Contract
 
-This specification defines private source storage, reproduction and companion acceptance. The private bundle implements an independent bounded account-export decoder, native owned UR sessions, atomic account import and metadata storage, and Flutter account models, bootstrap and interrupted-import recovery. Unsupported transaction operations fail closed. The two full-index patches have public interoperability vectors, a paired manifest, guarded local assemblies and an executable verifier. Its scope is `account-storage-and-operation-gates`. Account-scanning onboarding, birthday UI and transaction execution remain outstanding.
+This specification defines private source storage, reproduction and companion acceptance. The private bundle implements an independent bounded account-export decoder, native owned UR sessions, atomic account import and metadata storage, and Flutter account models, bootstrap and interrupted-import recovery. Unsupported transaction operations fail closed. The three full-index patches have public interoperability vectors, a paired manifest, guarded local assemblies and an executable verifier. Its scope is `account-storage-and-operation-gates`. Account-scanning onboarding, birthday UI and transaction execution remain outstanding.
 
 ## Source storage and confidentiality
 
@@ -12,6 +12,7 @@ integration/vizor/
   pairing.toml
   patches/0001-*.patch
   patches/0002-*.patch
+  patches/0003-*.patch
 scripts/materialize-vizor-integration.py
 scripts/test-vizor-materializer.py
 scripts/verify-vizor-integration.sh
@@ -74,6 +75,8 @@ An owned scan is terminal after completion, error or cancellation. Its original 
 ## Authoritative account storage and operation gates
 
 The native scan API owns a random UUID and Rust `Instant` from open through completion. Dart cannot supply the clock. Cancellation closes only the matching owner; stale calls cannot retire a replacement. A completed payload is re-decoded and admitted again by the dedicated import API. Generic hardware import cannot assign Offline or unavailable identity.
+
+The feature-owned Flutter controller serializes native open/retirement and accepts one receive at a time with no frame backlog. It bounds decoded strings before native ingress, deduplicates camera frames, and retains at most 256 frames and 512 KiB. Its UI timer can only shorten the native lifetime. Completion copies a bounded canonical draft with its exact network; late results, network replacement and disposal cannot publish an old draft. Disposal clears draft/listeners/frame bookkeeping. A process-lifetime retirement queue retains an ambiguous exact owner and retries it before another controller opens; retirement snapshots cannot await their own pending open. These controller tests use injected native results. Actual camera, route and lifecycle call sites are still required and must use this owner rather than the global Keystone decoder.
 
 An admitted account is testnet/account zero with capabilities 3. Its birthday must be between 1 and `u32::MAX`; it is supplied separately because AccountExport v1 has none. Account, initial receive address and `ext_vizor_offline_accounts` binding are written in one wallet extension transaction. Metadata insert or account deletion failure rolls back all account-scoped changes. No mnemonic is imported into the online companion.
 

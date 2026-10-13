@@ -1,6 +1,6 @@
 # Private Vizor integration bundle
 
-This directory is the durable, private input to the Vizor integration workflow. Two patches implement an independent account codec, native owned UR sessions, atomic account/binding storage, Flutter bootstrap/import recovery and unsupported-operation gates. The bundle has public interoperability vectors, a paired manifest, guarded remote-free assemblies and an executable verifier. Its scope is `account-storage-and-operation-gates`. Scanning/birthday onboarding and transaction execution remain outstanding.
+This directory is the durable, private input to the Vizor integration workflow. Three patches implement an independent account codec, native owned UR sessions, atomic account/binding storage, Flutter bootstrap/import recovery, unsupported-operation gates and a feature-owned Flutter scan controller. The controller is separately tested; camera/route wiring remains outstanding. The bundle has public interoperability vectors, a paired manifest, guarded remote-free assemblies and an executable verifier. Its scope is `account-storage-and-operation-gates`. Scanning/birthday onboarding and transaction execution remain outstanding.
 
 ## Bundle shape
 
@@ -12,6 +12,7 @@ integration/vizor/
   pairing.toml
   patches/0001-*.patch
   patches/0002-*.patch
+  patches/0003-*.patch
 ```
 
 `pairing.toml` has this strict schema. The placeholder values below are documentation, not a usable manifest.
