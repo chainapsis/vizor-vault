@@ -105,6 +105,10 @@ class RecoveryInstrumentation : Instrumentation() {
             await { !activity.nativeVault.isBusy }
             check(account!!.all { it == 0.toByte() })
 
+            stage = "protected scan adoption and exact transfer"
+            verifyProtectedScanTransfer(activity, expected)
+            report.putBoolean("nativeReviewScanTransfer", true)
+
             val request = targetContext.assets.open("native-vault/request.cbor").use { it.readBytes() }
             lateinit var review: JSONObject
             mainNow {
@@ -148,13 +152,51 @@ class RecoveryInstrumentation : Instrumentation() {
                 check((activity.recoveryResult!!.exceptionOrNull() as VaultFailure).code == VaultFailureCode.STORAGE)
                 check(descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay })
             }
-            report.putString("stream", "Atomic no-replace publication, native recovery, modal isolation, confirmed vault, export, one-use JNI signing and cleanup-fault gating passed. Synthetic custody only.\n")
+            report.putString("stream", "Atomic no-replace publication, native recovery, modal isolation, confirmed vault, export, protected scan transfer, one-use JNI signing and cleanup-fault gating passed. Synthetic custody only.\n")
             finish(Activity.RESULT_OK, report)
         } catch (error: Throwable) {
             val location = error.stackTrace.firstOrNull { it.className.startsWith("com.chainapsis.seal") }
             report.putString("stream", "Native recovery component failed: ${error.javaClass.simpleName} ${(error as? VaultFailure)?.code?.name ?: ""} during $stage at ${location?.methodName}:${location?.lineNumber}; file ${currentActivity?.fileFailure ?: "none"}\n")
             finish(Activity.RESULT_CANCELED, report)
         }
+    }
+
+    private fun verifyProtectedScanTransfer(activity: E2EMainActivity, account: ByteArray) {
+        fun adopted(): ByteArray {
+            var result: Result<ByteArray?>? = null
+            mainNow { activity.nativeVault.beginReviewScan { result = it } }
+            allow(activity)
+            await { result != null }
+            val borrowed = result!!.getOrThrow()!!
+            check(borrowed.size == 32 && borrowed.any { it != 0.toByte() })
+            val handle = borrowed.copyOf()
+            var transferred: Result<Unit>? = null
+            mainNow { activity.nativeVault.transferReviewScan(handle) { transferred = it } }
+            await { transferred != null && !activity.nativeVault.isBusy }
+            transferred!!.getOrThrow()
+            check(borrowed.all { it == 0.toByte() })
+            check(NativeBridge.nativeOperationStatus(handle) == 6)
+            return handle
+        }
+        fun requireOccupied() {
+            val command = JSONObject().put("op", "scanbegin").put("account", hex(account)).toString().encodeToByteArray()
+            val packet = NativeBridge.call(command)
+            try {
+                val result = JSONObject(packet.toString(Charsets.UTF_8))
+                check(!result.getBoolean("ok") && result.getString("error") == "session_pending")
+            } finally { command.fill(0); packet.fill(0) }
+        }
+        val first = adopted()
+        var second: ByteArray? = null
+        try {
+            requireOccupied()
+            check(NativeBridge.cancelNativeHandle(first) == 0)
+            second = adopted()
+            check(!first.contentEquals(second))
+            check(NativeBridge.cancelNativeHandle(first) == 2)
+            requireOccupied()
+            check(NativeBridge.cancelNativeHandle(second) == 0)
+        } finally { first.fill(0); second?.fill(0) }
     }
 
     private fun verifyAppNavigation(activity: E2EMainActivity) {

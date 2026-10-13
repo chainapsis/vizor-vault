@@ -84,6 +84,8 @@ def main():
     if not re.search(r"^INSTRUMENTATION_CODE: -1\s*$", raw, re.MULTILINE):
         failure = re.search(r"Native recovery component failed:[^\n]+", raw)
         raise RuntimeError(failure.group(0) if failure else "Native recovery instrumentation failed")
+    if not re.search(r"^INSTRUMENTATION_RESULT: nativeReviewScanTransfer=true\s*$", raw, re.MULTILINE):
+        raise RuntimeError("No successful protected native scan transfer acknowledgement")
     response = re.search(r"^INSTRUMENTATION_RESULT: responseHex=([0-9a-f]{2,262144})\s*$", raw, re.MULTILINE)
     if response is None or len(response.group(1)) % 2:
         raise RuntimeError("No bounded fresh native signing response")
@@ -110,6 +112,8 @@ def main():
                   "sha256": hashlib.sha256(apk.read_bytes()).hexdigest()} for apk in apks],
         "verified": ["atomic no-replace publication", "existing and symlink target preservation", "invalid publication rejection", "native draft ownership isolation", "read-only vault header and unsafe file rejection", "native word controls", "modal touch isolation", "confirmed BIP39 restore",
                      "encrypted native vault", "explicit account export", "one-use JNI signing",
+                     "protected native scan handle-only adoption and transfer without reset",
+                     "stale exact JNI cancellation preserves the replacement scan",
                      "delivered response erasure", "cleanup-fault presentation gate",
                      "independent original-PCZT signature verification"],
         "notEstablished": ["real Keystore or OS authentication", "whole Flutter app E2E",
