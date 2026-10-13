@@ -404,7 +404,7 @@ final class IOSRecoveryViewController: UIViewController {
   }
 }
 
-private enum IOSRecoveryStyle {
+enum IOSRecoveryStyle {
   static let alphabet = Array("abcdefghijklmnopqrstuvwxyz").map(String.init)
   static func role(_ light: UInt32, _ dark: UInt32) -> UIColor {
     UIColor { traits in let rgb = traits.userInterfaceStyle == .dark ? dark : light

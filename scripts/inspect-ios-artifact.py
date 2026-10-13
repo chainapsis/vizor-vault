@@ -22,7 +22,7 @@ def main():
     assert info.get("LSSupportsOpeningDocumentsInPlace") is False
     assert not list(bundle.rglob("*seal_mobile*")), "Rust must link into one image"
     assert not (bundle / "seal-app-e2e").exists(), "Release must exclude app test fixtures"
-    expected_symbols = ("_seal_mobile_call", "_seal_mobile_free")
+    expected_symbols = ("_seal_mobile_call", "_seal_mobile_free", "_seal_phrase_reveal_begin", "_seal_vault_reveal_phrase")
     images = []
     magic = {bytes.fromhex(value) for value in (
         "feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca",
@@ -38,7 +38,7 @@ def main():
         symbols = subprocess.check_output(["nm", "-gU", str(path)], text=True)
         assert not any(test_symbol in symbols for test_symbol in (
             "testKeychain", "beforeCreateCommit", "beforeReviewDelivery", "beforeAddressDelivery", "beforeScanTransferDrain", "SyntheticVaultKeychain",
-            "testMode", "testCapture", "testShieldVisible", "RecoveryTests",
+            "testMode", "testCapture", "setTestCapture", "testShieldVisible", "RecoveryTests",
             "testVault", "testPresentationSafe", "testCameraAuthorized", "NativeBridgeTestMessenger",
             "testInventory", "testCapabilities", "IOSAppE2E", "IOSAppE2EQrFactory", "IOSAppE2EQrView",
         )), "Release must exclude synthetic custody adapters and race hooks"
@@ -61,7 +61,7 @@ def main():
     destination.write_text(json.dumps({
         "result": "passed", "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
         "bundle_identity": info["CFBundleIdentifier"], "signed": False,
-        "rust_symbols": "one call and one free in the main image; no embedded Rust library",
+        "rust_symbols": "one definition of each checked Rust ABI symbol in the main image; no embedded Rust library",
         "macho_images": images,
         "camera_purpose_present": True, "microphone_photos_purpose_absent": True,
         "face_id_purpose_present": True, "test_custody_symbols_absent": True, "test_fixtures_absent": True,

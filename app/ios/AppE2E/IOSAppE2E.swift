@@ -106,6 +106,10 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     IOSAppE2E.recordSigningResponse(response)
     return seal_native_render_response(lease, response.baseAddress, response.count)
   }
+  func beginPhrase() -> SealPhraseBeginResult { seal_phrase_reveal_begin() }
+  func revealPhrase(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
+    seal_vault_reveal_phrase(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
+  }
   func abortDraft(_ token: SealNativeToken) -> UInt32 { seal_vault_abort(token) }
   func abortSigning(_ lease: SealNativeToken) -> UInt32 { seal_native_abort(lease, 1) }
   func cancelHandle(_ handle: SealNativeToken) -> UInt32 { seal_native_cancel_handle(handle) }
@@ -170,8 +174,12 @@ private final class IOSAppE2EAuthentication {
     DispatchQueue.main.async {
       let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         .first { $0.activationState == .foregroundActive }
-      guard let presenter = scene?.windows.first(where: { $0.isKeyWindow })?.rootViewController,
-            presenter.presentedViewController == nil else { self.finish(errSecNotAvailable); return }
+      guard var presenter = scene?.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
+        self.finish(errSecNotAvailable); return
+      }
+      if let phrase = presenter.presentedViewController as? IOSPhraseViewController { presenter = phrase }
+      guard presenter.presentedViewController == nil, presenter.viewIfLoaded?.window != nil,
+            !presenter.isBeingDismissed else { self.finish(errSecNotAvailable); return }
       let alert = UIAlertController(title: "Synthetic key access",
         message: "Public test fixture only. This is not OS authentication.", preferredStyle: .alert)
       alert.addAction(UIAlertAction(title: "Allow", style: .default) { _ in self.finish(errSecSuccess) })

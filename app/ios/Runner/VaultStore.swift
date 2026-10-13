@@ -254,10 +254,12 @@ fileprivate enum IOSVaultReadResult {
   case display(IOSVaultDisplayBuffer)
   case reviewScan(IOSVaultScanHandleOwner)
   case address(IOSAddressVerificationResult)
+  case phrase(IOSPhraseWords)
 
   func closePresentation() {
     if case .display(let buffer) = self { buffer.close() }
     if case .address(let result) = self { result.close() }
+    if case .phrase(let words) = self { words.close() }
   }
 }
 
@@ -307,6 +309,7 @@ private enum IOSVaultReadIntent {
   case exportAccount
   case reviewScan(IOSVaultScanHandleOwner)
   case addressVerify(IOSAddressVerificationInput)
+  case phrase(IOSPhraseOwner)
 }
 
 /// Only purpose-specific operations can use a protected item. No plaintext getter.
@@ -354,7 +357,8 @@ private final class IOSVaultStore {
     admissionTicket: IOSRustAdmission.Ticket,
     isCurrent: () -> Bool,
     beginRead: () -> Bool,
-    endRead: () -> Void
+    endRead: () -> Void,
+    now: @escaping () -> TimeInterval
   ) -> Result<IOSVaultReadResult, IOSVaultFailure> {
     defer { context.invalidate() }
     guard isCurrent() else { return .failure(.cancelled) }
@@ -393,6 +397,18 @@ private final class IOSVaultStore {
         }
         guard isCurrent() else { return .failure(.cancelled) }
         return accepted ?? .failure(.cancelled)
+      case .phrase(let owner):
+        guard admission.isCurrent(admissionTicket), isCurrent() else { return .failure(.cancelled) }
+        let revealed = owner.withHandle { token in
+          IOSPhraseWords.reveal(deadline: owner.deadline, now: now) { output in
+            sessions.revealPhrase(token, UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes), output)
+          }
+        }
+        guard isCurrent(), admission.isCurrent(admissionTicket) else {
+          if case .success(let words)? = revealed { words.close() }
+          return .failure(.cancelled)
+        }
+        return revealed?.map { .phrase($0) } ?? .failure(.cancelled)
       case .addressVerify(let input):
         // The exact Rust address claim rejects a stale owner. Do not hold the
         // admission mutex through derivation or block main-thread cancellation.
@@ -641,6 +657,8 @@ private final class IOSVaultAnswers {
 
 protocol IOSVaultNativeSessions {
   func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult
+  func beginPhrase() -> SealPhraseBeginResult
+  func revealPhrase(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32
   func finish(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult
   func renderResponse(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult
   func abortDraft(_ token: SealNativeToken) -> UInt32
@@ -651,6 +669,10 @@ protocol IOSVaultNativeSessions {
 
 private struct IOSDirectVaultSessions: IOSVaultNativeSessions {
   func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult { seal_native_begin(binding) }
+  func beginPhrase() -> SealPhraseBeginResult { seal_phrase_reveal_begin() }
+  func revealPhrase(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
+    seal_vault_reveal_phrase(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
+  }
   func finish(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
     seal_native_finish(lease, protected.baseAddress, protected.count)
   }
@@ -714,6 +736,7 @@ final class IOSAccountCleanup {
 final class IOSVaultCoordinator {
   typealias Completion = (Result<IOSVaultDisplayBuffer?, IOSVaultFailure>) -> Void
   typealias ScanCompletion = (Result<IOSVaultScanHandleOwner, IOSVaultFailure>) -> Void
+  typealias PhraseCompletion = (Result<IOSPhraseWords, IOSVaultFailure>) -> Void
   typealias AddressCompletion = (Result<IOSAddressVerificationResult, IOSVaultFailure>) -> Void
   private typealias NativeCompletion = (Result<IOSVaultReadResult, IOSVaultFailure>) -> Void
 
@@ -752,6 +775,7 @@ final class IOSVaultCoordinator {
   private var operation: Operation?
   private var cleanupWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
   private var inactiveResetAttempted = false
+  private var retiringPhraseId: String?
 
   init(admission: IOSRustAdmission) {
     self.admission = admission
@@ -958,6 +982,50 @@ final class IOSVaultCoordinator {
     if !accepted { completion(.failure(.inactive)) }
   }
 
+  func revealPhrase(id: String, deadline: TimeInterval, conceal: @escaping (IOSVaultFailure) -> Void,
+                    completion: @escaping PhraseCompletion) {
+    precondition(Thread.isMainThread)
+    if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
+    let currentTime = now()
+    guard deadline.isFinite, deadline > currentTime, deadline - currentTime <= 120 else { completion(.failure(.expired)); return }
+    let failure: IOSVaultFailure? = admission.transitionWithTicket { admissionTicket in
+      guard let ticket = lifetime.reserve(deadline: deadline) else { return .inactive }
+      var begin = sessions.beginPhrase()
+      defer { withUnsafeMutableBytes(of: &begin) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+      let nonzero = withUnsafeBytes(of: begin.handle) { $0.contains(where: { $0 != 0 }) }
+      guard begin.status == 0, nonzero else {
+        lifetime.cancel(ticket)
+        // Only documented keyless rejection is safe to classify as not admitted.
+        // An ambiguous result never permits a global reset of another owner.
+        guard !nonzero, [UInt32(4), 7].contains(begin.status) else {
+          lifetime.latchCleanupFault(); return .storage
+        }
+        return begin.status == 4 ? .busy : .unavailable
+      }
+      let owner = IOSPhraseOwner(id: id, deadline: deadline, handle: &begin.handle, conceal: conceal)
+      read(ticket: ticket, intent: .phrase(owner), admissionTicket: admissionTicket,
+           reason: "Authenticate to view your recovery words.") { result in
+        switch result {
+        case .failure(let failure): completion(.failure(failure))
+        case .success(.phrase(let words)): completion(.success(words))
+        case .success: self.lifetime.latchCleanupFault(); completion(.failure(.storage))
+        }
+      }
+      return nil
+    }
+    if let failure { completion(.failure(failure)) }
+  }
+
+  func closePhrase(id: String, completion: @escaping (Result<Bool, IOSVaultFailure>) -> Void) {
+    precondition(Thread.isMainThread)
+    if let operation, case .read(.phrase(let owner)) = operation.intent, owner.id == id {
+      cleanupWaiters.append { completion($0.map { true }) }
+      retire(operation, failure: .cancelled)
+    } else if retiringPhraseId == id {
+      cleanupWaiters.append { completion($0.map { true }) }
+    } else { completion(hasCleanupFault ? .failure(.storage) : .success(false)) }
+  }
+
   func beginReviewScan(deadline: TimeInterval, completion: @escaping ScanCompletion) {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
@@ -1064,7 +1132,7 @@ final class IOSVaultCoordinator {
         admission: self.admission, admissionTicket: admissionTicket,
         isCurrent: { self.lifetime.isCurrent(ticket) },
         beginRead: { self.lifetime.beginProtectedRead(ticket) },
-        endRead: { self.lifetime.endProtectedRead(ticket) })
+        endRead: { self.lifetime.endProtectedRead(ticket) }, now: self.now)
       #if DEBUG
       if case .reviewScan = intent { self.beforeReviewDelivery?() }
       if case .addressVerify = intent { self.beforeAddressDelivery?() }
@@ -1095,7 +1163,9 @@ final class IOSVaultCoordinator {
     // response owner waits behind the privacy cover until active or cancelled.
     guard lifetime.commitIfActive(operation.ticket, { true }) == true else { return }
     switch result {
-    case .failure(let failure): retire(operation, failure: failure)
+    case .failure(let failure):
+      if case .read(.phrase) = operation.intent, failure == .storage { lifetime.latchCleanupFault() }
+      retire(operation, failure: failure)
     case .success(let response):
       operation.ready = nil
       operation.context?.invalidate()
@@ -1119,6 +1189,10 @@ final class IOSVaultCoordinator {
     self.operation = nil
     operation.timer?.cancel()
     operation.context?.invalidate()
+    if case .read(.phrase(let owner)) = operation.intent {
+      retiringPhraseId = owner.id
+      owner.conceal(failure ?? .cancelled)
+    }
     operation.response?.closePresentation()
     operation.response = nil
     if case .success(let ready)? = operation.ready { ready.closePresentation() }
@@ -1132,12 +1206,14 @@ final class IOSVaultCoordinator {
       if case .create(_, let answers) = operation.intent { answers.erase() }
       if case .read(.sign(let lease)) = operation.intent { lease.close() }
       if case .read(.addressVerify(let input)) = operation.intent { input.close() }
+      if case .read(.phrase(let owner)) = operation.intent { owner.close() }
       let exactReleased: Bool
       if case .read(.reviewScan(let owner)) = operation.intent { exactReleased = owner.close() }
       else { exactReleased = true }
       let verifiedRelease = exactReleased && released
       DispatchQueue.main.async {
         self.lifetime.finishCleanup(released: verifiedRelease)
+        if case .read(.phrase(let owner)) = operation.intent, self.retiringPhraseId == owner.id { self.retiringPhraseId = nil }
         self.notifyCleanupWaiters()
         if let failure { callback?(.failure(self.hasCleanupFault ? .storage : failure)) }
       }
@@ -1151,6 +1227,8 @@ final class IOSVaultCoordinator {
       // The accepted nonzero lease has exact provenance. InvalidLease proves
       // it is absent, including renderer cleanup or a newer owner; never reset.
       return lease.withToken { [UInt32(0), 5, 6].contains(sessions.abortSigning($0)) } ?? false
+    case .read(.phrase(let owner)):
+      return owner.withHandle { [UInt32(0), 2, 5].contains(sessions.cancelHandle($0)) } ?? false
     case .read(.exportAccount): break
     case .read(.reviewScan): return true
     case .read(.addressVerify(let input)):
@@ -1167,7 +1245,7 @@ final class IOSVaultCoordinator {
       case .failure(let failure): completion(.failure(failure))
       case .success(.created): completion(.success(nil))
       case .success(.display(let buffer)): completion(.success(buffer))
-      case .success(.reviewScan), .success(.address):
+      case .success(.reviewScan), .success(.address), .success(.phrase):
         self.lifetime.latchCleanupFault()
         completion(.failure(.storage))
       }

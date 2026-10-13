@@ -1,0 +1,91 @@
+import Darwin
+import Foundation
+
+/// One exclusively writable allocation crosses the C boundary and is shared
+/// with the native painter. No secret Data, array or complete phrase is made.
+final class IOSPhraseWords {
+  private let lock = NSLock()
+  private let pointer: UnsafeMutablePointer<UInt8>
+  private let deadline: TimeInterval
+  private let now: () -> TimeInterval
+  private var closed = false
+
+  private init(deadline: TimeInterval, now: @escaping () -> TimeInterval) {
+    self.deadline = deadline; self.now = now
+    pointer = .allocate(capacity: 48)
+    pointer.initialize(repeating: 0, count: 48)
+  }
+
+  static func reveal(deadline: TimeInterval, now: @escaping () -> TimeInterval,
+                     write: (UnsafeMutableBufferPointer<UInt8>) -> UInt32) -> Result<IOSPhraseWords, IOSVaultFailure> {
+    let words = IOSPhraseWords(deadline: deadline, now: now)
+    words.lock.lock()
+    let status = write(UnsafeMutableBufferPointer(start: words.pointer, count: 48))
+    let result: Result<IOSPhraseWords, IOSVaultFailure>
+    if status == 0 {
+      if !(0..<24).allSatisfy({ words.index($0) < 2048 }) { result = .failure(.storage) }
+      else if now() >= deadline { result = .failure(.expired) }
+      else { result = .success(words) }
+    } else if ![UInt32(1), 2, 4, 5, 7, 9].contains(status) ||
+                !(0..<48).allSatisfy({ words.pointer[$0] == 0 }) { result = .failure(.storage) }
+    else { result = .failure(status == 5 ? .expired : (status == 4 ? .busy : .native)) }
+    if case .failure = result { words.eraseLocked() }
+    words.lock.unlock()
+    return result
+  }
+
+  func wordIndex(at position: Int) -> Int? {
+    lock.lock(); defer { lock.unlock() }
+    guard !closed else { return nil }
+    guard now() < deadline else { eraseLocked(); return nil }
+    return (0..<24).contains(position) ? index(position) : nil
+  }
+  private func index(_ position: Int) -> Int { Int(pointer[position * 2]) * 256 + Int(pointer[position * 2 + 1]) }
+  private func eraseLocked() { closed = true; _ = memset_s(pointer, 48, 0, 48) }
+  func close() { lock.lock(); eraseLocked(); lock.unlock() }
+  deinit { close(); pointer.deallocate() }
+}
+
+/// Cancellation borrows only an exact opaque handle. The serial worker erases
+/// the retained handle after any in-flight protected read has drained.
+final class IOSPhraseOwner {
+  let id: String
+  let deadline: TimeInterval
+  let conceal: (IOSVaultFailure) -> Void
+  private let lock = NSLock()
+  private var handle: SealNativeToken
+  private var closed = false
+  init(id: String, deadline: TimeInterval, handle: inout SealNativeToken, conceal: @escaping (IOSVaultFailure) -> Void) {
+    self.id = id; self.deadline = deadline; self.handle = handle; self.conceal = conceal
+    withUnsafeMutableBytes(of: &handle) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+  }
+  func withHandle<T>(_ body: (SealNativeToken) -> T) -> T? {
+    lock.lock()
+    if closed { lock.unlock(); return nil }
+    var borrowed = handle
+    lock.unlock()
+    defer { withUnsafeMutableBytes(of: &borrowed) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+    return body(borrowed)
+  }
+  func close() {
+    lock.lock(); closed = true
+    withUnsafeMutableBytes(of: &handle) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+    lock.unlock()
+  }
+  deinit { close() }
+}
+
+enum IOSRecoveryDictionary {
+  static func load() throws -> [String] {
+    let result = seal_vault_dictionary()
+    defer { seal_mobile_free(result.response) }
+    guard result.status == 0, let pointer = result.response.data, (1...20 * 1024).contains(result.response.len),
+          let text = String(bytes: UnsafeBufferPointer(start: pointer, count: result.response.len), encoding: .ascii), text.last == "\n"
+    else { throw IOSVaultFailure.native }
+    let words = text.dropLast().split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    guard words.count == 2048, Set(words).count == 2048, words == words.sorted(),
+          words.allSatisfy({ (1...8).contains($0.utf8.count) && $0.utf8.allSatisfy { (97...122).contains($0) } })
+    else { throw IOSVaultFailure.native }
+    return words
+  }
+}

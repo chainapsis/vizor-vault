@@ -71,6 +71,23 @@ ADDRESS_TESTS = [f"VaultTests/{name}()" for name in (
     "testAddressStopCompletionAfterLifecycleInvalidationCannotDeliverAcceptance",
 )]
 
+PHRASE_TESTS = [f"VaultTests/{name}()" for name in (
+    "testProtectedPhraseReadUsesFreshContextsExactOwnerAndOnlyIndividualIndices",
+    "testPhraseDenialRetiresExactOwnerWithoutReadingWordsOrReset",
+    "testPhraseConcealPrecedesErasureAndExactCancellation",
+    "testPhraseExpectedAuthenticationHandoffWaitsForActiveDelivery",
+    "testPhraseBackgroundDuringAuthBlocksReplacementUntilWorkerDrainAndRejectsLateRead",
+    "testPhraseCancellationDuringNativeWriteErasesLateBufferBeforeDrain",
+    "testPhraseDeadlineBeforeReadAfterDerivationAndDuringPresentationNeverRefreshes",
+    "testPhraseKnownBeginRejectionDoesNotAccessKeychainOrResetAnotherOwner",
+    "testPhraseAmbiguousBeginLatchesFaultWithoutGlobalResetOrKeyAccess",
+    "testPhraseMalformedOutputAndUnknownCancellationBlockFurtherCustody",
+    "testStalePhraseCloseDoesNotCancelOrJoinReplacementOrAccountOwner",
+    "testPhraseNativeAllocationIsZeroedOnCloseDeadlineAndMalformedWriter",
+    "testPhrasePublicationRechecksCaptureAfterRenderingBeforeUnshielding",
+    "testNativePhraseChannelUsesExactIdsBlocksResetAndRepliesAfterDismissal",
+)]
+
 
 def attachment(bundle, test, pattern, maximum):
     with tempfile.TemporaryDirectory(prefix="seal-ios-vault-verification-") as temporary:
@@ -116,7 +133,7 @@ def main():
     assert summary["expectedFailures"] == 0 and summary["skippedTests"] == 0
     devices = summary["devicesAndConfigurations"]
     assert devices and all(item["device"]["platform"] == "iOS Simulator" for item in devices)
-    for test in SIGNING_TESTS + SCAN_TESTS + ADDRESS_TESTS:
+    for test in SIGNING_TESTS + SCAN_TESTS + ADDRESS_TESTS + PHRASE_TESTS:
         details = json.loads(subprocess.check_output([
             "xcrun", "xcresulttool", "get", "test-results", "test-details", "--path", str(bundle),
             "--test-id", test, "--compact",
@@ -133,7 +150,7 @@ def main():
     (ROOT / "artifacts/ios-native-vault-verification.json").write_text(json.dumps({
         "result": "passed", "xcresult": str(bundle), "test": TEST,
         "passed_tests": summary["passedTests"], "required_signing_tests": SIGNING_TESTS,
-        "required_address_tests": ADDRESS_TESTS,
+        "required_address_tests": ADDRESS_TESTS, "required_phrase_tests": PHRASE_TESTS,
         "devices": [item["device"] for item in devices],
         "response_sha256": hashlib.sha256(response).hexdigest(),
         "scope": "actual Swift/native BIP39 recovery and signing with a test-target-only synthetic Keychain; independent original-PCZT verification; no OS authentication, whole-app E2E or physical custody claim",
