@@ -85,22 +85,38 @@ internal interface VaultNativeSessions {
     fun reset(): Boolean
 }
 
+internal class VaultBeginRejection(status: Int) : Exception("native_begin_rejected") {
+    val code = when (status) {
+        1, 2, 3 -> VaultFailureCode.NATIVE
+        4 -> VaultFailureCode.BUSY
+        5 -> VaultFailureCode.EXPIRED
+        7 -> VaultFailureCode.UNAVAILABLE
+        else -> throw IllegalArgumentException("Unknown native begin status")
+    }
+}
+
 private object DirectVaultNativeSessions : VaultNativeSessions {
     override fun begin(binding: ByteArray): ByteArray {
-        if (binding.size != 128) throw VaultFailure(VaultFailureCode.NATIVE)
-        val packet = NativeBridge.beginNativeOperation(binding)
-        try {
-            if (packet.size < 4) throw VaultFailure(VaultFailureCode.NATIVE)
-            val status = ByteBuffer.wrap(packet).int
-            if (status != 0) throw VaultFailure(if (status == 5) VaultFailureCode.EXPIRED else VaultFailureCode.NATIVE)
-            if (packet.size != 36) throw VaultFailure(VaultFailureCode.NATIVE)
-            return packet.copyOfRange(4, 36)
-        } finally { packet.fill(0) }
+        if (binding.size != 128) throw VaultBeginRejection(1)
+        return consumeNativeBeginPacket(NativeBridge.beginNativeOperation(binding))
     }
     override fun status(lease: ByteArray) = NativeBridge.nativeOperationStatus(lease)
     override fun abortSigning(lease: ByteArray, reason: Int) = NativeBridge.abortNativeOperation(lease, reason)
     override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
     override fun reset() = NativeBridge.resetOwner()
+}
+
+internal fun consumeNativeBeginPacket(packet: ByteArray): ByteArray {
+    try {
+        if (packet.size != 36) throw VaultFailure(VaultFailureCode.NATIVE)
+        val status = ByteBuffer.wrap(packet).int
+        if (status != 0) {
+            if ((4 until packet.size).any { packet[it] != 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
+            throw VaultBeginRejection(status)
+        }
+        if ((4 until packet.size).all { packet[it] == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
+        return packet.copyOfRange(4, 36)
+    } finally { packet.fill(0) }
 }
 
 /// Native product UI owns this coordinator. Flutter can never supply a secret,
@@ -244,27 +260,35 @@ internal class AndroidVaultCoordinator(
         start(Intent.AccountExport, completion)
     }
 
-    fun finishSigning(binding: ByteArray, completion: (Result<ByteArray?>) -> Unit) {
+    fun finishSigning(binding: ByteArray, deadline: Long, completion: (Result<ByteArray?>) -> Unit) {
         scheduler.requireMain()
         if (cleanupFault) { completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return }
         if (isBusy) { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
+        if (binding.size != 128) { completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE))); return }
+        val now = scheduler.now()
+        if (deadline <= now || deadline - now > 120_000) {
+            completion(Result.failure(VaultFailure(VaultFailureCode.EXPIRED))); return
+        }
         var ticket: AndroidVaultLifetime.Ticket? = null
         var beginAttempted = false
         val intent = try {
             admission.transition {
-                ticket = lifetime.reserve(scheduler.now() + 120_000)
+                ticket = lifetime.reserve(deadline)
                 onCustodyAdmission()
+                lifetime.requireActive(ticket!!)
                 beginAttempted = true
                 Intent.Sign(sessions.begin(binding))
             }
         } catch (failure: Exception) {
             ticket?.let { lifetime.cancel(it) }
-            // A bridge failure may occur after Rust consumed the review but
-            // before Kotlin received its lease. Confirm reset in that case.
-            if (beginAttempted && !admission.transition { runCatching { sessions.reset() }.getOrDefault(false) }) {
-                cleanupFault = true
-            }
-            completion(Result.failure(if (cleanupFault) VaultFailure(VaultFailureCode.STORAGE) else stableFailure(failure)))
+            // A known rejection grants no lease. An ambiguous JNI result has no
+            // exact abort identity; block custody rather than reset another owner.
+            if (beginAttempted && failure !is VaultBeginRejection) cleanupFault = true
+            completion(Result.failure(when {
+                cleanupFault -> VaultFailure(VaultFailureCode.STORAGE)
+                failure is VaultBeginRejection -> VaultFailure(failure.code)
+                else -> stableFailure(failure)
+            }))
             return
         }
         start(intent, completion, ticket)

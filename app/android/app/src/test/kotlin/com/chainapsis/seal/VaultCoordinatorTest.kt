@@ -1,5 +1,6 @@
 package com.chainapsis.seal
 
+import java.nio.ByteBuffer
 import java.nio.file.Path
 import javax.crypto.Cipher
 import org.junit.Assert.*
@@ -80,12 +81,14 @@ private class SyntheticVaultSessions : VaultNativeSessions {
     var resetSucceeds = true
     var resets = 0
     var beginThrows = false
+    var beginRejection: Int? = null
     var hiddenOwner = false
     val abortedDrafts = mutableListOf<ByteArray>()
     val abortedLeases = mutableListOf<ByteArray>()
     override fun begin(binding: ByteArray): ByteArray {
         check(binding.size == 128)
         begins++
+        beginRejection?.let { throw VaultBeginRejection(it) }
         hiddenOwner = true
         if (beginThrows) throw VaultFailure(VaultFailureCode.NATIVE)
         return ByteArray(32) { begins.toByte() }
@@ -155,6 +158,31 @@ class VaultCoordinatorTest {
     }
 
     private fun fixture() = Fixture(temporary.newFolder().toPath())
+
+    @Test fun nativeBeginPacketCopiesOnlyAnExactSuccessAndErasesInput() {
+        val lease = ByteArray(32) { (it + 1).toByte() }
+        val packet = ByteBuffer.allocate(36).putInt(0).put(lease).array()
+        assertArrayEquals(lease, consumeNativeBeginPacket(packet))
+        assertTrue(packet.all { it == 0.toByte() })
+        for (status in listOf(1, 2, 3, 4, 5, 7)) {
+            val failure = ByteBuffer.allocate(36).putInt(status).put(ByteArray(32)).array()
+            assertThrows(VaultBeginRejection::class.java) { consumeNativeBeginPacket(failure) }
+            assertTrue(failure.all { it == 0.toByte() })
+        }
+    }
+
+    @Test fun malformedOrUnknownBeginPacketIsNeverAStableRejection() {
+        val packets = listOf(ByteArray(0), ByteArray(4), ByteArray(35), ByteArray(36), ByteArray(37),
+            ByteBuffer.allocate(36).putInt(2).put(ByteArray(32) { 1 }).array(),
+            ByteBuffer.allocate(36).putInt(9).put(ByteArray(32)).array(),
+            ByteBuffer.allocate(36).putInt(100).put(ByteArray(32)).array())
+        for (packet in packets) {
+            val failure = runCatching { consumeNativeBeginPacket(packet) }.exceptionOrNull()
+            assertNotNull(failure)
+            assertFalse(failure is VaultBeginRejection)
+            assertTrue(packet.all { it == 0.toByte() })
+        }
+    }
 
     private fun acknowledgeReview(f: Fixture, id: String = "ab".repeat(32)) {
         var result: Result<Boolean>? = null
@@ -320,14 +348,14 @@ class VaultCoordinatorTest {
     @Test fun signedResponseRetainsOwnerUntilExplicitDiscardWithoutSecondCompletion() {
         val f = fixture()
         f.existingVault()
-        f.coordinator.finishSigning(ByteArray(128)) { f.results.add(it) }
+        f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) { f.results.add(it) }
         f.scheduler.drain()
         f.success()
         assertArrayEquals(byteArrayOf(0xa1.toByte(), 0x02), f.results.single().getOrThrow())
         assertEquals(1, f.native.signatures)
         assertTrue(f.coordinator.isBusy)
         var rejected: Result<ByteArray?>? = null
-        f.coordinator.finishSigning(ByteArray(128)) { rejected = it }
+        f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) { rejected = it }
         assertEquals(VaultFailureCode.BUSY, (rejected!!.exceptionOrNull() as VaultFailure).code)
         var discarded: Result<Unit>? = null
         f.coordinator.discardResponse { discarded = it }
@@ -342,7 +370,7 @@ class VaultCoordinatorTest {
     @Test fun timeoutDiscardsCompletedResponseAndNeverExportsTwice() {
         val f = fixture()
         f.existingVault()
-        f.coordinator.finishSigning(ByteArray(128)) { f.results.add(it) }
+        f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) { f.results.add(it) }
         f.scheduler.drain()
         f.success()
         f.scheduler.timers.single().fire()
@@ -358,7 +386,7 @@ class VaultCoordinatorTest {
         val f = fixture()
         f.existingVault()
         f.sessions.leaseStatus = 5
-        f.coordinator.finishSigning(ByteArray(128)) { f.results.add(it) }
+        f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) { f.results.add(it) }
         f.scheduler.drain()
         assertEquals(VaultFailureCode.EXPIRED, f.failure())
         assertTrue(f.auth.prompts.isEmpty())
@@ -840,7 +868,7 @@ class VaultCoordinatorTest {
     @Test fun signingDisplayIsErasedImmediatelyOnStop() {
         val f = fixture()
         f.existingVault()
-        f.coordinator.finishSigning(ByteArray(128)) { f.results.add(it) }
+        f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) { f.results.add(it) }
         f.scheduler.drain()
         f.success()
         val displayed = f.results.single().getOrThrow()!!
@@ -900,7 +928,7 @@ class VaultCoordinatorTest {
     @Test fun unconfirmedAuthorizingLeaseAbortIsNotReportedAsCleanDenial() {
         val f = fixture()
         f.existingVault()
-        f.coordinator.finishSigning(ByteArray(128)) { f.results.add(it) }
+        f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) { f.results.add(it) }
         f.scheduler.drain()
         f.sessions.abortStatus = 9
         f.sessions.resetSucceeds = false
@@ -913,7 +941,7 @@ class VaultCoordinatorTest {
     @Test fun respondedLeaseCleanupFailureIsReportedAndDisplayErased() {
         val f = fixture()
         f.existingVault()
-        f.coordinator.finishSigning(ByteArray(128)) { f.results.add(it) }
+        f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) { f.results.add(it) }
         f.scheduler.drain()
         f.success()
         f.sessions.abortThrows = true
@@ -928,40 +956,114 @@ class VaultCoordinatorTest {
         assertEquals(VaultFailureCode.STORAGE, (f.results.last().exceptionOrNull() as VaultFailure).code)
     }
 
-    @Test fun failedBeginAfterNativeTransitionRequiresResetBeforeRetry() {
+    @Test fun ambiguousBeginBlocksRetryWithoutResettingAnUnknownOwner() {
         val f = fixture()
         f.existingVault()
         f.sessions.beginThrows = true
-        f.coordinator.finishSigning(ByteArray(128)) { f.results.add(it) }
-        assertEquals(VaultFailureCode.NATIVE, f.failure())
-        assertEquals(1, f.sessions.resets)
-        assertFalse(f.sessions.hiddenOwner)
+        f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) { f.results.add(it) }
+        assertEquals(VaultFailureCode.STORAGE, f.failure())
+        assertEquals(0, f.sessions.resets)
+        assertTrue(f.sessions.hiddenOwner)
         assertFalse(f.coordinator.isBusy)
         f.sessions.beginThrows = false
-        f.coordinator.finishSigning(ByteArray(128)) { f.results.add(it) }
+        f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) { f.results.add(it) }
         f.scheduler.drain()
-        f.success()
-        assertTrue(f.results.last().isSuccess)
+        assertEquals(VaultFailureCode.STORAGE, (f.results.last().exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.auth.prompts.isEmpty())
+        assertEquals(1, f.sessions.begins)
     }
 
     @Test fun unconfirmedFailedBeginReportsStorageFaultAndBlocksCustody() {
         val f = fixture()
         f.sessions.beginThrows = true
         f.sessions.resetSucceeds = false
-        f.coordinator.finishSigning(ByteArray(128)) { f.results.add(it) }
+        f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) { f.results.add(it) }
         assertEquals(VaultFailureCode.STORAGE, f.failure())
         assertTrue(f.sessions.hiddenOwner)
         f.coordinator.exportAccount { f.results.add(it) }
         assertEquals(VaultFailureCode.STORAGE, (f.results.last().exceptionOrNull() as VaultFailure).code)
         assertEquals(1, f.sessions.begins)
-        assertEquals(1, f.sessions.resets)
+        assertEquals(0, f.sessions.resets)
+    }
+
+    @Test fun knownBeginRejectionsPreserveOtherNativeOwnershipAndReleaseTheTicket() {
+        for ((status, code) in listOf(1 to VaultFailureCode.NATIVE, 2 to VaultFailureCode.NATIVE,
+            3 to VaultFailureCode.NATIVE, 4 to VaultFailureCode.BUSY,
+            5 to VaultFailureCode.EXPIRED, 7 to VaultFailureCode.UNAVAILABLE)) {
+            val f = fixture()
+            f.existingVault()
+            f.sessions.hiddenOwner = true
+            f.sessions.beginRejection = status
+            f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) { f.results.add(it) }
+            assertEquals(code, f.failure())
+            assertEquals(0, f.sessions.resets)
+            assertTrue(f.sessions.hiddenOwner)
+            assertFalse(f.coordinator.hasCleanupFault)
+            assertFalse(f.coordinator.isBusy)
+            assertTrue(f.auth.prompts.isEmpty())
+            f.sessions.beginRejection = null
+            f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) { f.results.add(it) }
+            f.scheduler.drain()
+            f.success()
+            assertTrue(f.results.last().isSuccess)
+        }
+    }
+
+    @Test fun invalidSigningDeadlineOrBindingDoesNotBeginOrPrompt() {
+        for (remaining in listOf(-1L, 0L, 120_001L, Long.MAX_VALUE - 100)) {
+            val f = fixture()
+            f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + remaining) { f.results.add(it) }
+            assertEquals(VaultFailureCode.EXPIRED, f.failure())
+            assertEquals(0, f.sessions.begins)
+            assertTrue(f.auth.prompts.isEmpty())
+            assertFalse(f.coordinator.isBusy)
+        }
+        for (size in listOf(0, 127, 129)) {
+            val f = fixture()
+            f.coordinator.finishSigning(ByteArray(size), f.scheduler.now() + 50) { f.results.add(it) }
+            assertEquals(VaultFailureCode.NATIVE, f.failure())
+            assertEquals(0, f.sessions.begins)
+            assertEquals(0, f.sessions.resets)
+        }
+    }
+
+    @Test fun originalSigningDeadlineExpiresDuringAuthenticationWithoutUiTimer() {
+        val f = fixture()
+        f.existingVault()
+        val deadline = f.scheduler.now() + 50
+        f.coordinator.finishSigning(ByteArray(128), deadline) { f.results.add(it) }
+        f.scheduler.drain()
+        assertEquals(50L, f.scheduler.timers.single().milliseconds)
+        f.scheduler.clock = deadline
+        f.success()
+        assertEquals(VaultFailureCode.EXPIRED, f.failure())
+        assertEquals(0, f.native.signatures)
+        assertEquals(1, f.sessions.abortedLeases.size)
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun responseAfterOriginalSigningDeadlineIsWithheldWithoutUiTimer() {
+        val f = fixture()
+        f.existingVault()
+        val deadline = f.scheduler.now() + 50
+        f.coordinator.finishSigning(ByteArray(128), deadline) { f.results.add(it) }
+        f.scheduler.drain()
+        f.auth.prompts.single().let { it.success(it.cipher) }
+        f.scheduler.workerOne()
+        assertEquals(1, f.native.signatures)
+        assertTrue(f.results.isEmpty())
+        f.scheduler.clock = deadline
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.EXPIRED, f.failure())
+        assertEquals(1, f.sessions.abortedLeases.size)
+        assertFalse(f.coordinator.isBusy)
     }
 
     @Test fun invalidNativeLeaseIsNotMisreportedAsExpiry() {
         val f = fixture()
         f.existingVault()
         f.sessions.leaseStatus = 6
-        f.coordinator.finishSigning(ByteArray(128)) { f.results.add(it) }
+        f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) { f.results.add(it) }
         f.scheduler.drain()
         assertEquals(VaultFailureCode.NATIVE, f.failure())
         assertTrue(f.auth.prompts.isEmpty())
@@ -998,7 +1100,7 @@ class VaultCoordinatorTest {
     @Test fun rejectedRecoverySubmissionDoesNotCancelPreexistingResponse() {
         val f = fixture()
         f.existingVault()
-        f.coordinator.finishSigning(ByteArray(128)) { f.results.add(it) }
+        f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) { f.results.add(it) }
         f.scheduler.drain()
         f.success()
         val displayed = f.results.single().getOrThrow()!!

@@ -111,6 +111,7 @@ class RecoveryInstrumentation : Instrumentation() {
             report.putBoolean("nativeReviewScanTransfer", true)
 
             val request = targetContext.assets.open("native-vault/request.cbor").use { it.readBytes() }
+            val signingDeadline = android.os.SystemClock.elapsedRealtime() + 120_000
             lateinit var review: JSONObject
             mainNow {
                 val command = JSONObject().put("op", "open").put("account", hex(expected)).put("request", hex(request))
@@ -122,7 +123,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 .flatMap { decodeHex(review.getString(it)).toList() }.toByteArray()
             var response: ByteArray? = null
             stage = "native signing"
-            mainNow { activity.nativeVault.finishSigning(binding) { response = it.getOrThrow() } }
+            mainNow { activity.nativeVault.finishSigning(binding, signingDeadline) { response = it.getOrThrow() } }
             binding.fill(0)
             allow(activity)
             await { response != null }

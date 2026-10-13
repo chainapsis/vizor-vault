@@ -799,16 +799,34 @@ final class IOSVaultCoordinator {
     return true
   }
 
-  func finishSigning(binding: SealNativeBinding, completion: @escaping Completion) {
+  func finishSigning(binding: SealNativeBinding, deadline: TimeInterval, completion: @escaping Completion) {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
+    let currentTime = now()
+    guard deadline.isFinite, deadline > currentTime, deadline - currentTime <= 120 else {
+      completion(.failure(.expired)); return
+    }
     let failure: IOSVaultFailure? = admission.transitionWithTicket { admissionTicket in
-      guard let ticket = lifetime.reserve(deadline: now() + 120) else { return .inactive }
+      guard let ticket = lifetime.reserve(deadline: deadline) else { return .inactive }
       let lease = sessions.begin(binding)
+      let emptyToken = withUnsafeBytes(of: lease.lease.bytes) { $0.allSatisfy { $0 == 0 } }
+      if (lease.status == 0 && emptyToken) || (lease.status != 0 && !emptyToken) {
+        lifetime.cancel(ticket)
+        lifetime.latchCleanupFault()
+        return .storage
+      }
       guard lease.status == 0 else {
         lifetime.cancel(ticket)
-        if !sessions.reset() { lifetime.latchCleanupFault(); return .storage }
-        return lease.status == 5 ? .expired : .native
+        switch lease.status {
+        case 1, 2, 3: return .native
+        case 4: return .busy
+        case 5: return .expired
+        case 7: return .unavailable
+        default:
+          // Without an exact lease, uncertain ownership cannot justify reset.
+          lifetime.latchCleanupFault()
+          return .storage
+        }
       }
       read(ticket: ticket, intent: .sign(lease.lease),
            admissionTicket: admissionTicket,
