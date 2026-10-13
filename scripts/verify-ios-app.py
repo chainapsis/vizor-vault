@@ -76,12 +76,21 @@ def verify_test_result(summary, tests, simulator):
 def verify_native_evidence(evidence):
     if set(evidence) != {"schema", "captures", "addressCaptures", "nativeCreations", "protectedReads", "cameraAuthorization"} or evidence["schema"] != "seal.ios-app-review.v1":
         raise RuntimeError("Invalid iOS app evidence schema")
-    for key, value in {"nativeCreations": 1, "protectedReads": 9, "cameraAuthorization": 3}.items():
+    for key, value in {"nativeCreations": 1, "protectedReads": 13, "cameraAuthorization": 3}.items():
         if type(evidence[key]) is not int or evidence[key] != value:
             raise RuntimeError("Expected native creation, fresh protected reads and authorized camera")
     checkers = runpy.run_path(str(ROOT / "scripts/verify-android-recovery.py"))
     checkers["verify_native_review_captures"](evidence["captures"])
     checkers["verify_native_address_captures"](evidence["addressCaptures"])
+
+
+def verify_phrase_cases(cases):
+    if not isinstance(cases, dict) or set(cases) != {"syntheticOnly", "cases", "wordCounts"} or cases["syntheticOnly"] is not True:
+        raise RuntimeError("Invalid native phrase UI evidence")
+    if cases["cases"] != ["denied", "fourPages", "hide", "background"]:
+        raise RuntimeError("Missing native phrase UI cases")
+    if cases["wordCounts"] != [6, 6, 6, 6] or any(type(count) is not int for count in cases["wordCounts"]):
+        raise RuntimeError("Phrase pages must contain exactly six native words")
 
 
 def main():
@@ -181,6 +190,13 @@ def main():
         if not capture.startswith(b"\x89PNG\r\n\x1a\n"):
             raise RuntimeError("Address app capture is not PNG")
         (current / f"address-{name}.png").write_bytes(capture)
+    phrase_pixels = export_attachment(result, REQUIRED_TEST, "*app-phrase-view*", 16 * 1024 * 1024)
+    if not phrase_pixels.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise RuntimeError("Native phrase app capture is not PNG")
+    (current / "phrase-view.png").write_bytes(phrase_pixels)
+    phrase_cases = export_attachment(result, REQUIRED_TEST, "*app-phrase-cases*", 4096)
+    verify_phrase_cases(json.loads(phrase_cases))
+    (current / "phrase-cases.json").write_bytes(phrase_cases)
     run(["swift", ROOT / "scripts/decode-qr-raster.swift", signed_qr], timeout=180)
     run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-response-frames",
          signed_qr / "decoded-frames.json", app_response], timeout=180)
@@ -205,6 +221,11 @@ def main():
                            "native address purpose and stop acknowledgement before fresh protected read",
                            "actual Flutter address authentication denial then external, internal-change and not-owned results",
                            "full canonical address and fixed profile displayed before hidden ACK and locked Home"]
+    report["verified"] += ["deliberate Flutter phrase warning and fresh native authentication denial",
+                           "four native pages with exactly six public-fixture words each; no text input",
+                           "Done, hide and actual Simulator Home/background/return conceal words before closure"]
+    report["phraseCaptureSha256"] = hashlib.sha256(phrase_pixels).hexdigest()
+    report["phraseCases"] = str((current / "phrase-cases.json").relative_to(ROOT))
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     print("iOS Flutter recovery, account, review and signing/response QR passed; synthetic custody and injected UR frames only.")
     print(f"Evidence: {output / 'report.json'}")

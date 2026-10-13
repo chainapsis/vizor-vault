@@ -114,6 +114,49 @@ final class AppFlowUITests: XCTestCase {
       wait("Vault locked")
       XCTAssertFalse(element("Full address").exists)
     }
+    tap("Security")
+    tap("View recovery words")
+    wait("View in private")
+    let consent = "I am in a private place and will keep these words secret"
+    tap(consent); tap("Authenticate to view words"); authenticate("Deny")
+    wait("Phrase viewing cancelled.")
+    var pageCounts: [Int] = []
+    tap(consent); tap("Authenticate to view words"); authenticate("Allow")
+    for page in 0..<4 {
+      wait("Your recovery words")
+      reveal("Words \(page * 6 + 1)–\(page * 6 + 6) of 24")
+      let words = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", "^Recovery word [0-9]+$"))
+      XCTAssertEqual(words.count, 6)
+      pageCounts.append(words.count)
+      for position in page * 6..<(page * 6 + 6) {
+        let word = words.matching(NSPredicate(format: "label == %@", "Recovery word \(position + 1)")).firstMatch
+        XCTAssertTrue(word.exists)
+        XCTAssertEqual(word.value as? String, position == 23 ? "art" : "abandon")
+      }
+      XCTAssertEqual(app.textFields.count, 0); XCTAssertEqual(app.textViews.count, 0)
+      if page == 0 {
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "app-phrase-view.png"; screenshot.lifetime = .keepAlways; add(screenshot)
+      }
+      tap(page < 3 ? "Next words" : "Done viewing")
+    }
+    wait("Recovery words hidden.")
+    XCTAssertFalse(element("Your recovery words").exists)
+    tap(consent); tap("Authenticate to view words"); authenticate("Allow")
+    wait("Your recovery words"); tap("Hide recovery words")
+    wait("Recovery words hidden.")
+    tap(consent); tap("Authenticate to view words"); authenticate("Allow")
+    wait("Your recovery words")
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
+    app.activate()
+    wait("Phrase viewing cancelled.")
+    XCTAssertFalse(element("Your recovery words").exists)
+    let phraseCases = try JSONSerialization.data(withJSONObject: ["syntheticOnly": true,
+      "cases": ["denied", "fourPages", "hide", "background"], "wordCounts": pageCounts], options: [.sortedKeys])
+    let record = XCTAttachment(data: phraseCases, uniformTypeIdentifier: "public.json")
+    record.name = "app-phrase-cases.json"; record.lifetime = .keepAlways; add(record)
+    tap("Close phrase viewing"); wait("Security")
   }
 
   private func word(_ last: Bool) {

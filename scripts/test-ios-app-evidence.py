@@ -63,13 +63,27 @@ class AppEvidenceTests(unittest.TestCase):
 
     def test_wrong_or_boolean_custody_counts_are_rejected_before_capture_verification(self):
         evidence = {"schema": "seal.ios-app-review.v1", "captures": [], "addressCaptures": [], "nativeCreations": True,
-                    "protectedReads": 9, "cameraAuthorization": 3}
+                    "protectedReads": 13, "cameraAuthorization": 3}
         for key, value in (("nativeCreations", True), ("nativeCreations", 0),
-                           ("protectedReads", True), ("protectedReads", 8), ("protectedReads", 10),
+                           ("protectedReads", True), ("protectedReads", 12), ("protectedReads", 14),
                            ("cameraAuthorization", True), ("cameraAuthorization", 0)):
             invalid = {**evidence, "nativeCreations": 1, key: value}
             with self.subTest(key=key, value=value), self.assertRaises(RuntimeError):
                 LANE["verify_native_evidence"](invalid)
+
+    def test_phrase_pages_cases_and_synthetic_marker_are_strict(self):
+        valid = {"syntheticOnly": True, "cases": ["denied", "fourPages", "hide", "background"], "wordCounts": [6, 6, 6, 6]}
+        LANE["verify_phrase_cases"](valid)
+        for mutation in ("missing", "reorder", "bool_count", "short_page", "marker", "words"):
+            cases = copy.deepcopy(valid)
+            if mutation == "missing": cases["cases"].pop()
+            elif mutation == "reorder": cases["cases"].reverse()
+            elif mutation == "bool_count": cases["wordCounts"][0] = True
+            elif mutation == "short_page": cases["wordCounts"][3] = 5
+            elif mutation == "marker": cases["syntheticOnly"] = 1
+            else: cases["words"] = []
+            with self.subTest(mutation=mutation), self.assertRaises(RuntimeError):
+                LANE["verify_phrase_cases"](cases)
 
     def test_address_capture_requires_exact_vector_order_distinct_handles_and_real_boolean_stop(self):
         fixture = json.loads((ADDRESS_LANE["ROOT"] / "fixtures/native-vault/receive-addresses.json").read_text())
