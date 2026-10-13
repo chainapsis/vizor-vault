@@ -45,6 +45,22 @@ internal class SyntheticVaultKeys : VaultKeys {
     }
 }
 
+internal class SyntheticVaultExpectations(var profile: AndroidVaultProfile? = null) : VaultExpectations {
+    var readFailure: VaultFailureCode? = null
+    var commitFailure = false
+    var failAfterWrite = false
+    override fun read(): AndroidVaultProfile? {
+        readFailure?.let { throw VaultFailure(it) }
+        return profile
+    }
+    override fun commitNew(profile: AndroidVaultProfile) {
+        if (commitFailure) throw VaultFailure(VaultFailureCode.STORAGE)
+        if (this.profile != null) throw VaultFailure(VaultFailureCode.STORAGE)
+        this.profile = profile
+        if (failAfterWrite) throw VaultFailure(VaultFailureCode.STORAGE)
+    }
+}
+
 internal fun syntheticReceiveAddress() = "utest1fvzgk52v3fykp5lxcm6vcwxwwy0saa2wmfx98y32jxh2rsflug44ehs99n25fupfh5h823w69epmzq52qjrg7g2yk4agf9dnxg3tnue6".encodeToByteArray()
 
 internal class SyntheticVaultNative : VaultNativeAccess {
@@ -136,7 +152,8 @@ class VaultStoreTest {
     private class Fixture(path: Path, val blobs: VaultBlobs = jvmVaultBlobs(path)) {
         val keys = SyntheticVaultKeys()
         val native = SyntheticVaultNative()
-        val store = AndroidVaultStore(keys, blobs, native)
+        val expectations = SyntheticVaultExpectations()
+        val store = AndroidVaultStore(keys, blobs, native, expectations)
         val lifetime = AndroidVaultLifetime().also { it.resume() }
         var ticket = lifetime.reserve()
 
@@ -148,6 +165,43 @@ class VaultStoreTest {
     }
 
     private fun fixture() = Fixture(temporary.newFolder().toPath())
+
+    @Test fun failedExpectationCommitPreservesPublishedCustodyAndRefusesReplacement() {
+        for (afterWrite in listOf(false, true)) {
+            val f = fixture()
+            f.expectations.commitFailure = !afterWrite
+            f.expectations.failAfterWrite = afterWrite
+            fails(VaultFailureCode.STORAGE) { f.create() }
+            assertTrue(f.blobs.contains())
+            assertNotNull(f.keys.current)
+            assertEquals(0, f.keys.deleted)
+            fails(VaultFailureCode.ALREADY_EXISTS) { f.store.prepareCreation(AndroidVaultProfile.TEE) }
+            if (!afterWrite) fails(VaultFailureCode.MISSING) { f.store.prepareAccountExport() }
+            assertEquals(0, f.native.exports)
+        }
+    }
+
+    @Test fun badOrChangedExpectationBlocksProtectedReadBeforeNativeUse() {
+        val f = fixture()
+        f.create()
+        val original = f.blobs.read()
+        for (code in listOf(VaultFailureCode.CORRUPT, VaultFailureCode.UNAVAILABLE)) {
+            f.expectations.readFailure = code
+            fails(code) { f.store.prepareAccountExport() }
+            fails(code) { f.store.prepareCreation(AndroidVaultProfile.STRONGBOX) }
+        }
+        f.expectations.readFailure = null
+        f.expectations.profile = AndroidVaultProfile.TEE
+        fails(VaultFailureCode.CORRUPT) { f.store.prepareAccountExport() }
+        f.expectations.profile = AndroidVaultProfile.STRONGBOX
+        f.store.prepareAccountExport().use { read ->
+            f.expectations.profile = null
+            fails(VaultFailureCode.CORRUPT) { read.finish(read.cipher, f.lifetime, f.ticket) }
+        }
+        assertArrayEquals(original, f.blobs.read())
+        assertEquals(0, f.native.exports)
+        assertEquals(0, f.keys.deleted)
+    }
 
     private fun fails(code: VaultFailureCode, body: () -> Unit) {
         try { body(); fail("Expected stable failure $code") }
@@ -320,8 +374,9 @@ class VaultStoreTest {
             if (index == 10) f.keys.observed = f.keys.observed.copy(securityLevel = 1)
             // The actual loaded observation must be rechecked on every use.
             f.keys.current = VaultWrappingKey(f.keys.current!!.key, f.keys.observed)
-            val read = f.store.prepareAccountExport()
-            fails(VaultFailureCode.CORRUPT) { read.finish(read.cipher, f.lifetime, f.ticket) }
+            fails(VaultFailureCode.CORRUPT) {
+                f.store.prepareAccountExport().use { read -> read.finish(read.cipher, f.lifetime, f.ticket) }
+            }
             assertEquals(0, f.native.exports)
             assertEquals(0, f.keys.deleted)
         }
@@ -356,8 +411,9 @@ class VaultStoreTest {
         assertTrue(f.blobs.contains())
         assertEquals(0, f.keys.deleted)
         fails(VaultFailureCode.ALREADY_EXISTS) { f.store.prepareCreation(AndroidVaultProfile.STRONGBOX) }
-        f.store.prepareAccountExport().use { it.finish(it.cipher, f.lifetime, f.ticket) }
-        assertEquals(1, f.native.exports)
+        fails(VaultFailureCode.MISSING) { f.store.prepareAccountExport() }
+        assertNull(f.expectations.profile)
+        assertEquals(0, f.native.exports)
     }
 
     @Test fun parentDirectoryMustBeDurableBeforeAnyWrappingKeyCanBeGenerated() {
@@ -367,7 +423,7 @@ class VaultStoreTest {
         var synchronizedPath: Path? = null
         fails(VaultFailureCode.STORAGE) {
             val blobs = jvmVaultBlobs(child) { synchronizedPath = it; throw java.io.IOException() }
-            AndroidVaultStore(keys, blobs, SyntheticVaultNative()).prepareCreation(AndroidVaultProfile.STRONGBOX)
+            AndroidVaultStore(keys, blobs, SyntheticVaultNative(), SyntheticVaultExpectations()).prepareCreation(AndroidVaultProfile.STRONGBOX)
         }
         assertEquals(parent, synchronizedPath)
         assertNull(keys.current)

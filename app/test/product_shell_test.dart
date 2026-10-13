@@ -372,5 +372,18 @@ void main() {
     expect(find.text('Vault storage needs attention'), findsOneWidget);
     expect(find.text('Create vault'), findsNothing);
     expect(find.text('Get started'), findsNothing);
+    vault.state = VaultState.missing;
+    await tester.pumpWidget(
+      SealApp(
+        key: const ValueKey('missing'),
+        controller: signer,
+        vaultService: vault,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Vault storage needs attention'), findsOneWidget);
+    expect(find.textContaining('previously stored a vault'), findsOneWidget);
+    expect(find.text('Create vault'), findsNothing);
+    expect(find.text('Get started'), findsNothing);
   });
 }

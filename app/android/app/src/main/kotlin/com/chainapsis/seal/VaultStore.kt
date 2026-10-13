@@ -279,6 +279,7 @@ internal class AndroidVaultStore(
     private val keys: VaultKeys,
     private val blobs: VaultBlobs,
     private val native: VaultNativeAccess,
+    private val expectations: VaultExpectations,
 ) {
     private fun requireProfile(profile: AndroidVaultProfile, key: VaultWrappingKey) {
         if (!AndroidVaultPolicy.accepts(profile, key.observation)) {
@@ -288,7 +289,7 @@ internal class AndroidVaultStore(
 
     fun prepareCreation(profile: AndroidVaultProfile): Creation = guarded {
         synchronized(CREATION_LOCK) {
-            if (keys.contains() || blobs.contains()) throw VaultFailure(VaultFailureCode.ALREADY_EXISTS)
+            if (expectations.read() != null || keys.contains() || blobs.contains()) throw VaultFailure(VaultFailureCode.ALREADY_EXISTS)
             val key = keys.generate(profile)
             try {
                 requireProfile(profile, key)
@@ -329,7 +330,13 @@ internal class AndroidVaultStore(
                         VaultEnvelope.encrypted(profile, cipher.iv, encrypted).use { envelope ->
                             val record = envelope.encode()
                             try {
-                                lifetime.commit(ticket) { blobs.commitNew(record) }
+                                lifetime.commit(ticket) {
+                                    synchronized(CREATION_LOCK) {
+                                        // Preserve the committed record/key if the expectation write fails.
+                                        blobs.commitNew(record)
+                                        expectations.commitNew(profile)
+                                    }
+                                }
                             } finally { record.fill(0) }
                         }
                     } finally { encrypted.fill(0) }
@@ -370,10 +377,12 @@ internal class AndroidVaultStore(
     private fun prepareRead(purpose: ReadPurpose, lease: ByteArray? = null,
         addressHandle: ByteArray? = null, address: ByteArray? = null, phraseHandle: ByteArray? = null): Read = guarded {
         synchronized(CREATION_LOCK) {
+            val expected = expectations.read() ?: throw VaultFailure(VaultFailureCode.MISSING)
             if (!blobs.contains() || !keys.contains()) throw VaultFailure(VaultFailureCode.MISSING)
             val encoded = blobs.read()
             val envelope = try { VaultEnvelope.parse(encoded) } finally { encoded.fill(0) }
             try {
+                if (envelope.profile != expected) throw VaultFailure(VaultFailureCode.CORRUPT)
                 val key = keys.load()
                 requireProfile(envelope.profile, key)
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -404,6 +413,9 @@ internal class AndroidVaultStore(
             try {
                 if (authenticated !== cipher) throw VaultFailure(VaultFailureCode.DENIED)
                 lifetime.requireActive(ticket)
+                synchronized(CREATION_LOCK) {
+                    if (expectations.read() != envelope.profile) throw VaultFailure(VaultFailureCode.CORRUPT)
+                }
                 val payload = try { cipher.doFinal(envelope.ciphertext) }
                     catch (_: javax.crypto.AEADBadTagException) { throw VaultFailure(VaultFailureCode.CORRUPT) }
                 try {
@@ -502,7 +514,7 @@ internal class AndroidVaultStore(
             // directories durably before key generation. Inventory is read-only.
             val path = context.noBackupFilesDir.toPath().resolve("vault-v1/vault.bin")
             synchronized(CREATION_LOCK) {
-                inspectVaultInventory(SystemVaultKeys(), {
+                inspectVaultInventory(SystemVaultKeys(), FileVaultExpectations(path.parent), {
                     try { Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS); true }
                     catch (_: java.nio.file.NoSuchFileException) { false }
                 }, { inspectAndroidVaultHeader(path) })
@@ -513,6 +525,7 @@ internal class AndroidVaultStore(
             SystemVaultKeys(),
             FileVaultBlobs(context.noBackupFilesDir.toPath().resolve("vault-v1"), ::publishAndroidVaultRecord, ::syncVaultDirectory),
             DirectVaultNativeAccess,
+            FileVaultExpectations(context.noBackupFilesDir.toPath().resolve("vault-v1")),
         ) }
 
         private fun nativePayload(packet: ByteArray, exactSize: Int? = null, maximumSize: Int = 70 * 1024): ByteArray {

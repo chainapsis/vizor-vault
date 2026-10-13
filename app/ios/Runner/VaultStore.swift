@@ -81,7 +81,7 @@ enum IOSVaultQueries {
 /// LOCKED means public metadata matches the creation contract. It does not
 /// attest ACL flags or validate payload integrity without protected retrieval.
 enum IOSVaultInventory: String {
-  case empty, locked, inconsistent, corrupt, unavailable
+  case empty, locked, missing, inconsistent, corrupt, unavailable
 
   var wire: [String: Any] {
     var value: [String: Any] = ["version": 1, "state": rawValue]
@@ -89,19 +89,28 @@ enum IOSVaultInventory: String {
     return value
   }
 
-  static func inspect(keychain: IOSVaultKeychain = IOSSystemVaultKeychain()) -> Self {
+  static func inspect(keychain: IOSVaultKeychain = IOSSystemVaultKeychain(),
+                      expectations: IOSVaultExpectations = IOSFileVaultExpectations.forApp()) -> Self {
+    IOSVaultStorage.withLock { inspectLocked(keychain: keychain, expectations: expectations) }
+  }
+
+  private static func inspectLocked(keychain: IOSVaultKeychain, expectations: IOSVaultExpectations) -> Self {
+    let expected: Bool
+    do { expected = try expectations.read() }
+    catch let failure as IOSVaultFailure { return failure == .corrupt ? .corrupt : .unavailable }
+    catch { return .unavailable }
     let context = LAContext()
     context.interactionNotAllowed = true
     context.touchIDAuthenticationAllowableReuseDuration = 0
     defer { context.invalidate() }
     let (status, result) = keychain.copy(IOSVaultQueries.inventory(context: context))
     switch status {
-    case errSecItemNotFound: return .empty
+    case errSecItemNotFound: return expected ? .missing : .empty
     case errSecDecode: return .corrupt
     case errSecSuccess: break
     default: return .unavailable
     }
-    guard let result, CFGetTypeID(result) == CFDictionaryGetTypeID(),
+    guard expected, let result, CFGetTypeID(result) == CFDictionaryGetTypeID(),
           let attributes = result as? [String: Any] else { return .inconsistent }
     guard attributes[kSecAttrService as String] as? String == "com.chainapsis.seal.vault.v1",
           attributes[kSecAttrAccount as String] as? String == "bip39-english-24-testnet-0",
@@ -316,17 +325,30 @@ private enum IOSVaultReadIntent {
 private final class IOSVaultStore {
   private let keychain: IOSVaultKeychain
   private let sessions: IOSVaultNativeSessions
+  private let expectations: IOSVaultExpectations
 
-  init() { keychain = IOSSystemVaultKeychain(); sessions = IOSDirectVaultSessions() }
+  init() {
+    keychain = IOSSystemVaultKeychain(); sessions = IOSDirectVaultSessions()
+    expectations = IOSFileVaultExpectations.forApp()
+  }
 
   #if DEBUG
-  init(testKeychain: IOSVaultKeychain, sessions: IOSVaultNativeSessions) {
+  init(testKeychain: IOSVaultKeychain, sessions: IOSVaultNativeSessions, expectations: IOSVaultExpectations) {
     keychain = testKeychain; self.sessions = sessions
+    self.expectations = expectations
   }
   #endif
 
   // Called inside the foreground commit gate. This context cannot present UI.
   func addConfirmed(_ buffer: IOSNativeVaultBuffer) -> Result<IOSVaultReadResult, IOSVaultFailure> {
+    IOSVaultStorage.withLock { addConfirmedLocked(buffer) }
+  }
+
+  private func addConfirmedLocked(_ buffer: IOSNativeVaultBuffer) -> Result<IOSVaultReadResult, IOSVaultFailure> {
+    do {
+      guard try !expectations.read() else { return .failure(.alreadyExists) }
+    } catch let failure as IOSVaultFailure { return .failure(failure) }
+    catch { return .failure(.unavailable) }
     guard buffer.status == 0 else { return .failure(buffer.status == 5 ? .expired : .native) }
     return autoreleasepool {
       buffer.withBytes { bytes -> Result<IOSVaultReadResult, IOSVaultFailure> in
@@ -343,7 +365,10 @@ private final class IOSVaultStore {
           return .failure(.unavailable)
         }
         let status = keychain.add(query)
-        return status == errSecSuccess ? .success(.created) : .failure(.keychain(status))
+        guard status == errSecSuccess else { return .failure(.keychain(status)) }
+        do { try expectations.commitNew() }
+        catch { return .failure(.storage) }
+        return .success(.created)
       } ?? .failure(.native)
     }
   }
@@ -362,12 +387,20 @@ private final class IOSVaultStore {
   ) -> Result<IOSVaultReadResult, IOSVaultFailure> {
     defer { context.invalidate() }
     guard isCurrent() else { return .failure(.cancelled) }
+    do {
+      guard try IOSVaultStorage.withLock({ try expectations.read() }) else { return .failure(.missing) }
+    } catch let failure as IOSVaultFailure { return .failure(failure) }
+    catch { return .failure(.unavailable) }
     return autoreleasepool {
       guard beginRead() else { return .failure(.cancelled) }
       let (status, object) = keychain.copy(IOSVaultQueries.retrieval(context: context))
       endRead()
       guard status == errSecSuccess else { return .failure(.keychain(status)) }
       guard isCurrent() else { return .failure(.cancelled) }
+      do {
+        guard try IOSVaultStorage.withLock({ try expectations.read() }) else { return .failure(.corrupt) }
+      } catch let failure as IOSVaultFailure { return .failure(failure) }
+      catch { return .failure(.unavailable) }
       guard let object, CFGetTypeID(object) == CFDataGetTypeID() else {
         return .failure(.corrupt)
       }
@@ -791,7 +824,8 @@ final class IOSVaultCoordinator {
   private var beforeAddressDelivery: (() -> Void)?
   private var beforeScanTransferDrain: (() -> Void)?
 
-  init(testKeychain: IOSVaultKeychain, admission: IOSRustAdmission = IOSRustAdmission(),
+  init(testKeychain: IOSVaultKeychain, testExpectations: IOSVaultExpectations,
+       admission: IOSRustAdmission = IOSRustAdmission(),
        now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
        sessions: IOSVaultNativeSessions? = nil, beforeCreateCommit: (() -> Void)? = nil,
        beforeReviewDelivery: (() -> Void)? = nil, beforeScanTransferDrain: (() -> Void)? = nil,
@@ -805,7 +839,7 @@ final class IOSVaultCoordinator {
     self.beforeReviewDelivery = beforeReviewDelivery
     self.beforeAddressDelivery = beforeAddressDelivery
     self.beforeScanTransferDrain = beforeScanTransferDrain
-    store = IOSVaultStore(testKeychain: testKeychain, sessions: nativeSessions)
+    store = IOSVaultStore(testKeychain: testKeychain, sessions: nativeSessions, expectations: testExpectations)
   }
   #endif
 

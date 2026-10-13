@@ -1,0 +1,177 @@
+import Darwin
+import Foundation
+
+/// Public installation state only: no key, address or account identity.
+protocol IOSVaultExpectations {
+  func read() throws -> Bool
+  func commitNew() throws
+}
+
+#if DEBUG
+/// Simulator-only callers explicitly substitute protection observations.
+/// Backup exclusion and every filesystem operation remain real.
+protocol IOSVaultExpectationTestProtection {
+  func apply(_ url: URL) throws
+  func verify(_ url: URL) throws
+}
+#endif
+
+/// Serializes noninteractive inventory and creation across native queues.
+/// Protected Keychain retrieval and its authentication never run under this lock.
+enum IOSVaultStorage {
+  private static let lock = NSLock()
+  static func withLock<T>(_ body: () throws -> T) rethrows -> T {
+    lock.lock()
+    defer { lock.unlock() }
+    return try body()
+  }
+}
+
+enum IOSVaultExpectationCodec {
+  static let bytes = 16
+  static func encode() -> Data {
+    Data([83, 69, 65, 76, 69, 88, 80, 0, 0, 1, 3, 0, 0, 0, 0, 0])
+  }
+  static func validate(_ value: Data) throws {
+    guard value == encode() else { throw IOSVaultFailure.corrupt }
+  }
+}
+
+/// Fixed-target, no-replace publication. Inspection never prepares directories
+/// or repairs metadata. Callers serialize mutations through IOSVaultStorage.
+final class IOSFileVaultExpectations: IOSVaultExpectations {
+  let directory: URL
+  private var path: URL { directory.appendingPathComponent("vault.expected") }
+
+  init(directory: URL) { self.directory = directory }
+
+  #if DEBUG
+  private var testProtection: IOSVaultExpectationTestProtection?
+  convenience init(testDirectory: URL, testProtection: IOSVaultExpectationTestProtection) {
+    self.init(directory: testDirectory)
+    self.testProtection = testProtection
+  }
+  #endif
+
+  static func forApp() -> IOSFileVaultExpectations {
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    return IOSFileVaultExpectations(directory: support.appendingPathComponent("vault-v1", isDirectory: true))
+  }
+
+  private func openRead(_ url: URL) throws -> Int32? {
+    let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+    guard descriptor >= 0 else {
+      if errno == ENOENT { return nil }
+      throw errno == ELOOP || errno == ENOTDIR ? IOSVaultFailure.corrupt : .unavailable
+    }
+    return descriptor
+  }
+
+  private func verifySystemProtection(_ url: URL) throws {
+    let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+    let protection = (attributes[.protectionKey] as? FileProtectionType)?.rawValue
+      ?? (attributes[.protectionKey] as? String)
+    guard protection == FileProtectionType.complete.rawValue else { throw IOSVaultFailure.corrupt }
+  }
+
+  private func verifyAttributes(_ source: URL) throws {
+    do {
+      #if DEBUG
+      if let testProtection { try testProtection.verify(source) }
+      else { try verifySystemProtection(source) }
+      #else
+      try verifySystemProtection(source)
+      #endif
+      var url = source
+      url.removeAllCachedResourceValues()
+      guard try url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true
+      else { throw IOSVaultFailure.corrupt }
+    } catch let failure as IOSVaultFailure { throw failure }
+    catch { throw IOSVaultFailure.unavailable }
+  }
+
+  private func directoryPresent() throws -> Bool {
+    guard let descriptor = try openRead(directory) else { return false }
+    defer { close(descriptor) }
+    var info = stat()
+    guard fstat(descriptor, &info) == 0 else { throw IOSVaultFailure.unavailable }
+    guard info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(), info.st_mode & 0o077 == 0
+    else { throw IOSVaultFailure.corrupt }
+    try verifyAttributes(directory)
+    return true
+  }
+
+  func read() throws -> Bool {
+    guard try directoryPresent() else { return false }
+    guard let descriptor = try openRead(path) else { return false }
+    defer { close(descriptor) }
+    var info = stat()
+    guard fstat(descriptor, &info) == 0 else { throw IOSVaultFailure.unavailable }
+    guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(), info.st_nlink == 1,
+          info.st_mode & 0o077 == 0, info.st_size == IOSVaultExpectationCodec.bytes
+    else { throw IOSVaultFailure.corrupt }
+    try verifyAttributes(path)
+    var bytes = Data(count: IOSVaultExpectationCodec.bytes)
+    let count = bytes.withUnsafeMutableBytes { Darwin.pread(descriptor, $0.baseAddress, $0.count, 0) }
+    guard count == bytes.count else { throw IOSVaultFailure.corrupt }
+    try IOSVaultExpectationCodec.validate(bytes)
+    return true
+  }
+
+  private func protectAndExclude(_ source: URL) throws {
+    #if DEBUG
+    if let testProtection { try testProtection.apply(source) }
+    else { try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: source.path) }
+    #else
+    try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: source.path)
+    #endif
+    var url = source
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try url.setResourceValues(values)
+    try verifyAttributes(url)
+  }
+
+  private func syncDirectory(_ url: URL) throws {
+    let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+    guard descriptor >= 0 else { throw IOSVaultFailure.storage }
+    defer { close(descriptor) }
+    var info = stat()
+    guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, fsync(descriptor) == 0
+    else { throw IOSVaultFailure.storage }
+  }
+
+  func commitNew() throws {
+    do {
+      guard try !read() else { throw IOSVaultFailure.storage }
+      if try !directoryPresent() {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+          attributes: [.protectionKey: FileProtectionType.complete, .posixPermissions: 0o700])
+        try protectAndExclude(directory)
+      }
+      guard try directoryPresent() else { throw IOSVaultFailure.storage }
+      try syncDirectory(directory.deletingLastPathComponent())
+      try syncDirectory(directory.deletingLastPathComponent().deletingLastPathComponent())
+      let temporary = directory.appendingPathComponent(".expectation-\(UUID().uuidString).tmp")
+      let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK, 0o600)
+      guard descriptor >= 0 else { throw IOSVaultFailure.storage }
+      defer { close(descriptor); _ = unlink(temporary.path) }
+      let bytes = IOSVaultExpectationCodec.encode()
+      try bytes.withUnsafeBytes { source in
+        var offset = 0
+        while offset < source.count {
+          let count = Darwin.write(descriptor, source.baseAddress!.advanced(by: offset), source.count - offset)
+          guard count > 0 else { throw IOSVaultFailure.storage }
+          offset += count
+        }
+      }
+      try protectAndExclude(temporary)
+      guard fsync(descriptor) == 0,
+            renamex_np(temporary.path, path.path, UInt32(RENAME_EXCL)) == 0
+      else { throw IOSVaultFailure.storage }
+      try syncDirectory(directory)
+      guard try read() else { throw IOSVaultFailure.storage }
+      // Never delete a published marker or Keychain item after uncertainty.
+    } catch { throw IOSVaultFailure.storage }
+  }
+}

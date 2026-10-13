@@ -4,6 +4,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VaultInventoryTest {
+    private val expected = SyntheticVaultExpectations(AndroidVaultProfile.STRONGBOX)
     private class Keys(present: Boolean = false) : VaultKeys {
         private val synthetic = SyntheticVaultKeys().apply { if (present) generate(AndroidVaultProfile.STRONGBOX) }
         var loads = 0
@@ -22,7 +23,7 @@ class VaultInventoryTest {
             Triple(true, false, VaultInventoryState.INCONSISTENT),
         )) {
             val keys = Keys(key)
-            val result = inspectVaultInventory(keys, { blob }, { error("No paired blob") })
+            val result = inspectVaultInventory(keys, SyntheticVaultExpectations(), { blob }, { error("No paired blob") })
             assertEquals(expected, result.state)
             assertNull(result.profile)
             assertEquals(0, keys.loads)
@@ -32,27 +33,28 @@ class VaultInventoryTest {
     @Test fun lockedRequiresTheExactActualProfileWithoutDecrypting() {
         val keys = Keys(true)
         assertEquals(AndroidVaultInventory(VaultInventoryState.LOCKED, AndroidVaultProfile.STRONGBOX),
-            inspectVaultInventory(keys, { true }, { AndroidVaultProfile.STRONGBOX }))
+            inspectVaultInventory(keys, expected, { true }, { AndroidVaultProfile.STRONGBOX }))
         assertEquals(VaultInventoryState.INCONSISTENT,
-            inspectVaultInventory(keys, { true }, { AndroidVaultProfile.TEE }).state)
+            inspectVaultInventory(keys, expected, { true }, { AndroidVaultProfile.TEE }).state)
+        expected.profile = AndroidVaultProfile.TEE
         keys.observation = keys.observation.copy(securityLevel = 1)
         assertEquals(AndroidVaultInventory(VaultInventoryState.LOCKED, AndroidVaultProfile.TEE),
-            inspectVaultInventory(keys, { true }, { AndroidVaultProfile.TEE }))
+            inspectVaultInventory(keys, expected, { true }, { AndroidVaultProfile.TEE }))
         keys.observation = keys.observation.copy(authenticationValiditySeconds = 30)
         assertEquals(VaultInventoryState.INCONSISTENT,
-            inspectVaultInventory(keys, { true }, { AndroidVaultProfile.TEE }).state)
+            inspectVaultInventory(keys, expected, { true }, { AndroidVaultProfile.TEE }).state)
     }
 
     @Test fun failedInspectionIsNeverReportedAsEmpty() {
         val keys = Keys(true)
-        assertEquals(VaultInventoryState.CORRUPT, inspectVaultInventory(keys, { true }, {
+        assertEquals(VaultInventoryState.CORRUPT, inspectVaultInventory(keys, expected, { true }, {
             throw VaultFailure(VaultFailureCode.CORRUPT)
         }).state)
-        assertEquals(VaultInventoryState.UNAVAILABLE, inspectVaultInventory(keys, { throw java.io.IOException() }, {
+        assertEquals(VaultInventoryState.UNAVAILABLE, inspectVaultInventory(keys, expected, { throw java.io.IOException() }, {
             error("Failed presence check cannot continue")
         }).state)
         keys.failure = true
-        assertEquals(VaultInventoryState.UNAVAILABLE, inspectVaultInventory(keys, { false }, {
+        assertEquals(VaultInventoryState.UNAVAILABLE, inspectVaultInventory(keys, expected, { false }, {
             error("Failed key check cannot continue")
         }).state)
     }
@@ -84,18 +86,57 @@ class VaultInventoryTest {
                 }
             }
             assertEquals(VaultInventoryState.INCONSISTENT,
-                inspectVaultInventory(keys, { true }, { AndroidVaultProfile.STRONGBOX }).state)
+                inspectVaultInventory(keys, expected, { true }, { AndroidVaultProfile.STRONGBOX }).state)
         }
         val unavailable = object : VaultKeys by present {
             override fun observationForInventory(): VaultKeyObservation = throw java.io.IOException()
         }
         assertEquals(VaultInventoryState.UNAVAILABLE,
-            inspectVaultInventory(unavailable, { true }, { AndroidVaultProfile.STRONGBOX }).state)
+            inspectVaultInventory(unavailable, expected, { true }, { AndroidVaultProfile.STRONGBOX }).state)
     }
 
     @Test fun inventoryWireContainsOnlyTheBoundedStatusAndProfile() {
         assertEquals(mapOf("version" to 1, "state" to "empty"), AndroidVaultInventory(VaultInventoryState.EMPTY).wire())
         assertEquals(mapOf("version" to 1, "state" to "locked", "profile" to "android-strongbox"),
             AndroidVaultInventory(VaultInventoryState.LOCKED, AndroidVaultProfile.STRONGBOX).wire())
+    }
+
+    @Test fun expectationAndCustodyMatrixSurvivesANewInspectionWithoutRepair() {
+        for (marker in listOf(null, AndroidVaultProfile.STRONGBOX)) {
+            for (key in listOf(false, true)) for (blob in listOf(false, true)) {
+                val expectedState = when {
+                    !key && !blob -> if (marker == null) VaultInventoryState.EMPTY else VaultInventoryState.MISSING
+                    marker == null || key != blob -> VaultInventoryState.INCONSISTENT
+                    else -> VaultInventoryState.LOCKED
+                }
+                val result = inspectVaultInventory(Keys(key), SyntheticVaultExpectations(marker),
+                    { blob }, { AndroidVaultProfile.STRONGBOX })
+                assertEquals(expectedState, result.state)
+            }
+        }
+        expected.readFailure = VaultFailureCode.CORRUPT
+        assertEquals(VaultInventoryState.CORRUPT, inspectVaultInventory(Keys(), expected,
+            { error("Bad expectation cannot inspect custody") }, { error("Cannot parse") }).state)
+        expected.readFailure = VaultFailureCode.UNAVAILABLE
+        assertEquals(VaultInventoryState.UNAVAILABLE, inspectVaultInventory(Keys(), expected,
+            { false }, { error("Cannot parse") }).state)
+        expected.readFailure = null
+        val failing = Keys().apply { failure = true }
+        assertEquals(VaultInventoryState.UNAVAILABLE, inspectVaultInventory(failing, expected,
+            { false }, { error("Cannot parse") }).state)
+    }
+
+    @Test fun expectationCodecIsFixedLengthVersionedAndProfileBound() {
+        for (profile in AndroidVaultProfile.entries) {
+            val bytes = VaultExpectationCodec.encode(profile)
+            assertEquals(16, bytes.size)
+            assertEquals(profile, VaultExpectationCodec.decode(bytes))
+            val malformed = (bytes.indices.filter { it != 10 }.map { index -> bytes.copyOf().also { it[index] = (it[index].toInt() xor 1).toByte() } } +
+                listOf(bytes.copyOf(15), bytes.copyOf(17), bytes.copyOf().also { it[10] = 3 }))
+            malformed.forEach {
+                try { VaultExpectationCodec.decode(it); fail("Malformed expectation accepted") }
+                catch (failure: VaultFailure) { assertEquals(VaultFailureCode.CORRUPT, failure.code) }
+            }
+        }
     }
 }

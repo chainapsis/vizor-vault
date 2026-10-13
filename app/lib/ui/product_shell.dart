@@ -92,6 +92,7 @@ class StorageScreen extends StatelessWidget {
                         ? 'Inspecting this phone’s stored vault metadata.'
                         : controller.recoveryMessage ??
                               switch (state) {
+                                VaultState.missing => 'This installation previously stored a vault, but its protected storage is missing. Keep your recovery backup before taking any recovery steps.',
                                 VaultState.inconsistent => 'The vault and its protection metadata do not match. Keep your recovery backup and inspect this device before continuing.',
                                 VaultState.corrupt => 'The stored vault record could not be read safely. Keep your recovery backup before taking any recovery steps.',
                                 _ => 'Storage could not be inspected. Return to this app and try again.',

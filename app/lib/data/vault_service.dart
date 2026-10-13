@@ -2,7 +2,7 @@ import 'package:flutter/services.dart';
 
 import 'native_service.dart';
 
-enum VaultState { empty, locked, inconsistent, corrupt, unavailable }
+enum VaultState { empty, locked, missing, inconsistent, corrupt, unavailable }
 
 /// Public storage observations only. A locked inventory does not establish
 /// payload integrity, authentication, device support or permission to sign.
@@ -19,6 +19,7 @@ class VaultInventory {
     final state = switch (source['state']) {
       'empty' => VaultState.empty,
       'locked' => VaultState.locked,
+      'missing' => VaultState.missing,
       'inconsistent' => VaultState.inconsistent,
       'corrupt' => VaultState.corrupt,
       'unavailable' => VaultState.unavailable,

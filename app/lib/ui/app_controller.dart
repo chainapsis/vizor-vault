@@ -120,6 +120,8 @@ class AppController extends ChangeNotifier {
   var _active = true;
   Completer<void>? _resume;
   RecoveryProfile? _expectedCreatedProfile;
+  String? _establishedProfile;
+  bool _establishedInventoryFault = false;
   bool _setupCleanupFault = false;
   bool _returnToPreviewAfterInventory = false;
 
@@ -134,13 +136,19 @@ class AppController extends ChangeNotifier {
       addresses.busy ||
       addresses.hasCleanupFault ||
       !_active;
-  bool get hasLockedVault => inventory?.state == VaultState.locked;
+  bool get hasLockedVault =>
+      !_setupCleanupFault &&
+      _expectedCreatedProfile == null &&
+      inventory?.state == VaultState.locked &&
+      (_establishedProfile == null ||
+          inventory?.profile == _establishedProfile);
   List<RecoveryProfile> get recoveryProfiles =>
       signer.capability?.recoveryProfiles ?? const [];
   bool get canAttemptRecovery =>
       !busy &&
       !_setupCleanupFault &&
       _expectedCreatedProfile == null &&
+      _establishedProfile == null &&
       inventory?.state == VaultState.empty &&
       selectedProfile != null &&
       recoveryProfiles.contains(selectedProfile) &&
@@ -228,6 +236,16 @@ class AppController extends ChangeNotifier {
         stage = AppStage.storageBlocked;
         recoveryMessage = 'Vault setup could not be verified. Keep your recovery backup. Inspect storage again before continuing.';
       }
+    } else if (_establishedProfile != null &&
+        (observed?.state != VaultState.locked ||
+            observed?.profile != _establishedProfile)) {
+      _establishedInventoryFault = true;
+      stage = AppStage.storageBlocked;
+      recoveryMessage = switch (observed?.state) {
+        VaultState.empty => 'This app previously observed a protected vault. Its storage is now absent. Keep your recovery backup before taking any recovery steps.',
+        VaultState.locked => 'The vault protection profile has changed. Keep your recovery backup and inspect this device before continuing.',
+        _ => null,
+      };
     } else if (observed == null ||
         !const {VaultState.empty, VaultState.locked}.contains(observed.state)) {
       stage = AppStage.storageBlocked;
@@ -244,12 +262,24 @@ class AppController extends ChangeNotifier {
         stage != AppStage.phraseView) {
       stage = AppStage.shell;
     }
+    if (!_setupCleanupFault &&
+        _expectedCreatedProfile == null &&
+        observed?.state == VaultState.locked &&
+        (_establishedProfile == null ||
+            observed?.profile == _establishedProfile)) {
+      _establishedProfile = observed!.profile;
+      if (_establishedInventoryFault) recoveryMessage = null;
+      _establishedInventoryFault = false;
+    }
     notifyListeners();
     return true;
   }
 
   void selectRecoveryProfile(RecoveryProfile profile) {
     if (busy ||
+        _setupCleanupFault ||
+        _establishedProfile != null ||
+        _expectedCreatedProfile != null ||
         inventory?.state != VaultState.empty ||
         !recoveryProfiles.contains(profile)) {
       return;
@@ -663,7 +693,7 @@ class AppController extends ChangeNotifier {
   bool get preparationComplete => _checkedPreparationItems.length == 4;
 
   void begin() {
-    if (busy) return;
+    if (busy || stage == AppStage.storageBlocked) return;
     stage = AppStage.checklist;
     notifyListeners();
   }
@@ -680,7 +710,7 @@ class AppController extends ChangeNotifier {
   }
 
   void inspectProtection() {
-    if (busy) return;
+    if (busy || stage == AppStage.storageBlocked) return;
     if (!preparationComplete) {
       preparationErrorIndex = List.generate(
         4,
@@ -711,7 +741,9 @@ class AppController extends ChangeNotifier {
   }
 
   void openLimitedShell() {
-    if (signer.capability == null || busy) return;
+    if (signer.capability == null || busy || stage == AppStage.storageBlocked) {
+      return;
+    }
     section = AppSection.home;
     stage = AppStage.shell;
     notifyListeners();
@@ -724,7 +756,7 @@ class AppController extends ChangeNotifier {
   }
 
   void openSyntheticReview() {
-    if (busy) return;
+    if (busy || stage == AppStage.storageBlocked) return;
     stage = AppStage.syntheticReview;
     notifyListeners();
   }

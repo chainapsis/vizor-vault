@@ -13,7 +13,7 @@ internal fun requireInventoryKey(key: Key?): SecretKey =
     (key as? SecretKey)?.takeIf { it.algorithm == "AES" } ?: throw VaultInventoryMismatch()
 
 internal enum class VaultInventoryState(val wire: String) {
-    EMPTY("empty"), LOCKED("locked"), INCONSISTENT("inconsistent"), CORRUPT("corrupt"), UNAVAILABLE("unavailable"),
+    EMPTY("empty"), LOCKED("locked"), MISSING("missing"), INCONSISTENT("inconsistent"), CORRUPT("corrupt"), UNAVAILABLE("unavailable"),
 }
 
 /// LOCKED describes public structure/key metadata only. No ciphertext is
@@ -27,16 +27,19 @@ internal data class AndroidVaultInventory(
 }
 
 internal fun inspectVaultInventory(
-    keys: VaultKeys, blobPresent: () -> Boolean, blobProfile: () -> AndroidVaultProfile,
+    keys: VaultKeys, expectations: VaultExpectations, blobPresent: () -> Boolean, blobProfile: () -> AndroidVaultProfile,
 ): AndroidVaultInventory = try {
+    val expected = expectations.read()
     val keyExists = keys.contains()
     val blobExists = blobPresent()
     when {
-        !keyExists && !blobExists -> AndroidVaultInventory(VaultInventoryState.EMPTY)
+        !keyExists && !blobExists -> AndroidVaultInventory(
+            if (expected == null) VaultInventoryState.EMPTY else VaultInventoryState.MISSING)
+        expected == null -> AndroidVaultInventory(VaultInventoryState.INCONSISTENT)
         keyExists != blobExists -> AndroidVaultInventory(VaultInventoryState.INCONSISTENT)
         else -> {
             val profile = blobProfile()
-            if (AndroidVaultPolicy.accepts(profile, keys.observationForInventory()))
+            if (profile == expected && AndroidVaultPolicy.accepts(profile, keys.observationForInventory()))
                 AndroidVaultInventory(VaultInventoryState.LOCKED, profile)
             else AndroidVaultInventory(VaultInventoryState.INCONSISTENT)
         }

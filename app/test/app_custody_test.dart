@@ -48,6 +48,7 @@ void main() {
       await app.refreshInventory();
       expect(app.stage, AppStage.welcome);
       for (final state in [
+        VaultState.missing,
         VaultState.inconsistent,
         VaultState.corrupt,
         VaultState.unavailable,
@@ -74,6 +75,39 @@ void main() {
     await app.launchRecovery(RecoveryMode.create);
     expect(recovery.calls, isEmpty);
   });
+
+  test(
+    'an established vault cannot become setup or silently change profile',
+    () async {
+      vault.state = VaultState.locked;
+      vault.profile = RecoveryProfile.androidStrongBox.wireId;
+      await app.refreshInventory();
+      await app.runCapabilityProbe();
+      for (final profile in [null, RecoveryProfile.androidTee.wireId]) {
+        vault.state = profile == null ? VaultState.empty : VaultState.locked;
+        vault.profile = profile;
+        await app.refreshInventory();
+        expect(app.stage, AppStage.storageBlocked);
+        expect(app.hasLockedVault, isFalse);
+        expect(app.canAttemptRecovery, isFalse);
+        app.begin();
+        app.inspectProtection();
+        app.openLimitedShell();
+        app.openSyntheticReview();
+        app.openPhraseView();
+        app.openAccountReveal();
+        await app.launchRecovery(RecoveryMode.create);
+        expect(app.stage, AppStage.storageBlocked);
+        expect(recovery.calls, isEmpty);
+      }
+      vault.state = VaultState.locked;
+      vault.profile = RecoveryProfile.androidStrongBox.wireId;
+      await app.refreshInventory();
+      expect(app.stage, AppStage.shell);
+      expect(app.hasLockedVault, isTrue);
+      expect(app.recoveryMessage, isNull);
+    },
+  );
 
   test('runtime observation permits setup while physical acceptance remains pending', () async {
     await ready();

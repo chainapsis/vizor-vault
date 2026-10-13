@@ -1,3 +1,4 @@
+import Darwin
 import Flutter
 import Foundation
 import LocalAuthentication
@@ -56,6 +57,43 @@ private final class SyntheticVaultKeychain: IOSVaultKeychain {
     self.record = record
     lock.unlock()
   }
+}
+
+private final class SyntheticVaultExpectations: IOSVaultExpectations {
+  var present: Bool
+  var readFailure: IOSVaultFailure?
+  var commitFailure = false
+  var failAfterWrite = false
+  init(present: Bool = false) { self.present = present }
+  func read() throws -> Bool {
+    if let readFailure { throw readFailure }
+    return present
+  }
+  func commitNew() throws {
+    guard !present, !commitFailure else { throw IOSVaultFailure.storage }
+    present = true
+    if failAfterWrite { throw IOSVaultFailure.storage }
+  }
+}
+
+// Simulator file protection observations are synthetic; syscalls, backup
+// exclusion and the system protection setter still execute on actual files.
+private final class SyntheticVaultFileProtection: IOSVaultExpectationTestProtection {
+  private struct Identity: Hashable { let device: Int32; let inode: UInt64 }
+  private var protected: Set<Identity> = []
+  private func identity(_ url: URL) throws -> Identity {
+    var info = stat()
+    guard lstat(url.path, &info) == 0 else { throw IOSVaultFailure.unavailable }
+    return Identity(device: info.st_dev, inode: info.st_ino)
+  }
+  func apply(_ url: URL) throws {
+    try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
+    protected.insert(try identity(url))
+  }
+  func verify(_ url: URL) throws {
+    guard protected.contains(try identity(url)) else { throw IOSVaultFailure.corrupt }
+  }
+  func remove(_ url: URL) throws { protected.remove(try identity(url)) }
 }
 
 private final class InventoryKeychain: IOSVaultKeychain {
@@ -248,7 +286,7 @@ final class VaultTests: XCTestCase {
 
   func testProtectedPhraseReadUsesFreshContextsExactOwnerAndOnlyIndividualIndices() throws {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }; create(coordinator)
     XCTAssertTrue(keychain.readPolicies.isEmpty)
     for _ in 0..<2 {
@@ -270,7 +308,7 @@ final class VaultTests: XCTestCase {
 
   func testPhraseDenialRetiresExactOwnerWithoutReadingWordsOrReset() {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }; create(coordinator)
     keychain.copyFailure = errSecAuthFailed
     XCTAssertNil(revealPhrase(coordinator, expected: .denied))
@@ -282,7 +320,7 @@ final class VaultTests: XCTestCase {
 
   func testPhraseConcealPrecedesErasureAndExactCancellation() throws {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }; create(coordinator)
     var words: IOSPhraseWords?, events: [String] = []
     words = try XCTUnwrap(revealPhrase(coordinator, conceal: { _ in
@@ -295,7 +333,7 @@ final class VaultTests: XCTestCase {
 
   func testPhraseExpectedAuthenticationHandoffWaitsForActiveDelivery() {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }; create(coordinator)
     let reading = expectation(description: "fresh key access"), computed = expectation(description: "word derivation done")
     let resume = DispatchSemaphore(value: 0), delivered = expectation(description: "active native delivery")
@@ -316,7 +354,7 @@ final class VaultTests: XCTestCase {
 
   func testPhraseBackgroundDuringAuthBlocksReplacementUntilWorkerDrainAndRejectsLateRead() {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }; create(coordinator)
     let reading = expectation(description: "blocked Keychain"), cancelled = expectation(description: "late read rejected")
     let resume = DispatchSemaphore(value: 0), drained = expectation(description: "exact close acknowledged")
@@ -339,7 +377,7 @@ final class VaultTests: XCTestCase {
 
   func testPhraseCancellationDuringNativeWriteErasesLateBufferBeforeDrain() {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }; create(coordinator)
     let writing = expectation(description: "native output borrowed"), cancelled = expectation(description: "late result rejected")
     let resume = DispatchSemaphore(value: 0), drained = expectation(description: "serial drain")
@@ -360,7 +398,7 @@ final class VaultTests: XCTestCase {
   func testPhraseDeadlineBeforeReadAfterDerivationAndDuringPresentationNeverRefreshes() throws {
     for phase in 0..<3 {
       let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain, now: clock.now, sessions: sessions)
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
       onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
       if phase == 0 { keychain.onCopy = { clock.set(220) } }
       if phase == 1 { sessions.afterPhraseWrite = { clock.set(220) } }
@@ -376,7 +414,7 @@ final class VaultTests: XCTestCase {
   func testPhraseKnownBeginRejectionDoesNotAccessKeychainOrResetAnotherOwner() {
     for status: UInt32 in [4, 7] {
       let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
       onMain { coordinator.didBecomeActive() }; create(coordinator)
       sessions.phraseBeginOverride = { SealPhraseBeginResult(status: status, handle: SealNativeToken()) }
       XCTAssertNil(revealPhrase(coordinator, expected: status == 4 ? .busy : .unavailable))
@@ -388,7 +426,7 @@ final class VaultTests: XCTestCase {
   func testPhraseAmbiguousBeginLatchesFaultWithoutGlobalResetOrKeyAccess() {
     for (status, nonzero): (UInt32, Bool) in [(0, false), (4, true), (9, false), (99, false)] {
       let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
       onMain { coordinator.didBecomeActive() }; create(coordinator)
       sessions.phraseBeginOverride = {
         var token = SealNativeToken(); if nonzero { withUnsafeMutableBytes(of: &token) { $0[0] = 1 } }
@@ -402,7 +440,7 @@ final class VaultTests: XCTestCase {
   func testPhraseMalformedOutputAndUnknownCancellationBlockFurtherCustody() {
     for fault in 0..<3 {
       let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
       onMain { coordinator.didBecomeActive() }; create(coordinator)
       if fault < 2 { sessions.phraseWriteOverride = { output in output[0] = 255; return fault == 0 ? 0 : 5 } }
       if fault == 2 { sessions.cancelStatus = 99 }
@@ -416,7 +454,7 @@ final class VaultTests: XCTestCase {
 
   func testStalePhraseCloseDoesNotCancelOrJoinReplacementOrAccountOwner() {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }; create(coordinator)
     _ = revealPhrase(coordinator, id: "first"); closePhrase(coordinator, id: "first")
     let words = revealPhrase(coordinator, id: "second")
@@ -452,7 +490,7 @@ final class VaultTests: XCTestCase {
   func testPhrasePublicationRechecksCaptureAfterRenderingBeforeUnshielding() throws {
     for captureCheck in [3, 4] {
       let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
       onMain { coordinator.didBecomeActive() }; create(coordinator)
       let done = expectation(description: "capture changed during render fails closed")
       var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?, checks = 0
@@ -477,7 +515,7 @@ final class VaultTests: XCTestCase {
 
   func testNativePhraseChannelUsesExactIdsBlocksResetAndRepliesAfterDismissal() throws {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, admission: admission, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
     onMain { coordinator.didBecomeActive() }; create(coordinator)
     let messenger = NativeBridgeTestMessenger()
     let bridge = NativeBridge(testVault: coordinator, admission: admission, testPresentationSafe: { true })
@@ -534,7 +572,7 @@ final class VaultTests: XCTestCase {
   func testProtectedAddressCheckStartsKeylessAndVerifiesAllSixOriginalVaultCases() {
     for entry in receiveCases() {
       let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain, now: clock.now, sessions: sessions)
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
       onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: clock.now() + 300)
       let registry = IOSCameraAdmissionRegistry()
       let owner = addressOwner(coordinator, registry: registry, clock: clock)
@@ -570,7 +608,7 @@ final class VaultTests: XCTestCase {
 
   func testAddressProtectedReadDenialUsesExactRetirementWithoutSigningOrReset() {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, now: clock.now, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
     onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
     let registry = IOSCameraAdmissionRegistry()
     let current = addressOwner(coordinator, registry: registry, clock: clock)
@@ -585,7 +623,7 @@ final class VaultTests: XCTestCase {
 
   func testAddressOriginalDeadlineRejectsAfterNativeDerivationBeforePublication() {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, now: clock.now, sessions: sessions,
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions,
       beforeAddressDelivery: { clock.set(220) })
     onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
     let registry = IOSCameraAdmissionRegistry()
@@ -599,7 +637,7 @@ final class VaultTests: XCTestCase {
 
   func testAddressBackgroundDuringProtectedReadDrainsBeforeHiddenAckAndNeverPublishes() {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, now: clock.now, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
     onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
     let registry = IOSCameraAdmissionRegistry()
     var active = true
@@ -624,7 +662,7 @@ final class VaultTests: XCTestCase {
   func testAddressExpectedProtectedReadHandoffWaitsForResumeAndPreservesOneOperation() {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
     let processed = expectation(description: "address native derivation finished under cover")
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, now: clock.now, sessions: sessions,
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions,
       beforeAddressDelivery: { processed.fulfill() })
     onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
     let registry = IOSCameraAdmissionRegistry()
@@ -648,7 +686,7 @@ final class VaultTests: XCTestCase {
 
   func testAddressUnknownExactCleanupSuppressesResultAndLatchesCustodyFault() {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, now: clock.now, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
     onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
     let registry = IOSCameraAdmissionRegistry()
     let current = addressOwner(coordinator, registry: registry, clock: clock)
@@ -662,7 +700,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testAddressCompletionIsReservedBeforeReentryAndStopAcknowledgementCannotReviveCancellation() {
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain())
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
     onMain { coordinator.didBecomeActive() }
     let registry = IOSCameraAdmissionRegistry(), clock = VaultTestClock()
     let owner = addressOwner(coordinator, registry: registry, clock: clock)
@@ -679,7 +717,7 @@ final class VaultTests: XCTestCase {
 
   func testNativeAddressChannelOwnsPurposeStopsBeforeReadAndRejectsRawCandidateArguments() {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, admission: admission, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
     let bridge = NativeBridge(testVault: coordinator, admission: admission, testPresentationSafe: { true }, testCameraAuthorized: { true })
     let messenger = NativeBridgeTestMessenger()
     onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
@@ -855,7 +893,7 @@ final class VaultTests: XCTestCase {
 
   func testCreateExportAndDuplicateCreationPreserveFirstProtectedRecord() {
     let keychain = SyntheticVaultKeychain()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations())
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     XCTAssertEqual(keychain.additionMetadata.count, 1)
@@ -870,7 +908,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
     create(coordinator, expected: .alreadyExists)
     XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
-    XCTAssertEqual(keychain.additionMetadata.count, 2)
+    XCTAssertEqual(keychain.additionMetadata.count, 1)
     XCTAssertEqual(keychain.contexts.count, 2)
     XCTAssertFalse(keychain.contexts[0] === keychain.contexts[1])
     for policy in keychain.readPolicies {
@@ -886,7 +924,7 @@ final class VaultTests: XCTestCase {
 
   func testWrongBackupAnswerCannotReachKeychainAndConsumesDraft() {
     let keychain = SyntheticVaultKeychain()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations())
     onMain { coordinator.didBecomeActive() }
     let (token, _) = draft()
     let done = expectation(description: "wrong backup ended")
@@ -906,6 +944,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testInventoryUsesOnlyNoninteractiveAttributesAndNeverReturnsSecretData() {
+    let expectations = SyntheticVaultExpectations(present: true)
     let keychain = InventoryKeychain()
     let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .userPresence, nil)!
     let attributes: [String: Any] = [
@@ -917,7 +956,10 @@ final class VaultTests: XCTestCase {
       kSecAttrGeneric as String: IOSVaultQueries.policyMarker,
     ]
     keychain.result = attributes as CFDictionary
-    XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain), .locked)
+    XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: expectations), .locked)
+    expectations.present = false
+    XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: expectations), .inconsistent)
+    expectations.present = true
     XCTAssertEqual(IOSVaultInventory.locked.wire["profile"] as? String, "ios-keychain-user-presence")
     XCTAssertEqual(Set(IOSVaultInventory.locked.wire.keys), ["version", "state", "profile"])
     for (key, value) in [
@@ -929,16 +971,16 @@ final class VaultTests: XCTestCase {
     ] {
       var altered = attributes; altered[key] = value
       keychain.result = altered as CFDictionary
-      XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain), .inconsistent)
+      XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: expectations), .inconsistent)
     }
     for key in attributes.keys {
       var altered = attributes; altered.removeValue(forKey: key)
       keychain.result = altered as CFDictionary
-      XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain), .inconsistent)
+      XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: expectations), .inconsistent)
     }
     keychain.result = Data([0]) as CFData
-    XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain), .inconsistent)
-    XCTAssertEqual(keychain.copies, 15)
+    XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: expectations), .inconsistent)
+    XCTAssertEqual(keychain.copies, 16)
     for context in keychain.contexts {
       var error: NSError?
       XCTAssertFalse(context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error))
@@ -947,6 +989,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testFailedInventoryNeverTreatsAuthenticationOrStorageFailureAsAnEmptyVault() {
+    let expectations = SyntheticVaultExpectations()
     let keychain = InventoryKeychain()
     for (status, expected) in [
       (errSecItemNotFound, IOSVaultInventory.empty), (errSecDecode, .corrupt),
@@ -955,17 +998,164 @@ final class VaultTests: XCTestCase {
       (errSecParam, .unavailable), (errSecUserCanceled, .unavailable),
     ] {
       keychain.status = status
-      XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain), expected)
+      XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: expectations), expected)
     }
     XCTAssertEqual(keychain.copies, 8)
     XCTAssertEqual(Set(IOSVaultInventory.empty.wire.keys), ["version", "state"])
+  }
+
+  func testExpectationDistinguishesMissingCustodyAndNeverMasksProviderFailure() {
+    let keychain = InventoryKeychain()
+    let marker = SyntheticVaultExpectations()
+    keychain.status = errSecItemNotFound
+    XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: marker), .empty)
+    marker.present = true
+    XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: marker), .missing)
+    keychain.status = errSecNotAvailable
+    XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: marker), .unavailable)
+    let copies = keychain.copies
+    marker.readFailure = .corrupt
+    XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: marker), .corrupt)
+    marker.readFailure = .unavailable
+    XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: marker), .unavailable)
+    XCTAssertEqual(keychain.copies, copies)
+    XCTAssertEqual(Set(IOSVaultInventory.missing.wire.keys), ["version", "state"])
+  }
+
+  func testExpectationCommitFailurePreservesKeychainAndCannotReportCreationSuccess() {
+    for afterWrite in [false, true] {
+      let keychain = SyntheticVaultKeychain()
+      let marker = SyntheticVaultExpectations()
+      marker.commitFailure = !afterWrite
+      marker.failAfterWrite = afterWrite
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
+      onMain { coordinator.didBecomeActive() }
+      create(coordinator, expected: .storage)
+      XCTAssertEqual(keychain.additionMetadata.count, 1)
+      XCTAssertEqual(marker.present, afterWrite)
+      // A fresh coordinator must preserve the record even after an uncertain commit.
+      let reopened = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
+      onMain { reopened.didBecomeActive() }
+      create(reopened, expected: .alreadyExists)
+      XCTAssertEqual(keychain.additionMetadata.count, afterWrite ? 1 : 2)
+      if !afterWrite { XCTAssertNil(export(reopened, expected: .missing)) }
+    }
+  }
+
+  func testBadOrDisappearingExpectationPreventsProtectedUseAndNeverRepairsIt() {
+    let keychain = SyntheticVaultKeychain()
+    let marker = SyntheticVaultExpectations()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    for failure in [IOSVaultFailure.corrupt, .unavailable] {
+      marker.readFailure = failure
+      XCTAssertNil(export(coordinator, expected: failure))
+      XCTAssertEqual(keychain.contexts.count, 0)
+    }
+    marker.readFailure = nil
+    marker.present = false
+    XCTAssertNil(export(coordinator, expected: .missing))
+    XCTAssertEqual(keychain.contexts.count, 0)
+    marker.present = true
+    keychain.onCopy = { marker.present = false }
+    XCTAssertNil(export(coordinator, expected: .corrupt))
+    XCTAssertEqual(keychain.contexts.count, 1)
+    XCTAssertEqual(keychain.additionMetadata.count, 1)
+  }
+
+  func testExpectationCodecRejectsEveryExpandedOrAlteredField() throws {
+    let bytes = IOSVaultExpectationCodec.encode()
+    XCTAssertEqual(bytes.count, 16)
+    XCTAssertNoThrow(try IOSVaultExpectationCodec.validate(bytes))
+    for index in bytes.indices {
+      var altered = bytes
+      altered[index] ^= 1
+      XCTAssertThrowsError(try IOSVaultExpectationCodec.validate(altered)) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
+    }
+    for length in [0, 15, 17, 32] {
+      XCTAssertThrowsError(try IOSVaultExpectationCodec.validate(Data(repeating: 0, count: length)))
+    }
+  }
+
+  func testProductionFileExpectationNeverSubstitutesMissingSystemProtection() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let marker = IOSFileVaultExpectations(directory: root.appendingPathComponent("vault", isDirectory: true))
+    do {
+      try marker.commitNew()
+      XCTAssertTrue(try marker.read())
+      let attributes = try FileManager.default.attributesOfItem(atPath: marker.directory.path)
+      let protection = (attributes[.protectionKey] as? FileProtectionType)?.rawValue ?? (attributes[.protectionKey] as? String)
+      XCTAssertEqual(protection, FileProtectionType.complete.rawValue)
+    } catch {
+      let attributes = try FileManager.default.attributesOfItem(atPath: marker.directory.path)
+      let protection = (attributes[.protectionKey] as? FileProtectionType)?.rawValue ?? (attributes[.protectionKey] as? String)
+      XCTAssertNotEqual(protection, FileProtectionType.complete.rawValue)
+      XCTAssertEqual(error as? IOSVaultFailure, .storage)
+      XCTAssertThrowsError(try marker.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
+      XCTAssertFalse(FileManager.default.fileExists(atPath: marker.directory.appendingPathComponent("vault.expected").path))
+    }
+  }
+
+  func testFileExpectationPersistsPrivatelyAndInspectionNeverCreatesOrReplacesIt() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = root.appendingPathComponent("vault", isDirectory: true)
+    let protection = SyntheticVaultFileProtection()
+    let marker = IOSFileVaultExpectations(testDirectory: directory, testProtection: protection)
+    XCTAssertFalse(try marker.read())
+    XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
+    try marker.commitNew()
+    let path = directory.appendingPathComponent("vault.expected")
+    let bytes = try Data(contentsOf: path)
+    let modified = try FileManager.default.attributesOfItem(atPath: path.path)[.modificationDate] as! Date
+    XCTAssertTrue(try IOSFileVaultExpectations(testDirectory: directory, testProtection: protection).read())
+    XCTAssertEqual(try Data(contentsOf: path), IOSVaultExpectationCodec.encode())
+    XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: path.path)[.modificationDate] as? Date, modified)
+    XCTAssertThrowsError(try marker.commitNew())
+    XCTAssertEqual(try Data(contentsOf: path), bytes)
+    for url in [directory, path] {
+      XCTAssertEqual(try url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+      XCTAssertNoThrow(try protection.verify(url))
+      try protection.remove(url)
+      XCTAssertThrowsError(try marker.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
+      try protection.apply(url)
+      var altered = url
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = false
+      try altered.setResourceValues(values)
+      XCTAssertThrowsError(try marker.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
+      values.isExcludedFromBackup = true
+      try altered.setResourceValues(values)
+    }
+    // Malformed contents, relaxed permissions and links stay failed closed.
+    XCTAssertEqual(chmod(directory.path, 0o755), 0)
+    XCTAssertThrowsError(try marker.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
+    XCTAssertEqual(chmod(directory.path, 0o700), 0)
+    try Data(repeating: 0, count: 16).write(to: path)
+    XCTAssertThrowsError(try marker.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
+    try bytes.write(to: path)
+    XCTAssertEqual(chmod(path.path, 0o644), 0)
+    XCTAssertThrowsError(try marker.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
+    XCTAssertEqual(chmod(path.path, 0o600), 0)
+    let alias = directory.appendingPathComponent("alias")
+    XCTAssertEqual(link(path.path, alias.path), 0)
+    XCTAssertThrowsError(try marker.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
+    XCTAssertEqual(unlink(alias.path), 0)
+    XCTAssertEqual(unlink(path.path), 0)
+    XCTAssertEqual(symlink(alias.path, path.path), 0)
+    XCTAssertThrowsError(try marker.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
+    XCTAssertEqual(unlink(path.path), 0)
+    XCTAssertEqual(mkfifo(path.path, 0o600), 0)
+    XCTAssertThrowsError(try marker.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
   }
 
   func testBackgroundAfterConfirmationCannotCommitLateMaterial() {
     let keychain = SyntheticVaultKeychain()
     let derived = expectation(description: "confirmed before commit")
     let resume = DispatchSemaphore(value: 0)
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, beforeCreateCommit: {
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), beforeCreateCommit: {
       derived.fulfill()
       _ = resume.wait(timeout: .now() + 8)
     })
@@ -994,7 +1184,7 @@ final class VaultTests: XCTestCase {
 
   func testDeniedMissingAndCorruptItemsFailWithoutDisclosure() {
     let keychain = SyntheticVaultKeychain()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations())
     onMain { coordinator.didBecomeActive() }
     XCTAssertNil(export(coordinator, expected: .missing))
     create(coordinator)
@@ -1014,7 +1204,7 @@ final class VaultTests: XCTestCase {
 
   func testProtectedReadHandoffWithholdsResultUntilActive() {
     let keychain = SyntheticVaultKeychain()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations())
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     let reading = expectation(description: "OS copy pending")
@@ -1049,7 +1239,7 @@ final class VaultTests: XCTestCase {
 
   func testBackgroundCancelsCopyAndLateCallbackPreservesReplacement() {
     let keychain = SyntheticVaultKeychain()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations())
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     let reading = expectation(description: "first copy pending")
@@ -1080,7 +1270,7 @@ final class VaultTests: XCTestCase {
   func testActualNativeSigningRetainsResponseUntilExplicitDiscard() {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     let reviewed = reviewedSigningOperation()
@@ -1114,7 +1304,7 @@ final class VaultTests: XCTestCase {
   func testWrongSigningHandlePreservesCurrentReviewWithoutReadOrReset() {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     let reviewed = reviewedSigningOperation()
@@ -1146,7 +1336,7 @@ final class VaultTests: XCTestCase {
   func testNativeOnlyResponseConversionRetainsOneDisplayAndNeverReSigns() {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     signReady(coordinator)
@@ -1189,7 +1379,7 @@ final class VaultTests: XCTestCase {
     for field in ["id", "handle", "requestDigest", "reviewHash", "effectHash"] {
       let keychain = SyntheticVaultKeychain()
       let sessions = FaultVaultSessions()
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
       let registry = IOSCameraAdmissionRegistry()
       let owner = reviewOwner(coordinator, registry: registry, sessions: sessions)
       onMain { coordinator.didBecomeActive() }
@@ -1212,7 +1402,7 @@ final class VaultTests: XCTestCase {
   func testNativeApprovalUsesFreshReadOneResponseAndDistinctHiddenAck() {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     let registry = IOSCameraAdmissionRegistry()
     let owner = reviewOwner(coordinator, registry: registry, sessions: sessions)
     onMain { coordinator.didBecomeActive() }
@@ -1250,7 +1440,7 @@ final class VaultTests: XCTestCase {
     for background in [false, true] {
       let keychain = SyntheticVaultKeychain()
       let sessions = FaultVaultSessions()
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
       let registry = IOSCameraAdmissionRegistry()
       var foreground = true
       let owner = reviewOwner(coordinator, registry: registry, sessions: sessions, foreground: { foreground })
@@ -1293,7 +1483,7 @@ final class VaultTests: XCTestCase {
       let clock = VaultTestClock()
       let keychain = SyntheticVaultKeychain()
       let sessions = FaultVaultSessions()
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain, now: clock.now, sessions: sessions)
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
       let registry = IOSCameraAdmissionRegistry()
       let owner = reviewOwner(coordinator, registry: registry, sessions: sessions, now: clock.now)
       onMain { coordinator.didBecomeActive() }
@@ -1316,7 +1506,7 @@ final class VaultTests: XCTestCase {
   func testEmptyOrOversizedNativeSigningResponseCannotPublishReadiness() {
     for oversized in [false, true] {
       let sessions = FaultVaultSessions()
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions)
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), sessions: sessions)
       onMain { coordinator.didBecomeActive() }
       create(coordinator)
       sessions.finishOverride = {
@@ -1343,7 +1533,7 @@ final class VaultTests: XCTestCase {
   func testMalformedNativeDisplayAllocationCannotPublishOrRetainLease() {
     for nonemptyFailure in [false, true] {
       let sessions = FaultVaultSessions()
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions)
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), sessions: sessions)
       onMain { coordinator.didBecomeActive() }
       create(coordinator)
       signReady(coordinator)
@@ -1364,7 +1554,7 @@ final class VaultTests: XCTestCase {
   func testCancellationDuringConversionAndAfterNativeCommitWithholdsLateDisplay() {
     for afterCommit in [false, true] {
       let sessions = FaultVaultSessions()
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions)
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), sessions: sessions)
       onMain { coordinator.didBecomeActive() }
       create(coordinator)
       signReady(coordinator)
@@ -1408,7 +1598,7 @@ final class VaultTests: XCTestCase {
     for afterCommit in [false, true] {
       let sessions = FaultVaultSessions()
       let clock = VaultTestClock()
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), now: clock.now, sessions: sessions)
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
       onMain { coordinator.didBecomeActive() }
       create(coordinator, deadline: 400)
       signReady(coordinator, deadline: 150)
@@ -1425,7 +1615,7 @@ final class VaultTests: XCTestCase {
   func testConversionFailureUsesExactAbsentLeaseProofAndNeverGlobalReset() {
     for status in [UInt32(0), 5, 6, 9, 77] {
       let sessions = FaultVaultSessions()
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions)
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), sessions: sessions)
       onMain { coordinator.didBecomeActive() }
       create(coordinator)
       signReady(coordinator)
@@ -1443,7 +1633,7 @@ final class VaultTests: XCTestCase {
 
   func testResponsePublicationCanReentrantlyCancelWithoutRetainingDisplay() {
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     signReady(coordinator)
@@ -1469,7 +1659,7 @@ final class VaultTests: XCTestCase {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
     let clock = VaultTestClock()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, now: clock.now, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
     onMain {
       coordinator.didBecomeActive()
       let deadlines: [TimeInterval] = [99, 100, 220.01, .infinity, -.infinity, .nan]
@@ -1489,7 +1679,7 @@ final class VaultTests: XCTestCase {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
     let clock = VaultTestClock()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, now: clock.now, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator, deadline: 400)
     keychain.onCopy = { clock.set(100.05) }
@@ -1515,7 +1705,7 @@ final class VaultTests: XCTestCase {
       let keychain = SyntheticVaultKeychain()
       let sessions = FaultVaultSessions()
       sessions.beginStatus = status
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
       onMain {
         coordinator.didBecomeActive()
         coordinator.finishSigning(binding: SealNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
@@ -1538,7 +1728,7 @@ final class VaultTests: XCTestCase {
       let sessions = FaultVaultSessions()
       sessions.beginStatus = status
       sessions.beginHasToken = status != 0
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
       onMain {
         coordinator.didBecomeActive()
         coordinator.finishSigning(binding: SealNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
@@ -1555,7 +1745,7 @@ final class VaultTests: XCTestCase {
 
   func testNativeRecoveryControlsRestoreExportAndSignTheOriginalRequest() throws {
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     let done = expectation(description: "native restore controls protect the fixture")
     let shown = expectation(description: "native recovery presented")
     var ui: NativeRecoveryTestUI?
@@ -1618,7 +1808,7 @@ final class VaultTests: XCTestCase {
   func testConfirmationCannotPersistAfterOriginalRecoveryDeadline() {
     let keychain = SyntheticVaultKeychain()
     let clock = VaultTestClock()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, now: clock.now,
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now,
                                           beforeCreateCommit: { clock.set(100.2) })
     onMain { coordinator.didBecomeActive() }
     let (token, answers) = draft()
@@ -1643,7 +1833,7 @@ final class VaultTests: XCTestCase {
     sessions.resetSucceeds = false
     let derived = expectation(description: "worker derivation complete")
     let release = DispatchSemaphore(value: 0)
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions,
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions,
       beforeCreateCommit: { derived.fulfill(); _ = release.wait(timeout: .now() + 8) })
     onMain { coordinator.didBecomeActive() }
     let (token, answers) = draft()
@@ -1685,7 +1875,7 @@ final class VaultTests: XCTestCase {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
     sessions.abortStatus = 6
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     let (token, answers) = draft()
     let done = expectation(description: "native cancellation acknowledged")
@@ -1711,7 +1901,7 @@ final class VaultTests: XCTestCase {
     sessions.resetSucceeds = false
     let derived = expectation(description: "confirmation worker paused")
     let release = DispatchSemaphore(value: 0)
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions,
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), sessions: sessions,
       beforeCreateCommit: { derived.fulfill(); _ = release.wait(timeout: .now() + 8) })
     onMain { coordinator.didBecomeActive() }
     let (token, answers) = draft()
@@ -1741,7 +1931,7 @@ final class VaultTests: XCTestCase {
 
   func testViewingKeyBackgroundRetirementAlsoClearsAnExistingGenericReview() {
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     _ = reviewedBinding()
@@ -1760,7 +1950,7 @@ final class VaultTests: XCTestCase {
 
   func testCompletedInactiveCleanupIsNotRepeatedByBackgroundOrDuplicateCallbacks() {
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     let delivered = expectation(description: "account reveal ready")
@@ -1782,7 +1972,7 @@ final class VaultTests: XCTestCase {
   func testFailedRespondedLeaseCleanupErasesRetainedHandleAndLatchesStorageFault() {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     let done = expectation(description: "native response owned")
@@ -1804,7 +1994,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testBackgroundErasesDeliveredViewingKeyHandleWithoutSecondCompletion() {
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain())
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     let done = expectation(description: "viewing-key owner delivered once")
@@ -1841,7 +2031,7 @@ final class VaultTests: XCTestCase {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
     let clock = VaultTestClock()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, now: clock.now, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator, deadline: 400)
     let owner = scan(coordinator, deadline: 220)!
@@ -1863,7 +2053,7 @@ final class VaultTests: XCTestCase {
 
   func testProtectedScanTransfersExactOwnershipWithoutGlobalReset() {
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     let owner = scan(coordinator)!
@@ -1896,7 +2086,7 @@ final class VaultTests: XCTestCase {
   func testRejectedProtectedScanPreservesStorageAndAnOccupiedRequest() {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     keychain.copyFailure = errSecAuthFailed
@@ -1927,7 +2117,7 @@ final class VaultTests: XCTestCase {
   func testBackgroundBeforeScanAdoptionRejectsLateProtectedCopyUntilDrain() {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     let reading = expectation(description: "protected read pending")
@@ -1960,7 +2150,7 @@ final class VaultTests: XCTestCase {
     let derived = expectation(description: "native scan adopted before main delivery")
     let resume = DispatchSemaphore(value: 0)
     var first = true
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions,
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), sessions: sessions,
       beforeReviewDelivery: {
         if first { first = false; derived.fulfill(); _ = resume.wait(timeout: .now() + 8) }
       })
@@ -1992,7 +2182,7 @@ final class VaultTests: XCTestCase {
       let keychain = SyntheticVaultKeychain()
       let sessions = FaultVaultSessions()
       let clock = VaultTestClock()
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain, now: clock.now, sessions: sessions,
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions,
         beforeReviewDelivery: { if afterAdoption { clock.set(220) } })
       onMain { coordinator.didBecomeActive() }
       create(coordinator, deadline: 400)
@@ -2010,7 +2200,7 @@ final class VaultTests: XCTestCase {
   func testDeliveredScanCannotTransferAfterOriginalDeadline() {
     let clock = VaultTestClock()
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), now: clock.now, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator, deadline: 400)
     let owner = scan(coordinator, deadline: 220)!
@@ -2030,7 +2220,7 @@ final class VaultTests: XCTestCase {
 
   func testUnconfirmedScanCleanupLatchesFaultWithoutResetFallback() {
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     let owner = scan(coordinator)!
@@ -2102,7 +2292,7 @@ final class VaultTests: XCTestCase {
 
   func testReviewOwnerRequiresRevocationThenExactHiddenAcknowledgement() {
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     let registry = IOSCameraAdmissionRegistry()
     var events: [String] = []
     let owner = reviewOwner(coordinator, registry: registry, sessions: sessions) { id in events.append("shield:\(id)") }
@@ -2142,7 +2332,7 @@ final class VaultTests: XCTestCase {
   func testReviewOwnerLifecycleCancelsExactRequestWithoutIdleReset() {
     for reviewing in [false, true] {
       let sessions = FaultVaultSessions()
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions)
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), sessions: sessions)
       let registry = IOSCameraAdmissionRegistry()
       let owner = reviewOwner(coordinator, registry: registry, sessions: sessions)
       onMain { coordinator.didBecomeActive() }
@@ -2171,7 +2361,7 @@ final class VaultTests: XCTestCase {
 
   func testCompletedReviewOwnsBindingAndRejectsReentrantHandoffUntilRetirement() {
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     let registry = IOSCameraAdmissionRegistry()
     let owner = reviewOwner(coordinator, registry: registry, sessions: sessions)
     onMain { coordinator.didBecomeActive() }
@@ -2200,7 +2390,7 @@ final class VaultTests: XCTestCase {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
     let clock = VaultTestClock()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, now: clock.now, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
     let registry = IOSCameraAdmissionRegistry()
     var foreground = true
     let owner = reviewOwner(coordinator, registry: registry, sessions: sessions, now: clock.now, foreground: { foreground })
@@ -2244,7 +2434,7 @@ final class VaultTests: XCTestCase {
     let sessions = FaultVaultSessions()
     let draining = expectation(description: "transfer releases protected custody on its worker")
     let resume = DispatchSemaphore(value: 0)
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions,
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), sessions: sessions,
       beforeScanTransferDrain: { draining.fulfill(); _ = resume.wait(timeout: .now() + 8) })
     let registry = IOSCameraAdmissionRegistry()
     let owner = reviewOwner(coordinator, registry: registry, sessions: sessions)
@@ -2279,7 +2469,7 @@ final class VaultTests: XCTestCase {
     for deadlineCrossing in [false, true] {
       let sessions = FaultVaultSessions()
       let clock = VaultTestClock()
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), now: clock.now, sessions: sessions)
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
       let registry = IOSCameraAdmissionRegistry()
       let owner = reviewOwner(coordinator, registry: registry, sessions: sessions, now: clock.now)
       onMain { coordinator.didBecomeActive() }
@@ -2305,7 +2495,7 @@ final class VaultTests: XCTestCase {
   func testReviewOwnerOccupiedCameraRejectsBeforeKeychainAndCleanupFaultNeverResets() {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     let registry = IOSCameraAdmissionRegistry()
     let owner = reviewOwner(coordinator, registry: registry, sessions: sessions)
     onMain { coordinator.didBecomeActive() }
@@ -2332,7 +2522,7 @@ final class VaultTests: XCTestCase {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, admission: admission, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
     var permitted = false
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testCameraAuthorized: { permitted })
@@ -2385,7 +2575,7 @@ final class VaultTests: XCTestCase {
   func testNativeGenericCameraLifecycleExactCleanupPreservesReplacement() {
     let admission = IOSRustAdmission()
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), admission: admission, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testCameraAuthorized: { true })
     let messenger = NativeBridgeTestMessenger()
@@ -2431,7 +2621,7 @@ final class VaultTests: XCTestCase {
 
   func testNativeReviewCameraRejectsMalformedRequestAndRetainsCoverUntilAck() {
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), admission: admission)
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), admission: admission)
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testCameraAuthorized: { true })
     let messenger = NativeBridgeTestMessenger()
@@ -2459,7 +2649,7 @@ final class VaultTests: XCTestCase {
 
   func testNativeAccountPrivacyEventCarriesExactPurposeAndIdentity() {
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), admission: admission)
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), admission: admission)
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testCameraAuthorized: { true })
     let messenger = NativeBridgeTestMessenger()
