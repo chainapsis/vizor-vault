@@ -7,6 +7,7 @@ import '../data/native_service.dart';
 import '../data/privacy_events.dart';
 import '../data/review.dart';
 import '../data/review_scan_service.dart';
+import '../data/signing_response_display.dart';
 
 enum RequestPhase {
   idle,
@@ -14,6 +15,9 @@ enum RequestPhase {
   authenticating,
   scanning,
   reviewing,
+  authorizing,
+  responded,
+  handoff,
   closing,
   blocked,
 }
@@ -72,6 +76,7 @@ class RequestController extends ChangeNotifier {
   bool _cleanupFault = false;
   RequestPhase phase = RequestPhase.idle;
   TransactionReview? review;
+  SigningResponseDisplay? response;
   String? message;
   int uniqueFragments = 0;
   int expectedFragments = 0;
@@ -84,6 +89,7 @@ class RequestController extends ChangeNotifier {
       const {
         RequestPhase.permission,
         RequestPhase.authenticating,
+        RequestPhase.authorizing,
         RequestPhase.closing,
       }.contains(phase);
   bool get canStart =>
@@ -93,6 +99,13 @@ class RequestController extends ChangeNotifier {
       phase == RequestPhase.idle &&
       !hasOwner;
   String? get operationId => _operation?.id;
+  bool get canApprove =>
+      !_disposed &&
+      _active &&
+      !_cleanupFault &&
+      phase == RequestPhase.reviewing &&
+      review != null &&
+      hasOwner;
   String? get scanHandle =>
       phase == RequestPhase.scanning ? _operation?.session?.handle : null;
 
@@ -239,6 +252,88 @@ class RequestController extends ChangeNotifier {
     }
   }
 
+  Future<void> approve() async {
+    final current = _operation;
+    final frozen = review;
+    if (!canApprove || current == null || frozen == null) return;
+    if (_now() >= current.deadline) {
+      await close(message: expiredMessage);
+      return;
+    }
+    if (current.session?.handle != frozen.handle) {
+      await close(message: 'Review changed. Scan the request again.');
+      return;
+    }
+    phase = RequestPhase.authorizing;
+    message = null;
+    _notify();
+    SigningResponseDisplay? pending;
+    try {
+      pending = await _service.approve(current.id, frozen);
+      while (!_disposed &&
+          identical(_operation, current) &&
+          current.cleanup == null &&
+          !_active) {
+        await (_resume ??= Completer<void>()).future;
+      }
+      if (_disposed ||
+          !identical(_operation, current) ||
+          current.cleanup != null) {
+        pending.close();
+        await current.cleanup;
+        return;
+      }
+      if (_now() >= current.deadline) {
+        pending.close();
+        await close(message: expiredMessage);
+        return;
+      }
+      if (!identical(review, frozen) || pending.isClosed) {
+        throw const NativeFailure('invalid_response_display');
+      }
+      response = pending;
+      pending = null;
+      phase = RequestPhase.responded;
+      _notify();
+    } catch (failure) {
+      pending?.close();
+      if (identical(_operation, current) && current.cleanup == null) {
+        if (failure is NativeFailure && failure.code == 'vault_storage') {
+          _cleanupFault = true;
+        }
+        await close(
+          message: switch (failure) {
+            NativeFailure(code: 'vault_expired') => expiredMessage,
+            NativeFailure(code: 'vault_denied' || 'vault_cancelled') =>
+              'Signing stopped. Scan a new request when you are ready.',
+            _ => 'Signed response unavailable. Check Vizor before starting a new request.',
+          },
+        );
+      }
+    }
+  }
+
+  Future<void> acknowledgeResponse() async {
+    if (_disposed ||
+        !_active ||
+        phase != RequestPhase.responded ||
+        response == null) {
+      return;
+    }
+    final cleanup = close();
+    final generation = _generation;
+    await cleanup;
+    if (!_disposed &&
+        _active &&
+        !_cleanupFault &&
+        generation == _generation &&
+        _operation == null &&
+        phase == RequestPhase.idle) {
+      phase = RequestPhase.handoff;
+      _notify();
+    }
+  }
+
   Future<void> close({String? message}) {
     final current = _operation;
     if (current?.cleanup case final pending?) return pending;
@@ -247,6 +342,8 @@ class RequestController extends ChangeNotifier {
     _timeout?.cancel();
     _timeout = null;
     review = null;
+    response?.close();
+    response = null;
     uniqueFragments = 0;
     expectedFragments = 0;
     this.message = message;
@@ -293,7 +390,8 @@ class RequestController extends ChangeNotifier {
       _notify();
     } else if (state == AppLifecycleState.inactive &&
         (phase == RequestPhase.permission ||
-            phase == RequestPhase.authenticating)) {
+            phase == RequestPhase.authenticating ||
+            phase == RequestPhase.authorizing)) {
       // Only native custody decides whether an authentication handoff survives.
       // Pending data stays hidden; true background always revokes this intent.
       _notify();

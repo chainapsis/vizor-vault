@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/native_service.dart';
 import 'package:seal/data/review_scan_service.dart';
+import 'package:seal/data/signing_response_display.dart';
 import 'package:seal/ui/request_controller.dart';
 
 import 'support/request_fakes.dart';
@@ -36,6 +37,163 @@ void main() {
     if (!disposed) controller.dispose();
     await service.privacy.close();
   });
+
+  Future<void> reviewed() async {
+    await controller.start();
+    final id = controller.operationId!;
+    final handle = controller.scanHandle!;
+    controller.acceptCameraResult(id, handle, requestReviewFixture(handle));
+    expect(controller.canApprove, isTrue);
+  }
+
+  test(
+    'scan acknowledgement hides QR and waits for exact cleanup before handoff',
+    () async {
+      for (final fault in [false, true]) {
+        await reviewed();
+        await controller.approve();
+        final display = controller.response!;
+        hidden = Completer<void>();
+        final acknowledgements = service.acknowledgements.length;
+        if (fault) {
+          service.onAcknowledge = (_) async =>
+              throw const NativeFailure('vault_storage');
+        }
+        final completion = controller.acknowledgeResponse();
+        await controller.acknowledgeResponse();
+        await settle();
+        expect(controller.phase, RequestPhase.closing);
+        expect(display.isClosed, isTrue);
+        expect(service.acknowledgements, hasLength(acknowledgements));
+        hidden!.complete();
+        await completion;
+        hidden = null;
+        expect(
+          controller.phase,
+          fault ? RequestPhase.blocked : RequestPhase.handoff,
+        );
+        expect(service.acknowledgements, hasLength(acknowledgements + 1));
+        await controller.close();
+      }
+    },
+  );
+
+  test('deliberate approval is once and response closure erases modules before revoke', () async {
+    await reviewed();
+    final pending = Completer<SigningResponseDisplay>();
+    service.onApprove = (id, review) => pending.future;
+    final approving = controller.approve();
+    await controller.approve();
+    expect(service.approvals, hasLength(1));
+    expect(controller.phase, RequestPhase.authorizing);
+    final display = responseDisplayFixture(
+      controller.operationId!,
+      controller.review!,
+    );
+    pending.complete(display);
+    await approving;
+    expect(controller.phase, RequestPhase.responded);
+    expect(controller.response, same(display));
+    service.onCancel = (_) async {
+      expect(display.isClosed, isTrue);
+      expect(controller.response, isNull);
+    };
+    await controller.close();
+    expect(display.frames.single.isDark(0, 0), isFalse);
+    expect(service.acknowledgements, hasLength(1));
+  });
+
+  test('pending native auth inactivity hides data until resumed; real background retires', () async {
+    for (final background in [false, true]) {
+      await reviewed();
+      final pending = Completer<SigningResponseDisplay>();
+      service.onApprove = (_, _) => pending.future;
+      final id = controller.operationId!;
+      final display = responseDisplayFixture(id, controller.review!);
+      final approving = controller.approve();
+      controller.onLifecycle(AppLifecycleState.inactive);
+      if (background) controller.onLifecycle(AppLifecycleState.paused);
+      pending.complete(display);
+      await settle();
+      expect(controller.response, isNull);
+      controller.onLifecycle(AppLifecycleState.resumed);
+      await approving;
+      expect(display.isClosed, background);
+      expect(
+        controller.phase,
+        background ? RequestPhase.idle : RequestPhase.responded,
+      );
+      await controller.close();
+    }
+  });
+
+  test(
+    'stale signing success erases only its display and preserves a replacement',
+    () async {
+      await reviewed();
+      final pending = Completer<SigningResponseDisplay>();
+      service.onApprove = (_, _) => pending.future;
+      final display = responseDisplayFixture(
+        controller.operationId!,
+        controller.review!,
+      );
+      final approving = controller.approve();
+      await controller.close();
+      await reviewed();
+      final replacement = controller.operationId;
+      pending.complete(display);
+      await approving;
+      expect(display.isClosed, isTrue);
+      expect(controller.operationId, replacement);
+      expect(controller.phase, RequestPhase.reviewing);
+      expect(service.cancellations, hasLength(1));
+      expect(service.acknowledgements, hasLength(1));
+    },
+  );
+
+  test(
+    'original deadline before approval or response never renews or exports',
+    () async {
+      await reviewed();
+      now = RequestController.lifetime;
+      await controller.approve();
+      expect(service.approvals, isEmpty);
+      expect(controller.message, RequestController.expiredMessage);
+      now = Duration.zero;
+      await reviewed();
+      final pending = Completer<SigningResponseDisplay>();
+      service.onApprove = (_, _) => pending.future;
+      final display = responseDisplayFixture(
+        controller.operationId!,
+        controller.review!,
+      );
+      final approving = controller.approve();
+      now = RequestController.lifetime;
+      pending.complete(display);
+      await approving;
+      expect(display.isClosed, isTrue);
+      expect(controller.response, isNull);
+      expect(controller.message, RequestController.expiredMessage);
+    },
+  );
+
+  test(
+    'denial and synchronous native privacy revocation never retry signing',
+    () async {
+      await reviewed();
+      service.onApprove = (id, _) async {
+        service.privacy.add(id);
+        throw const NativeFailure('vault_denied');
+      };
+      await controller.approve();
+      await controller.close();
+      expect(service.approvals, hasLength(1));
+      expect(service.cancellations, hasLength(1));
+      expect(service.acknowledgements, hasLength(1));
+      expect(controller.review, isNull);
+      expect(controller.response, isNull);
+    },
+  );
 
   test('permission precedes protected start and inactive permission has no native owner', () async {
     final permission = Completer<bool>();

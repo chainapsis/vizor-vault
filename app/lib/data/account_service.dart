@@ -4,18 +4,7 @@ import 'package:flutter/services.dart';
 
 import 'native_service.dart';
 import 'privacy_events.dart';
-
-class AccountQrFrame {
-  AccountQrFrame._(this.size, this._modules);
-  final int size;
-  final Uint8List _modules;
-  bool _closed = false;
-  bool isDark(int x, int y) => !_closed && _modules[y * size + x] == 1;
-  void close() {
-    _closed = true;
-    _modules.fillRange(0, _modules.length, 0);
-  }
-}
+import 'qr_frame.dart';
 
 /// Private viewing data, never a spending key. Only mutable owned module copies
 /// are erased; garbage-collected strings/engine copies have no erasure guarantee.
@@ -23,7 +12,7 @@ class AccountDisplay {
   AccountDisplay._(this.accountCommitment, this.seedFingerprint, this.frames);
   final String accountCommitment;
   final String seedFingerprint;
-  final List<AccountQrFrame> frames;
+  final List<QrFrame> frames;
   bool _closed = false;
   bool get isClosed => _closed;
 
@@ -59,7 +48,7 @@ class AccountDisplay {
   }
 
   factory AccountDisplay.fromNative(Map<String, dynamic> source) {
-    final frames = <AccountQrFrame>[];
+    final frames = <QrFrame>[];
     try {
       const keys = {
         'ok',
@@ -94,29 +83,7 @@ class AccountDisplay {
         throw const NativeFailure('invalid_account_display');
       }
       for (final value in rawFrames) {
-        if (value is! Map ||
-            value.length != 2 ||
-            !value.containsKey('size') ||
-            !value.containsKey('modules')) {
-          throw const NativeFailure('invalid_account_display');
-        }
-        final size = value['size'];
-        final modules = value['modules'];
-        if (size is! int ||
-            size < 21 ||
-            size > 117 ||
-            size % 4 != 1 ||
-            modules is! String ||
-            modules.length != size * size ||
-            !modules.codeUnits.every((unit) => unit == 48 || unit == 49)) {
-          throw const NativeFailure('invalid_account_display');
-        }
-        frames.add(
-          AccountQrFrame._(
-            size,
-            Uint8List.fromList(modules.codeUnits.map((v) => v - 48).toList()),
-          ),
-        );
+        frames.add(QrFrame.fromNative(value));
       }
       return AccountDisplay._(
         source['accountCommitment'] as String,

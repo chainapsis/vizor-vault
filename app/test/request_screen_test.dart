@@ -9,6 +9,7 @@ import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/main.dart';
 import 'package:seal/ui/qr_camera.dart';
+import 'package:seal/ui/qr_frame_player.dart';
 import 'package:seal/ui/seal_controller.dart';
 
 import 'support/custody_fakes.dart';
@@ -141,6 +142,65 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Scan signing request'), findsOneWidget);
         expect(vault.inspections, 2);
+        expect(tester.takeException(), isNull);
+        await tester.scrollUntilVisible(find.text('Scan signing request'), 180);
+        await tester.ensureVisible(find.text('Scan signing request'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Scan signing request'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Start scan'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Start scan'));
+        await tester.pumpAndSettle();
+        final signedId = service.starts.last;
+        final signedHandle = RecordingReviewScanService.session(
+          signedId,
+          2,
+        ).handle;
+        cameraResult!(requestReviewFixture(signedHandle));
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(find.text('Approve and sign'), 220);
+        await tester.ensureVisible(find.text('Approve and sign'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Approve and sign'));
+        await tester.pumpAndSettle();
+        expect(service.approvals, [signedId]);
+        expect(find.text('Signed response'), findsOneWidget);
+        expect(find.byType(QrFramePlayer), findsOneWidget);
+        await Scrollable.ensureVisible(
+          tester.element(find.byType(QrFramePlayer)),
+          alignment: .3,
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        await tester.runAsync(() async {
+          final boundary =
+              key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+          final image = await boundary.toImage();
+          final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+          await File(
+            '../artifacts/flutter-captures/signed-response-${size.width.toInt()}-$scale-${brightness.name}.png',
+          ).writeAsBytes(bytes!.buffer.asUint8List());
+          image.dispose();
+        });
+        service.onAcknowledge = (_) async {
+          expect(find.byType(QrFramePlayer), findsNothing);
+        };
+        await tester.scrollUntilVisible(find.text('Vizor scanned it'), 220);
+        await tester.ensureVisible(find.text('Vizor scanned it'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Vizor scanned it'));
+        await tester.pumpAndSettle();
+        expect(service.cancellations, [id, signedId]);
+        expect(service.acknowledgements, [id, signedId]);
+        expect(find.text('Signed locally'), findsOneWidget);
+        expect(find.byType(QrFramePlayer), findsNothing);
+        await tester.ensureVisible(find.text('Back to home'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Back to home'));
+        await tester.pumpAndSettle();
+        expect(find.text('Scan signing request'), findsOneWidget);
+        expect(find.byType(QrFramePlayer), findsNothing);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
         await tester.pump();

@@ -9,7 +9,7 @@ import 'package:seal/data/account_service.dart';
 import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/main.dart';
-import 'package:seal/ui/account_screen.dart';
+import 'package:seal/ui/qr_frame_player.dart';
 import 'package:seal/ui/seal_controller.dart';
 
 import 'account_service_test.dart' show fixture;
@@ -66,7 +66,7 @@ void main() {
                 child: SizedBox.square(
                   dimension: width.toDouble(),
                   child: CustomPaint(
-                    painter: AccountQrPainter(display.frames[index]),
+                    painter: QrMatrixPainter(display.frames[index]),
                   ),
                 ),
               ),
@@ -148,7 +148,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(account.reveals, hasLength(1));
         expect(find.text('Scan with Vizor').hitTestable(), findsOneWidget);
-        expect(find.byType(AccountQrPlayer), findsOneWidget);
+        expect(find.byType(QrFramePlayer), findsOneWidget);
         await tester.drag(find.byType(ListView), const Offset(0, 1000));
         await tester.pumpAndSettle();
         await _captureScreen(tester, captureKey, 'account-display-$suffix');

@@ -2,6 +2,8 @@ import 'package:flutter/services.dart';
 
 import 'native_service.dart';
 import 'privacy_events.dart';
+import 'review.dart';
+import 'signing_response_display.dart';
 
 class ReviewScanSession {
   const ReviewScanSession._(this.id, this.handle);
@@ -26,6 +28,7 @@ class ReviewScanSession {
 abstract interface class ReviewScanService {
   Stream<String> get privacyRevocations;
   Future<ReviewScanSession> start(String id);
+  Future<SigningResponseDisplay> approve(String id, TransactionReview review);
   Future<void> cancel(String id);
   Future<void> acknowledgeHidden(String id);
 }
@@ -56,6 +59,36 @@ class PlatformReviewScanService implements ReviewScanService {
       throw _stable(failure.code);
     } catch (_) {
       throw const NativeFailure('scan_unavailable');
+    }
+  }
+
+  @override
+  Future<SigningResponseDisplay> approve(
+    String id,
+    TransactionReview review,
+  ) async {
+    try {
+      if (!isPrivateOperationId(id)) {
+        throw const NativeFailure('invalid_scan_session');
+      }
+      final value = await _channel.invokeMapMethod<String, dynamic>(
+        'approveVaultReview',
+        {
+          'version': 1,
+          'id': id,
+          'handle': review.handle,
+          'requestDigest': review.requestDigest,
+          'reviewHash': review.reviewHash,
+          'effectHash': review.effectHash,
+        },
+      );
+      return SigningResponseDisplay.fromReply(value, id: id, review: review);
+    } on NativeFailure {
+      rethrow;
+    } on PlatformException catch (failure) {
+      throw _stable(failure.code);
+    } catch (_) {
+      throw const NativeFailure('signing_unavailable');
     }
   }
 

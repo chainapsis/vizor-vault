@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/review.dart';
 import 'app_theme.dart';
 import 'qr_camera.dart';
+import 'qr_frame_player.dart';
 import 'request_controller.dart';
 
 class RequestScreen extends StatelessWidget {
@@ -24,6 +25,7 @@ class RequestScreen extends StatelessWidget {
         return const Scaffold(body: Center(child: Text('Request hidden')));
       }
       final review = controller.review;
+      final response = controller.response;
       final handle = controller.scanHandle;
       final id = controller.operationId;
       return Scaffold(
@@ -33,7 +35,13 @@ class RequestScreen extends StatelessWidget {
             onPressed: onExit,
             icon: const Icon(Icons.close),
           ),
-          title: Text(review == null ? 'Scan request' : 'Review payment'),
+          title: Text(
+            response != null || controller.phase == RequestPhase.handoff
+                ? 'Signed response'
+                : review == null
+                ? 'Scan request'
+                : 'Review payment',
+          ),
         ),
         body: SafeArea(
           child: Center(
@@ -43,9 +51,46 @@ class RequestScreen extends StatelessWidget {
                 key: ValueKey('request-${controller.phase.name}'),
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
                 children: [
-                  if (review != null)
+                  if (response != null && review != null) ...[
+                    Text(
+                      'Scan this QR with Vizor',
+                      style: Theme.of(context).textTheme.headlineSmall,
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'This transaction is signed locally. Vizor must verify and submit it. This phone cannot check whether it was sent or confirmed.',
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      formatZat(review.external['amount_zat'] as int),
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 24),
+                    QrFramePlayer(
+                      key: ObjectKey(response),
+                      frames: response.frames,
+                      isClosed: () => response.isClosed,
+                      label: 'Signed response QR',
+                    ),
+                    const SizedBox(height: 20),
+                    ExpansionTile(
+                      title: const Text('Signed payment details'),
+                      children: [PaymentReview(review: review)],
+                    ),
+                  ] else if (review != null)
                     PaymentReview(review: review)
-                  else if (handle != null && id != null) ...[
+                  else if (controller.phase == RequestPhase.handoff) ...[
+                    const Icon(Icons.check_circle_outline, size: 48),
+                    const SizedBox(height: 24),
+                    Text(
+                      'Signed locally',
+                      style: Theme.of(context).textTheme.headlineSmall,
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'You confirmed Vizor scanned the response. Check Vizor for submission and confirmation.',
+                    ),
+                  ] else if (handle != null && id != null) ...[
                     Text(
                       'Scan the request shown in Vizor',
                       style: Theme.of(context).textTheme.titleLarge,
@@ -113,17 +158,46 @@ class RequestScreen extends StatelessWidget {
                   ],
                   const SizedBox(height: 24),
                   if (controller.busy)
-                    const Center(child: CircularProgressIndicator())
+                    Column(
+                      children: [
+                        if (controller.phase == RequestPhase.authorizing) ...[
+                          const Text('Authenticate to sign'),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Confirm the system prompt to use this key for the payment above.',
+                          ),
+                          const SizedBox(height: 16),
+                        ],
+                        const Center(child: CircularProgressIndicator()),
+                      ],
+                    )
+                  else if (controller.phase == RequestPhase.handoff)
+                    FilledButton(
+                      onPressed: onExit,
+                      child: const Text('Back to home'),
+                    )
                   else if (controller.canStart)
                     FilledButton.icon(
                       onPressed: controller.start,
                       icon: const Icon(Icons.qr_code_scanner),
                       label: const Text('Start scan'),
                     )
-                  else if (review != null)
-                    const FilledButton(
-                      onPressed: null,
-                      child: Text('Signing unavailable'),
+                  else if (controller.canApprove)
+                    FilledButton(
+                      onPressed: controller.approve,
+                      child: const Text('Approve and sign'),
+                    ),
+                  if (response != null)
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 12),
+                      child: Text(
+                        'Hiding this QR does not erase a response already copied to Vizor. Check Vizor before you sign again.',
+                      ),
+                    ),
+                  if (response != null)
+                    FilledButton(
+                      onPressed: controller.acknowledgeResponse,
+                      child: const Text('Vizor scanned it'),
                     ),
                   if (controller.hasOwner &&
                       controller.phase != RequestPhase.closing) ...[
@@ -131,7 +205,11 @@ class RequestScreen extends StatelessWidget {
                     OutlinedButton(
                       onPressed: controller.close,
                       child: Text(
-                        review == null ? 'Cancel scan' : 'Discard request',
+                        response != null
+                            ? 'Discard response'
+                            : review == null
+                            ? 'Cancel scan'
+                            : 'Discard request',
                       ),
                     ),
                   ],

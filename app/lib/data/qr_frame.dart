@@ -1,0 +1,42 @@
+import 'dart:typed_data';
+
+import 'native_service.dart';
+
+/// Owns mutable private QR modules; engine and immutable codec copies are not
+/// covered by this buffer's erasure guarantee.
+class QrFrame {
+  QrFrame._(this.size, this._modules);
+  final int size;
+  final Uint8List _modules;
+  bool _closed = false;
+  bool isDark(int x, int y) => !_closed && _modules[y * size + x] == 1;
+
+  factory QrFrame.fromNative(Object? value) {
+    if (value is! Map ||
+        value.length != 2 ||
+        !value.containsKey('size') ||
+        !value.containsKey('modules')) {
+      throw const NativeFailure('invalid_qr_frame');
+    }
+    final size = value['size'];
+    final modules = value['modules'];
+    if (size is! int ||
+        size < 21 ||
+        size > 117 ||
+        size % 4 != 1 ||
+        modules is! String ||
+        modules.length != size * size ||
+        !modules.codeUnits.every((unit) => unit == 48 || unit == 49)) {
+      throw const NativeFailure('invalid_qr_frame');
+    }
+    return QrFrame._(
+      size,
+      Uint8List.fromList(modules.codeUnits.map((unit) => unit - 48).toList()),
+    );
+  }
+
+  void close() {
+    _closed = true;
+    _modules.fillRange(0, _modules.length, 0);
+  }
+}
