@@ -257,6 +257,7 @@ internal interface VaultNativeAccess {
     fun beginReviewScan(payload: ByteArray): ByteArray
     fun validateAddressCandidate(address: ByteArray): Int
     fun verifyAddress(handle: ByteArray, payload: ByteArray, address: ByteArray): ByteArray
+    fun revealPhrase(handle: ByteArray, payload: ByteArray): ByteArray
     fun cancelHandle(handle: ByteArray): Int
     fun finish(lease: ByteArray, payload: ByteArray): ByteArray
 }
@@ -268,6 +269,7 @@ private object DirectVaultNativeAccess : VaultNativeAccess {
     override fun beginReviewScan(payload: ByteArray) = NativeBridge.vaultBeginReviewScan(payload)
     override fun validateAddressCandidate(address: ByteArray) = NativeBridge.validateAddressCandidate(address)
     override fun verifyAddress(handle: ByteArray, payload: ByteArray, address: ByteArray) = NativeBridge.verifyVaultAddress(handle, payload, address)
+    override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
     override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
     override fun finish(lease: ByteArray, payload: ByteArray) = NativeBridge.finishNativeOperation(lease, payload)
 }
@@ -343,11 +345,16 @@ internal class AndroidVaultStore(
         }
     }
 
-    internal enum class ReadPurpose { ACCOUNT_EXPORT, REVIEW_SCAN, SIGN, ADDRESS_VERIFY }
+    internal enum class ReadPurpose { ACCOUNT_EXPORT, REVIEW_SCAN, SIGN, ADDRESS_VERIFY, PHRASE_REVEAL }
 
     fun prepareAccountExport(): Read = prepareRead(ReadPurpose.ACCOUNT_EXPORT)
 
     fun prepareReviewScan(): Read = prepareRead(ReadPurpose.REVIEW_SCAN)
+
+    fun preparePhraseReveal(handle: ByteArray): Read {
+        if (handle.size != 32 || handle.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
+        return prepareRead(ReadPurpose.PHRASE_REVEAL, phraseHandle = handle)
+    }
 
     fun prepareAddressVerification(handle: ByteArray, address: ByteArray): Read {
         if (handle.size != 32 || handle.all { it == 0.toByte() } || address.size !in 1..128 ||
@@ -361,7 +368,7 @@ internal class AndroidVaultStore(
     }
 
     private fun prepareRead(purpose: ReadPurpose, lease: ByteArray? = null,
-        addressHandle: ByteArray? = null, address: ByteArray? = null): Read = guarded {
+        addressHandle: ByteArray? = null, address: ByteArray? = null, phraseHandle: ByteArray? = null): Read = guarded {
         synchronized(CREATION_LOCK) {
             if (!blobs.contains() || !keys.contains()) throw VaultFailure(VaultFailureCode.MISSING)
             val encoded = blobs.read()
@@ -372,7 +379,7 @@ internal class AndroidVaultStore(
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(Cipher.DECRYPT_MODE, key.key, GCMParameterSpec(128, envelope.iv))
                 cipher.updateAAD(VaultEnvelope.aad(envelope.profile))
-                Read(cipher, envelope, purpose, lease?.copyOf(), addressHandle?.copyOf(), address?.copyOf())
+                Read(cipher, envelope, purpose, lease?.copyOf(), addressHandle?.copyOf(), address?.copyOf(), phraseHandle?.copyOf())
             } catch (failure: Exception) { envelope.close(); throw failure }
         }
     }
@@ -384,6 +391,7 @@ internal class AndroidVaultStore(
         private val lease: ByteArray?,
         private val addressHandle: ByteArray?,
         private val address: ByteArray?,
+        private val phraseHandle: ByteArray?,
     ) : AutoCloseable {
         private val consumed = AtomicBoolean(false)
         private var adoptedScan: ByteArray? = null
@@ -412,6 +420,11 @@ internal class AndroidVaultStore(
                             try { VaultAddressVerification.validate(packet, address); packet }
                             catch (failure: Exception) { packet.fill(0); throw failure }
                         }
+                        ReadPurpose.PHRASE_REVEAL -> {
+                            val packet = native.revealPhrase(phraseHandle!!, payload)
+                            try { AndroidPhraseWords.validate(packet); packet }
+                            catch (failure: Exception) { packet.fill(0); throw failure }
+                        }
                     }
                     if (!lifetime.isActive(ticket)) {
                         result.fill(0)
@@ -419,7 +432,7 @@ internal class AndroidVaultStore(
                     }
                     result
                 } finally { payload.fill(0) }
-            } finally { envelope.close(); lease?.fill(0); addressHandle?.fill(0); address?.fill(0) }
+            } finally { envelope.close(); lease?.fill(0); addressHandle?.fill(0); address?.fill(0); phraseHandle?.fill(0) }
         }
 
         @Synchronized private fun beginScan(payload: ByteArray): ByteArray {
@@ -457,7 +470,7 @@ internal class AndroidVaultStore(
         }
 
         @Synchronized override fun close() {
-            if (consumed.compareAndSet(false, true)) { envelope.close(); lease?.fill(0); addressHandle?.fill(0); address?.fill(0) }
+            if (consumed.compareAndSet(false, true)) { envelope.close(); lease?.fill(0); addressHandle?.fill(0); address?.fill(0); phraseHandle?.fill(0) }
             adoptedScan?.let { handle ->
                 val status = try { native.cancelHandle(handle) }
                     catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }

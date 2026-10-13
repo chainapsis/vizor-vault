@@ -100,10 +100,12 @@ class E2EMainActivity : MainActivity() {
             override fun beginReviewScan(payload: ByteArray) = NativeBridge.vaultBeginReviewScan(payload)
             override fun validateAddressCandidate(address: ByteArray) = NativeBridge.validateAddressCandidate(address)
             override fun verifyAddress(handle: ByteArray, payload: ByteArray, address: ByteArray) = NativeBridge.verifyVaultAddress(handle, payload, address)
+            override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
             override fun finish(lease: ByteArray, payload: ByteArray) = NativeBridge.finishNativeOperation(lease, payload)
         }
         val sessions = object : VaultNativeSessions {
+            override fun beginPhrase() = consumeNativeBeginPacket(NativeBridge.beginPhraseReveal())
             override fun begin(binding: ByteArray): ByteArray {
                 val packet = NativeBridge.beginNativeOperation(binding)
                 try {

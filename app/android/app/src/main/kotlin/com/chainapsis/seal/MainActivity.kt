@@ -57,6 +57,10 @@ open class MainActivity : FlutterActivity() {
         QrCameraViewFactory(this, messenger)
 
     private var recoveryOverlay: AndroidRecoveryOverlay? = null
+    private var phraseOverlay: AndroidPhraseOverlay? = null
+    private var phraseStarting = false
+    private var phraseFault = false
+    private var phraseBack: AutoCloseable? = null
     private var recoveryStarting = false
     private var recoveryFault = false
     private var recoveryBack: AutoCloseable? = null
@@ -69,8 +73,8 @@ open class MainActivity : FlutterActivity() {
     private var reviewPrivacyId: String? = null
     private var addressPrivacyId: String? = null
     private var reviewPrivacyCover: android.view.View? = null
-    private val custodyFault get() = recoveryFault || nativeVault.hasCleanupFault || reviewScans.hasCleanupFault || addressScans.hasCleanupFault
-    private val custodyUnavailable get() = nativeVault.isBusy || recoveryStarting || recoveryOverlay != null || accountRevealId != null || accountDisplayId != null || recoveryFault || nativeVault.hasCleanupFault
+    private val custodyFault get() = recoveryFault || phraseFault || nativeVault.hasCleanupFault || reviewScans.hasCleanupFault || addressScans.hasCleanupFault
+    private val custodyUnavailable get() = nativeVault.isBusy || recoveryStarting || recoveryOverlay != null || phraseStarting || phraseOverlay != null || accountRevealId != null || accountDisplayId != null || recoveryFault || phraseFault || nativeVault.hasCleanupFault
     private val custodyBusy get() = custodyUnavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || reviewPrivacyId != null ||
         addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null
     @Volatile private var isForeground = false
@@ -125,6 +129,44 @@ open class MainActivity : FlutterActivity() {
         } finally { recoveryStarting = false }
     }
 
+    internal fun presentPhrase(id: String, completion: (Result<Unit>) -> Unit) {
+        when {
+            !isForeground -> { completion(Result.failure(VaultFailure(VaultFailureCode.INACTIVE))); return }
+            custodyFault -> { completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return }
+            custodyBusy -> { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
+        }
+        phraseStarting = true
+        var presented: AndroidPhraseOverlay? = null
+        var reported = false
+        var presentationFailure: Result<Unit>? = null
+        fun report(result: Result<Unit>) {
+            if (!reported) { reported = true; completion(presentationFailure ?: result) }
+        }
+        try {
+            lateinit var overlay: AndroidPhraseOverlay
+            overlay = AndroidPhraseOverlay(this, id, nativeVault, { isForeground }) { result ->
+                if (phraseOverlay === overlay) phraseOverlay = null
+                phraseBack?.close()
+                phraseBack = null
+                if ((result.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.STORAGE) phraseFault = true
+                report(result)
+            }
+            presented = overlay
+            phraseOverlay = overlay
+            overlay.present(findViewById(android.R.id.content))
+            if (phraseOverlay === overlay && Build.VERSION.SDK_INT >= 33) phraseBack = RecoveryBack.register(this) { overlay.close() }
+        } catch (error: Exception) {
+            presentationFailure = Result.failure(VaultFailure(AndroidVaultStore.failureCode(error)))
+            if (presented != null) presented.close { cleanup ->
+                if (cleanup.isFailure) phraseFault = true
+                report(if (cleanup.isFailure) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else presentationFailure!!)
+            } else {
+                phraseOverlay = null
+                report(presentationFailure!!)
+            }
+        } finally { phraseStarting = false }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (Build.VERSION.SDK_INT >= 31) {
@@ -139,6 +181,7 @@ open class MainActivity : FlutterActivity() {
     // Android 31/32 route Back through this framework method.
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
+        phraseOverlay?.let { it.close(); return }
         val overlay = recoveryOverlay
         if (overlay != null) overlay.close() else super.onBackPressed()
     }
@@ -286,6 +329,28 @@ open class MainActivity : FlutterActivity() {
                                 if (cleanup.isFailure) result.error("vault_storage", "Custody cleanup was not confirmed.", null)
                                 else result.success(mapOf("version" to 1, "status" to "closed"))
                             }
+                        }
+                    }
+                    "launchPhraseView" -> {
+                        val id = VaultReviewScanRequest.parse(call.arguments)
+                        if (id == null) result.error("invalid_argument", "Invalid phrase viewing request.", null)
+                        else presentPhrase(id) { outcome ->
+                            val failure = outcome.exceptionOrNull() as? VaultFailure
+                            when {
+                                outcome.isSuccess -> result.success(mapOf("version" to 1, "id" to id, "status" to "closed"))
+                                failure?.code == VaultFailureCode.CANCELLED -> result.success(mapOf("version" to 1, "id" to id, "status" to "cancelled"))
+                                else -> result.error("vault_${(failure?.code ?: VaultFailureCode.NATIVE).name.lowercase(java.util.Locale.ROOT)}", "Phrase viewing did not complete.", null)
+                            }
+                        }
+                    }
+                    "cancelPhraseView" -> {
+                        val id = VaultReviewScanRequest.parse(call.arguments)
+                        val overlay = phraseOverlay
+                        if (id == null) result.error("invalid_argument", "Invalid phrase cancellation.", null)
+                        else if (overlay == null || overlay.id != id) result.success(mapOf("version" to 1, "id" to id, "status" to "absent"))
+                        else overlay.close { cleanup ->
+                            if (cleanup.isFailure) result.error("vault_storage", "Phrase closure was not confirmed.", null)
+                            else result.success(mapOf("version" to 1, "id" to id, "status" to "closed"))
                         }
                     }
                     "launchRecovery" -> {
@@ -474,7 +539,7 @@ open class MainActivity : FlutterActivity() {
 
     override fun onPause() {
         isForeground = false
-        val ownedReview = reviewScans.hasOwner || reviewScans.hasCleanupFault || reviewPrivacyId != null || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null
+        val ownedReview = reviewScans.hasOwner || reviewScans.hasCleanupFault || reviewPrivacyId != null || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || phraseOverlay != null || phraseStarting || phraseFault
         reviewScans.interrupt()
         addressScans.interrupt()
         accountDisplayId?.let { id ->
@@ -482,6 +547,7 @@ open class MainActivity : FlutterActivity() {
             accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "account", "id" to id))
         }
         recoveryOverlay?.close()
+        phraseOverlay?.close()
         nativeVault.pause()
         cameraAdmissions.invalidate()?.invoke()
         if (!ownedReview) resetNativeSession()
@@ -490,11 +556,12 @@ open class MainActivity : FlutterActivity() {
 
     override fun onStop() {
         isForeground = false
-        val ownedReview = reviewScans.hasOwner || reviewScans.hasCleanupFault || reviewPrivacyId != null || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null
+        val ownedReview = reviewScans.hasOwner || reviewScans.hasCleanupFault || reviewPrivacyId != null || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || phraseOverlay != null || phraseStarting || phraseFault
         reviewScans.interrupt()
         addressScans.interrupt()
         if (accountDisplayId != null) coverAccountDisplay()
         recoveryOverlay?.close()
+        phraseOverlay?.close()
         nativeVault.stop()
         pendingCameraPermission?.success(false)
         pendingCameraPermission = null
@@ -507,6 +574,7 @@ open class MainActivity : FlutterActivity() {
         accountExpiry?.let(accountHandler::removeCallbacks)
         accountExpiry = null
         recoveryOverlay?.close()
+        phraseOverlay?.close()
         reviewScans.interrupt()
         addressScans.interrupt()
         nativeVault.stop()
@@ -541,6 +609,8 @@ open class MainActivity : FlutterActivity() {
             return SESSION_INACTIVE
         }
         if (recoveryFault) return NATIVE_UNAVAILABLE
+        if (phraseFault) return NATIVE_UNAVAILABLE
+        if (phraseOverlay != null || phraseStarting) return SESSION_PENDING
         if (reviewScans.hasCleanupFault || addressScans.hasCleanupFault) return NATIVE_UNAVAILABLE
         if (reviewScans.hasOwner || reviewPrivacyId != null || addressScans.hasOwner || addressPrivacyId != null) return SESSION_PENDING
         if (custodyBusy) {

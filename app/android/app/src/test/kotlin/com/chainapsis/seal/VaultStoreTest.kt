@@ -48,6 +48,20 @@ internal class SyntheticVaultKeys : VaultKeys {
 internal fun syntheticReceiveAddress() = "utest1fvzgk52v3fykp5lxcm6vcwxwwy0saa2wmfx98y32jxh2rsflug44ehs99n25fupfh5h823w69epmzq52qjrg7g2yk4agf9dnxg3tnue6".encodeToByteArray()
 
 internal class SyntheticVaultNative : VaultNativeAccess {
+    var phraseReveals = 0
+    var phrasePacketOverride: ByteArray? = null
+    var afterPhrase: (() -> Unit)? = null
+    val phrasePackets = mutableListOf<ByteArray>()
+    val phraseHandles = mutableListOf<ByteArray>()
+    override fun revealPhrase(handle: ByteArray, payload: ByteArray): ByteArray {
+        phraseReveals++
+        secretReferences.add(payload)
+        phraseHandles.add(handle)
+        val result = phrasePacketOverride?.copyOf() ?: ByteArray(52).also { it[51] = 102 }
+        phrasePackets.add(result)
+        afterPhrase?.invoke()
+        return result
+    }
     val secretReferences = mutableListOf<ByteArray>()
     var confirmations = 0
     var exports = 0

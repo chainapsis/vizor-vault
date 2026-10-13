@@ -79,6 +79,7 @@ internal class SystemVaultScheduler : VaultScheduler {
 
 internal interface VaultNativeSessions {
     fun begin(binding: ByteArray): ByteArray
+    fun beginPhrase(): ByteArray
     fun renderResponse(lease: ByteArray, response: ByteArray): ByteArray
     fun status(lease: ByteArray): Int
     fun abortSigning(lease: ByteArray, reason: Int): Int
@@ -98,6 +99,7 @@ internal class VaultBeginRejection(status: Int) : Exception("native_begin_reject
 }
 
 private object DirectVaultNativeSessions : VaultNativeSessions {
+    override fun beginPhrase() = consumeNativeBeginPacket(NativeBridge.beginPhraseReveal())
     override fun begin(binding: ByteArray): ByteArray {
         if (binding.size != 128) throw VaultBeginRejection(1)
         return consumeNativeBeginPacket(NativeBridge.beginNativeOperation(binding))
@@ -153,11 +155,13 @@ internal class AndroidVaultCoordinator(
         data object ReviewScan : Intent
         class Sign(val lease: ByteArray) : Intent
         class AddressVerify(val handle: ByteArray, val address: ByteArray) : Intent
+        class PhraseReveal(val id: String, val handle: ByteArray, val conceal: (VaultFailureCode) -> Unit) : Intent
         fun erase() {
             when (this) {
                 is Create -> { draft.fill(0); answers.fill(0) }
                 is Sign -> lease.fill(0)
                 is AddressVerify -> { handle.fill(0); address.fill(0) }
+                is PhraseReveal -> handle.fill(0)
                 AccountExport, ReviewScan -> Unit
             }
         }
@@ -293,6 +297,56 @@ internal class AndroidVaultCoordinator(
         start(Intent.AccountExport, completion)
     }
 
+    fun revealPhrase(id: String, deadline: Long, conceal: (VaultFailureCode) -> Unit,
+        completion: (Result<ByteArray?>) -> Unit) {
+        scheduler.requireMain()
+        val now = scheduler.now()
+        val failure = when {
+            cleanupFault -> VaultFailureCode.STORAGE
+            isBusy -> VaultFailureCode.BUSY
+            id.length != 64 || id.any { it !in '0'..'9' && it !in 'a'..'f' } -> VaultFailureCode.NATIVE
+            deadline <= now || deadline - now > 120_000 -> VaultFailureCode.EXPIRED
+            else -> null
+        }
+        if (failure != null) { completion(Result.failure(VaultFailure(failure))); return }
+        var ticket: AndroidVaultLifetime.Ticket? = null
+        var beginAttempted = false
+        val intent = try {
+            admission.transition {
+                ticket = lifetime.reserve(deadline)
+                onCustodyAdmission()
+                lifetime.requireActive(ticket!!)
+                beginAttempted = true
+                val handle = sessions.beginPhrase()
+                if (handle.size != 32 || handle.all { it == 0.toByte() }) {
+                    handle.fill(0)
+                    throw VaultFailure(VaultFailureCode.STORAGE)
+                }
+                Intent.PhraseReveal(id, handle, conceal)
+            }
+        } catch (error: Exception) {
+            ticket?.let { lifetime.cancel(it) }
+            if (beginAttempted && error !is VaultBeginRejection) cleanupFault = true
+            completion(Result.failure(when {
+                cleanupFault -> VaultFailure(VaultFailureCode.STORAGE)
+                error is VaultBeginRejection -> VaultFailure(error.code)
+                else -> stableFailure(error)
+            }))
+            return
+        }
+        start(intent, completion, ticket)
+    }
+
+    fun closePhrase(id: String, completion: (Result<Unit>) -> Unit) {
+        scheduler.requireMain()
+        val current = operation
+        if (current != null && (current.intent as? Intent.PhraseReveal)?.id == id) {
+            retire(current, VaultFailure(VaultFailureCode.CANCELLED), completion)
+        } else if (cleanupsPending != 0) {
+            cleanupWaiters.add(completion)
+        } else completion(cleanupResult())
+    }
+
     fun finishSigning(binding: ByteArray, deadline: Long, completion: (Result<Unit>) -> Unit) {
         scheduler.requireMain()
         if (cleanupFault) { completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return }
@@ -410,6 +464,7 @@ internal class AndroidVaultCoordinator(
                     Intent.AccountExport -> store.prepareAccountExport()
                     Intent.ReviewScan -> store.prepareReviewScan()
                     is Intent.AddressVerify -> store.prepareAddressVerification(intent.handle, intent.address)
+                    is Intent.PhraseReveal -> store.preparePhraseReveal(intent.handle)
                 }
                 current.prepared.set(prepared)
                 if (!lifetime.isCurrent(ticket)) {
@@ -495,6 +550,8 @@ internal class AndroidVaultCoordinator(
                         if (runCatching { callback?.invoke(Result.success(null)) }.isFailure) {
                             retire(current, VaultFailure(VaultFailureCode.NATIVE))
                         }
+                    } else if (current.intent is Intent.PhraseReveal) {
+                        if (runCatching { callback?.invoke(result) }.isFailure) retire(current, VaultFailure(VaultFailureCode.NATIVE))
                     } else callback?.invoke(result)
                 } else {
                     complete(current, result)
@@ -544,6 +601,9 @@ internal class AndroidVaultCoordinator(
         current.timer?.close()
         runCatching { current.prompt?.close() }
         current.prompt = null
+        (current.intent as? Intent.PhraseReveal)?.let { intent ->
+            if (runCatching { intent.conceal(failure?.code ?: VaultFailureCode.CANCELLED) }.isFailure) cleanupFault = true
+        }
         current.response?.fill(0)
         current.response = null
         val reason = when (failure?.code) {
@@ -581,6 +641,9 @@ internal class AndroidVaultCoordinator(
         if (intent is Intent.AddressVerify) {
             return@transition runCatching { sessions.cancelHandle(intent.handle) in setOf(0, 2, 5) }.getOrDefault(false)
         }
+        if (intent is Intent.PhraseReveal) {
+            return@transition runCatching { sessions.cancelHandle(intent.handle) in setOf(0, 2, 5) }.getOrDefault(false)
+        }
         if (intent is Intent.Sign) {
             // This nonzero lease came from a verified successful begin. An
             // exact abort's InvalidLease proves this old lease is already absent
@@ -593,6 +656,7 @@ internal class AndroidVaultCoordinator(
             val status = when (intent) {
                 is Intent.Sign -> error("Signing uses exact cleanup")
                 is Intent.AddressVerify -> error("Address verification uses exact cleanup")
+                is Intent.PhraseReveal -> error("Phrase viewing uses exact cleanup")
                 is Intent.Create -> sessions.abortDraft(intent.draft)
             }
             status == 0 || status == 5
@@ -632,6 +696,7 @@ internal class AndroidVaultCoordinator(
         Intent.AccountExport -> "Reveal this account's viewing key."
         Intent.ReviewScan -> "Authenticate to review a request for this account."
         is Intent.AddressVerify -> "Verify this receiving address."
+        is Intent.PhraseReveal -> "View your recovery phrase on this device."
     }
 
     private fun stableFailure(failure: Throwable): VaultFailure =
