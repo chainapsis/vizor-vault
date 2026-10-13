@@ -23,15 +23,15 @@ Reviewer controls, capability labels and simulated native events sit outside the
 
 ## Capability inventory
 
-**Implemented** means the synthetic review prototype only (no custody, no signing). **Proposed** means designed here, not built. **Unresolved** needs a protocol, security or product decision first. **Unsupported** is out of scope.
+**Implemented** names the software boundary actually connected and tested; it does not imply physical-device acceptance. Native component tests, Flutter tests and whole-app tests provide different evidence. **Proposed** means designed here, not built. **Unresolved** needs a protocol, security or product decision first. **Unsupported** is out of scope.
 
 | Area | Function | Status | Routes |
 | --- | --- | --- | --- |
-| Onboarding | Device checklist, measured protection profile, unsupported block | Proposed (native probes exist, no vault gate) | ONB-01, ONB-02, ONB-03 |
-| Vault | Create, restore, backup confirmation, phrase viewing on native screens | Proposed (missing) | VLT-01, VLT-02, VLT-03 |
-| Vault faults | Invalidated, unreadable, missing key; possible phrase exposure | Proposed | VLT-04 |
+| Onboarding | Device checklist, measured protection profile, unsupported block | Implemented runtime setup gate; physical validation pending | ONB-01, ONB-02, ONB-03 |
+| Vault | Create, restore, backup confirmation, phrase viewing on native screens | Native create/restore/confirmation connected to Flutter; Android app recovery lane uses synthetic custody. Protected phrase viewing remains missing | VLT-01, VLT-02, VLT-03 |
+| Vault faults | Invalidated, unreadable, missing key; possible phrase exposure | Public inventory blocks inconsistent/corrupt/unavailable storage. Full recovery/retirement flows remain proposed | VLT-04 |
 | App lock | Lock separate from per-request unlock | Unresolved (D5) | LCK-01 |
-| Home, Security | Account summary, operating status, recovery entry | Proposed | HOME-01, SEC-01 |
+| Home, Security | Account summary, operating status, recovery entry | Locked/empty storage shells implemented; account and protected recovery viewing pending | HOME-01, SEC-01 |
 | Account export | UFVK reveal warning and account QR | Proposed (missing) | ACC-01, ACC-02 |
 | Birthday handoff | Start height for Vizor scanning | Unresolved (D3) | ACC-02 |
 | Receive check | Local ownership of a scanned address | Proposed | RCV-01 |
@@ -42,7 +42,7 @@ Reviewer controls, capability labels and simulated native events sit outside the
 | Independent payment batch | Ordered review, per-item details and memo, aggregate fees, one proposed approval | Unresolved (no batch envelope or mobile signing) | BAT-01, BAT-02, BAT-03, BAT-04, BAT-05 |
 | TEX review | Linked overview and per-step detail | Unresolved (no transparent/TEX support) | TEX-01, TEX-02 |
 | TEX approval | Batch versus per-round approval | Unresolved (D1) | TEX-03 |
-| Approve and sign | Approval, OS key unlock, native signing | Proposed (missing; mobile graph excludes test authorization) | SGN-01, SGN-02 |
+| Approve and sign | Approval, OS key unlock, native signing | Native ordinary-signing components independently tested with synthetic custody; whole-app integration missing | SGN-01, SGN-02 |
 | Response | Response QR and signed handoff | Proposed (missing) | SGN-03, SGN-04 |
 | Rejections | Session, account, network, pool, plan, parse, post-unlock check | Partly implemented (synthetic parse/policy only) | ERR-01 |
 | Authorization ended | Denied, cancelled, background, timeout, lockout | Proposed | ERR-02 |

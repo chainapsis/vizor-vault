@@ -1,6 +1,6 @@
 # Synthetic QR Review Transport
 
-The mobile prototype accepts a QR signing request for its **bundled synthetic test account** and derives the existing immutable native review. It has no vault, spending seed, authorization, signing response or production account pairing. The product name remains undecided. The camera adapters compile for Android and iOS; physical scan usability and supported-device limits require later measurements.
+The synthetic review screen accepts a QR signing request for its **bundled synthetic test account** and derives the existing immutable native review. That screen has no authorization or signing response. Separate Flutter/native vault setup and native signing components are described in [G2_MOBILE.md](G2_MOBILE.md); real-account scanning and production account pairing are not connected yet. The product name remains undecided. The camera adapters compile for Android and iOS; physical scan usability and supported-device limits require later measurements.
 
 ## Data and ownership
 
