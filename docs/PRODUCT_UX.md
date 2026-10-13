@@ -28,10 +28,10 @@ Reviewer controls, capability labels and simulated native events sit outside the
 | Area | Function | Status | Routes |
 | --- | --- | --- | --- |
 | Onboarding | Device checklist, measured protection profile, unsupported block | Implemented runtime setup gate; physical validation pending | ONB-01, ONB-02, ONB-03 |
-| Vault | Create, restore, backup confirmation, phrase viewing on native screens | Native create/restore/confirmation connected to Flutter; Android/iOS app recovery lanes use synthetic custody. Protected phrase viewing remains missing | VLT-01, VLT-02, VLT-03 |
+| Vault | Create, restore, backup confirmation, phrase viewing on native screens | Native create/restore/confirmation connected to Flutter; Android phrase viewing uses a separate protected read and native pages. iOS phrase viewing remains missing; app custody/authentication evidence is synthetic | VLT-01, VLT-02, VLT-03 |
 | Vault faults | Invalidated, unreadable, missing key; possible phrase exposure | Public inventory blocks inconsistent/corrupt/unavailable storage. Full recovery/retirement flows remain proposed | VLT-04 |
 | App lock | Lock separate from per-request unlock | Unresolved (D5) | LCK-01 |
-| Home, Security | Account summary, operating status, recovery entry | Locked/empty storage shells and account-reveal entry implemented; protected recovery viewing pending | HOME-01, SEC-01 |
+| Home, Security | Account summary, operating status, recovery entry | Locked/empty storage shells, account-reveal entry and deliberate phrase-viewing warning implemented. Android native viewing connected; iOS connection pending | HOME-01, SEC-01 |
 | Account export | UFVK reveal warning and account QR | Connected protected native export and bounded Flutter QR; Android synthetic-custody app lane and independent pixel decoding. Companion import and physical camera acceptance pending | ACC-01, ACC-02 |
 | Birthday handoff | Start height for Vizor scanning | Unresolved (D3) | ACC-02 |
 | Receive check | Local ownership of a scanned address | Keyless native scan, stopped-camera/fresh protected verification and full-address result connected on both platforms; external, internal/change and not-owned are distinct. Synthetic-custody app evidence; physical camera/authentication pending | RCV-01 |
