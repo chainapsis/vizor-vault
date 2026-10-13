@@ -98,11 +98,16 @@ class RecoveryInstrumentation : Instrumentation() {
                 verifyRequestNavigation(activity, report)
                 verifyAddressNavigation(activity, report)
                 verifyPhraseNavigation(activity, report)
+                verifyUndeliveredScanStarts(activity, report)
             } else {
                 await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
                 mainNow { activity.recoveryResult!!.getOrThrow() }
             }
 
+            mainNow {
+                check(activity.componentOwner == null)
+                activity.componentOwner = AndroidVaultStorageGate.process.reserveOwner()
+            }
             var account: ByteArray? = null
             stage = "explicit viewing-key export"
             mainNow { activity.nativeVault.exportAccount { account = it.getOrThrow() } }
@@ -145,6 +150,7 @@ class RecoveryInstrumentation : Instrumentation() {
             await { !activity.nativeVault.isBusy }
             check(response!!.all { it == 0.toByte() })
 
+            mainNow { activity.componentOwner!!.close(); activity.componentOwner = null }
             if (appFlow) verifyCustodyFaultNavigation(activity, report)
 
             // Only the isolated test package's public fixture state is removed.
@@ -215,6 +221,35 @@ class RecoveryInstrumentation : Instrumentation() {
             requireOccupied()
             check(NativeBridge.cancelNativeHandle(second) == 0)
         } finally { first.fill(0); second?.fill(0) }
+    }
+
+    private fun verifyUndeliveredScanStarts(activity: E2EMainActivity, report: Bundle) {
+        for (review in listOf(true, false)) {
+            stage = "undelivered ${if (review) "review" else "address"} scan start"
+            val callbacks = java.util.concurrent.atomic.AtomicInteger()
+            var handle: ByteArray? = null
+            val result = object : io.flutter.plugin.common.MethodChannel.Result {
+                override fun success(value: Any?) {
+                    handle = decodeHex((value as Map<*, *>)["handle"] as String)
+                    callbacks.incrementAndGet(); error("Synthetic undelivered start")
+                }
+                override fun error(code: String, message: String?, details: Any?) { error("Unexpected start failure: $code") }
+                override fun notImplemented() { error("Unexpected missing handler") }
+            }
+            mainNow {
+                if (review) activity.startReviewScan("67".repeat(32), result)
+                else activity.startAddressScan("68".repeat(32), result)
+            }
+            if (review) allow(activity)
+            await { callbacks.get() == 1 && !activity.nativeVault.isBusy && !AndroidVaultStorageGate.process.hasForeignOwner(null) }
+            mainNow {
+                check(!activity.nativeVault.hasCleanupFault)
+                check(NativeBridge.cancelNativeHandle(handle!!) in setOf(2, 5))
+                handle!!.fill(0)
+                AndroidVaultStorageGate.process.reserveRemoval().close()
+            }
+        }
+        report.putBoolean("undeliveredScanStartCleanup", true)
     }
 
     private fun verifyAppNavigation(activity: E2EMainActivity) {

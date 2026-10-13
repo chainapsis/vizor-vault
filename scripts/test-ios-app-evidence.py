@@ -26,6 +26,14 @@ class AppEvidenceTests(unittest.TestCase):
     def test_exact_pass(self):
         self.verify()
 
+    def test_undelivered_scan_cleanup_requires_one_explicit_success(self):
+        line = "INSTRUMENTATION_RESULT: undeliveredScanStartCleanup=true\n"
+        ADDRESS_LANE["verify_undelivered_scan_cleanup"](line)
+        for evidence in ("", line + line, line.replace("true", "false"), line.replace("true", "1")):
+            with self.subTest(evidence=evidence):
+                with self.assertRaises(RuntimeError):
+                    ADDRESS_LANE["verify_undelivered_scan_cleanup"](evidence)
+
     def test_different_or_additional_test_is_rejected(self):
         for mutation in ("different", "additional", "skipped", "missing"):
             with self.subTest(mutation=mutation):

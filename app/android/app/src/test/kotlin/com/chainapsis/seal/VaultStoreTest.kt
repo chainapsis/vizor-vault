@@ -81,6 +81,7 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     val secretReferences = mutableListOf<ByteArray>()
     var confirmations = 0
     var exports = 0
+    val exportPackets = mutableListOf<ByteArray>()
     var exportStatus = 0
     var signingStatus = 0
     var validationStatus: Int? = null
@@ -114,7 +115,7 @@ internal class SyntheticVaultNative : VaultNativeAccess {
         secretReferences.add(payload)
         return validationStatus ?: if (payload.contentEquals(expected)) 0 else 1
     }
-    override fun export(payload: ByteArray): ByteArray { exports++; return packet(byteArrayOf(0xa1.toByte(), 0x01), exportStatus) }
+    override fun export(payload: ByteArray): ByteArray { exports++; return packet(byteArrayOf(0xa1.toByte(), 0x01), exportStatus).also(exportPackets::add) }
     override fun validateAddressCandidate(address: ByteArray) = if (address.contentEquals(syntheticReceiveAddress())) 0 else 1
     override fun verifyAddress(handle: ByteArray, payload: ByteArray, address: ByteArray): ByteArray {
         addressVerifications++
@@ -156,7 +157,7 @@ class VaultStoreTest {
         val keys = SyntheticVaultKeys()
         val native = SyntheticVaultNative()
         val expectations = SyntheticVaultExpectations()
-        val store = AndroidVaultStore(keys, blobs, native, expectations, AndroidVaultStorageGate())
+        val store = AndroidVaultStore(keys, blobs, native, expectations, AndroidVaultStorageGate().reserveOwner())
         val lifetime = AndroidVaultLifetime().also { it.resume() }
         var ticket = lifetime.reserve()
 
@@ -475,7 +476,7 @@ class VaultStoreTest {
         var synchronizedPath: Path? = null
         fails(VaultFailureCode.STORAGE) {
             val blobs = jvmVaultBlobs(child) { synchronizedPath = it; throw java.io.IOException() }
-            AndroidVaultStore(keys, blobs, SyntheticVaultNative(), SyntheticVaultExpectations(), AndroidVaultStorageGate()).prepareCreation(AndroidVaultProfile.STRONGBOX)
+            AndroidVaultStore(keys, blobs, SyntheticVaultNative(), SyntheticVaultExpectations(), AndroidVaultStorageGate().reserveOwner()).prepareCreation(AndroidVaultProfile.STRONGBOX)
         }
         assertEquals(parent, synchronizedPath)
         assertNull(keys.current)

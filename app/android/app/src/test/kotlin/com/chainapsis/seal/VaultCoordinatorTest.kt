@@ -158,13 +158,15 @@ class VaultCoordinatorTest {
         val native = SyntheticVaultNative()
         val blobs = jvmVaultBlobs(path)
         val expectations = SyntheticVaultExpectations()
-        val store = AndroidVaultStore(keys, blobs, native, expectations, AndroidVaultStorageGate())
+        val storageGate = AndroidVaultStorageGate()
+        val owner = storageGate.reserveOwner()
+        val store = AndroidVaultStore(keys, blobs, native, expectations, owner)
         val scheduler = ManualVaultScheduler()
         val auth = ManualVaultAuthenticator()
         val sessions = SyntheticVaultSessions()
         val admission = AndroidRustAdmission()
         val cameras = CameraAdmissionRegistry()
-        val coordinator = AndroidVaultCoordinator({ store }, admission, auth, scheduler, sessions) {
+        val coordinator = AndroidVaultCoordinator({ exact -> check(exact === owner); store }, admission, auth, scheduler, sessions, { owner }) {
             cameras.invalidate()?.invoke()
         }
         var foreground = true
@@ -209,6 +211,87 @@ class VaultCoordinatorTest {
     }
 
     private fun fixture() = Fixture(temporary.newFolder().toPath())
+
+    @Test fun admissionCallbackFailureAbortsOnlyItsReservedDraftAndReleasesItsChild() {
+        val f = fixture()
+        val handle = "ab".repeat(32)
+        assertTrue(f.cameras.beginScan(handle, CameraPurpose.REQUEST_REVIEW))
+        val camera = f.cameras.reserve(12, handle)!!
+        assertTrue(f.cameras.attach(camera) { throw IllegalStateException("Synthetic camera close failure") })
+        f.create()
+        f.scheduler.drain()
+        assertTrue(f.results.single().isFailure)
+        assertEquals(1, f.sessions.abortedDrafts.size)
+        assertFalse(f.coordinator.isBusy)
+        assertNull(f.keys.current)
+        f.owner.close()
+        f.storageGate.reserveRemoval().close()
+    }
+
+    @Test fun expiredRootCannotBeginNativePhraseOrSigningOrQueueAStoreRead() {
+        for (kind in 0..2) {
+            val f = fixture(); f.existingVault(); f.owner.close()
+            var result: Result<*>? = null
+            when (kind) {
+                0 -> f.coordinator.revealPhrase("ef".repeat(32), f.scheduler.now() + 120_000, {}) { result = it }
+                1 -> f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) { result = it }
+                else -> f.coordinator.exportAccount { result = it }
+            }
+            f.scheduler.drain()
+            assertEquals(VaultFailureCode.CANCELLED, (result!!.exceptionOrNull() as VaultFailure).code)
+            assertEquals(0, f.sessions.phraseBegins)
+            assertEquals(0, f.sessions.begins)
+            assertTrue(f.auth.prompts.isEmpty())
+            assertFalse(f.coordinator.isBusy)
+            f.storageGate.reserveRemoval().close()
+        }
+    }
+
+    @Test fun rejectedRetirementDispatchReportsUncertaintyWithoutRacingBorrowedInputs() {
+        val f = fixture(); f.create()
+        f.scheduler.rejectNextWorker = true
+        var cleanup: Result<Unit>? = null
+        f.coordinator.cancel { cleanup = it }
+        assertEquals(VaultFailureCode.STORAGE, (cleanup!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.coordinator.hasCleanupFault)
+        assertTrue(f.storageGate.hasCleanupFault)
+        f.scheduler.drain()
+        assertEquals(1, f.results.size)
+        assertEquals(VaultFailureCode.STORAGE, f.failure())
+        assertFalse(f.coordinator.isBusy)
+        assertEquals(0, f.native.confirmations)
+    }
+
+    @Test fun rejectedTransferredReadCleanupCannotGrantAReplacement() {
+        val f = fixture(); f.existingVault()
+        var handle: ByteArray? = null
+        f.coordinator.beginReviewScan { handle = it.getOrThrow() }
+        f.scheduler.drain(); f.success()
+        f.scheduler.rejectNextWorker = true
+        var cleanup: Result<Unit>? = null
+        f.coordinator.transferReviewScan(handle!!.copyOf()) { cleanup = it }
+        assertEquals(VaultFailureCode.STORAGE, (cleanup!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.storageGate.hasCleanupFault)
+        assertFalse(f.coordinator.isBusy)
+        var next: Result<*>? = null
+        f.coordinator.exportAccount { next = it }
+        assertEquals(VaultFailureCode.STORAGE, (next!!.exceptionOrNull() as VaultFailure).code)
+    }
+
+    @Test fun rejectedProtectedReadCleanupDoesNotPublishItsPrivateOutput() {
+        val f = fixture(); f.existingVault()
+        f.coordinator.exportAccount { f.results.add(it) }
+        f.scheduler.drain()
+        f.auth.prompts.last().let { it.success(it.cipher) }
+        f.scheduler.workerOne()
+        f.scheduler.rejectNextWorker = true
+        f.scheduler.mainOne()
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.STORAGE, f.failure())
+        assertTrue(f.storageGate.hasCleanupFault)
+        assertFalse(f.coordinator.isBusy)
+        assertTrue(f.native.exportPackets.all { packet -> packet.all { it == 0.toByte() } })
+    }
 
     private val phraseId = "ef".repeat(32)
     private fun phrase(f: Fixture, conceal: (VaultFailureCode) -> Unit = {}) {

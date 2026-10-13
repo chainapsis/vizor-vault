@@ -286,7 +286,7 @@ internal class AndroidVaultStore(
     private val blobs: VaultBlobs,
     private val native: VaultNativeAccess,
     private val expectations: VaultExpectations,
-    private val storageGate: AndroidVaultStorageGate,
+    private val storageOwner: AndroidVaultStorageGate.Owner,
 ) {
     private fun requireProfile(profile: AndroidVaultProfile, key: VaultWrappingKey) {
         if (!AndroidVaultPolicy.accepts(profile, key.observation)) {
@@ -295,7 +295,7 @@ internal class AndroidVaultStore(
     }
 
     fun prepareCreation(profile: AndroidVaultProfile): Creation = guarded {
-        val use = storageGate.acquireUse()
+        val use = storageOwner.acquireUse()
         try {
             synchronized(CREATION_LOCK) {
                 if (expectations.read() != null || keys.contains() || blobs.contains()) throw VaultFailure(VaultFailureCode.ALREADY_EXISTS)
@@ -393,7 +393,7 @@ internal class AndroidVaultStore(
 
     private fun prepareRead(purpose: ReadPurpose, lease: ByteArray? = null,
         addressHandle: ByteArray? = null, address: ByteArray? = null, phraseHandle: ByteArray? = null): Read = custodyGuarded {
-        val use = storageGate.acquireUse()
+        val use = storageOwner.acquireUse()
         try {
             synchronized(CREATION_LOCK) {
                 val expected = expectations.read() ?: throw VaultFailure(VaultFailureCode.MISSING)
@@ -547,7 +547,7 @@ internal class AndroidVaultStore(
             // Do not instantiate FileVaultBlobs here: its creation path prepares
             // directories durably before key generation. Inventory is read-only.
             val path = context.noBackupFilesDir.toPath().resolve("vault-v1/vault.bin")
-            AndroidVaultStorageGate.process.acquireUse().use { synchronized(CREATION_LOCK) {
+            AndroidVaultStorageGate.process.acquireObservation().use { synchronized(CREATION_LOCK) {
                 inspectVaultInventory(SystemVaultKeys(), FileVaultExpectations(path.parent), {
                     try { Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS); true }
                     catch (_: java.nio.file.NoSuchFileException) { false }
@@ -555,12 +555,12 @@ internal class AndroidVaultStore(
             } }
         } catch (_: Exception) { AndroidVaultInventory(VaultInventoryState.UNAVAILABLE) }
 
-        fun forApp(context: Context): AndroidVaultStore = guarded { AndroidVaultStore(
+        fun forApp(context: Context, owner: AndroidVaultStorageGate.Owner): AndroidVaultStore = guarded { AndroidVaultStore(
             SystemVaultKeys(),
             FileVaultBlobs(context.noBackupFilesDir.toPath().resolve("vault-v1"), ::publishAndroidVaultRecord, ::syncVaultDirectory),
             DirectVaultNativeAccess,
             FileVaultExpectations(context.noBackupFilesDir.toPath().resolve("vault-v1")),
-            AndroidVaultStorageGate.process,
+            owner,
         ) }
 
         private fun nativePayload(packet: ByteArray, exactSize: Int? = null, maximumSize: Int = 70 * 1024): ByteArray {

@@ -114,6 +114,12 @@ def verify_address_qr_input(decoded):
         raise RuntimeError("Installed plain-address QR inputs differ from the exact public vectors")
 
 
+def verify_undelivered_scan_cleanup(raw):
+    acknowledgements = re.findall(r"^INSTRUMENTATION_RESULT: undeliveredScanStartCleanup=([^\r\n]+)$", raw, re.MULTILINE)
+    if acknowledgements != ["true"]:
+        raise RuntimeError("Missing or ambiguous exact cleanup after undelivered scan starts")
+
+
 def verify_native_address_captures(captures):
     names = ["rotated_external", "rotated_external", "internal_change", "other_account"]
     cases = {item["name"]: item for item in json.loads((ROOT / "fixtures/native-vault/receive-addresses.json").read_text())["cases"]}
@@ -265,6 +271,9 @@ def main():
         "syntheticCustodyOnly": True,
     }
     if args.app_flow:
+        verify_undelivered_scan_cleanup(raw)
+        report["undeliveredScanStartCleanup"] = True
+        report["verified"] += ["undelivered review/address start replies retire exact native handles and release process exclusion"]
         if not re.search(r"^INSTRUMENTATION_RESULT: flutterRecoveryFlow=true\s*$", raw, re.MULTILINE):
             raise RuntimeError("No successful actual Flutter recovery flow acknowledgement")
         if not re.search(r"^INSTRUMENTATION_RESULT: flutterAccountFlow=true\s*$", raw, re.MULTILINE):

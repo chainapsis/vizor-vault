@@ -7,27 +7,37 @@ internal class AndroidVaultStorageGate {
     private val lock = Any()
     private var users = 0
     private var removal: Removal? = null
+    private var nativeOwner: Owner? = null
     private var fault = false
     private var observationGeneration = 0L
     val hasCleanupFault: Boolean get() = synchronized(lock) { fault }
     val removalPending: Boolean get() = synchronized(lock) { removal != null }
     fun observationTicket(): Long? = synchronized(lock) {
-        if (fault || removal != null) null else observationGeneration
+        if (fault || removal != null || nativeOwner != null) null else observationGeneration
     }
     fun isObservationCurrent(ticket: Long): Boolean = synchronized(lock) {
-        !fault && removal == null && observationGeneration == ticket
+        !fault && removal == null && nativeOwner == null && observationGeneration == ticket
+    }
+    fun hasForeignOwner(owner: Owner?): Boolean = synchronized(lock) { nativeOwner != null && nativeOwner !== owner }
+
+    fun reserveOwner(): Owner = synchronized(lock) {
+        requireAvailable()
+        if (removal != null || nativeOwner != null || users != 0) throw VaultFailure(VaultFailureCode.BUSY)
+        observationGeneration++
+        Owner().also { nativeOwner = it }
     }
 
-    fun acquireUse(): Use = synchronized(lock) {
+    /// Public metadata inspection has no authority to access protected custody.
+    fun acquireObservation(): Use = synchronized(lock) {
         requireAvailable()
-        if (removal != null) throw VaultFailure(VaultFailureCode.BUSY)
+        if (removal != null || nativeOwner != null) throw VaultFailure(VaultFailureCode.BUSY)
         users++
-        Use()
+        Use(null)
     }
 
     fun reserveRemoval(): Removal = synchronized(lock) {
         requireAvailable()
-        if (removal != null || users != 0) throw VaultFailure(VaultFailureCode.BUSY)
+        if (removal != null || nativeOwner != null || users != 0) throw VaultFailure(VaultFailureCode.BUSY)
         observationGeneration++
         Removal().also { removal = it }
     }
@@ -36,11 +46,42 @@ internal class AndroidVaultStorageGate {
         if (fault) throw VaultFailure(VaultFailureCode.STORAGE)
     }
 
-    inner class Use internal constructor() : AutoCloseable {
+    inner class Use internal constructor(private val owner: Owner?) : AutoCloseable {
         private var closed = false
         fun block() = synchronized(lock) { if (!closed) fault = true }
         override fun close() = synchronized(lock) {
-            if (!closed) { closed = true; users-- }
+            if (!closed) {
+                closed = true
+                if (owner == null) users-- else owner.releaseChild()
+            }
+        }
+    }
+
+    /// One root UI/native session; its protected store work may acquire nested
+    /// uses. Only exact native cleanup and hidden acknowledgement release it.
+    inner class Owner internal constructor() : AutoCloseable {
+        private var children = 0
+        private var closeRequested = false
+        val isCurrent: Boolean get() = synchronized(lock) { nativeOwner === this && !closeRequested && !fault }
+        fun acquireUse(): Use = synchronized(lock) {
+            requireAvailable()
+            if (removal != null) throw VaultFailure(VaultFailureCode.BUSY)
+            if (nativeOwner !== this || closeRequested) throw VaultFailure(VaultFailureCode.CANCELLED)
+            children++
+            Use(this)
+        }
+        fun block() = synchronized(lock) { if (nativeOwner === this) fault = true }
+        /// Unknown native cleanup poisons this exact owner before requesting a
+        /// draining close; a destroyed Activity cannot release a replacement.
+        fun abandon() = synchronized(lock) {
+            if (nativeOwner === this) { fault = true; closeRequested = true; releaseIfDrained() }
+        }
+        override fun close() = synchronized(lock) {
+            if (nativeOwner === this) { closeRequested = true; releaseIfDrained() }
+        }
+        internal fun releaseChild() { check(children > 0); children--; releaseIfDrained() }
+        private fun releaseIfDrained() {
+            if (closeRequested && children == 0 && nativeOwner === this) nativeOwner = null
         }
     }
 

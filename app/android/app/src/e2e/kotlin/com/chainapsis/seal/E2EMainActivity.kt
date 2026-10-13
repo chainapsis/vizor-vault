@@ -92,7 +92,10 @@ class E2EMainActivity : MainActivity() {
             "reason" to "Synthetic test adapter only.")),
     )
 
-    internal override fun createNativeVault(admission: AndroidRustAdmission, onAdmission: () -> Unit): AndroidVaultCoordinator {
+    internal var componentOwner: AndroidVaultStorageGate.Owner? = null
+    internal override fun createNativeVault(admission: AndroidRustAdmission,
+        owner: () -> AndroidVaultStorageGate.Owner, onAdmission: () -> Unit): AndroidVaultCoordinator {
+        val exactOwner = { componentOwner ?: owner() }
         val native = object : VaultNativeAccess {
             override fun confirm(token: ByteArray, answers: ByteArray) = NativeBridge.vaultConfirm(token, answers)
             override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
@@ -124,7 +127,7 @@ class E2EMainActivity : MainActivity() {
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
             override fun reset() = NativeBridge.resetOwner()
         }
-        return AndroidVaultCoordinator({
+        return AndroidVaultCoordinator({ storageOwner ->
             val disk = FileVaultBlobs(testRoot.resolve("vault"), ::publishAndroidVaultRecord, ::syncVaultDirectory)
             val blobs = object : VaultBlobs {
                 override fun contains() = disk.contains()
@@ -138,8 +141,8 @@ class E2EMainActivity : MainActivity() {
                     }
                 }
             }
-            AndroidVaultStore(testKeys, blobs, native, FileVaultExpectations(testRoot.resolve("vault")), AndroidVaultStorageGate.process)
-        }, admission, testAuth, E2EVaultScheduler(), sessions, onAdmission)
+            AndroidVaultStore(testKeys, blobs, native, FileVaultExpectations(testRoot.resolve("vault")), storageOwner)
+        }, admission, testAuth, E2EVaultScheduler(), sessions, exactOwner, onAdmission)
     }
 
     internal fun beginRestore() {

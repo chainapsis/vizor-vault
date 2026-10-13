@@ -44,7 +44,7 @@ class VaultRemovalTest {
         assertEquals(listOf("files-open", "ciphertext-delete", "key-delete", "key-absence", "ciphertext-absence", "marker-delete", "files-absence", "key-absence", "files-close"), f.events)
         assertFalse(f.marker || f.key || f.ciphertext)
         assertFalse(f.gate.hasCleanupFault)
-        f.gate.acquireUse().close()
+        f.gate.acquireObservation().close()
     }
 
     @Test fun everyFailureCutBlocksFutureUseAndNeverRemovesExpectationEarly() {
@@ -54,7 +54,7 @@ class VaultRemovalTest {
             rejects(VaultFailureCode.STORAGE) { f.perform() }
             assertTrue(f.gate.hasCleanupFault)
             assertEquals(cut !in listOf("files-absence", "files-close"), f.marker)
-            rejects(VaultFailureCode.STORAGE) { f.gate.acquireUse() }
+            rejects(VaultFailureCode.STORAGE) { f.gate.acquireObservation() }
             rejects(VaultFailureCode.STORAGE) { f.gate.reserveRemoval() }
             if (cut != "files-open") assertEquals("files-close", f.events.last())
         }
@@ -105,12 +105,12 @@ class VaultRemovalTest {
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             reservation.close()
             assertTrue(f.gate.removalPending)
-            rejects(VaultFailureCode.BUSY) { f.gate.acquireUse() }
+            rejects(VaultFailureCode.BUSY) { f.gate.acquireObservation() }
             rejects(VaultFailureCode.BUSY) { f.gate.reserveRemoval() }
             drain.countDown()
             running.get(5, TimeUnit.SECONDS)
             assertFalse(f.gate.removalPending)
-            f.gate.acquireUse().close()
+            f.gate.acquireObservation().close()
         } finally { drain.countDown(); worker.shutdownNow() }
     }
 
@@ -127,7 +127,7 @@ class VaultRemovalTest {
 
     @Test fun reservationFromAnotherGateCannotBypassProcessExclusion() {
         val f = Fixture()
-        val activeUse = f.gate.acquireUse()
+        val activeUse = f.gate.acquireObservation()
         AndroidVaultStorageGate().reserveRemoval().use { other ->
             rejects(VaultFailureCode.STORAGE) { f.removal.perform(other) }
             other.requireCurrent()

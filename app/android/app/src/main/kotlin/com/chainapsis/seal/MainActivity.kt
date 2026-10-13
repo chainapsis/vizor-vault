@@ -17,10 +17,33 @@ import org.json.JSONObject
 import java.util.concurrent.Executors
 
 open class MainActivity : FlutterActivity() {
+    private enum class ScopeKind { RECOVERY, PHRASE, ACCOUNT, REVIEW, ADDRESS, GENERIC }
+    private class NativeScope(val kind: ScopeKind, val id: String, val owner: AndroidVaultStorageGate.Owner) {
+        var committed = false
+    }
+    @Volatile private var nativeScope: NativeScope? = null
+    private fun reserveScope(kind: ScopeKind, id: String): NativeScope {
+        if (nativeScope != null) throw VaultFailure(VaultFailureCode.BUSY)
+        return NativeScope(kind, id, AndroidVaultStorageGate.process.reserveOwner()).also { nativeScope = it }
+    }
+    private fun finishScope(scope: NativeScope, verified: Boolean, delivery: () -> Unit = {}) {
+        if (nativeScope !== scope) { runCatching(delivery); return }
+        // This helper is terminal only: exact native cleanup and hidden ACK
+        // already precede delivery. A lost terminal callback cannot revive them.
+        runCatching(delivery)
+        if (!verified) scope.owner.abandon() else scope.owner.close()
+        if (nativeScope === scope) nativeScope = null
+    }
+    private fun finishScope(kind: ScopeKind, id: String, verified: Boolean, delivery: () -> Unit) {
+        val scope = nativeScope?.takeIf { it.kind == kind && it.id == id }
+        if (scope != null) finishScope(scope, verified, delivery) else delivery()
+    }
     private val probeExecutor = Executors.newSingleThreadExecutor()
     private val cameraAdmissions = CameraAdmissionRegistry()
     private val rustAdmission = AndroidRustAdmission()
-    internal val nativeVault by lazy { createNativeVault(rustAdmission) {
+    internal val nativeVault by lazy { createNativeVault(rustAdmission, {
+        nativeScope?.owner ?: throw VaultFailure(VaultFailureCode.BUSY)
+    }) {
         cameraAdmissions.invalidate()?.invoke()
     } }
     private val reviewScans by lazy { AndroidVaultReviewScan(
@@ -48,8 +71,9 @@ open class MainActivity : FlutterActivity() {
         },
     ) }
     internal open fun createNativeVault(
-        admission: AndroidRustAdmission, onAdmission: () -> Unit,
-    ): AndroidVaultCoordinator = AndroidVaultCoordinator.forActivity(this, admission, onAdmission)
+        admission: AndroidRustAdmission, owner: () -> AndroidVaultStorageGate.Owner,
+        onAdmission: () -> Unit,
+    ): AndroidVaultCoordinator = AndroidVaultCoordinator.forActivity(this, admission, owner, onAdmission)
 
     internal open fun inspectNativeInventory(): AndroidVaultInventory = AndroidVaultStore.inventoryForApp(this)
     internal open fun inspectCapabilities(): Map<String, Any> = CapabilityProbe(applicationContext).probe()
@@ -74,11 +98,67 @@ open class MainActivity : FlutterActivity() {
     private var addressPrivacyId: String? = null
     private var reviewPrivacyCover: android.view.View? = null
     private val custodyFault get() = AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || phraseFault || nativeVault.hasCleanupFault || reviewScans.hasCleanupFault || addressScans.hasCleanupFault
-    private val custodyUnavailable get() = AndroidVaultStorageGate.process.removalPending || AndroidVaultStorageGate.process.hasCleanupFault || nativeVault.isBusy || recoveryStarting || recoveryOverlay != null || phraseStarting || phraseOverlay != null || accountRevealId != null || accountDisplayId != null || recoveryFault || phraseFault || nativeVault.hasCleanupFault
+    private val custodyUnavailable get() = AndroidVaultStorageGate.process.hasForeignOwner(nativeScope?.owner) || AndroidVaultStorageGate.process.removalPending || AndroidVaultStorageGate.process.hasCleanupFault || nativeVault.isBusy || recoveryStarting || recoveryOverlay != null || phraseStarting || phraseOverlay != null || accountRevealId != null || accountDisplayId != null || recoveryFault || phraseFault || nativeVault.hasCleanupFault
     private val custodyBusy get() = custodyUnavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || reviewPrivacyId != null ||
         addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null
     @Volatile private var isForeground = false
-    private var pendingCameraPermission: MethodChannel.Result? = null
+    private val cameraPermission = AndroidCameraPermissionGate(AndroidVaultStorageGate.process)
+
+    private fun startOwnedScan(kind: ScopeKind, id: String, result: MethodChannel.Result,
+        occupied: () -> Boolean, begin: ((Result<String>) -> Unit) -> Unit) {
+        val scope = try { reserveScope(kind, id) }
+            catch (error: Exception) {
+                result.error("vault_${AndroidVaultStore.failureCode(error).name.lowercase(java.util.Locale.ROOT)}", "Scan is unavailable now.", null)
+                return
+            }
+        scope.committed = true
+        try { begin { outcome ->
+            fun deliver() = outcome.fold(
+                { handle -> result.success(mapOf("version" to 1, "id" to id, "handle" to handle)) },
+                { error -> result.error("vault_${((error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE).name.lowercase(java.util.Locale.ROOT)}", "Scan did not complete.", null) },
+            )
+            if (!occupied()) finishScope(scope, !custodyFault, ::deliver)
+            else if (runCatching(::deliver).isFailure) {
+                // No start response reached Flutter, so no scan camera/review
+                // was admitted there. Close exact native state before releasing.
+                fun closed(cleanup: Result<Boolean>) {
+                    if (cleanup.isSuccess) clearScanPrivacy(kind, id)
+                    finishScope(scope, cleanup.isSuccess && !custodyFault)
+                }
+                val unpublished = outcome.isFailure || outcome.getOrNull()?.let { handle ->
+                    if (kind == ScopeKind.REVIEW) reviewScans.allowsCamera(handle) else addressScans.allowsCamera(handle)
+                } == true
+                if (!unpublished) {
+                    if (kind == ScopeKind.REVIEW) reviewScans.cancel(id) else addressScans.cancel(id)
+                    finishScope(scope, false)
+                    return@begin
+                }
+                if (kind == ScopeKind.REVIEW) {
+                    reviewScans.cancel(id)
+                    reviewScans.acknowledgeHidden(id, ::closed)
+                } else {
+                    addressScans.cancel(id)
+                    addressScans.acknowledgeHidden(id, ::closed)
+                }
+            }
+        } } catch (_: Throwable) {
+            finishScope(scope, false) { result.error("vault_storage", "Scan ownership was not confirmed.", null) }
+        }
+    }
+
+    private fun clearScanPrivacy(kind: ScopeKind, id: String) {
+        if (kind == ScopeKind.REVIEW && reviewPrivacyId == id) reviewPrivacyId = null
+        if (kind == ScopeKind.ADDRESS && addressPrivacyId == id) addressPrivacyId = null
+        if (reviewPrivacyId == null && addressPrivacyId == null) {
+            reviewPrivacyCover?.let { (it.parent as? ViewGroup)?.removeView(it) }
+            reviewPrivacyCover = null
+        }
+    }
+
+    internal fun startReviewScan(id: String, result: MethodChannel.Result) =
+        startOwnedScan(ScopeKind.REVIEW, id, result, { reviewScans.hasOwner }) { reviewScans.start(id, it) }
+    internal fun startAddressScan(id: String, result: MethodChannel.Result) =
+        startOwnedScan(ScopeKind.ADDRESS, id, result, { addressScans.hasOwner }) { addressScans.start(id, it) }
 
     internal fun presentRecovery(
         mode: AndroidRecoverySession.Mode, profile: AndroidVaultProfile, completion: (Result<Unit>) -> Unit,
@@ -88,15 +168,22 @@ open class MainActivity : FlutterActivity() {
             completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return
         }
         if (custodyBusy) { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
+        val scope = try { reserveScope(ScopeKind.RECOVERY, java.util.UUID.randomUUID().toString()) }
+            catch (error: Exception) { completion(Result.failure(error)); return }
         recoveryStarting = true
         var session: AndroidRecoverySession? = null
         var presented: AndroidRecoveryOverlay? = null
         var reported = false
         var presentationFailure: Result<Unit>? = null
         fun report(result: Result<Unit>) {
-            if (!reported) { reported = true; completion(presentationFailure ?: result) }
+            if (!reported) {
+                reported = true
+                val outcome = presentationFailure ?: result
+                finishScope(scope, (outcome.exceptionOrNull() as? VaultFailure)?.code != VaultFailureCode.STORAGE && !nativeVault.hasCleanupFault) { completion(outcome) }
+            }
         }
         try {
+            scope.committed = true
             rustAdmission.transition {
                 cameraAdmissions.invalidate()?.invoke()
                 if (!NativeBridge.resetOwner()) throw VaultFailure(VaultFailureCode.STORAGE)
@@ -124,8 +211,7 @@ open class MainActivity : FlutterActivity() {
             val code = if (cleanup.isFailure) VaultFailureCode.STORAGE else AndroidVaultStore.failureCode(error)
             if (code == VaultFailureCode.STORAGE) recoveryFault = true
             presentationFailure = Result.failure(VaultFailure(code))
-            presented?.close()
-            report(presentationFailure)
+            if (presented != null) presented.close() else report(presentationFailure)
         } finally { recoveryStarting = false }
     }
 
@@ -135,14 +221,21 @@ open class MainActivity : FlutterActivity() {
             custodyFault -> { completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return }
             custodyBusy -> { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
         }
+        val scope = try { reserveScope(ScopeKind.PHRASE, id) }
+            catch (error: Exception) { completion(Result.failure(error)); return }
         phraseStarting = true
         var presented: AndroidPhraseOverlay? = null
         var reported = false
         var presentationFailure: Result<Unit>? = null
         fun report(result: Result<Unit>) {
-            if (!reported) { reported = true; completion(presentationFailure ?: result) }
+            if (!reported) {
+                reported = true
+                val outcome = presentationFailure ?: result
+                finishScope(scope, (outcome.exceptionOrNull() as? VaultFailure)?.code != VaultFailureCode.STORAGE && !nativeVault.hasCleanupFault) { completion(outcome) }
+            }
         }
         try {
+            scope.committed = true
             lateinit var overlay: AndroidPhraseOverlay
             overlay = AndroidPhraseOverlay(this, id, nativeVault, { isForeground }) { result ->
                 if (phraseOverlay === overlay) phraseOverlay = null
@@ -210,10 +303,7 @@ open class MainActivity : FlutterActivity() {
                             custodyBusy || cameraAdmissions.hasOwner -> result.error("vault_busy", "Address scan is unavailable now.", null)
                             ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ->
                                 result.error("vault_camera_permission", "Camera permission is required.", null)
-                            else -> addressScans.start(id) { completion -> completion.fold(
-                                { handle -> result.success(mapOf("version" to 1, "id" to id, "handle" to handle)) },
-                                { failure -> result.error("vault_${((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE).name.lowercase(java.util.Locale.ROOT)}", "Address scan did not complete.", null) },
-                            ) }
+                            else -> startAddressScan(id, result)
                         }
                     }
                     "verifyVaultAddress" -> {
@@ -233,7 +323,9 @@ open class MainActivity : FlutterActivity() {
                         val id = VaultReviewScanRequest.parse(call.arguments)
                         if (id == null) result.error("invalid_argument", "Invalid hidden acknowledgement.", null)
                         else addressScans.acknowledgeHidden(id) { cleanup ->
-                            if (cleanup.isFailure) result.error("vault_storage", "Private address closure was not confirmed.", null)
+                            if (cleanup.isFailure) finishScope(ScopeKind.ADDRESS, id, false) {
+                                result.error("vault_storage", "Private address closure was not confirmed.", null)
+                            }
                             else {
                                 if (addressPrivacyId == id) {
                                     addressPrivacyId = null
@@ -242,7 +334,9 @@ open class MainActivity : FlutterActivity() {
                                         reviewPrivacyCover = null
                                     }
                                 }
-                                result.success(mapOf("version" to 1, "status" to if (cleanup.getOrThrow()) "closed" else "absent"))
+                                finishScope(ScopeKind.ADDRESS, id, true) {
+                                    result.success(mapOf("version" to 1, "status" to if (cleanup.getOrThrow()) "closed" else "absent"))
+                                }
                             }
                         }
                     }
@@ -255,14 +349,7 @@ open class MainActivity : FlutterActivity() {
                             custodyBusy || cameraAdmissions.hasOwner -> result.error("vault_busy", "Review scan is unavailable now.", null)
                             ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ->
                                 result.error("vault_camera_permission", "Camera permission is required.", null)
-                            else -> reviewScans.start(id) { completion ->
-                                completion.fold({ handle ->
-                                    result.success(mapOf("version" to 1, "id" to id, "handle" to handle))
-                                }, { failure ->
-                                    val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
-                                    result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Review scan did not complete.", null)
-                                })
-                            }
+                            else -> startReviewScan(id, result)
                         }
                     }
                     "approveVaultReview" -> {
@@ -288,7 +375,9 @@ open class MainActivity : FlutterActivity() {
                         else reviewScans.acknowledgeHidden(id) { cleanup ->
                             if (cleanup.isFailure) {
                                 val code = (cleanup.exceptionOrNull() as? VaultFailure)?.code ?: VaultFailureCode.STORAGE
-                                result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Private review closure was not confirmed.", null)
+                                finishScope(ScopeKind.REVIEW, id, false) {
+                                    result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Private review closure was not confirmed.", null)
+                                }
                             }
                             else {
                                 if (reviewPrivacyId == id) {
@@ -298,7 +387,9 @@ open class MainActivity : FlutterActivity() {
                                         reviewPrivacyCover = null
                                     }
                                 }
-                                result.success(mapOf("version" to 1, "status" to if (cleanup.getOrThrow()) "closed" else "absent"))
+                                finishScope(ScopeKind.REVIEW, id, true) {
+                                    result.success(mapOf("version" to 1, "status" to if (cleanup.getOrThrow()) "closed" else "absent"))
+                                }
                             }
                         }
                     }
@@ -321,13 +412,15 @@ open class MainActivity : FlutterActivity() {
                             accountExpiry = null
                             accountPrivacyCover?.let { (it.parent as? ViewGroup)?.removeView(it) }
                             accountPrivacyCover = null
-                            result.success(mapOf("version" to 1, "status" to "closed"))
+                            finishScope(ScopeKind.ACCOUNT, id, true) { result.success(mapOf("version" to 1, "status" to "closed")) }
                         } else if (accountRevealId != id) result.success(mapOf("version" to 1, "status" to "absent"))
                         else {
                             accountRevealId = null
                             nativeVault.cancel { cleanup ->
-                                if (cleanup.isFailure) result.error("vault_storage", "Custody cleanup was not confirmed.", null)
-                                else result.success(mapOf("version" to 1, "status" to "closed"))
+                                finishScope(ScopeKind.ACCOUNT, id, cleanup.isSuccess) {
+                                    if (cleanup.isFailure) result.error("vault_storage", "Custody cleanup was not confirmed.", null)
+                                    else result.success(mapOf("version" to 1, "status" to "closed"))
+                                }
                             }
                         }
                     }
@@ -438,11 +531,11 @@ open class MainActivity : FlutterActivity() {
                     PackageManager.PERMISSION_GRANTED
                 ) {
                     result.success(true)
-                } else if (pendingCameraPermission != null) {
-                    result.success(false)
                 } else {
-                    pendingCameraPermission = result
-                    requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_PERMISSION_REQUEST)
+                    val ticket = try { cameraPermission.reserve { result.success(it) } }
+                        catch (_: Exception) { result.success(false); return@setMethodCallHandler }
+                    try { requestPermissions(arrayOf(Manifest.permission.CAMERA), ticket.requestCode) }
+                    catch (_: Exception) { cameraPermission.complete(ticket.requestCode, false) }
                 }
             }
         flutterEngine.platformViewsController.registry.registerViewFactory(
@@ -460,11 +553,19 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun revealAccount(id: String, result: MethodChannel.Result) {
+        val scope = try { reserveScope(ScopeKind.ACCOUNT, id) }
+            catch (error: Exception) {
+                result.error("vault_${AndroidVaultStore.failureCode(error).name.lowercase(java.util.Locale.ROOT)}", "Account reveal is unavailable now.", null)
+                return
+            }
+        scope.committed = true
         accountRevealId = id
         val deadline = android.os.SystemClock.elapsedRealtime() + 120_000
         fun failed(code: VaultFailureCode) {
             if (accountRevealId == id) accountRevealId = null
-            result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Account reveal did not complete.", null)
+            finishScope(scope, code != VaultFailureCode.STORAGE && !nativeVault.hasCleanupFault) {
+                result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Account reveal did not complete.", null)
+            }
         }
         if (!runCatching { rustAdmission.transition { cameraAdmissions.invalidate()?.invoke(); NativeBridge.resetOwner() } }.getOrDefault(false)) {
             recoveryFault = true
@@ -494,7 +595,10 @@ open class MainActivity : FlutterActivity() {
                             accountRevealId = null
                             accountDisplayId = id
                             expireAccountDisplay(id, deadline)
-                            result.success(mapOf("version" to 1, "id" to id, "display" to bytes))
+                            if (runCatching { result.success(mapOf("version" to 1, "id" to id, "display" to bytes)) }.isFailure) {
+                                scope.owner.block()
+                                coverAccountDisplay()
+                            }
                         }
                     }
                 } finally { bytes.fill(0) }
@@ -569,8 +673,7 @@ open class MainActivity : FlutterActivity() {
         recoveryOverlay?.close()
         phraseOverlay?.close()
         nativeVault.stop()
-        pendingCameraPermission?.success(false)
-        pendingCameraPermission = null
+        cameraPermission.background()
         cameraAdmissions.invalidate()?.invoke()
         if (!ownedReview) resetNativeSession()
         super.onStop()
@@ -584,9 +687,12 @@ open class MainActivity : FlutterActivity() {
         reviewScans.interrupt()
         addressScans.interrupt()
         nativeVault.stop()
-        pendingCameraPermission?.success(false)
-        pendingCameraPermission = null
+        cameraPermission.destroy()
         cameraAdmissions.invalidate()?.invoke()
+        nativeScope?.let { scope ->
+            if (scope.committed) scope.owner.abandon() else scope.owner.close()
+            if (nativeScope === scope) nativeScope = null
+        }
         probeExecutor.shutdownNow()
         super.onDestroy()
     }
@@ -597,48 +703,48 @@ open class MainActivity : FlutterActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != CAMERA_PERMISSION_REQUEST) return
-        val pending = pendingCameraPermission
-        pendingCameraPermission = null
         val cameraIndex = permissions.indexOf(Manifest.permission.CAMERA)
         val granted =
             cameraIndex >= 0 &&
                 grantResults.getOrNull(cameraIndex) == PackageManager.PERMISSION_GRANTED
-        pending?.success(granted)
+        cameraPermission.complete(requestCode, granted)
     }
 
     private fun nativeCall(payload: ByteArray?): ByteArray {
-        if (payload == null || payload.size > MAX_NATIVE_BYTES) {
-            return INVALID_INPUT
-        }
-        if (!isForeground) {
-            return SESSION_INACTIVE
-        }
-        if (AndroidVaultStorageGate.process.hasCleanupFault) return NATIVE_UNAVAILABLE
-        if (AndroidVaultStorageGate.process.removalPending) return SESSION_PENDING
-        if (recoveryFault) return NATIVE_UNAVAILABLE
-        if (phraseFault) return NATIVE_UNAVAILABLE
-        if (phraseOverlay != null || phraseStarting) return SESSION_PENDING
-        if (reviewScans.hasCleanupFault || addressScans.hasCleanupFault) return NATIVE_UNAVAILABLE
-        if (reviewScans.hasOwner || reviewPrivacyId != null || addressScans.hasOwner || addressPrivacyId != null) return SESSION_PENDING
-        if (custodyBusy) {
-            val command = payload.decodeJsonOrNull()
-            if (command?.length() == 1 && command.optString("op") == "reset") {
-                nativeVault.cancel()
-                recoveryOverlay?.close()
-            } else {
-                return SESSION_PENDING
-            }
-        }
+        if (payload == null || payload.size > MAX_NATIVE_BYTES) return INVALID_INPUT
+        val command = payload.decodeJsonOrNull() ?: return INVALID_INPUT
+        val op = command.optString("op")
+        if (op !in setOf("open", "scanbegin", "scanframe", "review", "cancel", "reset", "displayaccount")) return INVALID_INPUT
+        if (!isForeground) return SESSION_INACTIVE
+        if (custodyFault) return NATIVE_UNAVAILABLE
+        if (custodyBusy || nativeScope?.kind?.let { it != ScopeKind.GENERIC } == true) return SESSION_PENDING
+        val existing = nativeScope
+        if (existing == null && op !in setOf("open", "scanbegin", "reset", "displayaccount")) return SESSION_INACTIVE
+        val scope = existing ?: try { reserveScope(ScopeKind.GENERIC, java.util.UUID.randomUUID().toString()) }
+            catch (_: Exception) { return SESSION_PENDING }
         return try {
-            rustAdmission.dispatch(rustAdmission.ticket()) {
-                if (!isForeground || custodyBusy) return@dispatch SESSION_INACTIVE
-                val response = NativeBridge.call(payload).takeIf { it.size <= MAX_NATIVE_BYTES } ?: INTERNAL_ERROR
-                observeNativeCall(payload, response)
-                response
-            } ?: SESSION_INACTIVE
+            scope.owner.acquireUse().use {
+                rustAdmission.dispatch(rustAdmission.ticket()) {
+                    if (!isForeground || nativeScope !== scope || !scope.owner.isCurrent) return@dispatch SESSION_INACTIVE
+                    scope.committed = true
+                    val response = NativeBridge.call(payload).takeIf { it.size <= MAX_NATIVE_BYTES } ?: INTERNAL_ERROR
+                    observeNativeCall(payload, response)
+                    val ok = response.decodeJsonOrNull()?.optBoolean("ok", false) == true
+                    // Cancellation releases only an accepted exact-handle operation.
+                    // A malformed or stale cancel keeps this root until reset.
+                    if (ok && op in setOf("reset", "cancel")) finishScope(scope, true)
+                    else if (existing == null && (op == "displayaccount" || !ok)) {
+                        val reset = NativeBridge.resetOwner()
+                        finishScope(scope, reset)
+                    }
+                    response
+                } ?: SESSION_INACTIVE
+            }
         } catch (_: Throwable) {
+            finishScope(scope, false)
             NATIVE_UNAVAILABLE
+        } finally {
+            if (existing == null && !scope.committed) finishScope(scope, true)
         }
     }
 
@@ -661,13 +767,15 @@ open class MainActivity : FlutterActivity() {
 
     internal fun dispatchCameraFrame(admission: CameraAdmission, payload: ByteArray): ByteArray? {
         if (admission.purpose != CameraPurpose.REQUEST_REVIEW || payload.size > MAX_NATIVE_BYTES || !isCameraActive(admission)) return null
+        val owner = nativeScope?.owner ?: return null
+        val use = runCatching { owner.acquireUse() }.getOrNull() ?: return null
         val ticket = rustAdmission.ticket()
         val response = try {
-            rustAdmission.dispatch(ticket) {
+            use.use { rustAdmission.dispatch(ticket) {
                 if (!isCameraActive(admission)) return@dispatch null
                 NativeBridge.call(payload).takeIf { it.size <= MAX_CAMERA_RESULT_BYTES }
                     ?: CAMERA_NATIVE_ERROR
-            }
+            } }
         } catch (_: Throwable) { CAMERA_NATIVE_ERROR }
         return response?.takeIf { rustAdmission.isCurrent(ticket) && isCameraActive(admission) }
     }
@@ -743,12 +851,21 @@ open class MainActivity : FlutterActivity() {
         runCatching { JSONObject(toString(Charsets.UTF_8)) }.getOrNull()
 
     private fun resetNativeSession() {
-        if (AndroidVaultStorageGate.process.removalPending || AndroidVaultStorageGate.process.hasCleanupFault) return
-        try {
-            rustAdmission.transition { NativeBridge.call(RESET_SESSION) }
-        } catch (_: Throwable) {
-            // Lifecycle cleanup is best effort when the native library is absent.
-        }
+        if (custodyFault || AndroidVaultStorageGate.process.removalPending) return
+        val existing = nativeScope
+        if (existing != null && existing.kind != ScopeKind.GENERIC) return
+        val scope = existing ?: try { reserveScope(ScopeKind.GENERIC, java.util.UUID.randomUUID().toString()) }
+            catch (_: Exception) { return }
+        val reset = runCatching {
+            scope.owner.acquireUse().use {
+                rustAdmission.transition {
+                    cameraAdmissions.invalidate()?.invoke()
+                    scope.committed = true
+                    NativeBridge.resetOwner()
+                }
+            }
+        }.getOrDefault(false)
+        finishScope(scope, reset)
     }
 
     private fun unverifiedProbe(reason: String): Map<String, Any> =
@@ -773,10 +890,8 @@ open class MainActivity : FlutterActivity() {
         const val CHANNEL_NAME = "com.chainapsis.seal/native"
         const val CAMERA_CHANNEL_NAME = "com.chainapsis.seal/camera"
         const val CAMERA_VIEW_TYPE = "com.chainapsis.seal/qr-camera"
-        const val CAMERA_PERMISSION_REQUEST = 0x5345
         const val MAX_NATIVE_BYTES = 256 * 1024
         const val MAX_CAMERA_RESULT_BYTES = 128 * 1024
-        val RESET_SESSION = "{\"op\":\"reset\"}".encodeToByteArray()
         val INVALID_INPUT = "{\"ok\":false,\"error\":\"invalid_input\"}".encodeToByteArray()
         val SESSION_INACTIVE =
             "{\"ok\":false,\"error\":\"session_inactive\"}".encodeToByteArray()
