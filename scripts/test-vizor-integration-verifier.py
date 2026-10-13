@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""Verify orchestration gates with disposable local Git and synthetic checks.
+
+Cargo tests/builds are not run here; the real lane provides that evidence.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNNER = runpy.run_path(str(ROOT / "scripts/verify-vizor-integration.py"))
+FIXTURES = runpy.run_path(str(ROOT / "scripts/test-vizor-materializer.py"))
+VerificationError = RUNNER["VerificationError"]
+
+
+class VerifierTest(unittest.TestCase):
+    def setUp(self):
+        self.fixture = FIXTURES["MaterializerTest"]()
+        self.fixture.setUp()
+        self.source = self.fixture.source
+        self.output = Path(tempfile.mkdtemp(prefix="vizor-verifier-test-", dir=ROOT / "artifacts"))
+        self.output.rmdir()
+        self.git = FIXTURES["git"]
+        # The synthetic private patch adds only a public account vector copy.
+        vector = self.source / RUNNER["VIZOR_VECTOR_PATH"]
+        vector.parent.mkdir(parents=True)
+        vector.write_bytes((ROOT / RUNNER["VECTOR_PATH"]).read_bytes())
+        self.git(self.source, "add", RUNNER["VIZOR_VECTOR_PATH"])
+        self.git(self.source, "commit", "--quiet", "-m", "test: add synthetic codec fixture")
+        tree = self.git(self.source, "rev-parse", "HEAD^{tree}").stdout.strip()
+        self.fixture.patch_one.write_bytes(self.git(self.source, "format-patch", "--stdout", "--full-index", "--binary", "-1", text=False).stdout)
+        self.fixture.write_manifest(tree=tree)
+        content = self.fixture.manifest.read_text()
+        content = content.replace('poc_test_commands = ["cargo test --locked -p seal-protocol"]',
+                                  'poc_test_commands = ' + json.dumps([' '.join(value) for value in RUNNER["POC_CHECKS"]]))
+        content = content.replace('vizor_test_commands = ["fvm flutter test --dart-define=VIZOR_FORM_FACTOR=mobile"]',
+                                  'vizor_test_commands = ' + json.dumps([' '.join(value) for value in RUNNER["VIZOR_CHECKS"]]))
+        self.fixture.manifest.write_text(content)
+        self.git(self.source, "checkout", "--quiet", "--detach", self.fixture.base)
+        (self.source / "tracked.txt").write_text("unrelated in-progress work\n")
+        (self.source / "untracked.txt").write_text("unrelated untracked work\n")
+        self.arguments = argparse.Namespace(manifest=self.fixture.manifest, source=self.source, output=self.output, reuse_cache=False)
+        self.calls = []
+
+    def tearDown(self):
+        if self.output.exists():
+            shutil.rmtree(self.output)
+        self.fixture.tearDown()
+
+    def synthetic_check(self, arguments, cwd, target, log_path):
+        self.calls.append((arguments, cwd))
+        log_path.write_text("Synthetic orchestration check; Cargo not executed.\n")
+        if "companion-account-vectors" in arguments:
+            Path(arguments[-1]).write_bytes((cwd / RUNNER["VECTOR_PATH"]).read_bytes())
+        provenance = RUNNER["toolchain_provenance"]([cwd], target)["tools"]["cargo"]
+        return {"arguments": arguments, "executable": provenance["path"], "executable_sha256": provenance["sha256"], "source": str(cwd), "log": str(log_path), "exit_code": 0}
+
+    def run_verify(self, check=None):
+        with patch.dict(RUNNER["verify"].__globals__, {"run_check": check or self.synthetic_check, "require_bundle_manifest": lambda path: None}):
+            return RUNNER["verify"](self.arguments)
+
+    def report(self):
+        return json.loads((self.output / "report.json").read_text())
+
+    def test_assembles_pinned_sources_and_preserves_dirty_originals(self):
+        before = RUNNER["source_snapshot"](self.source)
+        report = self.run_verify()
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual(report["scope"], "independent-account-codec")
+        self.assertTrue(report["read_only_sources_preserved"])
+        self.assertEqual(before, RUNNER["source_snapshot"](self.source))
+        self.assertEqual(len(self.calls), 5)
+        self.assertFalse(report["cache_reused"])
+        self.assertEqual(report["observed_poc_revision"], self.fixture.poc_revision)
+        self.assertEqual(report["observed_vizor_tree"], report["expected_tree"])
+        self.assertEqual(len(report["patches"]), 1)
+        self.assertEqual(report["toolchain"]["toolchain"], "1.95.0")
+        self.assertEqual(report["toolchain"]["cargo_configuration"], "none")
+        poc = self.output / "poc-source"
+        vizor = self.output / "vizor-source"
+        self.assertEqual(self.git(poc, "rev-parse", "HEAD").stdout.strip(), self.fixture.poc_revision)
+        self.assertEqual(self.git(vizor, "rev-parse", "HEAD^{tree}").stdout.strip(), report["expected_tree"])
+        for _, path in self.calls:
+            self.assertIn(path, [poc, vizor])
+        for path in [poc, vizor]:
+            self.assertEqual(self.git(path, "remote").stdout.strip(), "")
+            hook = RUNNER["MATERIALIZER"]["hook_path"](path)
+            RUNNER["MATERIALIZER"]["verify_guard"](path, hashlib.sha256(hook.read_bytes()).hexdigest())
+
+    def test_commands_cannot_run_shell_or_escape_the_bounded_verification_scope(self):
+        for value in ["cargo test --locked --offline; touch surprise", "sh -c true", "cargo test -p seal-protocol", "cargo test --locked --offline --config x=y"]:
+            with self.assertRaises(VerificationError):
+                RUNNER["test_command"](value)
+        text = self.fixture.manifest.read_text().replace("wallet::offline::", "--manifest-path /outside/Cargo.toml")
+        self.fixture.manifest.write_text(text)
+        with self.assertRaises(VerificationError):
+            self.run_verify()
+        self.assertFalse(self.output.exists())
+
+    def test_failed_check_has_no_pass_receipt_and_retains_guarded_assemblies(self):
+        def failed(*args):
+            self.synthetic_check(*args)
+            raise VerificationError("Synthetic test failure")
+        with self.assertRaises(VerificationError):
+            self.run_verify(failed)
+        self.assertEqual(self.report()["status"], "fail")
+        self.assertTrue(self.report()["read_only_sources_preserved"])
+        self.assertTrue((self.output / "poc-source/.git/materializer-hooks/pre-push").is_file())
+        self.assertTrue((self.output / "vizor-source/.git/materializer-hooks/pre-push").is_file())
+
+    def test_generated_vector_mutation_cannot_pass(self):
+        def altered(*args):
+            receipt = self.synthetic_check(*args)
+            if "companion-account-vectors" in args[0]:
+                Path(args[0][-1]).write_text("{}")
+            return receipt
+        with self.assertRaises(VerificationError):
+            self.run_verify(altered)
+        self.assertEqual(self.report()["status"], "fail")
+
+    def test_source_and_manifest_changes_during_checks_cannot_pass(self):
+        def changed(*args):
+            receipt = self.synthetic_check(*args)
+            if len(self.calls) == 1:
+                (self.source / "tracked.txt").write_text("concurrent synthetic change\n")
+                self.fixture.manifest.write_text(self.fixture.manifest.read_text() + "\n")
+            return receipt
+        with self.assertRaises(VerificationError):
+            self.run_verify(changed)
+        report = self.report()
+        self.assertEqual(report["status"], "fail")
+        self.assertFalse(report["read_only_sources_preserved"])
+
+    def test_test_mutation_of_assembled_source_cannot_pass(self):
+        def changed(*args):
+            receipt = self.synthetic_check(*args)
+            if len(self.calls) == 1:
+                (args[1] / "unexpected.txt").write_text("synthetic check source mutation\n")
+            return receipt
+        with self.assertRaises(VerificationError):
+            self.run_verify(changed)
+        self.assertEqual(self.report()["status"], "fail")
+
+    def test_existing_output_is_never_reused(self):
+        self.output.mkdir()
+        keep = self.output / "preserve.txt"
+        keep.write_text("preserve existing output\n")
+        with self.assertRaises(VerificationError):
+            self.run_verify()
+        self.assertEqual(keep.read_text(), "preserve existing output\n")
+
+    def test_missing_executable_is_recorded_as_failed(self):
+        def missing(*args):
+            raise FileNotFoundError("Synthetic missing executable")
+        with self.assertRaises(FileNotFoundError):
+            self.run_verify(missing)
+        self.assertEqual(self.report()["status"], "fail")
+
+    def test_clean_poc_revision_change_cannot_pass(self):
+        def changed(*args):
+            receipt = self.synthetic_check(*args)
+            if len(self.calls) == 1:
+                self.git(args[1], "config", "user.name", "Synthetic Test")
+                self.git(args[1], "config", "user.email", "synthetic@example.invalid")
+                self.git(args[1], "commit", "--quiet", "--allow-empty", "-m", "test: change synthetic head")
+            return receipt
+        with self.assertRaises(VerificationError):
+            self.run_verify(changed)
+        self.assertEqual(self.report()["status"], "fail")
+
+    def test_external_bundle_and_fake_zero_test_success_are_rejected(self):
+        with self.assertRaises(VerificationError):
+            RUNNER["require_bundle_manifest"](self.fixture.manifest)
+        validate = RUNNER["verify_test_output"]
+        command = RUNNER["VIZOR_CHECKS"][0]
+        with self.assertRaises(VerificationError):
+            validate(command, "test result: ok. 0 passed; 0 failed;\n")
+        complete = "\n".join("test wallet::offline::" + name + " ... ok" for name in RUNNER["REQUIRED_VIZOR_TESTS"])
+        self.assertEqual(validate(command, complete)["passed"], 19)
+        with self.assertRaises(VerificationError):
+            validate(command, complete.replace(" ... ok", " ... ignored", 1))
+
+    def test_report_write_failure_leaves_no_final_pass(self):
+        self.output.mkdir()
+        with patch.object(Path, "replace", side_effect=OSError("Synthetic publication failure")):
+            with self.assertRaises(OSError):
+                RUNNER["publish_report"](self.output, {"status": "pass"})
+        self.assertFalse((self.output / "report.json").exists())
+        self.assertEqual(json.loads((self.output / "report.pending.json").read_text()), {"status": "pass"})
+
+    def test_external_cargo_configuration_created_during_checks_cannot_pass(self):
+        cargo_home = self.fixture.root / "cargo-home"
+        cargo_home.mkdir()
+        def changed(*args):
+            receipt = self.synthetic_check(*args)
+            if "companion-account-vectors" in args[0]:
+                (cargo_home / "config.toml").write_text("[build]\nrustflags = []\n")
+            return receipt
+        with patch.dict(os.environ, {"CARGO_HOME": str(cargo_home)}):
+            with self.assertRaises(VerificationError):
+                self.run_verify(changed)
+        self.assertEqual(self.report()["status"], "fail")
+
+    def test_a_different_cargo_executable_hash_cannot_pass(self):
+        def changed(*args):
+            receipt = self.synthetic_check(*args)
+            receipt["executable_sha256"] = "0" * 64
+            return receipt
+        with self.assertRaises(VerificationError):
+            self.run_verify(changed)
+        self.assertEqual(self.report()["status"], "fail")
+
+    def test_nested_cargo_assembly_keeps_its_own_workspace(self):
+        self.output.mkdir()
+        rust = self.output / "vizor-source/rust"
+        (rust / "src").mkdir(parents=True)
+        (rust / "src/lib.rs").write_text("// Synthetic Cargo metadata fixture.\n")
+        (rust / "Cargo.toml").write_text('[package]\nname = "synthetic_nested_assembly"\nversion = "0.0.0"\nedition = "2021"\n')
+        result = subprocess.run(["cargo", "metadata", "--offline", "--no-deps", "--format-version", "1", "--manifest-path", str(rust / "Cargo.toml")], cwd=rust, env=RUNNER["execution_environment"](self.output / "metadata-target"), text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(Path(json.loads(result.stdout)["workspace_root"]), rust)
+
+
+if __name__ == "__main__":
+    unittest.main()

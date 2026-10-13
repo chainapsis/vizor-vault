@@ -1,0 +1,13 @@
+schema_version = 1
+protocol_version = 1
+upstream = "chainapsis/vizor-wallet"
+base_commit = "857c047c6bb7de47f41025e7b8f47ab950b73bb4"
+poc_revision = "d5cc264e6848295360bd5314b9d39925a7d0f3e0"
+fixture_manifest_sha256 = "9b5ea30a828e9ed9037b0124f161c9436e17b542fbd385e69497a8d5cd29f0ab"
+expected_tree = "ba3234b0000fe5ca8ff6ea6074d284a7409f92ec"
+poc_test_commands = ["cargo test --locked --offline -p seal-protocol", "cargo test --locked --offline -p seal-test-host"]
+vizor_test_commands = ["cargo test --locked --offline --manifest-path rust/Cargo.toml --lib wallet::offline::", "cargo test --locked --offline --manifest-path rust/Cargo.toml --lib wallet::keystone::"]
+
+[[patches]]
+path = "patches/0001-feat-offline-validate-bounded-account-qr-exports.patch"
+sha256 = "826917cddda1ac756d120356c743b9246c5dacc98b772316b05f23a23d6ffced"
