@@ -301,9 +301,8 @@ class AppController extends ChangeNotifier {
     if (!active) {
       ++_inventoryEpoch;
       inventoryBusy = false;
-      if (_retirementAttempt case final attempt?) {
-        unawaited(_queryRetirement(attempt));
-      }
+      // A native full-screen intent also hides the Flutter host view. Native
+      // scene/Activity callbacks own cancellation before irreversible commit.
       if (stage == AppStage.accountReveal && !accountBusy) {
         unawaited(closeAccountReveal());
       }
@@ -313,6 +312,9 @@ class AppController extends ChangeNotifier {
     } else {
       _resume?.complete();
       _resume = null;
+      if (_retirementAttempt case final attempt? when attempt.receipt == null) {
+        unawaited(_queryRetirement(attempt));
+      }
       if (!recoveryBusy &&
           !phraseBusy &&
           !accountBusy &&

@@ -74,12 +74,13 @@ def verify_test_result(summary, tests, simulator):
 
 
 def verify_native_evidence(evidence):
-    if set(evidence) != {"schema", "captures", "addressCaptures", "nativeCreations", "protectedReads", "corruptFixtureReads", "postFaultCustody", "cameraAuthorization"} or evidence["schema"] != "seal.ios-app-review.v1":
+    if set(evidence) != {"schema", "captures", "addressCaptures", "nativeCreations", "protectedReads", "corruptFixtureReads", "postFaultCustody", "cameraAuthorization", "retirementReceipts", "retirementEmptyObservations"} or evidence["schema"] != "seal.ios-app-review.v1":
         raise RuntimeError("Invalid iOS app evidence schema")
-    for key, value in {"nativeCreations": 1, "protectedReads": 14, "corruptFixtureReads": 1, "cameraAuthorization": 3}.items():
+    for key, value in {"nativeCreations": 2, "protectedReads": 14, "corruptFixtureReads": 1, "cameraAuthorization": 3}.items():
         if type(evidence[key]) is not int or evidence[key] != value:
             raise RuntimeError("Expected native creation, fresh protected reads and authorized camera")
     verify_post_fault_custody(evidence["postFaultCustody"])
+    verify_retirement_receipts(evidence["retirementReceipts"], evidence["retirementEmptyObservations"])
     checkers = runpy.run_path(str(ROOT / "scripts/verify-android-recovery.py"))
     checkers["verify_native_review_captures"](evidence["captures"])
     checkers["verify_native_address_captures"](evidence["addressCaptures"])
@@ -101,6 +102,35 @@ def verify_phrase_cases(cases):
         raise RuntimeError("Missing native phrase UI cases")
     if cases["wordCounts"] != [6, 6, 6, 6] or any(type(count) is not int for count in cases["wordCounts"]):
         raise RuntimeError("Phrase pages must contain exactly six native words")
+
+
+def verify_retirement_receipts(receipts, observations):
+    keys = {"status", "protectedReadsBefore", "protectedReadsAfter", "removalsBefore", "removalsAfter", "creations", "preconfirmBytesUnchanged", "custodyAbsent", "expectationAbsent"}
+    if not isinstance(receipts, list) or len(receipts) != 4:
+        raise RuntimeError("Missing exact native retirement receipts")
+    for i, receipt in enumerate(receipts):
+        removed = i >= 2
+        expected = {"protectedReadsBefore": [13, 13, 14, 14][i], "protectedReadsAfter": [13, 13, 14, 14][i],
+                    "removalsBefore": [0, 0, 0, 1][i], "removalsAfter": [0, 0, 1, 2][i], "creations": [1, 1, 1, 2][i]}
+        if not isinstance(receipt, dict) or set(receipt) != keys or receipt["status"] != ("removed" if removed else "cancelled") or \
+                receipt["preconfirmBytesUnchanged"] is not (not removed) or receipt["custodyAbsent"] is not removed or receipt["expectationAbsent"] is not removed or \
+                any(type(receipt[k]) is not int or receipt[k] != v for k, v in expected.items()):
+            raise RuntimeError("Retirement changed custody before confirmation or read protected data")
+    if not isinstance(observations, list) or len(observations) != 2:
+        raise RuntimeError("Missing fresh empty inventories after exact removal")
+    for i, observation in enumerate(observations, start=1):
+        expected = {"removals": i, "protectedReads": 14, "creations": i}
+        if not isinstance(observation, dict) or set(observation) != {*expected, "expectationAbsent", "custodyAbsent"} or \
+                any(type(observation[k]) is not int or observation[k] != v for k, v in expected.items()) or \
+                observation["expectationAbsent"] is not True or observation["custodyAbsent"] is not True:
+            raise RuntimeError("Empty observation does not match the current removed custody")
+
+
+def verify_retirement_cases(value):
+    if not isinstance(value, dict) or set(value) != {"schema", "syntheticOnly", "cases"} or \
+            value["schema"] != "seal.ios-retirement-app.v1" or value["syntheticOnly"] is not True or \
+            value["cases"] != ["nativeCheckbox", "cancelledHealthy", "preconfirmBackground", "corruptVault", "freshEmptyAfterRemoval", "freshRestore", "healthyVault", "nativeConfirmation", "noProtectedReadDuringRemoval"]:
+        raise RuntimeError("Missing complete iOS native/Flutter retirement UI evidence")
 
 
 def main():
@@ -214,6 +244,13 @@ def main():
     if not fault_pixels.startswith(b"\x89PNG\r\n\x1a\n"):
         raise RuntimeError("Custody-fault app capture is not PNG")
     (current / "custody-fault.png").write_bytes(fault_pixels)
+    retirement_cases = export_attachment(result, REQUIRED_TEST, "*app-retirement-cases*", 4096)
+    verify_retirement_cases(json.loads(retirement_cases))
+    (current / "retirement-cases.json").write_bytes(retirement_cases)
+    retirement_pixels = export_attachment(result, REQUIRED_TEST, "*app-retirement-confirm*", 16 * 1024 * 1024)
+    if not retirement_pixels.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise RuntimeError("Native retirement confirmation capture is not PNG")
+    (current / "retirement-confirm.png").write_bytes(retirement_pixels)
     run(["swift", ROOT / "scripts/decode-qr-raster.swift", signed_qr], timeout=180)
     run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-response-frames",
          signed_qr / "decoded-frames.json", app_response], timeout=180)
@@ -247,6 +284,11 @@ def main():
     report["custodyFaultCaptureSha256"] = hashlib.sha256(fault_pixels).hexdigest()
     report["verified"] += ["central protected-record validation rejects one persistent corrupt public fixture while metadata remains valid",
                            "typed storage fault has no public retry; distinct device-fault and phrase-exposure guidance survives background and Back"]
+    report["retirementCases"] = str((current / "retirement-cases.json").relative_to(ROOT))
+    report["retirementCaptureSha256"] = hashlib.sha256(retirement_pixels).hexdigest()
+    report["verified"] += ["native final checkbox, healthy cancellation and actual Home/background/return before confirmation preserve exact fixture and marker bytes",
+                           "corrupt and healthy native retirement produce exact receipts and fresh empty observations without protected reads",
+                           "actual Flutter clears established and semantic fault state only after removal and restores a fresh vault in the same engine"]
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     print("iOS Flutter recovery, account, review and signing/response QR passed; synthetic custody and injected UR frames only.")
     print(f"Evidence: {output / 'report.json'}")

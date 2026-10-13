@@ -35,6 +35,11 @@ enum IOSAppE2E {
   private static var addressCaptures: [[String: Any]] = []
   private static var postFaultObservations = 0
   private static var postFaultCustody: [String: Any] = [:]
+  private struct RetirementSnapshot { let record: Data?; let marker: Data?; let reads: Int; let removals: Int }
+  private static var retirementSnapshots: [String: RetirementSnapshot] = [:]
+  private static var retirementTerminals: [String: IOSVaultRetirementStatus] = [:]
+  private static var retirementReceipts: [[String: Any]] = []
+  private static var retirementEmptyObservations: [[String: Any]] = []
   private static var activityObserver: NSObjectProtocol?
   private static let evidence = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("seal-app-e2e-evidence.json")
@@ -59,10 +64,12 @@ enum IOSAppE2E {
     addressCaptures = []
     postFaultObservations = 0
     postFaultCustody = [:]
+    retirementSnapshots = [:]; retirementTerminals = [:]
+    retirementReceipts = []; retirementEmptyObservations = []
     if let activityObserver { NotificationCenter.default.removeObserver(activityObserver) }
     activityObserver = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
       object: nil, queue: .main) { _ in
-        guard keychain.corruptReads == 1 else { return }
+        guard keychain.corruptReads == 1, keychain.removals == 0 else { return }
         // Reinspect actual fixture storage after each post-fault app return.
         // The UI test returns once in guidance and again after Back to storage.
         let inventory = IOSVaultInventory.inspect(keychain: keychain, expectations: expectations)
@@ -75,7 +82,22 @@ enum IOSAppE2E {
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: expectations, admission: admission, sessions: IOSAppE2ESessions())
     return NativeBridge(testVault: coordinator, admission: admission,
-      testInventory: { IOSVaultInventory.inspect(keychain: keychain, expectations: expectations) }, testCapabilities: {
+      testInventory: {
+        let inventory = IOSVaultInventory.inspect(keychain: keychain, expectations: expectations)
+        let removals = keychain.removals
+        if inventory == .empty, removals > 0 {
+          let receipt: [String: Any] = ["removals": removals, "protectedReads": keychain.reads,
+            "creations": keychain.creations, "expectationAbsent": markerSnapshot() == nil,
+            "custodyAbsent": keychain.fixtureSnapshot() == nil]
+          DispatchQueue.main.async {
+            if retirementEmptyObservations.count < removals {
+              precondition(retirementEmptyObservations.count + 1 == removals)
+              retirementEmptyObservations.append(receipt); writeEvidence()
+            }
+          }
+        }
+        return inventory
+      }, testCapabilities: {
         ["platform": "ios", "status": "available", "physicalValidation": false,
          "details": ["Synthetic test Keychain only. No OS custody evidence."],
          "profiles": [["id": "ios-keychain-user-presence", "status": "available",
@@ -111,6 +133,37 @@ enum IOSAppE2E {
 
   static func flushEvidence() { writeEvidence() }
 
+  private static func markerSnapshot() -> Data? {
+    let path = IOSFileVaultExpectations.forApp().directory.appendingPathComponent("vault.expected")
+    var info = stat()
+    if lstat(path.path, &info) == -1 { precondition(errno == ENOENT); return nil }
+    precondition(info.st_mode & S_IFMT == S_IFREG && info.st_size == 16)
+    return try! Data(contentsOf: path)
+  }
+
+  static func retirementPrepared(id: String) {
+    precondition(!Thread.isMainThread)
+    let snapshot = RetirementSnapshot(record: keychain.fixtureSnapshot(), marker: markerSnapshot(),
+      reads: keychain.reads, removals: keychain.removals)
+    DispatchQueue.main.async {
+      precondition(retirementSnapshots[id] == nil && retirementTerminals[id] == nil && retirementReceipts.count < 4)
+      retirementSnapshots[id] = snapshot
+    }
+  }
+
+  static func retirementReceipt(id: String, status: IOSVaultRetirementStatus) {
+    precondition(Thread.isMainThread)
+    if status == .absent { return }
+    if let terminal = retirementTerminals[id] { precondition(terminal == status); return }
+    let before = retirementSnapshots.removeValue(forKey: id)!
+    let record = keychain.fixtureSnapshot(), marker = markerSnapshot()
+    retirementReceipts.append(["status": status.rawValue, "protectedReadsBefore": before.reads,
+      "protectedReadsAfter": keychain.reads, "removalsBefore": before.removals, "removalsAfter": keychain.removals,
+      "creations": keychain.creations, "preconfirmBytesUnchanged": before.record == record && before.marker == marker,
+      "custodyAbsent": record == nil, "expectationAbsent": marker == nil])
+    retirementTerminals[id] = status; writeEvidence()
+  }
+
   static func record(_ data: Data, index: Int) {
     precondition(Thread.isMainThread && data.count <= 128 * 1024)
     let response = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
@@ -138,6 +191,7 @@ enum IOSAppE2E {
       "nativeCreations": keychain.creations, "protectedReads": keychain.reads,
       "corruptFixtureReads": keychain.corruptReads,
       "postFaultCustody": postFaultCustody,
+      "retirementReceipts": retirementReceipts, "retirementEmptyObservations": retirementEmptyObservations,
       "cameraAuthorization": AVCaptureDevice.authorizationStatus(for: .video).rawValue,
     ], options: [.sortedKeys])
     precondition(bytes.count <= 256 * 1024)
@@ -176,6 +230,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   var creations: Int { lock.lock(); defer { lock.unlock() }; return creationCount }
   var reads: Int { lock.lock(); defer { lock.unlock() }; return readCount }
   var corruptReads: Int { lock.lock(); defer { lock.unlock() }; return corruptReadCount }
+  func fixtureSnapshot() -> Data? { lock.lock(); defer { lock.unlock() }; return record }
   var hasCorruptFixture: Bool {
     lock.lock(); defer { lock.unlock() }
     return record?.count == 80 && record?.allSatisfy({ $0 == 255 }) == true

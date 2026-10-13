@@ -306,7 +306,177 @@ private final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger 
   }
 }
 
+private final class RetirementTestPresenter: UIViewController {
+  var appeared: (() -> Void)?
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    let callback = appeared; appeared = nil; callback?()
+  }
+}
+
 final class VaultTests: XCTestCase {
+  func testNativeRetirementPresentationDoesNotCancelDuringInitialAttachment() {
+    var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!, controller: IOSRetirementViewController!
+    var cancelled = false
+    let presenterReady = expectation(description: "native presenter attached before modal")
+    let appeared = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      var current = false
+      self.onMain { current = controller?.presentationIsCurrent == true }
+      return current
+    }, object: nil)
+    let dismissed = expectation(description: "native public intent actually dismissed")
+    onMain {
+      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }!
+      previous = scene.windows.first { $0.isKeyWindow }
+      let source = RetirementTestPresenter(); source.appeared = { presenterReady.fulfill() }; presenter = source
+      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
+    }
+    wait(for: [presenterReady], timeout: 8)
+    onMain {
+      controller = IOSRetirementViewController()
+      do { try controller.present(from: presenter, confirm: { XCTFail("Unconfirmed intent") }, cancel: { cancelled = true }) }
+      catch { XCTFail("Native presentation failed: \(error)") }
+    }
+    wait(for: [appeared], timeout: 8)
+    onMain {
+      XCTAssertFalse(cancelled, "Initial attachment cancelled despite current=\(controller.presentationIsCurrent), window=\(controller.view.window != nil), active=\(UIApplication.shared.applicationState == .active)")
+      XCTAssertTrue(controller.presentationIsCurrent)
+      controller.dismissVerified { result in XCTAssertNil(result.failure); XCTAssertNil(presenter.presentedViewController); dismissed.fulfill() }
+    }
+    wait(for: [dismissed], timeout: 8)
+    onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+  }
+
+  func testRetirementChannelRejectsExpandedIntentAndReplaysExactTerminalAcrossBridges() {
+    let registry = IOSVaultRetirementRegistry(), gate = IOSVaultStorageGate()
+    let expected = SyntheticVaultExpectations(present: true), id = String(repeating: "a", count: 64)
+    let closed = expectation(description: "native cancelled receipt cached")
+    onMain {
+      registry.launch(id: id, create: {
+        IOSVaultRetirementFlow(id: id, gate: gate, foreground: { true }, presentationCurrent: { true },
+          prepare: { _ in try expected.prepareRemoval() }, perform: { _, _ in XCTFail("Cancellation cannot delete") },
+          present: { _, cancel in cancel() }, disable: {}, dismiss: { $0(.success(())) })
+      }) { result in XCTAssertEqual(try? result.get(), .cancelled); closed.fulfill() }
+    }
+    wait(for: [closed], timeout: 8)
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: expected)
+    let bridge = NativeBridge(testVault: coordinator, admission: IOSRustAdmission(), testRetirements: registry)
+    let messenger = NativeBridgeTestMessenger()
+    onMain { bridge.configure(messenger: messenger, presenter: { nil }) }
+    for method in ["launchVaultRetirement", "cancelVaultRetirement"] {
+      let reply = bridgeCall(messenger, method, ["version": 1, "id": id]) as? [String: Any]
+      XCTAssertEqual(Set(reply?.keys.map { $0 } ?? []), ["version", "id", "status"])
+      XCTAssertEqual(reply?["id"] as? String, id); XCTAssertEqual(reply?["status"] as? String, "cancelled")
+      for invalid in [["version": true, "id": id], ["version": 1.0, "id": id],
+                      ["version": 1, "id": id, "approved": true], ["version": 1, "id": "bad"]] as [[String: Any]] {
+        XCTAssertEqual((bridgeCall(messenger, method, invalid) as? FlutterError)?.code, "invalid_argument")
+      }
+    }
+    let stale = bridgeCall(messenger, "cancelVaultRetirement", ["version": 1, "id": String(repeating: "b", count: 64)]) as? [String: Any]
+    XCTAssertEqual(stale?["status"] as? String, "absent")
+    XCTAssertTrue(expected.present); XCTAssertFalse(gate.hasCleanupFault)
+  }
+
+  func testRetirementChannelRefusesLiveGenericRootWithoutClearingIt() throws {
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), admission: admission)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission, testPresentationSafe: { true })
+    let messenger = NativeBridgeTestMessenger()
+    onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+    let opened = genericValue(genericCall(messenger, ["op": "open", "account": fixture("account-export", "cbor").hex,
+      "request": fixture("request", "cbor").hex]))
+    let handle = try XCTUnwrap(opened?["handle"] as? String)
+    XCTAssertEqual((bridgeCall(messenger, "launchVaultRetirement", ["version": 1, "id": String(repeating: "c", count: 64)]) as? FlutterError)?.code, "vault_busy")
+    XCTAssertEqual(genericValue(genericCall(messenger, ["op": "review", "handle": handle]))?["ok"] as? Bool, true)
+    _ = genericCall(messenger, ["op": "cancel", "handle": handle])
+    XCTAssertFalse(coordinator.hasCleanupFault)
+  }
+
+  func testRetirementFlowUsesOriginalPreparedIdentityBeforeKeychainMutation() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"), testProtection: SyntheticVaultFileProtection())
+    try marker.commitNew()
+    let keychain = RemovalKeychain(), gate = IOSVaultStorageGate(), sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker, storageGate: gate, sessions: sessions)
+    let finished = expectation(description: "replacement refused before Keychain")
+    var flow: IOSVaultRetirementFlow!
+    onMain {
+      flow = IOSVaultRetirementFlow(id: "replacement", gate: gate, foreground: { true }, presentationCurrent: { true },
+        prepare: coordinator.prepareRetirement, perform: coordinator.performRetirement,
+        present: { confirm, _ in
+          try FileManager.default.moveItem(at: marker.directory.appendingPathComponent("vault.expected"), to: root.appendingPathComponent("retained"))
+          try marker.commitNew(); confirm()
+        }, disable: {}, dismiss: { $0(.success(())) })
+      flow.start { XCTAssertEqual($0.failure, .storage); finished.fulfill() }
+    }
+    wait(for: [finished], timeout: 8)
+    XCTAssertTrue(keychain.events.isEmpty); XCTAssertTrue(try marker.read()); XCTAssertTrue(gate.hasCleanupFault)
+    XCTAssertEqual(sessions.resets, 1)
+  }
+
+  func testRetirementFlowRetainsRealPreparedAfterFirstCloseFailure() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"), testProtection: SyntheticVaultFileProtection())
+    try marker.commitNew()
+    var closes = 0
+    marker.testBeforeRemoval = { step in if step == "close" { closes += 1; throw IOSVaultFailure.storage } }
+    let gate = IOSVaultStorageGate(), registry = IOSVaultRetirementRegistry(), keychain = RemovalKeychain()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker, storageGate: gate)
+    weak var held: IOSPreparedVaultExpectationRemoval?
+    let finished = expectation(description: "first close uncertainty preserved")
+    onMain {
+      registry.launch(id: "uncertain", create: {
+        IOSVaultRetirementFlow(id: "uncertain", gate: gate, foreground: { true }, presentationCurrent: { true },
+          prepare: { removal in let prepared = try coordinator.prepareRetirement(removal); held = prepared; return prepared },
+          perform: coordinator.performRetirement, present: { confirm, _ in confirm() }, disable: {}, dismiss: { $0(.success(())) })
+      }) { XCTAssertEqual($0.failure, .storage); XCTAssertNotNil(held); finished.fulfill() }
+    }
+    wait(for: [finished], timeout: 8)
+    XCTAssertEqual(closes, 1); XCTAssertNotNil(held); XCTAssertTrue(gate.hasCleanupFault)
+    XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence"])
+    XCTAssertFalse(try marker.read())
+    onMain { registry.cancel(id: "uncertain") { XCTAssertEqual($0.failure, .storage) } }
+    XCTAssertEqual(closes, 1); XCTAssertNotNil(held)
+  }
+
+  func testCommittedRetirementRealWorkerDrainsAcrossBackgroundBeforeDismissalAndReply() {
+    let keychain = RemovalKeychain(), expected = SyntheticVaultExpectations(present: true), sessions = FaultVaultSessions()
+    let gate = IOSVaultStorageGate()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: expected, storageGate: gate, sessions: sessions)
+    let entered = expectation(description: "actual irreversible worker entered"), ready = expectation(description: "worker drained before dismissal")
+    let finished = expectation(description: "original launch replied"), joined = expectation(description: "exact cancel joined commit")
+    let release = DispatchSemaphore(value: 0)
+    keychain.onDelete = { entered.fulfill(); XCTAssertEqual(release.wait(timeout: .now() + 8), .success) }
+    var active = true, flow: IOSVaultRetirementFlow!
+    var dismiss: ((Result<Void, IOSVaultFailure>) -> Void)?
+    onMain {
+      coordinator.didBecomeActive()
+      flow = IOSVaultRetirementFlow(id: "committed", gate: gate, foreground: { active }, presentationCurrent: { true },
+        prepare: coordinator.prepareRetirement, perform: coordinator.performRetirement,
+        present: { confirm, _ in confirm() }, disable: {}, dismiss: { dismiss = $0; ready.fulfill() })
+      flow.start { result in
+        XCTAssertEqual(try? result.get(), .removed); self.expectRemovalBlocked(gate, by: .busy); finished.fulfill()
+      }
+    }
+    wait(for: [entered], timeout: 8)
+    onMain {
+      active = false; coordinator.didEnterBackground()
+      flow.cancel { result in XCTAssertEqual(try? result.get(), .removed); self.expectRemovalBlocked(gate, by: .busy); joined.fulfill() }
+      self.expectRemovalBlocked(gate, by: .busy); XCTAssertNil(dismiss)
+      XCTAssertFalse(coordinator.hasCleanupFault); XCTAssertEqual(sessions.resets, 1)
+    }
+    release.signal(); wait(for: [ready], timeout: 8)
+    onMain {
+      self.expectRemovalBlocked(gate, by: .busy); XCTAssertFalse(expected.present)
+      let completion = dismiss; dismiss = nil; completion?(.success(()))
+    }
+    wait(for: [finished, joined], timeout: 8)
+    XCTAssertFalse(gate.hasCleanupFault); XCTAssertEqual(sessions.resets, 1)
+    let replacement = try! gate.reserveOwner(); replacement.close()
+  }
+
   private func genericCall(_ messenger: NativeBridgeTestMessenger, _ command: [String: Any]) -> Any? {
     bridgeCall(messenger, "nativeCall", FlutterStandardTypedData(bytes: try! JSONSerialization.data(withJSONObject: command)))
   }

@@ -119,18 +119,7 @@ enum IOSVaultRemoval {
   static func perform(keychain: IOSVaultKeychain, prepared: IOSPreparedVaultExpectationRemoval) -> Result<Void, IOSVaultFailure> {
     IOSVaultStorage.withLock {
       do {
-        try prepared.requireCurrent()
-        let context = LAContext()
-        context.interactionNotAllowed = true
-        context.touchIDAuthenticationAllowableReuseDuration = 0
-        defer { context.invalidate() }
-        let status = keychain.delete(IOSVaultQueries.removal(context: context))
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw IOSVaultFailure.storage }
-        try requireAbsent(keychain)
-        // The installation expectation is the last persistent item removed.
-        try prepared.removeVerified()
-        try prepared.requireAbsent()
-        try requireAbsent(keychain)
+        try mutateLocked(keychain: keychain, prepared: prepared)
         try prepared.close()
         return .success(())
       } catch {
@@ -138,6 +127,26 @@ enum IOSVaultRemoval {
         return .failure(.storage)
       }
     }
+  }
+
+  /// The retirement flow owns the first and only descriptor-close result.
+  static func mutateHeld(keychain: IOSVaultKeychain, prepared: IOSPreparedVaultExpectationRemoval) throws {
+    try IOSVaultStorage.withLock { try mutateLocked(keychain: keychain, prepared: prepared) }
+  }
+
+  private static func mutateLocked(keychain: IOSVaultKeychain, prepared: IOSPreparedVaultExpectationRemoval) throws {
+    try prepared.requireCurrent()
+    let context = LAContext()
+    context.interactionNotAllowed = true
+    context.touchIDAuthenticationAllowableReuseDuration = 0
+    defer { context.invalidate() }
+    let status = keychain.delete(IOSVaultQueries.removal(context: context))
+    guard status == errSecSuccess || status == errSecItemNotFound else { throw IOSVaultFailure.storage }
+    try requireAbsent(keychain)
+    // The installation expectation is the last persistent item removed.
+    try prepared.removeVerified()
+    try prepared.requireAbsent()
+    try requireAbsent(keychain)
   }
 
   private static func requireAbsent(_ keychain: IOSVaultKeychain) throws {
@@ -413,6 +422,14 @@ private final class IOSVaultStore {
 
   func removeConfirmed() -> Result<Void, IOSVaultFailure> {
     IOSVaultRemoval.perform(keychain: keychain, expectations: expectations)
+  }
+
+  func prepareRemoval() throws -> IOSPreparedVaultExpectationRemoval {
+    try IOSVaultStorage.withLock { try expectations.prepareRemoval() }
+  }
+
+  func removeConfirmed(prepared: IOSPreparedVaultExpectationRemoval) throws {
+    try IOSVaultRemoval.mutateHeld(keychain: keychain, prepared: prepared)
   }
 
   // Called inside the foreground commit gate. This context cannot present UI.
@@ -1032,6 +1049,24 @@ final class IOSVaultCoordinator {
 
   /// Native modal final action only. Once accepted, the serial worker finishes
   /// the removal attempt even across inactivity; it cannot be rolled back.
+  /// Preparation and execution run only on the retirement flow's serial queue.
+  func prepareRetirement(_ removal: IOSVaultStorageGate.Removal) throws -> IOSPreparedVaultExpectationRemoval {
+    guard removal.belongs(to: storageGate) else { throw IOSVaultFailure.storage }
+    try removal.requireUncommitted()
+    let cleared = admission.transition {
+      (try? removal.requireUncommitted()) != nil && sessions.reset()
+    }
+    guard cleared else { removal.block(); throw IOSVaultFailure.storage }
+    try removal.requireUncommitted()
+    return try store.prepareRemoval()
+  }
+
+  func performRetirement(_ removal: IOSVaultStorageGate.Removal,
+                         prepared: IOSPreparedVaultExpectationRemoval) throws {
+    guard removal.belongs(to: storageGate) else { throw IOSVaultFailure.storage }
+    try removal.commit { try store.removeConfirmed(prepared: prepared) }
+  }
+
   func removeConfirmedVault(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }

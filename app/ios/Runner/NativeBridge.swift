@@ -61,6 +61,7 @@ final class NativeBridge {
   private let cameraAdmissions = IOSCameraAdmissionRegistry()
   private let rustAdmission: IOSRustAdmission
   let vault: IOSVaultCoordinator
+  private let retirements: IOSVaultRetirementRegistry
   private var storageGate: IOSVaultStorageGate { vault.storageGate }
   private lazy var genericWork = IOSGenericNativeWork(gate: storageGate)
   private lazy var cameraPermission = IOSCameraPermissionOwner(gate: storageGate)
@@ -123,6 +124,7 @@ final class NativeBridge {
     let admission = IOSRustAdmission()
     rustAdmission = admission
     vault = IOSVaultCoordinator(admission: admission)
+    retirements = .process
   }
 
   #if DEBUG
@@ -137,8 +139,10 @@ final class NativeBridge {
        testPresentationSafe: (() -> Bool)? = nil, testCameraAuthorized: (() -> Bool)? = nil,
        testInventory: (() -> IOSVaultInventory)? = nil, testCapabilities: (() -> [String: Any])? = nil,
        testBeforeGenericDispatch: (() -> Void)? = nil, testGenericResult: ((Data?) -> Data?)? = nil,
-       testGenericReset: (() -> Bool)? = nil) {
+       testGenericReset: (() -> Bool)? = nil,
+       testRetirements: IOSVaultRetirementRegistry = IOSVaultRetirementRegistry()) {
     vault = testVault
+    retirements = testRetirements
     rustAdmission = admission
     self.testPresentationSafe = testPresentationSafe
     self.testCameraAuthorized = testCameraAuthorized
@@ -404,6 +408,7 @@ final class NativeBridge {
     // Close the admission gate before waiting on the Rust queue. A nativeCall
     // already queued for the old generation will be rejected before dispatch.
     lifecycleGate.didBecomeInactive()
+    retirements.interrupt()
     cameraPermission.interrupt()
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
     let externalOwner = phraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || cameraAdmissions.hasOwner
@@ -420,6 +425,7 @@ final class NativeBridge {
 
   func willResignActive() {
     lifecycleGate.didBecomeInactive()
+    retirements.interrupt()
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
     let externalOwner = phraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || cameraAdmissions.hasOwner
     revokeAccountDisplay(cancelPending: false)
@@ -488,6 +494,48 @@ final class NativeBridge {
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
+    case "launchVaultRetirement", "cancelVaultRetirement":
+      guard let id = IOSAccountReveal.parse(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet removal request.")); return
+      }
+      let reply: IOSVaultRetirementFlow.Completion = { outcome in
+        switch outcome {
+        case .success(let status):
+          #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+          IOSAppE2E.retirementReceipt(id: id, status: status)
+          #endif
+          result(["version": 1, "id": id, "status": status.rawValue])
+        case .failure(let failure):
+          let code: String
+          switch failure { case .busy, .inactive: code = failure.channelCode; default: code = "vault_storage" }
+          result(Self.flutterError(code: code, message: "Wallet removal was not confirmed."))
+        }
+      }
+      if call.method == "cancelVaultRetirement" { retirements.cancel(id: id, completion: reply); return }
+      retirements.launch(id: id, create: {
+        guard !self.vault.hasCleanupFault, !self.reviewScans.hasCleanupFault, !self.addressScans.hasCleanupFault,
+              !self.recoveryAdmission.hasFault, !self.phraseAdmission.hasFault else { throw IOSVaultFailure.storage }
+        guard !self.custodyUnavailable, !self.cameraAdmissions.hasOwner, !self.genericWork.hasOwner else {
+          throw IOSVaultFailure.busy
+        }
+        guard self.lifecycleGate.ticketIfActive() != nil, self.accountDisplayIsSafe,
+              let presenter = self.recoveryPresentationSource(), presenter.presentedViewController == nil,
+              presenter.viewIfLoaded?.window != nil, !presenter.isBeingPresented,
+              !presenter.isBeingDismissed else { throw IOSVaultFailure.inactive }
+        let controller = IOSRetirementViewController(), coordinator = self.vault
+        return IOSVaultRetirementFlow(id: id, gate: self.storageGate,
+          foreground: { [weak self] in self?.lifecycleGate.ticketIfActive() != nil },
+          presentationCurrent: { controller.presentationIsCurrent },
+          prepare: { removal in
+            let prepared = try coordinator.prepareRetirement(removal)
+            #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+            IOSAppE2E.retirementPrepared(id: id)
+            #endif
+            return prepared
+          }, perform: coordinator.performRetirement,
+          present: { confirm, cancel in try controller.present(from: presenter, confirm: confirm, cancel: cancel) },
+          disable: controller.disable, dismiss: controller.dismissVerified)
+      }, completion: reply)
     case "startVaultAddressScan":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid address scan.")); return

@@ -18,18 +18,7 @@ final class AppFlowUITests: XCTestCase {
     tap("Create vault")
     tap("Cancel")
     reveal("Vault setup cancelled.")
-    tap("Restore recovery phrase")
-    wait("Restore your vault")
-    for _ in 0..<23 { word(false) }
-    word(true)
-    tap("Confirm recovery words")
-    for _ in 0..<3 {
-      let challenge = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "^Enter word [0-9]+$")).firstMatch
-      XCTAssertTrue(challenge.waitForExistence(timeout: 10))
-      word(challenge.label == "Enter word 24")
-    }
-    tap("Protect vault")
-    wait("Vault locked")
+    restoreFixture()
     tap("Show account QR")
     tap("I understand this shares viewing access")
     tap("Reveal account QR")
@@ -157,6 +146,22 @@ final class AppFlowUITests: XCTestCase {
     let record = XCTAttachment(data: phraseCases, uniformTypeIdentifier: "public.json")
     record.name = "app-phrase-cases.json"; record.lifetime = .keepAlways; add(record)
     tap("Close phrase viewing"); wait("Security")
+    openRemoval()
+    reveal("Remove wallet")
+    XCTAssertFalse(app.buttons["Remove wallet"].isEnabled)
+    let removalScreenshot = XCTAttachment(screenshot: app.screenshot())
+    removalScreenshot.name = "app-retirement-confirm.png"; removalScreenshot.lifetime = .keepAlways; add(removalScreenshot)
+    tap("Keep wallet")
+    wait("Removal cancelled. Your wallet has not been removed by this attempt.")
+    tap("Keep wallet"); wait("Security")
+    openRemoval()
+    tap("I have a recovery copy or have verified that my funds moved")
+    XCTAssertTrue(app.buttons["Remove wallet"].isEnabled)
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
+    app.activate()
+    wait("Removal cancelled. Your wallet has not been removed by this attempt.")
+    tap("Keep wallet"); wait("Security")
     tap("View recovery words"); tap(consent); tap("Authenticate to view words")
     authenticate("Return corrupt fixture")
     wait("Vault data could not be validated")
@@ -180,6 +185,42 @@ final class AppFlowUITests: XCTestCase {
       "cases": ["protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide", "exposureGuide", "background", "back"]], options: [.sortedKeys])
     let faultRecord = XCTAttachment(data: faultCases, uniformTypeIdentifier: "public.json")
     faultRecord.name = "app-custody-fault-cases.json"; faultRecord.lifetime = .keepAlways; add(faultRecord)
+    removeFixture()
+    XCTAssertFalse(element("Vault data could not be validated").exists)
+    tap("Get started")
+    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
+    tap("Check device protection"); tap("Check again")
+    restoreFixture()
+    tap("Security"); wait("View recovery words")
+    removeFixture()
+    XCTAssertFalse(element("Vault data could not be validated").exists)
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    let retirementCases = try JSONSerialization.data(withJSONObject: ["schema": "seal.ios-retirement-app.v1", "syntheticOnly": true,
+      "cases": ["nativeCheckbox", "cancelledHealthy", "preconfirmBackground", "corruptVault", "freshEmptyAfterRemoval",
+        "freshRestore", "healthyVault", "nativeConfirmation", "noProtectedReadDuringRemoval"]], options: [.sortedKeys])
+    let retirementRecord = XCTAttachment(data: retirementCases, uniformTypeIdentifier: "public.json")
+    retirementRecord.name = "app-retirement-cases.json"; retirementRecord.lifetime = .keepAlways; add(retirementRecord)
+  }
+
+  private func restoreFixture() {
+    tap("Restore recovery phrase"); wait("Restore your vault")
+    for _ in 0..<23 { word(false) }; word(true)
+    tap("Confirm recovery words")
+    for _ in 0..<3 {
+      let challenge = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "^Enter word [0-9]+$")).firstMatch
+      XCTAssertTrue(challenge.waitForExistence(timeout: 10)); word(challenge.label == "Enter word 24")
+    }
+    tap("Protect vault"); wait("Vault locked")
+  }
+  private func openRemoval() {
+    tap("Remove wallet from this phone"); tap("Review removal on this phone")
+    wait("This phone will stop signing for this wallet. Keep a recovery copy, or verify that your funds have moved to another wallet, before continuing.")
+  }
+  private func removeFixture() {
+    openRemoval(); tap("I have a recovery copy or have verified that my funds moved"); tap("Remove wallet")
+    wait("Wallet removed from this phone. Any other copies are unchanged.")
+    wait("Get started")
+    XCTAssertFalse(element("Remove wallet").exists)
   }
 
   private func word(_ last: Bool) {

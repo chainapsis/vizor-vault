@@ -254,29 +254,53 @@ void main() {
     );
   }
 
-  test(
-    'background joins committed deletion and resume starts only its proof read',
-    () async {
-      final launch = Completer<RetirementStatus>();
-      rig.retirement.onLaunch = (_) => launch.future;
-      rig.retirement.onCancel = (_) async => RetirementStatus.removed;
-      rig.app.openRetirement();
-      final pending = rig.app.launchRetirement();
-      final reads = rig.vault.inspections;
-      rig.app.onLifecycle(AppLifecycleState.paused);
-      await settle();
-      expect(rig.vault.inspections, reads);
-      expect(rig.app.retirementBusy, isTrue);
-      rig.empty();
-      rig.app.onLifecycle(AppLifecycleState.resumed);
-      await pending;
-      expect(rig.vault.inspections, reads + 1);
-      expect(rig.app.stage, AppStage.welcome);
-      launch.complete(RetirementStatus.removed);
-      await settle();
-      expect(rig.app.stage, AppStage.welcome);
-    },
-  );
+  test('native modal lifecycle does not cancel intent and native closure preserves custody', () async {
+    final launch = Completer<RetirementStatus>();
+    rig.retirement.onLaunch = (_) => launch.future;
+    rig.app.openRetirement();
+    final pending = rig.app.launchRetirement();
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]) {
+      rig.app.onLifecycle(state);
+    }
+    await settle();
+    expect(rig.retirement.cancellations, isEmpty);
+    expect(rig.app.retirementBusy, isTrue);
+    expect(rig.app.stage, AppStage.retirement);
+    launch.complete(RetirementStatus.cancelled);
+    await pending;
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await settle();
+    expect(rig.retirement.cancellations, isEmpty);
+    expect(rig.app.inventory?.state, VaultState.locked);
+    expect(rig.app.retirementMessage, contains('Removal cancelled.'));
+  });
+
+  test('background preserves native commitment and resume reconciles a missing reply before proof', () async {
+    final launch = Completer<RetirementStatus>();
+    rig.retirement.onLaunch = (_) => launch.future;
+    rig.retirement.onCancel = (_) async => RetirementStatus.removed;
+    rig.app.openRetirement();
+    final pending = rig.app.launchRetirement();
+    final reads = rig.vault.inspections;
+    rig.app.onLifecycle(AppLifecycleState.paused);
+    await settle();
+    expect(rig.retirement.cancellations, isEmpty);
+    expect(rig.vault.inspections, reads);
+    expect(rig.app.retirementBusy, isTrue);
+    rig.empty();
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await pending;
+    expect(rig.retirement.cancellations, rig.retirement.launches);
+    expect(rig.vault.inspections, reads + 1);
+    expect(rig.app.stage, AppStage.welcome);
+    launch.complete(RetirementStatus.removed);
+    await settle();
+    expect(rig.app.stage, AppStage.welcome);
+  });
 
   test(
     'cleanup uncertainty arriving during fresh-empty proof is permanent',

@@ -103,14 +103,48 @@ class AppEvidenceTests(unittest.TestCase):
     def test_wrong_or_boolean_custody_counts_are_rejected_before_capture_verification(self):
         evidence = {"schema": "seal.ios-app-review.v1", "captures": [], "addressCaptures": [], "nativeCreations": True,
                     "protectedReads": 14, "corruptFixtureReads": 1, "cameraAuthorization": 3,
+                    "retirementReceipts": [], "retirementEmptyObservations": [],
                     "postFaultCustody": {"inspections": 2, "inventory": "locked", "expectationPresent": True, "recordIsCorruptFixture": True}}
-        for key, value in (("nativeCreations", True), ("nativeCreations", 0),
+        for key, value in (("nativeCreations", True), ("nativeCreations", 0), ("nativeCreations", 1),
                            ("protectedReads", True), ("protectedReads", 13), ("protectedReads", 15),
                            ("corruptFixtureReads", True), ("corruptFixtureReads", 0), ("corruptFixtureReads", 2),
                            ("cameraAuthorization", True), ("cameraAuthorization", 0)):
-            invalid = {**evidence, "nativeCreations": 1, key: value}
+            invalid = {**evidence, "nativeCreations": 2, key: value}
             with self.subTest(key=key, value=value), patch.object(runpy, "run_path", side_effect=AssertionError("Count rejection must precede capture verification")), self.assertRaises(RuntimeError):
                 LANE["verify_native_evidence"](invalid)
+
+    def test_ios_retirement_requires_unchanged_cancel_exact_removal_and_fresh_empty_receipts(self):
+        receipts = [{"status": "removed" if i >= 2 else "cancelled", "protectedReadsBefore": [13, 13, 14, 14][i],
+                     "protectedReadsAfter": [13, 13, 14, 14][i], "removalsBefore": [0, 0, 0, 1][i],
+                     "removalsAfter": [0, 0, 1, 2][i], "creations": [1, 1, 1, 2][i],
+                     "preconfirmBytesUnchanged": i < 2, "custodyAbsent": i >= 2, "expectationAbsent": i >= 2} for i in range(4)]
+        observations = [{"removals": i, "protectedReads": 14, "creations": i,
+                         "expectationAbsent": True, "custodyAbsent": True} for i in range(1, 3)]
+        LANE["verify_retirement_receipts"](receipts, observations)
+        for index, key, value in ((0, "preconfirmBytesUnchanged", False), (0, "removalsAfter", 1),
+                                  (1, "protectedReadsAfter", 14), (2, "custodyAbsent", False),
+                                  (2, "expectationAbsent", 1), (3, "creations", 1), (3, "removalsAfter", True),
+                                  (0, "status", "absent"), (3, "extra", True)):
+            changed = copy.deepcopy(receipts); changed[index][key] = value
+            with self.subTest(index=index, key=key), self.assertRaises(RuntimeError):
+                LANE["verify_retirement_receipts"](changed, observations)
+        for altered in (receipts[:-1], list(reversed(receipts)), receipts + [receipts[-1]]):
+            with self.assertRaises(RuntimeError): LANE["verify_retirement_receipts"](altered, observations)
+        for index, key, value in ((0, "removals", 2), (1, "creations", 1), (0, "protectedReads", True),
+                                  (1, "expectationAbsent", 1), (1, "custodyAbsent", False)):
+            changed = copy.deepcopy(observations); changed[index][key] = value
+            with self.subTest(index=index, key=key), self.assertRaises(RuntimeError):
+                LANE["verify_retirement_receipts"](receipts, changed)
+        with self.assertRaises(RuntimeError): LANE["verify_retirement_receipts"](receipts, observations[:1])
+
+    def test_ios_retirement_ui_cases_reject_missing_or_reordered_native_intent(self):
+        value = {"schema": "seal.ios-retirement-app.v1", "syntheticOnly": True,
+                 "cases": ["nativeCheckbox", "cancelledHealthy", "preconfirmBackground", "corruptVault", "freshEmptyAfterRemoval",
+                           "freshRestore", "healthyVault", "nativeConfirmation", "noProtectedReadDuringRemoval"]}
+        LANE["verify_retirement_cases"](value)
+        for changed in ({**value, "syntheticOnly": 1}, {**value, "cases": value["cases"][:-1]},
+                        {**value, "cases": list(reversed(value["cases"]))}, {**value, "extra": True}):
+            with self.assertRaises(RuntimeError): LANE["verify_retirement_cases"](changed)
 
     def test_post_guidance_custody_requires_real_boolean_presence_and_two_fresh_inspections(self):
         valid = {"inspections": 2, "inventory": "locked", "expectationPresent": True, "recordIsCorruptFixture": True}
