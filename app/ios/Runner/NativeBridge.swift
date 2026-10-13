@@ -54,6 +54,7 @@ final class NativeBridge {
   private let lifecycleGate = IOSLifecycleGate()
   private let rustAdmission: IOSRustAdmission
   let vault: IOSVaultCoordinator
+  private var custodyUnavailable: Bool { vault.isBusy || vault.hasCleanupFault }
   private var channel: FlutterMethodChannel?
 
   private init() {
@@ -81,7 +82,7 @@ final class NativeBridge {
       }
       return
     }
-    guard !vault.isBusy, let ticket = lifecycleGate.ticketIfActive() else {
+    guard !custodyUnavailable, let ticket = lifecycleGate.ticketIfActive() else {
       DispatchQueue.main.async {
         completion(IOSQrCameraResponse.error("camera_inactive"))
       }
@@ -91,7 +92,7 @@ final class NativeBridge {
     let admissionTicket = rustAdmission.ticket()
     rustQueue.async {
       let response: Data? = self.rustAdmission.dispatch(admissionTicket) {
-        guard self.lifecycleGate.isCurrent(ticket), !self.vault.isBusy else { return nil }
+        guard self.lifecycleGate.isCurrent(ticket), !self.custodyUnavailable else { return nil }
         return Self.callRust(payload)
       } ?? nil
       DispatchQueue.main.async {
@@ -130,18 +131,13 @@ final class NativeBridge {
     // Invalidate protected retrieval before waiting on Rust. Authentication runs
     // on its own worker, so this queue never waits on a Keychain prompt.
     vault.didEnterBackground()
-    _ = rustAdmission.transition {
-      Self.callRust(Data(#"{"op":"reset"}"#.utf8))
-    }
   }
 
   func willResignActive() {
     lifecycleGate.didBecomeInactive()
     // Only an expected protected Keychain read may survive temporary inactivity.
     // The privacy cover stays visible; actual background always resets everything.
-    if !vault.willResignActive() {
-      _ = rustAdmission.transition { Self.callRust(Data(#"{"op":"reset"}"#.utf8)) }
-    }
+    vault.willResignActive()
   }
 
   func didBecomeActive() {
@@ -170,10 +166,18 @@ final class NativeBridge {
         result(Self.inactiveFlutterError())
         return
       }
-      if vault.isBusy {
+      if custodyUnavailable {
         let command = try? JSONSerialization.jsonObject(with: payload.data) as? [String: Any]
         if command?.count == 1, command?["op"] as? String == "reset" {
-          vault.cancel()
+          vault.cancel { cleanup in
+            guard self.lifecycleGate.isCurrent(ticket) else { result(Self.inactiveFlutterError()); return }
+            guard case .success = cleanup else {
+              result(Self.flutterError(code: "native_failure", message: "Native custody cleanup could not be confirmed."))
+              return
+            }
+            result(FlutterStandardTypedData(bytes: Data(#"{"ok":true}"#.utf8)))
+          }
+          return
         } else {
           result(Self.flutterError(code: "session_pending", message: "A native custody operation is pending."))
           return
@@ -182,7 +186,7 @@ final class NativeBridge {
       let admissionTicket = rustAdmission.ticket()
       rustQueue.async {
         let response: Data? = self.rustAdmission.dispatch(admissionTicket) {
-          guard self.lifecycleGate.isCurrent(ticket), !self.vault.isBusy else { return nil }
+          guard self.lifecycleGate.isCurrent(ticket), !self.custodyUnavailable else { return nil }
           return Self.callRust(payload.data)
         } ?? nil
         DispatchQueue.main.async {

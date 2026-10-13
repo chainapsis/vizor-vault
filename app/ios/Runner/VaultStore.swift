@@ -69,8 +69,9 @@ enum IOSVaultQueries {
 }
 
 /// Owns exactly one Rust allocation; secret buffers are freed and wiped by Rust.
-private final class IOSNativeVaultBuffer {
+fileprivate final class IOSNativeVaultBuffer {
   let status: UInt32
+  private let lock = NSLock()
   private var allocation: SealMobileBuffer
 
   init(_ result: SealNativeFinishResult) {
@@ -78,22 +79,54 @@ private final class IOSNativeVaultBuffer {
     allocation = result.response
   }
 
-  deinit { seal_mobile_free(allocation) }
+  deinit { close() }
+
+  func close() {
+    lock.lock()
+    let owned = allocation
+    allocation = SealMobileBuffer(data: nil, len: 0)
+    lock.unlock()
+    seal_mobile_free(owned)
+  }
 
   func withBytes<T>(_ body: (UnsafeBufferPointer<UInt8>) -> T) -> T? {
+    lock.lock()
+    defer { lock.unlock() }
     guard status == 0, let pointer = allocation.data, allocation.len > 0 else { return nil }
     return body(UnsafeBufferPointer(start: pointer, count: allocation.len))
   }
 
-  func publicResult() -> Result<Data?, IOSVaultFailure> {
+  func publicResult() -> Result<IOSVaultDisplayBuffer?, IOSVaultFailure> {
     guard status == 0 else {
       return .failure(status == 1 ? .corrupt : (status == 5 ? .expired : .native))
     }
-    guard let data = withBytes({ bytes -> Data? in
-      guard bytes.count <= 70 * 1024 else { return nil }
-      return Data(buffer: bytes)
-    }) ?? nil else { return .failure(.native) }
-    return .success(data)
+    guard withBytes({ $0.count <= 70 * 1024 }) == true else { return .failure(.native) }
+    return .success(IOSVaultDisplayBuffer(self))
+  }
+}
+
+/// Presentation borrows the exact Rust allocation. Discard, timeout and
+/// inactivity make this same handle unreadable; there is no Data-copy getter.
+final class IOSVaultDisplayBuffer {
+  private let buffer: IOSNativeVaultBuffer
+  fileprivate init(_ buffer: IOSNativeVaultBuffer) { self.buffer = buffer }
+  func withBytes<T>(_ body: (UnsafeBufferPointer<UInt8>) -> T) -> T? { buffer.withBytes(body) }
+  fileprivate func close() { buffer.close() }
+}
+
+enum IOSMonotonicClock {
+  static func now() -> TimeInterval { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000 }
+}
+
+enum IOSNativeOwner {
+  static func reset() -> Bool {
+    let input = Array(#"{"op":"reset"}"#.utf8)
+    let output = input.withUnsafeBufferPointer { seal_mobile_call($0.baseAddress, $0.count) }
+    defer { seal_mobile_free(output) }
+    guard let pointer = output.data, output.len > 0, output.len <= 128,
+          let object = try? JSONSerialization.jsonObject(with: Data(bytes: pointer, count: output.len)),
+          let dictionary = object as? [String: Any], dictionary.count == 1 else { return false }
+    return dictionary["ok"] as? Bool == true
   }
 }
 
@@ -113,10 +146,10 @@ private final class IOSVaultStore {
   #endif
 
   // Called inside the foreground commit gate. This context cannot present UI.
-  func addConfirmed(_ buffer: IOSNativeVaultBuffer) -> Result<Data?, IOSVaultFailure> {
+  func addConfirmed(_ buffer: IOSNativeVaultBuffer) -> Result<IOSVaultDisplayBuffer?, IOSVaultFailure> {
     guard buffer.status == 0 else { return .failure(buffer.status == 5 ? .expired : .native) }
     return autoreleasepool {
-      buffer.withBytes { bytes -> Result<Data?, IOSVaultFailure> in
+      buffer.withBytes { bytes -> Result<IOSVaultDisplayBuffer?, IOSVaultFailure> in
         guard bytes.count == IOSVaultQueries.payloadBytes,
               seal_vault_validate(bytes.baseAddress, bytes.count) == 0,
               let value = CFDataCreateWithBytesNoCopy(
@@ -143,7 +176,7 @@ private final class IOSVaultStore {
     isCurrent: () -> Bool,
     beginRead: () -> Bool,
     endRead: () -> Void
-  ) -> Result<Data?, IOSVaultFailure> {
+  ) -> Result<IOSVaultDisplayBuffer?, IOSVaultFailure> {
     defer { context.invalidate() }
     guard isCurrent() else { return .failure(.cancelled) }
     return autoreleasepool {
@@ -211,6 +244,7 @@ final class IOSVaultLifetime {
   struct Ticket: Equatable {
     fileprivate let generation: UInt64
     fileprivate let id: UUID
+    let deadline: TimeInterval
   }
 
   private let lock = NSLock()
@@ -218,11 +252,50 @@ final class IOSVaultLifetime {
   private var active = false
   private var pending: Ticket?
   private var authenticationHandoff = false
+  private let now: () -> TimeInterval
+  private var cleanupPending = 0
+  private var cleanupFault = false
+
+  init(now: @escaping () -> TimeInterval = IOSMonotonicClock.now) { self.now = now }
 
   var isBusy: Bool {
     lock.lock()
     defer { lock.unlock() }
-    return pending != nil
+    return pending != nil || cleanupPending != 0
+  }
+
+  var hasCleanupFault: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return cleanupFault
+  }
+
+  var admissionFailure: IOSVaultFailure? {
+    lock.lock()
+    defer { lock.unlock() }
+    if cleanupFault { return .storage }
+    if pending != nil || cleanupPending != 0 { return .busy }
+    return active ? nil : .inactive
+  }
+
+  func beginCleanup(_ ticket: Ticket) {
+    lock.lock()
+    cleanupPending += 1
+    if pending == ticket { invalidateLocked() }
+    lock.unlock()
+  }
+
+  func finishCleanup(released: Bool) {
+    lock.lock()
+    cleanupPending -= 1
+    cleanupFault = cleanupFault || !released
+    lock.unlock()
+  }
+
+  func latchCleanupFault() {
+    lock.lock()
+    cleanupFault = true
+    lock.unlock()
   }
 
   func didBecomeActive() {
@@ -231,11 +304,11 @@ final class IOSVaultLifetime {
     lock.unlock()
   }
 
-  func reserve() -> Ticket? {
+  func reserve(deadline: TimeInterval = .infinity) -> Ticket? {
     lock.lock()
     defer { lock.unlock() }
-    guard active, pending == nil else { return nil }
-    let ticket = Ticket(generation: generation, id: UUID())
+    guard active, pending == nil, cleanupPending == 0, !cleanupFault, now() < deadline else { return nil }
+    let ticket = Ticket(generation: generation, id: UUID(), deadline: deadline)
     pending = ticket
     authenticationHandoff = false
     return ticket
@@ -245,7 +318,7 @@ final class IOSVaultLifetime {
     lock.lock()
     defer { lock.unlock() }
     active = false
-    if pending != nil, authenticationHandoff { return true }
+    if let pending, authenticationHandoff, now() < pending.deadline { return true }
     invalidateLocked()
     return false
   }
@@ -260,13 +333,24 @@ final class IOSVaultLifetime {
   func isCurrent(_ ticket: Ticket) -> Bool {
     lock.lock()
     defer { lock.unlock() }
-    return pending == ticket && generation == ticket.generation
+    return currentFailureLocked(ticket) == nil
+  }
+
+  func currentFailure(_ ticket: Ticket) -> IOSVaultFailure? {
+    lock.lock()
+    defer { lock.unlock() }
+    return currentFailureLocked(ticket)
+  }
+
+  private func currentFailureLocked(_ ticket: Ticket) -> IOSVaultFailure? {
+    guard pending == ticket, generation == ticket.generation else { return .cancelled }
+    return now() < ticket.deadline ? nil : .expired
   }
 
   func beginProtectedRead(_ ticket: Ticket) -> Bool {
     lock.lock()
     defer { lock.unlock() }
-    guard active, pending == ticket, generation == ticket.generation else { return false }
+    guard active, currentFailureLocked(ticket) == nil else { return false }
     authenticationHandoff = true
     return true
   }
@@ -280,7 +364,7 @@ final class IOSVaultLifetime {
   func finishIfActive(_ ticket: Ticket) -> Bool {
     lock.lock()
     defer { lock.unlock() }
-    guard active, pending == ticket, generation == ticket.generation else { return false }
+    guard active, currentFailureLocked(ticket) == nil else { return false }
     invalidateLocked()
     return true
   }
@@ -290,7 +374,7 @@ final class IOSVaultLifetime {
   func commitIfActive<T>(_ ticket: Ticket, _ commit: () -> T) -> T? {
     lock.lock()
     defer { lock.unlock() }
-    guard active, pending == ticket, generation == ticket.generation else { return nil }
+    guard active, currentFailureLocked(ticket) == nil else { return nil }
     return commit()
   }
 
@@ -340,10 +424,24 @@ private final class IOSVaultAnswers {
   }
 }
 
+protocol IOSVaultNativeSessions {
+  func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult
+  func abortDraft(_ token: SealNativeToken) -> UInt32
+  func abortSigning(_ lease: SealNativeToken) -> UInt32
+  func reset() -> Bool
+}
+
+private struct IOSDirectVaultSessions: IOSVaultNativeSessions {
+  func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult { seal_native_begin(binding) }
+  func abortDraft(_ token: SealNativeToken) -> UInt32 { seal_vault_abort(token) }
+  func abortSigning(_ lease: SealNativeToken) -> UInt32 { seal_native_abort(lease, 1) }
+  func reset() -> Bool { IOSNativeOwner.reset() }
+}
+
 /// Native UI calls only these purpose-specific methods. No channel exposes this
 /// coordinator, a Keychain context, confirmed plaintext or recovery answers.
 final class IOSVaultCoordinator {
-  typealias Completion = (Result<Data?, IOSVaultFailure>) -> Void
+  typealias Completion = (Result<IOSVaultDisplayBuffer?, IOSVaultFailure>) -> Void
 
   private enum Intent {
     case create(SealNativeToken, IOSVaultAnswers)
@@ -354,15 +452,14 @@ final class IOSVaultCoordinator {
     let ticket: IOSVaultLifetime.Ticket
     let intent: Intent
     let context: LAContext?
-    let completion: Completion
+    var completion: Completion?
     var timer: DispatchWorkItem?
-    var ready: Result<Data?, IOSVaultFailure>?
+    var ready: Result<IOSVaultDisplayBuffer?, IOSVaultFailure>?
+    var response: IOSVaultDisplayBuffer?
     var delivered = false
 
-    init(
-      ticket: IOSVaultLifetime.Ticket, intent: Intent,
-      context: LAContext?, completion: @escaping Completion
-    ) {
+    init(ticket: IOSVaultLifetime.Ticket, intent: Intent,
+         context: LAContext?, completion: @escaping Completion) {
       self.ticket = ticket
       self.intent = intent
       self.context = context
@@ -370,112 +467,137 @@ final class IOSVaultCoordinator {
     }
   }
 
-  private let lifetime = IOSVaultLifetime()
+  private let lifetime: IOSVaultLifetime
+  private let now: () -> TimeInterval
   private let admission: IOSRustAdmission
   private let store: IOSVaultStore
+  private let sessions: IOSVaultNativeSessions
   private let worker = DispatchQueue(label: "com.chainapsis.seal.protected-vault")
   private var operation: Operation?
+  private var cleanupWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
+  private var inactiveResetAttempted = false
 
   init(admission: IOSRustAdmission) {
     self.admission = admission
+    now = IOSMonotonicClock.now
+    lifetime = IOSVaultLifetime(now: IOSMonotonicClock.now)
     store = IOSVaultStore()
+    sessions = IOSDirectVaultSessions()
   }
 
   #if DEBUG
   private var beforeCreateCommit: (() -> Void)?
 
-  init(
-    testKeychain: IOSVaultKeychain, admission: IOSRustAdmission = IOSRustAdmission(),
-    beforeCreateCommit: (() -> Void)? = nil
-  ) {
+  init(testKeychain: IOSVaultKeychain, admission: IOSRustAdmission = IOSRustAdmission(),
+       now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
+       sessions: IOSVaultNativeSessions? = nil, beforeCreateCommit: (() -> Void)? = nil) {
     self.admission = admission
+    self.now = now
+    lifetime = IOSVaultLifetime(now: now)
+    self.sessions = sessions ?? IOSDirectVaultSessions()
     self.beforeCreateCommit = beforeCreateCommit
     store = IOSVaultStore(testKeychain: testKeychain)
   }
   #endif
 
   var isBusy: Bool { lifetime.isBusy }
+  var hasCleanupFault: Bool { lifetime.hasCleanupFault }
 
   func didBecomeActive() {
     precondition(Thread.isMainThread)
+    inactiveResetAttempted = false
     lifetime.didBecomeActive()
-    if let operation, let result = operation.ready {
-      deliver(operation, result)
-    }
+    if let operation, let result = operation.ready { deliver(operation, result) }
   }
 
   @discardableResult
   func willResignActive() -> Bool {
     precondition(Thread.isMainThread)
     let handoff = lifetime.willResignActive()
-    if !handoff { cancel() }
+    if !handoff { cancelAndResetOwner() }
     return handoff
   }
 
   func didEnterBackground() {
     precondition(Thread.isMainThread)
     lifetime.didEnterBackground()
-    cancel()
+    cancelAndResetOwner()
   }
 
-  func cancel() {
-    precondition(Thread.isMainThread)
-    guard let operation else { return }
-    self.operation = nil
-    lifetime.cancel(operation.ticket)
-    operation.timer?.cancel()
-    operation.context?.invalidate()
-    abort(operation.intent)
-    if !operation.delivered { operation.completion(.failure(.cancelled)) }
+  private func cancelAndResetOwner() {
+    guard !inactiveResetAttempted else { return }
+    inactiveResetAttempted = true
+    if let operation { retire(operation, failure: .cancelled) }
+    // Retirement already resets the entire native owner. Its pending cleanup
+    // must acknowledge that same result before another reset can be admitted.
+    else if !isBusy { _ = resetNativeOwner() }
   }
 
-  func createConfirmedDraft(
-    token: SealNativeToken, answers source: UnsafeRawBufferPointer,
-    completion: @escaping Completion
-  ) {
+  func cancel(completion: ((Result<Void, IOSVaultFailure>) -> Void)? = nil) {
     precondition(Thread.isMainThread)
-    guard operation == nil else { completion(.failure(.busy)); return }
-    guard let answers = IOSVaultAnswers(source) else { completion(.failure(.corrupt)); return }
+    if let completion { cleanupWaiters.append(completion) }
+    if let operation { retire(operation, failure: .cancelled) }
+    else { notifyCleanupWaiters() }
+  }
+
+  @discardableResult
+  private func resetNativeOwner() -> Bool {
+    precondition(Thread.isMainThread)
+    precondition(!isBusy)
+    let released = admission.transition { sessions.reset() }
+    if !released { lifetime.latchCleanupFault() }
+    return released && !hasCleanupFault
+  }
+
+  @discardableResult
+  func createConfirmedDraft(token: SealNativeToken, answers source: UnsafeRawBufferPointer,
+                            deadline: TimeInterval, completion: @escaping Completion) -> Bool {
+    precondition(Thread.isMainThread)
+    if let failure = lifetime.admissionFailure { completion(.failure(failure)); return false }
+    guard deadline.isFinite, deadline > now(), deadline - now() <= 300 else {
+      completion(.failure(.expired)); return false
+    }
+    guard let answers = IOSVaultAnswers(source) else { completion(.failure(.corrupt)); return false }
     let accepted: Operation? = admission.transition {
-      guard let ticket = lifetime.reserve() else { return nil }
-      let operation = Operation(
-        ticket: ticket, intent: .create(token, answers), context: nil, completion: completion
-      )
-      start(operation, seconds: 300)
+      guard let ticket = lifetime.reserve(deadline: deadline) else { return nil }
+      let operation = Operation(ticket: ticket, intent: .create(token, answers), context: nil, completion: completion)
+      start(operation)
       return operation
     }
-    guard let operation = accepted else { completion(.failure(.inactive)); return }
+    guard let operation = accepted else { answers.erase(); completion(.failure(.inactive)); return false }
     let ticket = operation.ticket
     worker.async {
-      guard self.lifetime.isCurrent(ticket) else { answers.erase(); return }
-      let buffer = answers.confirm(token)
+      let buffer = self.lifetime.isCurrent(ticket) ? answers.confirm(token) : nil
       #if DEBUG
       self.beforeCreateCommit?()
       #endif
       DispatchQueue.main.async {
         guard self.operation === operation else { return }
-        let result = self.lifetime.commitIfActive(ticket) {
-          self.store.addConfirmed(buffer)
-        } ?? .failure(.cancelled)
+        guard let buffer else {
+          self.retire(operation, failure: self.lifetime.currentFailure(ticket) ?? .cancelled)
+          return
+        }
+        let result = self.lifetime.commitIfActive(ticket) { self.store.addConfirmed(buffer) }
+          ?? .failure(self.lifetime.currentFailure(ticket) ?? .cancelled)
         self.deliver(operation, result)
       }
     }
+    return true
   }
 
   func finishSigning(binding: SealNativeBinding, completion: @escaping Completion) {
     precondition(Thread.isMainThread)
-    guard operation == nil else { completion(.failure(.busy)); return }
+    if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
     let failure: IOSVaultFailure? = admission.transition {
-      guard let ticket = lifetime.reserve() else { return .inactive }
-      let lease = seal_native_begin(binding)
+      guard let ticket = lifetime.reserve(deadline: now() + 120) else { return .inactive }
+      let lease = sessions.begin(binding)
       guard lease.status == 0 else {
         lifetime.cancel(ticket)
+        if !sessions.reset() { lifetime.latchCleanupFault(); return .storage }
         return lease.status == 5 ? .expired : .native
       }
-      read(
-        ticket: ticket, intent: .sign(lease.lease),
-        reason: "Authenticate to sign the reviewed transaction.", completion: completion
-      )
+      read(ticket: ticket, intent: .sign(lease.lease),
+           reason: "Authenticate to sign the reviewed transaction.", completion: completion)
       return nil
     }
     if let failure { completion(.failure(failure)) }
@@ -483,95 +605,122 @@ final class IOSVaultCoordinator {
 
   func exportAccount(completion: @escaping Completion) {
     precondition(Thread.isMainThread)
-    guard operation == nil else { completion(.failure(.busy)); return }
+    if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
     let accepted = admission.transition {
-      guard let ticket = lifetime.reserve() else { return false }
-      read(
-        ticket: ticket, intent: .exportAccount,
-        reason: "Authenticate to reveal this account's viewing key.", completion: completion
-      )
+      guard let ticket = lifetime.reserve(deadline: now() + 120) else { return false }
+      read(ticket: ticket, intent: .exportAccount,
+           reason: "Authenticate to reveal this account's viewing key.", completion: completion)
       return true
     }
     if !accepted { completion(.failure(.inactive)) }
   }
 
-  func discardSigningResponse() {
+  func discardResponse(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
-    guard let operation, operation.delivered,
-          case .read(.sign) = operation.intent else { return }
-    cancel()
+    guard let operation, operation.delivered, operation.response != nil else {
+      completion(.failure(.cancelled)); return
+    }
+    cleanupWaiters.append(completion)
+    retire(operation, failure: nil)
   }
 
-  private func read(
-    ticket: IOSVaultLifetime.Ticket, intent: IOSVaultReadIntent,
-    reason: String, completion: @escaping Completion
-  ) {
+  private func read(ticket: IOSVaultLifetime.Ticket, intent: IOSVaultReadIntent,
+                    reason: String, completion: @escaping Completion) {
     let context = LAContext()
     context.touchIDAuthenticationAllowableReuseDuration = 0
     context.localizedReason = reason
-    let operation = Operation(
-      ticket: ticket, intent: .read(intent), context: context, completion: completion
-    )
-    start(operation, seconds: 120)
+    let operation = Operation(ticket: ticket, intent: .read(intent), context: context, completion: completion)
+    start(operation)
     worker.async {
-      let result = self.store.useProtected(
-        context: context, intent: intent,
+      let result = self.store.useProtected(context: context, intent: intent,
         isCurrent: { self.lifetime.isCurrent(ticket) },
         beginRead: { self.lifetime.beginProtectedRead(ticket) },
-        endRead: { self.lifetime.endProtectedRead(ticket) }
-      )
+        endRead: { self.lifetime.endProtectedRead(ticket) })
       DispatchQueue.main.async {
-        guard self.operation === operation else { return }
+        guard self.operation === operation else { (try? result.get())?.close(); return }
         operation.ready = result
         self.deliver(operation, result)
       }
     }
   }
 
-  private func start(_ operation: Operation, seconds: Double) {
+  private func start(_ operation: Operation) {
     self.operation = operation
     let timer = DispatchWorkItem { [weak self, weak operation] in
       guard let self, let operation, self.operation === operation else { return }
-      self.operation = nil
-      self.lifetime.cancel(operation.ticket)
-      operation.context?.invalidate()
-      self.abort(operation.intent)
-      if !operation.delivered { operation.completion(.failure(.expired)) }
+      self.retire(operation, failure: .expired)
     }
     operation.timer = timer
-    DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: timer)
+    DispatchQueue.main.asyncAfter(deadline: .now() + max(0, operation.ticket.deadline - now()), execute: timer)
   }
 
-  private func deliver(_ operation: Operation, _ result: Result<Data?, IOSVaultFailure>) {
+  private func deliver(_ operation: Operation, _ result: Result<IOSVaultDisplayBuffer?, IOSVaultFailure>) {
     precondition(Thread.isMainThread)
     guard self.operation === operation, !operation.delivered else { return }
-    guard lifetime.isCurrent(operation.ticket) else { cancel(); return }
-    // Expected authentication may briefly deactivate the scene. Retain only the
-    // non-secret result until active; background cancels even a completed read.
-    if case .success = result, case .read(.sign) = operation.intent {
-      guard lifetime.commitIfActive(operation.ticket, { true }) == true else { return }
-      operation.delivered = true
+    if let failure = lifetime.currentFailure(operation.ticket) { retire(operation, failure: failure); return }
+    // Authentication can temporarily deactivate the scene. The same private
+    // response owner waits behind the privacy cover until active or cancelled.
+    guard lifetime.commitIfActive(operation.ticket, { true }) == true else { return }
+    switch result {
+    case .failure(let failure): retire(operation, failure: failure)
+    case .success(let response):
       operation.ready = nil
       operation.context?.invalidate()
-      operation.completion(result)
-      return
+      let callback = operation.completion
+      operation.completion = nil
+      if let response {
+        operation.delivered = true
+        operation.response = response
+      } else {
+        self.operation = nil
+        lifetime.cancel(operation.ticket)
+        operation.timer?.cancel()
+      }
+      callback?(.success(response))
     }
-    guard lifetime.finishIfActive(operation.ticket) else { return }
+  }
+
+  private func retire(_ operation: Operation, failure: IOSVaultFailure?) {
+    guard self.operation === operation else { return }
+    lifetime.beginCleanup(operation.ticket)
     self.operation = nil
     operation.timer?.cancel()
     operation.context?.invalidate()
-    if case .failure = result { abort(operation.intent) }
-    operation.completion(result)
+    operation.response?.close()
+    operation.response = nil
+    if case .success(let ready)? = operation.ready { ready?.close() }
+    operation.ready = nil
+    let released = admission.transition { releaseNative(operation.intent) }
+    let callback = operation.completion
+    operation.completion = nil
+    // Never wait for the C-ABI confirmation lock on the lifecycle/main thread.
+    // The serial worker erases borrowed answers after in-flight derivation.
+    worker.async {
+      if case .create(_, let answers) = operation.intent { answers.erase() }
+      DispatchQueue.main.async {
+        self.lifetime.finishCleanup(released: released)
+        self.notifyCleanupWaiters()
+        if let failure { callback?(.failure(self.hasCleanupFault ? .storage : failure)) }
+      }
+    }
   }
 
-  private func abort(_ intent: Intent) {
+  private func releaseNative(_ intent: Intent) -> Bool {
     switch intent {
-    case .create(let token, let answers):
-      _ = seal_vault_abort(token)
-      answers.erase()
-    case .read(.sign(let lease)):
-      _ = seal_native_abort(lease, 1)
+    case .create(let token, _): _ = sessions.abortDraft(token)
+    case .read(.sign(let lease)): _ = sessions.abortSigning(lease)
     case .read(.exportAccount): break
     }
+    // One verified reset releases both the exact custody operation and any
+    // generic review/scan state, including an export with no signing lease.
+    return sessions.reset()
+  }
+
+  private func notifyCleanupWaiters() {
+    if isBusy || cleanupWaiters.isEmpty { return }
+    let callbacks = cleanupWaiters
+    cleanupWaiters.removeAll()
+    let result: Result<Void, IOSVaultFailure> = hasCleanupFault ? .failure(.storage) : .success(())
+    callbacks.forEach { $0(result) }
   }
 }
