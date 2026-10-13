@@ -74,8 +74,10 @@ private final class SyntheticVaultExpectations: IOSVaultExpectations {
   var removalFailure = false
   var failAfterRemoval = false
   var onRemoval: (() -> Void)?
+  var onRead: (() -> Void)?
   init(present: Bool = false) { self.present = present }
   func read() throws -> Bool {
+    onRead?()
     if let readFailure { throw readFailure }
     return present
   }
@@ -305,6 +307,282 @@ private final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger 
 }
 
 final class VaultTests: XCTestCase {
+  private func expectRemovalBlocked(_ gate: IOSVaultStorageGate, by expected: IOSVaultFailure,
+                                    file: StaticString = #filePath, line: UInt = #line) {
+    do {
+      let removal = try gate.reserveRemoval()
+      removal.close()
+      XCTFail("Unexpected removal admission", file: file, line: line)
+    } catch { XCTAssertEqual(error as? IOSVaultFailure, expected, file: file, line: line) }
+  }
+
+  func testCoordinatorRejectsForeignAndClosedRootsBeforeNativeBegin() throws {
+    let gate = IOSVaultStorageGate(), other = IOSVaultStorageGate()
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+    sessions.beginStatus = 4
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(),
+      storageGate: gate, sessions: sessions)
+    let foreign = try other.reserveOwner(), stale = try gate.reserveOwner()
+    stale.close()
+    let current = try gate.reserveOwner()
+    onMain {
+      coordinator.didBecomeActive()
+      for owner in [foreign, stale] {
+        coordinator.withStorageOwner(owner) {
+          coordinator.finishSigning(binding: SealNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
+            XCTAssertEqual($0.failure, .cancelled)
+          }
+        }
+      }
+      XCTAssertEqual(sessions.begins, 0)
+      coordinator.withStorageOwner(current) {
+        coordinator.finishSigning(binding: SealNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
+          XCTAssertEqual($0.failure, .busy)
+        }
+      }
+      coordinator.finishSigning(binding: SealNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
+        XCTAssertEqual($0.failure, .busy)
+      }
+    }
+    XCTAssertEqual(sessions.begins, 1)
+    XCTAssertTrue(keychain.contexts.isEmpty)
+    XCTAssertTrue(current.isCurrent)
+    XCTAssertFalse(gate.hasCleanupFault)
+    foreign.close(); current.close()
+    let removal = try gate.reserveRemoval(); removal.close()
+  }
+
+  func testCoordinatorExclusiveAdmissionPrecedesEveryNativeBeginAndIdleReset() throws {
+    for kind in ["root", "observation", "removal"] {
+      let gate = IOSVaultStorageGate(), keychain = RemovalKeychain(), sessions = FaultVaultSessions()
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(present: true),
+        storageGate: gate, sessions: sessions)
+      let root = kind == "root" ? try gate.reserveOwner() : nil
+      let observation = kind == "observation" ? try gate.acquireObservation() : nil
+      let removal = kind == "removal" ? try gate.reserveRemoval() : nil
+      onMain {
+        coordinator.didBecomeActive()
+        coordinator.exportAccount { XCTAssertEqual($0.failure, .busy) }
+        coordinator.finishSigning(binding: SealNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
+          XCTAssertEqual($0.failure, .busy)
+        }
+        coordinator.revealPhrase(id: String(repeating: "a", count: 64), deadline: IOSMonotonicClock.now() + 120,
+          conceal: { _ in XCTFail("Rejected custody cannot conceal another owner") }) { XCTAssertEqual($0.failure, .busy) }
+        coordinator.beginReviewScan(deadline: IOSMonotonicClock.now() + 120) { XCTAssertEqual($0.failure, .busy) }
+        let accepted = Data(repeating: 0, count: 6).withUnsafeBytes {
+          coordinator.createConfirmedDraft(token: SealNativeToken(), answers: $0, deadline: IOSMonotonicClock.now() + 300) {
+            XCTAssertEqual($0.failure, .busy)
+          }
+        }
+        XCTAssertFalse(accepted)
+        coordinator.removeConfirmedVault { XCTAssertEqual($0.failure, .busy) }
+        coordinator.didEnterBackground()
+      }
+      XCTAssertEqual(sessions.begins, 0); XCTAssertEqual(sessions.phraseBegins, 0)
+      XCTAssertEqual(sessions.resets, 0)
+      XCTAssertTrue(keychain.events.isEmpty)
+      XCTAssertFalse(gate.hasCleanupFault)
+      root?.close(); observation?.close(); removal?.close()
+      let next = try gate.reserveRemoval(); next.close()
+    }
+  }
+
+  func testCoordinatorBorrowedRootCancellationWaitsForActualProtectedWorkerDrain() throws {
+    let gate = IOSVaultStorageGate(), keychain = SyntheticVaultKeychain()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), storageGate: gate)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    let root = try gate.reserveOwner()
+    let entered = expectation(description: "protected read entered with exact root")
+    let terminal = expectation(description: "cancelled protected result")
+    let drained = expectation(description: "actual worker drain")
+    let release = DispatchSemaphore(value: 0)
+    keychain.onCopy = {
+      XCTAssertTrue(root.isCurrent)
+      XCTAssertTrue(gate.hasForeignOwner(nil))
+      entered.fulfill()
+      XCTAssertEqual(release.wait(timeout: .now() + 8), .success)
+    }
+    onMain {
+      coordinator.withStorageOwner(root) {
+        coordinator.exportAccount { result in
+          XCTAssertEqual(result.failure, .cancelled); terminal.fulfill()
+        }
+      }
+    }
+    wait(for: [entered], timeout: 8)
+    onMain {
+      coordinator.cancel { result in XCTAssertNil(result.failure); drained.fulfill() }
+      root.close()
+      XCTAssertTrue(coordinator.isBusy)
+      expectRemovalBlocked(gate, by: .busy)
+    }
+    release.signal()
+    wait(for: [terminal, drained], timeout: 8)
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertFalse(gate.hasCleanupFault)
+    let removal = try gate.reserveRemoval(); removal.close()
+  }
+
+  func testCoordinatorBorrowedRootOutlivesResponseCleanupAndCannotBeJoinedImplicitly() throws {
+    let gate = IOSVaultStorageGate(), keychain = SyntheticVaultKeychain()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), storageGate: gate)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    let root = try gate.reserveOwner()
+    let delivered = expectation(description: "borrowed account display delivered")
+    onMain {
+      coordinator.withStorageOwner(root) {
+        coordinator.exportAccount { result in
+          XCTAssertNil(result.failure)
+          XCTAssertNotNil(try? result.get())
+          delivered.fulfill()
+        }
+      }
+    }
+    wait(for: [delivered], timeout: 8)
+    expectRemovalBlocked(gate, by: .busy)
+    awaitCleanup(coordinator)
+    XCTAssertTrue(root.isCurrent)
+    expectRemovalBlocked(gate, by: .busy)
+    onMain { coordinator.exportAccount { XCTAssertEqual($0.failure, .busy) } }
+    root.close()
+    let removal = try gate.reserveRemoval(); removal.close()
+  }
+
+  func testCoordinatorUnknownBeginPoisonsSharedGateBeforeAnyOtherCustody() throws {
+    let gate = IOSVaultStorageGate(), keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+    sessions.beginStatus = 99
+    let first = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(),
+      storageGate: gate, sessions: sessions)
+    let second = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), storageGate: gate)
+    onMain {
+      first.didBecomeActive(); second.didBecomeActive()
+      first.finishSigning(binding: SealNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
+        XCTAssertEqual($0.failure, .storage)
+      }
+      second.exportAccount { XCTAssertEqual($0.failure, .storage) }
+    }
+    XCTAssertEqual(sessions.begins, 1)
+    XCTAssertTrue(keychain.contexts.isEmpty)
+    XCTAssertTrue(first.hasCleanupFault); XCTAssertTrue(second.hasCleanupFault)
+    expectRemovalBlocked(gate, by: .storage)
+  }
+
+  func testCoordinatorAmbiguousBeginBlocksExactRootReentryBeforeFailureCallback() throws {
+    for purpose in ["sign", "phrase"] {
+      let gate = IOSVaultStorageGate(), keychain = SyntheticVaultKeychain()
+      let firstSessions = FaultVaultSessions(), secondSessions = FaultVaultSessions()
+      firstSessions.beginStatus = 99
+      firstSessions.phraseBeginOverride = { SealPhraseBeginResult(status: 99, handle: SealNativeToken()) }
+      secondSessions.beginStatus = 4
+      let first = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(),
+        storageGate: gate, sessions: firstSessions)
+      let second = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(),
+        storageGate: gate, sessions: secondSessions)
+      let root = try gate.reserveOwner()
+      onMain {
+        first.didBecomeActive(); second.didBecomeActive()
+        func rejected(_ failure: IOSVaultFailure?) {
+          XCTAssertEqual(failure, .storage)
+          XCTAssertTrue(gate.hasCleanupFault)
+          second.withStorageOwner(root) {
+            second.finishSigning(binding: SealNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
+              XCTAssertEqual($0.failure, .storage)
+            }
+          }
+        }
+        first.withStorageOwner(root) {
+          if purpose == "sign" {
+            first.finishSigning(binding: SealNativeBinding(), deadline: IOSMonotonicClock.now() + 120) { rejected($0.failure) }
+          } else {
+            first.revealPhrase(id: String(repeating: "a", count: 64), deadline: IOSMonotonicClock.now() + 120,
+              conceal: { _ in XCTFail("Ambiguous begin cannot present words") }) { rejected($0.failure) }
+          }
+        }
+      }
+      XCTAssertEqual(secondSessions.begins, 0)
+      XCTAssertTrue(keychain.contexts.isEmpty)
+      root.close()
+    }
+  }
+
+  func testCoordinatorClosedRootCannotBeginAuthenticationAfterMarkerInspection() throws {
+    let gate = IOSVaultStorageGate(), keychain = SyntheticVaultKeychain()
+    let marker = SyntheticVaultExpectations()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker, storageGate: gate)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    let root = try gate.reserveOwner()
+    let finished = expectation(description: "closed root refused authentication")
+    marker.onRead = { root.close() }
+    onMain {
+      coordinator.withStorageOwner(root) {
+        coordinator.exportAccount { result in
+          XCTAssertEqual(result.failure, .cancelled); finished.fulfill()
+        }
+      }
+    }
+    wait(for: [finished], timeout: 8)
+    XCTAssertTrue(keychain.contexts.isEmpty)
+    XCTAssertFalse(gate.hasCleanupFault)
+    let removal = try gate.reserveRemoval(); removal.close()
+  }
+
+  func testCoordinatorRemovalRetainsExclusionThroughTerminalReply() throws {
+    let gate = IOSVaultStorageGate(), keychain = RemovalKeychain()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(present: true), storageGate: gate)
+    let finished = expectation(description: "removal terminal reply")
+    onMain {
+      coordinator.didBecomeActive()
+      coordinator.removeConfirmedVault { result in
+        XCTAssertNil(result.failure)
+        XCTAssertTrue(gate.removalPending)
+        coordinator.exportAccount { XCTAssertEqual($0.failure, .busy) }
+        coordinator.removeConfirmedVault { XCTAssertEqual($0.failure, .busy) }
+        finished.fulfill()
+      }
+    }
+    wait(for: [finished], timeout: 8)
+    onMain { XCTAssertFalse(gate.removalPending) }
+    let root = try gate.reserveOwner(); root.close()
+  }
+
+  func testCoordinatorBorrowedRootTransfersScanWithoutAStorageAdmissionGap() throws {
+    let gate = IOSVaultStorageGate(), keychain = SyntheticVaultKeychain()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), storageGate: gate)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    let root = try gate.reserveOwner()
+    let prepared = expectation(description: "borrowed scan prepared")
+    let transferred = expectation(description: "borrowed scan transfer drained")
+    var handle: SealNativeToken?
+    onMain {
+      coordinator.withStorageOwner(root) {
+        coordinator.beginReviewScan(deadline: IOSMonotonicClock.now() + 120) { result in
+          XCTAssertNil(result.failure)
+          handle = (try? result.get())?.copyHandle()
+          prepared.fulfill()
+        }
+      }
+    }
+    wait(for: [prepared], timeout: 8)
+    let exact = try XCTUnwrap(handle)
+    onMain {
+      coordinator.transferReviewScan(handle: exact) { result in
+        XCTAssertNil(result.failure)
+        XCTAssertTrue(root.isCurrent)
+        self.expectRemovalBlocked(gate, by: .busy)
+        transferred.fulfill()
+      }
+    }
+    wait(for: [transferred], timeout: 8)
+    XCTAssertEqual(seal_native_status(exact), 6)
+    XCTAssertEqual(seal_native_cancel_handle(exact), 0)
+    root.close()
+    let removal = try gate.reserveRemoval(); removal.close()
+  }
+
   func testRemovalUsesExactNoninteractiveIdentityAndVerifiesCustodyBeforeMarker() {
     let keychain = RemovalKeychain()
     let marker = SyntheticVaultExpectations(present: true)

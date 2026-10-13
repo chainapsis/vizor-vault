@@ -71,6 +71,12 @@ final class IOSVaultStorageGate {
       self.gate = gate; self.owner = owner
     }
     deinit { block() }
+    var isCurrent: Bool {
+      gate.synchronized {
+        !closed && !gate.fault && gate.removal == nil &&
+          owner != nil && gate.owner === owner && owner?.closeRequested == false
+      }
+    }
     fileprivate func isObservationCurrent(_ ticket: UInt64) -> Bool {
       gate.synchronized {
         !closed && owner == nil && !gate.fault && gate.owner == nil &&
@@ -93,8 +99,9 @@ final class IOSVaultStorageGate {
   final class Owner {
     private let gate: IOSVaultStorageGate
     private var children = 0
-    private var closeRequested = false
+    fileprivate var closeRequested = false
     fileprivate init(gate: IOSVaultStorageGate) { self.gate = gate }
+    func belongs(to gate: IOSVaultStorageGate) -> Bool { self.gate === gate }
     var isCurrent: Bool { gate.synchronized { gate.owner === self && !closeRequested && !gate.fault } }
     func acquireUse() throws -> Use {
       try gate.synchronized {

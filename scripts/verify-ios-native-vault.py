@@ -134,6 +134,18 @@ GATE_TESTS = [f"VaultStorageGateTests/{name}()" for name in (
     "testConcurrentAdmissionHasOnlyOneRootAndNoUncountedGap",
 )]
 
+CUSTODY_GATE_TESTS = [f"VaultTests/{name}()" for name in (
+    "testCoordinatorRejectsForeignAndClosedRootsBeforeNativeBegin",
+    "testCoordinatorExclusiveAdmissionPrecedesEveryNativeBeginAndIdleReset",
+    "testCoordinatorBorrowedRootCancellationWaitsForActualProtectedWorkerDrain",
+    "testCoordinatorBorrowedRootOutlivesResponseCleanupAndCannotBeJoinedImplicitly",
+    "testCoordinatorUnknownBeginPoisonsSharedGateBeforeAnyOtherCustody",
+    "testCoordinatorAmbiguousBeginBlocksExactRootReentryBeforeFailureCallback",
+    "testCoordinatorClosedRootCannotBeginAuthenticationAfterMarkerInspection",
+    "testCoordinatorRemovalRetainsExclusionThroughTerminalReply",
+    "testCoordinatorBorrowedRootTransfersScanWithoutAStorageAdmissionGap",
+)]
+
 
 def attachment(bundle, test, pattern, maximum):
     with tempfile.TemporaryDirectory(prefix="seal-ios-vault-verification-") as temporary:
@@ -179,7 +191,7 @@ def main():
     assert summary["expectedFailures"] == 0 and summary["skippedTests"] == 0
     devices = summary["devicesAndConfigurations"]
     assert devices and all(item["device"]["platform"] == "iOS Simulator" for item in devices)
-    for test in SIGNING_TESTS + SCAN_TESTS + ADDRESS_TESTS + PHRASE_TESTS + STORAGE_TESTS + GATE_TESTS:
+    for test in SIGNING_TESTS + SCAN_TESTS + ADDRESS_TESTS + PHRASE_TESTS + STORAGE_TESTS + GATE_TESTS + CUSTODY_GATE_TESTS:
         details = json.loads(subprocess.check_output([
             "xcrun", "xcresulttool", "get", "test-results", "test-details", "--path", str(bundle),
             "--test-id", test, "--compact",
@@ -198,6 +210,7 @@ def main():
         "passed_tests": summary["passedTests"], "required_signing_tests": SIGNING_TESTS,
         "required_address_tests": ADDRESS_TESTS, "required_phrase_tests": PHRASE_TESTS, "required_storage_tests": STORAGE_TESTS,
         "required_gate_tests": GATE_TESTS,
+        "required_custody_gate_tests": CUSTODY_GATE_TESTS,
         "devices": [item["device"] for item in devices],
         "response_sha256": hashlib.sha256(response).hexdigest(),
         "synthetic_file_protection_observations": True,
