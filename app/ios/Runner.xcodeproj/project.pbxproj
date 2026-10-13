@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		7D5345414C0000010000002C /* RetirementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000002C /* RetirementTests.swift */; };
+		7D5345414C0000010000002B /* RetirementViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000002B /* RetirementViewController.swift */; };
+		7D5345414C0000010000002A /* VaultRetirement.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000002A /* VaultRetirement.swift */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
 		331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C807B294A618700263BE5 /* RunnerTests.swift */; };
 		3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */ = {isa = PBXBuildFile; fileRef = 3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */; };
@@ -76,6 +79,9 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		7D5345414C0000020000002C /* RetirementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RetirementTests.swift; sourceTree = "<group>"; };
+		7D5345414C0000020000002B /* RetirementViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RetirementViewController.swift; sourceTree = "<group>"; };
+		7D5345414C0000020000002A /* VaultRetirement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultRetirement.swift; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
 		1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GeneratedPluginRegistrant.m; sourceTree = "<group>"; };
 		331C807B294A618700263BE5 /* RunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests.swift; sourceTree = "<group>"; };
@@ -149,6 +155,7 @@
 				7D5345414C00000200000004 /* VaultTests.swift */,
 				7D5345414C00000200000027 /* VaultStorageGateTests.swift */,
 				7D5345414C00000200000029 /* NativeWorkTests.swift */,
+				7D5345414C0000020000002C /* RetirementTests.swift */,
 				7D5345414C00000200000008 /* RecoveryTests.swift */,
 				7D5345414C00000200000005 /* account-export.cbor */,
 				7D5345414C00000200000006 /* request.cbor */,
@@ -227,6 +234,8 @@
 				7D5345414C00000200000025 /* VaultExpectation.swift */,
 				7D5345414C00000200000026 /* VaultStorageGate.swift */,
 				7D5345414C00000200000028 /* NativeWork.swift */,
+				7D5345414C0000020000002B /* RetirementViewController.swift */,
+				7D5345414C0000020000002A /* VaultRetirement.swift */,
 				7D5345414C00000200000024 /* PhraseViewController.swift */,
 				7D5345414C00000200000023 /* VaultPhrase.swift */,
 				7D5345414C0000020000000C /* VaultReviewScan.swift */,
@@ -482,6 +491,7 @@
 				7D5345414C00000100000004 /* VaultTests.swift in Sources */,
 				7D5345414C00000100000027 /* VaultStorageGateTests.swift in Sources */,
 				7D5345414C00000100000029 /* NativeWorkTests.swift in Sources */,
+				7D5345414C0000010000002C /* RetirementTests.swift in Sources */,
 				7D5345414C00000100000008 /* RecoveryTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -499,6 +509,8 @@
 				7D5345414C00000100000025 /* VaultExpectation.swift in Sources */,
 				7D5345414C00000100000026 /* VaultStorageGate.swift in Sources */,
 				7D5345414C00000100000028 /* NativeWork.swift in Sources */,
+				7D5345414C0000010000002B /* RetirementViewController.swift in Sources */,
+				7D5345414C0000010000002A /* VaultRetirement.swift in Sources */,
 				7D5345414C00000100000024 /* PhraseViewController.swift in Sources */,
 				7D5345414C00000100000023 /* VaultPhrase.swift in Sources */,
 				7D5345414C0000010000000C /* VaultReviewScan.swift in Sources */,

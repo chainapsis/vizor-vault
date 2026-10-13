@@ -1,0 +1,202 @@
+import UIKit
+
+/// Public native final intent. No recovery words or protected read are needed.
+final class IOSRetirementViewController: UIViewController {
+  private let scroll = UIScrollView()
+  private let column = UIStackView()
+  private let acknowledgment = UIButton(type: .system)
+  private let primary = UIButton(type: .system)
+  private let keep = UIButton(type: .system)
+  private let status = UILabel()
+  private var confirm: (() -> Void)?
+  private var cancel: (() -> Void)?
+  private var observers: [NSObjectProtocol] = []
+  private weak var attachedWindow: UIWindow?
+  private weak var attachedScene: UIWindowScene?
+  private var disabled = false
+  private var finishing = false
+  private var disappearanceStarted = false
+  private var disappeared = false
+  private var dismissalScheduled = false
+  private var closeWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
+
+  init() {
+    super.init(nibName: nil, bundle: nil)
+    modalPresentationStyle = .fullScreen
+    isModalInPresentation = true
+    restorationIdentifier = nil
+  }
+  required init?(coder: NSCoder) { nil }
+  deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+
+  func present(from presenter: UIViewController, confirm: @escaping () -> Void,
+               cancel: @escaping () -> Void) throws {
+    precondition(Thread.isMainThread)
+    guard presenter.presentedViewController == nil, presenter.viewIfLoaded?.window != nil,
+          !presenter.isBeingPresented, !presenter.isBeingDismissed,
+          UIApplication.shared.applicationState == .active else {
+      throw IOSVaultFailure.inactive
+    }
+    try IOSRecoveryStyle.registerFonts()
+    self.confirm = confirm; self.cancel = cancel
+    presenter.present(self, animated: false) {
+      if self.presentingViewController !== presenter || self.view.window == nil { self.cancel?() }
+    }
+  }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    view.backgroundColor = IOSRecoveryStyle.ground
+    view.accessibilityViewIsModal = true
+    column.axis = .vertical; column.spacing = 16
+    column.translatesAutoresizingMaskIntoConstraints = false
+    scroll.translatesAutoresizingMaskIntoConstraints = false
+    scroll.alwaysBounceVertical = true
+    view.addSubview(scroll); scroll.addSubview(column)
+    NSLayoutConstraint.activate([
+      scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+      scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+      scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      scroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+      column.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 24),
+      column.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -24),
+      column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 24),
+      column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -32),
+      column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
+    ])
+    addText("Remove wallet from this phone", size: 28, weight: "SemiBold")
+    addText("This phone will stop signing for this wallet. Keep a recovery copy, or verify that your funds have moved to another wallet, before continuing.")
+    addText("If your recovery words may be exposed, move funds to fresh recovery words first. Removal does not make exposed words secret again.")
+    addText("Only this phone’s copy is removed. Any other copies are unchanged.", size: 14)
+    configure(acknowledgment, title: "I have a recovery copy or have verified that my funds moved", filled: false)
+    acknowledgment.setImage(UIImage(systemName: "square"), for: .normal)
+    acknowledgment.setImage(UIImage(systemName: "checkmark.square.fill"), for: .selected)
+    acknowledgment.accessibilityValue = "Not checked"
+    acknowledgment.addTarget(self, action: #selector(toggleAcknowledgment), for: .touchUpInside)
+    configure(primary, title: "Remove wallet", filled: false)
+    // Destructive meaning remains readable without color; Keep wallet is filled.
+    primary.layer.borderColor = IOSRecoveryStyle.role(0xAB40BF, 0xB85BC8).resolvedColor(with: traitCollection).cgColor
+    primary.addTarget(self, action: #selector(confirmRemoval), for: .touchUpInside)
+    primary.isEnabled = false; primary.alpha = 0.5
+    configure(keep, title: "Keep wallet", filled: true)
+    keep.addTarget(self, action: #selector(keepWallet), for: .touchUpInside)
+    status.numberOfLines = 0; status.font = IOSRecoveryStyle.font(14, "Regular")
+    status.adjustsFontForContentSizeCategory = true; status.textColor = IOSRecoveryStyle.body
+    column.addArrangedSubview(status)
+    for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
+                 UIApplication.userDidTakeScreenshotNotification] {
+      observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        self?.cancel?()
+      })
+    }
+    if #available(iOS 17.0, *) {
+      registerForTraitChanges([UITraitSceneCaptureState.self]) { (owner: IOSRetirementViewController, _: UITraitCollection) in
+        if !owner.presentationIsCurrent { owner.cancel?() }
+      }
+    }
+  }
+
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    disappearanceStarted = false; disappeared = false
+    if finishing { completeDismissal(); return }
+    attachedWindow = view.window; attachedScene = view.window?.windowScene
+    if #unavailable(iOS 17.0), let screen = attachedScene?.screen {
+      observers.append(NotificationCenter.default.addObserver(forName: UIScreen.capturedDidChangeNotification,
+        object: screen, queue: .main) { [weak self] _ in if self?.presentationIsCurrent != true { self?.cancel?() } })
+    }
+    if !presentationIsCurrent { cancel?() }
+  }
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    if attachedWindow != nil, !finishing,
+       attachedWindow !== view.window || attachedScene !== view.window?.windowScene { cancel?() }
+  }
+  override func viewWillDisappear(_ animated: Bool) {
+    disappearanceStarted = true
+    if !finishing { cancel?() }
+    super.viewWillDisappear(animated)
+  }
+  override func viewDidDisappear(_ animated: Bool) {
+    super.viewDidDisappear(animated)
+    disappeared = true; completeDismissal()
+  }
+
+  var presentationIsCurrent: Bool {
+    precondition(Thread.isMainThread)
+    guard !disabled, !finishing, UIApplication.shared.applicationState == .active,
+          let window = viewIfLoaded?.window, attachedWindow === window,
+          let scene = window.windowScene, attachedScene === scene,
+          scene.activationState == .foregroundActive else { return false }
+    if #available(iOS 17.0, *) { return traitCollection.sceneCaptureState == .inactive }
+    return !scene.screen.isCaptured
+  }
+
+  func disable() {
+    precondition(Thread.isMainThread)
+    disabled = true
+    acknowledgment.isEnabled = false; primary.isEnabled = false; primary.alpha = 0.5; keep.isEnabled = false
+    confirm = nil; cancel = nil
+    status.text = "Finishing on this phone…"
+  }
+  func dismissVerified(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
+    precondition(Thread.isMainThread)
+    closeWaiters.append(completion)
+    finishing = true; disable()
+    observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll()
+    completeDismissal()
+  }
+  private func completeDismissal() {
+    guard finishing, !closeWaiters.isEmpty else { return }
+    if disappearanceStarted && !disappeared { return }
+    if disappeared || presentingViewController == nil {
+      let result: Result<Void, IOSVaultFailure> = viewIfLoaded?.window == nil ? .success(()) : .failure(.storage)
+      let callbacks = closeWaiters; closeWaiters.removeAll()
+      callbacks.forEach { $0(result) }
+      return
+    }
+    guard !dismissalScheduled else { return }
+    dismissalScheduled = true
+    DispatchQueue.main.async {
+      self.dismissalScheduled = false
+      if self.isBeingPresented, let transition = self.transitionCoordinator {
+        self.dismissalScheduled = true
+        transition.animate(alongsideTransition: nil) { _ in self.dismissalScheduled = false; self.completeDismissal() }
+      } else if self.disappearanceStarted { self.completeDismissal() }
+      else { self.dismiss(animated: false) { self.disappeared = true; self.completeDismissal() } }
+    }
+  }
+
+  @objc private func toggleAcknowledgment() {
+    guard presentationIsCurrent else { cancel?(); return }
+    acknowledgment.isSelected.toggle()
+    acknowledgment.accessibilityValue = acknowledgment.isSelected ? "Checked" : "Not checked"
+    primary.isEnabled = acknowledgment.isSelected
+    primary.alpha = primary.isEnabled ? 1 : 0.5
+  }
+  @objc private func confirmRemoval() {
+    guard acknowledgment.isSelected, presentationIsCurrent else { cancel?(); return }
+    confirm?()
+  }
+  @objc private func keepWallet() { cancel?() }
+  private func addText(_ text: String, size: CGFloat = 16, weight: String = "Regular") {
+    let label = UILabel(); label.text = text; label.numberOfLines = 0
+    label.font = IOSRecoveryStyle.font(size, weight); label.adjustsFontForContentSizeCategory = true
+    label.textColor = size == 28 ? IOSRecoveryStyle.heading : IOSRecoveryStyle.body
+    column.addArrangedSubview(label)
+  }
+  private func configure(_ button: UIButton, title: String, filled: Bool) {
+    button.setTitle(title, for: .normal)
+    button.titleLabel?.font = IOSRecoveryStyle.font(16, "Medium")
+    button.titleLabel?.adjustsFontForContentSizeCategory = true; button.titleLabel?.numberOfLines = 0
+    button.titleLabel?.textAlignment = .center
+    button.backgroundColor = filled ? IOSRecoveryStyle.buttonFill : .clear
+    button.setTitleColor(filled ? IOSRecoveryStyle.buttonInk : IOSRecoveryStyle.heading, for: .normal)
+    button.tintColor = IOSRecoveryStyle.heading
+    button.layer.cornerRadius = 14; button.layer.borderWidth = filled ? 0 : 1
+    button.layer.borderColor = IOSRecoveryStyle.secondary.resolvedColor(with: traitCollection).cgColor
+    button.contentEdgeInsets = UIEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+    button.heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
+    column.addArrangedSubview(button)
+  }
+}
