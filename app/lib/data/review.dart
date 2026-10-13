@@ -18,6 +18,116 @@ class TransactionReview {
     if (memo.length != 512 || memo.any((byte) => byte < 0 || byte > 255)) {
       throw const FormatException('Invalid native memo');
     }
+    _validatePresentation();
+  }
+
+  void _validatePresentation() {
+    const maximumMoney = 2100000000000000;
+    bool integer(Object? value, int maximum) =>
+        value is int && value >= 0 && value <= maximum;
+    bool bytes(Object? value, int length) =>
+        value is List &&
+        value.length == length &&
+        value.every((byte) => integer(byte, 255));
+    const keys = {
+      'network',
+      'account_commitment',
+      'transaction_version',
+      'consensus_branch_id',
+      'pool',
+      'inputs',
+      'external',
+      'change',
+      'fee_zat',
+      'expiry_height',
+      'action_count',
+    };
+    if (fields.length != keys.length ||
+        !fields.keys.every(keys.contains) ||
+        fields['network'] != 'testnet' ||
+        fields['pool'] != 'ironwood' ||
+        !bytes(fields['account_commitment'], 32) ||
+        fields['transaction_version'] is! int ||
+        fields['transaction_version'] != 6 ||
+        fields['consensus_branch_id'] is! int ||
+        fields['consensus_branch_id'] != 0x37a5165b ||
+        !integer(fields['expiry_height'], 0xffffffff) ||
+        !integer(fields['fee_zat'], maximumMoney) ||
+        fields['action_count'] is! int ||
+        fields['action_count'] != 2) {
+      throw const FormatException('Invalid native review');
+    }
+    for (final output in [external, change]) {
+      final address = output['address'];
+      if (output.length != 6 ||
+          !output.keys.every(
+            const {
+              'action_index',
+              'address',
+              'receiver',
+              'amount_zat',
+              'memo',
+              'memo_kind',
+            }.contains,
+          ) ||
+          !integer(output['action_index'], 1) ||
+          !integer(output['amount_zat'], maximumMoney) ||
+          !bytes(output['receiver'], 43) ||
+          !bytes(output['memo'], 512) ||
+          !const {'empty', 'text', 'arbitrary'}.contains(output['memo_kind']) ||
+          address is! String ||
+          address.isEmpty ||
+          address.length > 512 ||
+          address.codeUnits.any((c) => c < 33 || c > 126)) {
+        throw const FormatException('Invalid native output');
+      }
+      final memo = (output['memo'] as List).cast<int>();
+      final empty = memo.first == 0xf6 && memo.skip(1).every((b) => b == 0);
+      final kind = empty
+          ? 'empty'
+          : memo.first <= 0xf4
+          ? 'text'
+          : 'arbitrary';
+      if (output['memo_kind'] != kind) {
+        throw const FormatException('Invalid native memo kind');
+      }
+    }
+    if (external['action_index'] == change['action_index'] ||
+        change['memo_kind'] != 'empty') {
+      throw const FormatException('Invalid native output topology');
+    }
+    final inputs = fields['inputs'];
+    if (inputs is! List || inputs.length != 1) {
+      throw const FormatException('Invalid native inputs');
+    }
+    var total = 0;
+    for (final input in inputs) {
+      if (input is! Map ||
+          input.length != 4 ||
+          !input.keys.every(
+            const {
+              'action_index',
+              'value_zat',
+              'nullifier',
+              'randomized_key',
+            }.contains,
+          ) ||
+          !integer(input['action_index'], 1) ||
+          !integer(input['value_zat'], maximumMoney) ||
+          !bytes(input['nullifier'], 32) ||
+          !bytes(input['randomized_key'], 32)) {
+        throw const FormatException('Invalid native input');
+      }
+      total += input['value_zat'] as int;
+    }
+    final debit = (external['amount_zat'] as int) + (fields['fee_zat'] as int);
+    if (debit > maximumMoney ||
+        total > maximumMoney ||
+        total != debit + (change['amount_zat'] as int)) {
+      throw const FormatException('Invalid native value summary');
+    }
+    // Reject malformed text before a widget tries to render the memo.
+    memoText;
   }
 
   final String handle;

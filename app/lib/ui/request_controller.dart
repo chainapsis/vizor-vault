@@ -1,0 +1,312 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+
+import '../data/camera_service.dart';
+import '../data/native_service.dart';
+import '../data/privacy_events.dart';
+import '../data/review.dart';
+import '../data/review_scan_service.dart';
+
+enum RequestPhase {
+  idle,
+  permission,
+  authenticating,
+  scanning,
+  reviewing,
+  closing,
+  blocked,
+}
+
+Duration Function() _requestClock() {
+  final watch = Stopwatch()..start();
+  return () => watch.elapsed;
+}
+
+class _RequestOperation {
+  _RequestOperation(this.id, this.deadline);
+  final String id;
+  final Duration deadline;
+  ReviewScanSession? session;
+  Future<void>? cleanup;
+}
+
+/// Owns presentation, never account bytes, a seed or spending authorization.
+/// Native custody independently owns the exact request and original deadline.
+class RequestController extends ChangeNotifier {
+  RequestController(
+    this._service, {
+    required Future<void> Function() waitForHiddenFrame,
+    CameraService? camera,
+    Duration Function()? now,
+  }) : _hiddenFrame = waitForHiddenFrame,
+       _camera = camera ?? PlatformCameraService(),
+       _now = now ?? _requestClock() {
+    _privacy = _service.privacyRevocations.listen((id) {
+      if (_operation?.id == id) {
+        unawaited(
+          close(
+            message: 'Request closed. Start a new scan when you are ready.',
+          ),
+        );
+      }
+    });
+  }
+
+  final ReviewScanService _service;
+  final CameraService _camera;
+  final Future<void> Function() _hiddenFrame;
+  final Duration Function() _now;
+  late final StreamSubscription<String> _privacy;
+  static const lifetime = Duration(seconds: 120);
+  static const expiredMessage =
+      'Request expired. Scan it again to start a new review.';
+  static const cleanupMessage =
+      'Private request cleanup could not be confirmed. Close and reopen the app before continuing.';
+  _RequestOperation? _operation;
+  Timer? _timeout;
+  Completer<void>? _resume;
+  int _generation = 0;
+  bool _active = true;
+  bool _disposed = false;
+  bool _cleanupFault = false;
+  RequestPhase phase = RequestPhase.idle;
+  TransactionReview? review;
+  String? message;
+  int uniqueFragments = 0;
+  int expectedFragments = 0;
+
+  bool get hasOwner => _operation != null;
+  bool get hasCleanupFault => _cleanupFault;
+  bool get covered => !_active;
+  bool get busy =>
+      !_active ||
+      const {
+        RequestPhase.permission,
+        RequestPhase.authenticating,
+        RequestPhase.closing,
+      }.contains(phase);
+  bool get canStart =>
+      !_disposed &&
+      _active &&
+      !_cleanupFault &&
+      phase == RequestPhase.idle &&
+      !hasOwner;
+  String? get operationId => _operation?.id;
+  String? get scanHandle =>
+      phase == RequestPhase.scanning ? _operation?.session?.handle : null;
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  void _wake() {
+    _resume?.complete();
+    _resume = null;
+  }
+
+  Future<void> start() async {
+    if (!canStart) return;
+    final generation = ++_generation;
+    phase = RequestPhase.permission;
+    message = null;
+    _notify();
+    try {
+      final permitted = await _camera.requestPermission();
+      while (!_disposed && generation == _generation && !_active) {
+        await (_resume ??= Completer<void>()).future;
+      }
+      if (_disposed || generation != _generation) return;
+      if (!permitted) {
+        phase = RequestPhase.idle;
+        message =
+            'Camera permission is required. Allow it in settings and retry.';
+        _notify();
+        return;
+      }
+    } catch (_) {
+      if (!_disposed && generation == _generation) {
+        phase = RequestPhase.idle;
+        message = 'Camera access is unavailable. Return to this app and retry.';
+        _notify();
+      }
+      return;
+    }
+    final current = _RequestOperation(
+      newPrivateOperationId(),
+      _now() + lifetime,
+    );
+    _operation = current;
+    phase = RequestPhase.authenticating;
+    _timeout = Timer(lifetime, () => unawaited(close(message: expiredMessage)));
+    _notify();
+    try {
+      final session = await _service.start(current.id);
+      while (!_disposed &&
+          identical(_operation, current) &&
+          current.cleanup == null &&
+          !_active) {
+        await (_resume ??= Completer<void>()).future;
+      }
+      if (_disposed ||
+          !identical(_operation, current) ||
+          current.cleanup != null) {
+        // Native cleanup ACK already drains the originating start. Its late
+        // reply cannot create another owner or justify touching a replacement.
+        await current.cleanup;
+        return;
+      }
+      if (_now() >= current.deadline) {
+        await close(message: expiredMessage);
+        return;
+      }
+      if (session.id != current.id) {
+        throw const NativeFailure('invalid_scan_session');
+      }
+      current.session = session;
+      phase = RequestPhase.scanning;
+      _notify();
+    } catch (failure) {
+      if (identical(_operation, current) && current.cleanup == null) {
+        if (failure is NativeFailure && failure.code == 'vault_storage') {
+          _cleanupFault = true;
+        }
+        await close(
+          message: switch (failure) {
+            NativeFailure(code: 'vault_expired') => expiredMessage,
+            NativeFailure(code: 'vault_denied' || 'vault_cancelled') => 'Authentication was cancelled. Start a new scan when you are ready.',
+            _ => 'The request could not be opened. Keep your recovery backup and retry while active.',
+          },
+        );
+      }
+    }
+  }
+
+  void acceptCameraResult(
+    String id,
+    String handle,
+    Map<String, dynamic> result,
+  ) {
+    final current = _operation;
+    if (_disposed ||
+        !_active ||
+        phase != RequestPhase.scanning ||
+        current?.id != id ||
+        current?.session?.handle != handle) {
+      return;
+    }
+    if (_now() >= current!.deadline) {
+      unawaited(close(message: expiredMessage));
+      return;
+    }
+    try {
+      if (result['ok'] != true || result['handle'] != handle) {
+        throw const NativeFailure('invalid_camera_result');
+      }
+      if (result.containsKey('review')) {
+        final completed = TransactionReview.fromNative(result);
+        if (completed.handle != handle) {
+          throw const NativeFailure('invalid_camera_result');
+        }
+        review = completed;
+        phase = RequestPhase.reviewing;
+      } else {
+        final status = result['status'];
+        final unique = result['uniqueFragments'];
+        final expected = result['expectedFragments'];
+        if ((status != 'incomplete' && status != 'duplicate') ||
+            unique is! int ||
+            unique < 1 ||
+            unique > 256 ||
+            expected is! int ||
+            expected < 1 ||
+            expected > 128 ||
+            unique < uniqueFragments ||
+            (expectedFragments != 0 && expectedFragments != expected)) {
+          throw const NativeFailure('invalid_scan_progress');
+        }
+        uniqueFragments = unique;
+        expectedFragments = expected;
+      }
+      _notify();
+    } catch (_) {
+      unawaited(
+        close(
+          message:
+              'QR request rejected or camera unavailable. Start a new scan.',
+        ),
+      );
+    }
+  }
+
+  Future<void> close({String? message}) {
+    final current = _operation;
+    if (current?.cleanup case final pending?) return pending;
+    ++_generation;
+    _wake();
+    _timeout?.cancel();
+    _timeout = null;
+    review = null;
+    uniqueFragments = 0;
+    expectedFragments = 0;
+    this.message = message;
+    if (current == null) {
+      phase = _cleanupFault ? RequestPhase.blocked : RequestPhase.idle;
+      _notify();
+      return Future<void>.value();
+    }
+    final done = Completer<void>();
+    current.cleanup = done.future;
+    phase = RequestPhase.closing;
+    // Hide before native revoke can reenter through the synchronous event stream.
+    _notify();
+    unawaited(Future<void>.microtask(() => _cleanup(current, done)));
+    return done.future;
+  }
+
+  Future<void> _cleanup(_RequestOperation current, Completer<void> done) async {
+    try {
+      // Cancel can interrupt authentication; never queue it behind start's reply.
+      await _service.cancel(current.id);
+      await _hiddenFrame();
+      await _service.acknowledgeHidden(current.id);
+    } catch (_) {
+      _cleanupFault = true;
+    }
+    if (identical(_operation, current)) _operation = null;
+    phase = _cleanupFault ? RequestPhase.blocked : RequestPhase.idle;
+    if (_cleanupFault) message = cleanupMessage;
+    _notify();
+    done.complete();
+  }
+
+  void onLifecycle(AppLifecycleState state) {
+    _active = state == AppLifecycleState.resumed;
+    if (_active) {
+      _wake();
+      if (_operation case final current?) {
+        if (_now() >= current.deadline) {
+          unawaited(close(message: expiredMessage));
+          return;
+        }
+      }
+      _notify();
+    } else if (state == AppLifecycleState.inactive &&
+        (phase == RequestPhase.permission ||
+            phase == RequestPhase.authenticating)) {
+      // Only native custody decides whether an authentication handoff survives.
+      // Pending data stays hidden; true background always revokes this intent.
+      _notify();
+    } else {
+      unawaited(close());
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    unawaited(_privacy.cancel());
+    unawaited(close());
+    super.dispose();
+  }
+}
