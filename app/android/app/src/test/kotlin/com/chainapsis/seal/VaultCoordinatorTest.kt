@@ -89,6 +89,7 @@ private class SyntheticVaultSessions : VaultNativeSessions {
     var hiddenOwner = false
     val abortedDrafts = mutableListOf<ByteArray>()
     val abortedLeases = mutableListOf<ByteArray>()
+    val admittedBindings = mutableListOf<ByteArray>()
     val renderedSources = mutableListOf<ByteArray>()
     val renderedLeases = mutableListOf<ByteArray>()
     val renderPackets = mutableListOf<ByteArray>()
@@ -108,6 +109,7 @@ private class SyntheticVaultSessions : VaultNativeSessions {
     override fun begin(binding: ByteArray): ByteArray {
         check(binding.size == 128)
         begins++
+        admittedBindings.add(binding.copyOf())
         beginRejection?.let { throw VaultBeginRejection(it) }
         hiddenOwner = true
         if (beginThrows) throw VaultFailure(VaultFailureCode.NATIVE)
@@ -178,6 +180,144 @@ class VaultCoordinatorTest {
     }
 
     private fun fixture() = Fixture(temporary.newFolder().toPath())
+
+    private fun reviewed(f: Fixture, id: String = "ab".repeat(32)): Map<String, Any> {
+        f.existingVault()
+        var opened: String? = null
+        f.reviewScans.start(id) { opened = it.getOrThrow() }
+        f.scheduler.drain()
+        f.success()
+        val handle = opened!!
+        val camera = f.cameras.reserve(1, handle)!!
+        assertTrue(f.reviewScans.completeReview(handle, reviewBinding(handle)) { f.cameras.complete(camera) })
+        return mapOf("version" to 1, "id" to id, "handle" to handle,
+            "requestDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32), "effectHash" to "03".repeat(32))
+    }
+
+    @Test fun approvalParserRequiresExactVersionIdentityAndBindings() {
+        val fields = mapOf<String, Any>("version" to 1, "id" to "ab".repeat(32), "handle" to "cd".repeat(32),
+            "requestDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32), "effectHash" to "03".repeat(32))
+        val parsed = VaultReviewApproval.parse(fields)!!
+        parsed.close()
+        assertNull(parsed.binding.withBytes { it.size })
+        for ((key, value) in listOf("version" to true, "version" to 1L, "version" to 1.0, "id" to "AB".repeat(32),
+            "handle" to "x".repeat(64), "requestDigest" to "a".repeat(63), "reviewHash" to "a".repeat(64) + "\n", "effectHash" to "AB".repeat(32))) {
+            assertNull(VaultReviewApproval.parse(fields + (key to value)))
+        }
+        assertNull(VaultReviewApproval.parse(fields + ("extra" to true)))
+        assertNull(VaultReviewApproval.parse(fields - "effectHash"))
+    }
+
+    @Test fun staleApprovalIdentityOrHandlePreservesReviewWithoutSecondRead() {
+        val f = fixture()
+        val fields = reviewed(f)
+        for (changed in listOf(fields + ("id" to "ee".repeat(32)), fields + ("handle" to "ee".repeat(32)))) {
+            f.reviewScans.approve(VaultReviewApproval.parse(changed)!!) {
+                assertEquals(VaultFailureCode.CANCELLED, (it.exceptionOrNull() as VaultFailure).code)
+            }
+        }
+        assertEquals(0, f.sessions.begins)
+        assertEquals(1, f.auth.prompts.size)
+        assertTrue(f.reviewScans.hasOwner)
+        assertEquals(0, f.revocations)
+        f.reviewScans.cancel(fields["id"] as String)
+        acknowledgeReview(f, fields["id"] as String)
+    }
+
+    @Test fun eachCurrentApprovalBindingMismatchRetiresBeforeKeyAccess() {
+        for (field in listOf("requestDigest", "reviewHash", "effectHash")) {
+            val f = fixture()
+            val fields = reviewed(f)
+            val outcomes = mutableListOf<Result<ByteArray?>>()
+            f.reviewScans.approve(VaultReviewApproval.parse(fields + (field to "ee".repeat(32)))!!, outcomes::add)
+            f.scheduler.drain()
+            assertEquals(VaultFailureCode.NATIVE, (outcomes.single().exceptionOrNull() as VaultFailure).code)
+            assertEquals(0, f.sessions.begins)
+            assertEquals(1, f.auth.prompts.size)
+            assertEquals(1, f.revocations)
+            acknowledgeReview(f, fields["id"] as String)
+            assertEquals(0, f.sessions.resets)
+        }
+    }
+
+    @Test fun approvedReviewUsesRetainedBindingFreshAuthAndOneResponseUntilHiddenAck() {
+        val f = fixture()
+        val fields = reviewed(f)
+        val approved = VaultReviewApproval.parse(fields)!!
+        var display: ByteArray? = null
+        var completions = 0
+        f.reviewScans.approve(approved) { completions++; display = it.getOrThrow() }
+        assertNull(approved.binding.withBytes { it.size })
+        f.reviewScans.approve(VaultReviewApproval.parse(fields)!!) {
+            assertEquals(VaultFailureCode.BUSY, (it.exceptionOrNull() as VaultFailure).code)
+        }
+        f.scheduler.drain()
+        assertEquals(2, f.auth.prompts.size)
+        assertNull(display)
+        assertEquals(1, f.sessions.begins)
+        assertArrayEquals(reviewBinding(fields["handle"] as String).withBytes { it.copyOf() }, f.sessions.admittedBindings.single())
+        f.success()
+        assertArrayEquals("{}".encodeToByteArray(), display)
+        f.reviewScans.approve(VaultReviewApproval.parse(fields)!!) {
+            assertEquals(VaultFailureCode.BUSY, (it.exceptionOrNull() as VaultFailure).code)
+        }
+        f.reviewScans.acknowledgeHidden(fields["id"] as String) {
+            assertEquals(VaultFailureCode.BUSY, (it.exceptionOrNull() as VaultFailure).code)
+        }
+        f.sessions.abortStatus = 6
+        assertTrue(f.reviewScans.cancel(fields["id"] as String))
+        assertTrue(display!!.all { it == 0.toByte() })
+        assertTrue(f.reviewScans.hasOwner)
+        acknowledgeReview(f, fields["id"] as String)
+        assertFalse(f.reviewScans.hasOwner)
+        assertEquals(1, completions)
+        assertEquals(1, f.native.signatures)
+        assertEquals(1, f.sessions.renderedSources.size)
+        assertEquals(0, f.sessions.resets)
+    }
+
+    @Test fun approvalDenialCancellationAndRenderInterruptionCompleteOnceWithoutOutput() {
+        for (point in 0..2) {
+            val f = fixture()
+            val fields = reviewed(f)
+            val outcomes = mutableListOf<Result<ByteArray?>>()
+            if (point == 2) f.sessions.beforeRender = { f.scheduler.mainNow { f.reviewScans.interrupt() } }
+            f.reviewScans.approve(VaultReviewApproval.parse(fields)!!, outcomes::add)
+            f.scheduler.drain()
+            when (point) {
+                0 -> f.auth.prompts.last().failure(VaultFailureCode.DENIED)
+                1 -> f.reviewScans.interrupt()
+                2 -> f.success()
+            }
+            f.scheduler.drain()
+            assertEquals(1, outcomes.size)
+            assertEquals(if (point == 0) VaultFailureCode.DENIED else VaultFailureCode.CANCELLED,
+                (outcomes.single().exceptionOrNull() as VaultFailure).code)
+            assertEquals(if (point == 2) 1 else 0, f.native.signatures)
+            assertTrue(f.sessions.renderedSources.all { raw -> raw.all { it == 0.toByte() } })
+            acknowledgeReview(f, fields["id"] as String)
+            assertEquals(0, f.sessions.resets)
+        }
+    }
+
+    @Test fun approvalOriginalDeadlineIsNotRenewedDuringAuthOrRendering() {
+        for (point in 0..2) {
+            val f = fixture()
+            val fields = reviewed(f)
+            val outcomes = mutableListOf<Result<ByteArray?>>()
+            if (point == 0) f.scheduler.clock += 120_000
+            if (point == 2) f.sessions.beforeRender = { f.scheduler.clock += 120_000 }
+            f.reviewScans.approve(VaultReviewApproval.parse(fields)!!, outcomes::add)
+            f.scheduler.drain()
+            if (point == 1) f.scheduler.clock += 120_000
+            if (point != 0) f.success()
+            f.scheduler.drain()
+            assertEquals(VaultFailureCode.EXPIRED, (outcomes.single().exceptionOrNull() as VaultFailure).code)
+            assertEquals(if (point == 0) 0 else 1, f.sessions.begins)
+            acknowledgeReview(f, fields["id"] as String)
+            assertEquals(0, f.sessions.resets)
+        }
+    }
 
     private fun signed(f: Fixture) {
         f.existingVault()

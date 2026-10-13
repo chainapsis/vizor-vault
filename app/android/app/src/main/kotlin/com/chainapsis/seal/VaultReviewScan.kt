@@ -24,6 +24,13 @@ internal class VaultReviewBinding private constructor(
         fun fromCompleted(source: Map<*, *>, handle: String): VaultReviewBinding? {
             if (source.keys != (fields + listOf("ok", "review")).toSet() || source["ok"] != true ||
                 source["review"] !is Map<*, *> || source["handle"] != handle) return null
+            return fromFields(source, handle)
+        }
+        internal fun fromApproval(source: Map<*, *>): VaultReviewBinding? {
+            val handle = source["handle"] as? String ?: return null
+            return fromFields(source, handle)
+        }
+        private fun fromFields(source: Map<*, *>, handle: String): VaultReviewBinding? {
             val values = fields.map { source[it] as? String ?: return null }
             if (values.any { value -> value.length != 64 || value.any { it !in '0'..'9' && it !in 'a'..'f' } }) return null
             val bytes = ByteArray(128)
@@ -31,6 +38,19 @@ internal class VaultReviewBinding private constructor(
                 repeat(32) { index -> bytes[field * 32 + index] = value.substring(index * 2, index * 2 + 2).toInt(16).toByte() }
             }
             return VaultReviewBinding(handle, bytes)
+        }
+    }
+}
+
+internal class VaultReviewApproval private constructor(val id: String, val handle: String, val binding: VaultReviewBinding) : AutoCloseable {
+    override fun close() = binding.close()
+    companion object {
+        fun parse(arguments: Any?): VaultReviewApproval? {
+            val source = arguments as? Map<*, *> ?: return null
+            if (source.keys != setOf("version", "id", "handle", "requestDigest", "reviewHash", "effectHash")) return null
+            val id = VaultReviewScanRequest.parse(mapOf("version" to source["version"], "id" to source["id"])) ?: return null
+            val binding = VaultReviewBinding.fromApproval(source) ?: return null
+            return VaultReviewApproval(id, source["handle"] as String, binding)
         }
     }
 }
@@ -47,7 +67,7 @@ internal class AndroidVaultReviewScan(
     private val cancelNative: (ByteArray) -> Int,
     private val revoke: (String) -> Unit,
 ) {
-    private enum class Phase { PREPARING, TRANSFERRING, SCANNING, COMPLETING, REVIEWING, RETIRING }
+    private enum class Phase { PREPARING, TRANSFERRING, SCANNING, COMPLETING, REVIEWING, AUTHORIZING, RENDERING, RESPONDED, RETIRING }
     private class Operation(
         val id: String, val deadline: Long,
         var completion: ((Result<String>) -> Unit)?,
@@ -56,6 +76,7 @@ internal class AndroidVaultReviewScan(
         var handle: ByteArray? = null
         var hex: String? = null
         var binding: VaultReviewBinding? = null
+        var approvalCompletion: ((Result<ByteArray?>) -> Unit)? = null
         var timer: AutoCloseable? = null
         var cleanup: Result<Boolean>? = null
         val acknowledgements = mutableListOf<(Result<Boolean>) -> Unit>()
@@ -144,6 +165,47 @@ internal class AndroidVaultReviewScan(
 
     fun ownsHandle(handle: String): Boolean = operation?.hex == handle
 
+    // Candidate fields select the exact displayed review; only the retained
+    // native binding can enter custody. Every approval is consumed once.
+    fun approve(approval: VaultReviewApproval, completion: (Result<ByteArray?>) -> Unit) {
+        scheduler.requireMain()
+        try {
+            val current = operation
+            if (current == null || current.id != approval.id || current.hex != approval.handle) {
+                completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED))); return
+            }
+            if (current.phase != Phase.REVIEWING) {
+                completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return
+            }
+            current.approvalCompletion = completion
+            activeFailure(current)?.let { retire(current, it); return }
+            val binding = current.binding
+            if (binding == null || !binding.matches(approval.binding)) { retire(current, VaultFailureCode.NATIVE); return }
+            current.phase = Phase.AUTHORIZING
+            binding.withBytes { authoritative -> coordinator.finishSigning(authoritative, current.deadline) { signed ->
+                if (operation !== current || current.phase != Phase.AUTHORIZING) return@finishSigning
+                signed.exceptionOrNull()?.let {
+                    retire(current, (it as? VaultFailure)?.code ?: VaultFailureCode.NATIVE); return@finishSigning
+                }
+                activeFailure(current)?.let { retire(current, it); return@finishSigning }
+                current.phase = Phase.RENDERING
+                coordinator.renderSigningResponse { rendered ->
+                    if (operation !== current || current.phase != Phase.RENDERING) return@renderSigningResponse
+                    val failure = activeFailure(current) ?: rendered.exceptionOrNull()?.let {
+                        (it as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
+                    }
+                    if (failure != null) { retire(current, failure); return@renderSigningResponse }
+                    val display = rendered.getOrNull()
+                    if (display == null || display.size !in 1..96 * 1024) { retire(current, VaultFailureCode.NATIVE); return@renderSigningResponse }
+                    current.phase = Phase.RESPONDED
+                    val callback = current.approvalCompletion
+                    current.approvalCompletion = null
+                    if (runCatching { callback?.invoke(Result.success(display)) }.isFailure) retire(current, VaultFailureCode.NATIVE)
+                }
+            } } ?: retire(current, VaultFailureCode.NATIVE)
+        } finally { approval.close() }
+    }
+
     fun cancel(id: String): Boolean {
         scheduler.requireMain()
         val current = operation?.takeIf { it.id == id } ?: return false
@@ -205,6 +267,9 @@ internal class AndroidVaultReviewScan(
             current.completion = null
             val failure = VaultFailure(if (hasCleanupFault) VaultFailureCode.STORAGE else reason)
             runCatching { callback?.invoke(Result.failure(failure)) }
+            val approved = current.approvalCompletion
+            current.approvalCompletion = null
+            runCatching { approved?.invoke(Result.failure(failure)) }
             current.cleanup = if (hasCleanupFault) Result.failure(failure) else Result.success(true)
             finishAcknowledged(current)
         }

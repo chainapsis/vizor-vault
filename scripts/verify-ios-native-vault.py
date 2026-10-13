@@ -28,6 +28,11 @@ SIGNING_TESTS = [f"VaultTests/{name}()" for name in (
     "testResponsePublicationCanReentrantlyCancelWithoutRetainingDisplay",
     "testEmptyOrOversizedNativeSigningResponseCannotPublishReadiness",
     "testMalformedNativeDisplayAllocationCannotPublishOrRetainLease",
+    "testApprovalParserRejectsNoncanonicalVersionIdentityAndBindings",
+    "testStaleApprovalPreservesReviewAndEveryCurrentBindingMismatchPreventsRead",
+    "testNativeApprovalUsesFreshReadOneResponseAndDistinctHiddenAck",
+    "testApprovalOnlyExactProtectedReadCanSurviveInactivityAndBackgroundAlwaysRetires",
+    "testApprovalOriginalDeadlineBoundsAuthenticationAndResponseConversion",
 )]
 SCAN_TESTS = [f"VaultTests/{name}()" for name in (
     "testCustodyAdmissionTicketIncludesTransitionAndRejectsStaleScanAdoption",
@@ -107,6 +112,9 @@ def main():
         assert details["testRuns"] and all(run["result"] == "Passed" for run in details["testRuns"])
 
     response = attachment(bundle, TEST, "*native-vault-signing-response*", 70 * 1024)
+    approved = attachment(bundle, "VaultTests/testNativeApprovalUsesFreshReadOneResponseAndDistinctHiddenAck()",
+                          "*native-approved-signing-response*", 1536)
+    verify_response(approved, ROOT / "artifacts/ios-native-approved-response.cbor")
     artifact = ROOT / "artifacts/ios-native-vault-response.cbor"
     verify_response(response, artifact)
     (ROOT / "artifacts/ios-native-vault-verification.json").write_text(json.dumps({

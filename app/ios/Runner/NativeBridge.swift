@@ -407,6 +407,22 @@ final class NativeBridge {
           result(Self.flutterError(code: "vault_\(failure)", message: "Review scan did not complete."))
         }
       }
+    case "approveVaultReview":
+      guard let approval = IOSVaultReviewApproval.parse(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid review approval.")); return
+      }
+      reviewScans.approve(approval) { completion in
+        switch completion {
+        case .failure(let failure):
+          result(Self.flutterError(code: "vault_\(failure)", message: "Signing did not complete. Scan a new request."))
+        case .success(let display):
+          guard let payload = display?.withBytes({ Data(buffer: $0) }) else {
+            self.reviewScans.cancel(id: approval.id)
+            result(Self.flutterError(code: "vault_native", message: "Signed response is unavailable. Scan a new request.")); return
+          }
+          result(["version": 1, "id": approval.id, "display": FlutterStandardTypedData(bytes: payload)])
+        }
+      }
     case "cancelVaultReviewScan":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid review cancellation.")); return

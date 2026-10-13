@@ -631,6 +631,150 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.begins, 1)
   }
 
+  func testApprovalParserRejectsNoncanonicalVersionIdentityAndBindings() {
+    let source: [String: Any] = ["version": 1, "id": String(repeating: "ab", count: 32), "handle": String(repeating: "cd", count: 32),
+      "requestDigest": String(repeating: "01", count: 32), "reviewHash": String(repeating: "02", count: 32), "effectHash": String(repeating: "03", count: 32)]
+    let approval = IOSVaultReviewApproval.parse(source)!
+    approval.close()
+    XCTAssertNil(approval.binding.withBinding { _ in true })
+    for (key, value) in [("version", true), ("version", 1.0), ("id", String(repeating: "AB", count: 32)),
+                         ("handle", String(repeating: "x", count: 64)), ("requestDigest", "a"),
+                         ("reviewHash", String(repeating: "a", count: 64) + "\n"), ("effectHash", String(repeating: "AB", count: 32)), ("extra", true)] as [(String, Any)] {
+      var candidate = source; candidate[key] = value
+      XCTAssertNil(IOSVaultReviewApproval.parse(candidate))
+    }
+    var missing = source; missing.removeValue(forKey: "effectHash")
+    XCTAssertNil(IOSVaultReviewApproval.parse(missing))
+  }
+
+  func testStaleApprovalPreservesReviewAndEveryCurrentBindingMismatchPreventsRead() {
+    for field in ["id", "handle", "requestDigest", "reviewHash", "effectHash"] {
+      let keychain = SyntheticVaultKeychain()
+      let sessions = FaultVaultSessions()
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+      let registry = IOSCameraAdmissionRegistry()
+      let owner = reviewOwner(coordinator, registry: registry, sessions: sessions)
+      onMain { coordinator.didBecomeActive() }
+      create(coordinator)
+      let fields = completedReview(owner, registry: registry)
+      var changed = fields; changed[field] = String(repeating: "ee", count: 32)
+      let completed = expectation(description: "incorrect approval never accesses key")
+      onMain { owner.approve(IOSVaultReviewApproval.parse(changed)!) {
+        XCTAssertEqual($0.failure, field == "id" || field == "handle" ? .cancelled : .native); completed.fulfill()
+      } }
+      wait(for: [completed], timeout: 8)
+      XCTAssertEqual(keychain.readPolicies.count, 1)
+      XCTAssertEqual(sessions.begins, 0)
+      if field == "id" || field == "handle" { onMain { XCTAssertTrue(owner.cancel(id: fields["id"] as! String)) } }
+      acknowledgeReview(owner, id: fields["id"] as! String)
+      XCTAssertEqual(sessions.resets, 0)
+    }
+  }
+
+  func testNativeApprovalUsesFreshReadOneResponseAndDistinctHiddenAck() {
+    let keychain = SyntheticVaultKeychain()
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+    let registry = IOSCameraAdmissionRegistry()
+    let owner = reviewOwner(coordinator, registry: registry, sessions: sessions)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    let fields = completedReview(owner, registry: registry)
+    let ready = expectation(description: "approved exact native request becomes QR display")
+    var display: IOSVaultDisplayBuffer?
+    var callbacks = 0
+    onMain {
+      owner.approve(IOSVaultReviewApproval.parse(fields)!) { result in
+        XCTAssertNil(result.failure); display = try? result.get(); callbacks += 1; ready.fulfill()
+      }
+      owner.approve(IOSVaultReviewApproval.parse(fields)!) { XCTAssertEqual($0.failure, .busy) }
+    }
+    wait(for: [ready], timeout: 8)
+    XCTAssertEqual(keychain.readPolicies.count, 2)
+    XCTAssertEqual(sessions.begins, 1)
+    XCTAssertEqual(sessions.renderedResponses.count, 1)
+    onMain {
+      owner.approve(IOSVaultReviewApproval.parse(fields)!) { XCTAssertEqual($0.failure, .busy) }
+      owner.acknowledgeHidden(id: fields["id"] as! String) { XCTAssertEqual($0.failure, .busy) }
+      XCTAssertTrue(owner.cancel(id: fields["id"] as! String))
+      XCTAssertNil(display?.withBytes { $0.count })
+      XCTAssertTrue(owner.hasOwner)
+    }
+    acknowledgeReview(owner, id: fields["id"] as! String)
+    XCTAssertFalse(owner.hasOwner)
+    XCTAssertEqual(callbacks, 1)
+    XCTAssertEqual(sessions.resets, 0)
+    let attachment = XCTAttachment(data: sessions.renderedResponses.first!, uniformTypeIdentifier: "public.data")
+    attachment.name = "native-approved-signing-response.cbor"; attachment.lifetime = .keepAlways; add(attachment)
+  }
+
+  func testApprovalOnlyExactProtectedReadCanSurviveInactivityAndBackgroundAlwaysRetires() {
+    for background in [false, true] {
+      let keychain = SyntheticVaultKeychain()
+      let sessions = FaultVaultSessions()
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+      let registry = IOSCameraAdmissionRegistry()
+      var foreground = true
+      let owner = reviewOwner(coordinator, registry: registry, sessions: sessions, foreground: { foreground })
+      onMain { coordinator.didBecomeActive() }
+      create(coordinator)
+      let fields = completedReview(owner, registry: registry)
+      let entered = expectation(description: "fresh protected read awaits authentication")
+      let resume = DispatchSemaphore(value: 0)
+      keychain.onCopy = { entered.fulfill(); _ = resume.wait(timeout: .now() + 8) }
+      let completed = expectation(description: "approval completes once")
+      onMain { owner.approve(IOSVaultReviewApproval.parse(fields)!) {
+        XCTAssertEqual($0.failure, background ? .cancelled : nil); completed.fulfill()
+      } }
+      wait(for: [entered], timeout: 8)
+      onMain {
+        foreground = false
+        let handoff = coordinator.willResignActive(allowIdleReset: false)
+        XCTAssertTrue(handoff)
+        owner.interrupt(protectedReadHandoff: handoff)
+        XCTAssertTrue(owner.hasOwner)
+        XCTAssertTrue(sessions.renderedResponses.isEmpty)
+        if background {
+          owner.interrupt()
+          coordinator.didEnterBackground(allowIdleReset: false)
+        }
+      }
+      keychain.onCopy = nil
+      resume.signal()
+      onMain { foreground = true; coordinator.didBecomeActive() }
+      wait(for: [completed], timeout: 8)
+      if !background { onMain { owner.cancel(id: fields["id"] as! String) } }
+      acknowledgeReview(owner, id: fields["id"] as! String)
+      XCTAssertEqual(sessions.renderedResponses.count, background ? 0 : 1)
+      XCTAssertEqual(sessions.resets, 0)
+    }
+  }
+
+  func testApprovalOriginalDeadlineBoundsAuthenticationAndResponseConversion() {
+    for point in 0...2 {
+      let clock = VaultTestClock()
+      let keychain = SyntheticVaultKeychain()
+      let sessions = FaultVaultSessions()
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain, now: clock.now, sessions: sessions)
+      let registry = IOSCameraAdmissionRegistry()
+      let owner = reviewOwner(coordinator, registry: registry, sessions: sessions, now: clock.now)
+      onMain { coordinator.didBecomeActive() }
+      create(coordinator, deadline: 400)
+      let fields = completedReview(owner, registry: registry)
+      if point == 0 { clock.set(220) }
+      if point == 1 { keychain.onCopy = { clock.set(220) } }
+      if point == 2 { sessions.afterRender = { clock.set(220) } }
+      let done = expectation(description: "original approval deadline cannot renew")
+      onMain { owner.approve(IOSVaultReviewApproval.parse(fields)!) {
+        XCTAssertEqual($0.failure, .expired); done.fulfill()
+      } }
+      wait(for: [done], timeout: 8)
+      acknowledgeReview(owner, id: fields["id"] as! String)
+      XCTAssertEqual(sessions.begins, point == 0 ? 0 : 1)
+      XCTAssertEqual(sessions.resets, 0)
+    }
+  }
+
   func testEmptyOrOversizedNativeSigningResponseCannotPublishReadiness() {
     for oversized in [false, true] {
       let sessions = FaultVaultSessions()
@@ -1826,6 +1970,22 @@ final class VaultTests: XCTestCase {
     onMain { owner.start(id: id) { result in XCTAssertNil(result.failure); handle = try? result.get(); done.fulfill() } }
     wait(for: [done], timeout: 8)
     return handle
+  }
+
+  private func completedReview(_ owner: IOSVaultReviewScan, registry: IOSCameraAdmissionRegistry) -> [String: Any] {
+    let id = String(repeating: "ab", count: 32)
+    let handle = startReview(owner, id: id)!
+    let camera = registry.reserve(viewId: 1, handle: handle)!
+    let input = try! JSONSerialization.jsonObject(with: fixture("request-frames", "json")) as! [String: Any]
+    var terminal: [String: Any] = [:]
+    for fragment in input["frames"] as! [String] {
+      terminal = nativeJSON(["op": "scanframe", "handle": handle, "fragment": fragment])
+      XCTAssertEqual(terminal["ok"] as? Bool, true)
+    }
+    let binding = IOSVaultReviewBinding.fromCompleted(terminal, handle: handle)!
+    onMain { XCTAssertTrue(owner.completeReview(handle, binding: binding) { registry.complete(camera) }) }
+    return ["version": 1, "id": id, "handle": handle, "requestDigest": terminal["requestDigest"]!,
+      "reviewHash": terminal["reviewHash"]!, "effectHash": terminal["effectHash"]!]
   }
 
   private func acknowledgeReview(_ owner: IOSVaultReviewScan, id: String, expected: IOSVaultFailure? = nil) {

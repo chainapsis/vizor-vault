@@ -161,6 +161,18 @@ open class MainActivity : FlutterActivity() {
                             }
                         }
                     }
+                    "approveVaultReview" -> {
+                        val approval = VaultReviewApproval.parse(call.arguments)
+                        if (approval == null) result.error("invalid_argument", "Invalid review approval.", null)
+                        else reviewScans.approve(approval) { completion ->
+                            completion.fold({ display ->
+                                result.success(mapOf("version" to 1, "id" to approval.id, "display" to display))
+                            }, { failure ->
+                                val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
+                                result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Signing did not complete. Scan a new request.", null)
+                            })
+                        }
+                    }
                     "cancelVaultReviewScan" -> {
                         val id = VaultReviewScanRequest.parse(call.arguments)
                         if (id == null) result.error("invalid_argument", "Invalid review cancellation.", null)

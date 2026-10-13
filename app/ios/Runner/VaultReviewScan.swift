@@ -22,6 +22,14 @@ final class IOSVaultReviewBinding {
     guard Set(source.keys) == Set(fields + ["ok", "review"]),
           let ok = source["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue,
           source["review"] is [String: Any], source["handle"] as? String == handle else { return nil }
+    return fromFields(source, handle: handle)
+  }
+  static func fromApproval(_ source: [String: Any]) -> IOSVaultReviewBinding? {
+    guard let handle = source["handle"] as? String else { return nil }
+    return fromFields(source, handle: handle)
+  }
+  private static func fromFields(_ source: [String: Any], handle: String) -> IOSVaultReviewBinding? {
+    let fields = ["handle", "requestDigest", "reviewHash", "effectHash"]
     let values = fields.compactMap { source[$0] as? String }
     guard values.count == 4, values.allSatisfy(IOSQrFrameValidator.isValidHandle) else { return nil }
     var binding = SealNativeBinding()
@@ -36,10 +44,29 @@ final class IOSVaultReviewBinding {
   }
 }
 
+final class IOSVaultReviewApproval {
+  let id: String
+  let handle: String
+  let binding: IOSVaultReviewBinding
+  private init(id: String, handle: String, binding: IOSVaultReviewBinding) {
+    self.id = id; self.handle = handle; self.binding = binding
+  }
+  func close() { binding.close() }
+  deinit { close() }
+  static func parse(_ arguments: Any?) -> IOSVaultReviewApproval? {
+    guard let source = arguments as? [String: Any],
+          Set(source.keys) == ["version", "id", "handle", "requestDigest", "reviewHash", "effectHash"],
+          let version = source["version"], let candidateId = source["id"],
+          let id = IOSAccountReveal.parse(["version": version, "id": candidateId]),
+          let binding = IOSVaultReviewBinding.fromApproval(source), let handle = source["handle"] as? String else { return nil }
+    return IOSVaultReviewApproval(id: id, handle: handle, binding: binding)
+  }
+}
+
 /// Holds the original request through camera completion and immutable review.
 /// The channel id and viewing handle do not approve spending or authorize a read.
 final class IOSVaultReviewScan {
-  private enum Phase { case preparing, transferring, scanning, completing, reviewing, retiring }
+  private enum Phase { case preparing, transferring, scanning, completing, reviewing, authorizing, rendering, responded, retiring }
   private final class Operation {
     let id: String
     let deadline: TimeInterval
@@ -49,6 +76,7 @@ final class IOSVaultReviewScan {
     var binding: IOSVaultReviewBinding?
     var timer: DispatchWorkItem?
     var completion: ((Result<String, IOSVaultFailure>) -> Void)?
+    var approvalCompletion: IOSVaultCoordinator.Completion?
     var cleanup: Result<Void, IOSVaultFailure>?
     var waiters: [(Result<Bool, IOSVaultFailure>) -> Void] = []
     init(id: String, deadline: TimeInterval, completion: @escaping (Result<String, IOSVaultFailure>) -> Void) {
@@ -153,6 +181,43 @@ final class IOSVaultReviewScan {
     return true
   }
 
+  func approve(_ approval: IOSVaultReviewApproval, completion: @escaping IOSVaultCoordinator.Completion) {
+    precondition(Thread.isMainThread)
+    defer { approval.close() }
+    guard let current = operation, current.id == approval.id, current.hex == approval.handle else {
+      completion(.failure(.cancelled)); return
+    }
+    guard current.phase == .reviewing else { completion(.failure(.busy)); return }
+    current.approvalCompletion = completion
+    if let failure = activeFailure(current) { retire(current, reason: failure); return }
+    guard let binding = current.binding, binding.matches(approval.binding) else { retire(current, reason: .native); return }
+    current.phase = .authorizing
+    let started: Void? = binding.withBinding { authoritative in
+      coordinator.finishSigning(binding: authoritative, deadline: current.deadline) { signed in
+        guard self.operation === current, current.phase == .authorizing else { return }
+        if case .failure(let failure) = signed { self.retire(current, reason: failure); return }
+        if let failure = self.activeFailure(current) { self.retire(current, reason: failure); return }
+        current.phase = .rendering
+        self.coordinator.renderSigningResponse { rendered in
+          guard self.operation === current, current.phase == .rendering else { return }
+          if let failure = self.activeFailure(current) { self.retire(current, reason: failure); return }
+          switch rendered {
+          case .failure(let failure): self.retire(current, reason: failure)
+          case .success(let display):
+            guard let display, display.withBytes({ $0.count <= 96 * 1024 }) == true else {
+              self.retire(current, reason: .native); return
+            }
+            current.phase = .responded
+            let callback = current.approvalCompletion
+            current.approvalCompletion = nil
+            callback?(.success(display))
+          }
+        }
+      }
+    }
+    if started == nil { retire(current, reason: .native) }
+  }
+
   func acknowledgeHidden(id: String, completion: @escaping (Result<Bool, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
     guard let current = operation, current.id == id else {
@@ -168,7 +233,7 @@ final class IOSVaultReviewScan {
   func interrupt(protectedReadHandoff: Bool = false) {
     precondition(Thread.isMainThread)
     guard let current = operation else { return }
-    if current.phase == .preparing, protectedReadHandoff, now() < current.deadline { return }
+    if (current.phase == .preparing || current.phase == .authorizing), protectedReadHandoff, now() < current.deadline { return }
     retire(current, reason: now() >= current.deadline ? .expired : .cancelled)
   }
 
@@ -203,6 +268,9 @@ final class IOSVaultReviewScan {
       let callback = current.completion
       current.completion = nil
       callback?(.failure(self.hasCleanupFault ? .storage : reason))
+      let approved = current.approvalCompletion
+      current.approvalCompletion = nil
+      approved?(.failure(self.hasCleanupFault ? .storage : reason))
       self.finishAcknowledged(current)
     }
   }
