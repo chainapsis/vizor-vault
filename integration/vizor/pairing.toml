@@ -2,9 +2,9 @@ schema_version = 1
 protocol_version = 1
 upstream = "chainapsis/vizor-wallet"
 base_commit = "857c047c6bb7de47f41025e7b8f47ab950b73bb4"
-poc_revision = "3afc1c1f7ed3f993a929b7370a9e4afb808e74b0"
+poc_revision = "4c9012d164810879921b296abc821f10883a89cb"
 fixture_manifest_sha256 = "9b5ea30a828e9ed9037b0124f161c9436e17b542fbd385e69497a8d5cd29f0ab"
-expected_tree = "c7b1d4a982f0e17dbfabb4dd91402a049e9c9d5a"
+expected_tree = "4ebebb996a17f0468890a9dd18b1ddfc3cd159f6"
 poc_test_commands = ["cargo test --locked --offline -p seal-protocol", "cargo test --locked --offline -p seal-test-host"]
 vizor_test_commands = ["cargo test --locked --offline --manifest-path rust/Cargo.toml --lib wallet::offline::", "cargo test --locked --offline --manifest-path rust/Cargo.toml --lib wallet::keystone::", "cargo test --locked --offline --manifest-path rust/Cargo.toml --lib wallet::keys::", "cargo test --locked --offline --manifest-path rust/Cargo.toml --lib api::voting::", "cargo test --locked --offline --manifest-path rust/Cargo.toml --lib api::voting_session::", "cargo test --locked --offline --manifest-path rust/Cargo.toml --lib wallet::sync::send::gift_card_input::"]
 
@@ -15,3 +15,7 @@ sha256 = "826917cddda1ac756d120356c743b9246c5dacc98b772316b05f23a23d6ffced"
 [[patches]]
 path = "patches/0002-feat-offline-persist-verified-accounts.patch"
 sha256 = "916821c441ee863f34e42ed4dcf1c1841674d3998aeed2a41ab352adf79a9fee"
+
+[[patches]]
+path = "patches/0003-feat-offline-own-account-scan-retirement.patch"
+sha256 = "8b8023f6422109444283ffb22617e7b723e806572a38d666679eec2ea5ea52ac"
