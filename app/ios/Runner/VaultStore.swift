@@ -42,10 +42,12 @@ enum IOSVaultFailure: Error, Equatable {
 protocol IOSVaultKeychain {
   func add(_ query: CFDictionary) -> OSStatus
   func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?)
+  func delete(_ query: CFDictionary) -> OSStatus
 }
 
 private struct IOSSystemVaultKeychain: IOSVaultKeychain {
   func add(_ query: CFDictionary) -> OSStatus { SecItemAdd(query, nil) }
+  func delete(_ query: CFDictionary) -> OSStatus { SecItemDelete(query) }
 
   func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
     var value: CFTypeRef?
@@ -94,6 +96,45 @@ enum IOSVaultQueries {
     query[kSecReturnAttributes as String] = true
     query[kSecUseAuthenticationContext as String] = context
     return query as CFDictionary
+  }
+
+  static func removal(context: LAContext) -> CFDictionary {
+    var query = identity()
+    query[kSecUseAuthenticationContext as String] = context
+    return query as CFDictionary
+  }
+}
+
+/// Called only after native destructive intent and exclusive custody admission.
+/// It never retrieves item data, authenticates a secret read or repairs a marker.
+enum IOSVaultRemoval {
+  static func perform(keychain: IOSVaultKeychain, expectations: IOSVaultExpectations) -> Result<Void, IOSVaultFailure> {
+    IOSVaultStorage.withLock {
+      do {
+        guard try expectations.read() else { return .failure(.missing) }
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        context.touchIDAuthenticationAllowableReuseDuration = 0
+        defer { context.invalidate() }
+        let status = keychain.delete(IOSVaultQueries.removal(context: context))
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw IOSVaultFailure.storage }
+        try requireAbsent(keychain)
+        // The installation expectation is the last persistent item removed.
+        try expectations.removeVerified()
+        guard try !expectations.read() else { throw IOSVaultFailure.storage }
+        try requireAbsent(keychain)
+        return .success(())
+      } catch { return .failure(.storage) }
+    }
+  }
+
+  private static func requireAbsent(_ keychain: IOSVaultKeychain) throws {
+    let context = LAContext()
+    context.interactionNotAllowed = true
+    context.touchIDAuthenticationAllowableReuseDuration = 0
+    defer { context.invalidate() }
+    let (status, result) = keychain.copy(IOSVaultQueries.inventory(context: context))
+    guard status == errSecItemNotFound, result == nil else { throw IOSVaultFailure.storage }
   }
 }
 
@@ -357,6 +398,10 @@ private final class IOSVaultStore {
     self.expectations = expectations
   }
   #endif
+
+  func removeConfirmed() -> Result<Void, IOSVaultFailure> {
+    IOSVaultRemoval.perform(keychain: keychain, expectations: expectations)
+  }
 
   // Called inside the foreground commit gate. This context cannot present UI.
   func addConfirmed(_ buffer: IOSNativeVaultBuffer) -> Result<IOSVaultReadResult, IOSVaultFailure> {
@@ -917,6 +962,27 @@ final class IOSVaultCoordinator {
     let released = admission.transition { sessions.reset() }
     if !released { lifetime.latchCleanupFault() }
     return released && !hasCleanupFault
+  }
+
+  /// Native modal final action only. Once accepted, the serial worker finishes
+  /// the removal attempt even across inactivity; it cannot be rolled back.
+  func removeConfirmedVault(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
+    precondition(Thread.isMainThread)
+    if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
+    guard resetNativeOwner(), let ticket = lifetime.reserve() else {
+      completion(.failure(hasCleanupFault ? .storage : .inactive)); return
+    }
+    lifetime.beginCleanup(ticket)
+    worker.async {
+      let result = self.store.removeConfirmed()
+      DispatchQueue.main.async {
+        let released: Bool
+        if case .success = result { released = true } else { released = false }
+        self.lifetime.finishCleanup(released: released)
+        self.notifyCleanupWaiters()
+        completion(self.hasCleanupFault ? .failure(.storage) : result)
+      }
+    }
   }
 
   @discardableResult

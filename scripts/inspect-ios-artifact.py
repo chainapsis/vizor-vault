@@ -40,11 +40,11 @@ def main():
             "testKeychain", "beforeCreateCommit", "beforeReviewDelivery", "beforeAddressDelivery", "beforeScanTransferDrain", "SyntheticVaultKeychain",
             "testMode", "testCapture", "setTestCapture", "testShieldVisible", "RecoveryTests",
             "testVault", "testPresentationSafe", "testCameraAuthorized", "NativeBridgeTestMessenger",
-            "testInventory", "testCapabilities", "testProtection", "testDirectory", "IOSVaultExpectationTestProtection", "SyntheticVaultFileProtection", "IOSAppE2E", "IOSAppE2EQrFactory", "IOSAppE2EQrView",
+            "testInventory", "testCapabilities", "testProtection", "testDirectory", "testBeforeRemoval", "IOSVaultExpectationTestProtection", "SyntheticVaultFileProtection", "IOSAppE2E", "IOSAppE2EQrFactory", "IOSAppE2EQrView",
         )), "Release must exclude synthetic custody adapters and race hooks"
         assert not any(name in path.read_bytes() for name in (
             b"IOSVaultExpectationTestProtection", b"SyntheticVaultFileProtection",
-            b"IOSAppE2EFileProtection", b"testProtection",
+            b"IOSAppE2EFileProtection", b"testProtection", b"testBeforeRemoval",
             b"Return corrupt fixture", b"corruptFixtureReads",
         )), "Release must exclude synthetic file-protection observations"
         counts = {symbol: sum(line.split()[-1] == symbol

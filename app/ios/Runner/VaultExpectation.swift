@@ -5,6 +5,7 @@ import Foundation
 protocol IOSVaultExpectations {
   func read() throws -> Bool
   func commitNew() throws
+  func removeVerified() throws
 }
 
 #if DEBUG
@@ -47,6 +48,7 @@ final class IOSFileVaultExpectations: IOSVaultExpectations {
 
   #if DEBUG
   private var testProtection: IOSVaultExpectationTestProtection?
+  var testBeforeRemoval: ((String) throws -> Void)?
   convenience init(testDirectory: URL, testProtection: IOSVaultExpectationTestProtection) {
     self.init(directory: testDirectory)
     self.testProtection = testProtection
@@ -173,5 +175,60 @@ final class IOSFileVaultExpectations: IOSVaultExpectations {
       guard try read() else { throw IOSVaultFailure.storage }
       // Never delete a published marker or Keychain item after uncertainty.
     } catch { throw IOSVaultFailure.storage }
+  }
+
+  /// Verify and unlink only the fixed, valid public marker from one held
+  /// directory. ENOENT alone proves absence; unknown I/O is never empty.
+  func removeVerified() throws {
+    #if DEBUG
+    try testBeforeRemoval?("open")
+    #endif
+    guard try read(), let descriptor = try openRead(directory) else { throw IOSVaultFailure.storage }
+    defer { close(descriptor) }
+    var held = stat()
+    guard fstat(descriptor, &held) == 0, held.st_mode & S_IFMT == S_IFDIR,
+          held.st_uid == getuid(), held.st_mode & 0o077 == 0
+    else { throw IOSVaultFailure.storage }
+    try verifyAttributes(directory)
+    let marker = openat(descriptor, "vault.expected", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    guard marker >= 0 else { throw IOSVaultFailure.storage }
+    defer { close(marker) }
+    var item = stat()
+    guard fstat(marker, &item) == 0, item.st_mode & S_IFMT == S_IFREG,
+          item.st_uid == getuid(), item.st_nlink == 1, item.st_mode & 0o077 == 0,
+          item.st_size == IOSVaultExpectationCodec.bytes
+    else { throw IOSVaultFailure.storage }
+    try verifyAttributes(path)
+    var bytes = Data(count: IOSVaultExpectationCodec.bytes)
+    let count = bytes.withUnsafeMutableBytes { Darwin.pread(marker, $0.baseAddress, $0.count, 0) }
+    guard count == bytes.count else { throw IOSVaultFailure.storage }
+    try IOSVaultExpectationCodec.validate(bytes)
+    #if DEBUG
+    try testBeforeRemoval?("unlink")
+    #endif
+    var currentDirectory = stat()
+    var currentItem = stat()
+    guard lstat(directory.path, &currentDirectory) == 0,
+          currentDirectory.st_dev == held.st_dev, currentDirectory.st_ino == held.st_ino,
+          fstatat(descriptor, "vault.expected", &currentItem, AT_SYMLINK_NOFOLLOW) == 0,
+          currentItem.st_dev == item.st_dev, currentItem.st_ino == item.st_ino,
+          unlinkat(descriptor, "vault.expected", 0) == 0
+    else { throw IOSVaultFailure.storage }
+    #if DEBUG
+    try testBeforeRemoval?("sync")
+    #endif
+    guard fsync(descriptor) == 0 else { throw IOSVaultFailure.storage }
+    #if DEBUG
+    try testBeforeRemoval?("absence")
+    #endif
+    let observation = fstatat(descriptor, "vault.expected", &currentItem, AT_SYMLINK_NOFOLLOW)
+    guard observation == -1, errno == ENOENT else { throw IOSVaultFailure.storage }
+    guard lstat(directory.path, &currentDirectory) == 0,
+          currentDirectory.st_dev == held.st_dev, currentDirectory.st_ino == held.st_ino
+    else { throw IOSVaultFailure.storage }
+    #if DEBUG
+    try testBeforeRemoval?("directory")
+    #endif
+    try verifyAttributes(directory)
   }
 }

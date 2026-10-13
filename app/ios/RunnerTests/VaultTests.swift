@@ -57,6 +57,13 @@ private final class SyntheticVaultKeychain: IOSVaultKeychain {
     self.record = record
     lock.unlock()
   }
+
+  func delete(_ query: CFDictionary) -> OSStatus {
+    lock.lock(); defer { lock.unlock() }
+    guard record != nil else { return errSecItemNotFound }
+    record = nil
+    return errSecSuccess
+  }
 }
 
 private final class SyntheticVaultExpectations: IOSVaultExpectations {
@@ -64,6 +71,9 @@ private final class SyntheticVaultExpectations: IOSVaultExpectations {
   var readFailure: IOSVaultFailure?
   var commitFailure = false
   var failAfterWrite = false
+  var removalFailure = false
+  var failAfterRemoval = false
+  var onRemoval: (() -> Void)?
   init(present: Bool = false) { self.present = present }
   func read() throws -> Bool {
     if let readFailure { throw readFailure }
@@ -73,6 +83,12 @@ private final class SyntheticVaultExpectations: IOSVaultExpectations {
     guard !present, !commitFailure else { throw IOSVaultFailure.storage }
     present = true
     if failAfterWrite { throw IOSVaultFailure.storage }
+  }
+  func removeVerified() throws {
+    onRemoval?()
+    guard present, !removalFailure else { throw IOSVaultFailure.storage }
+    present = false
+    if failAfterRemoval { throw IOSVaultFailure.storage }
   }
 }
 
@@ -102,6 +118,7 @@ private final class InventoryKeychain: IOSVaultKeychain {
   var copies = 0
   var contexts: [LAContext] = []
   func add(_ query: CFDictionary) -> OSStatus { XCTFail("Inventory cannot mutate Keychain"); return errSecParam }
+  func delete(_ query: CFDictionary) -> OSStatus { XCTFail("Inventory cannot remove custody"); return errSecParam }
   func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
     copies += 1
     let query = query as! [String: Any]
@@ -116,6 +133,46 @@ private final class InventoryKeychain: IOSVaultKeychain {
     XCTAssertEqual(context.touchIDAuthenticationAllowableReuseDuration, 0)
     contexts.append(context)
     return (status, result)
+  }
+}
+
+private final class RemovalKeychain: IOSVaultKeychain {
+  var present = true
+  var deleteStatus: OSStatus = errSecSuccess
+  var deleteNoop = false
+  var observationStatuses: [OSStatus] = []
+  var observationResult: CFTypeRef?
+  var events: [String] = []
+  var contexts: [LAContext] = []
+  let neighbor = Data("public-neighbor-fixture".utf8)
+
+  func add(_ query: CFDictionary) -> OSStatus { XCTFail("Removal cannot create custody"); return errSecParam }
+  private func check(_ query: CFDictionary, observing: Bool) {
+    let values = query as! [String: Any]
+    var keys = Set(IOSVaultQueries.identity().keys).union([kSecUseAuthenticationContext as String])
+    if observing { keys.formUnion([kSecMatchLimit as String, kSecReturnAttributes as String]) }
+    XCTAssertEqual(Set(values.keys), keys)
+    for (key, value) in IOSVaultQueries.identity() { XCTAssertEqual(values[key] as? NSObject, value as? NSObject) }
+    for key in [kSecReturnData, kSecReturnRef, kSecReturnPersistentRef, kSecValueData, kSecUseAuthenticationUI] {
+      XCTAssertNil(values[key as String])
+    }
+    let context = values[kSecUseAuthenticationContext as String] as! LAContext
+    XCTAssertTrue(context.interactionNotAllowed)
+    XCTAssertEqual(context.touchIDAuthenticationAllowableReuseDuration, 0)
+    XCTAssertFalse(contexts.contains { $0 === context })
+    contexts.append(context)
+  }
+  func delete(_ query: CFDictionary) -> OSStatus {
+    check(query, observing: false)
+    events.append("key-delete")
+    if deleteStatus == errSecSuccess && !deleteNoop { present = false }
+    return deleteStatus
+  }
+  func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
+    check(query, observing: true)
+    events.append("key-absence")
+    if !observationStatuses.isEmpty { return (observationStatuses.removeFirst(), observationResult) }
+    return present ? (errSecSuccess, [:] as CFDictionary) : (errSecItemNotFound, nil)
   }
 }
 
@@ -227,6 +284,233 @@ private final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger 
 }
 
 final class VaultTests: XCTestCase {
+  func testRemovalUsesExactNoninteractiveIdentityAndVerifiesCustodyBeforeMarker() {
+    let keychain = RemovalKeychain()
+    let marker = SyntheticVaultExpectations(present: true)
+    marker.onRemoval = { keychain.events.append("marker-delete"); XCTAssertFalse(keychain.present) }
+    XCTAssertNil(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure)
+    XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "marker-delete", "key-absence"])
+    XCTAssertEqual(keychain.contexts.count, 3)
+    XCTAssertFalse(marker.present)
+    XCTAssertEqual(keychain.neighbor, Data("public-neighbor-fixture".utf8))
+    keychain.events.removeAll()
+    XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure, .missing)
+    XCTAssertTrue(keychain.events.isEmpty)
+  }
+
+  func testRemovalPreservesExpectationForEveryKeychainDeleteOrAbsenceFailure() {
+    for status in [errSecAuthFailed, errSecInteractionNotAllowed, errSecNotAvailable, errSecUserCanceled, errSecDecode, errSecParam] {
+      let keychain = RemovalKeychain()
+      let marker = SyntheticVaultExpectations(present: true)
+      keychain.deleteStatus = status
+      XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure, .storage)
+      XCTAssertEqual(keychain.events, ["key-delete"])
+      XCTAssertTrue(marker.present)
+    }
+    for status in [errSecSuccess, errSecAuthFailed, errSecInteractionNotAllowed, errSecNotAvailable, errSecDecode, errSecParam] {
+      let keychain = RemovalKeychain()
+      let marker = SyntheticVaultExpectations(present: true)
+      keychain.observationStatuses = [status]
+      XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure, .storage)
+      XCTAssertEqual(keychain.events, ["key-delete", "key-absence"])
+      XCTAssertTrue(marker.present)
+    }
+    let keychain = RemovalKeychain()
+    let marker = SyntheticVaultExpectations(present: true)
+    keychain.observationStatuses = [errSecItemNotFound]
+    keychain.observationResult = [:] as CFDictionary
+    XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure, .storage)
+    XCTAssertTrue(marker.present)
+  }
+
+  func testRemovalRefusesMalformedExpectationAndUnconfirmedDeletionWithoutReadingSecrets() {
+    for failure in [IOSVaultFailure.corrupt, .unavailable, .storage] {
+      let keychain = RemovalKeychain()
+      let marker = SyntheticVaultExpectations(present: true)
+      marker.readFailure = failure
+      XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure, .storage)
+      XCTAssertTrue(keychain.events.isEmpty)
+      XCTAssertTrue(marker.present)
+    }
+    let keychain = RemovalKeychain()
+    let marker = SyntheticVaultExpectations(present: true)
+    keychain.deleteNoop = true
+    XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure, .storage)
+    XCTAssertTrue(keychain.present)
+    XCTAssertTrue(marker.present)
+  }
+
+  func testExplicitRemovalCanFinishMissingCustodyButNeverRepairsAnAbsentMarker() {
+    let keychain = RemovalKeychain()
+    let marker = SyntheticVaultExpectations(present: true)
+    keychain.present = false
+    keychain.deleteStatus = errSecItemNotFound
+    XCTAssertNil(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure)
+    XCTAssertFalse(marker.present)
+    let orphan = RemovalKeychain()
+    XCTAssertEqual(IOSVaultRemoval.perform(keychain: orphan, expectations: marker).failure, .missing)
+    XCTAssertTrue(orphan.present)
+    XCTAssertTrue(orphan.events.isEmpty)
+  }
+
+  func testRemovalCannotReportSuccessAfterMarkerOrFinalAbsenceFailure() {
+    for afterUnlink in [false, true] {
+      let keychain = RemovalKeychain()
+      let marker = SyntheticVaultExpectations(present: true)
+      marker.removalFailure = !afterUnlink
+      marker.failAfterRemoval = afterUnlink
+      XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure, .storage)
+      XCTAssertFalse(keychain.present)
+      XCTAssertEqual(marker.present, !afterUnlink)
+      XCTAssertEqual(keychain.events, ["key-delete", "key-absence"])
+    }
+    let keychain = RemovalKeychain()
+    let marker = SyntheticVaultExpectations(present: true)
+    keychain.observationStatuses = [errSecItemNotFound, errSecNotAvailable]
+    XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure, .storage)
+    XCTAssertFalse(marker.present)
+  }
+
+  func testFileRemovalDeletesOnlyTheValidFixedMarkerAndNeverCreatesStorage() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = root.appendingPathComponent("vault", isDirectory: true)
+    let protection = SyntheticVaultFileProtection()
+    let marker = IOSFileVaultExpectations(testDirectory: directory, testProtection: protection)
+    XCTAssertThrowsError(try marker.removeVerified())
+    XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
+    try marker.commitNew()
+    let neighbor = directory.appendingPathComponent("neighbor")
+    try Data("neighbor-fixture".utf8).write(to: neighbor)
+    try marker.removeVerified()
+    XCTAssertFalse(try marker.read())
+    XCTAssertEqual(try Data(contentsOf: neighbor), Data("neighbor-fixture".utf8))
+    XCTAssertThrowsError(try marker.removeVerified())
+  }
+
+  func testFileRemovalFailureCutsNeverClaimSuccessAndPreserveNeighbors() throws {
+    for stage in ["open", "unlink", "sync", "absence", "directory"] {
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let protection = SyntheticVaultFileProtection()
+      let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"), testProtection: protection)
+      try marker.commitNew()
+      let neighbor = marker.directory.appendingPathComponent("neighbor")
+      try Data("neighbor-fixture".utf8).write(to: neighbor)
+      var reached = false
+      marker.testBeforeRemoval = { step in
+        if step == stage { reached = true; throw IOSVaultFailure.storage }
+      }
+      XCTAssertThrowsError(try marker.removeVerified())
+      XCTAssertTrue(reached)
+      XCTAssertEqual(try marker.read(), ["open", "unlink"].contains(stage))
+      XCTAssertEqual(try Data(contentsOf: neighbor), Data("neighbor-fixture".utf8))
+    }
+  }
+
+  func testFileRemovalRefusesCorruptRelaxedLinkedOrSpecialMarkers() throws {
+    for variant in ["corrupt", "mode", "hardlink", "symlink", "fifo", "directory", "protection", "backup"] {
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let protection = SyntheticVaultFileProtection()
+      let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"), testProtection: protection)
+      try marker.commitNew()
+      let path = marker.directory.appendingPathComponent("vault.expected")
+      let neighbor = marker.directory.appendingPathComponent("neighbor")
+      try Data("neighbor-fixture".utf8).write(to: neighbor)
+      switch variant {
+      case "corrupt": try Data(repeating: 0, count: 16).write(to: path)
+      case "mode": XCTAssertEqual(chmod(path.path, 0o644), 0)
+      case "hardlink": XCTAssertEqual(link(path.path, marker.directory.appendingPathComponent("alias").path), 0)
+      case "symlink": XCTAssertEqual(unlink(path.path), 0); XCTAssertEqual(symlink(neighbor.path, path.path), 0)
+      case "fifo": XCTAssertEqual(unlink(path.path), 0); XCTAssertEqual(mkfifo(path.path, 0o600), 0)
+      case "directory": XCTAssertEqual(unlink(path.path), 0); XCTAssertEqual(mkdir(path.path, 0o700), 0)
+      case "protection": try protection.remove(path)
+      default:
+        var url = path; var values = URLResourceValues(); values.isExcludedFromBackup = false
+        try url.setResourceValues(values)
+      }
+      XCTAssertThrowsError(try marker.removeVerified())
+      var info = stat()
+      XCTAssertEqual(lstat(path.path, &info), 0)
+      XCTAssertEqual(try Data(contentsOf: neighbor), Data("neighbor-fixture".utf8))
+    }
+  }
+
+  func testConfirmedRemovalDrainsAcrossBackgroundAndRejectsReentrantUse() {
+    let keychain = RemovalKeychain()
+    let marker = SyntheticVaultExpectations(present: true)
+    let entered = expectation(description: "removal entered")
+    let finished = expectation(description: "removal finished")
+    let cancelled = expectation(description: "cancel joined removal drain")
+    let drain = DispatchSemaphore(value: 0)
+    marker.onRemoval = { entered.fulfill(); _ = drain.wait(timeout: .now() + 8) }
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
+    onMain {
+      coordinator.didBecomeActive()
+      coordinator.removeConfirmedVault { result in
+        XCTAssertNil(result.failure); XCTAssertFalse(coordinator.isBusy); finished.fulfill()
+      }
+    }
+    wait(for: [entered], timeout: 8)
+    onMain {
+      XCTAssertTrue(coordinator.isBusy)
+      coordinator.removeConfirmedVault { XCTAssertEqual($0.failure, .busy) }
+      coordinator.exportAccount { XCTAssertEqual($0.failure, .busy) }
+      coordinator.didEnterBackground()
+      coordinator.cancel { XCTAssertNil($0.failure); cancelled.fulfill() }
+      XCTAssertTrue(coordinator.isBusy)
+    }
+    drain.signal()
+    wait(for: [finished, cancelled], timeout: 8)
+    XCTAssertFalse(marker.present)
+    XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence"])
+    onMain { coordinator.didBecomeActive() }
+    XCTAssertNil(export(coordinator, expected: .custodyMissing))
+  }
+
+  func testRemovalFailureLatchesCoordinatorClosedEvenIfPublicStorageAppearsEmpty() {
+    let keychain = RemovalKeychain()
+    let marker = SyntheticVaultExpectations(present: true)
+    marker.failAfterRemoval = true
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
+    let finished = expectation(description: "failed removal drained")
+    onMain {
+      coordinator.didBecomeActive()
+      coordinator.removeConfirmedVault { result in
+        XCTAssertEqual(result.failure, .storage); XCTAssertTrue(coordinator.hasCleanupFault); finished.fulfill()
+      }
+    }
+    wait(for: [finished], timeout: 8)
+    XCTAssertFalse(keychain.present)
+    XCTAssertFalse(marker.present)
+    let events = keychain.events
+    onMain {
+      coordinator.didEnterBackground(); coordinator.didBecomeActive()
+      coordinator.removeConfirmedVault { XCTAssertEqual($0.failure, .storage) }
+      coordinator.exportAccount { XCTAssertEqual($0.failure, .storage) }
+    }
+    XCTAssertEqual(keychain.events, events)
+  }
+
+  func testAcceptedRemovalWithoutExpectationReportsTerminalStorageFailure() {
+    let keychain = RemovalKeychain()
+    let marker = SyntheticVaultExpectations()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
+    let finished = expectation(description: "missing expectation removal failed closed")
+    onMain {
+      coordinator.didBecomeActive()
+      coordinator.removeConfirmedVault { result in
+        XCTAssertEqual(result.failure, .storage)
+        XCTAssertTrue(coordinator.hasCleanupFault)
+        finished.fulfill()
+      }
+    }
+    wait(for: [finished], timeout: 8)
+    XCTAssertTrue(keychain.events.isEmpty)
+    XCTAssertTrue(keychain.present)
+  }
+
   private func receiveCases() -> [[String: Any]] {
     let document = try! JSONSerialization.jsonObject(with: fixture("receive-addresses", "json")) as! [String: Any]
     let cases = document["cases"] as! [[String: Any]]

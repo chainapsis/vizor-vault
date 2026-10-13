@@ -171,6 +171,8 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   private var creationCount = 0
   private var readCount = 0
   private var corruptReadCount = 0
+  private var removalCount = 0
+  var removals: Int { lock.lock(); defer { lock.unlock() }; return removalCount }
   var creations: Int { lock.lock(); defer { lock.unlock() }; return creationCount }
   var reads: Int { lock.lock(); defer { lock.unlock() }; return readCount }
   var corruptReads: Int { lock.lock(); defer { lock.unlock() }; return corruptReadCount }
@@ -221,6 +223,19 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
       return (status, invalid as CFData)
     }
     return status == errSecSuccess ? (status, data as CFData) : (status, nil)
+  }
+
+  func delete(_ query: CFDictionary) -> OSStatus {
+    let values = query as! [String: Any]
+    precondition(Set(values.keys) == Set(IOSVaultQueries.identity().keys).union([kSecUseAuthenticationContext as String]))
+    precondition(IOSVaultQueries.identity().allSatisfy { (values[$0.key] as? NSObject)?.isEqual($0.value) == true })
+    let context = values[kSecUseAuthenticationContext as String] as! LAContext
+    precondition(context.interactionNotAllowed && context.touchIDAuthenticationAllowableReuseDuration == 0)
+    lock.lock(); defer { lock.unlock() }
+    removalCount += 1
+    guard record != nil else { return errSecItemNotFound }
+    record = nil; metadata = nil
+    return errSecSuccess
   }
 }
 

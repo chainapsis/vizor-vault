@@ -100,6 +100,17 @@ STORAGE_TESTS = [f"VaultTests/{name}()" for name in (
     "testSemanticProtectedRecordCorruptionStopsEveryPurposeBeforeNativeUse",
     "testGenericNativeRejectionAfterValidProtectedReadIsNeverCustodyCorruption",
     "testNativeAddressStatusOneDoesNotClassifyValidCustodyAsCorrupt",
+    "testRemovalUsesExactNoninteractiveIdentityAndVerifiesCustodyBeforeMarker",
+    "testRemovalPreservesExpectationForEveryKeychainDeleteOrAbsenceFailure",
+    "testRemovalRefusesMalformedExpectationAndUnconfirmedDeletionWithoutReadingSecrets",
+    "testExplicitRemovalCanFinishMissingCustodyButNeverRepairsAnAbsentMarker",
+    "testRemovalCannotReportSuccessAfterMarkerOrFinalAbsenceFailure",
+    "testFileRemovalDeletesOnlyTheValidFixedMarkerAndNeverCreatesStorage",
+    "testFileRemovalFailureCutsNeverClaimSuccessAndPreserveNeighbors",
+    "testFileRemovalRefusesCorruptRelaxedLinkedOrSpecialMarkers",
+    "testConfirmedRemovalDrainsAcrossBackgroundAndRejectsReentrantUse",
+    "testRemovalFailureLatchesCoordinatorClosedEvenIfPublicStorageAppearsEmpty",
+    "testAcceptedRemovalWithoutExpectationReportsTerminalStorageFailure",
 )]
 
 
