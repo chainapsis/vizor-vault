@@ -268,7 +268,9 @@ final class IOSQrCameraRegistration {
         result(true)
       case .notDetermined:
         AVCaptureDevice.requestAccess(for: .video) { granted in
-          DispatchQueue.main.async { result(granted && bridge.canRequestCameraPermission) }
+          // Permission is an OS result, not foreground admission. Flutter waits
+          // for resume; protected start checks custody and scene safety again.
+          DispatchQueue.main.async { result(granted) }
         }
       case .denied, .restricted:
         result(false)
