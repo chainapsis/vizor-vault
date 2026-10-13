@@ -132,6 +132,15 @@ def verify_native_address_captures(captures):
     return captures
 
 
+def verify_custody_fault_cases(cases):
+    if not isinstance(cases, dict) or set(cases) != {"schema", "syntheticOnly", "fault", "custodyRetained", "cases"}:
+        raise RuntimeError("Invalid custody-fault UI evidence")
+    if cases["schema"] != "seal.custody-fault-ui.v1" or cases["syntheticOnly"] is not True or cases["custodyRetained"] is not True:
+        raise RuntimeError("Missing synthetic scope or custody preservation")
+    if cases["fault"] != "corrupt" or cases["cases"] != ["protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide", "exposureGuide", "background", "back"]:
+        raise RuntimeError("Missing or reordered custody-fault UI cases")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True, help="task-owned emulator-NNNN serial")
@@ -256,6 +265,12 @@ def main():
             raise RuntimeError("Incomplete or expanded native phrase-viewing evidence")
         (output / "phrase-cases.json").write_text(json.dumps(expected_phrase, indent=2) + "\n")
         (output / "phrase-view.png").write_bytes(decode_capture_packets(raw, 1, "phraseView"))
+        fault_capture = re.search(r"^INSTRUMENTATION_RESULT: flutterCustodyFaultCases=([^\r\n]+)$", raw, re.MULTILINE)
+        if fault_capture is None or len(fault_capture[1]) > 2048:
+            raise RuntimeError("Missing or oversized custody-fault UI evidence")
+        fault_cases = json.loads(fault_capture[1])
+        verify_custody_fault_cases(fault_cases)
+        (output / "custody-fault-cases.json").write_text(json.dumps(fault_cases, indent=2) + "\n")
         address_capture = re.search(r"^INSTRUMENTATION_RESULT: flutterAddressCaptures=([^\r\n]+)$", raw, re.MULTILINE)
         if address_capture is None or len(address_capture[1]) > 4096:
             raise RuntimeError("Missing or oversized native receive-address capture")
@@ -310,6 +325,9 @@ def main():
                                "full canonical address and fixed profile shown before hidden ACK and locked Home"]
         report["addressCaptures"] = str((output / "address-captures.json").relative_to(ROOT))
         report["phraseCaptures"] = str((output / "phrase-cases.json").relative_to(ROOT))
+        report["custodyFaultCases"] = str((output / "custody-fault-cases.json").relative_to(ROOT))
+        report["verified"] += ["authenticated test-fixture ciphertext tag corruption blocks protected actions without erasing custody",
+                               "typed storage fault has no public retry; distinct device-fault and phrase-exposure guidance survives background and Back"]
         report["verified"] += ["explicit phrase warning and acknowledgement before synthetic native authentication",
                                "actual direct JNI phrase retrieval and six native words on each of four pages",
                                "native hide/back and actual emulator Home/background/return cleanup before Flutter completion",

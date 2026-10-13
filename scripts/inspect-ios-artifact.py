@@ -45,6 +45,7 @@ def main():
         assert not any(name in path.read_bytes() for name in (
             b"IOSVaultExpectationTestProtection", b"SyntheticVaultFileProtection",
             b"IOSAppE2EFileProtection", b"testProtection",
+            b"Return corrupt fixture", b"corruptFixtureReads",
         )), "Release must exclude synthetic file-protection observations"
         counts = {symbol: sum(line.split()[-1] == symbol
                   for line in symbols.splitlines() if line.split()) for symbol in expected_symbols}

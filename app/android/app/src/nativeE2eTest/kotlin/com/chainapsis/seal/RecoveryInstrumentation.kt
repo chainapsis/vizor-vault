@@ -143,6 +143,8 @@ class RecoveryInstrumentation : Instrumentation() {
             await { !activity.nativeVault.isBusy }
             check(response!!.all { it == 0.toByte() })
 
+            if (appFlow) verifyCustodyFaultNavigation(activity, report)
+
             // Only the isolated test package's public fixture state is removed.
             // A failed owned-key cleanup must block another draft at presentation.
             mainNow {
@@ -293,7 +295,7 @@ class RecoveryInstrumentation : Instrumentation() {
         report.putBoolean("flutterAccountFlow", true)
     }
 
-    private fun flutterNode(label: String): AccessibilityNodeInfo? {
+    private fun flutterNode(label: String, action: Boolean = false): AccessibilityNodeInfo? {
         val root = uiAutomation.rootInActiveWindow ?: return null
         fun matches(node: AccessibilityNodeInfo): Boolean {
             if (node.text?.toString() == label) return true
@@ -301,8 +303,18 @@ class RecoveryInstrumentation : Instrumentation() {
             // Android joins a Flutter label and its semantic state with a comma.
             return description.lineSequence().any { it == label } || description.startsWith("$label, ")
         }
+        fun hasAction(node: AccessibilityNodeInfo): Boolean {
+            var target: AccessibilityNodeInfo? = node
+            while (target != null) {
+                if (target.isVisibleToUser && target.isEnabled && target.isClickable) return true
+                target = target.parent
+            }
+            return false
+        }
         fun visit(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-            if (matches(node)) return node
+            // Headings and tabs may share a label. Actions must select an
+            // enabled clickable target rather than the first matching heading.
+            if (matches(node) && (!action || hasAction(node))) return node
             repeat(node.childCount) { node.getChild(it)?.let { child -> visit(child)?.let { found -> return found } } }
             return null
         }
@@ -579,6 +591,50 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("wordCounts", org.json.JSONArray(listOf(6, 6, 6, 6))).put("callbackOrder", org.json.JSONArray(callbacks)).toString())
     }
 
+    private fun verifyCustodyFaultNavigation(activity: E2EMainActivity, report: Bundle) {
+        stage = "Flutter protected ciphertext corruption and recovery guidance"
+        // Direct component prompts are outside Flutter's private-operation
+        // state and can leave a public unavailable observation. Resolve it
+        // through the real public retry before starting this app-owned intent.
+        if (flutterNode("Inspect storage again") != null) clickFlutter("Inspect storage again")
+        clickFlutter("Security")
+        awaitFlutter("Vault stored on this phone")
+        val path = activity.testRoot.resolve("vault/vault.bin")
+        val corrupted = Files.readAllBytes(path)
+        corrupted[corrupted.lastIndex] = (corrupted.last().toInt() xor 1).toByte()
+        Files.write(path, corrupted)
+        java.nio.channels.FileChannel.open(path, java.nio.file.StandardOpenOption.WRITE).use { it.force(true) }
+        mainNow { check(activity.inspectNativeInventory().state == VaultInventoryState.LOCKED) }
+        clickFlutter("View recovery words")
+        clickFlutter("I am in a private place and will keep these words secret")
+        clickFlutter("Authenticate to view words")
+        allow(activity)
+        awaitFlutter("Vault data could not be validated")
+        mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
+        check(flutterNode("Inspect storage again") == null)
+        check(flutterNode("Create vault") == null)
+        clickFlutter("Review recovery steps")
+        awaitFlutter("Recover on another signer")
+        clickFlutter("My recovery words may be exposed")
+        awaitFlutter("Protect a fresh wallet")
+        check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
+        await { !activity.hasWindowFocus() }
+        targetContext.startActivity(Intent(targetContext, E2EMainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        await { activity.hasWindowFocus() }
+        awaitFlutter("Protect a fresh wallet")
+        clickFlutter("Back to storage status")
+        awaitFlutter("Vault data could not be validated")
+        check(flutterNode("Inspect storage again") == null)
+        check(Files.readAllBytes(path).contentEquals(corrupted))
+        check(Files.exists(path.parent.resolve("vault.expected")) && activity.testKeys.contains())
+        corrupted.fill(0)
+        report.putString("flutterCustodyFaultCases", JSONObject().put("schema", "seal.custody-fault-ui.v1")
+            .put("syntheticOnly", true).put("fault", "corrupt")
+            .put("cases", org.json.JSONArray(listOf("protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide", "exposureGuide", "background", "back")))
+            .put("custodyRetained", true).toString())
+    }
+
     private fun publicScreenshot(qrPrefix: String? = null, checkStatusContrast: Boolean = false): Bitmap {
         repeat(30) {
             val image = uiAutomation.takeScreenshot()
@@ -655,7 +711,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun clickFlutter(label: String) {
         stage = "Flutter action: $label"
         repeat(40) {
-            var node = flutterNode(label)
+            var node = flutterNode(label, action = true)
             if (node?.isVisibleToUser == true) {
                 while (node != null) {
                     if (node.isEnabled && node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {

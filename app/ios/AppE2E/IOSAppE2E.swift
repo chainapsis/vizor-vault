@@ -33,6 +33,9 @@ enum IOSAppE2E {
   static let keychain = IOSAppE2EKeychain()
   private static var captures: [[String: Any]] = []
   private static var addressCaptures: [[String: Any]] = []
+  private static var postFaultObservations = 0
+  private static var postFaultCustody: [String: Any] = [:]
+  private static var activityObserver: NSObjectProtocol?
   private static let evidence = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("seal-app-e2e-evidence.json")
   private static let signedResponse = evidence.deletingLastPathComponent()
@@ -54,6 +57,21 @@ enum IOSAppE2E {
     let expectations = IOSFileVaultExpectations(testDirectory: directory, testProtection: IOSAppE2EFileProtection())
     captures = []
     addressCaptures = []
+    postFaultObservations = 0
+    postFaultCustody = [:]
+    if let activityObserver { NotificationCenter.default.removeObserver(activityObserver) }
+    activityObserver = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
+      object: nil, queue: .main) { _ in
+        guard keychain.corruptReads == 1 else { return }
+        // Reinspect actual fixture storage after each post-fault app return.
+        // The UI test returns once in guidance and again after Back to storage.
+        let inventory = IOSVaultInventory.inspect(keychain: keychain, expectations: expectations)
+        postFaultObservations += 1
+        postFaultCustody = ["inspections": postFaultObservations, "inventory": inventory.rawValue,
+          "expectationPresent": (try? expectations.read()) == true,
+          "recordIsCorruptFixture": keychain.hasCorruptFixture]
+        writeEvidence()
+      }
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: expectations, admission: admission, sessions: IOSAppE2ESessions())
     return NativeBridge(testVault: coordinator, admission: admission,
@@ -118,6 +136,8 @@ enum IOSAppE2E {
     let bytes = try! JSONSerialization.data(withJSONObject: [
       "schema": "seal.ios-app-review.v1", "captures": captures, "addressCaptures": addressCaptures,
       "nativeCreations": keychain.creations, "protectedReads": keychain.reads,
+      "corruptFixtureReads": keychain.corruptReads,
+      "postFaultCustody": postFaultCustody,
       "cameraAuthorization": AVCaptureDevice.authorizationStatus(for: .video).rawValue,
     ], options: [.sortedKeys])
     precondition(bytes.count <= 256 * 1024)
@@ -150,8 +170,14 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   private var metadata: [String: Any]?
   private var creationCount = 0
   private var readCount = 0
+  private var corruptReadCount = 0
   var creations: Int { lock.lock(); defer { lock.unlock() }; return creationCount }
   var reads: Int { lock.lock(); defer { lock.unlock() }; return readCount }
+  var corruptReads: Int { lock.lock(); defer { lock.unlock() }; return corruptReadCount }
+  var hasCorruptFixture: Bool {
+    lock.lock(); defer { lock.unlock() }
+    return record?.count == 80 && record?.allSatisfy({ $0 == 255 }) == true
+  }
 
   func add(_ query: CFDictionary) -> OSStatus {
     lock.lock(); defer { lock.unlock() }
@@ -185,7 +211,15 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     }
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
     precondition(!Thread.isMainThread && !context.interactionNotAllowed && context.touchIDAuthenticationAllowableReuseDuration == 0)
-    let status = IOSAppE2EAuthentication().authorize()
+    let (status, corruptFixture) = IOSAppE2EAuthentication().authorize()
+    if status == errSecSuccess && corruptFixture {
+      // Persistent semantic corruption of this excluded public fixture only.
+      // Metadata remains valid so public inventory cannot validate the record.
+      let invalid = Data(repeating: 255, count: 80)
+      lock.lock(); record = invalid; corruptReadCount += 1; lock.unlock()
+      DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
+      return (status, invalid as CFData)
+    }
     return status == errSecSuccess ? (status, data as CFData) : (status, nil)
   }
 }
@@ -195,10 +229,11 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
 private final class IOSAppE2EAuthentication {
   private let condition = NSCondition()
   private var status: OSStatus?
+  private var corruptFixture = false
   private weak var alert: UIAlertController?
   private var observer: NSObjectProtocol?
 
-  func authorize() -> OSStatus {
+  func authorize() -> (OSStatus, Bool) {
     DispatchQueue.main.async {
       let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         .first { $0.activationState == .foregroundActive }
@@ -211,6 +246,7 @@ private final class IOSAppE2EAuthentication {
       let alert = UIAlertController(title: "Synthetic key access",
         message: "Public test fixture only. This is not OS authentication.", preferredStyle: .alert)
       alert.addAction(UIAlertAction(title: "Allow", style: .default) { _ in self.finish(errSecSuccess) })
+      alert.addAction(UIAlertAction(title: "Return corrupt fixture", style: .destructive) { _ in self.finish(errSecSuccess, corruptFixture: true) })
       alert.addAction(UIAlertAction(title: "Deny", style: .cancel) { _ in self.finish(errSecUserCanceled) })
       self.alert = alert
       self.observer = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,
@@ -221,16 +257,17 @@ private final class IOSAppE2EAuthentication {
     let deadline = Date().addingTimeInterval(40)
     while status == nil && condition.wait(until: deadline) {}
     let result = status ?? errSecUserCanceled
+    let corrupted = corruptFixture
     condition.unlock()
     DispatchQueue.main.async {
       if let observer = self.observer { NotificationCenter.default.removeObserver(observer) }
       self.alert?.dismiss(animated: false)
     }
-    return result
+    return (result, corrupted)
   }
 
-  private func finish(_ value: OSStatus) {
-    condition.lock(); if status == nil { status = value }; condition.signal(); condition.unlock()
+  private func finish(_ value: OSStatus, corruptFixture: Bool = false) {
+    condition.lock(); if status == nil { status = value; self.corruptFixture = corruptFixture }; condition.signal(); condition.unlock()
   }
 }
 

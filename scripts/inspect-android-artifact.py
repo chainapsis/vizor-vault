@@ -182,6 +182,7 @@ def main():
                 b"E2EMainActivity", b"E2EVaultKeys", b"E2EVaultAuthenticator",
                 b"E2EReviewQrViewFactory", b"E2EReviewQrView", b"E2EReviewCaptures", b"E2EAddressCaptures",
                 b"RecoveryInstrumentation", b"Synthetic key access", b"e2e-recovery",
+                b"seal.custody-fault-ui.v1", b"flutterCustodyFaultCases",
                 b"observeAccountDisplay", b"publicAccountDisplay", b"accountQr",
             )
         )

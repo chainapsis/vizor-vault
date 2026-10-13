@@ -74,14 +74,24 @@ def verify_test_result(summary, tests, simulator):
 
 
 def verify_native_evidence(evidence):
-    if set(evidence) != {"schema", "captures", "addressCaptures", "nativeCreations", "protectedReads", "cameraAuthorization"} or evidence["schema"] != "seal.ios-app-review.v1":
+    if set(evidence) != {"schema", "captures", "addressCaptures", "nativeCreations", "protectedReads", "corruptFixtureReads", "postFaultCustody", "cameraAuthorization"} or evidence["schema"] != "seal.ios-app-review.v1":
         raise RuntimeError("Invalid iOS app evidence schema")
-    for key, value in {"nativeCreations": 1, "protectedReads": 13, "cameraAuthorization": 3}.items():
+    for key, value in {"nativeCreations": 1, "protectedReads": 14, "corruptFixtureReads": 1, "cameraAuthorization": 3}.items():
         if type(evidence[key]) is not int or evidence[key] != value:
             raise RuntimeError("Expected native creation, fresh protected reads and authorized camera")
+    verify_post_fault_custody(evidence["postFaultCustody"])
     checkers = runpy.run_path(str(ROOT / "scripts/verify-android-recovery.py"))
     checkers["verify_native_review_captures"](evidence["captures"])
     checkers["verify_native_address_captures"](evidence["addressCaptures"])
+
+
+def verify_post_fault_custody(receipt):
+    if not isinstance(receipt, dict) or set(receipt) != {"inspections", "inventory", "expectationPresent", "recordIsCorruptFixture"}:
+        raise RuntimeError("Invalid post-guidance custody inspection")
+    if type(receipt["inspections"]) is not int or receipt["inspections"] != 2 or receipt["inventory"] != "locked":
+        raise RuntimeError("Expected fresh custody observations after guidance and Back")
+    if receipt["expectationPresent"] is not True or receipt["recordIsCorruptFixture"] is not True:
+        raise RuntimeError("Fault guidance removed or replaced synthetic custody")
 
 
 def verify_phrase_cases(cases):
@@ -197,6 +207,13 @@ def main():
     phrase_cases = export_attachment(result, REQUIRED_TEST, "*app-phrase-cases*", 4096)
     verify_phrase_cases(json.loads(phrase_cases))
     (current / "phrase-cases.json").write_bytes(phrase_cases)
+    fault_cases = export_attachment(result, REQUIRED_TEST, "*app-custody-fault-cases*", 4096)
+    runpy.run_path(str(ROOT / "scripts/verify-android-recovery.py"))["verify_custody_fault_cases"](json.loads(fault_cases))
+    (current / "custody-fault-cases.json").write_bytes(fault_cases)
+    fault_pixels = export_attachment(result, REQUIRED_TEST, "*app-custody-fault-view*", 16 * 1024 * 1024)
+    if not fault_pixels.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise RuntimeError("Custody-fault app capture is not PNG")
+    (current / "custody-fault.png").write_bytes(fault_pixels)
     run(["swift", ROOT / "scripts/decode-qr-raster.swift", signed_qr], timeout=180)
     run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-response-frames",
          signed_qr / "decoded-frames.json", app_response], timeout=180)
@@ -226,6 +243,10 @@ def main():
                            "Done, hide and actual Simulator Home/background/return conceal words before closure"]
     report["phraseCaptureSha256"] = hashlib.sha256(phrase_pixels).hexdigest()
     report["phraseCases"] = str((current / "phrase-cases.json").relative_to(ROOT))
+    report["custodyFaultCases"] = str((current / "custody-fault-cases.json").relative_to(ROOT))
+    report["custodyFaultCaptureSha256"] = hashlib.sha256(fault_pixels).hexdigest()
+    report["verified"] += ["central protected-record validation rejects one persistent corrupt public fixture while metadata remains valid",
+                           "typed storage fault has no public retry; distinct device-fault and phrase-exposure guidance survives background and Back"]
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     print("iOS Flutter recovery, account, review and signing/response QR passed; synthetic custody and injected UR frames only.")
     print(f"Evidence: {output / 'report.json'}")

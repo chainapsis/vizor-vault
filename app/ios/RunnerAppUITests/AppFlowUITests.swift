@@ -157,6 +157,29 @@ final class AppFlowUITests: XCTestCase {
     let record = XCTAttachment(data: phraseCases, uniformTypeIdentifier: "public.json")
     record.name = "app-phrase-cases.json"; record.lifetime = .keepAlways; add(record)
     tap("Close phrase viewing"); wait("Security")
+    tap("View recovery words"); tap(consent); tap("Authenticate to view words")
+    authenticate("Return corrupt fixture")
+    wait("Vault data could not be validated")
+    XCTAssertFalse(element("Your recovery words").exists)
+    XCTAssertFalse(element("Inspect storage again").exists)
+    XCTAssertFalse(element("Create vault").exists)
+    let faultScreenshot = XCTAttachment(screenshot: app.screenshot())
+    faultScreenshot.name = "app-custody-fault-view.png"; faultScreenshot.lifetime = .keepAlways; add(faultScreenshot)
+    tap("Review recovery steps"); wait("Recover on another signer")
+    tap("My recovery words may be exposed"); wait("Protect a fresh wallet")
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
+    app.activate(); wait("Protect a fresh wallet")
+    tap("Back to storage status"); wait("Vault data could not be validated")
+    XCTAssertFalse(element("Inspect storage again").exists)
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
+    app.activate(); wait("Vault data could not be validated")
+    let faultCases = try JSONSerialization.data(withJSONObject: ["schema": "seal.custody-fault-ui.v1",
+      "syntheticOnly": true, "fault": "corrupt", "custodyRetained": true,
+      "cases": ["protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide", "exposureGuide", "background", "back"]], options: [.sortedKeys])
+    let faultRecord = XCTAttachment(data: faultCases, uniformTypeIdentifier: "public.json")
+    faultRecord.name = "app-custody-fault-cases.json"; faultRecord.lifetime = .keepAlways; add(faultRecord)
   }
 
   private func word(_ last: Bool) {

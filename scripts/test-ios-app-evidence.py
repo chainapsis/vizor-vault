@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import runpy
 import unittest
+from unittest.mock import patch
 
 LANE = runpy.run_path(str(Path(__file__).with_name("verify-ios-app.py")))
 ADDRESS_LANE = runpy.run_path(str(Path(__file__).with_name("verify-android-recovery.py")))
@@ -63,13 +64,40 @@ class AppEvidenceTests(unittest.TestCase):
 
     def test_wrong_or_boolean_custody_counts_are_rejected_before_capture_verification(self):
         evidence = {"schema": "seal.ios-app-review.v1", "captures": [], "addressCaptures": [], "nativeCreations": True,
-                    "protectedReads": 13, "cameraAuthorization": 3}
+                    "protectedReads": 14, "corruptFixtureReads": 1, "cameraAuthorization": 3,
+                    "postFaultCustody": {"inspections": 2, "inventory": "locked", "expectationPresent": True, "recordIsCorruptFixture": True}}
         for key, value in (("nativeCreations", True), ("nativeCreations", 0),
-                           ("protectedReads", True), ("protectedReads", 12), ("protectedReads", 14),
+                           ("protectedReads", True), ("protectedReads", 13), ("protectedReads", 15),
+                           ("corruptFixtureReads", True), ("corruptFixtureReads", 0), ("corruptFixtureReads", 2),
                            ("cameraAuthorization", True), ("cameraAuthorization", 0)):
             invalid = {**evidence, "nativeCreations": 1, key: value}
-            with self.subTest(key=key, value=value), self.assertRaises(RuntimeError):
+            with self.subTest(key=key, value=value), patch.object(runpy, "run_path", side_effect=AssertionError("Count rejection must precede capture verification")), self.assertRaises(RuntimeError):
                 LANE["verify_native_evidence"](invalid)
+
+    def test_post_guidance_custody_requires_real_boolean_presence_and_two_fresh_inspections(self):
+        valid = {"inspections": 2, "inventory": "locked", "expectationPresent": True, "recordIsCorruptFixture": True}
+        LANE["verify_post_fault_custody"](valid)
+        for field, value in (("inspections", True), ("inspections", 1), ("inspections", 3), ("inventory", "empty"),
+                             ("expectationPresent", 1), ("expectationPresent", False),
+                             ("recordIsCorruptFixture", 1), ("recordIsCorruptFixture", False), ("extra", True)):
+            with self.subTest(field=field, value=value), self.assertRaises(RuntimeError):
+                LANE["verify_post_fault_custody"]({**valid, field: value})
+
+    def test_custody_fault_cases_require_preserved_custody_and_complete_order(self):
+        valid = {"schema": "seal.custody-fault-ui.v1", "syntheticOnly": True, "fault": "corrupt", "custodyRetained": True,
+                 "cases": ["protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide", "exposureGuide", "background", "back"]}
+        ADDRESS_LANE["verify_custody_fault_cases"](valid)
+        for mutation in ("missing", "reorder", "numeric_scope", "numeric_retained", "deleted", "extra", "other_fault"):
+            cases = copy.deepcopy(valid)
+            if mutation == "missing": cases["cases"].pop()
+            elif mutation == "reorder": cases["cases"].reverse()
+            elif mutation == "numeric_scope": cases["syntheticOnly"] = 1
+            elif mutation == "numeric_retained": cases["custodyRetained"] = 1
+            elif mutation == "deleted": cases["custodyRetained"] = False
+            elif mutation == "extra": cases["repair"] = True
+            else: cases["fault"] = "unavailable"
+            with self.subTest(mutation=mutation), self.assertRaises(RuntimeError):
+                ADDRESS_LANE["verify_custody_fault_cases"](cases)
 
     def test_phrase_pages_cases_and_synthetic_marker_are_strict(self):
         valid = {"syntheticOnly": True, "cases": ["denied", "fourPages", "hide", "background"], "wordCounts": [6, 6, 6, 6]}
