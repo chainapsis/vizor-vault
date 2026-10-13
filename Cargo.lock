@@ -1604,6 +1604,7 @@ dependencies = [
  "hex",
  "jni",
  "libc",
+ "qrcode",
  "seal-core",
  "seal-protocol",
  "serde",

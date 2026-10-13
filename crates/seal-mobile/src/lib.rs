@@ -1,5 +1,6 @@
 //! Shared mobile request owner and separate JSON/direct-native boundaries.
 
+mod display;
 mod native_api;
 #[cfg(target_os = "android")]
 mod vault_android;
@@ -36,6 +37,7 @@ static OWNER: OnceLock<Mutex<SessionOwner>> = OnceLock::new();
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Command {
+    DisplayAccount { account: String },
     Open { account: String, request: String },
     ScanBegin { account: String },
     ScanFrame { handle: String, fragment: String },
@@ -51,7 +53,7 @@ impl Command {
                 account.zeroize();
                 request.zeroize();
             }
-            Self::ScanBegin { account } => account.zeroize(),
+            Self::ScanBegin { account } | Self::DisplayAccount { account } => account.zeroize(),
             Self::ScanFrame { handle, fragment } => {
                 handle.zeroize();
                 fragment.zeroize();
@@ -97,7 +99,7 @@ struct SessionOwner {
     state: SessionState,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum StableError {
     InputTooLarge,
     InvalidInput,
@@ -180,6 +182,7 @@ struct ReviewResponse<'a> {
 impl SessionOwner {
     fn dispatch(&mut self, command: &Command, now: Instant) -> Result<Vec<u8>, StableError> {
         match command {
+            Command::DisplayAccount { account } => display::account_display(account),
             Command::Open { account, request } => self.open(account, request, now),
             Command::ScanBegin { account } => self.scan_begin(account, now),
             Command::ScanFrame { handle, fragment } => self.scan_frame(handle, fragment, now),

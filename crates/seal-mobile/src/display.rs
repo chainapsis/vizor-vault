@@ -1,0 +1,204 @@
+//! Bounded, non-authorizing account QR presentation from canonical public data.
+
+use crate::{StableError, decode_hex, serialize_json};
+use qrcode::{Color, EcLevel, QrCode};
+use seal_core::AccountContext;
+use seal_protocol::{AccountCapabilities, Message, NetworkId, PROTOCOL_VERSION, UrFragmentEncoder};
+use serde::Serialize;
+use zeroize::{Zeroize, Zeroizing};
+
+const MAX_ACCOUNT_BYTES: usize = 1536;
+const FRAGMENT_BYTES: usize = 256;
+const MAX_FRAMES: usize = 6;
+const MAX_SIDE: usize = 117;
+const MAX_DISPLAY_BYTES: usize = 96 * 1024;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AccountDisplay {
+    ok: bool,
+    kind: &'static str,
+    protocol_version: u8,
+    network: &'static str,
+    account_index: u32,
+    account_commitment: String,
+    seed_fingerprint: String,
+    frames: Vec<QrFrame>,
+}
+
+#[derive(Serialize)]
+struct QrFrame {
+    size: usize,
+    modules: String,
+}
+
+impl Drop for QrFrame {
+    fn drop(&mut self) {
+        self.modules.zeroize();
+    }
+}
+
+pub(crate) fn account_display(account_hex: &str) -> Result<Vec<u8>, StableError> {
+    if account_hex.len() > MAX_ACCOUNT_BYTES * 2 {
+        return Err(StableError::InputTooLarge);
+    }
+    let bytes = Zeroizing::new(decode_hex(account_hex)?);
+    let message = Message::decode(&bytes).map_err(|_| StableError::InvalidAccount)?;
+    let Message::AccountExport(account) = &message else {
+        return Err(StableError::InvalidAccount);
+    };
+    if account.network != NetworkId::Testnet {
+        return Err(StableError::WrongNetwork);
+    }
+    if account.account_index != 0
+        || account.capabilities.0 != AccountCapabilities::KNOWN_MASK
+        || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidAccount)?).as_slice()
+            != bytes.as_slice()
+    {
+        return Err(StableError::InvalidAccount);
+    }
+    AccountContext::from_ufvk(
+        account.network,
+        &account.canonical_ufvk,
+        account.account_commitment,
+    )
+    .map_err(|_| StableError::InvalidAccount)?;
+    let mut encoder = UrFragmentEncoder::new(&message, FRAGMENT_BYTES)
+        .map_err(|_| StableError::TransportLimit)?;
+    if encoder.fragment_count() > MAX_FRAMES {
+        return Err(StableError::TransportLimit);
+    }
+    let frames = (0..encoder.fragment_count())
+        .map(|_| {
+            let frame = Zeroizing::new(
+                encoder
+                    .next_fragment()
+                    .map_err(|_| StableError::TransportLimit)?,
+            );
+            let qr = QrCode::with_error_correction_level(frame.as_bytes(), EcLevel::M)
+                .map_err(|_| StableError::TransportLimit)?;
+            let size = qr.width();
+            if size > MAX_SIDE {
+                return Err(StableError::TransportLimit);
+            }
+            Ok(QrFrame {
+                size,
+                modules: qr
+                    .into_colors()
+                    .into_iter()
+                    .map(|color| if color == Color::Dark { '1' } else { '0' })
+                    .collect(),
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    let display = AccountDisplay {
+        ok: true,
+        kind: "account",
+        protocol_version: PROTOCOL_VERSION,
+        network: "testnet",
+        account_index: account.account_index,
+        account_commitment: hex::encode(account.account_commitment.0),
+        seed_fingerprint: hex::encode(account.seed_fingerprint.0),
+        frames,
+    };
+    let mut output = serialize_json(&display)?;
+    if output.len() > MAX_DISPLAY_BYTES {
+        output.zeroize();
+        return Err(StableError::TransportLimit);
+    }
+    Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
+
+    #[test]
+    fn account_display_is_bounded_and_contains_exact_encoded_qr_modules() {
+        let display = account_display(&hex::encode(ACCOUNT)).unwrap();
+        assert!(display.len() <= MAX_DISPLAY_BYTES);
+        let value: serde_json::Value = serde_json::from_slice(&display).unwrap();
+        let frozen: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../app/test/fixtures/account-display.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            value, frozen,
+            "Flutter must render the current canonical public fixture"
+        );
+        assert_eq!(value["kind"], "account");
+        assert_eq!(value["network"], "testnet");
+        let message = Message::decode(ACCOUNT).unwrap();
+        let mut encoder = UrFragmentEncoder::new(&message, FRAGMENT_BYTES).unwrap();
+        let frames = value["frames"].as_array().unwrap();
+        assert_eq!(frames.len(), encoder.fragment_count());
+        for frame in frames {
+            let qr = QrCode::with_error_correction_level(
+                encoder.next_fragment().unwrap().as_bytes(),
+                EcLevel::M,
+            )
+            .unwrap();
+            assert_eq!(frame["size"], qr.width());
+            let modules = frame["modules"].as_str().unwrap();
+            assert_eq!(modules.len(), qr.width() * qr.width());
+            assert!(
+                qr.into_colors()
+                    .iter()
+                    .zip(modules.bytes())
+                    .all(|(color, bit)| (*color == Color::Dark) == (bit == b'1'))
+            );
+        }
+    }
+
+    #[test]
+    fn display_rejects_other_messages_networks_accounts_capabilities_and_oversized_data() {
+        assert!(account_display("").is_err());
+        assert!(account_display(&"00".repeat(MAX_ACCOUNT_BYTES + 1)).is_err());
+        let Message::AccountExport(account) = Message::decode(ACCOUNT).unwrap() else {
+            panic!()
+        };
+        for (network, index, capabilities, ufvk) in [
+            (
+                NetworkId::Mainnet,
+                0,
+                AccountCapabilities::KNOWN_MASK,
+                account.canonical_ufvk.clone(),
+            ),
+            (
+                NetworkId::Testnet,
+                1,
+                AccountCapabilities::KNOWN_MASK,
+                account.canonical_ufvk.clone(),
+            ),
+            (NetworkId::Testnet, 0, 0, account.canonical_ufvk.clone()),
+            (
+                NetworkId::Testnet,
+                0,
+                AccountCapabilities::KNOWN_MASK,
+                "invalid".to_owned(),
+            ),
+        ] {
+            let candidate = seal_protocol::AccountExport::new(
+                network,
+                index,
+                account.seed_fingerprint,
+                ufvk,
+                AccountCapabilities(capabilities),
+            )
+            .unwrap();
+            assert!(
+                account_display(&hex::encode(
+                    Message::AccountExport(candidate).encode().unwrap()
+                ))
+                .is_err()
+            );
+        }
+        let request = include_bytes!("../../../fixtures/native-vault/request.cbor");
+        assert!(account_display(&hex::encode(request)).is_err());
+        let mut trailing = ACCOUNT.to_vec();
+        trailing.push(0);
+        assert!(account_display(&hex::encode(trailing)).is_err());
+    }
+}
