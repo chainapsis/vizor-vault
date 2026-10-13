@@ -9,6 +9,7 @@ import 'account_screen.dart';
 import 'app_controller.dart';
 import 'app_theme.dart';
 import 'qr_camera.dart';
+import 'request_screen.dart';
 import 'seal_screen.dart';
 
 class ProductShell extends StatelessWidget {
@@ -33,6 +34,11 @@ class ProductShell extends StatelessWidget {
         AppStage.protection => ProtectionScreen(controller: controller),
         AppStage.accountReveal => AccountScreen(controller: controller),
         AppStage.shell => MainShell(controller: controller),
+        AppStage.requestReview => RequestScreen(
+          controller: controller.requests,
+          cameraBuilder: cameraBuilder,
+          onExit: controller.closeRequestReview,
+        ),
         AppStage.syntheticReview => SealScreen(
           controller: controller.signer,
           cameraBuilder: cameraBuilder,
@@ -474,10 +480,16 @@ class HomeScreen extends StatelessWidget {
           Text(message, style: Theme.of(context).textTheme.bodyMedium),
           const SizedBox(height: 20),
         ],
-        const _DisabledActionRow(
-          icon: Icons.qr_code_scanner,
-          title: 'Scan signing request',
-          detail: 'Requires an accepted native vault and signer',
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.qr_code_scanner),
+          title: const Text('Scan signing request'),
+          subtitle: const Text('Review a request for this account from Vizor'),
+          trailing: const Icon(Icons.chevron_right),
+          enabled: controller.hasLockedVault && !controller.busy,
+          onTap: controller.hasLockedVault && !controller.busy
+              ? controller.openRequestReview
+              : null,
         ),
         const Divider(height: 1),
         ListTile(
@@ -875,36 +887,6 @@ class _ActionRow extends StatelessWidget {
     subtitle: Text(detail),
     trailing: const Icon(Icons.chevron_right),
     onTap: onTap,
-  );
-}
-
-class _DisabledActionRow extends StatelessWidget {
-  const _DisabledActionRow({
-    required this.icon,
-    required this.title,
-    required this.detail,
-  });
-
-  final IconData icon;
-  final String title;
-  final String detail;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    enabled: false,
-    button: true,
-    child: Opacity(
-      opacity: .54,
-      child: ListTile(
-        enabled: false,
-        contentPadding: EdgeInsets.zero,
-        minTileHeight: 68,
-        leading: Icon(icon),
-        title: Text(title, style: Theme.of(context).textTheme.titleMedium),
-        subtitle: Text(detail),
-        trailing: const Icon(Icons.lock_outline, size: 18),
-      ),
-    ),
   );
 }
 

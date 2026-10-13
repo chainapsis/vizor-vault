@@ -166,6 +166,9 @@ ThemeData buildAppTheme(Brightness brightness) {
 }
 
 extension AppThemeContext on BuildContext {
+  Color get addressSurface => Theme.of(this).brightness == Brightness.dark
+      ? AppColors.darkGround
+      : AppColors.lightBase;
   Color get groupedSurface => Theme.of(this).colorScheme.surface;
   Color get raisedSurface => Theme.of(this).colorScheme.surfaceContainerHighest;
   Color get secondaryText => Theme.of(this).brightness == Brightness.dark

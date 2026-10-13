@@ -8,6 +8,7 @@ import 'package:seal/ui/app_controller.dart';
 import 'package:seal/ui/seal_controller.dart';
 
 import 'support/custody_fakes.dart';
+import 'support/request_fakes.dart';
 
 void main() {
   late CustodyObservationNative native;
@@ -26,6 +27,7 @@ void main() {
       vaultService: vault,
       recoveryService: recovery,
       accountService: RecordingAccountService(),
+      reviewScanService: RecordingReviewScanService(),
     );
   });
   tearDown(() {
@@ -149,6 +151,7 @@ void main() {
         vaultService: vault,
         recoveryService: recovery,
         accountService: RecordingAccountService(),
+        reviewScanService: RecordingReviewScanService(),
       );
       completion.complete(RecoveryOutcome.completed);
       await first;

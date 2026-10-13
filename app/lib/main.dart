@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
 import 'data/account_service.dart';
+import 'data/camera_service.dart';
 import 'data/native_service.dart';
 import 'data/recovery_service.dart';
+import 'data/review_scan_service.dart';
 import 'data/vault_service.dart';
 import 'ui/app_controller.dart';
 import 'ui/app_theme.dart';
@@ -24,6 +26,8 @@ class SealApp extends StatefulWidget {
     this.vaultService,
     this.recoveryService,
     this.accountService,
+    this.reviewScanService,
+    this.requestCameraService,
   });
 
   final SealController controller;
@@ -32,6 +36,8 @@ class SealApp extends StatefulWidget {
   final VaultService? vaultService;
   final RecoveryService? recoveryService;
   final AccountService? accountService;
+  final ReviewScanService? reviewScanService;
+  final CameraService? requestCameraService;
 
   @override
   State<SealApp> createState() => _SealAppState();
@@ -43,6 +49,8 @@ class _SealAppState extends State<SealApp> with WidgetsBindingObserver {
     vaultService: widget.vaultService,
     recoveryService: widget.recoveryService,
     accountService: widget.accountService,
+    reviewScanService: widget.reviewScanService,
+    requestCameraService: widget.requestCameraService,
     waitForHiddenFrame: () => WidgetsBinding.instance.endOfFrame,
     initialStage: widget.startInSyntheticReview
         ? AppStage.syntheticReview
@@ -56,8 +64,9 @@ class _SealAppState extends State<SealApp> with WidgetsBindingObserver {
     if (!widget.startInSyntheticReview) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
-          _appController.setActive(
-            WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+          _appController.onLifecycle(
+            WidgetsBinding.instance.lifecycleState ??
+                AppLifecycleState.detached,
           );
         }
       });
@@ -67,7 +76,7 @@ class _SealAppState extends State<SealApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!widget.startInSyntheticReview) {
-      _appController.setActive(state == AppLifecycleState.resumed);
+      _appController.onLifecycle(state);
     }
   }
 
