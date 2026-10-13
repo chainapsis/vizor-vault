@@ -76,12 +76,16 @@ open class MainActivity : FlutterActivity() {
     ): AndroidVaultCoordinator = AndroidVaultCoordinator.forActivity(this, admission, owner, onAdmission)
 
     internal open fun inspectNativeInventory(): AndroidVaultInventory = AndroidVaultStore.inventoryForApp(this)
+    internal open fun createRetirementRemoval(): AndroidVaultRemoval = AndroidVaultStore.removalForApp(applicationContext)
     internal open fun inspectCapabilities(): Map<String, Any> = CapabilityProbe(applicationContext).probe()
     internal open fun createQrCameraViewFactory(messenger: BinaryMessenger): PlatformViewFactory =
         QrCameraViewFactory(this, messenger)
 
     private var recoveryOverlay: AndroidRecoveryOverlay? = null
     private var phraseOverlay: AndroidPhraseOverlay? = null
+    private var retirementFlow: AndroidVaultRetirementFlow? = null
+    private var retirementOverlay: AndroidRetirementOverlay? = null
+    private var retirementBack: AutoCloseable? = null
     private var phraseStarting = false
     private var phraseFault = false
     private var phraseBack: AutoCloseable? = null
@@ -159,6 +163,44 @@ open class MainActivity : FlutterActivity() {
         startOwnedScan(ScopeKind.REVIEW, id, result, { reviewScans.hasOwner }) { reviewScans.start(id, it) }
     internal fun startAddressScan(id: String, result: MethodChannel.Result) =
         startOwnedScan(ScopeKind.ADDRESS, id, result, { addressScans.hasOwner }) { addressScans.start(id, it) }
+
+    internal fun presentRetirement(id: String, completion: (Result<VaultRetirementOutcome>) -> Unit) {
+        when {
+            !isForeground -> { completion(Result.failure(VaultFailure(VaultFailureCode.INACTIVE))); return }
+            custodyFault -> { completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return }
+            custodyBusy || nativeScope != null || cameraAdmissions.hasOwner -> {
+                completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return
+            }
+        }
+        try { AndroidVaultRetirementRegistry.process.launch(id, {
+            val admission = rustAdmission
+            lateinit var flow: AndroidVaultRetirementFlow
+            flow = AndroidVaultRetirementFlow(id, AndroidVaultStorageGate.process, createRetirementRemoval(),
+                SystemVaultScheduler(), { isForeground && retirementFlow === flow },
+                { isForeground && retirementFlow === flow && retirementOverlay?.isAttachedToWindow == true },
+                { admission.transition { NativeBridge.resetOwner() } },
+                { confirm, cancel ->
+                    check(retirementFlow === flow && retirementOverlay == null)
+                    val overlay = AndroidRetirementOverlay(this, confirm, cancel)
+                    retirementOverlay = overlay
+                    overlay.present(findViewById(android.R.id.content))
+                    if (Build.VERSION.SDK_INT >= 33) retirementBack = RecoveryBack.register(this, cancel)
+                },
+                { if (retirementFlow === flow) retirementOverlay?.disable() },
+                { closed ->
+                    if (retirementFlow !== flow) closed(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+                    else {
+                        val detached = retirementOverlay?.detach() ?: Result.success(Unit)
+                        val back = runCatching { retirementBack?.close() }
+                        retirementBack = null
+                        if (detached.isSuccess && back.isSuccess) { retirementOverlay = null; retirementFlow = null }
+                        closed(if (detached.isSuccess && back.isSuccess) Result.success(Unit) else Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+                    }
+                })
+            retirementFlow = flow
+            flow
+        }, completion) } catch (_: Throwable) { completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE))) }
+    }
 
     internal fun presentRecovery(
         mode: AndroidRecoverySession.Mode, profile: AndroidVaultProfile, completion: (Result<Unit>) -> Unit,
@@ -274,6 +316,7 @@ open class MainActivity : FlutterActivity() {
     // Android 31/32 route Back through this framework method.
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
+        retirementFlow?.let { it.cancel {}; return }
         phraseOverlay?.let { it.close(); return }
         val overlay = recoveryOverlay
         if (overlay != null) overlay.close() else super.onBackPressed()
@@ -294,6 +337,22 @@ open class MainActivity : FlutterActivity() {
             .also { accountChannel = it }
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "launchVaultRetirement" -> {
+                        val id = VaultReviewScanRequest.parse(call.arguments)
+                        if (id == null) result.error("invalid_argument", "Invalid wallet removal request.", null)
+                        else presentRetirement(id) { outcome -> outcome.fold(
+                            { status -> result.success(mapOf("version" to 1, "id" to id, "status" to status.name.lowercase(java.util.Locale.ROOT))) },
+                            { failure -> result.error("vault_${((failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE).name.lowercase(java.util.Locale.ROOT)}", "Wallet removal did not complete.", null) },
+                        ) }
+                    }
+                    "cancelVaultRetirement" -> {
+                        val id = VaultReviewScanRequest.parse(call.arguments)
+                        if (id == null) result.error("invalid_argument", "Invalid wallet removal cancellation.", null)
+                        else AndroidVaultRetirementRegistry.process.cancel(id) { outcome -> outcome.fold(
+                            { status -> result.success(mapOf("version" to 1, "id" to id, "status" to status.name.lowercase(java.util.Locale.ROOT))) },
+                            { failure -> result.error("vault_${((failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE).name.lowercase(java.util.Locale.ROOT)}", "Wallet removal closure was not confirmed.", null) },
+                        ) }
+                    }
                     "startVaultAddressScan" -> {
                         val id = VaultReviewScanRequest.parse(call.arguments)
                         when {
@@ -649,6 +708,7 @@ open class MainActivity : FlutterActivity() {
 
     override fun onPause() {
         isForeground = false
+        retirementFlow?.cancel {}
         val ownedReview = reviewScans.hasOwner || reviewScans.hasCleanupFault || reviewPrivacyId != null || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || phraseOverlay != null || phraseStarting || phraseFault
         reviewScans.interrupt()
         addressScans.interrupt()
@@ -666,6 +726,7 @@ open class MainActivity : FlutterActivity() {
 
     override fun onStop() {
         isForeground = false
+        retirementFlow?.cancel {}
         val ownedReview = reviewScans.hasOwner || reviewScans.hasCleanupFault || reviewPrivacyId != null || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || phraseOverlay != null || phraseStarting || phraseFault
         reviewScans.interrupt()
         addressScans.interrupt()
@@ -680,6 +741,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        retirementFlow?.cancel {}
         accountExpiry?.let(accountHandler::removeCallbacks)
         accountExpiry = null
         recoveryOverlay?.close()

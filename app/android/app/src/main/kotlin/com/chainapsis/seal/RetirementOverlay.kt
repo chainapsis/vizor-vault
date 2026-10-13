@@ -1,0 +1,139 @@
+package com.chainapsis.seal
+
+import android.app.Activity
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+
+/// Native final intent. Flutter cannot check this box or invoke its final button.
+internal class AndroidRetirementOverlay(
+    private val activity: Activity,
+    private var confirm: (() -> Unit)?,
+    private var cancel: (() -> Unit)?,
+) : FrameLayout(activity) {
+    private val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    private val ground = Color.parseColor(if (dark) "#1B1F1F" else "#F7F7F7")
+    private val ink = Color.parseColor(if (dark) "#FFFFFF" else "#141818")
+    private val body = Color.parseColor(if (dark) "#C2C3C3" else "#4D5252")
+    private val danger = Color.parseColor(if (dark) "#FFB4AB" else "#A32928")
+    private val regular = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Regular.ttf")
+    private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
+    private val semibold = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-SemiBold.ttf")
+    private val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(24), dp(24), dp(32)) }
+    private val acknowledgment = CheckBox(activity)
+    private val primary = Button(activity)
+    private val cancelButton = Button(activity)
+    private val status = TextView(activity)
+    private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
+    private var disabled = false
+    private var detached = false
+
+    init {
+        isSaveEnabled = false; isSaveFromParentEnabled = false
+        importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+        filterTouchesWhenObscured = true
+        isClickable = true; isFocusableInTouchMode = true
+        accessibilityPaneTitle = "Remove wallet"
+        setBackgroundColor(ground)
+        setOnApplyWindowInsetsListener { _, insets ->
+            val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
+            setPadding(bars.left, bars.top, bars.right, bars.bottom); insets
+        }
+        val scroll = ScrollView(activity).apply { isFillViewport = true; isSaveEnabled = false
+            addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
+        addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        column.addView(text("Remove wallet from this phone", 28f, semibold, ink))
+        column.addView(text("This phone will stop signing for this wallet. Keep a recovery copy, or verify that your funds have moved to another wallet, before continuing.", 16f, regular, body), row(20))
+        column.addView(text("If your recovery words may be exposed, move funds to fresh recovery words first. Removal does not make exposed words secret again.", 16f, regular, body), row(16))
+        column.addView(text("This removes the vault kept by this app. Other copies remain.", 14f, regular, body), row(16))
+        acknowledgment.apply {
+            text = "I have a recovery copy or have verified that my funds moved"
+            setTextColor(ink); typeface = regular; setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            minHeight = dp(56); isSaveEnabled = false; filterTouchesWhenObscured = true
+            buttonTintList = android.content.res.ColorStateList.valueOf(ink)
+            setOnCheckedChangeListener { _, checked -> enablePrimary(checked && !disabled) }
+        }
+        column.addView(acknowledgment, row(28))
+        primary.apply {
+            text = "Remove wallet"; isAllCaps = false; typeface = medium
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f); setTextColor(danger)
+            minHeight = dp(56); isEnabled = false; alpha = 0.5f; filterTouchesWhenObscured = true
+            backgroundTintList = null
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(ground); setStroke(dp(1), danger) }
+            setOnClickListener { if (!disabled && acknowledgment.isChecked && isAttachedToWindow) confirm?.invoke() }
+        }
+        column.addView(primary, row(20))
+        cancelButton.apply {
+            text = "Keep wallet"; isAllCaps = false; typeface = medium
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextColor(Color.parseColor(if (dark) "#1B1F1F" else "#EBEBEB"))
+            minHeight = dp(56); filterTouchesWhenObscured = true
+            backgroundTintList = null
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor(if (dark) "#F7F7F7" else "#2E3232")) }
+            setOnClickListener { if (!disabled) cancel?.invoke() }
+        }
+        column.addView(cancelButton, row(12))
+        status.apply {
+            typeface = regular; setTextColor(body); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        column.addView(status, row(16))
+    }
+
+    fun present(parent: ViewGroup) {
+        check(!detached && this.parent == null)
+        repeat(parent.childCount) { index ->
+            val child = parent.getChildAt(index)
+            hiddenSiblings.add(child to child.importantForAccessibility)
+            child.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        parent.addView(this, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        requestApplyInsets(); requestFocus()
+    }
+
+    fun disable() {
+        disabled = true
+        acknowledgment.isEnabled = false; primary.isEnabled = false; cancelButton.isEnabled = false
+        enablePrimary(false)
+        primary.setOnClickListener(null); cancelButton.setOnClickListener(null)
+        status.text = "Finishing on this phone…"
+    }
+
+    fun detach(): Result<Unit> = runCatching {
+        disable()
+        confirm = null; cancel = null
+        (parent as? ViewGroup)?.removeView(this)
+        check(parent == null)
+        hiddenSiblings.forEach { (view, previous) -> view.importantForAccessibility = previous }
+        hiddenSiblings.clear()
+        detached = true
+    }
+
+    override fun onDetachedFromWindow() {
+        if (!detached) cancel?.invoke()
+        super.onDetachedFromWindow()
+    }
+
+    private fun text(value: String, size: Float, font: Typeface, color: Int) = TextView(activity).apply {
+        text = value; setTextSize(TypedValue.COMPLEX_UNIT_SP, size); typeface = font; setTextColor(color)
+        gravity = Gravity.START; isSaveEnabled = false
+    }
+    private fun row(top: Int) = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(top) }
+    private fun enablePrimary(enabled: Boolean) {
+        primary.isEnabled = enabled
+        primary.alpha = if (enabled) 1f else 0.5f
+    }
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+}

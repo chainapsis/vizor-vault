@@ -120,6 +120,17 @@ def verify_undelivered_scan_cleanup(raw):
         raise RuntimeError("Missing or ambiguous exact cleanup after undelivered scan starts")
 
 
+def verify_native_retirement_cases(value):
+    expected = {"schema", "syntheticOnly", "cases", "protectedReadsBefore", "protectedReadsAfter", "verifiedRemovals", "preconfirmBytesUnchanged"}
+    if not isinstance(value, dict) or set(value) != expected or value["schema"] != "seal.android-native-retirement.v1" or \
+            value["syntheticOnly"] is not True or value["preconfirmBytesUnchanged"] is not True or \
+            value["cases"] != ["nativeCheckbox", "cancel", "preconfirmBackground", "corruptVault", "committedActivityRecreation", "terminalReplay", "staleCancel", "healthyVault"] or \
+            type(value["protectedReadsBefore"]) is not int or value["protectedReadsBefore"] < 1 or \
+            type(value["protectedReadsAfter"]) is not int or value["protectedReadsBefore"] != value["protectedReadsAfter"] or \
+            type(value["verifiedRemovals"]) is not int or value["verifiedRemovals"] != 2:
+        raise RuntimeError("Incomplete or inconsistent native retirement evidence")
+
+
 def verify_native_address_captures(captures):
     names = ["rotated_external", "rotated_external", "internal_change", "other_account"]
     cases = {item["name"]: item for item in json.loads((ROOT / "fixtures/native-vault/receive-addresses.json").read_text())["cases"]}
@@ -272,6 +283,21 @@ def main():
     }
     if args.app_flow:
         verify_undelivered_scan_cleanup(raw)
+        retirement_capture = re.search(r"^INSTRUMENTATION_RESULT: nativeRetirementCases=([^\r\n]{1,2048})$", raw, re.MULTILINE)
+        if retirement_capture is None:
+            raise RuntimeError("Missing native retirement lifecycle evidence")
+        retirement_cases = json.loads(retirement_capture[1])
+        verify_native_retirement_cases(retirement_cases)
+        (output / "native-retirement-cases.json").write_text(json.dumps(retirement_cases, indent=2) + "\n")
+        retirement_pixels = re.search(r"^INSTRUMENTATION_RESULT: retirementConfirmPng=([A-Za-z0-9+/=]+)$", raw, re.MULTILINE)
+        if retirement_pixels is None or len(retirement_pixels[1]) > 16 * 1024 * 1024:
+            raise RuntimeError("Missing native retirement confirmation render")
+        retirement_png = base64.b64decode(retirement_pixels[1], validate=True)
+        if not retirement_png.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise RuntimeError("Native retirement confirmation render is not PNG")
+        (output / "retirement-confirm.png").write_bytes(retirement_png)
+        report["nativeRetirementCases"] = retirement_cases
+        report["verified"] += ["native retirement component: final checkbox/cancel, unchanged preconfirm custody, Activity recreation after commit, no protected key read, exact replay and healthy/corrupt fixture absence"]
         report["undeliveredScanStartCleanup"] = True
         report["verified"] += ["undelivered review/address start replies retire exact native handles and release process exclusion"]
         if not re.search(r"^INSTRUMENTATION_RESULT: flutterRecoveryFlow=true\s*$", raw, re.MULTILINE):
@@ -362,7 +388,7 @@ def main():
                                "throwing launch/waiter callbacks cannot strand another native closure acknowledgement"]
         report["appSigningResponseSha256"] = hashlib.sha256(app_response.read_bytes()).hexdigest()
         report["cameraInput"] = "pre-granted harness permission; excluded view injects public UR frames and Vision-decoded plain addresses"
-        report["notEstablished"] = ["real Keystore or OS authentication", "OS camera permission prompt", "CameraX acquisition or ZXing pixel decoding", "physical screen-to-camera QR exchange", "physical custody or offline distribution", "runtime network isolation or device air gap", "private Vizor integration"]
+        report["notEstablished"] = ["real Keystore or OS authentication", "OS camera permission prompt", "CameraX acquisition or ZXing pixel decoding", "physical screen-to-camera QR exchange", "physical custody or offline distribution", "runtime network isolation or device air gap", "private Vizor integration", "Flutter retirement entry/receipt/fresh-empty state transition", "iOS native retirement UI/channel"]
     verify_sources(source, head)
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     print("Android Flutter recovery, account, review and signing/response QR passed; synthetic custody and injected frames only." if args.app_flow else "Android native recovery component passed; synthetic custody only.")

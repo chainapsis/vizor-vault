@@ -53,10 +53,44 @@ internal class AndroidVaultRemoval(
     private val keys: VaultRemovalKeys,
     private val files: () -> VaultRemovalFiles,
 ) {
+    /// Holds the exact read-only directory/marker identity shown by this attempt.
+    /// It must stay on the serial worker through cancellation or committed use.
+    class Prepared internal constructor(private val api: AndroidVaultRemoval,
+        private val reservation: AndroidVaultStorageGate.Removal,
+        private val files: VaultRemovalFiles) : AutoCloseable {
+        private var closed = false
+        @Synchronized internal fun <T> withFiles(expected: AndroidVaultRemoval,
+            owner: AndroidVaultStorageGate.Removal, body: (VaultRemovalFiles) -> T): T {
+            if (closed || api !== expected || reservation !== owner) throw VaultFailure(VaultFailureCode.STORAGE)
+            return body(files)
+        }
+        @Synchronized override fun close() {
+            if (closed) return
+            closed = true
+            try { files.close() }
+            catch (_: Throwable) { reservation.block(); throw VaultFailure(VaultFailureCode.STORAGE) }
+        }
+    }
+
+    fun prepare(reservation: AndroidVaultStorageGate.Removal): Prepared {
+        if (!reservation.belongsTo(gate)) throw VaultFailure(VaultFailureCode.STORAGE)
+        reservation.requireUncommitted()
+        return try { Prepared(this, reservation, files()) }
+        catch (_: Throwable) { throw VaultFailure(VaultFailureCode.STORAGE) }
+    }
+
     fun perform(reservation: AndroidVaultStorageGate.Removal) {
         if (!reservation.belongsTo(gate)) throw VaultFailure(VaultFailureCode.STORAGE)
-        try { reservation.commit {
-            files().use { storage ->
+        try { reservation.requireUncommitted() }
+        catch (_: Throwable) { throw VaultFailure(VaultFailureCode.STORAGE) }
+        try { prepare(reservation).use { perform(reservation, it) } }
+        catch (_: Throwable) { reservation.block(); throw VaultFailure(VaultFailureCode.STORAGE) }
+    }
+
+    fun perform(reservation: AndroidVaultStorageGate.Removal, prepared: Prepared) {
+        if (!reservation.belongsTo(gate)) throw VaultFailure(VaultFailureCode.STORAGE)
+        try { prepared.withFiles(this, reservation) { storage -> reservation.commit {
+            prepared.use {
                 storage.removeCiphertext()
                 keys.deleteFixed()
                 keys.requireAbsent()
@@ -65,6 +99,6 @@ internal class AndroidVaultRemoval(
                 storage.requireEmpty()
                 keys.requireAbsent()
             }
-        } } catch (_: Throwable) { throw VaultFailure(VaultFailureCode.STORAGE) }
+        } } } catch (_: Throwable) { throw VaultFailure(VaultFailureCode.STORAGE) }
     }
 }

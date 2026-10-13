@@ -539,8 +539,11 @@ internal class AndroidVaultStore(
     companion object {
         private val CREATION_LOCK = Any()
 
-        fun removalForApp(context: Context) = AndroidVaultRemoval(AndroidVaultStorageGate.process, SystemVaultKeys()) {
-            NativeVaultRemovalFiles.open(context.noBackupFilesDir.toPath().resolve("vault-v1"))
+        fun removalForApp(context: Context): AndroidVaultRemoval {
+            val directory = context.applicationContext.noBackupFilesDir.toPath().resolve("vault-v1")
+            return AndroidVaultRemoval(AndroidVaultStorageGate.process, SystemVaultKeys()) {
+                NativeVaultRemovalFiles.open(directory)
+            }
         }
 
         fun inventoryForApp(context: Context): AndroidVaultInventory = try {

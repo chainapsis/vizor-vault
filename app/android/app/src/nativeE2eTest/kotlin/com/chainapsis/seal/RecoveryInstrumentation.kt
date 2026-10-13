@@ -39,7 +39,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 Files.deleteIfExists(root.resolve("vault/vault.expected"))
                 Files.deleteIfExists(root.resolve("key-marker"))
             }
-            val activity = startActivitySync(Intent(targetContext, E2EMainActivity::class.java)
+            var activity = startActivitySync(Intent(targetContext, E2EMainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
             currentActivity = activity
             waitForIdleSync()
@@ -151,7 +151,11 @@ class RecoveryInstrumentation : Instrumentation() {
             check(response!!.all { it == 0.toByte() })
 
             mainNow { activity.componentOwner!!.close(); activity.componentOwner = null }
-            if (appFlow) verifyCustodyFaultNavigation(activity, report)
+            if (appFlow) {
+                verifyCustodyFaultNavigation(activity, report)
+                activity = verifyNativeRetirement(activity, report)
+                currentActivity = activity
+            }
 
             // Only the isolated test package's public fixture state is removed.
             // A failed owned-key cleanup must block another draft at presentation.
@@ -250,6 +254,124 @@ class RecoveryInstrumentation : Instrumentation() {
             }
         }
         report.putBoolean("undeliveredScanStartCleanup", true)
+    }
+
+    private fun verifyNativeRetirement(initialActivity: E2EMainActivity, report: Bundle): E2EMainActivity {
+        var activity = initialActivity
+        val root = activity.testRoot
+        val paths = listOf(root.resolve("vault/vault.bin"), root.resolve("vault/vault.expected"), root.resolve("key-marker"))
+        val original = paths.map { Files.readAllBytes(it) }
+        val reads = E2EVaultKeys.protectedReads.get()
+        val removals = E2EVaultKeys.removals.get()
+        fun unchanged() { paths.forEachIndexed { index, path -> check(Files.readAllBytes(path).contentEquals(original[index])) } }
+        fun overlay() = descendants(activity.window.decorView).filterIsInstance<AndroidRetirementOverlay>().singleOrNull()
+        var completed: Result<VaultRetirementOutcome>? = null
+        fun launch(id: String) {
+            completed = null
+            mainNow { activity.presentRetirement(id) { completed = it } }
+            await { overlay() != null || completed != null }
+            check(completed == null)
+        }
+        fun consent() {
+            mainNow {
+                val checkbox = descendants(overlay()!!).filterIsInstance<android.widget.CheckBox>().single()
+                check(checkbox.isEnabled && !checkbox.isChecked)
+                checkbox.performClick()
+                check(checkbox.isChecked)
+                check(descendants(overlay()!!).filterIsInstance<Button>().single {
+                    it.text.toString() == "Remove wallet"
+                }.isEnabled)
+            }
+            waitForIdleSync()
+        }
+
+        stage = "native retirement final checkbox and cancelled intent"
+        launch("71".repeat(32))
+        mainNow {
+            val final = descendants(overlay()!!).filterIsInstance<Button>().single { it.text.toString() == "Remove wallet" }
+            check(!final.isEnabled)
+            final.performClick()
+            check(AndroidVaultStorageGate.process.removalPending)
+            check(activity.testAuth.dialog == null)
+        }
+        unchanged()
+        capture(activity, report, "retirementConfirmPng")
+        click(activity, "Keep wallet")
+        await { completed != null && overlay() == null }
+        check(completed!!.getOrThrow() == VaultRetirementOutcome.CANCELLED)
+        unchanged()
+
+        stage = "native retirement preconfirm background cancellation"
+        launch("72".repeat(32)); consent()
+        check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
+        await { !activity.hasWindowFocus() && completed != null && overlay() == null }
+        check(completed!!.getOrThrow() == VaultRetirementOutcome.CANCELLED)
+        unchanged()
+        stage = "native retirement return after preconfirm cancellation"
+        targetContext.startActivity(Intent(targetContext, E2EMainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        await { activity.hasWindowFocus() }
+
+        stage = "native committed corrupt-vault retirement across Activity recreation"
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        activity.testKeys.beforeRemoval = {
+            entered.countDown()
+            check(release.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        }
+        val monitor = addMonitor(E2EMainActivity::class.java.name, null, false)
+        try {
+            launch("73".repeat(32)); consent(); click(activity, "Remove wallet")
+            check(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            mainNow {
+                check(activity.testAuth.dialog == null)
+                check(AndroidVaultStorageGate.process.removalPending)
+                check(runCatching { AndroidVaultStorageGate.process.reserveOwner() }.exceptionOrNull() is VaultFailure)
+                activity.recreate()
+            }
+            activity = waitForMonitorWithTimeout(monitor, 8_000) as? E2EMainActivity ?: error("No replacement fixture Activity")
+            currentActivity = activity
+            mainNow {
+                check(AndroidVaultStorageGate.process.removalPending)
+                check(runCatching { AndroidVaultStorageGate.process.reserveRemoval() }.exceptionOrNull() is VaultFailure)
+            }
+        } finally {
+            release.countDown()
+            removeMonitor(monitor)
+        }
+        await { completed != null && !AndroidVaultStorageGate.process.removalPending }
+        check(completed!!.getOrThrow() == VaultRetirementOutcome.REMOVED)
+        check(paths.none { Files.exists(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) })
+        mainNow { repeat(2) {
+            AndroidVaultRetirementRegistry.process.cancel("73".repeat(32)) { check(it.getOrThrow() == VaultRetirementStatus.REMOVED) }
+        } }
+        check(E2EVaultKeys.protectedReads.get() == reads)
+        check(E2EVaultKeys.removals.get() == removals + 1)
+        original.forEach { it.fill(0) }
+
+        stage = "native healthy-vault retirement after fresh restoration"
+        await { activity.hasWindowFocus() }
+        mainNow { activity.beginRestore() }
+        enterAndConfirm(activity); click(activity, "Protect vault"); allow(activity)
+        await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
+        mainNow { activity.recoveryResult!!.getOrThrow() }
+        launch("74".repeat(32))
+        mainNow {
+            AndroidVaultRetirementRegistry.process.cancel("73".repeat(32)) { check(it.getOrThrow() == VaultRetirementStatus.ABSENT) }
+            check(overlay() != null && AndroidVaultStorageGate.process.removalPending)
+        }
+        consent(); click(activity, "Remove wallet")
+        await { completed != null && overlay() == null && !AndroidVaultStorageGate.process.removalPending }
+        check(completed!!.getOrThrow() == VaultRetirementOutcome.REMOVED)
+        check(paths.none { Files.exists(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) })
+        check(E2EVaultKeys.protectedReads.get() == reads)
+        check(E2EVaultKeys.removals.get() == removals + 2)
+        report.putString("nativeRetirementCases", JSONObject()
+            .put("schema", "seal.android-native-retirement.v1").put("syntheticOnly", true)
+            .put("cases", org.json.JSONArray(listOf("nativeCheckbox", "cancel", "preconfirmBackground", "corruptVault", "committedActivityRecreation", "terminalReplay", "staleCancel", "healthyVault")))
+            .put("protectedReadsBefore", reads).put("protectedReadsAfter", E2EVaultKeys.protectedReads.get())
+            .put("verifiedRemovals", E2EVaultKeys.removals.get() - removals).put("preconfirmBytesUnchanged", true).toString())
+        return activity
     }
 
     private fun verifyAppNavigation(activity: E2EMainActivity) {

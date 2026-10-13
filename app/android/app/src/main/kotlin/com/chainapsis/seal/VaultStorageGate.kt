@@ -94,6 +94,10 @@ internal class AndroidVaultStorageGate {
             requireAvailable()
             if (removal !== this) throw VaultFailure(VaultFailureCode.CANCELLED)
         }
+        fun requireUncommitted() = synchronized(lock) {
+            requireCurrent()
+            if (consumed || closeRequested) throw VaultFailure(VaultFailureCode.CANCELLED)
+        }
         fun <T> commit(body: () -> T): T {
             synchronized(lock) {
                 requireCurrent()

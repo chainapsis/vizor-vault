@@ -34,6 +34,21 @@ class AppEvidenceTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     ADDRESS_LANE["verify_undelivered_scan_cleanup"](evidence)
 
+    def test_native_retirement_requires_complete_cases_and_no_protected_reads(self):
+        valid = {"schema": "seal.android-native-retirement.v1", "syntheticOnly": True,
+                 "cases": ["nativeCheckbox", "cancel", "preconfirmBackground", "corruptVault", "committedActivityRecreation", "terminalReplay", "staleCancel", "healthyVault"],
+                 "protectedReadsBefore": 17, "protectedReadsAfter": 17,
+                 "verifiedRemovals": 2, "preconfirmBytesUnchanged": True}
+        ADDRESS_LANE["verify_native_retirement_cases"](valid)
+        for field, value in (("protectedReadsBefore", True), ("protectedReadsAfter", 18),
+                             ("verifiedRemovals", True), ("verifiedRemovals", 1),
+                             ("preconfirmBytesUnchanged", 1), ("syntheticOnly", 1),
+                             ("cases", valid["cases"][:-1])):
+            with self.subTest(field=field, value=value):
+                altered = copy.deepcopy(valid); altered[field] = value
+                with self.assertRaises(RuntimeError):
+                    ADDRESS_LANE["verify_native_retirement_cases"](altered)
+
     def test_different_or_additional_test_is_rejected(self):
         for mutation in ("different", "additional", "skipped", "missing"):
             with self.subTest(mutation=mutation):

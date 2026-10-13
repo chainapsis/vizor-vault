@@ -11,13 +11,15 @@ import javax.crypto.spec.SecretKeySpec
 
 // This entire source set is excluded from production Release. It implements no
 // Keystore/hardware authentication claim and accepts only public test fixtures.
-internal class E2EVaultKeys(private val path: Path) : VaultKeys {
+internal class E2EVaultKeys(private val path: Path) : VaultKeys, VaultRemovalKeys {
     var cleanupNoop = false
+    @Volatile var beforeRemoval: (() -> Unit)? = null
     private val observation = VaultKeyObservation(36, 2, 256, 3, setOf("GCM"), setOf("NoPadding"),
         true, true, true, 3, -1, true, false)
     override fun contains() = Files.exists(path)
+    override fun observationForInventory(): VaultKeyObservation { check(contains()); return observation }
     private fun key() = VaultWrappingKey(SecretKeySpec(ByteArray(32) { 0x35 }, "AES"), observation)
-    override fun load(): VaultWrappingKey { check(contains()); return key() }
+    override fun load(): VaultWrappingKey { protectedReads.incrementAndGet(); check(contains()); return key() }
     override fun generate(profile: AndroidVaultProfile): VaultWrappingKey {
         check(profile == AndroidVaultProfile.STRONGBOX && !contains())
         Files.createDirectories(path.parent)
@@ -25,6 +27,22 @@ internal class E2EVaultKeys(private val path: Path) : VaultKeys {
         return key()
     }
     override fun deleteCreated(key: VaultWrappingKey) { if (!cleanupNoop) Files.deleteIfExists(path) }
+    override fun deleteFixed() {
+        beforeRemoval?.invoke()
+        Files.deleteIfExists(path)
+        syncVaultDirectory(path.parent)
+        removals.incrementAndGet()
+    }
+    override fun requireAbsent() {
+        try {
+            Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes::class.java, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            error("Synthetic key remains")
+        } catch (_: java.nio.file.NoSuchFileException) { }
+    }
+    companion object {
+        val protectedReads = java.util.concurrent.atomic.AtomicInteger()
+        val removals = java.util.concurrent.atomic.AtomicInteger()
+    }
 }
 
 internal class E2EVaultAuthenticator(private val activity: E2EMainActivity) : VaultAuthenticator {
@@ -77,6 +95,12 @@ class E2EMainActivity : MainActivity() {
     internal val inventoryReads = java.util.concurrent.atomic.AtomicInteger()
     @Volatile internal var signedFixtureResponse: ByteArray? = null
     @Volatile internal var lastInventoryState: VaultInventoryState? = null
+
+    internal override fun createRetirementRemoval(): AndroidVaultRemoval {
+        val directory = testRoot.resolve("vault")
+        val keys = testKeys
+        return AndroidVaultRemoval(AndroidVaultStorageGate.process, keys) { NativeVaultRemovalFiles.open(directory) }
+    }
 
     internal override fun inspectNativeInventory(): AndroidVaultInventory {
         inventoryReads.incrementAndGet()
