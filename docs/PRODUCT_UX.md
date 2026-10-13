@@ -28,7 +28,7 @@ Reviewer controls, capability labels and simulated native events sit outside the
 | Area | Function | Status | Routes |
 | --- | --- | --- | --- |
 | Onboarding | Device checklist, measured protection profile, unsupported block | Implemented runtime setup gate; physical validation pending | ONB-01, ONB-02, ONB-03 |
-| Vault | Create, restore, backup confirmation, phrase viewing on native screens | Native create/restore/confirmation connected to Flutter; Android app recovery lane uses synthetic custody. Protected phrase viewing remains missing | VLT-01, VLT-02, VLT-03 |
+| Vault | Create, restore, backup confirmation, phrase viewing on native screens | Native create/restore/confirmation connected to Flutter; Android/iOS app recovery lanes use synthetic custody. Protected phrase viewing remains missing | VLT-01, VLT-02, VLT-03 |
 | Vault faults | Invalidated, unreadable, missing key; possible phrase exposure | Public inventory blocks inconsistent/corrupt/unavailable storage. Full recovery/retirement flows remain proposed | VLT-04 |
 | App lock | Lock separate from per-request unlock | Unresolved (D5) | LCK-01 |
 | Home, Security | Account summary, operating status, recovery entry | Locked/empty storage shells and account-reveal entry implemented; protected recovery viewing pending | HOME-01, SEC-01 |
@@ -36,14 +36,14 @@ Reviewer controls, capability labels and simulated native events sit outside the
 | Birthday handoff | Start height for Vizor scanning | Unresolved (D3) | ACC-02 |
 | Receive check | Local ownership of a scanned address | Proposed | RCV-01 |
 | Camera and scan | Permission, bounded multi-part scan, scan errors | Implemented (software; no physical acceptance) | SCN-01, SCN-02 |
-| Ordinary review | Immutable review, memo inspection, discard | Core synthetic review exists; the Orchard layout and safe text presentation here are proposed | REV-01, REV-03 |
+| Ordinary review | Immutable review, memo inspection, discard | Native-derived ordinary review connected to Flutter with complete values, safe memo text/bytes and exact discard; synthetic-custody app lanes on both platforms | REV-01, REV-03 |
 | Fee detail | Recomputed per-transaction fee | Proposed | REV-02 |
 | Multiple recipients | One transaction with several full recipient disclosures | Unresolved (core external output is singular) | MUL-01 |
 | Independent payment batch | Ordered review, per-item details and memo, aggregate fees, one proposed approval | Unresolved (no batch envelope or mobile signing) | BAT-01, BAT-02, BAT-03, BAT-04, BAT-05 |
 | TEX review | Linked overview and per-step detail | Unresolved (no transparent/TEX support) | TEX-01, TEX-02 |
 | TEX approval | Batch versus per-round approval | Unresolved (D1) | TEX-03 |
-| Approve and sign | Approval, OS key unlock, native signing | Native ordinary-signing components independently tested with synthetic custody; whole-app integration missing | SGN-01, SGN-02 |
-| Response | Response QR and signed handoff | Proposed (missing) | SGN-03, SGN-04 |
+| Approve and sign | Approval, OS key unlock, native signing | Deliberate Flutter approval and fresh native protected retrieval/signing connected; actual Android/iOS app lanes use synthetic authentication. OS enforcement remains unverified | SGN-01, SGN-02 |
+| Response | Response QR and signed handoff | Transient Flutter QR and acknowledged handoff connected; actual app screenshots independently decode to fresh native signatures/effects on both platforms | SGN-03, SGN-04 |
 | Rejections | Session, account, network, pool, plan, parse, post-unlock check | Partly implemented (synthetic parse/policy only) | ERR-01 |
 | Authorization ended | Denied, cancelled, background, timeout, lockout | Proposed | ERR-02 |
 | Settings | Fixed network/account, update guide, lock | Proposed; distribution lane unresolved (D9) | SET-01, SET-02 |

@@ -107,6 +107,8 @@ Keep status and step markers geometric and legible without color. Shape changes,
 
 **QR and native handoffs.** QR surfaces identify their direction and payload role without implying network activity. Camera permission, key authentication, and recovery-word entry are native handoffs; the app UI must not imitate credential collection.
 
+**Signed response.** Give the QR a white four-module quiet zone and square black modules in every theme. Keep the exact signed payment details available. Use **Vizor scanned it** for the user's handoff acknowledgement and a separate **Discard response** action. Clear the QR and finish exact native cleanup before showing **Signed locally** and **Back to home**. The acknowledgement cannot prove that Vizor received, submitted or confirmed a payment.
+
 ## Do's and Don'ts
 
 - Do derive every reviewed value and ownership claim locally from the parsed request and vault state.
