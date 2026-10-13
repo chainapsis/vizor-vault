@@ -91,6 +91,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 verifyAccountNavigation(activity, report)
                 verifyRequestNavigation(activity, report)
                 verifyAddressNavigation(activity, report)
+                verifyPhraseNavigation(activity, report)
             } else {
                 await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
                 mainNow { activity.recoveryResult!!.getOrThrow() }
@@ -471,9 +472,117 @@ class RecoveryInstrumentation : Instrumentation() {
         report.putBoolean("flutterAddressFlow", true)
     }
 
+    private fun verifyPhraseNavigation(activity: E2EMainActivity, report: Bundle) {
+        stage = "Flutter phrase warning and denied authentication"
+        clickFlutter("Security")
+        awaitFlutter("Vault stored on this phone")
+        clickFlutter("View recovery words")
+        awaitFlutter("View in private")
+        mainNow {
+            check(descendants(activity.window.decorView).none { it is AndroidPhraseOverlay })
+            check(activity.testAuth.dialog == null)
+        }
+        fun launch() {
+            clickFlutter("I am in a private place and will keep these words secret")
+            clickFlutter("Authenticate to view words")
+        }
+        launch()
+        await { activity.testAuth.dialog?.isShowing == true }
+        mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
+        awaitFlutter("Device authentication was denied. Your recovery words were not shown.")
+        mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
+
+        fun currentOverlay(): AndroidPhraseOverlay = descendants(activity.window.decorView).filterIsInstance<AndroidPhraseOverlay>().single()
+        fun assertPage(page: Int) {
+            await {
+                val overlay = currentOverlay()
+                descendants(overlay).filterIsInstance<android.widget.TextView>().any { it.text.toString() == "Words ${page * 6 + 1}–${page * 6 + 6} of 24" }
+            }
+            mainNow {
+                val entries = descendants(currentOverlay()).map { it.createAccessibilityNodeInfo() }
+                    .filter { it.contentDescription?.startsWith("Recovery word ") == true }.toList()
+                check(entries.size == 6)
+                entries.forEachIndexed { offset, info ->
+                    val position = page * 6 + offset
+                    check(info.contentDescription.toString() == "Recovery word ${position + 1}")
+                    check(info.text.toString() == if (position == 23) "art" else "abandon")
+                }
+                check(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+            }
+        }
+
+        stage = "Flutter native phrase pages and acknowledged hide"
+        launch(); allow(activity)
+        await { descendants(activity.window.decorView).filterIsInstance<android.widget.TextView>().any { it.text.toString() == "Your recovery words" } }
+        repeat(4) { page ->
+            assertPage(page)
+            if (page == 0) {
+                mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+                try {
+                    Thread.sleep(200)
+                    val screen = publicScreenshot(checkStatusContrast = true)
+                    try {
+                        val output = ByteArrayOutputStream()
+                        check(screen.compress(Bitmap.CompressFormat.PNG, 100, output))
+                        val bytes = output.toByteArray()
+                        check(bytes.size in 1..8 * 1024 * 1024)
+                        val parts = Base64.encodeToString(bytes, Base64.NO_WRAP).chunked(32 * 1024)
+                        check(parts.size in 1..384)
+                        parts.forEachIndexed { index, value -> sendStatus(2, Bundle().apply {
+                            putString("phraseView1Part", "$index/${parts.size}:$value")
+                        }) }
+                    } finally { screen.recycle() }
+                } finally { mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) } }
+            }
+            if (page < 3) click(activity, "Next words")
+        }
+        click(activity, "Done viewing")
+        awaitFlutter("Recovery words hidden.")
+        mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
+
+        stage = "Flutter native phrase back cancellation"
+        launch(); allow(activity); assertPage(0)
+        check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
+        awaitFlutter("Phrase viewing cancelled.")
+        stage = "Flutter native phrase background retirement"
+        launch(); allow(activity); assertPage(0)
+        check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
+        await { !activity.hasWindowFocus() && !activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay } }
+        targetContext.startActivity(android.content.Intent(targetContext, E2EMainActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        await { activity.hasWindowFocus() }
+        awaitFlutter("Phrase viewing cancelled.")
+        mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
+        clickFlutter("Close phrase viewing")
+        awaitFlutter("Vault stored on this phone")
+
+        stage = "native phrase completion callback isolation"
+        val callbacks = java.util.concurrent.CopyOnWriteArrayList<String>()
+        mainNow { activity.presentPhrase("98".repeat(32)) { callbacks.add("launch"); error("Synthetic callback failure") } }
+        allow(activity); assertPage(0)
+        mainNow {
+            val overlay = currentOverlay()
+            overlay.close { check(it.isSuccess); callbacks.add("first"); error("Synthetic waiter failure") }
+            overlay.close { check(it.isSuccess); callbacks.add("second") }
+        }
+        await { callbacks.size == 3 && !activity.nativeVault.isBusy }
+        check(callbacks.toList() == listOf("launch", "first", "second"))
+        mainNow { check(descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
+        report.putBoolean("flutterPhraseFlow", true)
+        report.putString("flutterPhraseCases", JSONObject().put("syntheticOnly", true)
+            .put("cases", org.json.JSONArray(listOf("denied", "fourPages", "back", "background", "callbackIsolation")))
+            .put("wordCounts", org.json.JSONArray(listOf(6, 6, 6, 6))).put("callbackOrder", org.json.JSONArray(callbacks)).toString())
+    }
+
     private fun publicScreenshot(qrPrefix: String? = null, checkStatusContrast: Boolean = false): Bitmap {
         repeat(30) {
-            val image = uiAutomation.takeScreenshot() ?: error("No public-fixture screenshot")
+            val image = uiAutomation.takeScreenshot()
+            if (image == null) {
+                // The excluded fixture window's secure-flag change can reach
+                // the compositor after its semantics have already updated.
+                Thread.sleep(100)
+                return@repeat
+            }
             check(image.width in 1..4096 && image.height in 1..4096)
             var visible = true
             if (qrPrefix != null) {
@@ -527,6 +636,8 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         // Only known public UI labels and structural test state enter diagnostics.
         val visible = listOf("Vault locked", "Vault storage needs attention", "Device protection", "Share viewing access", "Scan with Vizor", "Create vault", "Restore recovery phrase",
+            "View in private", "View recovery words", "Recovery words hidden.", "Phrase viewing cancelled.",
+            "Phrase viewing did not complete. Try again while this app is active.",
             "The account could not be revealed. Keep your recovery backup and inspect this device before retrying.",
             "The account could not be revealed. Try again while this app is active.",
             "Custody cleanup could not be confirmed. Close and reopen the app before continuing.")

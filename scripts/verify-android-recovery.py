@@ -247,6 +247,15 @@ def main():
             raise RuntimeError("No successful actual Flutter approval/signing flow acknowledgement")
         if not re.search(r"^INSTRUMENTATION_RESULT: flutterAddressFlow=true\s*$", raw, re.MULTILINE):
             raise RuntimeError("No successful actual Flutter receive-address ownership flow acknowledgement")
+        if not re.search(r"^INSTRUMENTATION_RESULT: flutterPhraseFlow=true\s*$", raw, re.MULTILINE):
+            raise RuntimeError("No successful actual Flutter/native phrase-viewing flow acknowledgement")
+        phrase_capture = re.search(r"^INSTRUMENTATION_RESULT: flutterPhraseCases=([^\r\n]+)$", raw, re.MULTILINE)
+        expected_phrase = {"syntheticOnly": True, "cases": ["denied", "fourPages", "back", "background", "callbackIsolation"],
+                           "wordCounts": [6, 6, 6, 6], "callbackOrder": ["launch", "first", "second"]}
+        if phrase_capture is None or len(phrase_capture[1]) > 1024 or json.loads(phrase_capture[1]) != expected_phrase:
+            raise RuntimeError("Incomplete or expanded native phrase-viewing evidence")
+        (output / "phrase-cases.json").write_text(json.dumps(expected_phrase, indent=2) + "\n")
+        (output / "phrase-view.png").write_bytes(decode_capture_packets(raw, 1, "phraseView"))
         address_capture = re.search(r"^INSTRUMENTATION_RESULT: flutterAddressCaptures=([^\r\n]+)$", raw, re.MULTILINE)
         if address_capture is None or len(address_capture[1]) > 4096:
             raise RuntimeError("Missing or oversized native receive-address capture")
@@ -300,6 +309,11 @@ def main():
                                "actual Flutter address authentication denial then distinct external, internal-change and not-owned operations",
                                "full canonical address and fixed profile shown before hidden ACK and locked Home"]
         report["addressCaptures"] = str((output / "address-captures.json").relative_to(ROOT))
+        report["phraseCaptures"] = str((output / "phrase-cases.json").relative_to(ROOT))
+        report["verified"] += ["explicit phrase warning and acknowledgement before synthetic native authentication",
+                               "actual direct JNI phrase retrieval and six native words on each of four pages",
+                               "native hide/back and actual emulator Home/background/return cleanup before Flutter completion",
+                               "throwing launch/waiter callbacks cannot strand another native closure acknowledgement"]
         report["appSigningResponseSha256"] = hashlib.sha256(app_response.read_bytes()).hexdigest()
         report["cameraInput"] = "pre-granted harness permission; excluded view injects public UR frames and Vision-decoded plain addresses"
         report["notEstablished"] = ["real Keystore or OS authentication", "OS camera permission prompt", "CameraX acquisition or ZXing pixel decoding", "physical screen-to-camera QR exchange", "physical custody or offline distribution", "runtime network isolation or device air gap", "private Vizor integration"]
