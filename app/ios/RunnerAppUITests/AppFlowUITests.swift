@@ -52,7 +52,7 @@ final class AppFlowUITests: XCTestCase {
     let payment = (external["amount_zat"] as! NSNumber).int64Value
     let fee = (review["fee_zat"] as! NSNumber).int64Value
     let memo = String(bytes: (external["memo"] as! [Int]).map(UInt8.init), encoding: .utf8)!.trimmingCharacters(in: CharacterSet(charactersIn: "\0"))
-    for _ in 0..<2 {
+    for request in 0..<2 {
       tap("Start scan")
       allowCameraIfPrompted()
       authenticate("Allow")
@@ -64,12 +64,27 @@ final class AppFlowUITests: XCTestCase {
       reveal(change["address"] as! String)
       for label in ["Memo", memo, "Network / pool", "testnet / ironwood", "Expiry height",
                     String((review["expiry_height"] as! NSNumber).int64Value), "Account 0 on this signer"] { reveal(label) }
-      tap("Discard request")
-      wait("Start scan")
-      XCTAssertFalse(element("Payment amount").exists)
+      if request == 0 {
+        tap("Discard request")
+        wait("Start scan")
+        XCTAssertFalse(element("Payment amount").exists)
+      } else {
+        tap("Approve and sign")
+        authenticate("Allow")
+        wait("Signed response")
+        let qr = "Signed response QR frame 1 of 1. Scan with Vizor."
+        reveal(qr)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "app-signed-response.png"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        tap("Vizor scanned it")
+        wait("Signed locally")
+        XCTAssertFalse(element(qr).exists)
+        tap("Back to home")
+        wait("Vault locked")
+      }
     }
-    tap("Close request")
-    wait("Vault locked")
   }
 
   private func word(_ last: Bool) {

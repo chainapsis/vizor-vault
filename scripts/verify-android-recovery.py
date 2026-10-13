@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run isolated recovery/account/review lanes on an explicitly owned emulator."""
+"""Run isolated recovery/account/review/signing lanes on an owned emulator."""
 
 import argparse
 import base64
@@ -25,8 +25,23 @@ def run(command, *, timeout=60, cwd=ROOT):
     return result.stdout
 
 
-def decode_capture_packets(raw, index):
-    lines = re.findall(rf"^INSTRUMENTATION_STATUS: accountQr{index}Part=([^\r\n]*)", raw, re.MULTILINE)
+def source_identity():
+    paths = run(["git", "ls-files", "-z", "-c", "-o", "--exclude-standard", "--",
+                 "app/android", "app/lib", "app/assets", "crates", "fixtures/native-vault",
+                 ".fvmrc", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "app/pubspec.yaml", "app/pubspec.lock",
+                 "scripts/verify-android-recovery.py", "scripts/build-mobile-native.sh",
+                 "scripts/inspect-android-artifact.py", "scripts/decode-qr-raster.swift"])
+    return {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+            for name in sorted(set(paths.split("\0")) - {""})}
+
+
+def verify_sources(source, head):
+    if source_identity() != source or run(["git", "rev-parse", "HEAD"]).strip() != head:
+        raise RuntimeError("Source identity changed during the Android app run")
+
+
+def decode_capture_packets(raw, index, prefix="accountQr"):
+    lines = re.findall(rf"^INSTRUMENTATION_STATUS: {re.escape(prefix)}{index}Part=([^\r\n]*)", raw, re.MULTILINE)
     if not 1 <= len(lines) <= 384:
         raise RuntimeError("Missing or oversized public account QR capture")
     encoded = []
@@ -115,13 +130,16 @@ def main():
 
     output = ROOT / ("artifacts/android-app-recovery" if args.app_flow else "artifacts/android-recovery")
     output.mkdir(parents=True, exist_ok=True)
-    for name in ("report.json", "request-review.json", "request-frames.json", "response.cbor", "verification.json", "instrumentation.txt", "installed-app.apk", "installed-test.apk"):
+    for name in ("report.json", "request-review.json", "request-frames.json", "response.cbor", "app-signed-response.cbor", "verification.json", "instrumentation.txt", "installed-app.apk", "installed-test.apk"):
         (output / name).unlink(missing_ok=True)
+    source = source_identity()
+    head = run(["git", "rev-parse", "HEAD"]).strip()
     if not args.skip_build:
         with (output / "build.log").open("w") as log:
             subprocess.run(["./gradlew", "-PsealNativeE2e=true", "assembleE2e", "assembleE2eAndroidTest"],
                            cwd=ROOT / "app/android", stdout=log, stderr=subprocess.STDOUT,
                            check=True, timeout=600)
+    verify_sources(source, head)
     apks = [ROOT / "app/build/app/outputs/apk/e2e/app-e2e.apk",
             ROOT / "app/build/app/outputs/apk/androidTest/e2e/app-e2e-androidTest.apk"]
     installed = []
@@ -176,6 +194,7 @@ def main():
     report = {
         "schema": "seal.android-app-recovery.v1" if args.app_flow else "seal.android-native-recovery-component.v1",
         "status": "pass",
+        "head": head, "sourceHashes": source, "freshBuild": not args.skip_build,
         "emulator": {"serial": args.serial, "avd": args.avd,
                      "sdk": run(target + ["shell", "getprop", "ro.build.version.sdk"]).strip(),
                      "airplaneMode": True},
@@ -198,6 +217,21 @@ def main():
             raise RuntimeError("No successful actual Flutter account reveal flow acknowledgement")
         if not re.search(r"^INSTRUMENTATION_RESULT: flutterReviewFlow=true\s*$", raw, re.MULTILINE):
             raise RuntimeError("No successful actual Flutter request review flow acknowledgement")
+        if not re.search(r"^INSTRUMENTATION_RESULT: flutterSigningFlow=true\s*$", raw, re.MULTILINE):
+            raise RuntimeError("No successful actual Flutter approval/signing flow acknowledgement")
+        signed = re.search(r"^INSTRUMENTATION_RESULT: flutterSignedResponseHex=([0-9a-f]{2,3072})\s*$", raw, re.MULTILINE)
+        if signed is None or len(signed.group(1)) % 2:
+            raise RuntimeError("No bounded fresh Flutter signing response")
+        app_response = output / "app-signed-response.cbor"
+        app_response.write_bytes(bytes.fromhex(signed.group(1)))
+        signed_qr = output / "signed-response-qr"
+        run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "response-qr-fixture", app_response, signed_qr], timeout=180)
+        if len(json.loads((signed_qr / "frames.json").read_text())["frames"]) != 1:
+            raise RuntimeError("App lane expects one ordinary signed-response frame")
+        (signed_qr / "frame-000.png").write_bytes(decode_capture_packets(raw, 1, "signedResponseQr"))
+        run(["swift", ROOT / "scripts/decode-qr-raster.swift", signed_qr], timeout=180)
+        run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-response-frames",
+             signed_qr / "decoded-frames.json", app_response], timeout=180)
         captures = verify_request_captures(raw)
         (output / "request-review.json").write_text(json.dumps(captures, indent=2) + "\n")
         request_frames = output / "request-frames.json"
@@ -217,10 +251,15 @@ def main():
         report["verified"].remove("modal touch isolation")
         report["verified"] += ["Flutter bootstrap and preparation", "Flutter exact-profile launch channel", "native creation cancellation returned to Flutter", "native restoration completion returned to locked Flutter Home", "fresh post-recovery inventory", "explicit viewing-key warning and acknowledgement", "denied account reveal", "actual Android Flutter QR pixels decoded to exact original public account CBOR", "hide releases native display before a second protected reveal",
                                "actual Flutter request route and native protected scan owner", "native camera admission, injected UR frame dispatch and immutable review publication", "full visible recipient, amount, fee, debit, change, memo, network and expiry", "independent exact original review and request/review/effect bindings", "discard and hidden ACK release ownership before a second distinct request"]
+        report["verified"] += ["explicit Flutter approval, fresh synthetic authentication and native one-use signing",
+                               "actual Flutter response QR pixels decode to the fresh canonical response and original-PCZT signatures/effects",
+                               "scan acknowledgement hides response and exact cleanup precedes handoff guidance/home"]
+        report["appSigningResponseSha256"] = hashlib.sha256(app_response.read_bytes()).hexdigest()
         report["cameraInput"] = "pre-granted harness permission; excluded e2e platform view injects decoded public UR frames"
-        report["notEstablished"] = ["real Keystore or OS authentication", "OS camera permission prompt", "CameraX acquisition or ZXing pixel decoding", "physical screen-to-camera QR exchange", "whole-app signing E2E", "physical custody or offline distribution", "runtime network isolation or device air gap"]
+        report["notEstablished"] = ["real Keystore or OS authentication", "OS camera permission prompt", "CameraX acquisition or ZXing pixel decoding", "physical screen-to-camera QR exchange", "physical custody or offline distribution", "runtime network isolation or device air gap", "private Vizor integration"]
+    verify_sources(source, head)
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
-    print("Android Flutter recovery, account and request review flows passed; synthetic custody and injected frames only." if args.app_flow else "Android native recovery component passed; synthetic custody only.")
+    print("Android Flutter recovery, account, review and signing/response QR passed; synthetic custody and injected frames only." if args.app_flow else "Android native recovery component passed; synthetic custody only.")
     print(f"Evidence: {output / 'report.json'}")
 
 

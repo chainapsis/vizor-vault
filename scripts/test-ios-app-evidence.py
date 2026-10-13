@@ -59,11 +59,15 @@ class AppEvidenceTests(unittest.TestCase):
                     with self.assertRaises(RuntimeError):
                         self.verify(summary=summary)
 
-    def test_boolean_custody_count_is_rejected_before_capture_verification(self):
+    def test_wrong_or_boolean_custody_counts_are_rejected_before_capture_verification(self):
         evidence = {"schema": "seal.ios-app-review.v1", "captures": [], "nativeCreations": True,
-                    "protectedReads": 4, "cameraAuthorization": 3}
-        with self.assertRaises(RuntimeError):
-            LANE["verify_native_evidence"](evidence)
+                    "protectedReads": 5, "cameraAuthorization": 3}
+        for key, value in (("nativeCreations", True), ("nativeCreations", 0),
+                           ("protectedReads", True), ("protectedReads", 4), ("protectedReads", 6),
+                           ("cameraAuthorization", True), ("cameraAuthorization", 0)):
+            invalid = {**evidence, "nativeCreations": 1, key: value}
+            with self.subTest(key=key, value=value), self.assertRaises(RuntimeError):
+                LANE["verify_native_evidence"](invalid)
 
 
 if __name__ == "__main__":

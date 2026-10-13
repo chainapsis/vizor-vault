@@ -13,14 +13,19 @@ enum IOSAppE2E {
   private static var captures: [[String: Any]] = []
   private static let evidence = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("seal-app-e2e-evidence.json")
+  private static let signedResponse = evidence.deletingLastPathComponent()
+    .appendingPathComponent("seal-app-e2e-signed-response.cbor")
 
   static func makeBridge() -> NativeBridge {
     precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
     precondition(ProcessInfo.processInfo.arguments.contains("--seal-app-e2e"))
     try! FileManager.default.createDirectory(at: evidence.deletingLastPathComponent(), withIntermediateDirectories: true)
-    if FileManager.default.fileExists(atPath: evidence.path) { try! FileManager.default.removeItem(at: evidence) }
+    for file in [evidence, signedResponse] {
+      if FileManager.default.fileExists(atPath: file.path) { try! FileManager.default.removeItem(at: file) }
+    }
+    captures = []
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, admission: admission)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, admission: admission, sessions: IOSAppE2ESessions())
     return NativeBridge(testVault: coordinator, admission: admission,
       testInventory: { IOSVaultInventory.inspect(keychain: keychain) }, testCapabilities: {
         ["platform": "ios", "status": "available", "physicalValidation": false,
@@ -45,6 +50,19 @@ enum IOSAppE2E {
     responses.append(response)
     captures[index]["responses"] = responses
     if response["review"] != nil { captures[index]["final"] = response }
+    writeEvidence()
+  }
+
+  static func recordSigningResponse(_ response: UnsafeBufferPointer<UInt8>) {
+    precondition(!Thread.isMainThread && (1...1536).contains(response.count))
+    // This public-fixture response is evidence from the real C signer. The
+    // production coordinator still exclusively owns and clears its raw buffer.
+    try! Data(buffer: response).write(to: signedResponse, options: [.atomic])
+    DispatchQueue.main.async { writeEvidence() }
+  }
+
+  private static func writeEvidence() {
+    precondition(Thread.isMainThread)
     let bytes = try! JSONSerialization.data(withJSONObject: [
       "schema": "seal.ios-app-review.v1", "captures": captures,
       "nativeCreations": keychain.creations, "protectedReads": keychain.reads,
@@ -53,6 +71,21 @@ enum IOSAppE2E {
     precondition(bytes.count <= 256 * 1024)
     try! bytes.write(to: evidence, options: [.atomic])
   }
+}
+
+private struct IOSAppE2ESessions: IOSVaultNativeSessions {
+  func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult { seal_native_begin(binding) }
+  func finish(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
+    seal_native_finish(lease, protected.baseAddress, protected.count)
+  }
+  func renderResponse(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
+    IOSAppE2E.recordSigningResponse(response)
+    return seal_native_render_response(lease, response.baseAddress, response.count)
+  }
+  func abortDraft(_ token: SealNativeToken) -> UInt32 { seal_vault_abort(token) }
+  func abortSigning(_ lease: SealNativeToken) -> UInt32 { seal_native_abort(lease, 1) }
+  func cancelHandle(_ handle: SealNativeToken) -> UInt32 { seal_native_cancel_handle(handle) }
+  func reset() -> Bool { IOSNativeOwner.reset() }
 }
 
 final class IOSAppE2EKeychain: IOSVaultKeychain {

@@ -25,6 +25,13 @@ class CapturePacketsTest(unittest.TestCase):
     def test_exact_ordered_capture_is_recovered(self):
         self.assertEqual(decode("\n".join(self.lines), 1), self.payload)
 
+    def test_response_capture_has_a_distinct_packet_namespace(self):
+        response = [line.replace("accountQr1Part", "signedResponseQr1Part") for line in self.lines]
+        combined = "\n".join(self.lines + response)
+        self.assertEqual(decode(combined, 1, "signedResponseQr"), self.payload)
+        with self.assertRaises(RuntimeError):
+            decode("\n".join(self.lines), 1, "signedResponseQr")
+
     def test_missing_reordered_duplicate_and_wrong_frame_packets_fail(self):
         for lines in [[], self.lines[:-1], list(reversed(self.lines)), self.lines + self.lines[:1],
                       [line.replace("accountQr1Part", "accountQr2Part") for line in self.lines]]:
@@ -42,6 +49,15 @@ class CapturePacketsTest(unittest.TestCase):
     def test_non_png_capture_fails(self):
         with self.assertRaises(RuntimeError):
             decode("\n".join(packet_lines(b"untrusted capture")), 1)
+
+    def test_changed_source_or_head_cannot_publish_passing_evidence(self):
+        source = lane["source_identity"]()
+        head = lane["run"](["git", "rev-parse", "HEAD"]).strip()
+        lane["verify_sources"](source, head)
+        changed = {**source, "app/lib/ui/request_screen.dart": "0" * 64}
+        for snapshot, revision in ((changed, head), (source, "0" * 40)):
+            with self.subTest(revision=revision), self.assertRaises(RuntimeError):
+                lane["verify_sources"](snapshot, revision)
 
 
 class RequestEvidenceTest(unittest.TestCase):

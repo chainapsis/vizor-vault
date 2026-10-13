@@ -41,7 +41,8 @@ def source_identity():
         files += [path for path in (ROOT / directory).rglob("*") if path.is_file()]
     files += [ROOT / name for name in (".fvmrc", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "app/pubspec.yaml", "app/pubspec.lock",
               "app/ios/Runner.xcodeproj/project.pbxproj", "app/ios/Runner.xcodeproj/xcshareddata/xcschemes/RunnerAppE2E.xcscheme",
-              "scripts/verify-ios-app.py", "scripts/prepare-ios-app-e2e.py", "scripts/verify-android-recovery.py")]
+              "scripts/verify-ios-app.py", "scripts/prepare-ios-app-e2e.py", "scripts/verify-android-recovery.py",
+              "scripts/verify-ios-native-vault.py", "scripts/decode-qr-raster.swift")]
     return {str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(set(files))}
 
 
@@ -75,7 +76,7 @@ def verify_test_result(summary, tests, simulator):
 def verify_native_evidence(evidence):
     if set(evidence) != {"schema", "captures", "nativeCreations", "protectedReads", "cameraAuthorization"} or evidence["schema"] != "seal.ios-app-review.v1":
         raise RuntimeError("Invalid iOS app evidence schema")
-    for key, value in {"nativeCreations": 1, "protectedReads": 4, "cameraAuthorization": 3}.items():
+    for key, value in {"nativeCreations": 1, "protectedReads": 5, "cameraAuthorization": 3}.items():
         if type(evidence[key]) is not int or evidence[key] != value:
             raise RuntimeError("Expected native creation, fresh protected reads and authorized camera")
     checker = runpy.run_path(str(ROOT / "scripts/verify-android-recovery.py"))["verify_native_review_captures"]
@@ -131,6 +132,7 @@ def main():
     data_path = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "data"]))
     evidence_file = data_path / "Documents/seal-app-e2e-evidence.json"
     evidence_file.unlink(missing_ok=True)
+    (data_path / "Documents/seal-app-e2e-signed-response.cbor").unlink(missing_ok=True)
     result = current / "AppFlow.xcresult"
     with (current / "test.log").open("w") as log:
         subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(test_run),
@@ -158,19 +160,40 @@ def main():
     shutil.copyfile(evidence_file, current / "native-evidence.json")
     shutil.copyfile(after / "seal-app-e2e/request-frames.json", current / "request-frames.json")
     run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-vault-request-frames", current / "request-frames.json"], timeout=180)
+    signed_response = data_path / "Documents/seal-app-e2e-signed-response.cbor"
+    if not 1 <= signed_response.stat().st_size <= 1536:
+        raise RuntimeError("Missing or oversized fresh app signing response")
+    app_response = current / "app-signed-response.cbor"
+    shutil.copyfile(signed_response, app_response)
+    signed_qr = current / "signed-response-qr"
+    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "response-qr-fixture", app_response, signed_qr], timeout=180)
+    if len(json.loads((signed_qr / "frames.json").read_text())["frames"]) != 1:
+        raise RuntimeError("App lane expects one ordinary signed-response frame")
+    export_attachment = runpy.run_path(str(ROOT / "scripts/verify-ios-native-vault.py"))["attachment"]
+    pixels = export_attachment(result, REQUIRED_TEST, "*app-signed-response*", 16 * 1024 * 1024)
+    (signed_qr / "frame-000.png").write_bytes(pixels)
+    run(["swift", ROOT / "scripts/decode-qr-raster.swift", signed_qr], timeout=180)
+    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-response-frames",
+         signed_qr / "decoded-frames.json", app_response], timeout=180)
     report = {"schema": "seal.ios-app-e2e.v1", "status": "pass", "simulator": args.simulator,
               "head": head, "sourceHashes": source, "testRunHash": test_run_hash, "testRunnerHashes": test_hashes,
               "installedAppHashes": expected, "xcresult": str(result.relative_to(ROOT)),
               "nativeEvidence": str((current / "native-evidence.json").relative_to(ROOT)),
+              "appSigningResponseSha256": hashlib.sha256(app_response.read_bytes()).hexdigest(),
+              "appResponseQr": str((signed_qr / "frame-000.png").relative_to(ROOT)),
+              "appResponseQrSha256": hashlib.sha256(pixels).hexdigest(),
               "verified": ["actual Flutter setup and native recovery controls", "fresh native inventory and locked Home",
                            "account reveal denial and successful protected reveal/hide", "actual request route and per-view native channels",
                            "native camera admission, injected UR dispatch and immutable review", "exact original review and three bindings",
-                           "discard and hidden ACK before a second distinct protected request"],
+                           "discard and hidden ACK before a second distinct protected request",
+                           "explicit Flutter approval, fresh synthetic authentication and native one-use signing",
+                           "actual Flutter response QR pixels decode to the fresh canonical response and original-PCZT signatures/effects",
+                           "scan acknowledgement hides response and exact cleanup precedes handoff guidance/home"],
               "syntheticCustodyOnly": True,
               "notEstablished": ["LocalAuthentication or system Keychain custody", "AVFoundation sensor capture or pixel decoding",
-                                 "whole-app signing E2E", "physical privacy/distribution", "runtime network isolation", "private Vizor integration"]}
+                                 "physical privacy/distribution", "runtime network isolation", "private Vizor integration"]}
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
-    print("iOS Flutter recovery/account/request review UI flows passed; synthetic custody and injected UR frames only.")
+    print("iOS Flutter recovery, account, review and signing/response QR passed; synthetic custody and injected UR frames only.")
     print(f"Evidence: {output / 'report.json'}")
 
 
