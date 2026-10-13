@@ -34,7 +34,7 @@ Reviewer controls, capability labels and simulated native events sit outside the
 | Home, Security | Account summary, operating status, recovery entry | Locked/empty storage shells and account-reveal entry implemented; protected recovery viewing pending | HOME-01, SEC-01 |
 | Account export | UFVK reveal warning and account QR | Connected protected native export and bounded Flutter QR; Android synthetic-custody app lane and independent pixel decoding. Companion import and physical camera acceptance pending | ACC-01, ACC-02 |
 | Birthday handoff | Start height for Vizor scanning | Unresolved (D3) | ACC-02 |
-| Receive check | Local ownership of a scanned address | Proposed | RCV-01 |
+| Receive check | Local ownership of a scanned address | Keyless native scan, stopped-camera/fresh protected verification and full-address result connected on both platforms; external, internal/change and not-owned are distinct. Synthetic-custody app evidence; physical camera/authentication pending | RCV-01 |
 | Camera and scan | Permission, bounded multi-part scan, scan errors | Implemented (software; no physical acceptance) | SCN-01, SCN-02 |
 | Ordinary review | Immutable review, memo inspection, discard | Native-derived ordinary review connected to Flutter with complete values, safe memo text/bytes and exact discard; synthetic-custody app lanes on both platforms | REV-01, REV-03 |
 | Fee detail | Recomputed per-transaction fee | Proposed | REV-02 |
