@@ -28,9 +28,10 @@ class SceneDelegate: FlutterSceneDelegate {
     super.sceneDidBecomeActive(scene)
     installCaptureObserver()
     NativeBridge.shared.didBecomeActive()
-    if !NativeBridge.shared.hasPrivateAccountDisplay {
-      window?.viewWithTag(Self.privacyCoverTag)?.removeFromSuperview()
+    if captureObserver?.isSafe != true, NativeBridge.shared.hasPrivatePresentation {
+      NativeBridge.shared.revokePrivatePresentation()
     }
+    removePrivacyCoverIfSafe()
   }
 
   private func installCaptureObserver() {
@@ -40,9 +41,9 @@ class SceneDelegate: FlutterSceneDelegate {
       observer.isUserInteractionEnabled = false
       observer.accessibilityElementsHidden = true
       observer.onUnsafe = { [weak self] in
-        guard NativeBridge.shared.hasAccountReveal else { return }
+        guard NativeBridge.shared.hasPrivatePresentation else { return }
         self?.installPrivacyCover()
-        NativeBridge.shared.revokeAccountDisplay(cancelPending: true)
+        NativeBridge.shared.revokePrivatePresentation()
       }
       window.addSubview(observer)
       observer.attach()
@@ -56,7 +57,7 @@ class SceneDelegate: FlutterSceneDelegate {
 
   private func removePrivacyCoverIfSafe() {
     guard window?.windowScene?.activationState == .foregroundActive,
-          !NativeBridge.shared.hasAccountReveal else { return }
+          captureObserver?.isSafe == true, !NativeBridge.shared.requiresPrivacyCover else { return }
     window?.viewWithTag(Self.privacyCoverTag)?.removeFromSuperview()
   }
 

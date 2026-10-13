@@ -1,0 +1,95 @@
+import Foundation
+
+struct IOSCameraAdmission: Equatable {
+  let token: UInt64
+  let viewId: Int64
+  let handle: String
+  let generation: UInt64
+}
+
+/// Process-wide camera ownership. Worker queues use this lock-owned identity,
+/// never UIKit state or a main-thread custody predicate.
+final class IOSCameraAdmissionRegistry {
+  private struct Entry {
+    let admission: IOSCameraAdmission
+    var close: (() -> Void)?
+  }
+  private let lock = NSLock()
+  private var generation: UInt64 = 0
+  private var nextToken: UInt64 = 1
+  private var scanHandle: String?
+  private var entry: Entry?
+
+  var hasOwner: Bool {
+    lock.lock(); defer { lock.unlock() }
+    return scanHandle != nil || entry != nil
+  }
+
+  var ownedHandle: String? {
+    lock.lock(); defer { lock.unlock() }
+    return scanHandle
+  }
+
+  func beginScan(_ handle: String) -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    guard IOSQrFrameValidator.isValidHandle(handle), scanHandle == nil, entry == nil else { return false }
+    scanHandle = handle
+    return true
+  }
+
+  func reserve(viewId: Int64, handle: String) -> IOSCameraAdmission? {
+    lock.lock(); defer { lock.unlock() }
+    guard scanHandle == handle, entry == nil else { return nil }
+    let admission = IOSCameraAdmission(token: nextToken, viewId: viewId, handle: handle, generation: generation)
+    nextToken &+= 1
+    entry = Entry(admission: admission)
+    return admission
+  }
+
+  func attach(_ admission: IOSCameraAdmission, close: @escaping () -> Void) -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    guard entry?.admission == admission, admission.generation == generation, entry?.close == nil else { return false }
+    entry?.close = close
+    return true
+  }
+
+  func isActive(_ admission: IOSCameraAdmission) -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    return admission.generation == generation && entry?.admission == admission
+  }
+
+  func complete(_ admission: IOSCameraAdmission) -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    guard admission.generation == generation, entry?.admission == admission else { return false }
+    entry = nil
+    scanHandle = nil
+    return true
+  }
+
+  /// Returns the close callback for invocation outside the registry lock.
+  func clearHandle(_ handle: String) -> (() -> Void)? {
+    lock.lock(); defer { lock.unlock() }
+    guard scanHandle == handle else { return nil }
+    scanHandle = nil
+    let close = entry?.close
+    entry = nil
+    return close
+  }
+
+  func release(_ admission: IOSCameraAdmission) -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    guard admission.generation == generation, entry?.admission == admission else { return false }
+    entry = nil
+    scanHandle = nil
+    return true
+  }
+
+  func invalidate() -> (() -> Void)? {
+    lock.lock(); defer { lock.unlock() }
+    generation &+= 1
+    scanHandle = nil
+    let close = entry?.close
+    entry = nil
+    return close
+  }
+}

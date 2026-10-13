@@ -262,12 +262,13 @@ final class IOSQrCameraRegistration {
         result(false)
         return
       }
+      guard bridge.canRequestCameraPermission else { result(false); return }
       switch AVCaptureDevice.authorizationStatus(for: .video) {
       case .authorized:
         result(true)
       case .notDetermined:
         AVCaptureDevice.requestAccess(for: .video) { granted in
-          DispatchQueue.main.async { result(granted) }
+          DispatchQueue.main.async { result(granted && bridge.canRequestCameraPermission) }
         }
       case .denied, .restricted:
         result(false)
@@ -320,6 +321,7 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
 {
   private let previewView: IOSQrPreviewView
   private let handle: String?
+  private var cameraAdmission: IOSCameraAdmission?
   private let channel: FlutterMethodChannel
   private let bridge: NativeBridge
   private let sessionQueue = DispatchQueue(label: "com.chainapsis.seal.qr-camera.session")
@@ -333,12 +335,12 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
 
   private lazy var coordinator = IOSQrFrameCoordinator(
     submit: { [weak self] fragment, completion in
-      guard let self, let handle = self.handle else {
+      guard let self, let admission = self.cameraAdmission else {
         completion(IOSQrCameraResponse.error("camera_invalid_handle"))
         return
       }
       self.bridge.submitScanFrame(
-        handle: handle,
+        admission: admission,
         fragment: fragment,
         completion: completion
       )
@@ -372,17 +374,24 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
       name: "com.chainapsis.seal/qr-camera/\(viewId)",
       binaryMessenger: messenger
     )
-    if let dictionary = arguments as? [String: Any],
+    if let dictionary = arguments as? [String: Any], Set(dictionary.keys) == ["handle"],
        let candidate = dictionary["handle"] as? String,
        IOSQrFrameValidator.isValidHandle(candidate) {
       handle = candidate
+      cameraAdmission = bridge.reserveCamera(viewId: viewId, handle: candidate)
     } else {
       handle = nil
+      cameraAdmission = nil
     }
     super.init()
 
     previewView.backgroundColor = .black
     previewView.previewLayer.videoGravity = .resizeAspectFill
+    if let cameraAdmission,
+       !bridge.attachCamera(cameraAdmission, close: { [weak self] in self?.invalidateAndStop() }) {
+      bridge.releaseCamera(cameraAdmission)
+      self.cameraAdmission = nil
+    }
     installLifecycleObservers()
     channel.setMethodCallHandler { [weak self] call, result in
       self?.handleMethodCall(call, result: result)
@@ -393,6 +402,12 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     channel.setMethodCallHandler(nil)
     observers.forEach(NotificationCenter.default.removeObserver)
     frameAdmission.close()
+    captureLifecycle.close()
+    if let cameraAdmission {
+      let owner = bridge
+      if Thread.isMainThread { owner.releaseCamera(cameraAdmission) }
+      else { DispatchQueue.main.async { owner.releaseCamera(cameraAdmission) } }
+    }
     metadataOutput.setMetadataObjectsDelegate(nil, queue: nil)
     let session = captureSession
     sessionQueue.async {
@@ -453,7 +468,7 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     }
     startRequested = true
     result(nil)
-    if handle == nil {
+    if handle == nil || cameraAdmission.map({ !bridge.canStartCamera($0) }) != false {
       DispatchQueue.main.async { [weak self] in
         self?.emitStartupError("camera_invalid_handle")
       }
@@ -479,6 +494,9 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
   }
 
   private func configureAndStartCapture() {
+    guard let cameraAdmission, bridge.canStartCamera(cameraAdmission) else {
+      emitStartupError("camera_inactive"); return
+    }
     guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
       DispatchQueue.main.async { [weak self] in
         self?.emitStartupError("camera_permission")
@@ -559,6 +577,7 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
   private func stopCapture() {
     dispatchPrecondition(condition: .onQueue(.main))
     frameAdmission.close()
+    if let cameraAdmission { bridge.releaseCamera(cameraAdmission) }
     guard captureLifecycle.close() else { return }
     metadataOutput.setMetadataObjectsDelegate(nil, queue: nil)
     let session = captureSession

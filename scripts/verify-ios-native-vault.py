@@ -23,6 +23,16 @@ SCAN_TESTS = [f"VaultTests/{name}()" for name in (
     "testDeliveredScanCannotTransferAfterOriginalDeadline",
     "testUnconfirmedScanCleanupLatchesFaultWithoutResetFallback",
     "testInvalidScanResultsNeverResolveCleanupUncertainty",
+    "testCameraRegistryRejectsOccupiedScanAndStaleViewAfterReplacement",
+    "testReviewOwnerRequiresRevocationThenExactHiddenAcknowledgement",
+    "testReviewOwnerLifecycleCancelsExactRequestWithoutIdleReset",
+    "testReviewOwnerAuthInactivityPreservesOriginalDeadlineAndWaitsForActiveScene",
+    "testReviewOwnerTransferDrainCancellationSuppressesPublicationAndWaitsForCleanup",
+    "testReviewOwnerFinalCameraCommitRechecksDeadlineAndReentrantRevocation",
+    "testReviewOwnerOccupiedCameraRejectsBeforeKeychainAndCleanupFaultNeverResets",
+    "testNativeReviewChannelRequiresPermissionAndSeparateHiddenAck",
+    "testNativeGenericCameraLifecycleExactCleanupPreservesReplacement",
+    "testNativeReviewCameraRejectsMalformedRequestAndRetainsCoverUntilAck",
 )]
 
 
@@ -108,8 +118,8 @@ def main():
     reports[2].write_text(json.dumps({
         "result": "passed", "xcresult": str(bundle), "required_tests": SCAN_TESTS,
         "passed_tests": summary["passedTests"], "devices": [item["device"] for item in devices],
-        "scope": "protected native scan adoption, deadline and cleanup races, exact transfer without reset, stale cancellation preserving replacement, and malformed-result faults; actual C owner with a test-only synthetic Keychain",
-        "not_established": ["NativeBridge channel and actual camera/review composition", "whole-app signing E2E",
+        "scope": "protected native scan adoption and exact transfer, process-wide camera identities, original-deadline/lifecycle/drain races, separate revoke and hidden ACK, sticky cleanup faults, real native MethodChannel codecs/handlers and malformed camera request dispatch; actual C owner with a test-only synthetic Keychain and messenger",
+        "not_established": ["AVFoundation camera operation and successful camera-to-review composition", "Flutter hidden-frame ACK rendering", "whole-app signing E2E",
                             "OS authentication", "capture/privacy on physical devices", "offline distribution"],
     }, indent=2) + "\n")
     print("iOS native vault/recovery and protected scan transfer passed; simulator responses independently verified against the original PCZT.")

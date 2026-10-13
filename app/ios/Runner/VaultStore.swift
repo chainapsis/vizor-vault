@@ -696,17 +696,19 @@ final class IOSVaultCoordinator {
   #if DEBUG
   private var beforeCreateCommit: (() -> Void)?
   private var beforeReviewDelivery: (() -> Void)?
+  private var beforeScanTransferDrain: (() -> Void)?
 
   init(testKeychain: IOSVaultKeychain, admission: IOSRustAdmission = IOSRustAdmission(),
        now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
        sessions: IOSVaultNativeSessions? = nil, beforeCreateCommit: (() -> Void)? = nil,
-       beforeReviewDelivery: (() -> Void)? = nil) {
+       beforeReviewDelivery: (() -> Void)? = nil, beforeScanTransferDrain: (() -> Void)? = nil) {
     self.admission = admission
     self.now = now
     lifetime = IOSVaultLifetime(now: now)
     self.sessions = sessions ?? IOSDirectVaultSessions()
     self.beforeCreateCommit = beforeCreateCommit
     self.beforeReviewDelivery = beforeReviewDelivery
+    self.beforeScanTransferDrain = beforeScanTransferDrain
     store = IOSVaultStore(testKeychain: testKeychain)
   }
   #endif
@@ -722,26 +724,26 @@ final class IOSVaultCoordinator {
   }
 
   @discardableResult
-  func willResignActive() -> Bool {
+  func willResignActive(allowIdleReset: Bool = true) -> Bool {
     precondition(Thread.isMainThread)
     let handoff = lifetime.willResignActive()
-    if !handoff { cancelAndResetOwner() }
+    if !handoff { cancelAndResetOwner(allowIdleReset: allowIdleReset) }
     return handoff
   }
 
-  func didEnterBackground() {
+  func didEnterBackground(allowIdleReset: Bool = true) {
     precondition(Thread.isMainThread)
     lifetime.didEnterBackground()
-    cancelAndResetOwner()
+    cancelAndResetOwner(allowIdleReset: allowIdleReset)
   }
 
-  private func cancelAndResetOwner() {
+  private func cancelAndResetOwner(allowIdleReset: Bool) {
     guard !inactiveResetAttempted else { return }
     inactiveResetAttempted = true
     if let operation { retire(operation, failure: .cancelled) }
     // Retirement already resets the entire native owner. Its pending cleanup
     // must acknowledge that same result before another reset can be admitted.
-    else if !isBusy { _ = resetNativeOwner() }
+    else if !isBusy, allowIdleReset { _ = resetNativeOwner() }
   }
 
   func cancel(completion: ((Result<Void, IOSVaultFailure>) -> Void)? = nil) {
@@ -876,6 +878,9 @@ final class IOSVaultCoordinator {
     operation.timer?.cancel()
     operation.context?.invalidate()
     worker.async {
+      #if DEBUG
+      self.beforeScanTransferDrain?()
+      #endif
       let released = owner.close()
       DispatchQueue.main.async {
         self.lifetime.finishCleanup(released: released)
