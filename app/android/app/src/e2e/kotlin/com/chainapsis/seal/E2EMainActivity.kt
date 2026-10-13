@@ -70,11 +70,12 @@ class E2EMainActivity : MainActivity() {
     internal var recoveryResult: Result<Unit>? = null
     internal var fileFailure: String? = null
     internal val inventoryReads = java.util.concurrent.atomic.AtomicInteger()
+    @Volatile internal var lastInventoryState: VaultInventoryState? = null
 
     internal override fun inspectNativeInventory(): AndroidVaultInventory {
         inventoryReads.incrementAndGet()
         val path = testRoot.resolve("vault/vault.bin")
-        return inspectVaultInventory(testKeys, { Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) }, { inspectAndroidVaultHeader(path) })
+        return inspectVaultInventory(testKeys, { Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) }, { inspectAndroidVaultHeader(path) }).also { lastInventoryState = it.state }
     }
 
     internal override fun inspectCapabilities(): Map<String, Any> = mapOf(

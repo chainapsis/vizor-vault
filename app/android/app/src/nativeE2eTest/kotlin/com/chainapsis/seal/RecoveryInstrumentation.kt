@@ -17,8 +17,8 @@ import java.nio.file.Files
 import java.io.ByteArrayOutputStream
 import org.json.JSONObject
 
-/// Native component lane through the actual recovery controls and JNI signer.
-/// It does not claim Flutter product E2E, real OS authentication or camera use.
+/// Separate actual Flutter recovery/account and native component lanes.
+/// Synthetic custody does not establish OS authentication or camera behavior.
 class RecoveryInstrumentation : Instrumentation() {
     private var stage = "startup"
     private var currentActivity: E2EMainActivity? = null
@@ -88,6 +88,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(activity.inventoryReads.get() >= 5)
                 mainNow { check(!activity.nativeVault.isBusy && activity.recoveryResult == null) }
                 report.putBoolean("flutterRecoveryFlow", true)
+                verifyAccountNavigation(activity, report)
             } else {
                 await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
                 mainNow { activity.recoveryResult!!.getOrThrow() }
@@ -174,6 +175,68 @@ class RecoveryInstrumentation : Instrumentation() {
         await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
     }
 
+    private fun verifyAccountNavigation(activity: E2EMainActivity, report: Bundle) {
+        stage = "Flutter viewing-key acknowledgement and denied authentication"
+        clickFlutter("Show account QR")
+        awaitFlutter("Share viewing access")
+        clickFlutter("I understand this shares viewing access")
+        clickFlutter("Reveal account QR")
+        await { activity.testAuth.dialog?.isShowing == true }
+        mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
+        awaitFlutter("Authentication was cancelled. Reveal the account only when you are ready.")
+        check(flutterNode("Scan with Vizor") == null)
+        stage = "Flutter protected account QR display"
+        clickFlutter("I understand this shares viewing access")
+        clickFlutter("Reveal account QR")
+        allow(activity)
+        awaitFlutter("Scan with Vizor")
+        clickFlutter("Pause QR")
+        awaitFlutter("Play QR")
+        // Only this excluded test target, after restoring the fixed public
+        // fixture, permits screenshots of its actual Flutter QR surface.
+        mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+        try {
+            for (index in 1..2) {
+                val label = "Account QR frame $index of 2. Scan with Vizor."
+                if (flutterNode(label) == null) clickFlutter("Next frame")
+                scrollFlutterToTop()
+                awaitFlutter(label)
+                Thread.sleep(150)
+                val screen = uiAutomation.takeScreenshot() ?: error("No public QR screenshot")
+                try {
+                    check(screen.width in 1..4096 && screen.height in 1..4096)
+                    val output = ByteArrayOutputStream()
+                    check(screen.compress(Bitmap.CompressFormat.PNG, 100, output))
+                    val bytes = output.toByteArray()
+                    check(bytes.size in 1..8 * 1024 * 1024)
+                    // Separate bounded status packets avoid Binder's aggregate
+                    // result limit without dropping or downscaling QR pixels.
+                    val parts = Base64.encodeToString(bytes, Base64.NO_WRAP).chunked(32 * 1024)
+                    check(parts.size in 1..384)
+                    parts.forEachIndexed { part, value ->
+                        sendStatus(2, Bundle().apply {
+                            putString("accountQr${index}Part", "$part/${parts.size}:$value")
+                        })
+                    }
+                } finally { screen.recycle() }
+            }
+        } finally {
+            mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+        }
+        clickFlutter("Hide account QR")
+        awaitFlutter("Vault locked")
+        // A second fresh protected reveal must succeed. A stale-id hide could
+        // otherwise return absent while the first native display stays busy.
+        clickFlutter("Show account QR")
+        clickFlutter("I understand this shares viewing access")
+        clickFlutter("Reveal account QR")
+        allow(activity)
+        awaitFlutter("Scan with Vizor")
+        clickFlutter("Hide account QR")
+        awaitFlutter("Vault locked")
+        report.putBoolean("flutterAccountFlow", true)
+    }
+
     private fun flutterNode(label: String): AccessibilityNodeInfo? {
         val root = uiAutomation.rootInActiveWindow ?: return null
         fun matches(node: AccessibilityNodeInfo) = sequenceOf(node.text, node.contentDescription)
@@ -191,7 +254,15 @@ class RecoveryInstrumentation : Instrumentation() {
             if (flutterNode(label) != null) return
             Thread.sleep(50)
         }
-        error("Flutter screen deadline exceeded for public label $label")
+        // Only known public UI labels and structural test state enter diagnostics.
+        val visible = listOf("Vault locked", "Vault storage needs attention", "Device protection", "Share viewing access", "Scan with Vizor", "Create vault", "Restore recovery phrase",
+            "The account could not be revealed. Keep your recovery backup and inspect this device before retrying.",
+            "The account could not be revealed. Try again while this app is active.",
+            "Custody cleanup could not be confirmed. Close and reopen the app before continuing.")
+            .filter { flutterNode(it) != null }.joinToString(",")
+        val activity = currentActivity
+        stage = "$stage / expected=$label visible=$visible inventory=${activity?.lastInventoryState} reads=${activity?.inventoryReads?.get()} busy=${activity?.nativeVault?.isBusy} fault=${activity?.nativeVault?.hasCleanupFault}"
+        error("Flutter screen deadline exceeded")
     }
 
     private fun clickFlutter(label: String) {
@@ -216,6 +287,19 @@ class RecoveryInstrumentation : Instrumentation() {
             Thread.sleep(200)
         }
         error("Flutter action unavailable for public label $label")
+    }
+
+    private fun scrollFlutterToTop() {
+        fun backward(node: AccessibilityNodeInfo): Boolean {
+            if (node.isScrollable && node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) return true
+            repeat(node.childCount) { node.getChild(it)?.let { if (backward(it)) return true } }
+            return false
+        }
+        repeat(10) {
+            val root = uiAutomation.rootInActiveWindow ?: return
+            if (!backward(root)) return
+            Thread.sleep(100)
+        }
     }
 
     private fun mainNow(body: () -> Unit) {

@@ -56,15 +56,32 @@ fn run() -> Result<()> {
             }
             verify_mobile_response(path, command == "verify-vault-response")
         }
-        Some("qr-fixture") => {
-            let destination = args
+        Some(command @ ("qr-fixture" | "account-qr-fixture")) => {
+            let destination = args.next().map(PathBuf::from).unwrap_or_else(|| {
+                PathBuf::from(if command == "account-qr-fixture" {
+                    "artifacts/account-qr/expected"
+                } else {
+                    "artifacts/qr-fixture"
+                })
+            });
+            if args.next().is_some() {
+                bail!("usage: seal-test-host {command} [destination]");
+            }
+            if command == "account-qr-fixture" {
+                seal_test_host::qr_fixture::write_account_fixture(&destination)
+            } else {
+                seal_test_host::qr_fixture::write_fixture(&destination)
+            }
+        }
+        Some("verify-account-frames") => {
+            let path = args
                 .next()
                 .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("artifacts/qr-fixture"));
+                .context("usage: seal-test-host verify-account-frames <decoded-frames.json>")?;
             if args.next().is_some() {
-                bail!("usage: seal-test-host qr-fixture [destination]");
+                bail!("usage: seal-test-host verify-account-frames <decoded-frames.json>");
             }
-            seal_test_host::qr_fixture::write_fixture(&destination)
+            seal_test_host::qr_fixture::verify_account_frames(&path)
         }
         Some("generate") => {
             let destination = args
@@ -87,7 +104,7 @@ fn run() -> Result<()> {
             reprove(base)
         }
         _ => bail!(
-            "usage: seal-test-host <generate [destination] | reprove [base.pczt] | qr-fixture [destination] | vault-fixture [destination] | verify-mobile-response <response.cbor> | verify-vault-response <response.cbor>>"
+            "usage: seal-test-host <generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | verify-account-frames <decoded-frames.json> | vault-fixture [destination] | verify-mobile-response <response.cbor> | verify-vault-response <response.cbor>>"
         ),
     }
 }

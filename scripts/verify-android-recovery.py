@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the isolated native recovery component on an explicitly owned emulator."""
+"""Run isolated recovery/account lanes on an explicitly owned emulator."""
 
 import argparse
 import base64
@@ -22,6 +22,22 @@ def run(command, *, timeout=60, cwd=ROOT):
     if result.returncode:
         raise RuntimeError(f"Command failed: {Path(str(command[0])).name} (exit {result.returncode})")
     return result.stdout
+
+
+def decode_capture_packets(raw, index):
+    lines = re.findall(rf"^INSTRUMENTATION_STATUS: accountQr{index}Part=([^\r\n]*)", raw, re.MULTILINE)
+    if not 1 <= len(lines) <= 384:
+        raise RuntimeError("Missing or oversized public account QR capture")
+    encoded = []
+    for position, line in enumerate(lines):
+        match = re.fullmatch(r"([0-9]{1,3})/([0-9]{1,3}):([A-Za-z0-9+/=]{1,32768})", line)
+        if match is None or int(match.group(1)) != position or int(match.group(2)) != len(lines):
+            raise RuntimeError("Invalid or incomplete account capture packets")
+        encoded.append(match.group(3))
+    image = base64.b64decode("".join(encoded), validate=True)
+    if not image.startswith(b"\x89PNG\r\n\x1a\n") or len(image) > 8 * 1024 * 1024:
+        raise RuntimeError("Account capture is not bounded PNG")
+    return image
 
 
 def main():
@@ -48,6 +64,7 @@ def main():
 
     output = ROOT / ("artifacts/android-app-recovery" if args.app_flow else "artifacts/android-recovery")
     output.mkdir(parents=True, exist_ok=True)
+    (output / "report.json").unlink(missing_ok=True)
     if not args.skip_build:
         with (output / "build.log").open("w") as log:
             subprocess.run(["./gradlew", "-PsealNativeE2e=true", "assembleE2e", "assembleE2eAndroidTest"],
@@ -103,11 +120,19 @@ def main():
     if args.app_flow:
         if not re.search(r"^INSTRUMENTATION_RESULT: flutterRecoveryFlow=true\s*$", raw, re.MULTILINE):
             raise RuntimeError("No successful actual Flutter recovery flow acknowledgement")
+        if not re.search(r"^INSTRUMENTATION_RESULT: flutterAccountFlow=true\s*$", raw, re.MULTILINE):
+            raise RuntimeError("No successful actual Flutter account reveal flow acknowledgement")
+        qr_output = output / "account-qr"
+        run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "account-qr-fixture", qr_output], timeout=180)
+        for index in (1, 2):
+            (qr_output / f"frame-{index - 1:03}.png").write_bytes(decode_capture_packets(raw, index))
+        run(["swift", ROOT / "scripts/decode-qr-raster.swift", qr_output], timeout=180)
+        run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-account-frames", qr_output / "decoded-frames.json"], timeout=180)
         report["verified"].remove("modal touch isolation")
-        report["verified"] += ["Flutter bootstrap and preparation", "Flutter exact-profile launch channel", "native creation cancellation returned to Flutter", "native restoration completion returned to locked Flutter Home", "fresh post-recovery inventory"]
+        report["verified"] += ["Flutter bootstrap and preparation", "Flutter exact-profile launch channel", "native creation cancellation returned to Flutter", "native restoration completion returned to locked Flutter Home", "fresh post-recovery inventory", "explicit viewing-key warning and acknowledgement", "denied account reveal", "actual Android Flutter QR pixels decoded to exact original public account CBOR", "hide releases native display before a second protected reveal"]
         report["notEstablished"] = ["real Keystore or OS authentication", "whole-app signing E2E", "camera QR exchange", "physical custody or offline distribution", "runtime network isolation or device air gap"]
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
-    print("Android Flutter recovery flow passed; synthetic custody only." if args.app_flow else "Android native recovery component passed; synthetic custody only.")
+    print("Android Flutter recovery and account flows passed; synthetic custody only." if args.app_flow else "Android native recovery component passed; synthetic custody only.")
     print(f"Evidence: {output / 'report.json'}")
 
 

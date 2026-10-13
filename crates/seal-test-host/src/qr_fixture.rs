@@ -1,4 +1,4 @@
-//! Online-only QR display of the frozen synthetic signing request.
+//! Online-only QR display and independent checks of frozen synthetic messages.
 
 use std::{fs, path::Path};
 
@@ -8,17 +8,32 @@ use seal_protocol::{Message, UrFragmentEncoder};
 use serde_json::json;
 
 const REQUEST: &[u8] = include_bytes!("../../../fixtures/ordinary-send/request.cbor");
+const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
 const MAX_FRAGMENT_DATA_BYTES: usize = 250;
 const SCALE: usize = 4;
 const QUIET: usize = 4;
 
 pub fn write_fixture(destination: &Path) -> Result<()> {
-    let message = Message::decode(REQUEST).context("decode frozen synthetic request")?;
-    ensure!(
-        matches!(message, Message::SigningRequest(_)),
-        "expected signing request"
-    );
-    let mut encoder = UrFragmentEncoder::new(&message, MAX_FRAGMENT_DATA_BYTES)?;
+    write_message(
+        destination,
+        REQUEST,
+        MAX_FRAGMENT_DATA_BYTES,
+        "SigningRequest",
+    )
+}
+
+pub fn write_account_fixture(destination: &Path) -> Result<()> {
+    write_message(destination, ACCOUNT, 256, "AccountExport")
+}
+
+fn write_message(
+    destination: &Path,
+    bytes: &[u8],
+    fragment_bytes: usize,
+    kind: &str,
+) -> Result<()> {
+    let message = Message::decode(bytes).context("decode frozen synthetic message")?;
+    let mut encoder = UrFragmentEncoder::new(&message, fragment_bytes)?;
     let count = encoder.fragment_count();
     let mut frames = Vec::with_capacity(count);
     let mut images = Vec::with_capacity(count);
@@ -42,7 +57,7 @@ pub fn write_fixture(destination: &Path) -> Result<()> {
     fs::write(
         destination.join("frames.json"),
         serde_json::to_vec_pretty(&json!({
-            "synthetic": true, "message": "SigningRequest", "maxFragmentDataBytes": MAX_FRAGMENT_DATA_BYTES,
+            "synthetic": true, "message": kind, "maxFragmentDataBytes": fragment_bytes,
             "cadenceMs": 250, "quietZoneModules": QUIET, "moduleScale": SCALE,
             "frames": frames,
         }))?,
@@ -70,6 +85,46 @@ draw();setInterval(()=>{{if(!paused&&!document.hidden){{index=(index+1)%frames.l
     println!(
         "Wrote {count} synthetic QR frames and local display to {}",
         destination.display()
+    );
+    Ok(())
+}
+
+pub fn verify_account_frames(path: &Path) -> Result<()> {
+    use seal_protocol::{ReceiveStatus, UrReassembler};
+    use std::{io::Read, time::Duration};
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(96 * 1024 + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= 96 * 1024, "frame report exceeds bound");
+    let report: serde_json::Value = serde_json::from_slice(&bytes)?;
+    let frames = report["frames"]
+        .as_array()
+        .context("missing decoded frames")?;
+    ensure!(
+        !frames.is_empty() && frames.len() <= 6,
+        "invalid account frame count"
+    );
+    let mut receiver = UrReassembler::new();
+    let mut complete = false;
+    for (index, frame) in frames.iter().enumerate() {
+        let frame = frame.as_str().context("invalid decoded fragment")?;
+        ensure!(frame.len() <= 2048, "decoded fragment exceeds bound");
+        if let ReceiveStatus::Complete(message) = receiver.receive(frame, Duration::ZERO)? {
+            ensure!(
+                index + 1 == frames.len(),
+                "unexpected frames after completion"
+            );
+            ensure!(
+                message.encode()? == ACCOUNT,
+                "decoded account differs from original public fixture"
+            );
+            complete = true;
+        }
+    }
+    ensure!(complete, "account QR did not complete");
+    println!(
+        "Verified decoded QR frames against the original public account CBOR; companion and camera remain unverified."
     );
     Ok(())
 }
@@ -139,5 +194,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn account_verifier_requires_exact_original_account_and_complete_bounded_frames() {
+        let directory = tempfile::tempdir().unwrap();
+        write_account_fixture(directory.path()).unwrap();
+        let path = directory.path().join("frames.json");
+        verify_account_frames(&path).unwrap();
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        manifest["frames"].as_array_mut().unwrap().pop();
+        fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        assert!(verify_account_frames(&path).is_err());
+        write_fixture(directory.path()).unwrap();
+        assert!(verify_account_frames(&path).is_err());
+        fs::write(&path, vec![0; 96 * 1024 + 1]).unwrap();
+        assert!(verify_account_frames(&path).is_err());
     }
 }
