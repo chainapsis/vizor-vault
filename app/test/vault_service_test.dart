@@ -1,0 +1,115 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/native_service.dart';
+import 'package:seal/data/vault_service.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('com.chainapsis.seal/native');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  Matcher fails(String code) => throwsA(
+    isA<NativeFailure>().having((failure) => failure.code, 'code', code),
+  );
+
+  test('inventory accepts only the defined storage states and profiles', () {
+    for (final state in VaultState.values.where(
+      (state) => state != VaultState.locked,
+    )) {
+      final parsed = VaultInventory.fromNative({
+        'version': 1,
+        'state': state.name,
+      });
+      expect(parsed.state, state);
+      expect(parsed.profile, isNull);
+    }
+    for (final profile in [
+      'android-strongbox',
+      'android-tee',
+      'ios-keychain-user-presence',
+    ]) {
+      final parsed = VaultInventory.fromNative({
+        'version': 1,
+        'state': 'locked',
+        'profile': profile,
+      });
+      expect(parsed.state, VaultState.locked);
+      expect(parsed.profile, profile);
+    }
+  });
+
+  test(
+    'malformed or expanded inventory cannot be treated as empty or ready',
+    () {
+      for (final source in <Map<String, dynamic>>[
+        {},
+        {'version': 2, 'state': 'empty'},
+        {'version': true, 'state': 'empty'},
+        {'version': 1.0, 'state': 'empty'},
+        {'version': 1, 'state': 'ready'},
+        {'version': 1, 'state': 'locked'},
+        {'version': 1, 'state': 'locked', 'profile': 'software'},
+        {'version': 1, 'state': 'empty', 'profile': null},
+        {'version': 1, 'state': 'empty', 'seed': 'unexpected'},
+      ]) {
+        expect(
+          () => VaultInventory.fromNative(source),
+          fails('invalid_vault_inventory'),
+        );
+      }
+    },
+  );
+
+  test('platform inventory sends no data or key-access command', () async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'vaultInventory');
+      expect(call.arguments, isNull);
+      return {'version': 1, 'state': 'empty'};
+    });
+    expect((await PlatformVaultService().inventory()).state, VaultState.empty);
+  });
+
+  test(
+    'platform inventory fails closed on a missing or malformed response',
+    () async {
+      for (final reply in [
+        null,
+        {'version': 1, 'state': 'unknown'},
+      ]) {
+        messenger.setMockMethodCallHandler(channel, (_) async => reply);
+        await expectLater(
+          PlatformVaultService().inventory(),
+          fails('invalid_vault_inventory'),
+        );
+      }
+    },
+  );
+
+  test(
+    'provider failures expose stable codes without private messages',
+    () async {
+      for (final code in [
+        'vault_busy',
+        'vault_inactive',
+        'provider-private-code',
+      ]) {
+        messenger.setMockMethodCallHandler(channel, (_) async {
+          throw PlatformException(
+            code: code,
+            message: 'private provider context',
+          );
+        });
+        await expectLater(
+          PlatformVaultService().inventory(),
+          fails(
+            code == 'provider-private-code'
+                ? 'vault_inventory_unavailable'
+                : code,
+          ),
+        );
+      }
+    },
+  );
+}
