@@ -90,6 +90,23 @@ private final class SyntheticVaultExpectations: IOSVaultExpectations {
     present = false
     if failAfterRemoval { throw IOSVaultFailure.storage }
   }
+  func prepareRemoval() throws -> IOSPreparedVaultExpectationRemoval {
+    guard try read() else { throw IOSVaultFailure.missing }
+    return Prepared(self)
+  }
+  private final class Prepared: IOSPreparedVaultExpectationRemoval {
+    private let owner: SyntheticVaultExpectations
+    private var closed = false
+    init(_ owner: SyntheticVaultExpectations) { self.owner = owner }
+    func requireCurrent() throws {
+      guard !closed, try owner.read() else { throw IOSVaultFailure.storage }
+    }
+    func removeVerified() throws { try requireCurrent(); try owner.removeVerified() }
+    func requireAbsent() throws {
+      guard !closed, try !owner.read() else { throw IOSVaultFailure.storage }
+    }
+    func close() throws { closed = true }
+  }
 }
 
 // Simulator file protection observations are synthetic; syscalls, backup
@@ -97,6 +114,7 @@ private final class SyntheticVaultExpectations: IOSVaultExpectations {
 private final class SyntheticVaultFileProtection: IOSVaultExpectationTestProtection {
   private struct Identity: Hashable { let device: Int32; let inode: UInt64 }
   private var protected: Set<Identity> = []
+  var onVerify: ((URL) throws -> Void)?
   private func identity(_ url: URL) throws -> Identity {
     var info = stat()
     guard lstat(url.path, &info) == 0 else { throw IOSVaultFailure.unavailable }
@@ -108,6 +126,7 @@ private final class SyntheticVaultFileProtection: IOSVaultExpectationTestProtect
   }
   func verify(_ url: URL) throws {
     guard protected.contains(try identity(url)) else { throw IOSVaultFailure.corrupt }
+    try onVerify?(url)
   }
   func remove(_ url: URL) throws { protected.remove(try identity(url)) }
 }
@@ -144,6 +163,7 @@ private final class RemovalKeychain: IOSVaultKeychain {
   var observationResult: CFTypeRef?
   var events: [String] = []
   var contexts: [LAContext] = []
+  var onDelete: (() throws -> Void)?
   let neighbor = Data("public-neighbor-fixture".utf8)
 
   func add(_ query: CFDictionary) -> OSStatus { XCTFail("Removal cannot create custody"); return errSecParam }
@@ -166,6 +186,7 @@ private final class RemovalKeychain: IOSVaultKeychain {
     check(query, observing: false)
     events.append("key-delete")
     if deleteStatus == errSecSuccess && !deleteNoop { present = false }
+    do { try onDelete?() } catch { XCTFail("Removal fixture failed: \(error)") }
     return deleteStatus
   }
   func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
@@ -389,7 +410,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testFileRemovalFailureCutsNeverClaimSuccessAndPreserveNeighbors() throws {
-    for stage in ["open", "unlink", "sync", "absence", "directory"] {
+    for stage in ["open", "unlink", "sync", "absence", "directory", "close"] {
       let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
       defer { try? FileManager.default.removeItem(at: root) }
       let protection = SyntheticVaultFileProtection()
@@ -406,6 +427,163 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(try marker.read(), ["open", "unlink"].contains(stage))
       XCTAssertEqual(try Data(contentsOf: neighbor), Data("neighbor-fixture".utf8))
     }
+  }
+
+  func testPreparedFileRemovalHoldsReadOnlyIdentityUntilExplicitClose() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let protection = SyntheticVaultFileProtection()
+    let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"), testProtection: protection)
+    try marker.commitNew()
+    let path = marker.directory.appendingPathComponent("vault.expected")
+    let before = try Data(contentsOf: path)
+    let prepared = try marker.prepareRemoval()
+    try prepared.requireCurrent()
+    try prepared.close(); try prepared.close()
+    XCTAssertEqual(try Data(contentsOf: path), before)
+    XCTAssertTrue(try marker.read())
+    let keychain = RemovalKeychain()
+    XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, prepared: prepared).failure, .storage)
+    XCTAssertTrue(keychain.events.isEmpty)
+    XCTAssertTrue(keychain.present)
+  }
+
+  func testPreparedFileRemovalRefusesReplacementBeforeAnyKeychainMutation() throws {
+    for directorySwap in [false, true] {
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let protection = SyntheticVaultFileProtection()
+      let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"), testProtection: protection)
+      try marker.commitNew()
+      let prepared = try marker.prepareRemoval()
+      let original = directorySwap ? marker.directory : marker.directory.appendingPathComponent("vault.expected")
+      let retained = root.appendingPathComponent("retained")
+      try FileManager.default.moveItem(at: original, to: retained)
+      try marker.commitNew()
+      let keychain = RemovalKeychain()
+      XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, prepared: prepared).failure, .storage)
+      XCTAssertTrue(keychain.events.isEmpty)
+      XCTAssertTrue(keychain.present)
+      XCTAssertTrue(try marker.read())
+      XCTAssertTrue(FileManager.default.fileExists(atPath: retained.path))
+    }
+  }
+
+  func testPreparedFileRemovalRefusesAlteredMarkerBeforeAnyKeychainMutation() throws {
+    for variant in ["bytes", "mode", "hardlink", "protection", "backup"] {
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let protection = SyntheticVaultFileProtection()
+      let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"), testProtection: protection)
+      try marker.commitNew()
+      let prepared = try marker.prepareRemoval()
+      let path = marker.directory.appendingPathComponent("vault.expected")
+      switch variant {
+      case "bytes":
+        let descriptor = open(path.path, O_WRONLY | O_NOFOLLOW)
+        XCTAssertGreaterThanOrEqual(descriptor, 0)
+        let bytes = Data(repeating: 0, count: 16)
+        let count = bytes.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
+        XCTAssertEqual(count, 16); XCTAssertEqual(Darwin.close(descriptor), 0)
+      case "mode": XCTAssertEqual(chmod(path.path, 0o644), 0)
+      case "hardlink": XCTAssertEqual(link(path.path, marker.directory.appendingPathComponent("alias").path), 0)
+      case "protection": try protection.remove(path)
+      default:
+        var url = path; var attributes = URLResourceValues(); attributes.isExcludedFromBackup = false
+        try url.setResourceValues(attributes)
+      }
+      let keychain = RemovalKeychain()
+      XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, prepared: prepared).failure, .storage)
+      XCTAssertTrue(keychain.events.isEmpty)
+      XCTAssertTrue(keychain.present)
+      XCTAssertTrue(FileManager.default.fileExists(atPath: path.path))
+    }
+  }
+
+  func testPreparedFileRemovalRechecksIdentityAfterPathBasedAttributeLookup() throws {
+    for directorySwap in [false, true] {
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let protection = SyntheticVaultFileProtection()
+      let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"), testProtection: protection)
+      try marker.commitNew()
+      let prepared = try marker.prepareRemoval()
+      let original = directorySwap ? marker.directory : marker.directory.appendingPathComponent("vault.expected")
+      var reached = false
+      protection.onVerify = { url in
+        guard url == original else { return }
+        protection.onVerify = nil; reached = true
+        try FileManager.default.moveItem(at: original, to: root.appendingPathComponent("retained"))
+        try marker.commitNew()
+      }
+      let keychain = RemovalKeychain()
+      XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, prepared: prepared).failure, .storage)
+      XCTAssertTrue(reached)
+      XCTAssertTrue(keychain.events.isEmpty)
+      XCTAssertTrue(try marker.read())
+    }
+  }
+
+  func testPreparedFileRemovalPreservesReplacementAfterKeychainDeletion() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let protection = SyntheticVaultFileProtection()
+    let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"), testProtection: protection)
+    try marker.commitNew()
+    let prepared = try marker.prepareRemoval()
+    let keychain = RemovalKeychain()
+    keychain.onDelete = {
+      let path = marker.directory.appendingPathComponent("vault.expected")
+      try FileManager.default.moveItem(at: path, to: root.appendingPathComponent("retained"))
+      try marker.commitNew()
+    }
+    XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, prepared: prepared).failure, .storage)
+    XCTAssertFalse(keychain.present)
+    XCTAssertEqual(keychain.events, ["key-delete", "key-absence"])
+    XCTAssertTrue(try marker.read())
+  }
+
+  func testPreparedFileRemovalCannotAcceptDirectoryReplacementAtFinalCheck() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let protection = SyntheticVaultFileProtection()
+    let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"), testProtection: protection)
+    try marker.commitNew()
+    let prepared = try marker.prepareRemoval()
+    var reached = false
+    marker.testBeforeRemoval = { step in
+      guard step == "directory" else { return }
+      reached = true
+      try FileManager.default.moveItem(at: marker.directory, to: root.appendingPathComponent("retained"))
+      try marker.commitNew()
+    }
+    let keychain = RemovalKeychain()
+    XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, prepared: prepared).failure, .storage)
+    XCTAssertTrue(reached)
+    XCTAssertFalse(keychain.present)
+    XCTAssertEqual(keychain.events, ["key-delete", "key-absence"])
+    XCTAssertTrue(try marker.read())
+  }
+
+  func testPreparedFileRemovalCloseFailureCannotPublishSuccessOrRetryConsumedDescriptors() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let protection = SyntheticVaultFileProtection()
+    let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"), testProtection: protection)
+    try marker.commitNew()
+    let prepared = try marker.prepareRemoval()
+    var closeAttempts = 0
+    marker.testBeforeRemoval = { step in
+      if step == "close" { closeAttempts += 1; throw IOSVaultFailure.storage }
+    }
+    let keychain = RemovalKeychain()
+    XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, prepared: prepared).failure, .storage)
+    XCTAssertEqual(closeAttempts, 1)
+    XCTAssertFalse(try marker.read())
+    XCTAssertFalse(keychain.present)
+    try prepared.close()
+    XCTAssertEqual(closeAttempts, 1)
+    XCTAssertThrowsError(try prepared.requireAbsent())
   }
 
   func testFileRemovalRefusesCorruptRelaxedLinkedOrSpecialMarkers() throws {

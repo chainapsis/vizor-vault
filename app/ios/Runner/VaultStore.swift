@@ -109,9 +109,17 @@ enum IOSVaultQueries {
 /// It never retrieves item data, authenticates a secret read or repairs a marker.
 enum IOSVaultRemoval {
   static func perform(keychain: IOSVaultKeychain, expectations: IOSVaultExpectations) -> Result<Void, IOSVaultFailure> {
+    let prepared: IOSPreparedVaultExpectationRemoval
+    do { prepared = try IOSVaultStorage.withLock { try expectations.prepareRemoval() } }
+    catch IOSVaultFailure.missing { return .failure(.missing) }
+    catch { return .failure(.storage) }
+    return perform(keychain: keychain, prepared: prepared)
+  }
+
+  static func perform(keychain: IOSVaultKeychain, prepared: IOSPreparedVaultExpectationRemoval) -> Result<Void, IOSVaultFailure> {
     IOSVaultStorage.withLock {
       do {
-        guard try expectations.read() else { return .failure(.missing) }
+        try prepared.requireCurrent()
         let context = LAContext()
         context.interactionNotAllowed = true
         context.touchIDAuthenticationAllowableReuseDuration = 0
@@ -120,11 +128,15 @@ enum IOSVaultRemoval {
         guard status == errSecSuccess || status == errSecItemNotFound else { throw IOSVaultFailure.storage }
         try requireAbsent(keychain)
         // The installation expectation is the last persistent item removed.
-        try expectations.removeVerified()
-        guard try !expectations.read() else { throw IOSVaultFailure.storage }
+        try prepared.removeVerified()
+        try prepared.requireAbsent()
         try requireAbsent(keychain)
+        try prepared.close()
         return .success(())
-      } catch { return .failure(.storage) }
+      } catch {
+        try? prepared.close()
+        return .failure(.storage)
+      }
     }
   }
 
