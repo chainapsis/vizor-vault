@@ -17,6 +17,8 @@
 		7D5345414C00000100000003 /* VaultStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000003 /* VaultStore.swift */; };
 		7D5345414C00000100000025 /* VaultExpectation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000025 /* VaultExpectation.swift */; };
 		7D5345414C00000100000026 /* VaultStorageGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000026 /* VaultStorageGate.swift */; };
+		7D5345414C00000100000028 /* NativeWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000028 /* NativeWork.swift */; };
+		7D5345414C00000100000029 /* NativeWorkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000029 /* NativeWorkTests.swift */; };
 		7D5345414C00000100000027 /* VaultStorageGateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000027 /* VaultStorageGateTests.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
@@ -87,6 +89,8 @@
 		7D5345414C00000200000003 /* VaultStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultStore.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000025 /* VaultExpectation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultExpectation.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000026 /* VaultStorageGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultStorageGate.swift; sourceTree = "<group>"; };
+		7D5345414C00000200000028 /* NativeWork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeWork.swift; sourceTree = "<group>"; };
+		7D5345414C00000200000029 /* NativeWorkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeWorkTests.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000027 /* VaultStorageGateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultStorageGateTests.swift; sourceTree = "<group>"; };
 		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Release.xcconfig; path = Flutter/Release.xcconfig; sourceTree = "<group>"; };
@@ -144,6 +148,7 @@
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
 				7D5345414C00000200000004 /* VaultTests.swift */,
 				7D5345414C00000200000027 /* VaultStorageGateTests.swift */,
+				7D5345414C00000200000029 /* NativeWorkTests.swift */,
 				7D5345414C00000200000008 /* RecoveryTests.swift */,
 				7D5345414C00000200000005 /* account-export.cbor */,
 				7D5345414C00000200000006 /* request.cbor */,
@@ -221,6 +226,7 @@
 				7D5345414C00000200000003 /* VaultStore.swift */,
 				7D5345414C00000200000025 /* VaultExpectation.swift */,
 				7D5345414C00000200000026 /* VaultStorageGate.swift */,
+				7D5345414C00000200000028 /* NativeWork.swift */,
 				7D5345414C00000200000024 /* PhraseViewController.swift */,
 				7D5345414C00000200000023 /* VaultPhrase.swift */,
 				7D5345414C0000020000000C /* VaultReviewScan.swift */,
@@ -475,6 +481,7 @@
 				331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */,
 				7D5345414C00000100000004 /* VaultTests.swift in Sources */,
 				7D5345414C00000100000027 /* VaultStorageGateTests.swift in Sources */,
+				7D5345414C00000100000029 /* NativeWorkTests.swift in Sources */,
 				7D5345414C00000100000008 /* RecoveryTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -491,6 +498,7 @@
 				7D5345414C00000100000003 /* VaultStore.swift in Sources */,
 				7D5345414C00000100000025 /* VaultExpectation.swift in Sources */,
 				7D5345414C00000100000026 /* VaultStorageGate.swift in Sources */,
+				7D5345414C00000100000028 /* NativeWork.swift in Sources */,
 				7D5345414C00000100000024 /* PhraseViewController.swift in Sources */,
 				7D5345414C00000100000023 /* VaultPhrase.swift in Sources */,
 				7D5345414C0000010000000C /* VaultReviewScan.swift in Sources */,
