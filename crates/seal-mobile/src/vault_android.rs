@@ -8,6 +8,12 @@ use jni::{
     sys::{jbyteArray, jint},
 };
 use seal_core::native_vault::PAYLOAD_BYTES;
+use std::{
+    ffi::CString,
+    fs::File,
+    os::fd::{AsRawFd, FromRawFd},
+    os::unix::fs::MetadataExt,
+};
 
 struct NativeBuffer(SealNativeFinishResult);
 impl Drop for NativeBuffer {
@@ -186,4 +192,101 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultExport<'local>
         }
     }))
     .unwrap_or(ptr::null_mut())
+}
+
+/// Publish only the fixed encrypted vault filename using Android API 30's
+/// atomic no-replace rename. App SELinux policy prohibits hard links.
+/// Status: 0 published, 1 target exists, 2 unsupported, 3 storage/input failure.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_publishVaultRecord<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    directory: JByteArray<'local>,
+    temporary: JByteArray<'local>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        let bounded = |array: &JByteArray<'_>, maximum| {
+            let length = env.get_array_length(array).ok()?;
+            if length <= 0 || length as usize > maximum {
+                return None;
+            }
+            env.convert_byte_array(array).ok()
+        };
+        let Some(directory) = bounded(&directory, 4096) else {
+            return 3;
+        };
+        let Some(temporary) = bounded(&temporary, 64) else {
+            return 3;
+        };
+        if !directory.starts_with(b"/")
+            || !temporary.starts_with(b".vault-")
+            || !temporary.ends_with(b".tmp")
+            || temporary.len() <= 11
+            || !temporary[7..temporary.len() - 4]
+                .iter()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        {
+            return 3;
+        }
+        let (Ok(directory), Ok(temporary)) = (CString::new(directory), CString::new(temporary))
+        else {
+            return 3;
+        };
+        publish_vault_record(&directory, &temporary).unwrap_or(3)
+    }))
+    .unwrap_or(3)
+}
+
+fn publish_vault_record(directory: &CString, temporary: &CString) -> Option<jint> {
+    // SAFETY: Both C strings are bounded, NUL-terminated and live through the
+    // call. Owned Files close each successfully opened descriptor exactly once.
+    let directory_fd = unsafe {
+        libc::open(
+            directory.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if directory_fd < 0 {
+        return None;
+    }
+    let directory = unsafe { File::from_raw_fd(directory_fd) };
+    let source_fd = unsafe {
+        libc::openat(
+            directory.as_raw_fd(),
+            temporary.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if source_fd < 0 {
+        return None;
+    }
+    let source = unsafe { File::from_raw_fd(source_fd) };
+    let metadata = source.metadata().ok()?;
+    if !metadata.is_file()
+        || metadata.len() != 119
+        || metadata.nlink() != 1
+        || metadata.uid() != unsafe { libc::getuid() }
+        || metadata.mode() & 0o077 != 0
+    {
+        return None;
+    }
+    // The same opened directory anchors both names. An existing regular file,
+    // directory or symlink is preserved by the kernel, without a check/use race.
+    let result = unsafe {
+        libc::renameat2(
+            directory.as_raw_fd(),
+            temporary.as_ptr(),
+            directory.as_raw_fd(),
+            c"vault.bin".as_ptr(),
+            libc::RENAME_NOREPLACE as libc::c_uint,
+        )
+    };
+    if result == 0 {
+        return Some(0);
+    }
+    Some(match std::io::Error::last_os_error().raw_os_error() {
+        Some(libc::EEXIST) => 1,
+        Some(libc::ENOSYS | libc::EOPNOTSUPP | libc::EINVAL) => 2,
+        _ => 3,
+    })
 }

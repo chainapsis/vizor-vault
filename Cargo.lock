@@ -1603,6 +1603,7 @@ dependencies = [
  "getrandom 0.3.4",
  "hex",
  "jni",
+ "libc",
  "seal-core",
  "seal-protocol",
  "serde",

@@ -121,9 +121,28 @@ internal interface VaultBlobs {
     fun commitNew(record: ByteArray)
 }
 
-/// Ciphertext only. Hard-link publication is atomic and cannot overwrite a vault.
+internal fun syncVaultDirectory(path: Path) {
+    val descriptor = Os.open(path.toString(), OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
+    try {
+        if (!OsConstants.S_ISDIR(Os.fstat(descriptor).st_mode)) throw VaultFailure(VaultFailureCode.STORAGE)
+        Os.fsync(descriptor)
+    } finally { Os.close(descriptor) }
+}
+
+internal fun publishAndroidVaultRecord(source: Path, target: Path) {
+    if (target != source.parent.resolve("vault.bin")) throw VaultFailure(VaultFailureCode.STORAGE)
+    when (NativeBridge.publishVaultRecord(source.parent.toString().encodeToByteArray(), source.fileName.toString().encodeToByteArray())) {
+        0 -> Unit
+        1 -> throw java.nio.file.FileAlreadyExistsException(target.toString())
+        2 -> throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+        else -> throw VaultFailure(VaultFailureCode.STORAGE)
+    }
+}
+
+/// Ciphertext only. Production uses the kernel's atomic no-replace publication.
 internal class FileVaultBlobs(
     private val directory: Path,
+    private val publish: (Path, Path) -> Unit,
     private val syncDirectory: (Path) -> Unit = { path ->
         FileChannel.open(path, READ).use { it.force(true) }
     },
@@ -172,7 +191,7 @@ internal class FileVaultBlobs(
             }
             // An interrupted commit may leave a ciphertext temporary file. It
             // is never opened as a vault or used to repair a missing record.
-            Files.createLink(this.record, temporary)
+            publish(temporary, this.record)
             syncDirectory(directory)
         } finally {
             Files.deleteIfExists(temporary)
@@ -383,13 +402,7 @@ internal class AndroidVaultStore(
 
         fun forApp(context: Context): AndroidVaultStore = guarded { AndroidVaultStore(
             SystemVaultKeys(),
-            FileVaultBlobs(context.noBackupFilesDir.toPath().resolve("vault-v1")) { path ->
-                val descriptor = Os.open(path.toString(), OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
-                try {
-                    if (!OsConstants.S_ISDIR(Os.fstat(descriptor).st_mode)) throw VaultFailure(VaultFailureCode.STORAGE)
-                    Os.fsync(descriptor)
-                } finally { Os.close(descriptor) }
-            },
+            FileVaultBlobs(context.noBackupFilesDir.toPath().resolve("vault-v1"), ::publishAndroidVaultRecord, ::syncVaultDirectory),
             DirectVaultNativeAccess,
         ) }
 

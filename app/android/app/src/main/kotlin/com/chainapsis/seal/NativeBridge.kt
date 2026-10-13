@@ -21,6 +21,7 @@ internal object NativeBridge {
     external fun vaultAbort(token: ByteArray): Int
     external fun vaultExport(authenticated: ByteArray): ByteArray
     external fun vaultValidate(authenticated: ByteArray): Int
+    external fun publishVaultRecord(directory: ByteArray, temporaryName: ByteArray): Int
 
     fun resetOwner(): Boolean {
         val packet = call("{\"op\":\"reset\"}".encodeToByteArray())

@@ -112,7 +112,7 @@ class VaultCoordinatorTest {
     private class Fixture(path: Path) {
         val keys = SyntheticVaultKeys()
         val native = SyntheticVaultNative()
-        val blobs = FileVaultBlobs(path)
+        val blobs = jvmVaultBlobs(path)
         val store = AndroidVaultStore(keys, blobs, native)
         val scheduler = ManualVaultScheduler()
         val auth = ManualVaultAuthenticator()

@@ -10,6 +10,11 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
+internal fun jvmVaultBlobs(
+    path: Path,
+    sync: (Path) -> Unit = { java.nio.channels.FileChannel.open(it, java.nio.file.StandardOpenOption.READ).use { channel -> channel.force(true) } },
+) = FileVaultBlobs(path, { source, target -> Files.createLink(target, source) }, sync)
+
 // Test-target-only adapters use Java AES and a public synthetic plaintext.
 // They exercise storage and cancellation, never Android hardware authentication.
 internal class SyntheticVaultKeys : VaultKeys {
@@ -71,7 +76,7 @@ internal class SyntheticVaultNative : VaultNativeAccess {
 class VaultStoreTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    private class Fixture(path: Path, val blobs: VaultBlobs = FileVaultBlobs(path)) {
+    private class Fixture(path: Path, val blobs: VaultBlobs = jvmVaultBlobs(path)) {
         val keys = SyntheticVaultKeys()
         val native = SyntheticVaultNative()
         val store = AndroidVaultStore(keys, blobs, native)
@@ -289,7 +294,7 @@ class VaultStoreTest {
 
     @Test fun interruptedDirectorySyncPreservesPublishedCiphertextAndItsKey() {
         val directory = temporary.newFolder().toPath()
-        val f = Fixture(directory, FileVaultBlobs(directory) { if (it == directory) throw java.io.IOException() })
+        val f = Fixture(directory, jvmVaultBlobs(directory) { if (it == directory) throw java.io.IOException() })
         fails(VaultFailureCode.STORAGE) { f.create() }
         assertTrue(f.blobs.contains())
         assertEquals(0, f.keys.deleted)
@@ -304,7 +309,7 @@ class VaultStoreTest {
         val keys = SyntheticVaultKeys()
         var synchronizedPath: Path? = null
         fails(VaultFailureCode.STORAGE) {
-            val blobs = FileVaultBlobs(child) { synchronizedPath = it; throw java.io.IOException() }
+            val blobs = jvmVaultBlobs(child) { synchronizedPath = it; throw java.io.IOException() }
             AndroidVaultStore(keys, blobs, SyntheticVaultNative()).prepareCreation(AndroidVaultProfile.STRONGBOX)
         }
         assertEquals(parent, synchronizedPath)
@@ -313,7 +318,7 @@ class VaultStoreTest {
         val synced = mutableListOf<Path>()
         // A failed first attempt left an empty child; retry must still flush its
         // parent, rather than assuming an existing entry is already durable.
-        FileVaultBlobs(child) { synced.add(it) }
+        jvmVaultBlobs(child) { synced.add(it) }
         assertEquals(listOf(parent), synced)
     }
 
