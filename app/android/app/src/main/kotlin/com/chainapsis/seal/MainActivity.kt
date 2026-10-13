@@ -27,12 +27,19 @@ open class MainActivity : FlutterActivity() {
 
     internal open fun inspectNativeInventory(): AndroidVaultInventory = AndroidVaultStore.inventoryForApp(this)
     internal open fun inspectCapabilities(): Map<String, Any> = CapabilityProbe(applicationContext).probe()
+    internal open fun observeAccountDisplay(display: ByteArray) {}
 
     private var recoveryOverlay: AndroidRecoveryOverlay? = null
     private var recoveryStarting = false
     private var recoveryFault = false
     private var recoveryBack: AutoCloseable? = null
-    private val custodyBusy get() = nativeVault.isBusy || recoveryStarting || recoveryOverlay != null || recoveryFault || nativeVault.hasCleanupFault
+    private var accountRevealId: String? = null
+    private var accountDisplayId: String? = null
+    private var accountChannel: MethodChannel? = null
+    private val accountHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var accountExpiry: Runnable? = null
+    private var accountPrivacyCover: android.view.View? = null
+    private val custodyBusy get() = nativeVault.isBusy || recoveryStarting || recoveryOverlay != null || accountRevealId != null || accountDisplayId != null || recoveryFault || nativeVault.hasCleanupFault
     @Volatile private var isForeground = false
     private var pendingCameraPermission: MethodChannel.Result? = null
 
@@ -115,8 +122,38 @@ open class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
+            .also { accountChannel = it }
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "revealAccount" -> {
+                        val id = AccountReveal.parse(call.arguments)
+                        when {
+                            id == null -> result.error("invalid_argument", "Invalid account reveal.", null)
+                            !isForeground -> result.error("vault_inactive", "Account reveal is unavailable now.", null)
+                            recoveryFault || nativeVault.hasCleanupFault -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
+                            custodyBusy -> result.error("vault_busy", "Account reveal is unavailable now.", null)
+                            else -> revealAccount(id, result)
+                        }
+                    }
+                    "cancelAccountReveal" -> {
+                        val id = AccountReveal.parse(call.arguments)
+                        if (id == null) result.error("invalid_argument", "Invalid account cancellation.", null)
+                        else if (accountDisplayId == id) {
+                            accountDisplayId = null
+                            accountExpiry?.let(accountHandler::removeCallbacks)
+                            accountExpiry = null
+                            accountPrivacyCover?.let { (it.parent as? ViewGroup)?.removeView(it) }
+                            accountPrivacyCover = null
+                            result.success(mapOf("version" to 1, "status" to "closed"))
+                        } else if (accountRevealId != id) result.success(mapOf("version" to 1, "status" to "absent"))
+                        else {
+                            accountRevealId = null
+                            nativeVault.cancel { cleanup ->
+                                if (cleanup.isFailure) result.error("vault_storage", "Custody cleanup was not confirmed.", null)
+                                else result.success(mapOf("version" to 1, "status" to "closed"))
+                            }
+                        }
+                    }
                     "launchRecovery" -> {
                         val launch = RecoveryLaunch.parse(call.arguments)
                         if (launch == null) result.error("invalid_argument", "Invalid recovery launch.", null)
@@ -217,6 +254,72 @@ open class MainActivity : FlutterActivity() {
         return if (obscured) false else super.dispatchTouchEvent(event)
     }
 
+    private fun revealAccount(id: String, result: MethodChannel.Result) {
+        accountRevealId = id
+        val deadline = android.os.SystemClock.elapsedRealtime() + 120_000
+        fun failed(code: VaultFailureCode) {
+            if (accountRevealId == id) accountRevealId = null
+            result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Account reveal did not complete.", null)
+        }
+        if (!runCatching { rustAdmission.transition { cameraAdmissions.invalidate()?.invoke(); NativeBridge.resetOwner() } }.getOrDefault(false)) {
+            recoveryFault = true
+            failed(VaultFailureCode.STORAGE)
+            return
+        }
+        nativeVault.exportAccount { completion ->
+            val failure = completion.exceptionOrNull()
+            if (failure != null) { failed((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE); return@exportAccount }
+            if (accountRevealId != id) { failed(VaultFailureCode.CANCELLED); return@exportAccount }
+            val display = runCatching {
+                if (!isForeground || android.os.SystemClock.elapsedRealtime() >= deadline) throw VaultFailure(VaultFailureCode.EXPIRED)
+                AccountReveal.display(completion.getOrNull() ?: throw VaultFailure(VaultFailureCode.NATIVE))
+            }
+            if (display.isFailure) {
+                nativeVault.cancel { cleanup -> failed(if (cleanup.isFailure) VaultFailureCode.STORAGE else (display.exceptionOrNull() as? VaultFailure)?.code ?: VaultFailureCode.NATIVE) }
+                return@exportAccount
+            }
+            val bytes = display.getOrThrow()
+            nativeVault.discardResponse { cleanup ->
+                try {
+                    when {
+                        cleanup.isFailure -> failed(VaultFailureCode.STORAGE)
+                        accountRevealId != id || !isForeground -> failed(VaultFailureCode.CANCELLED)
+                        android.os.SystemClock.elapsedRealtime() >= deadline -> failed(VaultFailureCode.EXPIRED)
+                        else -> {
+                            accountRevealId = null
+                            accountDisplayId = id
+                            expireAccountDisplay(id, deadline)
+                            observeAccountDisplay(bytes)
+                            result.success(mapOf("version" to 1, "id" to id, "display" to bytes))
+                        }
+                    }
+                } finally { bytes.fill(0) }
+            }
+        }
+    }
+
+    private fun coverAccountDisplay() {
+        if (accountPrivacyCover != null) return
+        val parent = findViewById<ViewGroup>(android.R.id.content)
+        val cover = android.view.View(this)
+        cover.setBackgroundColor(android.graphics.Color.BLACK)
+        cover.isClickable = true
+        cover.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        parent.addView(cover, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        accountPrivacyCover = cover
+    }
+
+    private fun expireAccountDisplay(id: String, deadline: Long) {
+        val expiry = Runnable {
+            if (accountDisplayId == id) {
+                coverAccountDisplay()
+                accountChannel?.invokeMethod("privacyRevoked", null)
+            }
+        }
+        accountExpiry = expiry
+        accountHandler.postDelayed(expiry, (deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0))
+    }
+
     override fun onResume() {
         super.onResume()
         isForeground = true
@@ -227,6 +330,10 @@ open class MainActivity : FlutterActivity() {
 
     override fun onPause() {
         isForeground = false
+        if (accountDisplayId != null) {
+            coverAccountDisplay()
+            accountChannel?.invokeMethod("privacyRevoked", null)
+        }
         recoveryOverlay?.close()
         nativeVault.pause()
         cameraAdmissions.invalidate()?.invoke()
@@ -236,6 +343,7 @@ open class MainActivity : FlutterActivity() {
 
     override fun onStop() {
         isForeground = false
+        if (accountDisplayId != null) coverAccountDisplay()
         recoveryOverlay?.close()
         nativeVault.stop()
         pendingCameraPermission?.success(false)
@@ -246,6 +354,8 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        accountExpiry?.let(accountHandler::removeCallbacks)
+        accountExpiry = null
         recoveryOverlay?.close()
         nativeVault.stop()
         pendingCameraPermission?.success(false)

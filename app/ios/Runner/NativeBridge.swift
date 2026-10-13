@@ -57,7 +57,15 @@ final class NativeBridge {
   let vault: IOSVaultCoordinator
   private let recoveryAdmission = IOSRecoveryAdmission()
   private var recoveryPresenter: IOSRecoveryViewController?
-  private var custodyUnavailable: Bool { vault.isBusy || vault.hasCleanupFault || recoveryAdmission.unavailable }
+  private var accountRevealId: String?
+  private var accountDisplayId: String?
+  private let accountCleanup = IOSAccountCleanup()
+  private var accountDisplayExpiry: DispatchWorkItem?
+  var hasPrivateAccountDisplay: Bool { accountDisplayId != nil || accountCleanup.isBusy }
+  var hasAccountReveal: Bool { accountRevealId != nil || accountDisplayId != nil || accountCleanup.isBusy }
+  static let accountDisplayClosed = Notification.Name("com.chainapsis.seal.accountDisplayClosed")
+  static let accountDisplayRevoked = Notification.Name("com.chainapsis.seal.accountDisplayRevoked")
+  private var custodyUnavailable: Bool { vault.isBusy || vault.hasCleanupFault || recoveryAdmission.unavailable || hasAccountReveal }
   private var channel: FlutterMethodChannel?
   private var recoveryPresentationSource: () -> UIViewController? = { nil }
 
@@ -167,6 +175,7 @@ final class NativeBridge {
     // Close the admission gate before waiting on the Rust queue. A nativeCall
     // already queued for the old generation will be rejected before dispatch.
     lifecycleGate.didBecomeInactive()
+    revokeAccountDisplay(cancelPending: true)
     recoveryPresenter?.close()
     // Invalidate protected retrieval before waiting on Rust. Authentication runs
     // on its own worker, so this queue never waits on a Keychain prompt.
@@ -175,6 +184,7 @@ final class NativeBridge {
 
   func willResignActive() {
     lifecycleGate.didBecomeInactive()
+    revokeAccountDisplay(cancelPending: false)
     recoveryPresenter?.close()
     // Only an expected protected Keychain read may survive temporary inactivity.
     // The privacy cover stays visible; actual background always resets everything.
@@ -186,8 +196,79 @@ final class NativeBridge {
     vault.didBecomeActive()
   }
 
+  func revokeAccountDisplay(cancelPending: Bool) {
+    precondition(Thread.isMainThread)
+    if cancelPending, let id = accountRevealId { beginAccountCleanup(id) }
+    if accountDisplayId != nil || (cancelPending && accountCleanup.isBusy) {
+      channel?.invokeMethod("privacyRevoked", arguments: nil)
+    }
+  }
+
+  private func beginAccountCleanup(_ id: String) {
+    accountRevealId = nil
+    accountCleanup.reserve(id)
+    vault.cancel { cleanup in
+      if case .failure = cleanup { self.recoveryAdmission.latchFault() }
+      self.accountCleanup.finish(id, cleanup)
+    }
+  }
+
+  private func expireAccountDisplay(_ id: String, deadline: TimeInterval) {
+    let expiry = DispatchWorkItem { [weak self] in
+      guard let self, self.accountDisplayId == id else { return }
+      NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
+      self.revokeAccountDisplay(cancelPending: false)
+    }
+    accountDisplayExpiry = expiry
+    DispatchQueue.main.asyncAfter(deadline: .now() + max(0, deadline - IOSMonotonicClock.now()), execute: expiry)
+  }
+
+  private var accountDisplayIsSafe: Bool {
+    guard let view = recoveryPresentationSource()?.viewIfLoaded,
+          let scene = view.window?.windowScene, scene.activationState == .foregroundActive else { return false }
+    if #available(iOS 17.0, *) { return view.traitCollection.sceneCaptureState == .inactive }
+    return !scene.screen.isCaptured
+  }
+
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
+    case "revealAccount":
+      guard let id = IOSAccountReveal.parse(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid account reveal.")); return
+      }
+      guard lifecycleGate.ticketIfActive() != nil else {
+        result(Self.flutterError(code: "vault_inactive", message: "Account reveal is unavailable now.")); return
+      }
+      guard !vault.hasCleanupFault, !recoveryAdmission.hasFault else {
+        result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
+      }
+      guard !custodyUnavailable else {
+        result(Self.flutterError(code: "vault_busy", message: "Account reveal is unavailable now.")); return
+      }
+      guard accountDisplayIsSafe else {
+        result(Self.flutterError(code: "vault_unavailable", message: "Private display is unavailable now.")); return
+      }
+      revealAccount(id: id, result: result)
+    case "cancelAccountReveal":
+      guard let id = IOSAccountReveal.parse(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid account cancellation.")); return
+      }
+      if accountDisplayId == id {
+        accountDisplayId = nil
+        accountDisplayExpiry?.cancel()
+        accountDisplayExpiry = nil
+        NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil)
+        result(["version": 1, "status": "closed"])
+        return
+      }
+      if accountRevealId == id { beginAccountCleanup(id) }
+      if accountCleanup.join(id, completion: { cleanup in
+        if !self.hasAccountReveal { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
+        if case .failure = cleanup { result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")) }
+        else { result(["version": 1, "status": "closed"]) }
+      }) { return }
+      if !hasAccountReveal { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
+      result(["version": 1, "status": "absent"])
     case "launchRecovery":
       guard let launch = IOSRecoveryLaunch.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid recovery launch.")); return
@@ -323,6 +404,61 @@ final class NativeBridge {
 
     default:
       result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func revealAccount(id: String, result: @escaping FlutterResult) {
+    accountRevealId = id
+    let deadline = IOSMonotonicClock.now() + 120
+    func failed(_ failure: IOSVaultFailure) {
+      if accountRevealId == id { accountRevealId = nil }
+      let code = failure == .alreadyExists ? "already_exists" : String(describing: failure)
+      result(Self.flutterError(code: "vault_\(code)", message: "Account reveal did not complete."))
+    }
+    let cleared = rustAdmission.transition {
+      NotificationCenter.default.post(name: Self.custodyAdmission, object: nil)
+      return IOSNativeOwner.reset()
+    }
+    guard cleared else { recoveryAdmission.latchFault(); failed(.storage); return }
+    vault.exportAccount { completion in
+      let buffer: IOSVaultDisplayBuffer?
+      switch completion {
+      case .failure(let failure): failed(failure); return
+      case .success(let value): buffer = value
+      }
+      guard self.accountRevealId == id else { failed(.cancelled); return }
+      var conversionFailure: IOSVaultFailure = .native
+      let display = buffer?.withBytes { bytes -> Data? in
+        guard self.lifecycleGate.ticketIfActive() != nil else { conversionFailure = .cancelled; return nil }
+        guard self.accountDisplayIsSafe else { conversionFailure = .unavailable; return nil }
+        guard IOSMonotonicClock.now() < deadline else { conversionFailure = .expired; return nil }
+        guard !bytes.isEmpty, bytes.count <= 1536 else { conversionFailure = .corrupt; return nil }
+        let hex = bytes.map { String(format: "%02x", $0) }.joined()
+        guard var input = Self.jsonData(["op": "displayaccount", "account": hex]) else { return nil }
+        defer { input.resetBytes(in: input.startIndex..<input.endIndex) }
+        guard var output = Self.callRust(input) else { return nil }
+        var transferred = false
+        defer { if !transferred { output.resetBytes(in: output.startIndex..<output.endIndex) } }
+        guard output.count <= 96 * 1024,
+              let object = try? JSONSerialization.jsonObject(with: output) as? [String: Any],
+              object["ok"] as? Bool == true else { return nil }
+        transferred = true
+        return output
+      } ?? nil
+      guard var display else { self.vault.cancel { cleanup in
+        if case .failure = cleanup { failed(.storage) } else { failed(conversionFailure) }
+      }; return }
+      self.vault.discardResponse { cleanup in
+        defer { display.resetBytes(in: display.startIndex..<display.endIndex) }
+        if case .failure = cleanup { failed(.storage); return }
+        guard self.accountRevealId == id, self.lifecycleGate.ticketIfActive() != nil else { failed(.cancelled); return }
+        guard self.accountDisplayIsSafe else { failed(.unavailable); return }
+        guard IOSMonotonicClock.now() < deadline else { failed(.expired); return }
+        self.accountRevealId = nil
+        self.accountDisplayId = id
+        self.expireAccountDisplay(id, deadline: deadline)
+        result(["version": 1, "id": id, "display": FlutterStandardTypedData(bytes: display)])
+      }
     }
   }
 

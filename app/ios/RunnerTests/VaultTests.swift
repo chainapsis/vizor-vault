@@ -121,6 +121,52 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(admission.dispatch(current) { 2 }, 2)
   }
 
+  func testAccountRevealAcceptsOnlyExactVersionAndOpaqueLowercaseIdentity() {
+    let id = String(repeating: "a", count: 64)
+    XCTAssertEqual(IOSAccountReveal.parse(["version": 1, "id": id]), id)
+    let invalid: [[String: Any]] = [
+      ["version": true, "id": id], ["version": 1.0, "id": id],
+      ["version": 2, "id": id], ["version": 1, "id": id.uppercased()],
+      ["version": 1, "id": id + "\n"], ["version": 1, "id": "a"],
+      ["version": 1, "id": id, "secret": "forbidden"],
+    ]
+    for value in invalid { XCTAssertNil(IOSAccountReveal.parse(value)) }
+  }
+
+  func testCancelledAccountAcknowledgementJoinsCleanupAndPreservesFailure() {
+    let owner = IOSAccountCleanup()
+    owner.reserve("first")
+    var observed: IOSVaultFailure?
+    var callbacks = 0
+    XCTAssertFalse(owner.join("stale") { _ in XCTFail("Different id joined cleanup") })
+    XCTAssertTrue(owner.join("first") { result in
+      callbacks += 1
+      if case .failure(let failure) = result { observed = failure }
+    })
+    XCTAssertEqual(callbacks, 0)
+    XCTAssertTrue(owner.isBusy)
+    owner.finish("first", .failure(.storage))
+    XCTAssertEqual(callbacks, 1)
+    XCTAssertEqual(observed, .storage)
+    XCTAssertFalse(owner.isBusy)
+    owner.reserve("replacement")
+    owner.finish("first", .success(()))
+    XCTAssertTrue(owner.isBusy)
+    XCTAssertFalse(owner.join("first") { _ in XCTFail("Stale id consumed replacement") })
+  }
+
+  func testCompletedCleanupWaitsForExactHiddenFrameAcknowledgement() {
+    let owner = IOSAccountCleanup()
+    owner.reserve("first")
+    owner.finish("first", .failure(.storage))
+    XCTAssertTrue(owner.isBusy)
+    XCTAssertFalse(owner.join("wrong") { _ in XCTFail("Different id acknowledged display") })
+    var observed: IOSVaultFailure?
+    XCTAssertTrue(owner.join("first") { if case .failure(let failure) = $0 { observed = failure } })
+    XCTAssertEqual(observed, .storage)
+    XCTAssertFalse(owner.isBusy)
+  }
+
   func testAuthenticationHandoffIsLimitedToProtectedReadAndNeverBackground() {
     let lifetime = IOSVaultLifetime()
     lifetime.didBecomeActive()
