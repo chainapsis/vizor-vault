@@ -29,8 +29,8 @@ Reviewer controls, capability labels and simulated native events sit outside the
 | --- | --- | --- | --- |
 | Onboarding | Device checklist, measured protection profile, unsupported block | Implemented runtime setup gate; physical validation pending | ONB-01, ONB-02, ONB-03 |
 | Vault | Create, restore, backup confirmation, phrase viewing on native screens | Native create/restore/confirmation connected to Flutter; both platforms use a separate protected read and native phrase pages; app custody/authentication evidence is synthetic | VLT-01, VLT-02, VLT-03 |
-| Vault faults | Invalidated, unreadable, missing key; possible phrase exposure | Durable native expectations distinguish missing custody from an empty installation; public inventory blocks missing/inconsistent/corrupt/unavailable storage. Full recovery/retirement flows remain proposed | VLT-04 |
-| App lock | Lock separate from per-request unlock | Unresolved (D5) | LCK-01 |
+| Vault faults | Invalidated, unreadable, missing key; possible phrase exposure | Typed protected missing/corrupt faults block custody after exact cleanup; public observation retry and separate device-fault/exposure guidance are connected. Verified deletion, full invalidation and physical recovery acceptance remain outstanding | VLT-04 |
+| App lock | Native access protection and lifecycle concealment | MVP default uses fresh native protection per key access, without a separate custom PIN. The wireframe unlock cover is not an implemented reusable authorization | LCK-01 |
 | Home, Security | Account summary, operating status, recovery entry | Locked/empty storage shells, account-reveal entry and deliberate phrase-viewing warning implemented. Native viewing connected on both platforms | HOME-01, SEC-01 |
 | Account export | UFVK reveal warning and account QR | Connected protected native export and bounded Flutter QR; Android synthetic-custody app lane and independent pixel decoding. Companion import and physical camera acceptance pending | ACC-01, ACC-02 |
 | Birthday handoff | Start height for Vizor scanning | Unresolved (D3) | ACC-02 |
@@ -69,8 +69,8 @@ The current reference core accepts one bounded Ironwood-only testnet transaction
 | VLT-01 | Create or restore | Create, Restore | ONB-03 | One |
 | VLT-02 | Native secure screen handoff; no words in wireframe | Finish (simulated) | Cancel to origin | Create, restore, view |
 | VLT-03 | Backup confirmation on native screen | Confirm, Show words again | VLT-02 | Ask, mismatch, confirmed |
-| VLT-04 | Key unavailable and recovery path | Restore / Plan a move to another signer | None (gate) | Invalidated, unreadable, missing, exposure |
-| LCK-01 | Locked cover | Unlock | None | One |
+| VLT-04 | Typed storage status and separate recovery guidance | Inspect again for public observation failures; review recovery steps | Guidance returns to storage status | Missing, corrupt, inconsistent, unavailable, cleanup uncertain; device fault or possible exposure |
+| LCK-01 | Wireframe locked cover | Reference-only unlock | None | Not a reusable key-access grant |
 | HOME-01 | Offline mode, account, network, entry points | Scan; secondary account and address rows | Tab | Idle, after signing |
 | SEC-01 | Profile, permissions, checklist, phrase | View phrase, Checklist, Lock now | Tab | One |
 | ACC-01 | UFVK privacy warning | Show account QR, Cancel | HOME-01 | One |
@@ -106,7 +106,7 @@ The current reference core accepts one bounded Ironwood-only testnet transaction
 2. Ordinary signing: HOME-01 → SCN-01 → SCN-02 → REV-01 (REV-02, REV-03) → SGN-01 → SGN-02 → SGN-03 → SGN-04 → HOME-01 after signing.
 3. TEX payment (proposed): SCN-02 → TEX-01 → TEX-02 → TEX-03 → SGN-01 → SGN-02 → SGN-03 → SGN-04.
 4. Pairing and receive: HOME-01 → ACC-01 → ACC-02; HOME-01 → SCN-01 (address purpose) → SCN-02 → RCV-01.
-5. Faults: SGN-01 → ERR-02 or VLT-04 → VLT-02 (restore) → VLT-03 → HOME-01; SCN-02 or SGN-02 → ERR-01. Create and restore both require backup confirmation.
+5. Faults: SGN-01 → ERR-02 or typed VLT-04 after exact cleanup → public recovery guidance. Ordinary device faults describe restoration on another prepared signer; possible exposure describes a fresh wallet and migration. Neither path overwrites the current vault. Observation retry is available only when public inspection can resolve the failure. SCN-02 or SGN-02 → ERR-01 remains a separate operation rejection. Create and restore both require backup confirmation.
 6. Retirement: SET-01 → SET-03 → ONB-01.
 7. Independent batch (proposed): SCN-02 → BAT-01 → BAT-02 (BAT-04, BAT-05) → BAT-03 → SGN-01 batch → SGN-02 batch → SGN-03 batch → SGN-04 batch. Every item detail must be opened before the proposed approval.
 8. Multiple recipients (proposed): MUL-01 → SGN-01 multi → SGN-02 multi → SGN-03 multi → SGN-04 multi. One transaction discloses all recipients with one fee and change set. It is separate from the independent batch and linked TEX plan.
@@ -120,6 +120,7 @@ The current reference core accepts one bounded Ironwood-only testnet transaction
 - The transaction expiry height is shown as a number with a note that the signer can't see chain height. The implemented local scan/review/authorization timeout is 120 seconds from the original native request opening; the wireframe's 5-minute value remains a design placeholder.
 - Text scaling to 200% wraps content; actions stay in normal flow and nothing uses a fixed height.
 - Erase and retire use a distinct outline treatment, name the consequence and require confirmation that the paper backup exists.
+- A public metadata check cannot clear a fault confirmed during protected retrieval. Native custody missing/corrupt and cleanup uncertainty block private routes while permitting public guidance after the cleanup attempt settles. Guidance preserves its fault context and distinguishes a broken device from possibly exposed words; it does not retrieve keys or erase storage.
 
 ## Native custody, recovery and authentication boundaries
 
@@ -233,7 +234,7 @@ The current single-request schema, singular external-output review, mobile owner
 - D2: Production detail-open gates; the walkthrough requires every independent item and both TEX steps to be opened.
 - D3: Birthday handoff (Vizor entry or signer creation-date hint).
 - D4: Whether TEE-only Android is a supported profile.
-- D5: Whether an app-level lock exists.
+- D5: MVP default resolved to per-access native protection and lifecycle concealment, with no separate custom app PIN or reusable app-unlock credential. Physical authentication and privacy acceptance remain pending. The wireframe unlock cover is reference material.
 - D6: Whether denial or cancel keeps the review session or requires a rescan.
 - D7: Native implementation default is 24 English BIP39 words, empty passphrase and three random distinct confirmation positions for create and restore. Native UI, accessibility, recovery usability and physical acceptance remain to be verified.
 - D8: Review and authentication timeout values.
