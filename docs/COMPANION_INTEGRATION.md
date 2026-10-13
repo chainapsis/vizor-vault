@@ -1,6 +1,6 @@
 # Private Vizor Companion Integration Contract
 
-This specification defines private source storage, reproduction and companion acceptance. The private bundle implements an independent bounded account-export decoder, native owned UR sessions, atomic account import and metadata storage, and Flutter account models, bootstrap and interrupted-import recovery. Unsupported transaction operations fail closed. The six full-index patches include dedicated account-scanning onboarding, shared birthday selection and account setup on desktop and mobile. Public interoperability vectors, a paired manifest, guarded local assemblies and an executable native verifier preserve the source. The native verifier scope remains `account-storage-and-operation-gates`; Flutter checks run separately. Camera acquisition, native Flutter import composition and transaction execution still require app-level integration evidence.
+This specification defines private source storage, reproduction and companion acceptance. The private bundle implements an independent bounded account-export decoder, native owned UR sessions, atomic account import and metadata storage, and Flutter account models, bootstrap and interrupted-import recovery. Unsupported transaction operations fail closed. The eight full-index patches include dedicated account-scanning onboarding, shared birthday selection, account setup on desktop/mobile and an isolated iOS app import/restart lane. Public interoperability vectors, a paired manifest, guarded local assemblies and an executable native verifier preserve the source. The native verifier scope remains `account-storage-and-operation-gates`; Flutter and app checks run separately. The iOS lane exercises native Flutter import and a locked process restart. Physical camera exchange and transaction execution remain separate acceptance requirements.
 
 ## Source storage and confidentiality
 
@@ -16,6 +16,8 @@ integration/vizor/
   patches/0004-*.patch
   patches/0005-*.patch
   patches/0006-*.patch
+  patches/0007-*.patch
+  patches/0008-*.patch
 scripts/materialize-vizor-integration.py
 scripts/test-vizor-materializer.py
 scripts/verify-vizor-integration.sh
@@ -89,7 +91,17 @@ The feature owns its camera controller, decoded-frame subscription and retiremen
 
 Navigation observes the pinned router's resolved parse without introducing asynchronous startup for ordinary routes. Each owned parse has a fresh generation; only its committed result may release the pending-navigation barrier. An invalid target returning to the same scan, an asynchronous downstream redirect, superseded parsing, and mobile imperative/system pops cannot restart scanning early or reuse an old camera's retirement receipt. A fresh scan invalidates all previous settlement callbacks. Network drift removes the canonical draft from downstream routes; import independently rechecks the scanned, stored and current RPC networks before account or journal mutation.
 
-Scan errors expose fixed messages and a deliberate retry. The camera surface is removed after interruption; narrow layouts and enlarged text can scroll to the error and retry action. Camera widgets, route tests and setup tests use injected public frames, platform-channel acknowledgements and recording account/security adapters. They verify UI and ownership composition, not physical camera acquisition, actual native import through Flutter or an end-to-end companion transaction.
+Scan errors expose fixed messages and a deliberate retry. The camera surface is removed after interruption; narrow layouts and enlarged text can scroll to the error and retry action. Camera widgets, route tests and setup tests use injected public frames, platform-channel acknowledgements and recording account/security adapters. They verify UI and ownership composition. Actual native import through Flutter requires the separate app lane below; neither lane establishes physical camera acquisition or an end-to-end companion transaction.
+
+## Isolated iOS app import and process restart
+
+The separate companion app lane requires a booted, task-owned iOS Simulator with no existing companion installation. It uses public synthetic account material and the actual native scan/import API, wallet database, account/security providers and mobile credential/unlock screens. A narrow test router and Home, decoded-frame camera input, inert sync and disabled remote birthday metadata keep its scope explicit. Unrelated native background startup is omitted only in the guarded test build.
+
+An exact Debug/Simulator Swift compilation condition, fixed companion bundle identity and fresh sixteen-character lowercase hexadecimal namespace must agree with the Dart build settings. Native bootstrap validates these inputs before any Keychain access. Fresh-install cleanup and accessibility migration use only the isolated service allowlist; ordinary wallet, biometric, migration and outbox services are excluded. The app rechecks the native service identity before initializing secure storage. Release and physical builds cannot activate the native test scope. Pure native and Dart tests reject malformed namespaces, mismatched bundles and invalid networks.
+
+Prepare imports the canonical account through production mobile routes and configures a synthetic six-digit passcode. A separate app process must begin locked and recover the same UUID, canonical address, birthday, database and verified binding after actual passcode unlock. The runner prevents Flutter's default uninstall between phases, requires distinct process IDs and validates exact receipts tied to the owned Simulator, namespace and source tree. No mnemonic is imported. Offline transaction routes remain unavailable.
+
+After verification, the app clears the exact test Keychain namespace and owned database. The runner proves phase exit, removes only its own installation and retains the Simulator. Scoped failure cleanup never changes the original failed result. The receipt records source, fixture, compiler/build-setting and log hashes, and limits network observations to the Dart HTTP-client tripwire and accepted connections at the configured loopback RPC listener. It does not establish an OS network sandbox, full normal startup/Home, hardware custody, real authentication, camera sensor exchange or transaction execution. The repeatable command and resource-record contract are in [the bundle README](../integration/vizor/README.md).
 
 ## Authoritative import
 
