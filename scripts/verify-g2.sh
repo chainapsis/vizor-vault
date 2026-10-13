@@ -44,6 +44,9 @@ if [[ "$lane" == ios || "$lane" == all ]]; then
   python3 scripts/inspect-ios-artifact.py
 fi
 if [[ "$lane" == ios-tests || "$lane" == all ]]; then
+  rm -f "$task_root/artifacts/ios-native-vault-verification.json" \
+    "$task_root/artifacts/ios-native-recovery/report.json" \
+    "$task_root/artifacts/ios-native-scan-verification.json"
   # Restore Simulator Debug inputs after the separate device Release build lane.
   (cd app && fvm flutter build ios --simulator --debug)
   mkdir -p "$task_root/artifacts"

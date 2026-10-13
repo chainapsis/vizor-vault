@@ -74,6 +74,7 @@ class E2EMainActivity : MainActivity() {
     internal var recoveryResult: Result<Unit>? = null
     internal var fileFailure: String? = null
     internal val inventoryReads = java.util.concurrent.atomic.AtomicInteger()
+    @Volatile internal var signedFixtureResponse: ByteArray? = null
     @Volatile internal var lastInventoryState: VaultInventoryState? = null
 
     internal override fun inspectNativeInventory(): AndroidVaultInventory {
@@ -108,6 +109,11 @@ class E2EMainActivity : MainActivity() {
                 } finally { packet.fill(0) }
             }
             override fun status(lease: ByteArray) = NativeBridge.nativeOperationStatus(lease)
+            override fun renderResponse(lease: ByteArray, response: ByteArray): ByteArray {
+                signedFixtureResponse?.fill(0)
+                signedFixtureResponse = response.copyOf()
+                return NativeBridge.renderNativeResponse(lease, response)
+            }
             override fun abortSigning(lease: ByteArray, reason: Int) = NativeBridge.abortNativeOperation(lease, reason)
             override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
             override fun reset() = NativeBridge.resetOwner()

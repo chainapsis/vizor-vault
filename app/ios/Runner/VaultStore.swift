@@ -127,6 +127,11 @@ fileprivate final class IOSNativeVaultBuffer {
     allocation = result.response
   }
 
+  init(_ result: SealNativeDisplayResult) {
+    status = result.status
+    allocation = result.display
+  }
+
   deinit { close() }
 
   func close() {
@@ -144,11 +149,12 @@ fileprivate final class IOSNativeVaultBuffer {
     return body(UnsafeBufferPointer(start: pointer, count: allocation.len))
   }
 
-  func publicResult() -> Result<IOSVaultReadResult, IOSVaultFailure> {
+  func publicResult(maximumBytes: Int = 70 * 1024) -> Result<IOSVaultReadResult, IOSVaultFailure> {
     guard status == 0 else {
+      guard allocation.data == nil, allocation.len == 0 else { return .failure(.native) }
       return .failure(status == 1 ? .corrupt : (status == 5 ? .expired : .native))
     }
-    guard withBytes({ $0.count <= 70 * 1024 }) == true else { return .failure(.native) }
+    guard withBytes({ $0.count <= maximumBytes }) == true else { return .failure(.native) }
     return .success(.display(IOSVaultDisplayBuffer(self)))
   }
 }
@@ -269,8 +275,33 @@ enum IOSNativeOwner {
   }
 }
 
+private final class IOSSigningLeaseOwner {
+  private let lock = NSLock()
+  private var token: SealNativeToken
+  private var closed = false
+  init(_ token: inout SealNativeToken) {
+    self.token = token
+    withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+  }
+  func withToken<T>(_ body: (SealNativeToken) -> T) -> T? {
+    lock.lock()
+    if closed { lock.unlock(); return nil }
+    var borrowed = token
+    lock.unlock()
+    defer { withUnsafeMutableBytes(of: &borrowed) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+    return body(borrowed)
+  }
+  func close() {
+    lock.lock()
+    closed = true
+    withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+    lock.unlock()
+  }
+  deinit { close() }
+}
+
 private enum IOSVaultReadIntent {
-  case sign(SealNativeToken)
+  case sign(IOSSigningLeaseOwner)
   case exportAccount
   case reviewScan(IOSVaultScanHandleOwner)
 }
@@ -278,11 +309,14 @@ private enum IOSVaultReadIntent {
 /// Only purpose-specific operations can use a protected item. No plaintext getter.
 private final class IOSVaultStore {
   private let keychain: IOSVaultKeychain
+  private let sessions: IOSVaultNativeSessions
 
-  init() { keychain = IOSSystemVaultKeychain() }
+  init() { keychain = IOSSystemVaultKeychain(); sessions = IOSDirectVaultSessions() }
 
   #if DEBUG
-  init(testKeychain: IOSVaultKeychain) { keychain = testKeychain }
+  init(testKeychain: IOSVaultKeychain, sessions: IOSVaultNativeSessions) {
+    keychain = testKeychain; self.sessions = sessions
+  }
   #endif
 
   // Called inside the foreground commit gate. This context cannot present UI.
@@ -338,8 +372,13 @@ private final class IOSVaultStore {
       let result: SealNativeFinishResult
       switch intent {
       case .sign(let lease):
-        guard seal_native_status(lease) == 0 else { return .failure(.expired) }
-        result = seal_native_finish(lease, pointer, IOSVaultQueries.payloadBytes)
+        guard let finished = lease.withToken({ token -> SealNativeFinishResult in
+          guard seal_native_status(token) == 0 else {
+            return SealNativeFinishResult(status: 5, response: SealMobileBuffer(data: nil, len: 0))
+          }
+          return sessions.finish(token, UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes))
+        }) else { return .failure(.cancelled) }
+        result = finished
       case .exportAccount:
         result = seal_vault_export(pointer, IOSVaultQueries.payloadBytes)
       case .reviewScan(let owner):
@@ -354,6 +393,7 @@ private final class IOSVaultStore {
       }
       let buffer = IOSNativeVaultBuffer(result)
       guard isCurrent() else { return .failure(.cancelled) }
+      if case .sign = intent { return buffer.publicResult(maximumBytes: 1536) }
       return buffer.publicResult()
     }
   }
@@ -584,6 +624,8 @@ private final class IOSVaultAnswers {
 
 protocol IOSVaultNativeSessions {
   func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult
+  func finish(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult
+  func renderResponse(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult
   func abortDraft(_ token: SealNativeToken) -> UInt32
   func abortSigning(_ lease: SealNativeToken) -> UInt32
   func cancelHandle(_ handle: SealNativeToken) -> UInt32
@@ -592,6 +634,12 @@ protocol IOSVaultNativeSessions {
 
 private struct IOSDirectVaultSessions: IOSVaultNativeSessions {
   func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult { seal_native_begin(binding) }
+  func finish(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
+    seal_native_finish(lease, protected.baseAddress, protected.count)
+  }
+  func renderResponse(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
+    seal_native_render_response(lease, response.baseAddress, response.count)
+  }
   func abortDraft(_ token: SealNativeToken) -> UInt32 { seal_vault_abort(token) }
   func abortSigning(_ lease: SealNativeToken) -> UInt32 { seal_native_abort(lease, 1) }
   func cancelHandle(_ handle: SealNativeToken) -> UInt32 { seal_native_cancel_handle(handle) }
@@ -657,6 +705,7 @@ final class IOSVaultCoordinator {
   }
 
   private final class Operation {
+    enum ResponseStage { case raw, rendering, display }
     let ticket: IOSVaultLifetime.Ticket
     let intent: Intent
     let context: LAContext?
@@ -665,6 +714,7 @@ final class IOSVaultCoordinator {
     var ready: Result<IOSVaultReadResult, IOSVaultFailure>?
     var response: IOSVaultReadResult?
     var delivered = false
+    var responseStage = ResponseStage.raw
 
     init(ticket: IOSVaultLifetime.Ticket, intent: Intent,
          context: LAContext?, completion: @escaping NativeCompletion) {
@@ -705,11 +755,12 @@ final class IOSVaultCoordinator {
     self.admission = admission
     self.now = now
     lifetime = IOSVaultLifetime(now: now)
-    self.sessions = sessions ?? IOSDirectVaultSessions()
+    let nativeSessions = sessions ?? IOSDirectVaultSessions()
+    self.sessions = nativeSessions
     self.beforeCreateCommit = beforeCreateCommit
     self.beforeReviewDelivery = beforeReviewDelivery
     self.beforeScanTransferDrain = beforeScanTransferDrain
-    store = IOSVaultStore(testKeychain: testKeychain)
+    store = IOSVaultStore(testKeychain: testKeychain, sessions: nativeSessions)
   }
   #endif
 
@@ -741,8 +792,8 @@ final class IOSVaultCoordinator {
     guard !inactiveResetAttempted else { return }
     inactiveResetAttempted = true
     if let operation { retire(operation, failure: .cancelled) }
-    // Retirement already resets the entire native owner. Its pending cleanup
-    // must acknowledge that same result before another reset can be admitted.
+    // Retirement owns exact cleanup. Do not admit an idle reset while its
+    // serial worker is draining or a signing response is still retained.
     else if !isBusy, allowIdleReset { _ = resetNativeOwner() }
   }
 
@@ -799,7 +850,8 @@ final class IOSVaultCoordinator {
     return true
   }
 
-  func finishSigning(binding: SealNativeBinding, deadline: TimeInterval, completion: @escaping Completion) {
+  func finishSigning(binding: SealNativeBinding, deadline: TimeInterval,
+                     completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
     let currentTime = now()
@@ -808,7 +860,8 @@ final class IOSVaultCoordinator {
     }
     let failure: IOSVaultFailure? = admission.transitionWithTicket { admissionTicket in
       guard let ticket = lifetime.reserve(deadline: deadline) else { return .inactive }
-      let lease = sessions.begin(binding)
+      var lease = sessions.begin(binding)
+      defer { withUnsafeMutableBytes(of: &lease.lease) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
       let emptyToken = withUnsafeBytes(of: lease.lease.bytes) { $0.allSatisfy { $0 == 0 } }
       if (lease.status == 0 && emptyToken) || (lease.status != 0 && !emptyToken) {
         lifetime.cancel(ticket)
@@ -828,12 +881,47 @@ final class IOSVaultCoordinator {
           return .storage
         }
       }
-      read(ticket: ticket, intent: .sign(lease.lease),
+      read(ticket: ticket, intent: .sign(IOSSigningLeaseOwner(&lease.lease)),
            admissionTicket: admissionTicket,
-           reason: "Authenticate to sign the reviewed transaction.", completion: displayCompletion(completion))
+           reason: "Authenticate to sign the reviewed transaction.") { result in
+        completion(result.map { _ in () })
+      }
       return nil
     }
     if let failure { completion(.failure(failure)) }
+  }
+
+  // Sign-ready exposes no raw allocation. Move it once to the serial worker;
+  // the exact lease and original ticket remain owned until display retirement.
+  func renderSigningResponse(completion: @escaping Completion) {
+    precondition(Thread.isMainThread)
+    guard let operation, operation.delivered, operation.responseStage == .raw,
+          case .read(.sign(let lease)) = operation.intent,
+          case .display(let raw)? = operation.response else { completion(.failure(.busy)); return }
+    operation.completion = displayCompletion(completion)
+    guard lifetime.commitIfActive(operation.ticket, { true }) == true else {
+      retire(operation, failure: lifetime.currentFailure(operation.ticket) ?? .inactive); return
+    }
+    operation.response = nil
+    operation.delivered = false
+    operation.responseStage = .rendering
+    worker.async {
+      let result: Result<IOSVaultReadResult, IOSVaultFailure> = raw.withBytes { bytes in
+        guard self.lifetime.isCurrent(operation.ticket), bytes.count <= 1536 else { return .failure(.cancelled) }
+        return lease.withToken { token in
+          IOSNativeVaultBuffer(self.sessions.renderResponse(token, bytes)).publicResult(maximumBytes: 96 * 1024)
+        } ?? .failure(.cancelled)
+      } ?? .failure(.native)
+      raw.close()
+      DispatchQueue.main.async {
+        guard self.operation === operation, operation.responseStage == .rendering else {
+          (try? result.get())?.closePresentation(); return
+        }
+        operation.responseStage = .display
+        operation.ready = result
+        self.deliver(operation, result)
+      }
+    }
   }
 
   func exportAccount(completion: @escaping Completion) {
@@ -995,6 +1083,7 @@ final class IOSVaultCoordinator {
     // The serial worker erases borrowed answers after in-flight derivation.
     worker.async {
       if case .create(_, let answers) = operation.intent { answers.erase() }
+      if case .read(.sign(let lease)) = operation.intent { lease.close() }
       let exactReleased: Bool
       if case .read(.reviewScan(let owner)) = operation.intent { exactReleased = owner.close() }
       else { exactReleased = true }
@@ -1010,7 +1099,10 @@ final class IOSVaultCoordinator {
   private func releaseNative(_ intent: Intent) -> Bool {
     switch intent {
     case .create(let token, _): _ = sessions.abortDraft(token)
-    case .read(.sign(let lease)): _ = sessions.abortSigning(lease)
+    case .read(.sign(let lease)):
+      // The accepted nonzero lease has exact provenance. InvalidLease proves
+      // it is absent, including renderer cleanup or a newer owner; never reset.
+      return lease.withToken { [UInt32(0), 5, 6].contains(sessions.abortSigning($0)) } ?? false
     case .read(.exportAccount): break
     case .read(.reviewScan): return true
     }

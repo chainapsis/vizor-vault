@@ -393,7 +393,7 @@ internal class AndroidVaultStore(
                     val result = when (purpose) {
                         ReadPurpose.ACCOUNT_EXPORT -> nativePayload(native.export(payload))
                         ReadPurpose.REVIEW_SCAN -> beginScan(payload)
-                        ReadPurpose.SIGN -> nativePayload(native.finish(lease!!, payload))
+                        ReadPurpose.SIGN -> nativePayload(native.finish(lease!!, payload), maximumSize = 1536)
                     }
                     if (!lifetime.isActive(ticket)) {
                         result.fill(0)
@@ -484,9 +484,9 @@ internal class AndroidVaultStore(
             DirectVaultNativeAccess,
         ) }
 
-        private fun nativePayload(packet: ByteArray, exactSize: Int? = null): ByteArray {
+        private fun nativePayload(packet: ByteArray, exactSize: Int? = null, maximumSize: Int = 70 * 1024): ByteArray {
             try {
-                if (packet.size < 4 || packet.size > 4 + 70 * 1024) throw VaultFailure(VaultFailureCode.NATIVE)
+                if (packet.size < 4 || packet.size > 4 + maximumSize) throw VaultFailure(VaultFailureCode.NATIVE)
                 when (ByteBuffer.wrap(packet).int) {
                     0 -> Unit
                     1 -> throw VaultFailure(VaultFailureCode.CORRUPT)

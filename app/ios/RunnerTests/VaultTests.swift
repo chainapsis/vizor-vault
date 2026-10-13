@@ -90,6 +90,31 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   var beginStatus: UInt32?
   var beginHasToken = false
   var begins = 0
+  var renderedResponses: [Data] = []
+  var renderedLeases: [Data] = []
+  var beforeRender: (() -> Void)?
+  var afterRender: (() -> Void)?
+  var renderFailure: UInt32?
+  var abortAfterRender = false
+  var finishOverride: (() -> SealNativeFinishResult)?
+  var renderOverride: (() -> SealNativeDisplayResult)?
+  func finish(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
+    finishOverride?() ?? seal_native_finish(lease, protected.baseAddress, protected.count)
+  }
+  func renderResponse(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
+    renderedResponses.append(Data(buffer: response))
+    renderedLeases.append(withUnsafeBytes(of: lease.bytes) { Data($0) })
+    beforeRender?()
+    if let renderOverride { return renderOverride() }
+    let result = seal_native_render_response(lease, response.baseAddress, response.count)
+    if abortAfterRender { _ = seal_native_abort(lease, 1) }
+    afterRender?()
+    if let renderFailure {
+      seal_mobile_free(result.display)
+      return SealNativeDisplayResult(status: renderFailure, display: SealMobileBuffer(data: nil, len: 0))
+    }
+    return result
+  }
   func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult {
     begins += 1
     if let beginStatus {
@@ -516,17 +541,16 @@ final class VaultTests: XCTestCase {
 
   func testActualNativeSigningRetainsResponseUntilExplicitDiscard() {
     let keychain = SyntheticVaultKeychain()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain)
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     let reviewed = reviewedSigningOperation()
     let binding = reviewed.binding
     let done = expectation(description: "actual Rust signing")
-    var response: IOSVaultDisplayBuffer?
     onMain {
       coordinator.finishSigning(binding: binding, deadline: reviewed.deadline) { result in
         XCTAssertNil(result.failure)
-        response = try? result.get()
         done.fulfill()
       }
     }
@@ -535,12 +559,15 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(nativeJSON(["op": "open", "account": fixture("account-export", "cbor").hex,
                                "request": fixture("request", "cbor").hex])["error"] as? String,
                    "session_pending")
-    let attachment = XCTAttachment(data: response!.withBytes { Data(buffer: $0) }!, uniformTypeIdentifier: "public.data")
+    let response = render(coordinator)!
+    XCTAssertEqual(sessions.renderedResponses.count, 1)
+    let attachment = XCTAttachment(data: sessions.renderedResponses.first!, uniformTypeIdentifier: "public.data")
     attachment.name = "native-vault-signing-response.cbor"
     attachment.lifetime = .keepAlways
     add(attachment)
     discard(coordinator)
-    XCTAssertNil(response!.withBytes { $0.count })
+    XCTAssertNil(response.withBytes { $0.count })
+    XCTAssertEqual(sessions.resets, 0)
     XCTAssertFalse(coordinator.isBusy)
     XCTAssertEqual(nativeJSON(["op": "open", "account": fixture("account-export", "cbor").hex,
                                "request": fixture("request", "cbor").hex])["ok"] as? Bool, true)
@@ -576,6 +603,184 @@ final class VaultTests: XCTestCase {
     }
     wait(for: [done], timeout: 8)
     discard(coordinator)
+  }
+
+  func testNativeOnlyResponseConversionRetainsOneDisplayAndNeverReSigns() {
+    let keychain = SyntheticVaultKeychain()
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, sessions: sessions)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    signReady(coordinator)
+    let display = render(coordinator)!
+    let value = display.withBytes { try! JSONSerialization.jsonObject(with: Data(buffer: $0)) as! [String: Any] }!
+    XCTAssertEqual(value["kind"] as? String, "signingResponse")
+    XCTAssertEqual(sessions.renderedResponses.count, 1)
+    XCTAssertEqual(keychain.readPolicies.count, 1)
+    onMain {
+      XCTAssertTrue(coordinator.isBusy)
+      coordinator.renderSigningResponse { XCTAssertEqual($0.failure, .busy) }
+      coordinator.finishSigning(binding: SealNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
+        XCTAssertEqual($0.failure, .busy)
+      }
+    }
+    discard(coordinator)
+    XCTAssertNil(display.withBytes { $0.count })
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertEqual(sessions.resets, 0)
+    XCTAssertEqual(sessions.begins, 1)
+  }
+
+  func testEmptyOrOversizedNativeSigningResponseCannotPublishReadiness() {
+    for oversized in [false, true] {
+      let sessions = FaultVaultSessions()
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions)
+      onMain { coordinator.didBecomeActive() }
+      create(coordinator)
+      sessions.finishOverride = {
+        let buffer = oversized ? seal_vault_dictionary().response : SealMobileBuffer(data: nil, len: 0)
+        if oversized { XCTAssertGreaterThan(buffer.len, 1536) }
+        return SealNativeFinishResult(status: 0, response: buffer)
+      }
+      let reviewed = reviewedSigningOperation()
+      let rejected = expectation(description: "invalid response shape cannot signal readiness")
+      onMain { coordinator.finishSigning(binding: reviewed.binding, deadline: reviewed.deadline) {
+        XCTAssertEqual($0.failure, .native); rejected.fulfill()
+      } }
+      wait(for: [rejected], timeout: 8)
+      XCTAssertTrue(sessions.renderedResponses.isEmpty)
+      XCTAssertFalse(coordinator.isBusy)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+      XCTAssertEqual(sessions.resets, 0)
+      let replacement = seal_vault_create()
+      XCTAssertEqual(replacement.status, 0)
+      XCTAssertEqual(seal_vault_abort(replacement.lease), 0)
+    }
+  }
+
+  func testMalformedNativeDisplayAllocationCannotPublishOrRetainLease() {
+    for nonemptyFailure in [false, true] {
+      let sessions = FaultVaultSessions()
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions)
+      onMain { coordinator.didBecomeActive() }
+      create(coordinator)
+      signReady(coordinator)
+      sessions.renderOverride = {
+        let buffer = nonemptyFailure ? seal_vault_dictionary().response : SealMobileBuffer(data: nil, len: 0)
+        return SealNativeDisplayResult(status: nonemptyFailure ? 9 : 0, display: buffer)
+      }
+      XCTAssertNil(render(coordinator, expected: .native))
+      XCTAssertFalse(coordinator.isBusy)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+      XCTAssertEqual(sessions.resets, 0)
+      let replacement = seal_vault_create()
+      XCTAssertEqual(replacement.status, 0)
+      XCTAssertEqual(seal_vault_abort(replacement.lease), 0)
+    }
+  }
+
+  func testCancellationDuringConversionAndAfterNativeCommitWithholdsLateDisplay() {
+    for afterCommit in [false, true] {
+      let sessions = FaultVaultSessions()
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions)
+      onMain { coordinator.didBecomeActive() }
+      create(coordinator)
+      signReady(coordinator)
+      let entered = expectation(description: "response conversion worker paused")
+      let resume = DispatchSemaphore(value: 0)
+      let barrier = { entered.fulfill(); _ = resume.wait(timeout: .now() + 8) }
+      if afterCommit { sessions.afterRender = barrier } else { sessions.beforeRender = barrier }
+      let terminal = expectation(description: "late display cannot publish")
+      var callbacks = 0
+      onMain { coordinator.renderSigningResponse {
+        XCTAssertEqual($0.failure, .cancelled)
+        callbacks += 1
+        terminal.fulfill()
+      } }
+      wait(for: [entered], timeout: 8)
+      let clean = expectation(description: "cleanup waits for conversion worker")
+      var cleaned = false
+      let started = IOSMonotonicClock.now()
+      onMain {
+        coordinator.cancel { XCTAssertNil($0.failure); cleaned = true; clean.fulfill() }
+        XCTAssertTrue(coordinator.isBusy)
+        coordinator.exportAccount { XCTAssertEqual($0.failure, .busy) }
+        coordinator.renderSigningResponse { XCTAssertEqual($0.failure, .busy) }
+      }
+      XCTAssertLessThan(IOSMonotonicClock.now() - started, 1)
+      XCTAssertFalse(cleaned)
+      resume.signal()
+      wait(for: [terminal, clean], timeout: 8)
+      XCTAssertEqual(callbacks, 1)
+      XCTAssertFalse(coordinator.isBusy)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+      XCTAssertEqual(sessions.resets, 0)
+      XCTAssertEqual(sessions.begins, 1)
+      let replacement = seal_vault_create()
+      XCTAssertEqual(replacement.status, 0)
+      XCTAssertEqual(seal_vault_abort(replacement.lease), 0)
+    }
+  }
+
+  func testOriginalDeadlineDuringResponseConversionWithholdsOutputWithoutUiTimer() {
+    for afterCommit in [false, true] {
+      let sessions = FaultVaultSessions()
+      let clock = VaultTestClock()
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), now: clock.now, sessions: sessions)
+      onMain { coordinator.didBecomeActive() }
+      create(coordinator, deadline: 400)
+      signReady(coordinator, deadline: 150)
+      if afterCommit { sessions.afterRender = { clock.set(150) } }
+      else { sessions.beforeRender = { clock.set(150) } }
+      XCTAssertNil(render(coordinator, expected: .expired))
+      XCTAssertFalse(coordinator.isBusy)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+      XCTAssertEqual(sessions.resets, 0)
+      XCTAssertEqual(sessions.begins, 1)
+    }
+  }
+
+  func testConversionFailureUsesExactAbsentLeaseProofAndNeverGlobalReset() {
+    for status in [UInt32(0), 5, 6, 9, 77] {
+      let sessions = FaultVaultSessions()
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions)
+      onMain { coordinator.didBecomeActive() }
+      create(coordinator)
+      signReady(coordinator)
+      sessions.renderFailure = 9
+      sessions.abortAfterRender = status != 0
+      sessions.abortStatus = status == 0 ? nil : status
+      let unknown = ![UInt32(0), 5, 6].contains(status)
+      XCTAssertNil(render(coordinator, expected: unknown ? .storage : .native))
+      XCTAssertEqual(coordinator.hasCleanupFault, unknown)
+      XCTAssertFalse(coordinator.isBusy)
+      XCTAssertEqual(sessions.resets, 0)
+      XCTAssertEqual(sessions.begins, 1)
+    }
+  }
+
+  func testResponsePublicationCanReentrantlyCancelWithoutRetainingDisplay() {
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    signReady(coordinator)
+    let delivered = expectation(description: "display callback runs once")
+    let cleaned = expectation(description: "reentrant cancel drains")
+    var display: IOSVaultDisplayBuffer?
+    var callbacks = 0
+    onMain { coordinator.renderSigningResponse {
+      XCTAssertNil($0.failure)
+      display = try? $0.get()
+      callbacks += 1
+      coordinator.cancel { XCTAssertNil($0.failure); cleaned.fulfill() }
+      XCTAssertNil(display?.withBytes { $0.count })
+      delivered.fulfill()
+    } }
+    wait(for: [delivered, cleaned], timeout: 8)
+    XCTAssertEqual(callbacks, 1)
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertEqual(sessions.resets, 0)
   }
 
   func testInvalidSigningDeadlinesCannotBeginOrRetrieve() {
@@ -667,7 +872,8 @@ final class VaultTests: XCTestCase {
   }
 
   func testNativeRecoveryControlsRestoreExportAndSignTheOriginalRequest() throws {
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain())
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), sessions: sessions)
     let done = expectation(description: "native restore controls protect the fixture")
     let shown = expectation(description: "native recovery presented")
     var ui: NativeRecoveryTestUI?
@@ -699,13 +905,14 @@ final class VaultTests: XCTestCase {
     wait(for: [done], timeout: 8)
     XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
     let signed = expectation(description: "restored native vault signs original PCZT")
-    var handle: IOSVaultDisplayBuffer?
     let reviewed = reviewedSigningOperation()
     onMain { coordinator.finishSigning(binding: reviewed.binding, deadline: reviewed.deadline) { result in
-      XCTAssertNil(result.failure); handle = try? result.get(); signed.fulfill()
+      XCTAssertNil(result.failure); signed.fulfill()
     } }
     wait(for: [signed], timeout: 8)
-    let response = try XCTUnwrap(handle?.withBytes { Data(buffer: $0) })
+    let handle = render(coordinator)
+    XCTAssertEqual(sessions.renderedResponses.count, 1)
+    let response = try XCTUnwrap(sessions.renderedResponses.first)
     let attachment = XCTAttachment(data: response, uniformTypeIdentifier: "public.data")
     attachment.name = "native-recovery-signing-response.cbor"; attachment.lifetime = .keepAlways; add(attachment)
     discard(coordinator)
@@ -897,13 +1104,13 @@ final class VaultTests: XCTestCase {
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     let done = expectation(description: "native response owned")
-    var handle: IOSVaultDisplayBuffer?
     let reviewed = reviewedSigningOperation()
     onMain { coordinator.finishSigning(binding: reviewed.binding, deadline: reviewed.deadline) { result in
-      handle = try? result.get()
+      XCTAssertNil(result.failure)
       done.fulfill()
     } }
     wait(for: [done], timeout: 8)
+    let handle = render(coordinator)
     XCTAssertNotNil(handle?.withBytes { $0.count })
     sessions.abortStatus = 9
     sessions.resetSucceeds = false
@@ -911,7 +1118,7 @@ final class VaultTests: XCTestCase {
     XCTAssertNil(handle?.withBytes { $0.count })
     XCTAssertTrue(coordinator.hasCleanupFault)
     onMain { coordinator.exportAccount { XCTAssertEqual($0.failure, .storage) } }
-    XCTAssertEqual(sessions.resets, 1)
+    XCTAssertEqual(sessions.resets, 0)
   }
 
   func testBackgroundErasesDeliveredViewingKeyHandleWithoutSecondCompletion() {
@@ -1686,6 +1893,28 @@ final class VaultTests: XCTestCase {
       done.fulfill()
     } }
     wait(for: [done], timeout: 8)
+  }
+
+  private func render(_ coordinator: IOSVaultCoordinator, expected: IOSVaultFailure? = nil) -> IOSVaultDisplayBuffer? {
+    let done = expectation(description: "native response moves once into QR conversion")
+    var value: IOSVaultDisplayBuffer?
+    onMain { coordinator.renderSigningResponse { result in
+      XCTAssertEqual(result.failure, expected)
+      value = try? result.get()
+      done.fulfill()
+    } }
+    wait(for: [done], timeout: 8)
+    return value
+  }
+
+  private func signReady(_ coordinator: IOSVaultCoordinator, deadline: TimeInterval? = nil) {
+    let reviewed = reviewedSigningOperation()
+    let ready = expectation(description: "native signing readiness exposes no raw response")
+    onMain { coordinator.finishSigning(binding: reviewed.binding, deadline: deadline ?? reviewed.deadline) {
+      XCTAssertNil($0.failure)
+      ready.fulfill()
+    } }
+    wait(for: [ready], timeout: 8)
   }
 
   private func awaitCleanup(_ coordinator: IOSVaultCoordinator, expected: IOSVaultFailure? = nil) {

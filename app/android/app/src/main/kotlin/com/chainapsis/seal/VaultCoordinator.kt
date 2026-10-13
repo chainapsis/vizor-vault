@@ -79,6 +79,7 @@ internal class SystemVaultScheduler : VaultScheduler {
 
 internal interface VaultNativeSessions {
     fun begin(binding: ByteArray): ByteArray
+    fun renderResponse(lease: ByteArray, response: ByteArray): ByteArray
     fun status(lease: ByteArray): Int
     fun abortSigning(lease: ByteArray, reason: Int): Int
     fun abortDraft(token: ByteArray): Int
@@ -101,6 +102,7 @@ private object DirectVaultNativeSessions : VaultNativeSessions {
         return consumeNativeBeginPacket(NativeBridge.beginNativeOperation(binding))
     }
     override fun status(lease: ByteArray) = NativeBridge.nativeOperationStatus(lease)
+    override fun renderResponse(lease: ByteArray, response: ByteArray) = NativeBridge.renderNativeResponse(lease, response)
     override fun abortSigning(lease: ByteArray, reason: Int) = NativeBridge.abortNativeOperation(lease, reason)
     override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
     override fun reset() = NativeBridge.resetOwner()
@@ -119,6 +121,19 @@ internal fun consumeNativeBeginPacket(packet: ByteArray): ByteArray {
     } finally { packet.fill(0) }
 }
 
+internal fun consumeNativeDisplayPacket(packet: ByteArray): ByteArray {
+    try {
+        if (packet.size !in 4..(4 + 96 * 1024)) throw VaultFailure(VaultFailureCode.NATIVE)
+        val status = ByteBuffer.wrap(packet).int
+        if (status != 0) {
+            if (packet.size != 4) throw VaultFailure(VaultFailureCode.NATIVE)
+            throw VaultFailure(if (status == 5) VaultFailureCode.EXPIRED else VaultFailureCode.NATIVE)
+        }
+        if (packet.size == 4) throw VaultFailure(VaultFailureCode.NATIVE)
+        return packet.copyOfRange(4, packet.size)
+    } finally { packet.fill(0) }
+}
+
 /// Native product UI owns this coordinator. Flutter can never supply a secret,
 /// authentication-success boolean, or CryptoObject through a channel.
 internal class AndroidVaultCoordinator(
@@ -129,7 +144,7 @@ internal class AndroidVaultCoordinator(
     private val sessions: VaultNativeSessions,
     private val onCustodyAdmission: () -> Unit,
 ) {
-    private enum class Phase { PREPARING, AUTHENTICATING, RUNNING, RESPONDED, FINISHED }
+    private enum class Phase { PREPARING, AUTHENTICATING, RUNNING, RESPONDED, RENDERING, DISPLAY_READY, FINISHED }
     private sealed interface Intent {
         class Create(val profile: AndroidVaultProfile, val draft: ByteArray, val answers: ByteArray) : Intent
         data object AccountExport : Intent
@@ -187,7 +202,7 @@ internal class AndroidVaultCoordinator(
 
     fun discardResponse(completion: (Result<Unit>) -> Unit) {
         scheduler.requireMain()
-        val current = operation?.takeIf { it.phase == Phase.RESPONDED }
+        val current = operation?.takeIf { it.phase == Phase.RESPONDED || it.phase == Phase.DISPLAY_READY }
         if (current == null) {
             completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
         } else retire(current, null, completion)
@@ -260,7 +275,7 @@ internal class AndroidVaultCoordinator(
         start(Intent.AccountExport, completion)
     }
 
-    fun finishSigning(binding: ByteArray, deadline: Long, completion: (Result<ByteArray?>) -> Unit) {
+    fun finishSigning(binding: ByteArray, deadline: Long, completion: (Result<Unit>) -> Unit) {
         scheduler.requireMain()
         if (cleanupFault) { completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return }
         if (isBusy) { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
@@ -291,7 +306,51 @@ internal class AndroidVaultCoordinator(
             }))
             return
         }
-        start(intent, completion, ticket)
+        start(intent, { completion(it.map { Unit }) }, ticket)
+    }
+
+    // The coordinator alone owns raw CBOR. Neither the caller nor Flutter can
+    // supply response bytes or a lease, or borrow the moved source allocation.
+    fun renderSigningResponse(completion: (Result<ByteArray?>) -> Unit) {
+        scheduler.requireMain()
+        val current = operation
+        val intent = current?.intent as? Intent.Sign
+        if (current == null || intent == null || current.phase != Phase.RESPONDED || current.response == null) {
+            completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return
+        }
+        current.completion = completion
+        activeFailure(current.ticket)?.let { retire(current, it); return }
+        val raw = current.response!!
+        current.response = null
+        current.phase = Phase.RENDERING
+        try {
+            scheduler.worker {
+                val result = try {
+                    runCatching {
+                        lifetime.requireActive(current.ticket)
+                        consumeNativeDisplayPacket(sessions.renderResponse(intent.lease, raw))
+                    }
+                } finally { raw.fill(0) }
+                scheduler.main {
+                    if (operation !== current || current.phase != Phase.RENDERING) {
+                        result.getOrNull()?.fill(0); return@main
+                    }
+                    val failure = activeFailure(current.ticket) ?: result.exceptionOrNull()?.let(::stableFailure)
+                    if (failure != null) {
+                        result.getOrNull()?.fill(0)
+                        retire(current, failure); return@main
+                    }
+                    current.phase = Phase.DISPLAY_READY
+                    current.response = result.getOrThrow()
+                    val callback = current.completion
+                    current.completion = null
+                    if (runCatching { callback?.invoke(result) }.isFailure) retire(current, VaultFailure(VaultFailureCode.NATIVE))
+                }
+            }
+        } catch (failure: Exception) {
+            raw.fill(0)
+            retire(current, stableFailure(failure))
+        }
     }
 
     private fun start(
@@ -413,7 +472,11 @@ internal class AndroidVaultCoordinator(
                     if (current.intent != Intent.ReviewScan) current.prepared.getAndSet(null)?.let(::closeLater)
                     val callback = current.completion
                     current.completion = null
-                    callback?.invoke(result)
+                    if (current.intent is Intent.Sign) {
+                        if (runCatching { callback?.invoke(Result.success(null)) }.isFailure) {
+                            retire(current, VaultFailure(VaultFailureCode.NATIVE))
+                        }
+                    } else callback?.invoke(result)
                 } else {
                     complete(current, result)
                 }
@@ -478,11 +541,17 @@ internal class AndroidVaultCoordinator(
         // Review adoption can still be running on the serial worker. Its Read
         // retains the handle and cancels it after derivation drains in retire.
         if (intent == Intent.ReviewScan || intent == Intent.AccountExport) return@transition true
+        if (intent is Intent.Sign) {
+            // This nonzero lease came from a verified successful begin. An
+            // exact abort's InvalidLease proves this old lease is already absent
+            // and preserves any replacement; an unknown status is not proof.
+            return@transition runCatching { sessions.abortSigning(intent.lease, reason) in setOf(0, 5, 6) }.getOrDefault(false)
+        }
         // Expired means the native owner has already removed its state. Other
         // nonzero statuses are not proof of cleanup, including a consumed draft.
         val released = runCatching {
             val status = when (intent) {
-                is Intent.Sign -> sessions.abortSigning(intent.lease, reason)
+                is Intent.Sign -> error("Signing uses exact cleanup")
                 is Intent.Create -> sessions.abortDraft(intent.draft)
             }
             status == 0 || status == 5

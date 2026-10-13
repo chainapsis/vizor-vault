@@ -122,12 +122,17 @@ class RecoveryInstrumentation : Instrumentation() {
             val binding = listOf("handle", "requestDigest", "reviewHash", "effectHash")
                 .flatMap { decodeHex(review.getString(it)).toList() }.toByteArray()
             var response: ByteArray? = null
+            var signingReady = false
             stage = "native signing"
-            mainNow { activity.nativeVault.finishSigning(binding, signingDeadline) { response = it.getOrThrow() } }
+            mainNow { activity.nativeVault.finishSigning(binding, signingDeadline) { it.getOrThrow(); signingReady = true } }
             binding.fill(0)
             allow(activity)
+            await { signingReady }
+            mainNow { activity.nativeVault.renderSigningResponse { response = it.getOrThrow() } }
             await { response != null }
-            report.putString("responseHex", hex(response!!))
+            report.putString("responseHex", hex(activity.signedFixtureResponse!!))
+            activity.signedFixtureResponse!!.fill(0)
+            activity.signedFixtureResponse = null
             mainNow { activity.nativeVault.discardResponse { check(it.isSuccess) } }
             await { !activity.nativeVault.isBusy }
             check(response!!.all { it == 0.toByte() })

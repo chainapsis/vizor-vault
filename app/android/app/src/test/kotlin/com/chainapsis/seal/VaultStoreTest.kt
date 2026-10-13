@@ -50,6 +50,8 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     var confirmations = 0
     var exports = 0
     var signatures = 0
+    var signResponseOverride: ByteArray? = null
+    val signPackets = mutableListOf<ByteArray>()
     var scans = 0
     var activeScan: ByteArray? = null
     var scanPacketOverride: ByteArray? = null
@@ -92,7 +94,7 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     }
     override fun finish(lease: ByteArray, payload: ByteArray): ByteArray {
         signatures++
-        return packet(byteArrayOf(0xa1.toByte(), 0x02))
+        return packet(signResponseOverride ?: byteArrayOf(0xa1.toByte(), 0x02)).also(signPackets::add)
     }
     private fun packet(bytes: ByteArray, code: Int = 0) =
         ByteBuffer.allocate(4 + bytes.size).putInt(code).put(bytes).array()

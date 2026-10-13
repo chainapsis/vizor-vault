@@ -21,6 +21,13 @@ SIGNING_TESTS = [f"VaultTests/{name}()" for name in (
     "testCompletedReviewBindingIsExactImmutableAndClosedWithItsOwner",
     "testMalformedCompletedReviewBindingCannotReachReview",
     "testCompletedReviewOwnsBindingAndRejectsReentrantHandoffUntilRetirement",
+    "testNativeOnlyResponseConversionRetainsOneDisplayAndNeverReSigns",
+    "testCancellationDuringConversionAndAfterNativeCommitWithholdsLateDisplay",
+    "testOriginalDeadlineDuringResponseConversionWithholdsOutputWithoutUiTimer",
+    "testConversionFailureUsesExactAbsentLeaseProofAndNeverGlobalReset",
+    "testResponsePublicationCanReentrantlyCancelWithoutRetainingDisplay",
+    "testEmptyOrOversizedNativeSigningResponseCannotPublishReadiness",
+    "testMalformedNativeDisplayAllocationCannotPublishOrRetainLease",
 )]
 SCAN_TESTS = [f"VaultTests/{name}()" for name in (
     "testCustodyAdmissionTicketIncludesTransitionAndRejectsStaleScanAdoption",
