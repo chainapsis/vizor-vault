@@ -91,6 +91,22 @@ Recovery phrases are entered and displayed in platform-native UI. The implementa
 
 On Android, combine secure-window policy with obscured-touch rejection and supported overlay suppression; `FLAG_SECURE` alone is not an overlay defense. On iOS, cover sensitive UI before the background snapshot and respond to supported recording/mirroring state. An ordinary screenshot notification arrives after capture. Do not use undocumented secure-text-field tricks as a protection guarantee. Apply display privacy to account export and transaction review as well as recovery words. See [Android tapjacking defenses](https://developer.android.com/privacy-and-security/risks/tapjacking), [iOS background snapshots](https://developer.apple.com/documentation/uikit/preparing-your-ui-to-run-in-the-background), and [iOS screenshot notification](https://developer.apple.com/documentation/uikit/uiapplication/userdidtakescreenshotnotification).
 
+## Bootstrap inventory
+
+The native `vaultInventory` query provides only a fixed state and, for a locked record, its known protection-profile identifier. It does not retrieve a spending secret, initialize a vault, generate/delete a key, reset a session, repair storage or launch authentication. Lifecycle/admission changes discard queued inventory results. The shared app's inventory service cannot authorize custody or signing.
+
+| State | Meaning before protected retrieval |
+| --- | --- |
+| `empty` | The exact native storage identity is absent; no inspection failure was converted to absence |
+| `locked` | Public storage structure and key metadata match the creation contract; payload integrity and authentication remain untested |
+| `inconsistent` | Paired storage, key shape/policy or public Keychain metadata does not match the contract |
+| `corrupt` | The bounded file structure/header or provider decode result establishes corruption |
+| `unavailable` | The platform could not complete inspection without interaction, or the provider failed |
+
+Android inspects the existing fixed blob through a no-follow, nonblocking descriptor. It requires a regular 119-byte file owned by the app, one link and no group/other permissions, then reads only the 11-byte public header. It compares the selected profile with actual key metadata without initializing a Cipher. Ciphertext/tag integrity and correspondence with the wrapping key remain unknown until authenticated AES-GCM retrieval. See [KeyInfo](https://developer.android.com/reference/android/security/keystore/KeyInfo).
+
+iOS requests `kSecReturnAttributes` with a fresh `LAContext.interactionNotAllowed`, no data/ref/persistent-ref result and no authentication-UI skip option. It checks the fixed identity, nonsynchronizing device-only accessibility, public `SecAccessControl` type and an app-owned non-secret policy marker. Apple's [item result keys](https://developer.apple.com/documentation/security/item-return-result-keys) distinguish attributes from secret data; [Security's public schema](https://github.com/apple-oss-distributions/Security/blob/main/keychain/securityd/SecItemSchema.c) returns accessibility/access-control attributes, and the [client implementation](https://github.com/apple-oss-distributions/Security/blob/main/OSX/sec/Security/SecItem.m) restores a `SecAccessControl` object. Public APIs do not attest its internal `.userPresence` flags. The marker records the creation contract, not hardware or ACL attestation. Production attributes-only behavior on supported OS builds, protected reads, payload validation and actual authentication remain separate acceptance evidence. Existing items with missing/mismatched metadata fail closed; no migration or automatic repair is provided for this unshipped schema.
+
 ## Wallet-data privacy
 
 UFVKs, addresses, memos, PCZT/QR payloads, signatures, and correlatable request/review hashes are private wallet data even when they contain no spending secret. Do not include them in production logs, exception messages, diagnostics, analytics, remote crash reports, or OS state-restoration archives. Keep transient request data within the bounded session; any persistent account/vault metadata needs an explicit purpose, protection, and deletion rule. Debug fixtures and diagnostic artifacts contain synthetic accounts only.

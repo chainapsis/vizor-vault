@@ -20,7 +20,9 @@ Android's local release configuration uses the development debug certificate for
 
 ## Native boundary
 
-The Flutter channel is `com.chainapsis.seal/native`. It exposes exactly `nativeCall` (raw UTF-8 JSON typed bytes) and `probeCapabilities` (no arguments). Secret bytes must never cross this channel. The current account/request/review data contain no spending seed but remain private wallet data outside synthetic fixtures.
+The Flutter channel is `com.chainapsis.seal/native`. It exposes `nativeCall` (raw UTF-8 JSON typed bytes), `probeCapabilities` and `vaultInventory` (both take no arguments). Secret bytes must never cross this channel. The current account/request/review data contain no spending seed but remain private wallet data outside synthetic fixtures.
+
+`vaultInventory` returns only `{version:1,state:<enum>,profile?:<known profile>}`. States are `empty`, `locked`, `inconsistent`, `corrupt` and `unavailable`; only `locked` includes its exact profile. Android inspects the fixed ciphertext file header/metadata and actual key policy under the creation lock, without initializing vault storage, creating a key or decrypting a payload. iOS queries only non-encrypted Keychain attributes using a fresh noninteractive context, validates its fixed policy marker and public access-control/accessibility metadata, and never requests item data or skips authenticated items. Stable key/blob mismatches are inconsistent; inspection/authentication/provider failures cannot become empty. Native lifecycle/admission changes invalidate queued results. The strict Dart parser rejects unknown versions, states, profiles and extra fields. Inventory does not establish payload integrity, actual userPresence enforcement, physical support or authorization to sign. See [SECURITY.md](SECURITY.md#bootstrap-inventory).
 
 `nativeCall` accepts these exact JSON shapes, rejecting unknown fields and operations:
 

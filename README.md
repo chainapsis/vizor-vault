@@ -10,6 +10,8 @@ The project contains the **G1 Rust core and protocol reference** using synthetic
 
 The shared Flutter foundation provides preparation, typed protection observations, limited Home/Security/Settings and synthetic QR review using the root design contract. Shared Rust implements native-only BIP39 creation/restoration, backup confirmation and canonical vault material, plus one-use ordinary signing through the direct native ABI. Native iOS Keychain and Android Keystore store/coordinator components and dedicated native recovery screens exist. Component lanes restore a public fixture through native controls, export the account and independently verify fresh signatures against the original PCZT, using test-only synthetic custody. The Flutter custody flow is not connected yet; custody, account export and signing remain unavailable in the shared app. A guarded private-companion materializer is tested with synthetic repositories; real Vizor patches and integration acceptance remain future work.
 
+A separate bounded inventory service observes only public native storage/key metadata without protected retrieval or prompts. Its `locked` state is not authentication, payload validation or a supported-device claim; unknown or inconsistent observations fail closed.
+
 - [Architecture and QR contract](docs/ARCHITECTURE.md): companion/signer responsibilities, validation boundaries, and proposed modules.
 - [Security and key lifecycle](docs/SECURITY.md): trust assumptions, custody, backup, recovery, installation, and updates.
 - [G1 reference contract](docs/G1_REFERENCE.md): pinned compatibility baseline, supported software profile, assurance matrix, transport, and native boundary.
