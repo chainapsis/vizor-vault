@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import 'data/native_service.dart';
+import 'data/recovery_service.dart';
+import 'data/vault_service.dart';
 import 'ui/app_controller.dart';
 import 'ui/app_theme.dart';
 import 'ui/product_shell.dart';
@@ -18,26 +20,55 @@ class SealApp extends StatefulWidget {
     required this.controller,
     this.cameraBuilder,
     this.startInSyntheticReview = false,
+    this.vaultService,
+    this.recoveryService,
   });
 
   final SealController controller;
   final CameraBuilder? cameraBuilder;
   final bool startInSyntheticReview;
+  final VaultService? vaultService;
+  final RecoveryService? recoveryService;
 
   @override
   State<SealApp> createState() => _SealAppState();
 }
 
-class _SealAppState extends State<SealApp> {
+class _SealAppState extends State<SealApp> with WidgetsBindingObserver {
   late final AppController _appController = AppController(
     widget.controller,
+    vaultService: widget.vaultService,
+    recoveryService: widget.recoveryService,
     initialStage: widget.startInSyntheticReview
         ? AppStage.syntheticReview
-        : AppStage.welcome,
+        : AppStage.loading,
   );
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if (!widget.startInSyntheticReview) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _appController.setActive(
+            WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+          );
+        }
+      });
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!widget.startInSyntheticReview) {
+      _appController.setActive(state == AppLifecycleState.resumed);
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _appController.dispose();
     super.dispose();
   }

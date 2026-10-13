@@ -5,8 +5,12 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/native_service.dart';
+import 'package:seal/data/recovery_service.dart';
+import 'package:seal/data/vault_service.dart';
 import 'package:seal/main.dart';
 import 'package:seal/ui/seal_controller.dart';
+
+import 'support/custody_fakes.dart';
 
 Map<String, dynamic> _review() {
   final manifest = jsonDecode(
@@ -81,6 +85,7 @@ SealController _controller(ProductNative native) => SealController(
 );
 
 Future<void> _reachProtection(WidgetTester tester) async {
+  await tester.pumpAndSettle();
   await tester.tap(find.text('Get started'));
   await tester.pumpAndSettle();
   expect(find.text('Prepare this phone'), findsOneWidget);
@@ -127,8 +132,12 @@ Future<void> _reachProtection(WidgetTester tester) async {
 }
 
 void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(
+    () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+  );
   testWidgets(
-    'available primitive observation still leaves custody actions disabled',
+    'observed protection enables setup while signing integration remains disabled',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
@@ -141,22 +150,22 @@ void main() {
         controller.dispose();
       });
 
-      await tester.pumpWidget(SealApp(controller: controller));
+      await tester.pumpWidget(
+        SealApp(controller: controller, vaultService: MemoryVaultService()),
+      );
+      await tester.pumpAndSettle();
       await _reachProtection(tester);
       await tester.tap(find.text('Inspect protection'));
       await tester.pumpAndSettle();
 
       expect(find.text('Hardware protection found'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('Secure vault not available'),
-        200,
-      );
-      expect(find.text('Secure vault not available'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Create vault'), 200);
+      expect(find.text('Create vault'), findsOneWidget);
       await tester.scrollUntilVisible(find.text('Open limited preview'), 200);
       await tester.tap(find.text('Open limited preview'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Signing is unavailable'), findsOneWidget);
+      expect(find.text('Set up your offline vault'), findsOneWidget);
       expect(
         tester
             .widget<ListTile>(
@@ -168,7 +177,10 @@ void main() {
             .enabled,
         isFalse,
       );
-      expect(find.text('No account exists on this phone'), findsOneWidget);
+      expect(
+        find.text('Account pairing is awaiting app integration'),
+        findsOneWidget,
+      );
       await tester.scrollUntilVisible(find.text('Open synthetic review'), 200);
       await tester.tap(find.text('Open synthetic review'));
       await tester.pumpAndSettle();
@@ -184,7 +196,7 @@ void main() {
       expect(find.text('Signing unavailable'), findsOneWidget);
       await tester.tap(find.byTooltip('Back to preview'));
       await tester.pumpAndSettle();
-      expect(find.text('Signing is unavailable'), findsOneWidget);
+      expect(find.text('Set up your offline vault'), findsOneWidget);
       expect(controller.review, isNull);
       await controller.cancel();
     },
@@ -206,7 +218,10 @@ void main() {
       await controller.cancel();
       controller.dispose();
     });
-    await tester.pumpWidget(SealApp(controller: controller));
+    await tester.pumpWidget(
+      SealApp(controller: controller, vaultService: MemoryVaultService()),
+    );
+    await tester.pumpAndSettle();
     await _reachProtection(tester);
     await tester.tap(find.text('Inspect protection'));
     await tester.pumpAndSettle();
@@ -215,7 +230,7 @@ void main() {
       find.text('Protection result could not be verified'),
       findsOneWidget,
     );
-    expect(controller.capability!.custodyEligible, isFalse);
+    expect(controller.capability!.recoveryProfiles, isEmpty);
     await controller.cancel();
   });
 
@@ -227,7 +242,10 @@ void main() {
       await controller.cancel();
       controller.dispose();
     });
-    await tester.pumpWidget(SealApp(controller: controller));
+    await tester.pumpWidget(
+      SealApp(controller: controller, vaultService: MemoryVaultService()),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Get started'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Back'));
@@ -271,5 +289,88 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'native recovery completion routes to a freshly observed locked vault',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final signer = _controller(ProductNative());
+      final vault = MemoryVaultService();
+      final recovery = RecordingRecoveryService()
+        ..onLaunch = () async {
+          vault.state = VaultState.locked;
+          vault.profile = RecoveryProfile.androidStrongBox.wireId;
+          return RecoveryOutcome.completed;
+        };
+      addTearDown(signer.dispose);
+      await tester.pumpWidget(
+        SealApp(
+          controller: signer,
+          vaultService: vault,
+          recoveryService: recovery,
+        ),
+      );
+      await _reachProtection(tester);
+      await tester.tap(find.text('Inspect protection'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Restore recovery phrase').hitTestable(),
+        180,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Restore recovery phrase').hitTestable(),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Restore recovery phrase'));
+      await tester.pumpAndSettle();
+      expect(recovery.calls, [
+        (RecoveryMode.restore, RecoveryProfile.androidStrongBox),
+      ]);
+      expect(find.text('Vault locked'), findsOneWidget);
+      expect(
+        find.textContaining('Physical-device validation is pending'),
+        findsOneWidget,
+      );
+      expect(find.text('Get started'), findsNothing);
+    },
+  );
+
+  testWidgets('existing and failed bootstrap inventories bypass empty setup', (
+    tester,
+  ) async {
+    final signer = _controller(ProductNative());
+    addTearDown(signer.dispose);
+    final vault = MemoryVaultService(
+      state: VaultState.locked,
+      profile: RecoveryProfile.androidStrongBox.wireId,
+    );
+    await tester.pumpWidget(
+      SealApp(
+        key: const ValueKey('locked'),
+        controller: signer,
+        vaultService: vault,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Vault locked'), findsOneWidget);
+    expect(find.text('Create vault'), findsNothing);
+    vault.profile = null;
+    vault.state = VaultState.inconsistent;
+    await tester.pumpWidget(
+      SealApp(
+        key: const ValueKey('inconsistent'),
+        controller: signer,
+        vaultService: vault,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Vault storage needs attention'), findsOneWidget);
+    expect(find.text('Create vault'), findsNothing);
+    expect(find.text('Get started'), findsNothing);
   });
 }

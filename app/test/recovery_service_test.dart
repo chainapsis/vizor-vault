@@ -1,0 +1,93 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/native_service.dart';
+import 'package:seal/data/recovery_service.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('com.chainapsis.seal/native');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  Matcher fails(String code) =>
+      throwsA(isA<NativeFailure>().having((value) => value.code, 'code', code));
+
+  test(
+    'recovery sends only the version mode and exact selected profile',
+    () async {
+      for (final mode in RecoveryMode.values) {
+        for (final profile in RecoveryProfile.values) {
+          messenger.setMockMethodCallHandler(channel, (call) async {
+            expect(call.method, 'launchRecovery');
+            expect(call.arguments, {
+              'version': 1,
+              'mode': mode.name,
+              'profile': profile.wireId,
+            });
+            return {'version': 1, 'status': 'completed'};
+          });
+          expect(
+            await PlatformRecoveryService().launch(mode, profile),
+            RecoveryOutcome.completed,
+          );
+        }
+      }
+    },
+  );
+
+  test(
+    'recovery rejects missing expanded and noninteger success responses',
+    () async {
+      for (final reply in [
+        null,
+        {},
+        {'version': 1.0, 'status': 'completed'},
+        {'version': true, 'status': 'completed'},
+        {'version': 2, 'status': 'completed'},
+        {'version': 1, 'status': 'ready'},
+        {'version': 1, 'status': 'completed', 'words': []},
+      ]) {
+        messenger.setMockMethodCallHandler(channel, (_) async => reply);
+        await expectLater(
+          PlatformRecoveryService().launch(
+            RecoveryMode.create,
+            RecoveryProfile.androidStrongBox,
+          ),
+          fails('invalid_recovery_result'),
+        );
+      }
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => {'version': 1, 'status': 'cancelled'},
+      );
+      expect(
+        await PlatformRecoveryService().launch(
+          RecoveryMode.restore,
+          RecoveryProfile.androidStrongBox,
+        ),
+        RecoveryOutcome.cancelled,
+      );
+    },
+  );
+
+  test('fault details never become a cancelled or completed result', () async {
+    for (final code in [
+      'vault_storage',
+      'vault_not_empty',
+      'private-provider-code',
+    ]) {
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async =>
+            throw PlatformException(code: code, message: 'private metadata'),
+      );
+      await expectLater(
+        PlatformRecoveryService().launch(
+          RecoveryMode.restore,
+          RecoveryProfile.androidStrongBox,
+        ),
+        fails(code == 'private-provider-code' ? 'recovery_unavailable' : code),
+      );
+    }
+  });
+}

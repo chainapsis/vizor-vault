@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/capability.dart';
+import 'package:seal/data/recovery_service.dart';
 
 Map<String, dynamic> androidObservation({
   String status = 'available',
@@ -23,15 +24,16 @@ Map<String, dynamic> androidObservation({
 };
 
 void main() {
-  test('apparently available probe never activates missing custody', () {
-    final assessment = CapabilityAssessment.fromNative(androidObservation());
+  test(
+    'runtime profile observation does not establish physical acceptance',
+    () {
+      final assessment = CapabilityAssessment.fromNative(androidObservation());
 
-    expect(assessment.primitivesObserved, isTrue);
-    expect(assessment.custodyEligible, isFalse);
-    expect(CapabilityAssessment.nativeVaultImplemented, isFalse);
-    expect(CapabilityAssessment.nativeAuthorizationImplemented, isFalse);
-    expect(CapabilityAssessment.nativeSigningImplemented, isFalse);
-  });
+      expect(assessment.primitivesObserved, isTrue);
+      expect(assessment.physicalValidation, isFalse);
+      expect(assessment.recoveryProfiles, [RecoveryProfile.androidStrongBox]);
+    },
+  );
 
   test('malformed, unknown, and software observations fail closed', () {
     final cases = <Map<String, dynamic>>[
@@ -58,7 +60,7 @@ void main() {
 
     for (final source in cases) {
       final assessment = CapabilityAssessment.fromNative(source);
-      expect(assessment.custodyEligible, isFalse);
+      expect(assessment.recoveryProfiles, isEmpty);
     }
     expect(
       CapabilityAssessment.fromNative(cases.first).status,
@@ -87,6 +89,7 @@ void main() {
     expect(assessment.platform, CapabilityPlatform.ios);
     expect(assessment.profiles.single.securityLevel, isNull);
     expect(assessment.profiles.single.name, 'iOS device-only Keychain');
-    expect(assessment.custodyEligible, isFalse);
+    expect(assessment.physicalValidation, isFalse);
+    expect(assessment.recoveryProfiles, [RecoveryProfile.iosKeychain]);
   });
 }

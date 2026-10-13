@@ -1,0 +1,219 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/native_service.dart';
+import 'package:seal/data/recovery_service.dart';
+import 'package:seal/data/vault_service.dart';
+import 'package:seal/ui/app_controller.dart';
+import 'package:seal/ui/seal_controller.dart';
+
+import 'support/custody_fakes.dart';
+
+void main() {
+  late CustodyObservationNative native;
+  late SealController signer;
+  late MemoryVaultService vault;
+  late RecordingRecoveryService recovery;
+  late AppController app;
+
+  setUp(() {
+    native = CustodyObservationNative();
+    signer = SealController(native);
+    vault = MemoryVaultService();
+    recovery = RecordingRecoveryService();
+    app = AppController(signer, vaultService: vault, recoveryService: recovery);
+  });
+  tearDown(() {
+    app.dispose();
+    signer.dispose();
+  });
+  Future<void> ready() async {
+    await app.refreshInventory();
+    app.stage = AppStage.protection;
+    await app.runCapabilityProbe();
+  }
+
+  test(
+    'bootstrap routes only structurally valid empty or locked inventory',
+    () async {
+      await app.refreshInventory();
+      expect(app.stage, AppStage.welcome);
+      for (final state in [
+        VaultState.inconsistent,
+        VaultState.corrupt,
+        VaultState.unavailable,
+      ]) {
+        vault.state = state;
+        await app.refreshInventory();
+        expect(app.stage, AppStage.storageBlocked);
+        expect(app.canAttemptRecovery, isFalse);
+      }
+      vault.state = VaultState.locked;
+      vault.profile = RecoveryProfile.androidStrongBox.wireId;
+      await app.refreshInventory();
+      expect(app.stage, AppStage.shell);
+      expect(app.hasLockedVault, isTrue);
+      expect(app.canAttemptRecovery, isFalse);
+    },
+  );
+
+  test('inspection failure cannot create an empty vault state', () async {
+    vault.onInventory = () => Future.error(const NativeFailure('vault_busy'));
+    await app.refreshInventory();
+    expect(app.stage, AppStage.storageBlocked);
+    expect(app.inventory, isNull);
+    await app.launchRecovery(RecoveryMode.create);
+    expect(recovery.calls, isEmpty);
+  });
+
+  test('runtime observation permits setup while physical acceptance remains pending', () async {
+    await ready();
+    expect(app.canAttemptRecovery, isTrue);
+    expect(signer.capability!.physicalValidation, isFalse);
+    await app.launchRecovery(RecoveryMode.restore);
+    expect(recovery.calls.single, (
+      RecoveryMode.restore,
+      RecoveryProfile.androidStrongBox,
+    ));
+    expect(app.inventory!.state, VaultState.empty);
+    expect(app.recoveryMessage, contains('cancelled'));
+  });
+
+  test('TEE requires an explicit separate choice and unavailable profiles cannot launch', () async {
+    native.profile = 'android-tee';
+    await ready();
+    expect(app.selectedProfile, isNull);
+    await app.launchRecovery(RecoveryMode.create);
+    expect(recovery.calls, isEmpty);
+    app.selectRecoveryProfile(RecoveryProfile.androidTee);
+    expect(app.canAttemptRecovery, isTrue);
+    native.status = 'unverified';
+    await app.runCapabilityProbe();
+    expect(app.selectedProfile, isNull);
+    await app.launchRecovery(RecoveryMode.create);
+    expect(recovery.calls, isEmpty);
+  });
+
+  test(
+    'completed setup requires fresh inventory with the exact profile',
+    () async {
+      await ready();
+      recovery.onLaunch = () async {
+        vault.state = VaultState.locked;
+        vault.profile = RecoveryProfile.androidStrongBox.wireId;
+        return RecoveryOutcome.completed;
+      };
+      await app.launchRecovery(RecoveryMode.restore);
+      expect(app.stage, AppStage.shell);
+      expect(app.hasLockedVault, isTrue);
+      expect(vault.inspections, 2);
+      expect(signer.capability!.physicalValidation, isFalse);
+    },
+  );
+
+  test('completed with absent or mismatched storage fails closed until exact observation', () async {
+    await ready();
+    recovery.onLaunch = () async => RecoveryOutcome.completed;
+    await app.launchRecovery(RecoveryMode.create);
+    expect(app.stage, AppStage.storageBlocked);
+    expect(app.canAttemptRecovery, isFalse);
+    vault.state = VaultState.locked;
+    vault.profile = RecoveryProfile.androidTee.wireId;
+    await app.refreshInventory();
+    expect(app.stage, AppStage.storageBlocked);
+    vault.profile = RecoveryProfile.androidStrongBox.wireId;
+    await app.refreshInventory();
+    expect(app.stage, AppStage.shell);
+  });
+
+  test(
+    'launch is exclusive and stale completion after disposal does not navigate',
+    () async {
+      await ready();
+      final completion = Completer<RecoveryOutcome>();
+      recovery.onLaunch = () => completion.future;
+      final first = app.launchRecovery(RecoveryMode.create);
+      await Future<void>.delayed(Duration.zero);
+      await app.launchRecovery(RecoveryMode.restore);
+      app.begin();
+      expect(app.stage, AppStage.protection);
+      expect(recovery.calls.length, 1);
+      app.dispose();
+      app = AppController(
+        signer,
+        vaultService: vault,
+        recoveryService: recovery,
+      );
+      completion.complete(RecoveryOutcome.completed);
+      await first;
+      expect(app.stage, AppStage.loading);
+      expect(vault.inspections, 1);
+    },
+  );
+
+  test(
+    'completion while inactive waits for resume before reading storage',
+    () async {
+      await ready();
+      final completion = Completer<RecoveryOutcome>();
+      recovery.onLaunch = () => completion.future;
+      final pending = app.launchRecovery(RecoveryMode.restore);
+      await Future<void>.delayed(Duration.zero);
+      app.setActive(false);
+      completion.complete(RecoveryOutcome.cancelled);
+      await Future<void>.delayed(Duration.zero);
+      expect(app.recoveryBusy, isTrue);
+      expect(vault.inspections, 1);
+      app.setActive(true);
+      await pending;
+      expect(app.recoveryBusy, isFalse);
+      expect(vault.inspections, 2);
+    },
+  );
+
+  test('cleanup fault remains blocked even if storage looks empty', () async {
+    await ready();
+    recovery.onLaunch = () =>
+        Future.error(const NativeFailure('vault_storage'));
+    await app.launchRecovery(RecoveryMode.restore);
+    expect(app.stage, AppStage.storageBlocked);
+    await app.refreshInventory();
+    expect(app.stage, AppStage.storageBlocked);
+    expect(app.canAttemptRecovery, isFalse);
+    expect(app.recoveryMessage, contains('cleanup'));
+  });
+
+  test(
+    'leaving a resumed review inspects storage after native cancellation',
+    () async {
+      await ready();
+      app.openSyntheticReview();
+      app.setActive(false);
+      vault.state = VaultState.inconsistent;
+      app.setActive(true);
+      expect(vault.inspections, 1);
+      await app.closeSyntheticReview();
+      expect(vault.inspections, 2);
+      expect(app.stage, AppStage.storageBlocked);
+      expect(app.canAttemptRecovery, isFalse);
+    },
+  );
+
+  test(
+    'leaving a review while inactive waits for the resumed inventory',
+    () async {
+      await ready();
+      app.openSyntheticReview();
+      app.setActive(false);
+      await app.closeSyntheticReview();
+      expect(app.stage, AppStage.loading);
+      expect(vault.inspections, 1);
+      vault.state = VaultState.locked;
+      vault.profile = RecoveryProfile.androidStrongBox.wireId;
+      app.setActive(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(app.stage, AppStage.shell);
+      expect(app.hasLockedVault, isTrue);
+    },
+  );
+}

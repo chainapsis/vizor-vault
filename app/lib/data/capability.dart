@@ -1,3 +1,5 @@
+import 'recovery_service.dart';
+
 enum CapabilityPlatform { android, ios, unknown }
 
 enum CapabilityStatus { available, unsupported, unverified, malformed }
@@ -61,7 +63,9 @@ class CapabilityAssessment {
     final profiles = <CapabilityProfile>[];
     for (final item in rawProfiles) {
       final profile = _profile(platform, item);
-      if (profile == null) return CapabilityAssessment.malformed();
+      if (profile == null || profiles.any((known) => known.id == profile.id)) {
+        return CapabilityAssessment.malformed();
+      }
       profiles.add(profile);
     }
     final derivedStatus =
@@ -111,42 +115,24 @@ class CapabilityAssessment {
   final List<CapabilityProfile> profiles;
   final bool reportValid;
 
-  // The current native app has no vault, protected seed access, production
-  // authorization, or signing operation. Probe observations cannot turn those
-  // missing capabilities into a usable custody profile.
-  static const bool nativeVaultImplemented = false;
-  static const bool nativeAuthorizationImplemented = false;
-  static const bool nativeSigningImplemented = false;
-
   bool get primitivesObserved =>
       reportValid &&
       status == CapabilityStatus.available &&
       profiles.any((profile) => profile.status == CapabilityStatus.available);
 
-  bool get custodyEligible =>
-      nativeVaultImplemented &&
-      nativeAuthorizationImplemented &&
-      nativeSigningImplemented &&
-      reportValid &&
-      physicalValidation &&
-      _acceptedProfile != null;
-
-  CapabilityProfile? get _acceptedProfile {
-    for (final profile in profiles) {
-      if (profile.status != CapabilityStatus.available) continue;
-      if (platform == CapabilityPlatform.android &&
-          profile.id == 'android-strongbox' &&
-          profile.securityLevel == 'strongbox' &&
-          profile.hardwareAuthentication == true) {
-        return profile;
-      }
-      if (platform == CapabilityPlatform.ios &&
-          profile.id == 'ios-keychain-user-presence') {
-        return profile;
-      }
-    }
-    return null;
-  }
+  /// A runtime observation permits an attempt, never physical acceptance or
+  /// key access. Native storage enforces the exact selected profile again.
+  List<RecoveryProfile> get recoveryProfiles => reportValid
+      ? List.unmodifiable(
+          RecoveryProfile.values.where(
+            (candidate) => profiles.any(
+              (profile) =>
+                  profile.id == candidate.wireId &&
+                  profile.status == CapabilityStatus.available,
+            ),
+          ),
+        )
+      : const [];
 
   String get platformLabel => switch (platform) {
     CapabilityPlatform.android => 'Android',
@@ -162,8 +148,8 @@ class CapabilityAssessment {
   };
 
   String get custodyMessage => primitivesObserved
-      ? 'The temporary check found hardware-backed storage. This app still has no secure vault, access approval, signing, or physical-device verification.'
-      : 'No custody profile is available. Vault creation, restore, account export, and signing remain disabled.';
+      ? 'Choose an observed profile for vault setup. This phone has not passed physical-device validation. Use test accounts only.'
+      : 'A protection profile could not be established. Vault creation and restore remain unavailable.';
 
   static CapabilityPlatform _platform(Object? value) => switch (value) {
     'android' => CapabilityPlatform.android,

@@ -7,10 +7,14 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/native_service.dart';
+import 'package:seal/data/recovery_service.dart';
+import 'package:seal/data/vault_service.dart';
 import 'package:seal/ui/app_controller.dart';
 import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/product_shell.dart';
 import 'package:seal/ui/seal_controller.dart';
+
+import 'support/custody_fakes.dart';
 
 class CaptureNative implements NativeService {
   @override
@@ -68,18 +72,29 @@ Future<void> _capture(
     await signer.cancel();
     signer.dispose();
   });
-  if (surface == 'protection' || surface == 'home') await signer.probe();
+  if (surface == 'home' || surface == 'locked') await signer.probe();
   if (surface == 'review') await signer.loadRequest();
 
   final stage = switch (surface) {
     'welcome' => AppStage.welcome,
     'protection' => AppStage.protection,
-    'home' => AppStage.shell,
+    'home' || 'locked' => AppStage.shell,
     'review' => AppStage.syntheticReview,
     _ => throw ArgumentError.value(surface),
   };
-  final app = AppController(signer, initialStage: stage);
+  final app = AppController(
+    signer,
+    initialStage: stage,
+    vaultService: MemoryVaultService(
+      state: surface == 'locked' ? VaultState.locked : VaultState.empty,
+      profile: surface == 'locked'
+          ? RecoveryProfile.androidStrongBox.wireId
+          : null,
+    ),
+  );
   addTearDown(app.dispose);
+  if (surface != 'review') await app.refreshInventory();
+  if (surface == 'protection') await app.runCapabilityProbe();
   final boundary = GlobalKey();
 
   await tester.pumpWidget(
@@ -117,7 +132,7 @@ Future<void> _capture(
     final terminal = switch (surface) {
       'welcome' => find.text('Get started'),
       'protection' => find.text('Open limited preview'),
-      'home' => find.text('Open synthetic review'),
+      'home' || 'locked' => find.text('Open synthetic review'),
       'review' => find.text('Signing unavailable'),
       _ => throw ArgumentError.value(surface),
     };
@@ -157,7 +172,7 @@ void main() {
     ]);
   });
 
-  for (final surface in ['welcome', 'protection', 'home', 'review']) {
+  for (final surface in ['welcome', 'protection', 'home', 'locked', 'review']) {
     testWidgets('capture $surface at 390', (tester) async {
       await _capture(
         tester,

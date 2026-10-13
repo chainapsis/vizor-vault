@@ -11,6 +11,9 @@ import 'package:seal/data/capability.dart';
 import 'package:seal/data/native_service.dart';
 import 'package:seal/data/review.dart';
 import 'package:seal/main.dart';
+
+import 'support/custody_fakes.dart';
+
 import 'package:seal/ui/seal_controller.dart';
 
 Map<String, dynamic> nativeReview({String? handle}) {
@@ -131,7 +134,7 @@ void main() {
     await controller.probe();
     expect(controller.capability!.reportValid, isTrue);
     expect(controller.capability!.status, CapabilityStatus.unverified);
-    expect(controller.capability!.custodyEligible, isFalse);
+    expect(controller.capability!.physicalValidation, isFalse);
   });
 
   test(
@@ -323,6 +326,7 @@ void main() {
   );
 
   testWidgets('capture prototype home for visual inspection', (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -333,7 +337,10 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: boundary,
-        child: SealApp(controller: controller),
+        child: SealApp(
+          controller: controller,
+          vaultService: MemoryVaultService(),
+        ),
       ),
     );
     await tester.pumpAndSettle();

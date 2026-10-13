@@ -1,0 +1,73 @@
+import 'package:flutter/services.dart';
+
+import 'native_service.dart';
+
+enum RecoveryMode { create, restore }
+
+enum RecoveryProfile {
+  androidStrongBox('android-strongbox', 'StrongBox'),
+  androidTee('android-tee', 'Trusted environment'),
+  iosKeychain('ios-keychain-user-presence', 'Device-only Keychain');
+
+  const RecoveryProfile(this.wireId, this.label);
+  final String wireId;
+  final String label;
+}
+
+enum RecoveryOutcome { completed, cancelled }
+
+abstract interface class RecoveryService {
+  Future<RecoveryOutcome> launch(RecoveryMode mode, RecoveryProfile profile);
+}
+
+/// Launches native secret UI independently of the serialized review channel.
+/// No words, draft tokens, confirmation answers or protected bytes are returned.
+class PlatformRecoveryService implements RecoveryService {
+  static const _channel = MethodChannel('com.chainapsis.seal/native');
+
+  @override
+  Future<RecoveryOutcome> launch(
+    RecoveryMode mode,
+    RecoveryProfile profile,
+  ) async {
+    try {
+      final value = await _channel.invokeMapMethod<String, dynamic>(
+        'launchRecovery',
+        {'version': 1, 'mode': mode.name, 'profile': profile.wireId},
+      );
+      if (value == null ||
+          value.length != 2 ||
+          value['version'] is! int ||
+          value['version'] != 1) {
+        throw const NativeFailure('invalid_recovery_result');
+      }
+      return switch (value['status']) {
+        'completed' => RecoveryOutcome.completed,
+        'cancelled' => RecoveryOutcome.cancelled,
+        _ => throw const NativeFailure('invalid_recovery_result'),
+      };
+    } on NativeFailure {
+      rethrow;
+    } on PlatformException catch (error) {
+      const allowed = {
+        'invalid_argument',
+        'vault_inactive',
+        'vault_busy',
+        'vault_expired',
+        'vault_denied',
+        'vault_unavailable',
+        'vault_already_exists',
+        'vault_missing',
+        'vault_corrupt',
+        'vault_storage',
+        'vault_native',
+        'vault_not_empty',
+      };
+      throw NativeFailure(
+        allowed.contains(error.code) ? error.code : 'recovery_unavailable',
+      );
+    } catch (_) {
+      throw const NativeFailure('recovery_unavailable');
+    }
+  }
+}

@@ -1,5 +1,5 @@
 name: seal
-description: "Seal offline signer mobile foundation. Synthetic review only."
+description: "QR-only offline signer prototype with native vault setup."
 publish_to: 'none'
 version: 0.1.0+1
 
