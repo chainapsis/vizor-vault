@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:ui';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -112,6 +114,99 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(approvals, 0);
     await gesture.cancel();
+  });
+
+  testWidgets('scroll drag cancels a hold inside scrollable review content', (
+    tester,
+  ) async {
+    var approvals = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListView(
+            children: [
+              const SizedBox(height: 300),
+              HoldToApprove(
+                binding: 'review-a',
+                onCompleted: () => approvals++,
+              ),
+              const SizedBox(height: 600),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(HoldToApprove)),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    await gesture.moveBy(const Offset(0, -20));
+    await tester.pump();
+    expect(
+      tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels,
+      greaterThan(0),
+    );
+    expect(find.text('Hold to approve'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    expect(approvals, 0);
+    await gesture.cancel();
+  });
+
+  testWidgets(
+    'opaque route coverage cancels hold while control stays mounted',
+    (tester) async {
+      var approvals = 0;
+      final navigatorKey = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigatorKey,
+          home: Scaffold(
+            body: HoldToApprove(
+              binding: 'review-a',
+              onCompleted: () => approvals++,
+            ),
+          ),
+        ),
+      );
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byType(HoldToApprove)),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      unawaited(
+        navigatorKey.currentState!.push<void>(
+          MaterialPageRoute(
+            builder: (_) => const Scaffold(body: Text('Cover')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(HoldToApprove, skipOffstage: false), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      expect(approvals, 0);
+      navigatorKey.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(find.text('Hold to approve'), findsOneWidget);
+      await gesture.cancel();
+    },
+  );
+
+  testWidgets('secondary pointer button cannot begin approval', (tester) async {
+    var approvals = 0;
+    await tester.pumpWidget(
+      subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
+    );
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(HoldToApprove)),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryButton,
+    );
+    await tester.pump(const Duration(milliseconds: 1200));
+    expect(approvals, 0);
+    expect(find.text('Hold to approve'), findsOneWidget);
+    await gesture.up();
   });
 
   testWidgets('focus, lifecycle and route loss cancel incomplete intent', (
