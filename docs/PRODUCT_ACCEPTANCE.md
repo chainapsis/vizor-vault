@@ -18,7 +18,7 @@ This specification defines observable acceptance requirements for the Android/iO
 | Protected account scan ownership | Native transfer, camera/review owners and shared Flutter presentation connected on both platforms | Native and widget tests plus actual Android/iOS app review/discard/replacement with synthetic custody and injected UR input, exact original review/bindings and installed-artifact checks. Sensor acquisition, request camera pixel decoding and physical acceptance remain outstanding |
 | Mobile signing response and response QR | Native exact-lease conversion, platform buffer transfer and strict Flutter display connected | Native ownership/erasure/deadline/cleanup tests, actual Flutter response screenshots independently decoded to fresh canonical CBOR and original-PCZT signatures/effects on both platforms. Synthetic custody only; the mobile graph excludes test authorization |
 | Receive-address ownership | Native-only candidate capture, fresh protected verification and Flutter result connected | Six original-vault vectors in Rust/C-ABI/iOS native tests; both app lanes require denial, rotated external, internal/change and not-owned results with full addresses, distinct owners and hidden ACK before Home. Plain QR inputs are Vision-decoded host rasters injected by excluded test views; real camera acquisition and OS authentication remain unverified |
-| Real account pairing and Vizor companion flow | Native account import/storage, dedicated onboarding and scoped ordinary transaction UI implemented | Actual iOS import/locked restart with public synthetic input; Android-signer/iOS-companion and two-iOS ordinary software lanes pass. Android companion composition and physical camera acceptance remain outstanding |
+| Real account pairing and Vizor companion flow | Native account import/storage, dedicated onboarding and scoped ordinary transaction UI implemented | Actual iOS import/locked restart with public synthetic input; Android-signer/iOS-companion, two-iOS and iOS-signer/Android-companion ordinary software lanes pass. Physical camera acceptance remains outstanding |
 | Native companion ordinary request/response | Authoritative immutable review, original-PCZT verification, real proof/extraction and typed ordinary API implemented | Native substitution/binding tests and both ordinary two-app software lanes verifying fresh native signatures and final transactions. Camera frames and custody are test substitutes |
 | Native ordinary proposal and QR ownership | Dedicated proposer, atomic input transfer, original lifetime, cancellation/drain and application ownership implemented | Native SQLite/QR/signature/proof races; focused Flutter lifecycle/route-container teardown and exact checkpoint-retirement tests; both ordinary two-app software lanes |
 | Native ordinary submission and result ACK | Native intent/submission/reconcile/ACK plus application adoption/recovery implemented | Native fault/restart/ownership tests and both ordinary two-app software lanes with one submission each, native account history, empty outbox after ACK and retired transient owner. Named-chain submission and confirmation remain unverified |
@@ -26,7 +26,7 @@ This specification defines observable acceptance requirements for the Android/iO
 | Native ordinary durable checkpoint | Exact native publication and application lost-reply recovery implemented | Required native SQL/COMMIT/deadline/family/foreign-file cases and both ordinary two-app software lanes through checkpoint/submission/adoption/ACK. Full grouped-profile and physical acceptance remain required |
 | Complete app signing E2E | Ordinary software vertical verified with synthetic custody | Both actual app lanes drive restoration, review, deliberate approval, fresh synthetic authentication, native signing, response QR and cleanup/handoff. Broader fault/profile/restart/rotation/private-companion acceptance remains incomplete |
 | Android emulator and iOS simulator signing acceptance | Ordinary synthetic software flow verified on both | Fresh app/test/installed-artifact evidence and independent response-pixel verification; real OS custody, camera sensor exchange and physical signing acceptance remain unverified |
-| Security and privacy audit closure | Missing | Existing boundary checks are inputs to an audit; no complete audit with finding remediation and retest has passed |
+| Security and privacy audit closure | Repository source audit complete; full closure pending | The audit recorded one medium and five low findings at its frozen revision. The reachable QR allocation issue has a bounded fix and focused retests; remaining remediation, private-companion coverage and runtime/physical acceptance are separate requirements |
 | Supported-device, offline distribution and update continuity | Unverified | Development APK and unsigned iOS artifact are build evidence only |
 
 Acceptance is recorded separately for Android and iOS. Shared code or a pass on one platform does not complete the other platform. Reports identify the exact source revision, build/profile, device model, OS/security patch, commands and observed result. Software-only evidence must be labeled accordingly.
@@ -65,6 +65,34 @@ canonical native validation source and regenerated public vectors also pass
 the bounded paired lane with recorded Cargo-cache reuse. These results retain
 synthetic custody, decoded-camera injection and loopback-chain limits;
 physical and full security/privacy/distribution acceptance remains pending.
+
+The iOS-signer/Android-companion lane now passes at signer execution revision
+`9ba8ff22341a047e31a979d21fc602cffeb6e128` and private companion revision
+`99efe3a33ad9bf4fec49d6277dcd057d2b088ef8`. It independently decodes the actual
+Android request and iOS response QR pixels, verifies original-PCZT signatures
+and the final transaction, observes exactly one submission, adopts native
+history and acknowledges both durable and transient ownership. Both app test
+processes and the synthetic RPC host exit successfully; acquired test transport
+and the owned companion process are cleaned up. Four settled Android
+FlutterImageView captures pass visual review at their recorded geometry. They
+are integration-test captures, not native sensor or physical camera evidence.
+The paired native lane also passes 566 tests and two compile-failure docs with
+explicit cache reuse. Its canonical validation snapshot remains
+`05b1f7574bc7829f398cc7c930778afabe71a22a`; it rejects linked TEX messages before
+parsing their payload. The signer revision and its common parser are bound
+separately by the application lane. No TEX companion signing authority is added.
+
+The repository source audit is frozen at
+`4d4d3823a0e4e4f52b555d6ac87078003adb3f48`. It records one medium QR-decoder
+allocation finding and five low findings. The allocation guard is fixed in
+`0fa0dff1dd676cecf9ec504018ceab4e5ef438a1`, with 29 protocol and 76 mobile tests
+passing, including ordinary-scan rejection and byte-identical ordinary vectors.
+The lower-priority TEX semantic findings remain behind their closed product
+profile. Synthetic verifier file bounds, Android build-byte verification and
+release signing identity still require remediation before full audit and
+release acceptance. The source audit does not cover the complete private
+companion or establish physical custody, runtime network, installation or
+update continuity.
 
 ## Supported transaction and trust contract
 
