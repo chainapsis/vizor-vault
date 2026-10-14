@@ -34,6 +34,7 @@ void main() {
   for (final (size, scale, brightness) in [
     (const Size(390, 844), 1.0, Brightness.dark),
     (const Size(320, 740), 1.6, Brightness.dark),
+    (const Size(320, 740), 2.0, Brightness.dark),
     (const Size(390, 844), 1.0, Brightness.light),
   ]) {
     testWidgets(
@@ -105,7 +106,7 @@ void main() {
         binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
         await tester.pump();
         expect(vault.inspections, 1);
-        expect(find.text('0.00200000 ZEC'), findsOneWidget);
+        expect(find.text('0.00200000 ZEC'), findsNWidgets(2));
         expect(
           find.text(
             requestReviewFixture(handle)['review']['external']['address'],
@@ -140,10 +141,10 @@ void main() {
         expect(vault.inspections, 1);
         await tester.tap(find.byTooltip('Close request'));
         await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(find.text('Scan signing request'), 180);
         expect(find.text('Scan signing request'), findsOneWidget);
         expect(vault.inspections, 2);
         expect(tester.takeException(), isNull);
-        await tester.scrollUntilVisible(find.text('Scan signing request'), 180);
         await tester.ensureVisible(find.text('Scan signing request'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Scan signing request'));
@@ -160,6 +161,7 @@ void main() {
         cameraResult!(requestReviewFixture(signedHandle));
         await tester.pumpAndSettle();
         await tester.scrollUntilVisible(find.text('Approve and sign'), 220);
+        expect(find.text('Total leaving Account 0'), findsOneWidget);
         await tester.ensureVisible(find.text('Approve and sign'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Approve and sign'));
@@ -199,6 +201,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('Back to home'));
         await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(find.text('Scan signing request'), 180);
         expect(find.text('Scan signing request'), findsOneWidget);
         expect(find.byType(QrFramePlayer), findsNothing);
         expect(tester.takeException(), isNull);

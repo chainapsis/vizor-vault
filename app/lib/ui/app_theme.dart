@@ -24,8 +24,8 @@ abstract final class AppColors {
 
 ThemeData buildAppTheme(Brightness brightness) {
   final dark = brightness == Brightness.dark;
-  final ground = dark ? AppColors.darkGround : AppColors.lightBase;
-  final base = dark ? AppColors.darkBase : AppColors.lightGround;
+  final ground = dark ? AppColors.darkGround : AppColors.lightGround;
+  final base = dark ? AppColors.darkBase : AppColors.lightBase;
   final raised = dark ? AppColors.darkRaised : AppColors.lightRaised;
   final heading = dark ? AppColors.darkHeading : AppColors.lightHeading;
   final body = dark ? AppColors.darkBody : AppColors.lightBody;
@@ -54,35 +54,36 @@ ThemeData buildAppTheme(Brightness brightness) {
       .apply(fontFamily: 'Geist', bodyColor: body, displayColor: heading)
       .copyWith(
         displaySmall: TextStyle(
-          fontFamily: 'Young Serif',
-          fontSize: 38,
-          height: 1.08,
+          fontFamily: 'Geist',
+          fontWeight: FontWeight.w500,
+          fontSize: 36,
+          height: 1.12,
           color: heading,
         ),
         headlineMedium: TextStyle(
           fontFamily: 'Geist',
-          fontWeight: FontWeight.w600,
+          fontWeight: FontWeight.w500,
           fontSize: 28,
-          height: 1.15,
+          height: 1.2,
           color: heading,
         ),
         headlineSmall: TextStyle(
           fontFamily: 'Geist',
-          fontWeight: FontWeight.w600,
-          fontSize: 23,
+          fontWeight: FontWeight.w500,
+          fontSize: 22,
           height: 1.2,
           color: heading,
         ),
         titleLarge: TextStyle(
           fontFamily: 'Geist',
           fontWeight: FontWeight.w600,
-          fontSize: 20,
-          height: 1.25,
+          fontSize: 18,
+          height: 1.3,
           color: heading,
         ),
         titleMedium: TextStyle(
           fontFamily: 'Geist',
-          fontWeight: FontWeight.w600,
+          fontWeight: FontWeight.w500,
           fontSize: 16,
           height: 1.3,
           color: heading,
@@ -109,8 +110,8 @@ ThemeData buildAppTheme(Brightness brightness) {
         labelMedium: TextStyle(
           fontFamily: 'Geist',
           fontWeight: FontWeight.w500,
-          fontSize: 12,
-          height: 1.25,
+          fontSize: 13,
+          height: 1.45,
           color: secondary,
         ),
       );
@@ -140,15 +141,12 @@ ThemeData buildAppTheme(Brightness brightness) {
       color: base,
       elevation: 0,
       margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
-        side: BorderSide(color: border),
-      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         minimumSize: const Size.fromHeight(52),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         textStyle: textTheme.labelLarge,
       ),
     ),
@@ -157,7 +155,7 @@ ThemeData buildAppTheme(Brightness brightness) {
         minimumSize: const Size.fromHeight(52),
         foregroundColor: heading,
         side: BorderSide(color: border),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         textStyle: textTheme.labelLarge,
       ),
     ),

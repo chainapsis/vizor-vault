@@ -182,11 +182,14 @@ class RequestScreen extends StatelessWidget {
                       icon: const Icon(Icons.qr_code_scanner),
                       label: const Text('Start scan'),
                     )
-                  else if (controller.canApprove)
+                  else if (controller.canApprove) ...[
+                    _ApprovalSummary(review: review!),
+                    const SizedBox(height: 16),
                     FilledButton(
                       onPressed: controller.approve,
                       child: const Text('Approve and sign'),
                     ),
+                  ],
                   if (response != null)
                     const Padding(
                       padding: EdgeInsets.only(bottom: 12),
@@ -233,88 +236,249 @@ class PaymentReview extends StatelessWidget {
   Widget build(BuildContext context) {
     final amount = review.external['amount_zat'] as int;
     final fee = review.fields['fee_zat'] as int;
-    Widget field(String label, String value, {bool address = false}) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: Theme.of(context).textTheme.labelMedium),
-          const SizedBox(height: 6),
-          if (address)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: context.addressSurface,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                value,
-                textDirection: TextDirection.ltr,
-                style: Theme.of(context).textTheme.bodyMedium
-                    ?.copyWith(fontFamily: 'Geist Mono'),
-              ),
-            )
-          else
-            Text(
-              value,
-              textDirection: TextDirection.ltr,
-              style: Theme.of(context).textTheme.bodyLarge,
-            ),
-        ],
-      ),
-    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text('Payment amount', style: Theme.of(context).textTheme.labelMedium),
-        const SizedBox(height: 8),
+        const SizedBox(height: 6),
         Text(
           formatZat(amount),
           key: const ValueKey('payment-amount'),
-          style: Theme.of(context).textTheme.headlineMedium
-              ?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+          style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+            fontSize: 44,
+            height: 1.1,
+            fontWeight: FontWeight.w500,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
         ),
-        const SizedBox(height: 20),
-        field('Recipient', review.external['address'] as String, address: true),
-        const Divider(height: 24),
-        field('Fee', formatZat(fee)),
-        field('Total debit', formatZat(amount + fee)),
-        field('Verified change', formatZat(review.change['amount_zat'] as int)),
-        ExpansionTile(
-          title: const Text('Change address'),
+        const SizedBox(height: 32),
+        _AddressWell(
+          label: 'Recipient',
+          value: review.external['address'] as String,
+        ),
+        const SizedBox(height: 28),
+        _ValueLedger(
           children: [
-            field(
-              'Owned by this account',
-              review.change['address'] as String,
-              address: true,
+            _LedgerRow(label: 'Payment amount', value: formatZat(amount)),
+            _LedgerRow(label: 'Fee', value: formatZat(fee)),
+            _LedgerRow(
+              label: 'Total debit',
+              value: formatZat(amount + fee),
+              emphasized: true,
+            ),
+            _LedgerRow(
+              label: 'Verified change',
+              value: formatZat(review.change['amount_zat'] as int),
             ),
           ],
         ),
-        field('Memo', review.memoText),
+        const SizedBox(height: 16),
         ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: const EdgeInsets.only(bottom: 8),
+          title: const Text('Change address'),
+          children: [
+            _AddressWell(
+              label: 'Owned by this account',
+              value: review.change['address'] as String,
+            ),
+          ],
+        ),
+        _DetailField(label: 'Memo', value: review.memoText),
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: const EdgeInsets.only(bottom: 8),
           title: const Text('Inspect memo bytes'),
-          children: [field('All 512 bytes', review.memoHex, address: true)],
+          children: [
+            _AddressWell(label: 'All 512 bytes', value: review.memoHex),
+          ],
         ),
-        const Divider(height: 24),
-        field(
-          'Network / pool',
-          '${review.fields['network']} / ${review.fields['pool']}',
+        const Divider(height: 32),
+        _DetailField(
+          label: 'Network / pool',
+          value: '${review.fields['network']} / ${review.fields['pool']}',
         ),
-        field('Expiry height', '${review.fields['expiry_height']}'),
-        field('Source', 'Account 0 on this signer'),
+        _DetailField(
+          label: 'Expiry height',
+          value: '${review.fields['expiry_height']}',
+          tabular: true,
+        ),
+        const _DetailField(label: 'Source', value: 'Account 0 on this signer'),
+        const SizedBox(height: 8),
         const Text(
           'This offline signer cannot check the current chain height or whether inputs remain unspent.',
         ),
+        const SizedBox(height: 12),
         ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: const EdgeInsets.only(bottom: 8),
           title: const Text('Technical bindings'),
           children: [
-            field('Request digest', review.requestDigest, address: true),
-            field('Review hash', review.reviewHash, address: true),
-            field('Effect hash', review.effectHash, address: true),
+            _AddressWell(label: 'Request digest', value: review.requestDigest),
+            const SizedBox(height: 12),
+            _AddressWell(label: 'Review hash', value: review.reviewHash),
+            const SizedBox(height: 12),
+            _AddressWell(label: 'Effect hash', value: review.effectHash),
           ],
         ),
       ],
     );
   }
+}
+
+class _ApprovalSummary extends StatelessWidget {
+  const _ApprovalSummary({required this.review});
+
+  final TransactionReview review;
+
+  @override
+  Widget build(BuildContext context) {
+    final amount = review.external['amount_zat'] as int;
+    final fee = review.fields['fee_zat'] as int;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: Theme.of(context).dividerColor)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.only(top: 16),
+        child: _LedgerRow(
+          label: 'Total leaving Account 0',
+          value: formatZat(amount + fee),
+          emphasized: true,
+        ),
+      ),
+    );
+  }
+}
+
+class _AddressWell extends StatelessWidget {
+  const _AddressWell({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: context.groupedSurface,
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: Theme.of(context).textTheme.labelMedium),
+          const SizedBox(height: 8),
+          Text(
+            value,
+            textDirection: TextDirection.ltr,
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+              color: Theme.of(context).colorScheme.onSurface,
+              fontFamily: 'Geist Mono',
+              fontWeight: FontWeight.w400,
+              height: 1.75,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _ValueLedger extends StatelessWidget {
+  const _ValueLedger({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (var index = 0; index < children.length; index++) ...[
+        if (index > 0) const Divider(height: 1),
+        children[index],
+      ],
+    ],
+  );
+}
+
+class _LedgerRow extends StatelessWidget {
+  const _LedgerRow({
+    required this.label,
+    required this.value,
+    this.emphasized = false,
+  });
+
+  final String label;
+  final String value;
+  final bool emphasized;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final style = Theme.of(context).textTheme.bodyMedium?.copyWith(
+        color: emphasized ? Theme.of(context).colorScheme.onSurface : null,
+        fontWeight: emphasized ? FontWeight.w600 : FontWeight.w400,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      );
+      final stack =
+          constraints.maxWidth < 320 ||
+          MediaQuery.textScalerOf(context).scale(14) >= 21;
+      final labelText = Text(label, style: style);
+      final valueText = Text(
+        value,
+        textAlign: stack ? TextAlign.start : TextAlign.end,
+        textDirection: TextDirection.ltr,
+        style: style,
+      );
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        child: stack
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [labelText, const SizedBox(height: 4), valueText],
+              )
+            : Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: labelText),
+                  const SizedBox(width: 16),
+                  Flexible(child: valueText),
+                ],
+              ),
+      );
+    },
+  );
+}
+
+class _DetailField extends StatelessWidget {
+  const _DetailField({
+    required this.label,
+    required this.value,
+    this.tabular = false,
+  });
+
+  final String label;
+  final String value;
+  final bool tabular;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 12),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: Theme.of(context).textTheme.labelMedium),
+        const SizedBox(height: 6),
+        Text(
+          value,
+          textDirection: TextDirection.ltr,
+          style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+            fontFeatures: tabular ? const [FontFeature.tabularFigures()] : null,
+          ),
+        ),
+      ],
+    ),
+  );
 }
