@@ -116,6 +116,21 @@ def read_owned_bytes(path: Path, maximum: int, exact_size: int | None = None) ->
         os.close(descriptor)
 
 
+def png_dimensions(value: bytes) -> tuple[int, int]:
+    if (
+        len(value) < 33
+        or not value.startswith(b"\x89PNG\r\n\x1a\n")
+        or int.from_bytes(value[8:12], "big") != 13
+        or value[12:16] != b"IHDR"
+    ):
+        raise RuntimeError("Companion request evidence has no valid PNG IHDR")
+    width = int.from_bytes(value[16:20], "big")
+    height = int.from_bytes(value[20:24], "big")
+    if not 0 < width <= 4096 or not 0 < height <= 4096:
+        raise RuntimeError("Companion request PNG dimensions are outside bounds")
+    return width, height
+
+
 SHA256 = re.compile(r"[0-9a-f]{64}")
 UUID = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
@@ -669,22 +684,21 @@ class Run:
             if source.parent.resolve(strict=True) != exchange_real:
                 raise RuntimeError("Companion request PNG escaped its owned exchange")
             png = read_owned_bytes(source, 8 * 1024 * 1024, entry["bytes"])
-            if not png.startswith(b"\x89PNG\r\n\x1a\n"):
-                raise RuntimeError("Companion request evidence is not a PNG")
+            pixel_width, pixel_height = png_dimensions(png)
             if hashlib.sha256(png).hexdigest() != entry["sha256"]:
                 raise RuntimeError("Companion request PNG hash differs from its manifest")
             seen_hashes.add(entry["sha256"])
-            validated.append((dict(entry), source))
+            validated.append((dict(entry), source, pixel_width, pixel_height))
 
         request_time_remaining(deadline)
         atomic_bytes(self.output / "request-pixel-cycle.json", manifest_bytes)
         evidence_frames = []
-        for index, ((entry, source), expected_frame) in enumerate(
+        for index, ((entry, source, pixel_width, pixel_height), expected_frame) in enumerate(
             zip(validated, expected_frames), 1
         ):
             png = read_owned_bytes(source, 8 * 1024 * 1024, entry["bytes"])
             if (
-                not png.startswith(b"\x89PNG\r\n\x1a\n")
+                png_dimensions(png) != (pixel_width, pixel_height)
                 or hashlib.sha256(png).hexdigest() != entry["sha256"]
             ):
                 raise RuntimeError("Companion request PNG changed before evidence copy")
@@ -698,8 +712,20 @@ class Run:
             )
             request_time_remaining(deadline)
             value = read_json(decoded)
-            if set(value) != {"frames"} or value.get("frames") != [expected_frame]:
-                raise RuntimeError("Companion request PNG did not decode to its native frame")
+            if (
+                set(value) != {"decoder", "frames", "height", "synthetic", "width"}
+                or value.get("decoder") != "macOS Vision actual app screenshot"
+                or value.get("synthetic") is not True
+                or type(value.get("width")) is not int
+                or type(value.get("height")) is not int
+                or not 0 < value["width"] <= 4096
+                or not 0 < value["height"] <= 4096
+            ):
+                raise RuntimeError("Companion request PNG decoder envelope is not exact")
+            if (value["width"], value["height"]) != (pixel_width, pixel_height):
+                raise RuntimeError("Companion request decoder dimensions differ from its PNG")
+            if value.get("frames") != [expected_frame]:
+                raise RuntimeError("Companion request PNG pixels differ from its native frame")
             evidence_frames.append(dict(entry))
         request_time_remaining(deadline)
         return {

@@ -143,7 +143,15 @@ class IndependentBatchContractTest(unittest.TestCase):
         entries = []
         for index, frame in enumerate(frames, 1):
             filename = f"request-frame-{index:03}.png"
-            png = b"\x89PNG\r\n\x1a\n" + bytes([index]) * 32
+            png = (
+                b"\x89PNG\r\n\x1a\n"
+                + (13).to_bytes(4, "big")
+                + b"IHDR"
+                + (780).to_bytes(4, "big")
+                + (1688).to_bytes(4, "big")
+                + bytes([8, 2, 0, 0, 0])
+                + bytes([index]) * 4
+            )
             (exchange / filename).write_bytes(png)
             entries.append(
                 {
@@ -265,7 +273,15 @@ class IndependentBatchContractTest(unittest.TestCase):
                     )
                     decoded_inputs.append(Path(command[1]))
                     Path(command[-1]).write_text(
-                        module.json.dumps({"frames": [frames[index - 1]]})
+                        module.json.dumps(
+                            {
+                                "decoder": "macOS Vision actual app screenshot",
+                                "frames": [frames[index - 1]],
+                                "height": 1688,
+                                "synthetic": True,
+                                "width": 780,
+                            }
+                        )
                     )
 
                 active.run_before = fake_run_before
@@ -365,7 +381,15 @@ class IndependentBatchContractTest(unittest.TestCase):
 
     def test_request_cycle_rejects_decoder_failure_and_non_exact_decode(self):
         for module in ACQUISITION_MODULES:
-            for mode in ("failure", "wrong frame", "multiple frames"):
+            for mode in (
+                "failure",
+                "missing decoder",
+                "wrong decoder",
+                "extra key",
+                "size mismatch",
+                "wrong frame",
+                "multiple frames",
+            ):
                 with (
                     self.subTest(profile=module.PROFILE, mode=mode),
                     tempfile.TemporaryDirectory() as directory,
@@ -377,15 +401,40 @@ class IndependentBatchContractTest(unittest.TestCase):
                     def fake_run_before(name, command, deadline, cwd=module.ROOT):
                         if mode == "failure":
                             raise RuntimeError("Vision decoder failed")
-                        decoded = ["ur:bytes/incorrect"]
+                        value = {
+                            "decoder": "macOS Vision actual app screenshot",
+                            "frames": [frames[0]],
+                            "height": 1688,
+                            "synthetic": True,
+                            "width": 780,
+                        }
+                        if mode == "missing decoder":
+                            del value["decoder"]
+                        elif mode == "wrong decoder":
+                            value["decoder"] = "host QR renderer"
+                        elif mode == "extra key":
+                            value["confidence"] = 1.0
+                        elif mode == "size mismatch":
+                            value["width"] = 781
+                        elif mode == "wrong frame":
+                            value["frames"] = ["ur:bytes/incorrect"]
                         if mode == "multiple frames":
-                            decoded.append(frames[0])
+                            value["frames"].append(frames[1])
                         Path(command[-1]).write_text(
-                            module.json.dumps({"frames": decoded})
+                            module.json.dumps(value)
                         )
 
                     active.run_before = fake_run_before
-                    with self.assertRaises(RuntimeError):
+                    expected_error = (
+                        "Vision decoder failed"
+                        if mode == "failure"
+                        else "pixels differ"
+                        if mode in ("wrong frame", "multiple frames")
+                        else "dimensions differ"
+                        if mode == "size mismatch"
+                        else "decoder envelope"
+                    )
+                    with self.assertRaisesRegex(RuntimeError, expected_error):
                         active.acquire_companion_request_cycle(
                             exchange, frames, time.monotonic() + 2
                         )
