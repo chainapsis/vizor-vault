@@ -6,45 +6,50 @@ import 'dart:ui';
 class FrameWindow {
   static const capacity = 240;
   final _frames = <int, FrameTiming>{};
-  final _observed = <int>{};
+  final _observedFrameNumbers = <int>{};
   int _observedCount = 0;
-  int? start;
-  int? end;
+  int? startTimestamp;
+  int? endTimestamp;
 
-  void observe(int rawFrameStart) {
-    start ??= rawFrameStart;
-    if (_observed.add(rawFrameStart)) _observedCount++;
-    if (_observed.length > capacity) _observed.remove(_observed.first);
+  void observe({required int frameNumber, required int rawFrameTimestamp}) {
+    startTimestamp ??= rawFrameTimestamp;
+    if (frameNumber < 0) {
+      _observedCount++;
+      return;
+    }
+    if (_observedFrameNumbers.add(frameNumber)) _observedCount++;
+    if (_observedFrameNumbers.length > capacity) {
+      _observedFrameNumbers.remove(_observedFrameNumbers.first);
+    }
   }
 
   void add(Iterable<FrameTiming> timings) {
     for (final timing in timings) {
-      final key = timing.timestampInMicroseconds(FramePhase.buildStart);
-      _frames[key] = timing;
+      if (timing.frameNumber < 0) continue;
+      _frames[timing.frameNumber] = timing;
       if (_frames.length > capacity) _frames.remove(_frames.keys.first);
     }
   }
 
   Map<String, Object?> summary({required double refreshRate}) {
-    final selected = start == null || end == null
+    final selected = startTimestamp == null || endTimestamp == null
         ? <FrameTiming>[]
-        : _frames.values.where((timing) {
-            final at = timing.timestampInMicroseconds(FramePhase.buildStart);
-            return at >= start! && at <= end!;
-          }).toList();
+        : _frames.entries
+              .where((entry) => _observedFrameNumbers.contains(entry.key))
+              .map((entry) => entry.value)
+              .toList();
     final budget = refreshRate > 0 ? 1000000 / refreshRate : null;
     final builds = selected.map((frame) => frame.buildDuration.inMicroseconds);
     final rasters = selected.map(
       (frame) => frame.rasterDuration.inMicroseconds,
     );
     final spans = selected.map((frame) => frame.totalSpan.inMicroseconds);
-    final frameStarts = selected
-        .map((frame) => frame.timestampInMicroseconds(FramePhase.buildStart))
-        .toSet();
     final vsyncs = selected
         .map((frame) => frame.timestampInMicroseconds(FramePhase.vsyncStart))
         .toSet();
-    final matched = _observed.intersection(frameStarts).length;
+    final matched = _observedFrameNumbers
+        .intersection(_frames.keys.toSet())
+        .length;
     final complete = _observedCount > 0 && matched == _observedCount;
     final ordered = vsyncs.toList()..sort();
     final gaps = [
@@ -58,17 +63,17 @@ class FrameWindow {
           ? 'timings-recorded'
           : 'partial-frame-evidence',
       'bufferedFrames': _frames.length,
-      'bufferedObservedFrames': _observed.length,
+      'bufferedObservedFrames': _observedFrameNumbers.length,
       'observedFrameCount': _observedCount,
       'matchedObservedFrameCount': matched,
       'timingCoverage': complete
           ? 'complete-observed-window'
           : 'partial-or-missing',
-      'windowFramePhase': 'buildStart',
+      'windowCorrelationKey': 'engineFrameNumber',
       'sampleCount': selected.length,
-      'observedWindowMs': start == null || end == null
+      'observedWindowMs': startTimestamp == null || endTimestamp == null
           ? null
-          : (end! - start!) / 1000,
+          : (endTimestamp! - startTimestamp!) / 1000,
       'refreshRateHz': refreshRate > 0 ? refreshRate : null,
       'frameBudgetMs': budget == null ? null : budget / 1000,
       if (selected.isNotEmpty) ...{

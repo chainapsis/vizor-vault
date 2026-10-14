@@ -36,6 +36,10 @@ void main() {
         200,
       );
       expect(find.textContaining('missing-frame-evidence'), findsOneWidget);
+      expect(
+        find.textContaining('"windowCorrelationKey": "engineFrameNumber"'),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 6));

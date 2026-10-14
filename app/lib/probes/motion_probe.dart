@@ -82,17 +82,24 @@ class _MotionProbeState extends State<MotionProbe> with WidgetsBindingObserver {
     final generation = _generation;
     SchedulerBinding.instance.addPostFrameCallback((_) => _observe(generation));
     _watchdog = Timer(const Duration(seconds: 5), () {
-      if (mounted && generation == _generation && _window.end == null) {
+      if (mounted &&
+          generation == _generation &&
+          _window.endTimestamp == null) {
         _closeWindow('observation-timeout');
       }
     });
   }
 
   void _observe(int generation) {
-    if (!mounted || generation != _generation || _window.end != null) return;
+    if (!mounted || generation != _generation || _window.endTimestamp != null) {
+      return;
+    }
     final raw =
         SchedulerBinding.instance.currentSystemFrameTimeStamp.inMicroseconds;
-    _window.observe(raw);
+    _window.observe(
+      frameNumber: ui.PlatformDispatcher.instance.frameData.frameNumber,
+      rawFrameTimestamp: raw,
+    );
     final root = _transition.currentContext;
     final present = root is Element && _hasReveal(root);
     _sawReveal |= present;
@@ -104,8 +111,8 @@ class _MotionProbeState extends State<MotionProbe> with WidgetsBindingObserver {
   }
 
   void _closeWindow(String outcome) {
-    if (_window.end != null) return;
-    _window.end =
+    if (_window.endTimestamp != null) return;
+    _window.endTimestamp =
         SchedulerBinding.instance.currentSystemFrameTimeStamp.inMicroseconds;
     _watchdog?.cancel();
     final generation = _generation;

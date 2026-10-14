@@ -5,6 +5,7 @@ import 'package:seal/probes/frame_window.dart';
 
 FrameTiming frame(
   int at, {
+  int? frameNumber,
   int build = 2000,
   int raster = 3000,
   int vsyncOverhead = 0,
@@ -15,6 +16,7 @@ FrameTiming frame(
   rasterStart: at + build,
   rasterFinish: at + build + raster,
   rasterFinishWallTime: 0,
+  frameNumber: frameNumber ?? at,
 );
 
 void main() {
@@ -22,10 +24,10 @@ void main() {
     'only observed window samples count and duplicate batches do not inflate',
     () {
       final window = FrameWindow()
-        ..observe(100000)
-        ..observe(120000)
-        ..observe(160000)
-        ..end = 160000;
+        ..observe(frameNumber: 100000, rawFrameTimestamp: 100000)
+        ..observe(frameNumber: 120000, rawFrameTimestamp: 120000)
+        ..observe(frameNumber: 160000, rawFrameTimestamp: 160000)
+        ..endTimestamp = 160000;
       final repeated = frame(120000, build: 20000, raster: 18000);
       window.add([
         frame(90000),
@@ -48,10 +50,10 @@ void main() {
 
   test('partial batches remain incomplete until observed frames arrive', () {
     final window = FrameWindow()
-      ..observe(110000)
-      ..observe(140000)
-      ..observe(170000)
-      ..end = 170000;
+      ..observe(frameNumber: 110000, rawFrameTimestamp: 110000)
+      ..observe(frameNumber: 140000, rawFrameTimestamp: 140000)
+      ..observe(frameNumber: 170000, rawFrameTimestamp: 170000)
+      ..endTimestamp = 170000;
     window.add([frame(110000), frame(140000)]);
     final partial = window.summary(refreshRate: 60);
     expect(partial['status'], 'partial-frame-evidence');
@@ -66,31 +68,59 @@ void main() {
     expect(complete['vsyncGapMs'], {'p50': 30.0, 'p95': 30.0, 'max': 30.0});
   });
 
-  test('window coverage matches begin-frame time despite vsync overhead', () {
+  test('frame number correlates different target and build timestamps', () {
     final window = FrameWindow()
-      ..observe(100000)
-      ..observe(116667)
-      ..end = 116667;
+      ..observe(frameNumber: 7, rawFrameTimestamp: 116667)
+      ..observe(frameNumber: 8, rawFrameTimestamp: 133334)
+      ..endTimestamp = 133334;
     window.add([
-      frame(90000, vsyncOverhead: 1000),
-      frame(100000, vsyncOverhead: 1000),
-      frame(116667, vsyncOverhead: 5000),
-      frame(170000, vsyncOverhead: 1000),
+      frame(100321, frameNumber: 7, vsyncOverhead: 1000),
+      frame(117005, frameNumber: 8, vsyncOverhead: 5000),
+      // An exact timestamp collision with an observed target is still not a
+      // match when the engine frame number differs.
+      frame(133334, frameNumber: 9, vsyncOverhead: 1000),
     ]);
     final report = window.summary(refreshRate: 60);
     expect(report['status'], 'timings-recorded');
     expect(report['sampleCount'], 2);
     expect(report['matchedObservedFrameCount'], 2);
-    expect(report['windowFramePhase'], 'buildStart');
-    expect(report['vsyncGapMs'], {'p50': 12.667, 'p95': 12.667, 'max': 12.667});
+    expect(report['windowCorrelationKey'], 'engineFrameNumber');
+    expect(report['observedWindowMs'], 16.667);
+    expect(report['vsyncGapMs'], {'p50': 12.684, 'p95': 12.684, 'max': 12.684});
+  });
+
+  test('missing frame number keeps otherwise present timing partial', () {
+    final window = FrameWindow()
+      ..observe(frameNumber: 7, rawFrameTimestamp: 116667)
+      ..observe(frameNumber: 8, rawFrameTimestamp: 133334)
+      ..endTimestamp = 133334;
+    window.add([frame(100321, frameNumber: 7), frame(117005, frameNumber: -1)]);
+    final report = window.summary(refreshRate: 60);
+    expect(report['status'], 'partial-frame-evidence');
+    expect(report['sampleCount'], 1);
+    expect(report['matchedObservedFrameCount'], 1);
+    expect(report['timingCoverage'], 'partial-or-missing');
+  });
+
+  test('missing observed frame number cannot become complete', () {
+    final window = FrameWindow()
+      ..observe(frameNumber: 7, rawFrameTimestamp: 116667)
+      ..observe(frameNumber: -1, rawFrameTimestamp: 133334)
+      ..endTimestamp = 133334;
+    window.add([frame(100321, frameNumber: 7), frame(117005, frameNumber: 8)]);
+    final report = window.summary(refreshRate: 60);
+    expect(report['status'], 'partial-frame-evidence');
+    expect(report['observedFrameCount'], 2);
+    expect(report['bufferedObservedFrames'], 1);
+    expect(report['matchedObservedFrameCount'], 1);
   });
 
   test(
     'missing frame or refresh-rate evidence never becomes a smoothness pass',
     () {
       final window = FrameWindow()
-        ..start = 100
-        ..end = 200;
+        ..observe(frameNumber: 150, rawFrameTimestamp: 100)
+        ..endTimestamp = 200;
       window.add([frame(300)]);
       final missing = window.summary(refreshRate: 0);
       expect(missing['status'], 'missing-frame-evidence');
@@ -105,12 +135,10 @@ void main() {
   );
 
   test('timing batches stay bounded', () {
-    final window = FrameWindow()
-      ..start = 0
-      ..end = 1000;
+    final window = FrameWindow()..endTimestamp = 1000;
     window.add(List.generate(500, (index) => frame(index)));
     for (var index = 0; index < 500; index++) {
-      window.observe(index);
+      window.observe(frameNumber: index, rawFrameTimestamp: index);
     }
     final report = window.summary(refreshRate: 60);
     expect(report['observedFrameCount'], 500);
