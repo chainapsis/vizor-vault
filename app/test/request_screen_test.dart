@@ -31,23 +31,28 @@ void main() {
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
   );
 
-  for (final (size, scale, brightness) in [
-    (const Size(390, 844), 1.0, Brightness.dark),
-    (const Size(320, 740), 1.6, Brightness.dark),
-    (const Size(320, 740), 2.0, Brightness.dark),
-    (const Size(390, 844), 1.0, Brightness.light),
+  for (final (size, scale, brightness, reducedMotion) in [
+    (const Size(390, 844), 1.0, Brightness.dark, false),
+    (const Size(320, 740), 1.6, Brightness.dark, false),
+    (const Size(320, 740), 2.0, Brightness.dark, false),
+    (const Size(390, 844), 1.0, Brightness.light, true),
   ]) {
     testWidgets(
-      'vault request route, immutable review and rendered hidden ACK at $size/$scale/$brightness',
+      'vault request route, immutable review and rendered hidden ACK at $size/$scale/$brightness reducedMotion=$reducedMotion',
       (tester) async {
         tester.view.physicalSize = size;
         tester.view.devicePixelRatio = 1;
         tester.platformDispatcher.platformBrightnessTestValue = brightness;
         tester.platformDispatcher.textScaleFactorTestValue = scale;
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            FakeAccessibilityFeatures(disableAnimations: reducedMotion);
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
         addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
         final service = RecordingReviewScanService();
         final vault = MemoryVaultService(
           state: VaultState.locked,

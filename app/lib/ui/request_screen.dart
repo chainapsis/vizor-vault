@@ -117,13 +117,18 @@ class _RequestScreenState extends State<RequestScreen> {
       64.0,
       double.infinity,
     );
-    await _scrollController.animateTo(
-      (position.pixels + distance).clamp(0, position.maxScrollExtent),
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : const Duration(milliseconds: 240),
-      curve: Curves.easeOutCubic,
-    );
+    final target = (position.pixels + distance)
+        .clamp(0.0, position.maxScrollExtent)
+        .toDouble();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _scrollController.jumpTo(target);
+    } else {
+      await _scrollController.animateTo(
+        target,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      );
+    }
     _queueCueUpdate();
   }
 
