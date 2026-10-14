@@ -149,14 +149,21 @@ final class AppFlowUITests: XCTestCase {
       try runTwoAppDynamicOrdinarySigningRoundTrip(namespace: twoAppNamespace)
       return
     }
+    wait("Your own path.")
+    recordDesignScreen("haze-welcome.png")
     tap("Create a wallet")
+    wait("Use a dedicated phone")
+    recordDesignScreen("haze-preparation.png")
     for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
     tap("Check device protection")
     tap("Inspect protection")
+    wait("Create wallet")
+    recordDesignScreen("haze-protection.png")
     tap("Create wallet")
     tap("Cancel")
     reveal("Vault setup cancelled.")
-    restoreFixture()
+    recordDesignScreen("haze-create-cancelled.png")
+    restoreFixture(captureDesign: true)
     tap("Show account QR")
     tap("I understand this shares viewing access")
     tap("Reveal account QR")
@@ -177,10 +184,12 @@ final class AppFlowUITests: XCTestCase {
       allowCameraIfPrompted()
       authenticate("Allow")
       wait("Review transactions")
+      recordDesignScreen("haze-independent-review-top.png")
       for label in ["Payments total", "3 independent transactions", "Batch totals",
                     "Transaction 1", "Transaction 2", "Transaction 3", "Batch details", "Total debit"] {
         reveal(label)
       }
+      recordDesignScreen("haze-independent-review-details.png")
       holdApproval()
       authenticate("Allow")
       wait("Signed response")
@@ -197,10 +206,12 @@ final class AppFlowUITests: XCTestCase {
       allowCameraIfPrompted()
       authenticate("Allow")
       wait("Review recipients")
+      recordDesignScreen("haze-multiple-review-top.png")
       tap("Shielded · Ironwood")
       for label in ["Recipient total", "One transaction · 4 recipients", "Recipient outputs",
                     "Recipient 1", "Recipient 2", "Recipient 3", "Recipient 4",
                     "Fees and change", "Total debit", "Verified change"] { reveal(label) }
+      recordDesignScreen("haze-multiple-review-details.png")
       holdApproval()
       authenticate("Allow")
       wait("Signed response")
@@ -387,15 +398,21 @@ final class AppFlowUITests: XCTestCase {
     tap("Security")
   }
 
-  private func restoreFixture() {
+  private func restoreFixture(captureDesign: Bool = false) {
     tap("Use a recovery phrase instead"); wait("Restore your vault")
+    if captureDesign { recordDesignScreen("haze-native-restore.png") }
     for _ in 0..<23 { word(false) }; word(true)
     tap("Confirm recovery words")
     for _ in 0..<3 {
       let challenge = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "^Enter word [0-9]+$")).firstMatch
       XCTAssertTrue(challenge.waitForExistence(timeout: 10)); word(challenge.label == "Enter word 24")
     }
+    if captureDesign {
+      wait("Backup confirmed")
+      recordDesignScreen("haze-native-backup-confirmation.png")
+    }
     tap("Protect vault"); waitForLockedHome()
+    if captureDesign { recordDesignScreen("haze-persisted-home.png") }
   }
   private func openRemoval() {
     tap("Remove wallet from this phone"); tap("Review removal on this phone")
