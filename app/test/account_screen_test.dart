@@ -169,7 +169,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(display.isClosed, isTrue);
         expect(account.cancellations, account.reveals);
-        expect(find.text('Vault locked'), findsOneWidget);
+        expect(find.text('Ready to sign.'), findsOneWidget);
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
         await account.privacy.close();
