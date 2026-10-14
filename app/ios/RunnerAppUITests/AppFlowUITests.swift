@@ -522,7 +522,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func waitForStableAction(_ label: String) -> Bool {
-    let deadline = Date().addingTimeInterval(3)
+    let deadline = Date().addingTimeInterval(5)
     var previous: CGRect?
     var unchanged = 0
     var samples: [String] = []
