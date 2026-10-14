@@ -197,6 +197,49 @@ def validate_marker_pid(value: dict, pidof_output: str) -> int:
     return pid
 
 
+def android_private_read_is_pending(
+    stderr: bytes, package: str, remote: str
+) -> bool:
+    try:
+        message = stderr.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        return False
+    return message in (
+        f"run-as: unknown package: {package}",
+        f"cat: {remote}: No such file or directory",
+        f"cat: '{remote}': No such file or directory",
+    )
+
+
+def read_android_private_bytes(
+    adb_target: list,
+    package: str,
+    remote: str,
+    maximum: int,
+    missing_ok: bool = False,
+) -> bytes | None:
+    result = subprocess.run(
+        [str(item) for item in adb_target]
+        + ["shell", "-T", "run-as", package, "cat", remote],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=10,
+    )
+    if result.returncode:
+        if (
+            missing_ok
+            and not result.stdout
+            and android_private_read_is_pending(result.stderr, package, remote)
+        ):
+            return None
+        raise RuntimeError(f"Android companion private read failed: {remote}")
+    if result.stderr:
+        raise RuntimeError(f"Android companion private read produced stderr: {remote}")
+    if not 0 < len(result.stdout) <= maximum:
+        raise RuntimeError(f"Android companion file is outside bounds: {remote}")
+    return result.stdout
+
+
 def validate_artifact_bytes(selected: Path, installed: Path) -> str:
     selected_hash = digest(selected)
     if digest(installed) != selected_hash:
@@ -426,28 +469,13 @@ class Run:
 
     def android_bytes(self, name, maximum, missing_ok=False):
         remote = f"files/offline-ordinary-e2e/{self.namespace}/{name}"
-        result = subprocess.run(
-            [str(item) for item in self.adb_target]
-            + ["exec-out", "run-as", self.companion_package, "cat", remote],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=10,
+        return read_android_private_bytes(
+            self.adb_target,
+            self.companion_package,
+            remote,
+            maximum,
+            missing_ok,
         )
-        if result.returncode:
-            if missing_ok and any(
-                marker in result.stderr
-                for marker in (
-                    b"No such file",
-                    b"is unknown",
-                    b"Could not access the package",
-                    b"package not found",
-                )
-            ):
-                return None
-            raise RuntimeError(f"Android companion did not expose {name}")
-        if not 0 < len(result.stdout) <= maximum:
-            raise RuntimeError(f"Android companion file is outside bounds: {name}")
-        return result.stdout
 
     def android_json(self, name, maximum=96 * 1024, missing_ok=False):
         data = self.android_bytes(name, maximum, missing_ok)

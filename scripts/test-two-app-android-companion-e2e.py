@@ -207,6 +207,84 @@ class AndroidCompanionContractTest(unittest.TestCase):
             with self.subTest(value=value, pidof=pidof), self.assertRaises(RuntimeError):
                 MODULE.validate_marker_pid(value, pidof)
 
+    def test_android_private_read_uses_binary_no_pty_shell_contract(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fake_adb = root / "adb"
+            fake_adb.write_text(
+                f"#!{sys.executable}\n"
+                "import os,sys\n"
+                "args=sys.argv[1:]\n"
+                f"expected=['-s',{self.emulator!r},'shell','-T','run-as',{self.package!r},'cat']\n"
+                "if args[:-1] != expected:\n"
+                "    os.write(2, ('unexpected argv: '+repr(args)+'\\n').encode())\n"
+                "    raise SystemExit(91)\n"
+                "remote=args[-1]\n"
+                "name=remote.rsplit('/',1)[-1]\n"
+                "if name == 'payload.bin':\n"
+                "    os.write(1,b'\\x00\\xffbinary\\r\\n')\n"
+                "elif name == 'missing.json':\n"
+                "    os.write(2,f'cat: {remote}: No such file or directory\\n'.encode())\n"
+                "    raise SystemExit(1)\n"
+                "elif name == 'uninstalled.json':\n"
+                f"    os.write(2,b'run-as: unknown package: {self.package}\\n')\n"
+                "    raise SystemExit(1)\n"
+                "elif name == 'unknown.json':\n"
+                "    os.write(2,b'run-as: permission denied\\n')\n"
+                "    raise SystemExit(1)\n"
+                "elif name == 'empty.json':\n"
+                "    pass\n"
+                "elif name == 'oversize.bin':\n"
+                "    os.write(1,b'x'*65)\n"
+                "elif name == 'malformed.json':\n"
+                "    os.write(1,b'{')\n"
+                "elif name == 'stdout-error.json':\n"
+                f"    os.write(1,b'run-as: unknown package: {self.package}\\n')\n"
+                "else:\n"
+                "    raise SystemExit(92)\n"
+            )
+            fake_adb.chmod(0o755)
+            target = [fake_adb, "-s", self.emulator]
+            prefix = f"files/offline-ordinary-e2e/{self.namespace}"
+            self.assertEqual(
+                MODULE.read_android_private_bytes(
+                    target, self.package, f"{prefix}/payload.bin", 64
+                ),
+                b"\x00\xffbinary\r\n",
+            )
+            for name in ("missing.json", "uninstalled.json"):
+                with self.subTest(name=name):
+                    self.assertIsNone(
+                        MODULE.read_android_private_bytes(
+                            target,
+                            self.package,
+                            f"{prefix}/{name}",
+                            64,
+                            missing_ok=True,
+                        )
+                    )
+            for name in ("unknown.json", "empty.json"):
+                with self.subTest(name=name), self.assertRaises(RuntimeError):
+                    MODULE.read_android_private_bytes(
+                        target,
+                        self.package,
+                        f"{prefix}/{name}",
+                        64,
+                        missing_ok=True,
+                    )
+            with self.assertRaises(RuntimeError):
+                MODULE.read_android_private_bytes(
+                    target, self.package, f"{prefix}/oversize.bin", 64
+                )
+
+            active = object.__new__(MODULE.Run)
+            active.adb_target = target
+            active.companion_package = self.package
+            active.namespace = self.namespace
+            for name in ("malformed.json", "stdout-error.json"):
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    active.android_json(name, missing_ok=True)
+
     def test_cleanup_requires_the_exact_acquired_identity(self):
         expected = {
             "serial": self.emulator,
