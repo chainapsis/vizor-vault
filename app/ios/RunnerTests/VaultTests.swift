@@ -215,6 +215,7 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   var onCancel: (() -> Void)?
   var phraseBegins = 0
   var phraseWrites = 0
+  var reviewProfiles: [IOSVaultReviewProfile] = []
   var renderedResponses: [Data] = []
   var renderedLeases: [Data] = []
   var beforeRender: (() -> Void)?
@@ -250,6 +251,14 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
     return seal_native_begin(binding)
   }
   func beginPhrase() -> SealPhraseBeginResult { phraseBegins += 1; return phraseBeginOverride?() ?? seal_phrase_reveal_begin() }
+  func beginReviewScan(_ profile: IOSVaultReviewProfile, _ protected: UnsafeBufferPointer<UInt8>) -> SealVaultScanResult {
+    reviewProfiles.append(profile)
+    switch profile {
+    case .ordinary: return seal_vault_begin_review_scan(protected.baseAddress, protected.count)
+    case .multipleRecipientV1:
+      return seal_vault_begin_multiple_recipient_review_scan(protected.baseAddress, protected.count)
+    }
+  }
   func revealPhrase(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
     phraseWrites += 1
     beforePhraseWrite?()
@@ -1041,6 +1050,35 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(seal_native_cancel_handle(exact), 0)
     root.close()
     let removal = try gate.reserveRemoval(); removal.close()
+  }
+
+  func testCoordinatorSelectsOnlyTheExplicitMultipleRecipientNativeProfile() {
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(),
+      sessions: sessions
+    )
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    let finished = expectation(description: "multiple recipient scan prepared")
+    var scanOwner: IOSVaultScanHandleOwner?
+    onMain {
+      coordinator.beginMultipleRecipientReviewScan(deadline: IOSMonotonicClock.now() + 120) { result in
+        XCTAssertNil(result.failure)
+        scanOwner = try? result.get()
+        finished.fulfill()
+      }
+    }
+    wait(for: [finished], timeout: 8)
+    XCTAssertEqual(sessions.reviewProfiles.count, 1)
+    guard case .multipleRecipientV1? = sessions.reviewProfiles.last else {
+      return XCTFail("wrong native review profile")
+    }
+    XCTAssertNotNil(scanOwner?.copyHandle())
+    onMain { coordinator.didEnterBackground() }
+    awaitCleanup(coordinator)
+    XCTAssertEqual(sessions.cancellations, 1)
   }
 
   func testRemovalUsesExactNoninteractiveIdentityAndVerifiesCustodyBeforeMarker() {
@@ -1999,6 +2037,24 @@ final class VaultTests: XCTestCase {
     binding.close()
     XCTAssertNil(binding.withBinding { _ in true })
     XCTAssertFalse(binding.matchesHandle(handle))
+  }
+
+  func testReviewScanProfilesHaveClosedWireIdentities() {
+    XCTAssertEqual(IOSVaultReviewProfile.ordinary.wireName, "ordinary_v1")
+    XCTAssertEqual(IOSVaultReviewProfile.multipleRecipientV1.wireName, "multiple_recipient_v1")
+  }
+
+  func testCompletedReviewBindingRequiresTheOwnedProfileShape() {
+    let handle = String(repeating: "ab", count: 32)
+    let ordinary: [String: Any] = ["ok": true, "handle": handle, "review": [String: Any](),
+      "requestDigest": String(repeating: "01", count: 32), "reviewHash": String(repeating: "02", count: 32),
+      "effectHash": String(repeating: "03", count: 32)]
+    var multiple = ordinary
+    multiple["profile"] = "multiple_recipient_v1"
+    XCTAssertNotNil(IOSVaultReviewBinding.fromCompleted(ordinary, handle: handle, profile: .ordinary))
+    XCTAssertNil(IOSVaultReviewBinding.fromCompleted(multiple, handle: handle, profile: .ordinary))
+    XCTAssertNotNil(IOSVaultReviewBinding.fromCompleted(multiple, handle: handle, profile: .multipleRecipientV1))
+    XCTAssertNil(IOSVaultReviewBinding.fromCompleted(ordinary, handle: handle, profile: .multipleRecipientV1))
   }
 
   func testMalformedCompletedReviewBindingCannotReachReview() {

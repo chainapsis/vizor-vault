@@ -34,12 +34,17 @@ final class AppFlowUITests: XCTestCase {
       "Invalid SEAL_TWO_APP_NAMESPACE")
     return value
   }
+  private var multipleRecipient: Bool {
+    ProcessInfo.processInfo.environment["SEAL_SIGNING_PROFILE"] == "multiple_recipient_v1"
+  }
   override func setUpWithError() throws {
     continueAfterFailure = false
     app = XCUIApplication(bundleIdentifier: "com.chainapsis.seal.e2e")
     app.launchArguments = ["--seal-app-e2e"]
     if let twoAppNamespace {
       app.launchArguments += ["--seal-two-app-e2e", twoAppNamespace]
+    } else if multipleRecipient {
+      app.launchArguments += ["--seal-multiple-recipient-e2e"]
     }
     allowOwnedCameraPromptIfPresent()
     app.launch()
@@ -125,6 +130,30 @@ final class AppFlowUITests: XCTestCase {
     for _ in 0..<6 { app.swipeDown() }
     tap("Scan signing request")
     wait("Review before you sign")
+    if multipleRecipient {
+      tap("Multiple recipients")
+      tap("Start scan")
+      allowCameraIfPrompted()
+      authenticate("Allow")
+      wait("Review recipients")
+      for label in ["Recipient total", "One transaction · 4 recipients", "Recipient outputs",
+                    "Recipient 1", "Recipient 2", "Recipient 3", "Recipient 4",
+                    "Fees and change", "Total debit", "Verified change"] { reveal(label) }
+      tap("Approve and sign")
+      authenticate("Allow")
+      wait("Signed response")
+      let qr = "Signed response QR frame 1 of 1. Scan with Vizor."
+      reveal(qr)
+      let screenshot = XCTAttachment(screenshot: app.screenshot())
+      screenshot.name = "multiple-recipient-signed-response.png"
+      screenshot.lifetime = .keepAlways
+      add(screenshot)
+      tap("Vizor scanned it")
+      wait("Signed locally")
+      tap("Back to home")
+      wait("Vault locked")
+      return
+    }
     let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "review", withExtension: "json"))
     let review = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
     let external = review["external"] as! [String: Any]

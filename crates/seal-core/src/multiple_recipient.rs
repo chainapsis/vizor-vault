@@ -1,7 +1,8 @@
 //! Explicit bounded authority for one transaction with multiple recipients.
 //!
 //! This profile is intentionally separate from the frozen ordinary-send model.
-//! It is not admitted by the mobile/native owner or companion application.
+//! It is admitted only by the explicit native multiple-recipient owner. The
+//! companion application keeps separate admission policy.
 
 use super::*;
 
@@ -90,6 +91,16 @@ impl ValidatedMultipleRecipientRequest {
 
     pub fn review(&self) -> &MultipleRecipientReview {
         &self.review
+    }
+
+    #[cfg(feature = "native-vault")]
+    pub(crate) fn account_commitment(&self) -> AccountCommitment {
+        self.account_commitment
+    }
+
+    #[cfg(feature = "native-vault")]
+    pub(crate) fn authorize_native(self) -> AuthorizedMultipleRecipientRequest {
+        AuthorizedMultipleRecipientRequest { validated: self }
     }
 
     #[cfg(feature = "test-authorization")]

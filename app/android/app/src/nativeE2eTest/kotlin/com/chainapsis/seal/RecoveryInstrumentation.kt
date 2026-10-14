@@ -23,11 +23,14 @@ class RecoveryInstrumentation : Instrumentation() {
     private var stage = "startup"
     private var currentActivity: E2EMainActivity? = null
     private var appFlow = false
+    private var multipleRecipient = false
     private var twoAppNamespace: String? = null
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         val lane = arguments?.getString("lane")
         appFlow = lane == "app"
+        multipleRecipient = arguments?.getString("profile") == "multiple_recipient_v1"
+        check(!multipleRecipient || appFlow)
         if (lane == "two-app") {
             twoAppNamespace = arguments.getString("namespace")
                 ?: error("Two-app lane requires an explicit namespace")
@@ -50,7 +53,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 Files.deleteIfExists(root.resolve("key-marker"))
             }
             var activity = startActivitySync(Intent(targetContext, E2EMainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra("sealMultipleRecipient", multipleRecipient)) as E2EMainActivity
             currentActivity = activity
             waitForIdleSync()
             check(targetContext.packageName == "com.chainapsis.seal.e2e")
@@ -712,6 +716,10 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun verifyRequestNavigation(activity: E2EMainActivity, report: Bundle) {
+        if (multipleRecipient) {
+            verifyMultipleRecipientRequestNavigation(activity, report)
+            return
+        }
         val expected = targetContext.assets.open("native-vault/review.json").use {
             JSONObject(it.readBytes().toString(Charsets.UTF_8))
         }
@@ -792,6 +800,32 @@ class RecoveryInstrumentation : Instrumentation() {
             captures.getJSONObject(1).getString("handle"))
         report.putString("flutterReviewCaptures", captures.toString())
         report.putBoolean("flutterReviewFlow", true)
+    }
+
+    private fun verifyMultipleRecipientRequestNavigation(activity: E2EMainActivity, report: Bundle) {
+        scrollFlutterToTop()
+        clickFlutter("Scan signing request")
+        awaitFlutter("Review before you sign")
+        clickFlutter("Multiple recipients")
+        clickFlutter("Start scan")
+        allow(activity)
+        awaitFlutter("Review recipients")
+        for (label in listOf("Recipient total", "One transaction · 4 recipients", "Recipient outputs",
+            "Recipient 1", "Recipient 2", "Recipient 3", "Recipient 4", "Fees and change",
+            "Total debit", "Verified change")) revealFlutter(label)
+        stage = "Flutter multiple-recipient deliberate approval"
+        clickFlutter("Approve and sign")
+        allow(activity)
+        awaitFlutter("Signed response")
+        val signed = activity.signedFixtureResponse ?: error("No fresh multiple-recipient response")
+        check(signed.size in 1..1536)
+        report.putString("flutterMultipleRecipientResponseHex", hex(signed))
+        signed.fill(0)
+        activity.signedFixtureResponse = null
+        clickFlutter("Vizor scanned it")
+        awaitFlutter("Signed locally")
+        clickFlutter("Back to home")
+        awaitFlutter("Vault locked")
     }
 
     private fun revealFlutter(label: String) {

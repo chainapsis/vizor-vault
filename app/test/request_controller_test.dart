@@ -46,6 +46,25 @@ void main() {
     expect(controller.canApprove, isTrue);
   }
 
+  test('selected profile is frozen for one owner and rejects a cross-profile review', () async {
+    controller.selectProfile(ReviewScanProfile.multipleRecipientV1);
+    await controller.start();
+    expect(service.startProfiles, [ReviewScanProfile.multipleRecipientV1]);
+    expect(controller.operationProfile, ReviewScanProfile.multipleRecipientV1);
+
+    controller.selectProfile(ReviewScanProfile.ordinary);
+    expect(controller.selectedProfile, ReviewScanProfile.multipleRecipientV1);
+    final id = controller.operationId!;
+    final handle = controller.scanHandle!;
+    controller.acceptCameraResult(id, handle, requestReviewFixture(handle));
+    await settle();
+
+    expect(controller.review, isNull);
+    expect(service.cancellations, [id]);
+    expect(service.acknowledgements, [id]);
+    expect(controller.phase, RequestPhase.idle);
+  });
+
   test(
     'scan acknowledgement hides QR and waits for exact cleanup before handoff',
     () async {

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/review.dart';
+import '../data/review_scan_service.dart';
 import 'app_theme.dart';
 import 'qr_camera.dart';
 import 'qr_frame_player.dart';
@@ -22,7 +23,7 @@ class RequestScreen extends StatefulWidget {
 }
 
 class _RequestScreenState extends State<RequestScreen> {
-  static const _reviewSectionLabels = [
+  static const _ordinaryReviewSectionLabels = [
     'Payment amount',
     'Recipient address',
     'Fees and change',
@@ -34,12 +35,10 @@ class _RequestScreenState extends State<RequestScreen> {
   final _scrollController = ScrollController();
   final _moreFocusNode = FocusNode();
   final _endFocusNode = FocusNode();
-  final _reviewSectionKeys = List.generate(
-    _reviewSectionLabels.length,
-    (_) => GlobalKey(),
-  );
+  final _reviewSectionKeys = List.generate(8, (_) => GlobalKey());
   bool _cueAtEnd = false;
-  List<String> _remainingSections = _reviewSectionLabels;
+  List<String> _reviewSectionLabels = _ordinaryReviewSectionLabels;
+  List<String> _remainingSections = _ordinaryReviewSectionLabels;
   bool _cueUpdateQueued = false;
   String? _contentIdentity;
 
@@ -75,7 +74,7 @@ class _RequestScreenState extends State<RequestScreen> {
         _ => MediaQuery.sizeOf(context).height - 64,
       };
       final remaining = <String>[];
-      for (var index = 0; index < _reviewSectionKeys.length; index++) {
+      for (var index = 0; index < _reviewSectionLabels.length; index++) {
         final sectionContext = _reviewSectionKeys[index].currentContext;
         if (sectionContext == null) {
           remaining.add(_reviewSectionLabels[index]);
@@ -149,6 +148,7 @@ class _RequestScreenState extends State<RequestScreen> {
           '${response != null}';
       if (contentIdentity != _contentIdentity) {
         _contentIdentity = contentIdentity;
+        _reviewSectionLabels = _sectionLabels(review);
         _cueAtEnd = false;
         _remainingSections = _reviewSectionLabels;
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -169,6 +169,8 @@ class _RequestScreenState extends State<RequestScreen> {
                 ? 'Signed response'
                 : review == null
                 ? 'Scan request'
+                : review.isMultipleRecipient
+                ? 'Review recipients'
                 : 'Review payment',
           ),
         ),
@@ -192,7 +194,11 @@ class _RequestScreenState extends State<RequestScreen> {
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      formatZat(review.external['amount_zat'] as int),
+                      formatZat(
+                        review.isMultipleRecipient
+                            ? review.recipientTotalZat
+                            : review.external['amount_zat'] as int,
+                      ),
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
                     const SizedBox(height: 24),
@@ -205,13 +211,24 @@ class _RequestScreenState extends State<RequestScreen> {
                     const SizedBox(height: 20),
                     ExpansionTile(
                       title: const Text('Signed payment details'),
-                      children: [PaymentReview(review: review)],
+                      children: [
+                        review.isMultipleRecipient
+                            ? MultipleRecipientPaymentReview(review: review)
+                            : PaymentReview(review: review),
+                      ],
                     ),
                   ] else if (review != null)
-                    PaymentReview(
-                      review: review,
-                      sectionKeys: _reviewSectionKeys.take(5).toList(),
-                    )
+                    review.isMultipleRecipient
+                        ? MultipleRecipientPaymentReview(
+                            review: review,
+                            sectionKeys: _reviewSectionKeys
+                                .take(review.recipients.length + 3)
+                                .toList(),
+                          )
+                        : PaymentReview(
+                            review: review,
+                            sectionKeys: _reviewSectionKeys.take(5).toList(),
+                          )
                   else if (controller.phase == RequestPhase.handoff) ...[
                     const Icon(Icons.check_circle_outline, size: 48),
                     const SizedBox(height: 24),
@@ -310,14 +327,41 @@ class _RequestScreenState extends State<RequestScreen> {
                       child: const Text('Back to home'),
                     )
                   else if (controller.canStart)
-                    FilledButton.icon(
-                      onPressed: controller.start,
-                      icon: const Icon(Icons.qr_code_scanner),
-                      label: const Text('Start scan'),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'Request type',
+                          style: Theme.of(context).textTheme.labelLarge,
+                        ),
+                        const SizedBox(height: 8),
+                        SegmentedButton<ReviewScanProfile>(
+                          key: const ValueKey('request-profile-choice'),
+                          segments: const [
+                            ButtonSegment(
+                              value: ReviewScanProfile.ordinary,
+                              label: Text('One recipient'),
+                            ),
+                            ButtonSegment(
+                              value: ReviewScanProfile.multipleRecipientV1,
+                              label: Text('Multiple recipients'),
+                            ),
+                          ],
+                          selected: {controller.selectedProfile},
+                          onSelectionChanged: (selection) =>
+                              controller.selectProfile(selection.single),
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: controller.start,
+                          icon: const Icon(Icons.qr_code_scanner),
+                          label: const Text('Start scan'),
+                        ),
+                      ],
                     )
                   else if (controller.canApprove) ...[
                     KeyedSubtree(
-                      key: _reviewSectionKeys[5],
+                      key: _reviewSectionKeys[_reviewSectionLabels.length - 1],
                       child: _ApprovalSummary(review: review!),
                     ),
                     const SizedBox(height: 16),
@@ -370,6 +414,20 @@ class _RequestScreenState extends State<RequestScreen> {
       );
     },
   );
+
+  List<String> _sectionLabels(TransactionReview? review) {
+    if (review == null || !review.isMultipleRecipient) {
+      return _ordinaryReviewSectionLabels;
+    }
+    return [
+      'Payment total',
+      for (var index = 0; index < review.recipients.length; index++)
+        'Recipient ${index + 1}',
+      'Fees and change',
+      'Request details',
+      'Approval information',
+    ];
+  }
 }
 
 class _ReviewReadingCue extends StatelessWidget {
@@ -621,6 +679,186 @@ class PaymentReview extends StatelessWidget {
   }
 }
 
+class MultipleRecipientPaymentReview extends StatelessWidget {
+  const MultipleRecipientPaymentReview({
+    super.key,
+    required this.review,
+    this.sectionKeys,
+  });
+
+  final TransactionReview review;
+  final List<Key>? sectionKeys;
+
+  @override
+  Widget build(BuildContext context) {
+    final recipients = review.recipients;
+    final pool = review.fields['pool'] as String;
+    final poolLabel = pool == 'ironwood' ? 'Ironwood' : pool;
+    final largeText = MediaQuery.textScalerOf(context).scale(14) >= 21;
+    Key? sectionKey(int index) => switch (sectionKeys) {
+      final keys? when index < keys.length => keys[index],
+      _ => null,
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _ReviewSection(
+          key: sectionKey(0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Recipient total',
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                formatZat(review.recipientTotalZat),
+                key: const ValueKey('multiple-recipient-total'),
+                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                  fontSize: largeText ? 22 : 44,
+                  height: 1.1,
+                  fontWeight: FontWeight.w500,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'One transaction · ${recipients.length} recipients',
+                style: Theme.of(context).textTheme.bodyLarge,
+              ),
+              const SizedBox(height: 16),
+              _PoolDisclosure(
+                poolLabel: poolLabel,
+                recipientLabel: 'Recipient outputs',
+              ),
+            ],
+          ),
+        ),
+        for (var index = 0; index < recipients.length; index++) ...[
+          const SizedBox(height: 32),
+          _ReviewSection(
+            key: sectionKey(index + 1),
+            title: 'Recipient ${index + 1}',
+            children: [
+              Text(
+                formatZat(recipients[index]['amount_zat'] as int),
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              const SizedBox(height: 12),
+              _AddressWell(
+                label: 'Recipient output · $poolLabel',
+                value: recipients[index]['address'] as String,
+              ),
+              const SizedBox(height: 12),
+              _DetailField(
+                label: 'Memo contents',
+                value: review.recipientMemoText(index),
+              ),
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                childrenPadding: const EdgeInsets.only(bottom: 8),
+                title: const Text('Inspect memo bytes'),
+                children: [
+                  _AddressWell(
+                    label: 'All 512 bytes',
+                    value: review.recipientMemoHex(index),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 28),
+        _ReviewSection(
+          key: sectionKey(recipients.length + 1),
+          title: 'Fees and change',
+          child: Column(
+            children: [
+              _ValueLedger(
+                children: [
+                  _LedgerRow(
+                    label: 'Recipient total',
+                    value: formatZat(review.recipientTotalZat),
+                  ),
+                  _LedgerRow(label: 'Fee', value: formatZat(review.feeZat)),
+                  _LedgerRow(
+                    label: 'Total debit',
+                    value: formatZat(review.totalDebitZat),
+                    emphasized: true,
+                  ),
+                  _LedgerRow(
+                    label: 'Verified change',
+                    value: formatZat(review.change['amount_zat'] as int),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                childrenPadding: const EdgeInsets.only(bottom: 8),
+                title: const Text('Change address'),
+                children: [
+                  _AddressWell(
+                    label: 'Change output · $poolLabel · this account',
+                    value: review.change['address'] as String,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const Divider(height: 32),
+        _ReviewSection(
+          key: sectionKey(recipients.length + 2),
+          title: 'Request details',
+          children: [
+            _DetailField(
+              label: 'Transaction shape',
+              value: 'One transaction / ${recipients.length} recipients',
+            ),
+            _DetailField(
+              label: 'Network / pool',
+              value: '${review.fields['network']} / $pool',
+            ),
+            _DetailField(
+              label: 'Expiry height',
+              value: '${review.fields['expiry_height']}',
+              tabular: true,
+            ),
+            const _DetailField(
+              label: 'Source',
+              value: 'Account 0 on this signer',
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'This is one transaction with several recipients. It is not an independent transaction batch. This offline signer cannot check the current chain height or whether inputs remain unspent.',
+            ),
+            const SizedBox(height: 12),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 8),
+              title: const Text('Technical bindings'),
+              children: [
+                _AddressWell(
+                  label: 'Request digest',
+                  value: review.requestDigest,
+                ),
+                const SizedBox(height: 12),
+                _AddressWell(label: 'Review hash', value: review.reviewHash),
+                const SizedBox(height: 12),
+                _AddressWell(label: 'Effect hash', value: review.effectHash),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
 class _ReviewSection extends StatelessWidget {
   const _ReviewSection({super.key, this.title, this.child, this.children});
 
@@ -646,9 +884,13 @@ class _ReviewSection extends StatelessWidget {
 }
 
 class _PoolDisclosure extends StatelessWidget {
-  const _PoolDisclosure({required this.poolLabel});
+  const _PoolDisclosure({
+    required this.poolLabel,
+    this.recipientLabel = 'Recipient output',
+  });
 
   final String poolLabel;
+  final String recipientLabel;
 
   @override
   Widget build(BuildContext context) => DecoratedBox(
@@ -675,12 +917,12 @@ class _PoolDisclosure extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            'The native review validates one shielded pool for this payment.',
+            'This payment uses one shielded pool for inputs, recipients and change.',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 12),
           _PoolScopeRow(label: 'Input pool', value: poolLabel),
-          _PoolScopeRow(label: 'Recipient output', value: poolLabel),
+          _PoolScopeRow(label: recipientLabel, value: poolLabel),
           _PoolScopeRow(label: 'Change output', value: poolLabel),
         ],
       ),
@@ -715,8 +957,9 @@ class _ApprovalSummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final amount = review.external['amount_zat'] as int;
-    final fee = review.fields['fee_zat'] as int;
+    final totalDebit = review.isMultipleRecipient
+        ? review.totalDebitZat
+        : (review.external['amount_zat'] as int) + review.feeZat;
     return DecoratedBox(
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: Theme.of(context).dividerColor)),
@@ -725,7 +968,7 @@ class _ApprovalSummary extends StatelessWidget {
         padding: const EdgeInsets.only(top: 16),
         child: _LedgerRow(
           label: 'Total leaving Account 0',
-          value: formatZat(amount + fee),
+          value: formatZat(totalDebit),
           emphasized: true,
         ),
       ),

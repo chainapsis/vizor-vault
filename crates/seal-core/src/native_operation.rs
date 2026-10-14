@@ -8,6 +8,9 @@
 use seal_protocol::SigningResponse;
 use zeroize::Zeroize;
 
+use crate::multiple_recipient::{
+    ValidatedMultipleRecipientRequest, sign_multiple_recipient_authorized,
+};
 use crate::{AuthorizedRequest, ValidatedRequest, sign_authorized};
 
 #[derive(Clone, Copy)]
@@ -30,7 +33,13 @@ impl ReviewBinding {
         }
     }
 
-    fn matches(&self, validated: &ValidatedRequest) -> bool {
+    fn matches_ordinary(&self, validated: &ValidatedRequest) -> bool {
+        self.request_digest == *validated.request_digest().as_bytes()
+            && self.review_hash == *validated.review_hash().as_bytes()
+            && self.effect_hash == *validated.effect_hash()
+    }
+
+    fn matches_multiple(&self, validated: &ValidatedMultipleRecipientRequest) -> bool {
         self.request_digest == *validated.request_digest().as_bytes()
             && self.review_hash == *validated.review_hash().as_bytes()
             && self.effect_hash == *validated.effect_hash()
@@ -55,8 +64,13 @@ impl Drop for NativeLease {
 /// }
 /// ```
 pub struct NativeOperation {
-    validated: ValidatedRequest,
+    request: NativeRequest,
     lease: NativeLease,
+}
+
+enum NativeRequest {
+    Ordinary(ValidatedRequest),
+    MultipleRecipient(ValidatedMultipleRecipientRequest),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -74,14 +88,30 @@ pub enum FinishError {
 impl NativeOperation {
     /// Consumes the exact reviewed request, including on a binding failure.
     pub fn begin(validated: ValidatedRequest, observed: ReviewBinding) -> Result<Self, BeginError> {
-        if !observed.matches(&validated) {
+        if !observed.matches_ordinary(&validated) {
             return Err(BeginError::BindingMismatch);
         }
+        Self::begin_validated(NativeRequest::Ordinary(validated))
+    }
+
+    /// Begins only the bounded two-to-four recipient authority. It cannot
+    /// reinterpret an ordinary validation result as the expanded profile.
+    pub fn begin_multiple_recipient(
+        validated: ValidatedMultipleRecipientRequest,
+        observed: ReviewBinding,
+    ) -> Result<Self, BeginError> {
+        if !observed.matches_multiple(&validated) {
+            return Err(BeginError::BindingMismatch);
+        }
+        Self::begin_validated(NativeRequest::MultipleRecipient(validated))
+    }
+
+    fn begin_validated(request: NativeRequest) -> Result<Self, BeginError> {
         let mut lease = NativeLease([0; 32]);
         for _ in 0..3 {
             getrandom::fill(&mut lease.0).map_err(|_| BeginError::EntropyUnavailable)?;
             if lease.0 != [0; 32] {
-                return Ok(Self { validated, lease });
+                return Ok(Self { request, lease });
             }
         }
         Err(BeginError::EntropyUnavailable)
@@ -97,7 +127,10 @@ impl NativeOperation {
 
     #[cfg(feature = "native-vault")]
     pub(crate) fn account_commitment(&self) -> seal_protocol::AccountCommitment {
-        self.validated.account_commitment
+        match &self.request {
+            NativeRequest::Ordinary(validated) => validated.account_commitment,
+            NativeRequest::MultipleRecipient(validated) => validated.account_commitment(),
+        }
     }
 
     /// Consumes the operation on success, wrong bytes, or any signing error.
@@ -110,12 +143,15 @@ impl NativeOperation {
         if !self.matches_lease(candidate) {
             return Err(FinishError::LeaseMismatch);
         }
-        sign_authorized(
-            AuthorizedRequest {
-                validated: self.validated,
-            },
-            authenticated_bytes,
-        )
+        match self.request {
+            NativeRequest::Ordinary(validated) => {
+                sign_authorized(AuthorizedRequest { validated }, authenticated_bytes)
+            }
+            NativeRequest::MultipleRecipient(validated) => sign_multiple_recipient_authorized(
+                validated.authorize_native(),
+                authenticated_bytes,
+            ),
+        }
         .map_err(|_| FinishError::SigningFailed)
     }
 }
@@ -123,6 +159,9 @@ impl NativeOperation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::multiple_recipient::{
+        MultipleRecipientPolicy, validate_multiple_recipient_signing_request,
+    };
     use crate::{AccountContext, Policy, validate_signing_request};
     use seal_protocol::{Message, NetworkId};
 
@@ -149,6 +188,41 @@ mod tests {
     }
 
     fn binding(request: &ValidatedRequest) -> ReviewBinding {
+        ReviewBinding::from_bytes(
+            *request.request_digest().as_bytes(),
+            *request.review_hash().as_bytes(),
+            *request.effect_hash(),
+        )
+    }
+
+    fn reviewed_multiple() -> ValidatedMultipleRecipientRequest {
+        let Message::AccountExport(account) = Message::decode(include_bytes!(
+            "../../../fixtures/multiple-recipient/account-export.cbor"
+        ))
+        .unwrap() else {
+            panic!("account fixture");
+        };
+        let Message::SigningRequest(request) = Message::decode(include_bytes!(
+            "../../../fixtures/multiple-recipient/request.cbor"
+        ))
+        .unwrap() else {
+            panic!("request fixture");
+        };
+        let context = AccountContext::from_ufvk(
+            account.network,
+            &account.canonical_ufvk,
+            account.account_commitment,
+        )
+        .unwrap();
+        validate_multiple_recipient_signing_request(
+            MultipleRecipientPolicy::bounded_testnet(),
+            &request,
+            &context,
+        )
+        .unwrap()
+    }
+
+    fn multiple_binding(request: &ValidatedMultipleRecipientRequest) -> ReviewBinding {
         ReviewBinding::from_bytes(
             *request.request_digest().as_bytes(),
             *request.review_hash().as_bytes(),
@@ -209,5 +283,31 @@ mod tests {
             operation.finish(&lease, &[0x54; 32]),
             Err(FinishError::SigningFailed)
         ));
+    }
+
+    #[test]
+    fn multiple_recipient_authority_is_bound_and_consumed_once() {
+        let request = reviewed_multiple();
+        let expected_digest = *request.request_digest();
+        let observed = multiple_binding(&request);
+        let operation = NativeOperation::begin_multiple_recipient(request, observed).unwrap();
+        let lease = *operation.lease_bytes();
+        let response = operation.finish(&lease, &[0x53; 32]).unwrap();
+        assert_eq!(response.request_digest, expected_digest);
+        assert_eq!(response.signatures.len(), 1);
+
+        for field in 0..3 {
+            let request = reviewed_multiple();
+            let mut observed = multiple_binding(&request);
+            match field {
+                0 => observed.request_digest[0] ^= 1,
+                1 => observed.review_hash[0] ^= 1,
+                _ => observed.effect_hash[0] ^= 1,
+            }
+            assert!(matches!(
+                NativeOperation::begin_multiple_recipient(request, observed),
+                Err(BeginError::BindingMismatch)
+            ));
+        }
     }
 }

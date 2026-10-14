@@ -446,6 +446,13 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     return seal_native_render_response(lease, response.baseAddress, response.count)
   }
   func beginPhrase() -> SealPhraseBeginResult { seal_phrase_reveal_begin() }
+  func beginReviewScan(_ profile: IOSVaultReviewProfile, _ protected: UnsafeBufferPointer<UInt8>) -> SealVaultScanResult {
+    switch profile {
+    case .ordinary: return seal_vault_begin_review_scan(protected.baseAddress, protected.count)
+    case .multipleRecipientV1:
+      return seal_vault_begin_multiple_recipient_review_scan(protected.baseAddress, protected.count)
+    }
+  }
   func revealPhrase(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
     seal_vault_reveal_phrase(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
   }
@@ -629,7 +636,9 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       addressCapture = nil
       capture = IOSAppE2E.begin(handle)
       if !ProcessInfo.processInfo.arguments.contains("--seal-two-app-e2e") {
-        let data = try! Data(contentsOf: Bundle.main.url(forResource: "request-frames", withExtension: "json", subdirectory: "seal-app-e2e")!)
+        let fixture = ProcessInfo.processInfo.arguments.contains("--seal-multiple-recipient-e2e")
+          ? "multiple-recipient-request-frames" : "request-frames"
+        let data = try! Data(contentsOf: Bundle.main.url(forResource: fixture, withExtension: "json", subdirectory: "seal-app-e2e")!)
         precondition(data.count <= 96 * 1024)
         frames = (try! JSONSerialization.jsonObject(with: data) as! [String: Any])["frames"] as! [String]
         precondition((1...128).contains(frames.count) && frames.allSatisfy(IOSQrFrameValidator.isValidFragment))

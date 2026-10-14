@@ -6,6 +6,7 @@
 pub mod finalization;
 pub mod fixture;
 pub mod multiple_recipient_fixture;
+pub mod native_vault_multiple_recipient_fixture;
 pub mod signed_fixture;
 
 pub mod qr_fixture;

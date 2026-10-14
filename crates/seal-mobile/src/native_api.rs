@@ -12,6 +12,7 @@ pub(super) struct AuthorizingSession {
     pub(super) opened_at: Instant,
     operation: NativeOperation,
     binding: Zeroizing<SealNativeBinding>,
+    authority: ResponseAuthority,
 }
 
 pub(super) struct SigningSession {
@@ -19,6 +20,7 @@ pub(super) struct SigningSession {
     pub(super) opened_at: Instant,
     lease: Zeroizing<[u8; HANDLE_BYTES]>,
     binding: Zeroizing<SealNativeBinding>,
+    authority: ResponseAuthority,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -33,8 +35,15 @@ pub(super) struct RespondedSession {
     pub(super) opened_at: Instant,
     lease: Zeroizing<[u8; HANDLE_BYTES]>,
     binding: Zeroizing<SealNativeBinding>,
+    authority: ResponseAuthority,
     response_sha256: Zeroizing<[u8; 32]>,
     render_stage: RenderStage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ResponseAuthority {
+    pub(super) profile: SigningProfile,
+    pub(super) action_count: u32,
 }
 
 #[repr(C)]
@@ -154,14 +163,21 @@ impl SessionOwner {
         else {
             unreachable!("review state checked above");
         };
-        let operation = NativeOperation::begin(
-            pending.request,
-            ReviewBinding::from_bytes(
-                binding.request_digest,
-                binding.review_hash,
-                binding.effect_hash,
-            ),
-        )
+        let authority = ResponseAuthority {
+            profile: pending.request.profile(),
+            action_count: pending.request.action_count(),
+        };
+        let observed = ReviewBinding::from_bytes(
+            binding.request_digest,
+            binding.review_hash,
+            binding.effect_hash,
+        );
+        let operation = match pending.request {
+            PendingRequest::Ordinary(request) => NativeOperation::begin(request, observed),
+            PendingRequest::MultipleRecipient(request) => {
+                NativeOperation::begin_multiple_recipient(request, observed)
+            }
+        }
         .map_err(|error| match error {
             BeginError::BindingMismatch => SealNativeStatus::BindingMismatch,
             BeginError::EntropyUnavailable => SealNativeStatus::Unavailable,
@@ -174,6 +190,7 @@ impl SessionOwner {
             opened_at: pending.opened_at,
             operation,
             binding: Zeroizing::new(binding),
+            authority,
         });
         Ok(lease)
     }
@@ -234,6 +251,7 @@ impl SessionOwner {
             opened_at: pending.opened_at,
             lease: Zeroizing::new(lease.bytes),
             binding: pending.binding,
+            authority: pending.authority,
         });
         Ok(pending.operation)
     }
@@ -264,6 +282,7 @@ impl SessionOwner {
             opened_at: pending.opened_at,
             lease: pending.lease,
             binding: pending.binding,
+            authority: pending.authority,
             response_sha256: Zeroizing::new(Sha256::digest(response.as_slice()).into()),
             render_stage: RenderStage::Ready,
         });
@@ -275,7 +294,7 @@ impl SessionOwner {
         lease: SealNativeToken,
         response_sha256: &[u8; 32],
         now: Instant,
-    ) -> Result<Zeroizing<SealNativeBinding>, SealNativeStatus> {
+    ) -> Result<(Zeroizing<SealNativeBinding>, ResponseAuthority), SealNativeStatus> {
         self.native_expiry(now)?;
         let SessionState::Responded(pending) = &mut self.state else {
             return Err(SealNativeStatus::InvalidLease);
@@ -294,7 +313,7 @@ impl SessionOwner {
             return Err(SealNativeStatus::BindingMismatch);
         }
         pending.render_stage = RenderStage::Rendering;
-        Ok(Zeroizing::new(*pending.binding))
+        Ok((Zeroizing::new(*pending.binding), pending.authority))
     }
 
     fn commit_response_display(
@@ -318,7 +337,7 @@ fn render_response_with(
     owner: &Mutex<SessionOwner>,
     lease: SealNativeToken,
     mut response: Zeroizing<Vec<u8>>,
-    render: impl FnOnce(&[u8], &SealNativeBinding) -> Result<Vec<u8>, StableError>,
+    render: impl FnOnce(&[u8], &SealNativeBinding, ResponseAuthority) -> Result<Vec<u8>, StableError>,
 ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
     if response.is_empty() || response.len() > MAX_RESPONSE_DISPLAY_INPUT {
         return Err(SealNativeStatus::ResponseLimit);
@@ -326,13 +345,13 @@ fn render_response_with(
     let mut accepted = false;
     let result = catch_unwind(AssertUnwindSafe(|| {
         let fingerprint = Zeroizing::new(Sha256::digest(response.as_slice()).into());
-        let binding = owner
+        let (binding, authority) = owner
             .lock()
             .map_err(|_| SealNativeStatus::Internal)?
             .begin_response_display(lease, &fingerprint, Instant::now())?;
         accepted = true;
         // QR construction never holds the owner lock or a protected seed.
-        let output = render(&response, &binding).map(Zeroizing::new);
+        let output = render(&response, &binding, authority).map(Zeroizing::new);
         response.zeroize();
         let output = output.map_err(|_| SealNativeStatus::ResponseLimit)?;
         if output.is_empty() || output.len() > display::MAX_DISPLAY_BYTES {
@@ -610,6 +629,66 @@ mod tests {
         }
     }
 
+    fn reviewed_multiple(owner: &mut SessionOwner, now: Instant) -> (SealNativeBinding, Value) {
+        let Message::AccountExport(account) = Message::decode(include_bytes!(
+            "../test-fixtures/multiple-recipient-native-vault/account-export.cbor"
+        ))
+        .unwrap() else {
+            panic!("account fixture")
+        };
+        assert_eq!(
+            account.account_commitment,
+            synthetic_vault(true)
+                .account_export()
+                .unwrap()
+                .account_commitment,
+            "native multiple-recipient fixture must use the public vault account",
+        );
+        let context = AccountContext::from_ufvk(
+            account.network,
+            &account.canonical_ufvk,
+            account.account_commitment,
+        )
+        .unwrap();
+        let handle = owner
+            .scan_begin_account(context, SigningProfile::MultipleRecipientV1, now)
+            .unwrap();
+        let request = Message::decode(include_bytes!(
+            "../test-fixtures/multiple-recipient-native-vault/request.cbor"
+        ))
+        .unwrap();
+        let mut review = Value::Null;
+        for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
+            review = command(
+                owner,
+                json!({
+                    "op": "scanframe",
+                    "handle": hex::encode(handle),
+                    "fragment": fragment,
+                }),
+                now,
+            );
+        }
+        assert_eq!(review["ok"], true);
+        let field = |name: &str| -> [u8; 32] {
+            hex::decode(review[name].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap()
+        };
+        (
+            SealNativeBinding {
+                handle: SealNativeToken {
+                    bytes: field("handle"),
+                },
+                request_digest: field("requestDigest"),
+                review_hash: field("reviewHash"),
+                effect_hash: field("effectHash"),
+            },
+            review,
+        )
+    }
+
     fn begin(owner: &mut SessionOwner, now: Instant) -> (SealNativeBinding, SealNativeToken) {
         let binding = reviewed(owner, now);
         let lease = owner.begin_native(binding, now).unwrap();
@@ -713,6 +792,105 @@ mod tests {
     }
 
     #[test]
+    fn multiple_recipient_profile_owns_review_signing_and_response_display() {
+        let now = Instant::now();
+        let mut current = SessionOwner::default();
+        let (binding, review) = reviewed_multiple(&mut current, now);
+        assert_eq!(review["profile"], "multiple_recipient_v1");
+        let expected_review: Value = serde_json::from_slice(include_bytes!(
+            "../test-fixtures/multiple-recipient-native-vault/review.json"
+        ))
+        .unwrap();
+        assert_eq!(review["review"], expected_review);
+        assert_eq!(review["review"]["recipients"].as_array().unwrap().len(), 4);
+        assert_eq!(review["review"]["action_count"], 5);
+        assert!(review["review"].get("external").is_none());
+
+        let lease = current.begin_native(binding, now).unwrap();
+        let owner = Mutex::new(current);
+        let response = finish_authenticated(&owner, lease, synthetic_payload(true)).unwrap();
+        let Message::SigningResponse(signed) = Message::decode(&response).unwrap() else {
+            panic!("response")
+        };
+        assert_eq!(signed.request_digest.as_bytes(), &binding.request_digest);
+        assert_eq!(signed.review_hash.as_bytes(), &binding.review_hash);
+        assert_eq!(signed.signatures.len(), 1);
+        let display =
+            render_response_with(&owner, lease, response, display::signing_response_display)
+                .unwrap();
+        assert!(!display.is_empty());
+        assert_eq!(
+            owner.lock().unwrap().abort_native(lease, Instant::now()),
+            SealNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn ordinary_and_multiple_recipient_validation_do_not_cross_profiles() {
+        let now = Instant::now();
+        let mut ordinary = SessionOwner::default();
+        let Message::AccountExport(account) = Message::decode(include_bytes!(
+            "../../../fixtures/multiple-recipient/account-export.cbor"
+        ))
+        .unwrap() else {
+            panic!("account fixture")
+        };
+        let context = AccountContext::from_ufvk(
+            account.network,
+            &account.canonical_ufvk,
+            account.account_commitment,
+        )
+        .unwrap();
+        let handle = ordinary
+            .scan_begin_account(context, SigningProfile::Ordinary, now)
+            .unwrap();
+        let request = Message::decode(include_bytes!(
+            "../../../fixtures/multiple-recipient/request.cbor"
+        ))
+        .unwrap();
+        let mut terminal = Value::Null;
+        for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
+            terminal = command(
+                &mut ordinary,
+                json!({"op":"scanframe", "handle":hex::encode(handle), "fragment":fragment}),
+                now,
+            );
+        }
+        assert_eq!(terminal, json!({"ok":false,"error":"validation_failed"}));
+        assert!(matches!(ordinary.state, SessionState::Idle));
+
+        let mut multiple = SessionOwner::default();
+        let Message::AccountExport(account) = Message::decode(include_bytes!(
+            "../../../fixtures/native-vault/account-export.cbor"
+        ))
+        .unwrap() else {
+            panic!("account fixture")
+        };
+        let context = AccountContext::from_ufvk(
+            account.network,
+            &account.canonical_ufvk,
+            account.account_commitment,
+        )
+        .unwrap();
+        let handle = multiple
+            .scan_begin_account(context, SigningProfile::MultipleRecipientV1, now)
+            .unwrap();
+        let request = Message::decode(include_bytes!(
+            "../../../fixtures/native-vault/request.cbor"
+        ))
+        .unwrap();
+        for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
+            terminal = command(
+                &mut multiple,
+                json!({"op":"scanframe", "handle":hex::encode(handle), "fragment":fragment}),
+                now,
+            );
+        }
+        assert_eq!(terminal, json!({"ok":false,"error":"validation_failed"}));
+        assert!(matches!(multiple.state, SessionState::Idle));
+    }
+
+    #[test]
     fn pre_display_wrong_lease_hash_and_lengths_preserve_ready_owner() {
         let (owner, _, lease, response) = responded();
         let mut wrong = lease;
@@ -780,7 +958,7 @@ mod tests {
     fn accepted_render_failure_empty_oversize_and_panic_are_terminal() {
         for failure in 0..4 {
             let (owner, _, lease, response) = responded();
-            let result = render_response_with(&owner, lease, response, |_, _| match failure {
+            let result = render_response_with(&owner, lease, response, |_, _, _| match failure {
                 0 => Err(StableError::TransportLimit),
                 1 => Ok(vec![]),
                 2 => Ok(vec![0; display::MAX_DISPLAY_BYTES + 1]),
@@ -804,11 +982,16 @@ mod tests {
         let worker_entered = Arc::clone(&entered);
         let worker_resume = Arc::clone(&resume);
         let worker = thread::spawn(move || {
-            render_response_with(&worker_owner, lease, response, |bytes, binding| {
-                worker_entered.wait();
-                worker_resume.wait();
-                display::signing_response_display(bytes, binding)
-            })
+            render_response_with(
+                &worker_owner,
+                lease,
+                response,
+                |bytes, binding, authority| {
+                    worker_entered.wait();
+                    worker_resume.wait();
+                    display::signing_response_display(bytes, binding, authority)
+                },
+            )
         });
         entered.wait();
         let replacement = {
@@ -843,8 +1026,8 @@ mod tests {
     #[test]
     fn original_deadline_during_render_withholds_output() {
         let (owner, _, lease, response) = responded();
-        let result = render_response_with(&owner, lease, response, |bytes, binding| {
-            let output = display::signing_response_display(bytes, binding)?;
+        let result = render_response_with(&owner, lease, response, |bytes, binding, authority| {
+            let output = display::signing_response_display(bytes, binding, authority)?;
             let mut current = owner.lock().unwrap();
             let SessionState::Responded(pending) = &mut current.state else {
                 panic!()
@@ -975,13 +1158,14 @@ mod tests {
         let SessionState::Reviewing(pending) = &owner.state else {
             panic!("review");
         };
+        let (request_digest, review_hash, effect_hash) = pending.request.binding_bytes();
         let binding = SealNativeBinding {
             handle: SealNativeToken {
                 bytes: pending.handle,
             },
-            request_digest: *pending.request.request_digest().as_bytes(),
-            review_hash: *pending.request.review_hash().as_bytes(),
-            effect_hash: *pending.request.effect_hash(),
+            request_digest,
+            review_hash,
+            effect_hash,
         };
         let lease = owner
             .begin_native(binding, now + Duration::from_secs(110))
@@ -1046,6 +1230,40 @@ mod tests {
             ));
             assert_eq!(owner.native_status(newer, now), SealNativeStatus::Ok);
         }
+    }
+
+    #[test]
+    fn multiple_recipient_cancellation_withholds_late_output_and_preserves_new_owner() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let (binding, _) = reviewed_multiple(&mut owner, now);
+        let lease = owner.begin_native(binding, now).unwrap();
+        let operation = owner.take_native_operation(lease, now).unwrap();
+        assert_eq!(owner.native_status(lease, now), SealNativeStatus::Pending);
+
+        assert_eq!(
+            command(
+                &mut owner,
+                json!({"op":"cancel", "handle":hex::encode(binding.handle.bytes)}),
+                now,
+            ),
+            json!({"ok":true})
+        );
+        let (_, newer) = begin(&mut owner, now);
+        let response = synthetic_vault(true)
+            .finish(operation, &lease.bytes)
+            .unwrap();
+        assert!(matches!(
+            owner.commit_native_response(
+                lease,
+                Ok(Zeroizing::new(
+                    Message::SigningResponse(response).encode().unwrap()
+                )),
+                now,
+            ),
+            Err(SealNativeStatus::InvalidLease)
+        ));
+        assert_eq!(owner.native_status(newer, now), SealNativeStatus::Ok);
     }
 
     #[test]

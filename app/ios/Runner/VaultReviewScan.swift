@@ -1,5 +1,14 @@
 import Foundation
 
+extension IOSVaultReviewProfile {
+  var wireName: String {
+    switch self {
+    case .ordinary: "ordinary_v1"
+    case .multipleRecipientV1: "multiple_recipient_v1"
+    }
+  }
+}
+
 final class IOSVaultReviewBinding {
   private var value: SealNativeBinding
   private let handle: String
@@ -17,10 +26,16 @@ final class IOSVaultReviewBinding {
   }
   deinit { close() }
 
-  static func fromCompleted(_ source: [String: Any], handle: String) -> IOSVaultReviewBinding? {
+  static func fromCompleted(
+    _ source: [String: Any],
+    handle: String,
+    profile: IOSVaultReviewProfile = .ordinary
+  ) -> IOSVaultReviewBinding? {
     let fields = ["handle", "requestDigest", "reviewHash", "effectHash"]
-    guard Set(source.keys) == Set(fields + ["ok", "review"]),
+    let profileKeys = profile == .ordinary ? [] : ["profile"]
+    guard Set(source.keys) == Set(fields + ["ok", "review"] + profileKeys),
           let ok = source["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue,
+          profile == .ordinary || source["profile"] as? String == profile.wireName,
           source["review"] is [String: Any], source["handle"] as? String == handle else { return nil }
     return fromFields(source, handle: handle)
   }
@@ -70,6 +85,7 @@ final class IOSVaultReviewScan {
   private final class Operation {
     let id: String
     let deadline: TimeInterval
+    let profile: IOSVaultReviewProfile
     let storageOwner: IOSVaultStorageGate.Owner
     var phase = Phase.preparing
     var handle: SealNativeToken?
@@ -80,9 +96,11 @@ final class IOSVaultReviewScan {
     var approvalCompletion: IOSVaultCoordinator.Completion?
     var cleanup: Result<Void, IOSVaultFailure>?
     var waiters: [(Result<Bool, IOSVaultFailure>) -> Void] = []
-    init(id: String, deadline: TimeInterval, storageOwner: IOSVaultStorageGate.Owner,
+    init(id: String, deadline: TimeInterval, profile: IOSVaultReviewProfile,
+         storageOwner: IOSVaultStorageGate.Owner,
          completion: @escaping (Result<String, IOSVaultFailure>) -> Void) {
-      self.id = id; self.deadline = deadline; self.storageOwner = storageOwner; self.completion = completion
+      self.id = id; self.deadline = deadline; self.profile = profile
+      self.storageOwner = storageOwner; self.completion = completion
     }
   }
 
@@ -110,7 +128,11 @@ final class IOSVaultReviewScan {
   var hasCleanupFault: Bool { cleanupFault || coordinator.hasCleanupFault }
   var requiresPrivacyCover: Bool { operation?.phase == .retiring || hasCleanupFault }
 
-  func start(id: String, completion: @escaping (Result<String, IOSVaultFailure>) -> Void) {
+  func start(
+    id: String,
+    profile: IOSVaultReviewProfile = .ordinary,
+    completion: @escaping (Result<String, IOSVaultFailure>) -> Void
+  ) {
     precondition(Thread.isMainThread)
     if hasCleanupFault { completion(.failure(.storage)); return }
     guard !hasOwner, !coordinator.isBusy, !cameraOccupied() else { completion(.failure(.busy)); return }
@@ -118,7 +140,10 @@ final class IOSVaultReviewScan {
     let root: IOSVaultStorageGate.Owner
     do { root = try coordinator.storageGate.reserveOwner() }
     catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }
-    let current = Operation(id: id, deadline: now() + 120, storageOwner: root, completion: completion)
+    let current = Operation(
+      id: id, deadline: now() + 120, profile: profile,
+      storageOwner: root, completion: completion
+    )
     operation = current
     let expiry = DispatchWorkItem { [weak self, weak current] in
       guard let self, let current, self.operation === current else { return }
@@ -126,7 +151,11 @@ final class IOSVaultReviewScan {
     }
     current.timer = expiry
     DispatchQueue.main.asyncAfter(deadline: .now() + 120, execute: expiry)
-    coordinator.withStorageOwner(root) { coordinator.beginReviewScan(deadline: current.deadline) { result in
+    coordinator.withStorageOwner(root) {
+      let begin = profile == .ordinary
+        ? coordinator.beginReviewScan
+        : coordinator.beginMultipleRecipientReviewScan
+      begin(current.deadline) { result in
       guard self.operation === current, current.phase == .preparing else { return }
       switch result {
       case .failure(let failure): self.retire(current, reason: failure)
@@ -152,10 +181,16 @@ final class IOSVaultReviewScan {
           callback?(.success(current.hex!))
         }
       }
-    } }
+      }
+    }
   }
 
   func ownsHandle(_ handle: String) -> Bool { operation?.hex == handle }
+
+  func profile(for handle: String) -> IOSVaultReviewProfile? {
+    guard let current = operation, current.hex == handle else { return nil }
+    return current.profile
+  }
 
   func storageOwner(for handle: String) -> IOSVaultStorageGate.Owner? {
     guard let current = operation, current.hex == handle, current.phase != .retiring,

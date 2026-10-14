@@ -109,6 +109,7 @@ open class MainActivity : FlutterActivity() {
     private val cameraPermission = AndroidCameraPermissionGate(AndroidVaultStorageGate.process)
 
     private fun startOwnedScan(kind: ScopeKind, id: String, result: MethodChannel.Result,
+        responseProfile: String? = null,
         occupied: () -> Boolean, begin: ((Result<String>) -> Unit) -> Unit) {
         val scope = try { reserveScope(kind, id) }
             catch (error: Exception) {
@@ -118,7 +119,10 @@ open class MainActivity : FlutterActivity() {
         scope.committed = true
         try { begin { outcome ->
             fun deliver() = outcome.fold(
-                { handle -> result.success(mapOf("version" to 1, "id" to id, "handle" to handle)) },
+                { handle -> result.success(buildMap {
+                    put("version", 1); put("id", id); put("handle", handle)
+                    responseProfile?.let { put("profile", it) }
+                }) },
                 { error -> result.error("vault_${((error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE).name.lowercase(java.util.Locale.ROOT)}", "Scan did not complete.", null) },
             )
             if (!occupied()) finishScope(scope, !custodyFault, ::deliver)
@@ -159,10 +163,19 @@ open class MainActivity : FlutterActivity() {
         }
     }
 
-    internal fun startReviewScan(id: String, result: MethodChannel.Result) =
-        startOwnedScan(ScopeKind.REVIEW, id, result, { reviewScans.hasOwner }) { reviewScans.start(id, it) }
+    internal fun startReviewScan(
+        id: String,
+        result: MethodChannel.Result,
+        profile: VaultReviewProfile = VaultReviewProfile.ORDINARY,
+    ) = startOwnedScan(
+        ScopeKind.REVIEW,
+        id,
+        result,
+        profile.takeIf { it != VaultReviewProfile.ORDINARY }?.wireName,
+        { reviewScans.hasOwner },
+    ) { reviewScans.start(id, profile, it) }
     internal fun startAddressScan(id: String, result: MethodChannel.Result) =
-        startOwnedScan(ScopeKind.ADDRESS, id, result, { addressScans.hasOwner }) { addressScans.start(id, it) }
+        startOwnedScan(ScopeKind.ADDRESS, id, result, null, { addressScans.hasOwner }) { addressScans.start(id, it) }
 
     internal fun presentRetirement(id: String, completion: (Result<VaultRetirementOutcome>) -> Unit) {
         when {
@@ -409,6 +422,18 @@ open class MainActivity : FlutterActivity() {
                             ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ->
                                 result.error("vault_camera_permission", "Camera permission is required.", null)
                             else -> startReviewScan(id, result)
+                        }
+                    }
+                    "startVaultMultipleRecipientReviewScan" -> {
+                        val id = VaultReviewScanRequest.parse(call.arguments)
+                        when {
+                            id == null -> result.error("invalid_argument", "Invalid multiple-recipient review scan.", null)
+                            !isForeground -> result.error("vault_inactive", "Review scan is unavailable now.", null)
+                            custodyFault -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
+                            custodyBusy || cameraAdmissions.hasOwner -> result.error("vault_busy", "Review scan is unavailable now.", null)
+                            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ->
+                                result.error("vault_camera_permission", "Camera permission is required.", null)
+                            else -> startReviewScan(id, result, VaultReviewProfile.MULTIPLE_RECIPIENT_V1)
                         }
                     }
                     "approveVaultReview" -> {
@@ -850,7 +875,10 @@ open class MainActivity : FlutterActivity() {
                 val item = value.get(key)
                 if (key == "review" && item is JSONObject) item.keys().asSequence().associateWith { item.get(it) } else item
             }
-            val binding = fields?.let { VaultReviewBinding.fromCompleted(it, admission.handle) }
+            val profile = reviewScans.profileForHandle(admission.handle)
+            val binding = if (profile == null) null else fields?.let {
+                VaultReviewBinding.fromCompleted(it, admission.handle, profile)
+            }
             if (binding == null) { reviewScans.cancelHandle(admission.handle); false }
             else reviewScans.completeReview(admission.handle, binding) { cameraAdmissions.complete(admission) }
         }
