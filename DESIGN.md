@@ -1,7 +1,7 @@
 ---
 version: alpha
 name: Vizor Offline Signer
-description: Proposed visual contract for the QR-only Android and iOS offline signer.
+description: Visual contract for the QR-only Android and iOS offline signer.
 colors:
   accent: "#A83861"
   bg-ground: "#1B1F1F"
@@ -21,13 +21,11 @@ typography:
     fontFamily: Geist
   mono:
     fontFamily: Geist Mono
-  serif:
-    fontFamily: Young Serif
 omitted:
   - section: rounded
-    reason: The prototype has no governing named radius scale.
+    reason: Components use explicit radii documented below rather than a named scale.
   - section: spacing
-    reason: The prototype has no governing named spacing scale.
+    reason: Layout uses the explicit spacing values documented below rather than a named scale.
   - section: components
     reason: Component behavior is governed in prose, without a component-token schema.
 ---
@@ -36,7 +34,7 @@ omitted:
 
 The offline signer is a quiet signing instrument for reviewing and authorizing exact transaction requests received from Vizor by QR. It should read as a focused native utility rather than a wallet dashboard: one task, a clear review hierarchy, and no online account activity or market context.
 
-This contract governs the proposed Android and iOS product UI. The HTML wireframe is its current design-review reference, not evidence of Flutter parity or product readiness. The signet-ring motif is confirmed as a concept, while the product name and final logo remain undecided.
+This contract governs the Android and iOS product UI. The ordinary review and Home, Security and Settings shells use this direction in Flutter. The HTML study supplies additional proposed flows; its browser checks do not establish Flutter parity, native behavior or product readiness. The signet-ring motif is confirmed as a concept, while the product name and final logo remain undecided. The interface does not depend on medieval ornament or a serif wordmark.
 
 ## Colors
 
@@ -63,19 +61,21 @@ The frontmatter records the default dark theme. Until the DESIGN.md format suppo
 | `destructive` | `#AB40BF` |
 | `warning` | `#B0844F` |
 
-In dark mode, grouped surfaces use base over the ground screen and address wells return to ground. In light mode, the screen uses base, grouped surfaces use ground, and address wells return to base. Use tonal separation before adding elevation.
+Both themes use ground for the screen and base for grouped data. Keep the ordinary review largely on the screen surface, with one quiet address well and thin rules. Use tonal separation before adding elevation. Status colors decorate marks; status text retains the normal reading hierarchy. The light-theme state colors above are design targets, not evidence that a native platform has accepted a security state.
 
 ## Typography
 
-Geist carries interface text. Regular is the reading weight, medium distinguishes labels and metadata, and semibold establishes titles, amounts, totals, and primary actions. Keep tabular figures for amounts, fees, heights, counts, and progress.
+Bundled Geist carries interface text. Regular is the reading weight; medium establishes display amounts and headlines; semibold distinguishes totals and primary actions. Keep tabular figures for amounts, fees, heights and counts. Use 44px/1.1 at weight 500 for a payment amount, 36px/1.12 for a cover headline, 28px/1.2 for a task headline and 22px/1.2 for a detail headline. These are base values that scale with the OS text preference.
 
 Geist Mono carries full addresses, transaction identifiers, hexadecimal data, and visible code-point labels. Preserve wrapping and legibility; never truncate a value the user must verify.
 
-Young Serif is limited to welcome, locked, and other identity-cover moments. It must not enter transaction review, settings, status copy, or technical data.
+Use Geist Mono at 13px for full addresses and technical values. Young Serif remains in inherited assets but is unused in this direction. Fonts are local assets, with no runtime download.
 
 ## Layout
 
 Build the phone surface around a scrollable content column and an action area that remains in normal document flow when type grows. Content wraps and scrolls without reducing type, clipping disclosures, or hiding actions. Reviewer controls, design-status badges, simulated events, and companion annotations live outside the product surface. Measured device-protection information belongs in the product's security and setup screens.
+
+Use 20px horizontal screen insets, 16px content insets and 8, 12, 16, 24, 28 or 32px gaps according to grouping. Actions have at least 52px height and 12px radius; general grouped surfaces use 16px radius. Height remains a minimum, not a fixed text container. At 200% text, labels and exact ledger values stack and the whole screen remains scrollable. The body-size ledger repeats the exact display amount so wrapping a large headline never hides precision.
 
 Make amount and destination the first reading anchors of every payment review. Follow them with the fee, total debit, change, source, expiry, and technical disclosures. Keep full addresses in dedicated monospace wells, and keep expiry and offline limitations visually separate from the main value summary.
 
@@ -96,6 +96,10 @@ Keep status and step markers geometric and legible without color. Shape changes,
 ## Components
 
 **Payment review.** Lead with the exact amount and recipient. Group fee, aggregate debit, and verified change as one value summary. Open memo and fee explanations from content rows so the approval area stays focused.
+
+**Reading position.** The ordinary review names remaining sections beside a **More below** action. Advance by one viewport with 64px overlap, then expose **End of payment details** and move focus when appropriate. Use immediate scrolling for system reduced motion. This cue describes position only: it never records comprehension, changes approval authority, or triggers signing, cancellation or acknowledgement.
+
+**Pool disclosure.** Show the validated privacy type and pool in words. The detail separates input funds, recipient outputs and change. The ordinary executable profile is shielded Ironwood on testnet. Derive disclosure from the locally validated review, never from a unified-address prefix, a guessed wallet-wide pool or a future prototype example.
 
 **Batch review.** State whether the items are independent or linked. Show the exact batch scope before approval and make every constituent transaction reachable for full review. For independent batches, use an ordered transaction list and per-item disclosure. For TEX, use the dependency rail and step language; payment steps, QR rounds, and camera frames are distinct concepts.
 
