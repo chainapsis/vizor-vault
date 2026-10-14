@@ -1176,7 +1176,7 @@ class IndependentBatchPaymentReview extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Payments total',
+                'Recipient total',
                 style: Theme.of(context).textTheme.labelMedium,
               ),
               const SizedBox(height: 6),
@@ -1290,6 +1290,12 @@ class _IndependentBatchItemSection extends StatelessWidget {
     return _ReviewSection(
       title: 'Transaction ${item.index + 1}',
       children: [
+        Text(
+          'Recipient amount',
+          key: ValueKey('independent-item-amount-label-${item.index}'),
+          style: Theme.of(context).textTheme.labelMedium,
+        ),
+        const SizedBox(height: 6),
         Text(
           formatZat(item.recipientZat),
           style: Theme.of(context).textTheme.titleLarge

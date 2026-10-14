@@ -77,7 +77,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Payments total'), findsOneWidget);
+        expect(find.text('Recipient total'), findsNWidgets(2));
         expect(find.text('0.00650000 ZEC'), findsNWidgets(2));
         expect(find.text('3 independent transactions'), findsNWidgets(2));
         expect(find.text('0.00030000 ZEC'), findsOneWidget);
@@ -101,6 +101,15 @@ void main() {
           final title = find.text('Transaction ${item.index + 1}');
           await _ensureVisible(tester, title);
           expect(title, findsOneWidget);
+          final amountLabel = find.byKey(
+            ValueKey('independent-item-amount-label-${item.index}'),
+          );
+          await _ensureVisible(tester, amountLabel);
+          expect(tester.widget<Text>(amountLabel).data, 'Recipient amount');
+          expect(
+            tester.getTopLeft(amountLabel).dy,
+            greaterThan(tester.getTopLeft(title).dy),
+          );
           final address = find.text(item.external['address'] as String);
           await _ensureVisible(tester, address);
           expect(address, findsOneWidget);

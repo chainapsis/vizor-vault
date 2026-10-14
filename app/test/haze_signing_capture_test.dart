@@ -166,14 +166,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(details);
         await tester.pumpAndSettle();
-        expect(
-          find.text(
-            profile == ReviewScanProfile.multipleRecipientV1
-                ? 'Recipient total'
-                : 'Payments total',
-          ),
-          findsWidgets,
-        );
+        expect(find.text('Recipient total'), findsWidgets);
         await tester.tap(details);
         await tester.pumpAndSettle();
         final acknowledged = find.text('Vizor scanned it').hitTestable();

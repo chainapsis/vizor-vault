@@ -908,7 +908,7 @@ class RecoveryInstrumentation : Instrumentation() {
         allow(activity)
         awaitFlutter("Review transactions")
         for (label in listOf(
-            "Payments total", "3 independent transactions", "Batch totals",
+            "Recipient total", "3 independent transactions", "Batch totals",
             "Transaction 1", "Transaction 2", "Transaction 3", "Batch details",
             "Total debit"
         )) revealFlutter(label)
