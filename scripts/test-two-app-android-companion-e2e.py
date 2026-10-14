@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+import tempfile
 import unittest
 
 SCRIPT = Path(__file__).with_name("two-app-android-companion-e2e.py")
@@ -92,7 +93,7 @@ class AndroidCompanionContractTest(unittest.TestCase):
 
     def test_reverse_listing_requires_one_exact_port_mapping(self):
         MODULE.validate_reverse_listing(
-            ["emulator-5554 tcp:43127 tcp:43127"], 43127
+            ["emulator-5554 tcp:43127 tcp:43127"], self.emulator, 43127
         )
         for listing in (
             [],
@@ -103,7 +104,89 @@ class AndroidCompanionContractTest(unittest.TestCase):
             ],
         ):
             with self.subTest(listing=listing), self.assertRaises(RuntimeError):
-                MODULE.validate_reverse_listing(listing, 43127)
+                MODULE.validate_reverse_listing(listing, self.emulator, 43127)
+
+    def test_reverse_collision_or_foreign_serial_never_acquires_ownership(self):
+        self.assertEqual(
+            MODULE.acquire_reverse_ownership(
+                None,
+                ["emulator-5554 tcp:43127 tcp:43127"],
+                self.emulator,
+                43127,
+            ),
+            43127,
+        )
+        for listing in (
+            ["emulator-5556 tcp:43127 tcp:43127"],
+            [
+                "emulator-5554 tcp:43127 tcp:43127",
+                "emulator-5556 tcp:43127 tcp:43127",
+            ],
+        ):
+            acquired = None
+            with self.subTest(listing=listing), self.assertRaises(RuntimeError):
+                acquired = MODULE.acquire_reverse_ownership(
+                    acquired, listing, self.emulator, 43127
+                )
+            self.assertIsNone(acquired)
+
+    def test_installed_artifact_must_equal_selected_apk_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            selected = root / "selected.apk"
+            installed = root / "installed.apk"
+            selected.write_bytes(b"selected-build")
+            installed.write_bytes(b"selected-build")
+            self.assertEqual(
+                MODULE.validate_artifact_bytes(selected, installed),
+                MODULE.digest(selected),
+            )
+            installed.write_bytes(b"rebuilt-with-different-identity")
+            with self.assertRaises(RuntimeError):
+                MODULE.validate_artifact_bytes(selected, installed)
+
+    def test_marker_pid_and_instrumentation_target_must_match(self):
+        marker = {"pid": 4172}
+        self.assertEqual(MODULE.validate_marker_pid(marker, "4172\n"), 4172)
+        for value, pidof in (({"pid": 0}, "0"), (marker, "4173"), (marker, "4172 4173")):
+            with self.subTest(value=value, pidof=pidof), self.assertRaises(RuntimeError):
+                MODULE.validate_marker_pid(value, pidof)
+
+        test_package = self.package + ".test"
+        valid = (
+            f"instrumentation:{test_package}/androidx.test.runner.AndroidJUnitRunner "
+            f"(target={self.package})"
+        )
+        self.assertEqual(
+            MODULE.validate_instrumentation([valid], self.package),
+            (test_package, f"{test_package}/androidx.test.runner.AndroidJUnitRunner"),
+        )
+        for lines in (
+            [valid.replace(f"target={self.package}", "target=com.keplr.vizor")],
+            [valid, valid.replace("AndroidJUnitRunner", "ForeignRunner")],
+            [valid.replace(test_package, "com.keplr.vizor.test")],
+        ):
+            with self.subTest(lines=lines), self.assertRaises(RuntimeError):
+                MODULE.validate_instrumentation(lines, self.package)
+
+    def test_cleanup_requires_the_exact_acquired_identity(self):
+        expected = {
+            "serial": self.emulator,
+            "package": self.package,
+            "appSha256": "ab" * 32,
+            "testSha256": "cd" * 32,
+        }
+        self.assertTrue(MODULE.cleanup_ownership_matches(expected, dict(expected)))
+        for key, value in (
+            ("serial", "emulator-5556"),
+            ("package", "com.keplr.vizor"),
+            ("appSha256", "ef" * 32),
+            ("testSha256", "01" * 32),
+        ):
+            changed = dict(expected)
+            changed[key] = value
+            with self.subTest(key=key):
+                self.assertFalse(MODULE.cleanup_ownership_matches(expected, changed))
 
 
 if __name__ == "__main__":

@@ -77,11 +77,58 @@ def validate_receipt(value: dict, namespace: str, response_hash: str, fixture_ur
         raise RuntimeError("Companion did not verify, adopt and ACK the exact transaction")
 
 
-def validate_reverse_listing(lines: list[str], port: int) -> None:
+def validate_reverse_listing(lines: list[str], serial: str, port: int) -> None:
     endpoint = f"tcp:{port}"
-    owned = [line.split() for line in lines if line.split()[-2:] == [endpoint, endpoint]]
-    if len(owned) != 1:
+    expected = [serial, endpoint, endpoint]
+    owned = [line.split() for line in lines if endpoint in line.split()]
+    if owned != [expected]:
         raise RuntimeError("Android companion loopback reverse is not uniquely device-scoped")
+
+
+def acquire_reverse_ownership(current, lines: list[str], serial: str, port: int) -> int:
+    if current is not None:
+        raise RuntimeError("A loopback reverse is already owned by this run")
+    validate_reverse_listing(lines, serial, port)
+    return port
+
+
+def validate_marker_pid(value: dict, pidof_output: str) -> int:
+    pid = value.get("pid")
+    if type(pid) is not int or pid <= 0 or pidof_output.split() != [str(pid)]:
+        raise RuntimeError("Companion marker PID differs from the selected device process")
+    return pid
+
+
+def validate_instrumentation(lines: list[str], package: str) -> tuple[str, str]:
+    test_package = package + ".test"
+    component = test_package + "/androidx.test.runner.AndroidJUnitRunner"
+    expected = re.compile(
+        rf"^instrumentation:({re.escape(component)}) "
+        rf"\(target={re.escape(package)}\)$"
+    )
+    related = []
+    match = None
+    for line in lines:
+        component_package = line.removeprefix("instrumentation:").split("/", 1)[0]
+        if component_package.startswith(package) or f"target={package}" in line:
+            related.append(line)
+            candidate = expected.fullmatch(line)
+            if candidate is not None:
+                match = candidate
+    if len(related) != 1 or match is None:
+        raise RuntimeError("Companion instrumentation is not the exact namespaced target")
+    return test_package, match.group(1)
+
+
+def validate_artifact_bytes(selected: Path, installed: Path) -> str:
+    selected_hash = digest(selected)
+    if digest(installed) != selected_hash:
+        raise RuntimeError("Installed Android artifact differs from the selected APK")
+    return selected_hash
+
+
+def cleanup_ownership_matches(expected: dict, current: dict) -> bool:
+    return expected == current
 
 
 def digest(path: Path) -> str:
@@ -137,6 +184,7 @@ class Run:
         self.adb = self.android_sdk / "platform-tools/adb"
         self.adb_target = [self.adb, "-s", self.online]
         self.reverse_port = None
+        self.owned_companion = None
         self.report = {"schema": "vizor.two-app-android-companion-e2e.v1", "status": "incomplete",
                        "syntheticOnly": True, "namespace": self.namespace,
                        "signerSimulator": self.signer, "companionEmulator": self.online,
@@ -293,6 +341,38 @@ class Run:
             raise RuntimeError("Android companion screenshot is outside bounds")
         atomic_bytes(destination, result.stdout)
 
+    def installed_package_path(self, package):
+        paths = self.capture(self.adb_target + ["shell", "pm", "path", package]).splitlines()
+        if len(paths) != 1 or not paths[0].endswith("/base.apk"):
+            raise RuntimeError(f"Installed Android package has no unique base APK: {package}")
+        return paths[0].removeprefix("package:")
+
+    def current_companion_ownership(self):
+        test_package, component = validate_instrumentation(
+            self.capture(self.adb_target + ["shell", "pm", "list", "instrumentation"]).splitlines(),
+            self.companion_package,
+        )
+        app_remote = self.installed_package_path(self.companion_package)
+        test_remote = self.installed_package_path(test_package)
+        app_hash = self.capture(
+            self.adb_target + ["shell", "sha256sum", app_remote]
+        ).split()
+        test_hash = self.capture(
+            self.adb_target + ["shell", "sha256sum", test_remote]
+        ).split()
+        if not app_hash or not test_hash:
+            raise RuntimeError("Installed Android companion hashes are unavailable")
+        return {
+            "serial": self.online,
+            "package": self.companion_package,
+            "appRemotePath": app_remote,
+            "appSha256": app_hash[0],
+            "testPackage": test_package,
+            "testRemotePath": test_remote,
+            "testSha256": test_hash[0],
+            "instrumentation": component,
+        }
+
     def source(self):
         support = runpy.run_path(str(self.companion / "scripts/e2e/offline_pairing_runner_support.py"))
         signer = runpy.run_path(str(ROOT / "scripts/verify-ios-app.py"))
@@ -355,7 +435,7 @@ class Run:
         badging = self.capture([self.aapt, "dump", "badging", self.companion_apk])
         if re.search(rf"^package: name='{re.escape(self.companion_package)}'", badging, re.MULTILINE) is None:
             raise RuntimeError("Android companion APK escaped the isolated package")
-        self.report["companionArtifact"] = {
+        self.report["companionPreflightArtifact"] = {
             "package": self.companion_package,
             "sha256": digest(self.companion_apk),
         }
@@ -417,13 +497,16 @@ class Run:
             or fixture["files"]["wallet.db"] != digest(fixture_root / "wallet.db")
         ):
             raise RuntimeError("Unexpected public account fixture")
-        self.reverse_port = int(fixture_url.rsplit(":", 1)[1])
+        reverse_candidate = int(fixture_url.rsplit(":", 1)[1])
         self.run(
             "companion-loopback-reverse",
-            self.adb_target + ["reverse", "--no-rebind", f"tcp:{self.reverse_port}", f"tcp:{self.reverse_port}"],
+            self.adb_target
+            + ["reverse", "--no-rebind", f"tcp:{reverse_candidate}", f"tcp:{reverse_candidate}"],
         )
         reverse = self.capture(self.adb_target + ["reverse", "--list"]).splitlines()
-        validate_reverse_listing(reverse, self.reverse_port)
+        self.reverse_port = acquire_reverse_ownership(
+            self.reverse_port, reverse, self.online, reverse_candidate
+        )
 
         companion = self.start(
             "companion-test",
@@ -446,18 +529,47 @@ class Run:
         validate_companion_ready(
             online_ready, self.namespace, self.companion_package, self.online
         )
-        paths = self.capture(
-            self.adb_target + ["shell", "pm", "path", self.companion_package]
-        ).splitlines()
-        if len(paths) != 1 or not paths[0].endswith("/base.apk"):
-            raise RuntimeError("Installed Android companion has no unique base APK")
-        self.installed_companion_remote = paths[0].removeprefix("package:")
-        installed_apk = self.output / "installed-companion.apk"
+        companion_pid = validate_marker_pid(
+            online_ready,
+            self.capture(self.adb_target + ["shell", "pidof", self.companion_package]),
+        )
+        selected_app = self.companion / "build/app/outputs/flutter-apk/app-debug.apk"
+        selected_test = (
+            self.companion
+            / "build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+        )
+        if not selected_app.is_file() or not selected_test.is_file():
+            raise RuntimeError("Flutter test did not retain both selected Android APKs")
+        test_package, _ = validate_instrumentation(
+            self.capture(self.adb_target + ["shell", "pm", "list", "instrumentation"]).splitlines(),
+            self.companion_package,
+        )
+        for apk, package in ((selected_app, self.companion_package), (selected_test, test_package)):
+            badging = self.capture([self.aapt, "dump", "badging", apk])
+            if re.search(rf"^package: name='{re.escape(package)}'", badging, re.MULTILINE) is None:
+                raise RuntimeError("Selected Android APK package differs from its owned identity")
+        ownership = self.current_companion_ownership()
+        self.owned_companion = ownership
+        installed_app = self.output / "installed-companion.apk"
+        installed_test = self.output / "installed-companion-test.apk"
         self.run(
             "pull-installed-companion",
-            self.adb_target + ["pull", self.installed_companion_remote, installed_apk],
+            self.adb_target + ["pull", ownership["appRemotePath"], installed_app],
         )
-        self.report["companionArtifact"]["installedSha256"] = digest(installed_apk)
+        self.run(
+            "pull-installed-companion-test",
+            self.adb_target + ["pull", ownership["testRemotePath"], installed_test],
+        )
+        app_hash = validate_artifact_bytes(selected_app, installed_app)
+        test_hash = validate_artifact_bytes(selected_test, installed_test)
+        if ownership["appSha256"] != app_hash or ownership["testSha256"] != test_hash:
+            raise RuntimeError("Selected Android APK identity differs on the device")
+        self.report["companionArtifact"] = {
+            **ownership,
+            "pid": companion_pid,
+            "selectedPath": str(selected_app),
+            "selectedTestPath": str(selected_test),
+        }
         self.write_android("wallet.db", (fixture_root / "wallet.db").read_bytes())
         self.write_android("fixture-manifest.json", fixture_manifest.read_bytes())
         self.write_android(
@@ -577,18 +689,14 @@ class Run:
         checker["verify_test_result"](summary, tests, self.signer)
         if "All tests passed!" not in (self.output / "companion-test.log").read_text():
             raise RuntimeError("Companion integration test did not pass")
-        paths = self.capture(
-            self.adb_target + ["shell", "pm", "path", self.companion_package]
-        ).splitlines()
-        remote_hash = self.capture(
-            self.adb_target + ["shell", "sha256sum", self.installed_companion_remote]
-        ).split()
         if (
-            paths != ["package:" + self.installed_companion_remote]
-            or not remote_hash
-            or remote_hash[0] != self.report["companionArtifact"]["installedSha256"]
+            not cleanup_ownership_matches(
+                self.owned_companion, self.current_companion_ownership()
+            )
             or digest(self.output / "installed-companion.apk")
-            != self.report["companionArtifact"]["installedSha256"]
+            != self.owned_companion["appSha256"]
+            or digest(self.output / "installed-companion-test.apk")
+            != self.owned_companion["testSha256"]
         ):
             raise RuntimeError("Installed Android companion identity changed")
         capture_dir = self.output / "companion-captures"
@@ -630,18 +738,7 @@ class Run:
 
 
     def close(self):
-        if self.reverse_port is not None:
-            try:
-                subprocess.run(
-                    [str(item) for item in self.adb_target]
-                    + ["reverse", "--remove", f"tcp:{self.reverse_port}"],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=10,
-                )
-            except (OSError, subprocess.TimeoutExpired):
-                pass
-            self.reverse_port = None
+        cleanup_errors = []
         if self.fixture_stop and not self.fixture_stop.exists():
             atomic_bytes(self.fixture_stop, b"stop\n")
         for name, child, stream in self.children:
@@ -650,11 +747,68 @@ class Run:
                     child.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     child.terminate()
-                    child.wait(timeout=10)
+                    try:
+                        child.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        child.kill()
+                        child.wait(timeout=10)
             stream.close()
             self.report.setdefault("processes", []).append({"name": name, "pid": child.pid,
                                                             "exitCode": child.returncode})
+        if self.owned_companion is not None:
+            try:
+                current = self.current_companion_ownership()
+                if cleanup_ownership_matches(self.owned_companion, current):
+                    stopped = subprocess.run(
+                        [str(item) for item in self.adb_target]
+                        + ["shell", "am", "force-stop", self.companion_package],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        timeout=10,
+                    )
+                    self.report["companionCleanup"] = {
+                        "package": self.companion_package,
+                        "ownershipRechecked": True,
+                        "forceStopExitCode": stopped.returncode,
+                    }
+                    if stopped.returncode:
+                        cleanup_errors.append("owned companion force-stop failed")
+                else:
+                    self.report["companionCleanup"] = {
+                        "package": self.companion_package,
+                        "ownershipRechecked": False,
+                        "forceStopExitCode": None,
+                    }
+                    cleanup_errors.append("owned companion identity changed before cleanup")
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                self.report["companionCleanup"] = {
+                    "package": self.companion_package,
+                    "ownershipRechecked": False,
+                    "forceStopExitCode": None,
+                    "error": str(error),
+                }
+                cleanup_errors.append("owned companion cleanup could not be verified")
+        if self.reverse_port is not None:
+            try:
+                listing = self.capture(self.adb_target + ["reverse", "--list"]).splitlines()
+                validate_reverse_listing(listing, self.online, self.reverse_port)
+                removed = subprocess.run(
+                    [str(item) for item in self.adb_target]
+                    + ["reverse", "--remove", f"tcp:{self.reverse_port}"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=10,
+                )
+                if removed.returncode:
+                    cleanup_errors.append("owned reverse removal failed")
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                cleanup_errors.append("owned reverse cleanup could not be verified")
+            self.reverse_port = None
+        if cleanup_errors:
+            self.report["cleanupErrors"] = cleanup_errors
         self.save()
+        if cleanup_errors and self.report.get("status") == "pass":
+            raise RuntimeError("; ".join(cleanup_errors))
 
 
 def main():
