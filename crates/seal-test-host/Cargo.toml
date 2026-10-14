@@ -1,5 +1,6 @@
 [package]
 name = "seal-test-host"
+default-run = "seal-test-host"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
