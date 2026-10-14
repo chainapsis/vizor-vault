@@ -581,7 +581,7 @@ class RecoveryInstrumentation : Instrumentation() {
         } finally { removeMonitor(monitor) }
         currentActivity = activity
         await { activity.hasWindowFocus() }
-        awaitFlutter("Get started")
+        awaitFlutter("Create a wallet")
         val paths = listOf(activity.testRoot.resolve("vault/vault.bin"),
             activity.testRoot.resolve("vault/vault.expected"), activity.testRoot.resolve("key-marker"))
         val removals = E2EVaultKeys.removals.get()
@@ -611,7 +611,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             click(activity, "Remove wallet")
             awaitFlutter("Wallet removed from this phone. Any other copies are unchanged.")
-            awaitFlutter("Get started")
+            awaitFlutter("Create a wallet")
             mainNow {
                 check(activity.lastInventoryState == VaultInventoryState.EMPTY)
                 check(!AndroidVaultStorageGate.process.removalPending)
@@ -661,19 +661,19 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun verifyAppNavigation(activity: E2EMainActivity) {
         stage = "Flutter bootstrap and preparation"
-        clickFlutter("Get started")
+        clickFlutter("Create a wallet")
         for (title in listOf("Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space")) {
             clickFlutter(title)
         }
         clickFlutter("Check device protection")
         clickFlutter(listOf("Inspect protection", "Check again"))
         stage = "Flutter creation launch and native cancellation"
-        clickFlutter("Create vault")
+        clickFlutter("Create wallet")
         await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
         click(activity, "Cancel")
         awaitFlutter("Vault setup cancelled.")
         stage = "Flutter restoration launch"
-        clickFlutter("Restore recovery phrase")
+        clickFlutter("Use a recovery phrase instead")
         await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
     }
 
@@ -1181,7 +1181,7 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("Vault data could not be validated")
         mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
         check(flutterNode("Inspect storage again") == null)
-        check(flutterNode("Create vault") == null)
+        check(flutterNode("Create wallet") == null)
         clickFlutter("Review recovery steps")
         awaitFlutter("Recover on another signer")
         clickFlutter("My recovery words may be exposed")
@@ -1265,7 +1265,7 @@ class RecoveryInstrumentation : Instrumentation() {
             Thread.sleep(50)
         }
         // Only known public UI labels and structural test state enter diagnostics.
-        val visible = listOf("Vault locked", "Vault storage needs attention", "Device protection", "Share viewing access", "Scan with Vizor", "Create vault", "Restore recovery phrase",
+        val visible = listOf("Vault locked", "Vault storage needs attention", "Device protection", "Share viewing access", "Scan with Vizor", "Create wallet", "Use a recovery phrase instead",
             "View in private", "View recovery words", "Recovery words hidden.", "Phrase viewing cancelled.",
             "Phrase viewing did not complete. Try again while this app is active.",
             "The account could not be revealed. Keep your recovery backup and inspect this device before retrying.",

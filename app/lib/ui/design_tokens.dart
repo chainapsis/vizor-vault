@@ -54,6 +54,12 @@ abstract final class HazeType {
     fontSize: 13,
     height: 1.6,
   );
+  static const action = TextStyle(
+    fontFamily: uiFamily,
+    fontSize: 16,
+    fontWeight: FontWeight.w500,
+    height: 1.25,
+  );
 }
 
 abstract final class HazeMotion {

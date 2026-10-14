@@ -16,12 +16,26 @@ import 'recovery_guide.dart';
 import 'retirement_screen.dart';
 import 'scroll_affordance.dart';
 import 'vault_problem.dart';
+import 'welcome_screen.dart';
 
-class ProductShell extends StatelessWidget {
+class ProductShell extends StatefulWidget {
   const ProductShell({super.key, required this.controller, this.cameraBuilder});
 
   final AppController controller;
   final CameraBuilder? cameraBuilder;
+
+  @override
+  State<ProductShell> createState() => _ProductShellState();
+}
+
+class _ProductShellState extends State<ProductShell> {
+  RecoveryMode _setupMode = RecoveryMode.create;
+  AppController get controller => widget.controller;
+
+  void _begin(RecoveryMode mode) {
+    setState(() => _setupMode = mode);
+    controller.begin();
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -35,11 +49,15 @@ class ProductShell extends StatelessWidget {
         AppStage.loading ||
         AppStage.storageBlocked => StorageScreen(controller: controller),
         AppStage.welcome => WelcomeScreen(
-          onContinue: controller.begin,
+          onCreate: () => _begin(RecoveryMode.create),
+          onRestore: () => _begin(RecoveryMode.restore),
           notice: controller.retirementMessage,
         ),
         AppStage.checklist => PreparationScreen(controller: controller),
-        AppStage.protection => ProtectionScreen(controller: controller),
+        AppStage.protection => ProtectionScreen(
+          controller: controller,
+          setupMode: _setupMode,
+        ),
         AppStage.accountReveal => AccountScreen(controller: controller),
         AppStage.phraseView => PhraseScreen(controller: controller),
         AppStage.recoveryGuide => RecoveryGuide(controller: controller),
@@ -47,17 +65,17 @@ class ProductShell extends StatelessWidget {
         AppStage.shell => MainShell(controller: controller),
         AppStage.requestReview => RequestScreen(
           controller: controller.requests,
-          cameraBuilder: cameraBuilder,
+          cameraBuilder: widget.cameraBuilder,
           onExit: controller.closeRequestReview,
         ),
         AppStage.addressCheck => AddressScreen(
           controller: controller.addresses,
-          cameraBuilder: cameraBuilder,
+          cameraBuilder: widget.cameraBuilder,
           onExit: controller.closeAddressCheck,
         ),
         AppStage.syntheticReview => SealScreen(
           controller: controller.signer,
-          cameraBuilder: cameraBuilder,
+          cameraBuilder: widget.cameraBuilder,
           onExit: controller.closeSyntheticReview,
         ),
       },
@@ -141,71 +159,6 @@ class StorageScreen extends StatelessWidget {
       ),
     );
   }
-}
-
-class WelcomeScreen extends StatelessWidget {
-  const WelcomeScreen({super.key, required this.onContinue, this.notice});
-
-  final VoidCallback onContinue;
-  final String? notice;
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      child: _Page(
-        child: LayoutBuilder(
-          builder: (context, constraints) => SingleChildScrollView(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: constraints.maxHeight),
-              child: IntrinsicHeight(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (notice case final message?) ...[
-                      Semantics(liveRegion: true, child: Text(message)),
-                      const SizedBox(height: 24),
-                    ],
-                    const Spacer(),
-                    Text(
-                      'Offline signer',
-                      style: Theme.of(context).textTheme.labelMedium,
-                    ),
-                    const SizedBox(height: 20),
-                    Text(
-                      'Your signature,\nkept apart',
-                      style: Theme.of(context).textTheme.displaySmall,
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Review requests received from Vizor by QR. This app never syncs, broadcasts, or shows online wallet activity.',
-                      style: Theme.of(context).textTheme.bodyLarge,
-                    ),
-                    const SizedBox(height: 32),
-                    const _InfoRow(
-                      icon: Icons.wallet_outlined,
-                      title: 'Prepare in Vizor',
-                      detail: 'Your online wallet creates the request.',
-                    ),
-                    const SizedBox(height: 20),
-                    const _InfoRow(
-                      icon: Icons.key_outlined,
-                      title: 'Sign on this phone',
-                      detail: 'The key stays here. Only the response leaves.',
-                    ),
-                    const Spacer(),
-                    FilledButton(
-                      onPressed: onContinue,
-                      child: const Text('Get started'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
 }
 
 class PreparationScreen extends StatefulWidget {
@@ -301,9 +254,14 @@ class _PreparationScreenState extends State<PreparationScreen> {
 }
 
 class ProtectionScreen extends StatelessWidget {
-  const ProtectionScreen({super.key, required this.controller});
+  const ProtectionScreen({
+    super.key,
+    required this.controller,
+    this.setupMode = RecoveryMode.create,
+  });
 
   final AppController controller;
+  final RecoveryMode setupMode;
 
   @override
   Widget build(BuildContext context) {
@@ -342,7 +300,10 @@ class ProtectionScreen extends StatelessWidget {
                     body: 'Vault setup needs an observed native protection profile on this phone.',
                   )
                 else
-                  _RecoveryControls(controller: controller),
+                  _RecoveryControls(
+                    controller: controller,
+                    setupMode: setupMode,
+                  ),
                 const SizedBox(height: 20),
               ],
               FilledButton.icon(
@@ -384,8 +345,9 @@ class ProtectionScreen extends StatelessWidget {
 }
 
 class _RecoveryControls extends StatelessWidget {
-  const _RecoveryControls({required this.controller});
+  const _RecoveryControls({required this.controller, required this.setupMode});
   final AppController controller;
+  final RecoveryMode setupMode;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -421,16 +383,26 @@ class _RecoveryControls extends StatelessWidget {
       const SizedBox(height: 20),
       FilledButton(
         onPressed: controller.canAttemptRecovery
-            ? () => controller.launchRecovery(RecoveryMode.create)
+            ? () => controller.launchRecovery(setupMode)
             : null,
-        child: const Text('Create vault'),
+        child: Text(
+          setupMode == RecoveryMode.create ? 'Create wallet' : 'Restore wallet',
+        ),
       ),
       const SizedBox(height: 10),
-      OutlinedButton(
+      TextButton(
         onPressed: controller.canAttemptRecovery
-            ? () => controller.launchRecovery(RecoveryMode.restore)
+            ? () => controller.launchRecovery(
+                setupMode == RecoveryMode.create
+                    ? RecoveryMode.restore
+                    : RecoveryMode.create,
+              )
             : null,
-        child: const Text('Restore recovery phrase'),
+        child: Text(
+          setupMode == RecoveryMode.create
+              ? 'Use a recovery phrase instead'
+              : 'Create a new wallet instead',
+        ),
       ),
       if (controller.recoveryMessage case final message?) ...[
         const SizedBox(height: 16),
@@ -1094,40 +1066,6 @@ class _SurfacePanel extends StatelessWidget {
     borderRadius: BorderRadius.circular(12),
     clipBehavior: Clip.antiAlias,
     child: Padding(padding: const EdgeInsets.all(16), child: child),
-  );
-}
-
-class _InfoRow extends StatelessWidget {
-  const _InfoRow({
-    required this.icon,
-    required this.title,
-    required this.detail,
-  });
-
-  final IconData icon;
-  final String title;
-  final String detail;
-
-  @override
-  Widget build(BuildContext context) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Padding(
-        padding: const EdgeInsets.only(top: 2),
-        child: Icon(icon, size: 20, color: context.secondaryText),
-      ),
-      const SizedBox(width: 16),
-      Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(title, style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 4),
-            Text(detail),
-          ],
-        ),
-      ),
-    ],
   );
 }
 

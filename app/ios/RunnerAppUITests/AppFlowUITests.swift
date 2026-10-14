@@ -57,7 +57,7 @@ final class AppFlowUITests: XCTestCase {
 
   private func runTwoAppDynamicOrdinarySigningRoundTrip(namespace: String) throws {
     let signalPrefix = "com.chainapsis.seal.two-app.\(namespace)."
-    tap("Get started")
+    tap("Create a wallet")
     for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
     tap("Check device protection")
     tap("Inspect protection")
@@ -122,7 +122,7 @@ final class AppFlowUITests: XCTestCase {
 
   func testBasicNavigationAvoidsKeyAccessPrompt() throws {
     XCTAssertNil(twoAppNamespace)
-    tap("Get started")
+    tap("Create a wallet")
     for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
     tap("Check device protection")
     tap("Inspect protection")
@@ -140,11 +140,11 @@ final class AppFlowUITests: XCTestCase {
       try runTwoAppDynamicOrdinarySigningRoundTrip(namespace: twoAppNamespace)
       return
     }
-    tap("Get started")
+    tap("Create a wallet")
     for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
     tap("Check device protection")
     tap("Inspect protection")
-    tap("Create vault")
+    tap("Create wallet")
     tap("Cancel")
     reveal("Vault setup cancelled.")
     restoreFixture()
@@ -337,7 +337,7 @@ final class AppFlowUITests: XCTestCase {
     wait("Vault data could not be validated")
     XCTAssertFalse(element("Your recovery words").exists)
     XCTAssertFalse(element("Inspect storage again").exists)
-    XCTAssertFalse(element("Create vault").exists)
+    XCTAssertFalse(element("Create wallet").exists)
     let faultScreenshot = XCTAttachment(screenshot: app.screenshot())
     faultScreenshot.name = "app-custody-fault-view.png"; faultScreenshot.lifetime = .keepAlways; add(faultScreenshot)
     tap("Review recovery steps"); wait("Recover on another signer")
@@ -357,7 +357,7 @@ final class AppFlowUITests: XCTestCase {
     faultRecord.name = "app-custody-fault-cases.json"; faultRecord.lifetime = .keepAlways; add(faultRecord)
     removeFixture()
     XCTAssertFalse(element("Vault data could not be validated").exists)
-    tap("Get started")
+    tap("Create a wallet")
     for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
     tap("Check device protection"); tap("Check again")
     restoreFixture()
@@ -373,7 +373,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func restoreFixture() {
-    tap("Restore recovery phrase"); wait("Restore your vault")
+    tap("Use a recovery phrase instead"); wait("Restore your vault")
     for _ in 0..<23 { word(false) }; word(true)
     tap("Confirm recovery words")
     for _ in 0..<3 {
@@ -389,7 +389,7 @@ final class AppFlowUITests: XCTestCase {
   private func removeFixture() {
     openRemoval(); tap("I have a recovery copy or have verified that my funds moved"); tap("Remove wallet")
     wait("Wallet removed from this phone. Any other copies are unchanged.")
-    wait("Get started")
+    wait("Create a wallet")
     XCTAssertFalse(element("Remove wallet").exists)
   }
 
@@ -473,7 +473,7 @@ final class AppFlowUITests: XCTestCase {
     screenshot.lifetime = .keepAlways
     add(screenshot)
     let labels = ["Device protection", "Vault setup cancelled.", "Vault storage needs attention",
-                  "Vault setup did not complete. Inspect storage before trying again.", "Create vault", "Restore recovery phrase"]
+                  "Vault setup did not complete. Inspect storage before trying again.", "Create wallet", "Use a recovery phrase instead"]
       .map { "\($0):exists=\(element($0).exists),visible=\(element($0).exists && element($0).isHittable)" }
     let tree = app.debugDescription.split(separator: "\n").filter { $0.contains("Vault") || $0.contains("cancelled") || $0.contains("recovery") }
     let state = XCTAttachment(string: labels.joined(separator: "\n") + "\n" + tree.joined(separator: "\n"))

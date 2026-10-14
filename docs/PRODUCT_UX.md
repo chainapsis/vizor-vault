@@ -61,14 +61,16 @@ The current reference core accepts one bounded Ironwood-only testnet transaction
 - Onboarding and backup confirmation gate the tabs. A vault fault (`VLT-04`) replaces Home until resolved.
 - Native states have no wireframe route: OS camera permission (NAT-PERM), OS authentication prompt (NAT-AUTH, placeholder in SGN-01), recovery-word create/restore/view/confirm screens (NAT-SEED, placeholders in VLT-02/VLT-03), app-switcher snapshot cover (NAT-SNAP) and OS settings pages. Vizor's partial-submission handling (COMP-TEX) is an annotation only.
 
+The current Flutter presentation follows the Haze system in [DESIGN.md](../DESIGN.md). The earlier wireframe remains a historical reference for screen IDs. Welcome offers create and restore separately; both choices retain the preparation checklist, observed protection profile and native recovery gates. A locked Home does not create a reusable unlocked session.
+
 ## Screen and state map
 
 | ID | Purpose and content | Actions | Back / cancel | States |
 | --- | --- | --- | --- | --- |
-| ONB-01 | Explains signer and Vizor roles | Get started | None | One |
+| ONB-01 | Haze mark, Your own path., ronin artwork; no subtitle | Create a wallet / Restore a wallet | None | Light, dark, large text, removal notice |
 | ONB-02 | User checklist: OS updated, radios off, dedicated phone, private screen | Continue (validates) | ONB-01 | Error on submit |
 | ONB-03 | Measured key profile result | Continue / Open screen lock settings, Check again | ONB-02 | StrongBox, TEE, iOS Keychain, unsupported |
-| VLT-01 | Create or restore | Create, Restore | ONB-03 | One |
+| VLT-01 | Selected setup intent and exact observed protection profile | Create wallet or Restore wallet; deliberate alternate intent | ONB-03 | Available profile, native busy, cancelled, failed |
 | VLT-02 | Native secure screen handoff; no words in wireframe | Finish (simulated) | Cancel to origin | Create, restore, view |
 | VLT-03 | Backup confirmation on native screen | Confirm, Show words again | VLT-02 | Ask, mismatch, confirmed |
 | VLT-04 | Typed storage status and separate recovery guidance | Inspect again for public observation failures; review recovery steps | Guidance returns to storage status | Missing, corrupt, inconsistent, unavailable, cleanup uncertain; device fault or possible exposure |

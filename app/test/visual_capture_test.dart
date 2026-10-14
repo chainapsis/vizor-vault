@@ -444,8 +444,8 @@ void main() {
 
   const productScenarios = {
     'protection': ['Inspect protection'],
-    'create': ['Create vault'],
-    'restore': ['Restore recovery phrase'],
+    'create': ['Create wallet'],
+    'restore': ['Use a recovery phrase instead'],
     'locked-home': ['Scan request'],
     'account-reveal': ['Hide account QR'],
     'receive-verified': ['Hide and return home'],
