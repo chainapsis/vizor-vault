@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import runpy
 import secrets
+import shlex
 import sqlite3
 import stat
 import subprocess
@@ -381,13 +382,23 @@ class Run:
             "set -eu; umask 077; "
             f"test ! -e '{remote}'; test ! -L '{remote}'; "
             f"test ! -e '{temporary}'; test ! -L '{temporary}'; "
-            f"cat > '{temporary}'; chmod 600 '{temporary}'; "
+            f"head -c {len(data)} > '{temporary}'; "
+            f"test \"$(wc -c < '{temporary}')\" -eq {len(data)}; "
+            f"chmod 600 '{temporary}'; "
             f"mv '{temporary}' '{remote}'"
         )
         timeout = 10 if deadline is None else max(0.1, deadline - time.monotonic())
         result = subprocess.run(
             [str(item) for item in self.adb_target]
-            + ["exec-out", "run-as", SIGNER_PACKAGE, "sh", "-c", script],
+            + [
+                "shell",
+                "-T",
+                "run-as",
+                SIGNER_PACKAGE,
+                "sh",
+                "-c",
+                shlex.quote(script),
+            ],
             input=data,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

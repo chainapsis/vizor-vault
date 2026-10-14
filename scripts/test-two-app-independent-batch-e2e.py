@@ -246,6 +246,81 @@ class IndependentBatchContractTest(unittest.TestCase):
                         with self.assertRaisesRegex(RuntimeError, "19 seconds"):
                             active.wait_request_file_before(request, (), 119.0)
 
+    def test_android_request_write_is_bounded_and_never_renames_short_input(self):
+        data = b'{"frames":["ur:bytes/lpadamcs"]}\n'
+        for module in ACQUISITION_MODULES:
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+
+                def captured_script(exchange):
+                    exchange.mkdir()
+                    active = object.__new__(module.Run)
+                    active.android_exchange = str(exchange)
+                    active.adb_target = [Path("adb"), "-s", "owned-emulator"]
+                    completed = module.subprocess.CompletedProcess([], 0, b"", b"")
+                    with (
+                        mock.patch.object(
+                            module.time,
+                            "monotonic",
+                            side_effect=[100.0, 100.0],
+                        ),
+                        mock.patch.object(
+                            module.subprocess, "run", return_value=completed
+                        ) as run,
+                    ):
+                        active.write_android("request.json", data, deadline=119.0)
+                    command = run.call_args.args[0]
+                    self.assertEqual(
+                        command,
+                        [
+                            "adb",
+                            "-s",
+                            "owned-emulator",
+                            "shell",
+                            "-T",
+                            "run-as",
+                            module.SIGNER_PACKAGE,
+                            "sh",
+                            "-c",
+                            command[-1],
+                        ],
+                    )
+                    self.assertEqual(run.call_args.kwargs["input"], data)
+                    self.assertEqual(run.call_args.kwargs["timeout"], 19.0)
+                    script = module.shlex.split(command[-1])
+                    self.assertEqual(len(script), 1)
+                    self.assertIn(f"head -c {len(data)}", script[0])
+                    self.assertIn(f'\" -eq {len(data)}', script[0])
+                    return script[0]
+
+                with self.subTest(profile=module.PROFILE, case="exact input"):
+                    exchange = root / "exact"
+                    script = captured_script(exchange)
+                    result = module.subprocess.run(
+                        ["sh", "-c", script],
+                        input=data,
+                        stdout=module.subprocess.PIPE,
+                        stderr=module.subprocess.PIPE,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual((exchange / "request.json").read_bytes(), data)
+                    self.assertFalse((exchange / "request.json.pending").exists())
+
+                with self.subTest(profile=module.PROFILE, case="short input"):
+                    exchange = root / "short"
+                    script = captured_script(exchange)
+                    result = module.subprocess.run(
+                        ["sh", "-c", script],
+                        input=data[:-1],
+                        stdout=module.subprocess.PIPE,
+                        stderr=module.subprocess.PIPE,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse((exchange / "request.json").exists())
+                    self.assertEqual(
+                        (exchange / "request.json.pending").read_bytes(), data[:-1]
+                    )
+
     def test_request_cycle_helper_rejects_invalid_native_input(self):
         for module in ACQUISITION_MODULES:
             with self.subTest(profile=module.PROFILE):
