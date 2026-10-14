@@ -731,7 +731,7 @@ class Run:
             "response-cbor-verify",
             [
                 self.host_verifier,
-                "verify-response-frames",
+                "verify-response-transport",
                 self.output / "response-decoded.json",
                 self.output / "response.cbor",
             ],
