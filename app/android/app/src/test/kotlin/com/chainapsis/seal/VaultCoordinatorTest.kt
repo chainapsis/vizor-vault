@@ -128,6 +128,10 @@ private class SyntheticVaultSessions : VaultNativeSessions {
         if (beginThrows) throw VaultFailure(VaultFailureCode.NATIVE)
         return ByteArray(32) { begins.toByte() }
     }
+    override fun beginIndependentBatch(binding: ByteArray): ByteArray {
+        check(binding.size == 96)
+        return begin(ByteArray(128).also { binding.copyInto(it, endIndex = binding.size) })
+    }
     override fun status(lease: ByteArray) = leaseStatus
     override fun abortSigning(lease: ByteArray, reason: Int): Int {
         abortedLeases.add(lease.copyOf())
@@ -990,10 +994,27 @@ class VaultCoordinatorTest {
         val ordinary = mapOf<String, Any>("ok" to true, "handle" to handle, "review" to emptyMap<String, Any>(),
             "requestDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32), "effectHash" to "03".repeat(32))
         val multiple = ordinary + ("profile" to "multiple_recipient_v1")
+        val batch = mapOf<String, Any>("ok" to true, "handle" to handle, "review" to emptyMap<String, Any>(),
+            "profile" to "independent_transaction_batch_v1", "batchDigest" to "04".repeat(32),
+            "reviewHash" to "05".repeat(32))
         assertNotNull(VaultReviewBinding.fromCompleted(ordinary, handle, VaultReviewProfile.ORDINARY))
         assertNull(VaultReviewBinding.fromCompleted(multiple, handle, VaultReviewProfile.ORDINARY))
         assertNotNull(VaultReviewBinding.fromCompleted(multiple, handle, VaultReviewProfile.MULTIPLE_RECIPIENT_V1))
         assertNull(VaultReviewBinding.fromCompleted(ordinary, handle, VaultReviewProfile.MULTIPLE_RECIPIENT_V1))
+        assertNotNull(VaultReviewBinding.fromCompleted(batch, handle, VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1))
+        assertNull(VaultReviewBinding.fromCompleted(multiple, handle, VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1))
+    }
+
+    @Test fun independentBatchApprovalRequiresExactProfileAndParentBinding() {
+        val id = "ab".repeat(32)
+        val handle = "cd".repeat(32)
+        val exact = mapOf<String, Any>("version" to 1, "id" to id, "handle" to handle,
+            "profile" to "independent_transaction_batch_v1", "batchDigest" to "01".repeat(32),
+            "reviewHash" to "02".repeat(32))
+        assertNotNull(VaultReviewApproval.parse(exact, VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1)?.also { it.close() })
+        assertNull(VaultReviewApproval.parse(exact - "batchDigest", VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1))
+        assertNull(VaultReviewApproval.parse(exact + ("profile" to "multiple_recipient_v1"), VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1))
+        assertNull(VaultReviewApproval.parse(exact + ("effectHash" to "03".repeat(32)), VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1))
     }
 
     @Test fun completedReviewBindingIsExactImmutableAndErasedOnClose() {

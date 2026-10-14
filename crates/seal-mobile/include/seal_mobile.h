@@ -28,6 +28,14 @@ typedef struct SealNativeBinding {
   uint8_t effect_hash[32];
 } SealNativeBinding;
 
+/* Disjoint complete independent-transaction batch binding. There is no
+ * synthetic parent request digest or effect hash. */
+typedef struct SealNativeBatchBinding {
+  SealNativeToken handle;
+  uint8_t batch_digest[32];
+  uint8_t review_hash[32];
+} SealNativeBatchBinding;
+
 /* Status: 0 ok, 1 invalid input, 2 invalid handle, 3 binding mismatch,
  * 4 pending, 5 expired, 6 invalid lease, 7 unavailable, 8 operation failed,
  * 9 internal, 10 response limit. Failure outputs are empty/zero. */
@@ -42,6 +50,8 @@ typedef struct SealNativeFinishResult {
 } SealNativeFinishResult;
 
 SealNativeLeaseResult seal_native_begin(SealNativeBinding binding);
+SealNativeLeaseResult seal_native_begin_independent_batch(
+    SealNativeBatchBinding binding);
 uint32_t seal_native_status(SealNativeToken lease);
 /* Exact originating request handle, never an authentication lease. */
 uint32_t seal_native_cancel_handle(SealNativeToken handle);
@@ -119,6 +129,9 @@ SealVaultScanResult seal_vault_begin_review_scan(const uint8_t *input, size_t le
 /* Separate bounded 2..4-recipient authority. It shares the immutable owner and
  * v1 wire binding, but is not reachable through the ordinary Flutter route. */
 SealVaultScanResult seal_vault_begin_multiple_recipient_review_scan(
+    const uint8_t *input, size_t len);
+/* Separate bounded 2..4 independent-transaction batch authority. */
+SealVaultScanResult seal_vault_begin_independent_batch_review_scan(
     const uint8_t *input, size_t len);
 
 /* Plain canonical Testnet Orchard-only UA, 1..128 bytes; no URI/normalization.

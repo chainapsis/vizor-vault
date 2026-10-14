@@ -250,6 +250,10 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
     }
     return seal_native_begin(binding)
   }
+  func beginIndependentBatch(_ binding: SealNativeBatchBinding) -> SealNativeLeaseResult {
+    begins += 1
+    return seal_native_begin_independent_batch(binding)
+  }
   func beginPhrase() -> SealPhraseBeginResult { phraseBegins += 1; return phraseBeginOverride?() ?? seal_phrase_reveal_begin() }
   func beginReviewScan(_ profile: IOSVaultReviewProfile, _ protected: UnsafeBufferPointer<UInt8>) -> SealVaultScanResult {
     reviewProfiles.append(profile)
@@ -257,6 +261,8 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
     case .ordinary: return seal_vault_begin_review_scan(protected.baseAddress, protected.count)
     case .multipleRecipientV1:
       return seal_vault_begin_multiple_recipient_review_scan(protected.baseAddress, protected.count)
+    case .independentTransactionBatchV1:
+      return seal_vault_begin_independent_batch_review_scan(protected.baseAddress, protected.count)
     }
   }
   func revealPhrase(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
@@ -1073,6 +1079,35 @@ final class VaultTests: XCTestCase {
     wait(for: [finished], timeout: 8)
     XCTAssertEqual(sessions.reviewProfiles.count, 1)
     guard case .multipleRecipientV1? = sessions.reviewProfiles.last else {
+      return XCTFail("wrong native review profile")
+    }
+    XCTAssertNotNil(scanOwner?.copyHandle())
+    onMain { coordinator.didEnterBackground() }
+    awaitCleanup(coordinator)
+    XCTAssertEqual(sessions.cancellations, 1)
+  }
+
+  func testCoordinatorSelectsOnlyTheExplicitIndependentBatchNativeProfile() {
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(),
+      sessions: sessions
+    )
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    let finished = expectation(description: "independent batch scan prepared")
+    var scanOwner: IOSVaultScanHandleOwner?
+    onMain {
+      coordinator.beginIndependentBatchReviewScan(deadline: IOSMonotonicClock.now() + 120) { result in
+        XCTAssertNil(result.failure)
+        scanOwner = try? result.get()
+        finished.fulfill()
+      }
+    }
+    wait(for: [finished], timeout: 8)
+    XCTAssertEqual(sessions.reviewProfiles.count, 1)
+    guard case .independentTransactionBatchV1? = sessions.reviewProfiles.last else {
       return XCTFail("wrong native review profile")
     }
     XCTAssertNotNil(scanOwner?.copyHandle())
@@ -2042,6 +2077,7 @@ final class VaultTests: XCTestCase {
   func testReviewScanProfilesHaveClosedWireIdentities() {
     XCTAssertEqual(IOSVaultReviewProfile.ordinary.wireName, "ordinary_v1")
     XCTAssertEqual(IOSVaultReviewProfile.multipleRecipientV1.wireName, "multiple_recipient_v1")
+    XCTAssertEqual(IOSVaultReviewProfile.independentTransactionBatchV1.wireName, "independent_transaction_batch_v1")
   }
 
   func testCompletedReviewBindingRequiresTheOwnedProfileShape() {
@@ -2051,10 +2087,15 @@ final class VaultTests: XCTestCase {
       "effectHash": String(repeating: "03", count: 32)]
     var multiple = ordinary
     multiple["profile"] = "multiple_recipient_v1"
+    let batch: [String: Any] = ["ok": true, "handle": handle, "review": [String: Any](),
+      "profile": "independent_transaction_batch_v1", "batchDigest": String(repeating: "04", count: 32),
+      "reviewHash": String(repeating: "05", count: 32)]
     XCTAssertNotNil(IOSVaultReviewBinding.fromCompleted(ordinary, handle: handle, profile: .ordinary))
     XCTAssertNil(IOSVaultReviewBinding.fromCompleted(multiple, handle: handle, profile: .ordinary))
     XCTAssertNotNil(IOSVaultReviewBinding.fromCompleted(multiple, handle: handle, profile: .multipleRecipientV1))
     XCTAssertNil(IOSVaultReviewBinding.fromCompleted(ordinary, handle: handle, profile: .multipleRecipientV1))
+    XCTAssertNotNil(IOSVaultReviewBinding.fromCompleted(batch, handle: handle, profile: .independentTransactionBatchV1))
+    XCTAssertNil(IOSVaultReviewBinding.fromCompleted(multiple, handle: handle, profile: .independentTransactionBatchV1))
   }
 
   func testMalformedCompletedReviewBindingCannotReachReview() {

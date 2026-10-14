@@ -405,6 +405,7 @@ private enum IOSVaultReadIntent {
 enum IOSVaultReviewProfile {
   case ordinary
   case multipleRecipientV1
+  case independentTransactionBatchV1
 }
 
 /// Only purpose-specific operations can use a protected item. No plaintext getter.
@@ -799,6 +800,7 @@ private final class IOSVaultAnswers {
 
 protocol IOSVaultNativeSessions {
   func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult
+  func beginIndependentBatch(_ binding: SealNativeBatchBinding) -> SealNativeLeaseResult
   func beginPhrase() -> SealPhraseBeginResult
   func beginReviewScan(_ profile: IOSVaultReviewProfile, _ protected: UnsafeBufferPointer<UInt8>) -> SealVaultScanResult
   func revealPhrase(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32
@@ -812,6 +814,9 @@ protocol IOSVaultNativeSessions {
 
 private struct IOSDirectVaultSessions: IOSVaultNativeSessions {
   func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult { seal_native_begin(binding) }
+  func beginIndependentBatch(_ binding: SealNativeBatchBinding) -> SealNativeLeaseResult {
+    seal_native_begin_independent_batch(binding)
+  }
   func beginPhrase() -> SealPhraseBeginResult { seal_phrase_reveal_begin() }
   func beginReviewScan(_ profile: IOSVaultReviewProfile, _ protected: UnsafeBufferPointer<UInt8>) -> SealVaultScanResult {
     switch profile {
@@ -819,6 +824,8 @@ private struct IOSDirectVaultSessions: IOSVaultNativeSessions {
       seal_vault_begin_review_scan(protected.baseAddress, protected.count)
     case .multipleRecipientV1:
       seal_vault_begin_multiple_recipient_review_scan(protected.baseAddress, protected.count)
+    case .independentTransactionBatchV1:
+      seal_vault_begin_independent_batch_review_scan(protected.baseAddress, protected.count)
     }
   }
   func revealPhrase(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
@@ -1160,6 +1167,16 @@ final class IOSVaultCoordinator {
 
   func finishSigning(binding: SealNativeBinding, deadline: TimeInterval,
                      completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
+    finishSigning(deadline: deadline, begin: { self.sessions.begin(binding) }, completion: completion)
+  }
+
+  func finishIndependentBatch(binding: SealNativeBatchBinding, deadline: TimeInterval,
+                              completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
+    finishSigning(deadline: deadline, begin: { self.sessions.beginIndependentBatch(binding) }, completion: completion)
+  }
+
+  private func finishSigning(deadline: TimeInterval, begin: () -> SealNativeLeaseResult,
+                             completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
     let currentTime = now()
@@ -1173,7 +1190,7 @@ final class IOSVaultCoordinator {
     defer { if !retained { custody.close(released: !hasCleanupFault) } }
     let failure: IOSVaultFailure? = admission.transitionWithTicket { admissionTicket in
       guard let ticket = lifetime.reserve(deadline: deadline) else { return .inactive }
-      var lease = sessions.begin(binding)
+      var lease = begin()
       defer { withUnsafeMutableBytes(of: &lease.lease) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
       let emptyToken = withUnsafeBytes(of: lease.lease.bytes) { $0.allSatisfy { $0 == 0 } }
       if (lease.status == 0 && emptyToken) || (lease.status != 0 && !emptyToken) {
@@ -1313,6 +1330,10 @@ final class IOSVaultCoordinator {
   /// Native product admission only. No Flutter channel calls this method.
   func beginMultipleRecipientReviewScan(deadline: TimeInterval, completion: @escaping ScanCompletion) {
     beginReviewScan(profile: .multipleRecipientV1, deadline: deadline, completion: completion)
+  }
+
+  func beginIndependentBatchReviewScan(deadline: TimeInterval, completion: @escaping ScanCompletion) {
+    beginReviewScan(profile: .independentTransactionBatchV1, deadline: deadline, completion: completion)
   }
 
   private func beginReviewScan(
