@@ -35,9 +35,9 @@ void main() {
   });
   for (final theme in Brightness.values) {
     for (final (name, title) in [
-      ('rotated_external', 'Receive address verified'),
-      ('internal_change', 'Internal change address'),
-      ('other_account', 'Address does not belong to this account'),
+      ('rotated_external', 'This address belongs to Account 0'),
+      ('internal_change', 'This is a change address'),
+      ('other_account', 'Not from this wallet'),
     ]) {
       for (final scale in [1.0, 2.0]) {
         testWidgets('$name result in ${theme.name} at text scale $scale', (
@@ -92,7 +92,7 @@ void main() {
             findsOneWidget,
           );
           if (name != 'rotated_external') {
-            expect(find.text('Receive address verified'), findsNothing);
+            expect(find.text('This address belongs to Account 0'), findsNothing);
           }
           expect(tester.takeException(), isNull);
           await tester.runAsync(() async {
@@ -113,6 +113,7 @@ void main() {
           await tester.scrollUntilVisible(
             find.text('Hide and return home'),
             250,
+            scrollable: find.byType(Scrollable).first,
           );
           await tester.tap(find.text('Hide and return home'));
           await tester.pumpAndSettle();
@@ -173,9 +174,13 @@ void main() {
       emit!({'ok': true, 'handle': handle, 'status': 'addressAccepted'});
       await tester.pumpAndSettle();
       expect(find.text('Injected camera'), findsNothing);
-      expect(find.text('Receive address verified'), findsOneWidget);
+      expect(find.text('This address belongs to Account 0'), findsOneWidget);
       final result = app.addresses.verification!;
-      await tester.scrollUntilVisible(find.text('Hide and return home'), 250);
+      await tester.scrollUntilVisible(
+        find.text('Hide and return home'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.tap(find.text('Hide and return home'));
       await tester.pumpAndSettle();
       expect(app.stage, AppStage.shell);
