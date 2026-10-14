@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
 import 'app_controller.dart';
+import 'design_tokens.dart';
 import 'app_theme.dart';
 import 'scroll_affordance.dart';
+import 'haze_components.dart';
 import 'task_heading.dart';
 
 class PhraseScreen extends StatelessWidget {
@@ -11,7 +13,8 @@ class PhraseScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
+    appBar: hazeAppBar(
+      context,
       leading: IconButton(
         tooltip: 'Close phrase viewing',
         onPressed: controller.closePhraseView,
@@ -22,7 +25,7 @@ class PhraseScreen extends StatelessWidget {
     body: SafeArea(
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 640),
+          constraints: const BoxConstraints(maxWidth: HazeSizing.contentWidth),
           child: ScrollAffordance(
             builder: (scroll) => ListView(
               controller: scroll,

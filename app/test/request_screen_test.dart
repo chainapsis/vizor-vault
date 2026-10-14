@@ -100,7 +100,10 @@ void main() {
         await tester.tap(find.text('Scan request'));
         await tester.pumpAndSettle();
         expect(find.text('Review before you sign'), findsOneWidget);
-        await tester.ensureVisible(find.text('Start scan'));
+        await tester.scrollUntilVisible(
+          find.text('Start scan').hitTestable(),
+          180,
+        );
         await tester.pumpAndSettle();
         await tester.tap(find.text('Start scan'));
         await tester.pumpAndSettle();
@@ -216,7 +219,10 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('Scan request'));
         await tester.pumpAndSettle();
-        await tester.ensureVisible(find.text('Start scan'));
+        await tester.scrollUntilVisible(
+          find.text('Start scan').hitTestable(),
+          180,
+        );
         await tester.pumpAndSettle();
         await tester.tap(find.text('Start scan'));
         await tester.pumpAndSettle();

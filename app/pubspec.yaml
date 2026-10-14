@@ -20,6 +20,8 @@ flutter:
   assets:
     - assets/synthetic/account-export.cbor
     - assets/synthetic/request.cbor
+    - assets/artwork/welcome-paper.webp
+    - assets/artwork/welcome-night.webp
   fonts:
     - family: Geist
       fonts:
@@ -38,4 +40,8 @@ flutter:
     - family: Young Serif
       fonts:
         - asset: assets/fonts/YoungSerif-Regular.ttf
+          weight: 400
+    - family: Newsreader
+      fonts:
+        - asset: assets/fonts/Newsreader72pt-Regular.ttf
           weight: 400

@@ -377,10 +377,10 @@ final class IOSRecoveryViewController: UIViewController {
     config.title = title
     config.baseForegroundColor = filled ? IOSRecoveryStyle.buttonInk : IOSRecoveryStyle.heading
     config.background.backgroundColor = filled ? IOSRecoveryStyle.buttonFill : .clear
-    config.background.cornerRadius = 12
+    config.background.cornerRadius = 14
     config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0)
     config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
-      var result = attributes; result.font = IOSRecoveryStyle.font(16, filled ? "SemiBold" : "Medium"); return result
+      var result = attributes; result.font = IOSRecoveryStyle.font(16, "Medium"); return result
     }
     button.configuration = config
     button.configurationUpdateHandler = { button in
@@ -390,7 +390,7 @@ final class IOSRecoveryViewController: UIViewController {
       configuration.background.backgroundColor = filled ? (button.isEnabled ? IOSRecoveryStyle.buttonFill : IOSRecoveryStyle.disabledFill) : .clear
       configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
         var result = attributes
-        result.font = IOSRecoveryStyle.font(16, filled ? "SemiBold" : "Medium")
+        result.font = IOSRecoveryStyle.font(16, "Medium")
         result.foregroundColor = ink
         return result
       }
@@ -398,7 +398,7 @@ final class IOSRecoveryViewController: UIViewController {
     }
     button.titleLabel?.numberOfLines = 0
     button.titleLabel?.textAlignment = .center
-    button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
+    button.heightAnchor.constraint(greaterThanOrEqualToConstant: filled ? 56 : 48).isActive = true
     button.addAction(UIAction { [weak self] _ in if self?.closed == false { action() } }, for: .touchUpInside)
     return button
   }
@@ -411,11 +411,11 @@ enum IOSRecoveryStyle {
       return UIColor(red: CGFloat(rgb >> 16 & 255) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
                      blue: CGFloat(rgb & 255) / 255, alpha: 1) }
   }
-  static let ground = role(0xF7F7F7, 0x1B1F1F), base = role(0xFFFFFF, 0x232828)
-  static let heading = role(0x141818, 0xFFFFFF), body = role(0x4D5252, 0xC2C3C3)
-  static let secondary = role(0x626767, 0xA3A4A4), buttonFill = role(0x2E3232, 0xF7F7F7)
-  static let buttonInk = role(0xEBEBEB, 0x1B1F1F)
-  static let disabledFill = role(0xE4E5E5, 0x343A3A)
+  static let ground = role(0xF8F7F3, 0x151B1D), base = role(0xF0F1ED, 0x1D2527)
+  static let heading = role(0x1F2B2D, 0xF2F1EA), body = role(0x425457, 0xC5CDCD)
+  static let secondary = role(0x5E6C6F, 0x98A5A5), buttonFill = role(0x283334, 0xE7ECE8)
+  static let buttonInk = role(0xF8F7F3, 0x151B1D)
+  static let disabledFill = role(0xE7ECE8, 0x283235)
   static func registerFonts() throws {
     for weight in ["Regular", "Medium", "SemiBold"] {
       if UIFont(name: "Geist-\(weight)", size: 16) != nil { continue }

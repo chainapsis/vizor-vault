@@ -1,10 +1,16 @@
 import 'package:flutter/material.dart';
 
 class ScrollAffordance extends StatefulWidget {
-  const ScrollAffordance({super.key, this.controller, required this.builder});
+  const ScrollAffordance({
+    super.key,
+    this.controller,
+    required this.builder,
+    this.fadeEnabled = true,
+  });
 
   final ScrollController? controller;
   final Widget Function(ScrollController) builder;
+  final bool fadeEnabled;
 
   @override
   State<ScrollAffordance> createState() => _ScrollAffordanceState();
@@ -52,6 +58,7 @@ class _ScrollAffordanceState extends State<ScrollAffordance> {
       _updateQueued = false;
       if (!mounted) return;
       final visible =
+          widget.fadeEnabled &&
           _controller.positions.length == 1 &&
           _controller.position.maxScrollExtent > 2 &&
           _controller.position.extentAfter > 2 &&
@@ -103,7 +110,7 @@ class _ScrollAffordanceState extends State<ScrollAffordance> {
               radius: const Radius.circular(2),
               child: widget.builder(_controller),
             ),
-            if (_showFade)
+            if (widget.fadeEnabled && _showFade)
               Positioned(
                 bottom: 0,
                 left: 0,

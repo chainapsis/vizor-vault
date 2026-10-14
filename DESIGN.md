@@ -1,101 +1,109 @@
 ---
 version: alpha
-name: Vizor Offline Signer
-description: Visual contract for the QR-only Android and iOS offline signer.
+name: Haze
+description: A quiet QR-only offline signing wallet; a ronin within mist.
 colors:
+  light-ground: "#F8F7F3"
+  light-surface: "#F0F1ED"
+  light-raised: "#E7ECE8"
+  light-heading: "#1F2B2D"
+  light-body: "#425457"
+  light-secondary: "#5E6C6F"
+  light-border: "#CBD4D0"
+  dark-ground: "#151B1D"
+  dark-surface: "#1D2527"
+  dark-raised: "#283235"
+  dark-heading: "#F2F1EA"
+  dark-body: "#C5CDCD"
+  dark-secondary: "#98A5A5"
+  dark-border: "#3C484A"
   accent: "#A83861"
-  bg-ground: "#1B1F1F"
-  bg-base: "#232828"
-  bg-raised: "#2D3232"
-  text-heading: "#FFFFFF"
-  text-body: "#C2C3C3"
-  text-secondary: "#A3A4A4"
-  border: "#4D5252"
-  btn-primary-bg: "#F7F7F7"
-  btn-primary-text: "#1B1F1F"
-  positive: "#3BD38B"
-  destructive: "#B85BC8"
-  warning: "#CD9F64"
+  light-positive: "#226C52"
+  dark-positive: "#7EC5A0"
+  light-warning: "#825B29"
+  dark-warning: "#D7B481"
+  light-destructive: "#963E49"
+  dark-destructive: "#ED9FA7"
 typography:
-  sans:
-    fontFamily: Geist
-  mono:
-    fontFamily: Geist Mono
-omitted:
-  - section: rounded
-    reason: Components use explicit radii documented below rather than a named scale.
-  - section: spacing
-    reason: Layout uses the explicit spacing values documented below rather than a named scale.
-  - section: components
-    reason: Component behavior is governed in prose, without a component-token schema.
+  brand-display: Newsreader
+  operational-ui: Geist
+  verified-values: Geist Mono
 ---
 
-## Overview
+# Haze design system
 
-The offline signer is a quiet signing instrument for reviewing and authorizing exact transaction requests received from Vizor by QR. It should read as a focused native utility rather than a wallet dashboard: one task, a clear review hierarchy, and no online account activity or market context.
+## Product and evidence
 
-This contract governs the Android and iOS product UI. The ordinary review and Home, Security and Settings shells use this direction in Flutter. The HTML study supplies additional proposed flows; its browser checks do not establish Flutter parity, native behavior or product readiness. The signet-ring motif is confirmed as a concept, while the product name and final logo remain undecided. The interface does not depend on medieval ornament or a serif wordmark.
+Haze is the working name for the independent offline signer. The current executable integration is Vizor; other companions are a product possibility, not a verified capability. Repository, bundle, channel, native crate, fixture and protocol identities remain unchanged. The ronin-in-mist direction supersedes the earlier signet identity study for the application presentation.
 
-The accepted basic reconstruction uses the **Statement** hierarchy: one task, exact numerical ledgers, thin rules and one quiet address well. Ordinary single-transaction signing, creation/restoration, account reveal, receive checking, recovery and security/settings are the primary experience. Multiple-recipient, independent-batch and linked TEX designs remain separate support profiles; TEX does not delay basic delivery. Applying a layout never grants a native capability.
+The interface has two levels. Welcome is an authored ink scene with broad negative space and a clear invitation to create or restore. Everyday use is a restrained signing instrument: one task, exact numbers and addresses, explicit outcomes, and no balances, prices, activity feed or chain-status claims. The ronin silhouette keeps its traveling hat, robes, sash and sheathed sword. Its main masses and gaps remain clean with restrained dry brush only at extremities. Do not reuse the old Vizor Samurai character or add overt national decoration.
 
-## Colors
-
-Use the semantic roles in the frontmatter rather than raw colors in product components. Ground is the screen field, base separates grouped content, and raised marks controls or nested emphasis. Heading, body, and secondary text preserve an explicit reading hierarchy.
-
-The crimson accent is decorative and may reinforce focus outside the heading-colored focus outline. Do not use it as ordinary text or as the sole carrier of state. Positive, warning, and destructive colors belong to icons, outlines, and supporting marks; status copy keeps the normal text hierarchy.
-
-## Themes
-
-The frontmatter records the default dark theme. Until the DESIGN.md format supports theme modes, apply these exact light-theme replacements:
-
-| Token | Light theme |
-| --- | --- |
-| `bg-ground` | `#FFFFFF` |
-| `bg-base` | `#F7F7F7` |
-| `bg-raised` | `#EBEBEB` |
-| `text-heading` | `#141818` |
-| `text-body` | `#4D5252` |
-| `text-secondary` | `#626767` |
-| `border` | `#D4D4D4` |
-| `btn-primary-bg` | `#2E3232` |
-| `btn-primary-text` | `#EBEBEB` |
-| `positive` | `#00A460` |
-| `destructive` | `#AB40BF` |
-| `warning` | `#B0844F` |
-
-Both themes use ground for the screen and base for grouped data. Keep the ordinary review largely on the screen surface, with one quiet address well and thin rules. Use tonal separation before adding elevation. Status colors decorate marks; status text retains the normal reading hierarchy. The light-theme state colors above are design targets, not evidence that a native platform has accepted a security state.
+This system is based on the existing Flutter screens and state contracts. Its adoption is not evidence of physical custody, OS authentication, camera acquisition, online settlement, device support or release readiness.
 
 ## Typography
 
-Bundled Geist carries interface text. Regular is the reading weight; medium establishes display amounts and headlines; semibold distinguishes totals and primary actions. Keep tabular figures for amounts, fees, heights and counts. Use 44px/1.1 at weight 500 for a payment amount, 36px/1.12 for a cover headline, 28px/1.2 for a task headline and 22px/1.2 for a detail headline. These are base values that scale with the OS text preference.
+A real Flutter specimen compared Newsreader, Fraunces, Instrument Serif and inherited Young Serif with **Your own path.**, the action labels, exact amounts and addresses. Newsreader was selected as a design implementation choice: its open letterforms and quiet weight fit the accepted Welcome composition. Fraunces supplied more weight and personality; Instrument Serif was visibly narrower; Young Serif recalled the inherited Vizor language. This is a rendering-based decision, not a claim that generated image lettering identified an exact font.
 
-Geist Mono carries full addresses, transaction identifiers, hexadecimal data, and visible code-point labels. Preserve wrapping and legibility; never truncate a value the user must verify.
+- **Brand display:** locally bundled Newsreader72pt Regular, 56/1.08 on ordinary phone layouts. Only Welcome and occasional non-sensitive brand display use it. The exact headline is **Your own path.**; responsive line breaks are allowed and no subtitle is added.
+- **Task headings:** Geist medium, 28/1.2; detail headings22/1.25; section titles18/1.3. Operational Home stays calm and does not repeat the Welcome headline or large scene.
+- **Reading and controls:** Geist regular16/1.5 for instructions,14/1.5 for support; Geist medium14/1.3 for actions and13/1.45 for secondary labels. Amounts use Geist medium44/1.12 with tabular figures and a smaller currency unit. At large text they reflow without losing the exact body-size value.
+- **Verified values:** Geist Mono13/1.6, LTR for addresses and identifiers. Full values wrap; never ellipsize a value the user must verify.
 
-Use Geist Mono at 13px for full addresses and technical values. Young Serif remains in inherited assets but is unused in this direction. Fonts are local assets, with no runtime download.
+All text scales with the platform preference. No runtime font download. The shipped [Newsreader source](https://github.com/productiontype/Newsreader) is revision cfcb4f7af0e5; its SIL OFL is bundled with the asset. The other comparison candidates are not shipped.
 
-## Layout
+## Color and surfaces
 
-Build the phone surface around a scrollable content column and an action area that remains in normal document flow when type grows. Content wraps and scrolls without reducing type, clipping disclosures, or hiding actions. Reviewer controls, design-status badges, simulated events, and companion annotations live outside the product surface. Measured device-protection information belongs in the product's security and setup screens.
+Use the semantic color roles above through the shared Flutter theme. Paper and stone establish appearance; mist surfaces separate groups without heavy cards. Primary action is ink on paper in light appearance and pale paper on stone in dark appearance. The existing crimson accent may mark selection or a small decorative detail; it is not body text or the sole state carrier. Positive, warning and destructive colors reinforce a normal-text label and distinct icon.
 
-Use 24px horizontal content insets, reducing to 20px at narrow widths, and 8, 12, 16, 24, 28 or 32px gaps according to grouping. Actions have at least 52px height and 12px radius; protected handoff wells use 16px radius. Height remains a minimum, not a fixed text container. At 200% text, labels and exact ledger values stack and the whole screen, including actions, remains scrollable. The body-size ledger repeats the exact display amount so wrapping a large headline never hides precision. The existing Home/Security/Settings bottom navigation is an accepted shell; the prototype's top-right settings entry is not a requirement to replace it.
+Verify normal-text contrast at4.5:1 and large text/control edges at3:1 in the actual role pairs. Focus uses a clear heading-color ring outside the control rather than a barely visible tint. Disabled, pressed, focused and loading states must differ without moving the layout. Loading never implies authentication or successful signing.
 
-Make amount and destination the first reading anchors of every payment review. Follow them with the fee, total debit, change, source, expiry, and technical disclosures. Keep full addresses in dedicated monospace wells, and keep expiry and offline limitations visually separate from the main value summary.
+Use flat grouped surfaces, thin tonal rules and quiet address wells. Routine UI has no blurred backdrop, floating-card stack, ornamental brush border or large illustration. QR plates remain pure white with square black modules and the established quiet zone in both appearances.
 
-An ordinary single-transaction review presents one immutable transaction without batch framing. A general batch review presents the batch-wide transaction count and aggregate debit first, followed by an ordered list whose rows expose each transaction's destination, amount, fee, and full detail. Do not draw connections between independent transactions.
+## Layout and dimensions
 
-A linked TEX payment uses a continuous path from the account through funding and the wallet-owned temporary address to the TEX recipient. The dependency, per-step fee, per-step expiry, and partial-submission consequence stay visible as properties of the linked plan; the internal funding output is not counted twice in the aggregate debit.
+Use spacing4,8,12,16,24,32,48 and64. Phone content insets are24, reduced to20 at widths below360. Task content caps at640-680. Buttons have a minimum56 height; close/icon actions have at least48 targets with24 icons. Routine control radius is14, grouped surfaces16, and Welcome's primary action is a full-width pill. Heights are minimums; text may grow.
 
-## Elevation & Depth
+Every screen respects native safe areas. The operational shell has no persistent navigation bar; Settings and Security are focused pages entered from Home’s small settings control. Important actions remain visible at ordinary text when the task allows a dock; at larger text the same content and actions move into scroll flow. Keyboard overlap must not cover the focused field or its recovery/next action. No font shrinking, fixed-height text clipping or horizontal address scrolling.
 
-Create hierarchy with tonal layers, dividers, recessed address wells, and type before shadows. Grouped surfaces remain flat in dark mode and use only restrained separation in light mode. Transaction importance must come from reading order and typography rather than floating-card stacks.
+Focused task-page headers scale their toolbar with text size and wrap titles onto two lines instead of truncating the task. Request-type selection uses three vertical, full-row radio choices so every label remains readable at large text. Choosing a type retains the explicit frozen scan profile; it does not auto-detect a different payload format.
 
-## Shapes
+Scrollable text content retains the thin scrollbar and focus-safe32px bottom fade. Hide the fade at the end; it never handles pointer input. No More below strip. Disable the fade for active camera and account/response QR surfaces throughout scrolling; the thin scrollbar remains. Scan-critical imagery is never covered by a fade, badge, glow or distortion.
 
-The signet-ring concept remains provisional identity artwork. The basic interface uses quiet outlined geometric task markers and does not depend on that artwork. Any future signed impression must mean only that local signing finished, and must not be treated as the final logo or proof of submission.
+## Welcome composition
 
-Keep status and step markers geometric and legible without color. Shape changes, icons, text labels, and ordering must preserve meaning in monochrome and forced-color modes.
+Compose artwork, the vector ronin mark, live Haze wordmark, live headline and controls independently. The generated screen reference is not a UI asset. The logo/headline group sits in the upper reading area. The illustration retains its displaced landscape, water, mist, lower-right ronin and broad ink path. Paper and matching night artwork are locally bundled lossless WebP assets.
 
-## Components
+**Create a wallet** and **Restore a wallet** occupy the bottom thumb area within safe insets. Both enter the existing preparation/protection path and carry an explicit setup intent to the native create or restore action; neither skips protection admission. A changed intent must be deliberate. Keep only localized mist behind the controls, not a full-screen readability wash. At narrow widths or larger text, the entire composition reflows and scrolls while actions remain reachable.
+
+A real returned status notice remains an accessible status, not a marketing subtitle. Do not add promotional support copy, security slogans, fabricated backup state or a fake custom unlock keypad.
+
+## Shared component and state language
+
+- **Task page:** leading-aligned heading, short instruction, grouped content and one primary next action. Initial, loading, empty, error and recovery states keep the same reading order.
+- **Facts/ledger:** exact amount and destination first; related fees, debit and verified change grouped once. Disclosure reduces repetition without hiding material facts.
+- **Choice:** a whole-row or chip48 target with text, selected mark and visible focus. Protection remains based on the existing observed native profile and explicit platform contract.
+- **Status:** one restrained mark, direct headline, one explanation and a concrete next action. Distinguish cancelled, expired, rejected, cleanup-blocked and signed locally.
+- **Private handoff:** native auth and native recovery words stay native. Flutter shows the reason and outcome, never OS credential collection or recovery words.
+- **Input:** preserve system IME and existing validation. Use labels, focused border, stable error space where appropriate, and safe keyboard scrolling.
+- **Navigation:** preserve shell child state and immediate Home/Security/Settings selection. Optional account/context controls expose only verified metadata.
+
+There is no custom unlock session in the current app. Locked Home and fresh per-operation OS key access implement the unlock experience. A new PIN, biometric bypass or persistent unlocked flag is outside this design.
+
+## Motion
+
+Routine motion uses short, purposeful opacity/position feedback. Starting values are140ms for feedback,200ms for disclosure and220ms for safe non-private route changes, with small travel and deceleration. Tune against actual content; repeated input retargets from the current value. Do not retain an outgoing private screen in an AnimatedSwitcher, delay concealment/cleanup or animate QR modules, numbers and addresses.
+
+The exceptional paper reveal occurs once after creation/restoration reports completion AND a fresh inventory confirms locked storage with the exact expected profile. A native completed reply alone cannot start it. Existing-vault bootstrap, limited preview, failed/pending/mismatched inventory, ordinary navigation and signing never trigger it.
+
+Use the historical asymmetric three-patch paper reveal as a visual reference only. The Home underneath stays stationary; a bounded paper layer is erased by offset radial gradients. A starting760ms duration is provisional until runtime review and FrameTiming measurement. Interruption, background, route change or user skip reveals the current valid target immediately and releases input. Reduced motion/accessibility navigation uses an immediate or brief opacity-only equivalent with no mandatory wait. Focus and semantics must not reach an invisible action beneath the paper. Completion re-enables traversal without forcing focus onto an action. The bounded gradient layer requires runtime frame-time measurement before smoothness claims. No old Samurai artwork is reused.
+
+## Screen and validation scope
+
+Apply this system to Welcome; storage/preparation/protection; create and restore handoffs; locked Home and OS unlock context; account sharing; request/address scans; ordinary, multiple-recipient and independent-batch reviews; signing/auth/response/result states; settings/security; phrase/recovery/removal and cleanup-blocked states. Linked TEX remains a separate unfinished profile and must not be enabled by the redesign.
+
+Capture real production widgets in light/dark,320×568 and390×844, larger text, focused/keyboard states, reduced motion and interruption/reversal. Preserve held-approval timing, immutable review, original120-second lifetime, native privacy and exact hidden ACK/drain. Finish with source-bound simulator screenshots and representative FrameTiming observations. A static image, host test or build is not a smooth-device, physical-camera, hardware-custody or complete-MVP claim.
+
+## Signing, QR, and recovery contracts
 
 **Payment review.** Lead with the exact amount and recipient. Group fee, aggregate debit, and verified change as one value summary. Open memo and fee explanations from content rows so the approval area stays focused.
 
@@ -107,7 +115,9 @@ Keep status and step markers geometric and legible without color. Shape changes,
 
 **Approval actions.** Give each screen one filled primary action. Use quiet buttons or rows for secondary navigation, discard, and supporting detail. Approval applies to the immutable review already shown; the following OS authentication surface controls key access and does not approve transaction content.
 
-For an unsigned ordinary payment, use the top **X** as the cancellation action and a full-width **Hold to approve** control. Require 1200ms of continuous primary-pointer or Space/Enter input; show inset progress and **Release to cancel** while held. Release, leaving the control, interrupted input, lost focus, backgrounding, route changes or a changed request/account owner cancels pending intent. Bind completion to the exact immutable review and active owner, and invoke approval at most once. Standard assistive-technology activation is an intentional equivalent through the same bound approval and native-authentication path, without a separate confirmation surface.
+For every unsigned supported review, use the top **X** as the cancellation action and a full-width **Hold to approve** control. Require 1200ms of continuous primary-pointer or Space/Enter input; show inset progress and **Release to cancel** while held. Release, leaving the control, interrupted input, lost focus, backgrounding, route changes or a changed request/account owner cancels pending intent. Bind completion to the exact immutable review and active owner, and invoke approval at most once. Multiple-recipient and independent-batch approval retain the full scope and exact native aggregate values; independent batches also bind their batch digest and each item digest. Standard assistive-technology activation is an intentional equivalent through the same bound approval and native-authentication path, without a separate confirmation surface.
+
+The hold control reserves space for its longest label before interaction. Its minimum height is 56px, with 16px horizontal label padding; it grows with text and wraps without moving during a hold. At the decision target, retain the exact total leaving the account and distinguish one transaction with multiple recipients from independent transactions. An independent-batch hero amount before fees uses **Payments total**; reserve **Total debit** or **Total leaving Account 0** for the amount including fees.
 
 The ordinary decision area retains the exact total leaving Account 0 and its included network fee without repeating the single-transaction scope. Show the full **Single payment · 1 transaction** scope and the same exact values during native signing authentication. At normal text, a compact bottom decision area may remain visible without covering the review. At large text, the same values and actions move into the scrollable flow. Neither layout changes the approved snapshot or original native deadline.
 
@@ -125,8 +135,8 @@ The ordinary decision area retains the exact total leaving Account 0 and its inc
 
 | Surface | Hierarchy and state meaning |
 | --- | --- |
-| Home | A 112px scan aperture, **Review before you sign.**, supporting **Scan a payment request from Vizor.**, and primary **Scan request**. Account 0 and Testnet provide quiet context; omit the technical pool and repeated custody slogans. Account reveal and receive verification are secondary. Never imply radio, pairing, balance or chain success |
-| Preparation/protection | Radio preparation is a user checklist. Distinguish disposable assessment, explicit selection and the stored native profile; no preselected profile or silent weaker fallback |
+| Home | A compact Haze lockup and account context, then a grouped **Sign a payment** task with a 56px scan aperture, supporting **Scan a payment request from Vizor.**, and primary **Scan request**. Account 0 and Testnet provide quiet context; omit the technical pool and repeated custody slogans. Account reveal and receive verification are secondary. Never imply radio, pairing, balance or chain success |
+| Preparation/protection | Radio preparation is a user checklist. Distinguish disposable assessment, selected measured profile and the stored native profile; display the exact profile and require deliberate TEE selection rather than a silent weaker fallback |
 | Create/restore | Explain the native word/backup handoff. Completion requires fresh matching stored inventory before entering Home; Flutter never draws recovery words or OS credentials |
 | Account reveal | Warning and acknowledgement precede fresh protected access. Put the actual account QR first, show its exact scope, and provide deliberate Hide; export does not prove pairing |
 | Receive check | Stop and freeze capture before fresh native verification. External receive, internal change, not-owned and rejected input have distinct full-address results and next actions |

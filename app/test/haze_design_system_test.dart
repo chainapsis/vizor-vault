@@ -1,0 +1,116 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/design_tokens.dart';
+import 'package:seal/ui/haze_components.dart';
+
+double contrast(Color a, Color b) {
+  final l1 = a.computeLuminance();
+  final l2 = b.computeLuminance();
+  return (l1 > l2 ? l1 + .05 : l2 + .05) / (l1 > l2 ? l2 + .05 : l1 + .05);
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  for (final brightness in Brightness.values) {
+    test('$brightness reading and primary actions meet text contrast', () {
+      final theme = buildAppTheme(brightness);
+      for (final background in [
+        theme.scaffoldBackgroundColor,
+        theme.colorScheme.surface,
+        theme.colorScheme.surfaceContainerHighest,
+      ]) {
+        for (final foreground in [
+          theme.textTheme.bodyLarge!.color!,
+          theme.textTheme.bodyMedium!.color!,
+          theme.textTheme.labelMedium!.color!,
+        ]) {
+          expect(contrast(foreground, background), greaterThanOrEqualTo(4.5));
+        }
+        expect(
+          contrast(theme.colorScheme.error, background),
+          greaterThanOrEqualTo(3),
+        );
+        expect(
+          contrast(theme.colorScheme.tertiary, background),
+          greaterThanOrEqualTo(3),
+        );
+        expect(
+          contrast(
+            brightness == Brightness.dark
+                ? AppColors.warning
+                : AppColors.lightWarning,
+            background,
+          ),
+          greaterThanOrEqualTo(3),
+        );
+      }
+      expect(
+        contrast(theme.colorScheme.onPrimary, theme.colorScheme.primary),
+        greaterThanOrEqualTo(4.5),
+      );
+    });
+  }
+
+  test('Welcome artwork and display font are locally bundled', () async {
+    final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
+    expect(
+      manifest.listAssets(),
+      containsAll([
+        'assets/artwork/welcome-paper.webp',
+        'assets/artwork/welcome-night.webp',
+      ]),
+    );
+    final font = await rootBundle.load(
+      'assets/fonts/Newsreader72pt-Regular.ttf',
+    );
+    expect(font.getUint32(0), 0x00010000);
+  });
+
+  testWidgets('public page keeps scaled controls reachable at narrow width', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: SafeArea(
+            child: HazePage(
+              child: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    const HazeRoninMark(size: 40),
+                    const Text('Review a request', style: HazeType.task),
+                    const SizedBox(height: 360),
+                    FilledButton(
+                      onPressed: () {},
+                      child: const Text('Restore a wallet'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    await tester.scrollUntilVisible(find.text('Restore a wallet'), 160);
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getSize(find.byType(FilledButton)).height,
+      greaterThanOrEqualTo(HazeSizing.action),
+    );
+  });
+}

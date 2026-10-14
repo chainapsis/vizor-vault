@@ -31,13 +31,13 @@ internal class AndroidRecoveryOverlay(
 ) : FrameLayout(activity), AutoCloseable {
     private val handler = Handler(Looper.getMainLooper())
     private val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-    private val ground = color(if (dark) "#1B1F1F" else "#F7F7F7")
-    private val base = color(if (dark) "#232828" else "#FFFFFF")
-    private val heading = color(if (dark) "#FFFFFF" else "#141818")
-    private val body = color(if (dark) "#C2C3C3" else "#4D5252")
-    private val secondary = color(if (dark) "#A3A4A4" else "#626767")
-    private val buttonFill = color(if (dark) "#F7F7F7" else "#2E3232")
-    private val buttonInk = color(if (dark) "#1B1F1F" else "#EBEBEB")
+    private val ground = color(if (dark) "#151B1D" else "#F8F7F3")
+    private val base = color(if (dark) "#1D2527" else "#F0F1ED")
+    private val heading = color(if (dark) "#F2F1EA" else "#1F2B2D")
+    private val body = color(if (dark) "#C5CDCD" else "#425457")
+    private val secondary = color(if (dark) "#98A5A5" else "#5E6C6F")
+    private val buttonFill = color(if (dark) "#E7ECE8" else "#283334")
+    private val buttonInk = color(if (dark) "#151B1D" else "#F8F7F3")
     private val regular = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Regular.ttf")
     private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
     private val semibold = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-SemiBold.ttf")
@@ -279,11 +279,11 @@ internal class AndroidRecoveryOverlay(
     private fun button(label: String, filled: Boolean, action: () -> Unit) = Button(activity).apply {
         text = label
         textSize = 16f
-        typeface = if (filled) semibold else medium
+        typeface = medium
         isAllCaps = false
         setTextColor(if (filled) buttonInk else heading)
         background = surface(if (filled) buttonFill else ground)
-        minHeight = dp(48)
+        minHeight = dp(if (filled) 56 else 48)
         minimumWidth = 0
         gravity = Gravity.CENTER
         setPadding(dp(12), dp(12), dp(12), dp(12))
@@ -295,7 +295,7 @@ internal class AndroidRecoveryOverlay(
     private fun rowParams(top: Int) = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
         topMargin = dp(top)
     }
-    private fun surface(ink: Int) = GradientDrawable().apply { setColor(ink); cornerRadius = dp(12).toFloat() }
+    private fun surface(ink: Int) = GradientDrawable().apply { setColor(ink); cornerRadius = dp(14).toFloat() }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     private fun sp(value: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)
     private fun color(value: String) = android.graphics.Color.parseColor(value)

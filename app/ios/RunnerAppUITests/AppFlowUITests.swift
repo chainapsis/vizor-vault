@@ -57,7 +57,7 @@ final class AppFlowUITests: XCTestCase {
 
   private func runTwoAppDynamicOrdinarySigningRoundTrip(namespace: String) throws {
     let signalPrefix = "com.chainapsis.seal.two-app.\(namespace)."
-    tap("Get started")
+    tap("Create a wallet")
     for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
     tap("Check device protection")
     tap("Inspect protection")
@@ -122,17 +122,18 @@ final class AppFlowUITests: XCTestCase {
 
   func testBasicNavigationAvoidsKeyAccessPrompt() throws {
     XCTAssertNil(twoAppNamespace)
-    tap("Get started")
+    tap("Create a wallet")
     for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
     tap("Check device protection")
     tap("Inspect protection")
     restoreFixture()
     recordDesignScreen("basic-home.png")
-    for (tab, name) in [("Security", "basic-security.png"), ("Settings", "basic-settings.png")] {
-      tap(tab)
-      XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-      recordDesignScreen(name)
-    }
+    tap("Settings")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    recordDesignScreen("basic-settings.png")
+    tap("Security")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    recordDesignScreen("basic-security.png")
   }
 
   func testNativeRecoveryAccountSigningAndReceiveAddressOwnership() throws {
@@ -140,11 +141,11 @@ final class AppFlowUITests: XCTestCase {
       try runTwoAppDynamicOrdinarySigningRoundTrip(namespace: twoAppNamespace)
       return
     }
-    tap("Get started")
+    tap("Create a wallet")
     for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
     tap("Check device protection")
     tap("Inspect protection")
-    tap("Create vault")
+    tap("Create wallet")
     tap("Cancel")
     reveal("Vault setup cancelled.")
     restoreFixture()
@@ -168,11 +169,11 @@ final class AppFlowUITests: XCTestCase {
       allowCameraIfPrompted()
       authenticate("Allow")
       wait("Review transactions")
-      for label in ["Batch total", "3 independent transactions", "Batch totals",
+      for label in ["Payments total", "3 independent transactions", "Batch totals",
                     "Transaction 1", "Transaction 2", "Transaction 3", "Batch details", "Total debit"] {
         reveal(label)
       }
-      tap("Approve and sign")
+      holdApproval()
       authenticate("Allow")
       wait("Signed response")
       captureExpandedResponse(profile: "independent-transaction-batch")
@@ -188,10 +189,11 @@ final class AppFlowUITests: XCTestCase {
       allowCameraIfPrompted()
       authenticate("Allow")
       wait("Review recipients")
+      tap("Shielded · Ironwood")
       for label in ["Recipient total", "One transaction · 4 recipients", "Recipient outputs",
                     "Recipient 1", "Recipient 2", "Recipient 3", "Recipient 4",
                     "Fees and change", "Total debit", "Verified change"] { reveal(label) }
-      tap("Approve and sign")
+      holdApproval()
       authenticate("Allow")
       wait("Signed response")
       captureExpandedResponse(profile: "multiple-recipient")
@@ -273,7 +275,7 @@ final class AppFlowUITests: XCTestCase {
       waitForLockedHome()
       XCTAssertFalse(element("Full address").exists)
     }
-    tap("Security")
+    openSecurity()
     tap("View recovery words")
     wait("View in private")
     let consent = "I am in a private place and will keep these words secret"
@@ -337,7 +339,7 @@ final class AppFlowUITests: XCTestCase {
     wait("Vault data could not be validated")
     XCTAssertFalse(element("Your recovery words").exists)
     XCTAssertFalse(element("Inspect storage again").exists)
-    XCTAssertFalse(element("Create vault").exists)
+    XCTAssertFalse(element("Create wallet").exists)
     let faultScreenshot = XCTAttachment(screenshot: app.screenshot())
     faultScreenshot.name = "app-custody-fault-view.png"; faultScreenshot.lifetime = .keepAlways; add(faultScreenshot)
     tap("Review recovery steps"); wait("Recover on another signer")
@@ -357,11 +359,11 @@ final class AppFlowUITests: XCTestCase {
     faultRecord.name = "app-custody-fault-cases.json"; faultRecord.lifetime = .keepAlways; add(faultRecord)
     removeFixture()
     XCTAssertFalse(element("Vault data could not be validated").exists)
-    tap("Get started")
+    tap("Create a wallet")
     for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
     tap("Check device protection"); tap("Check again")
     restoreFixture()
-    tap("Security"); wait("View recovery words")
+    openSecurity(); wait("View recovery words")
     removeFixture()
     XCTAssertFalse(element("Vault data could not be validated").exists)
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
@@ -372,8 +374,13 @@ final class AppFlowUITests: XCTestCase {
     retirementRecord.name = "app-retirement-cases.json"; retirementRecord.lifetime = .keepAlways; add(retirementRecord)
   }
 
+  private func openSecurity() {
+    tap("Settings")
+    tap("Security")
+  }
+
   private func restoreFixture() {
-    tap("Restore recovery phrase"); wait("Restore your vault")
+    tap("Use a recovery phrase instead"); wait("Restore your vault")
     for _ in 0..<23 { word(false) }; word(true)
     tap("Confirm recovery words")
     for _ in 0..<3 {
@@ -389,7 +396,7 @@ final class AppFlowUITests: XCTestCase {
   private func removeFixture() {
     openRemoval(); tap("I have a recovery copy or have verified that my funds moved"); tap("Remove wallet")
     wait("Wallet removed from this phone. Any other copies are unchanged.")
-    wait("Get started")
+    wait("Create a wallet")
     XCTAssertFalse(element("Remove wallet").exists)
   }
 
@@ -473,7 +480,7 @@ final class AppFlowUITests: XCTestCase {
     screenshot.lifetime = .keepAlways
     add(screenshot)
     let labels = ["Device protection", "Vault setup cancelled.", "Vault storage needs attention",
-                  "Vault setup did not complete. Inspect storage before trying again.", "Create vault", "Restore recovery phrase"]
+                  "Vault setup did not complete. Inspect storage before trying again.", "Create wallet", "Use a recovery phrase instead"]
       .map { "\($0):exists=\(element($0).exists),visible=\(element($0).exists && element($0).isHittable)" }
     let tree = app.debugDescription.split(separator: "\n").filter { $0.contains("Vault") || $0.contains("cancelled") || $0.contains("recovery") }
     let state = XCTAttachment(string: labels.joined(separator: "\n") + "\n" + tree.joined(separator: "\n"))

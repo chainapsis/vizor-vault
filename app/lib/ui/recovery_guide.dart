@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import 'app_controller.dart';
+import 'design_tokens.dart';
 import 'scroll_affordance.dart';
+import 'haze_components.dart';
 import 'task_heading.dart';
 import 'vault_problem.dart';
 
@@ -48,7 +50,8 @@ class RecoveryGuide extends StatelessWidget {
             ),
           ];
     return Scaffold(
-      appBar: AppBar(
+      appBar: hazeAppBar(
+        context,
         leading: IconButton(
           tooltip: 'Back',
           onPressed: controller.closeRecoveryGuide,
@@ -59,7 +62,9 @@ class RecoveryGuide extends StatelessWidget {
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 640),
+            constraints: const BoxConstraints(
+              maxWidth: HazeSizing.contentWidth,
+            ),
             child: ScrollAffordance(
               key: ValueKey(controller.recoveryTopic),
               builder: (scroll) => ListView(

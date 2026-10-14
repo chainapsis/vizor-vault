@@ -75,7 +75,7 @@ final class IOSRetirementViewController: UIViewController {
     acknowledgment.addTarget(self, action: #selector(toggleAcknowledgment), for: .touchUpInside)
     configure(primary, title: "Remove wallet", filled: false)
     // Destructive meaning remains readable without color; Keep wallet is filled.
-    primary.layer.borderColor = IOSRecoveryStyle.role(0xAB40BF, 0xB85BC8).resolvedColor(with: traitCollection).cgColor
+    primary.layer.borderColor = IOSRecoveryStyle.role(0x963E49, 0xED9FA7).resolvedColor(with: traitCollection).cgColor
     primary.addTarget(self, action: #selector(confirmRemoval), for: .touchUpInside)
     primary.isEnabled = false; primary.alpha = 0.5
     configure(keep, title: "Keep wallet", filled: true)

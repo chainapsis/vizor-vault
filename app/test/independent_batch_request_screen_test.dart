@@ -10,6 +10,7 @@ import 'package:seal/data/review_scan_service.dart';
 import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/request_controller.dart';
 import 'package:seal/ui/request_screen.dart';
+import 'package:seal/ui/hold_to_approve.dart';
 
 import 'support/independent_batch_fakes.dart';
 import 'support/request_fakes.dart';
@@ -76,12 +77,12 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Batch total'), findsOneWidget);
+        expect(find.text('Payments total'), findsOneWidget);
         expect(find.text('0.00650000 ZEC'), findsNWidgets(2));
         expect(find.text('3 independent transactions'), findsNWidgets(2));
         expect(find.text('0.00030000 ZEC'), findsOneWidget);
         expect(find.text('0.00680000 ZEC'), findsOneWidget);
-        expect(find.text('Ironwood'), findsNWidgets(3));
+        expect(find.text('Shielded · Ironwood'), findsOneWidget);
         expect(find.text('Approve and sign'), findsNothing);
         expect(tester.takeException(), isNull);
         await _capture(
@@ -89,6 +90,12 @@ void main() {
           captureKey,
           'independent-batch-review-${size.width.toInt()}-$scale-${brightness.name}.png',
         );
+
+        await tester.tap(find.text('Shielded · Ironwood'));
+        await tester.pumpAndSettle();
+        expect(find.text('Ironwood'), findsNWidgets(3));
+        await tester.tap(find.text('Shielded · Ironwood'));
+        await tester.pumpAndSettle();
 
         for (final item in review.items) {
           final title = find.text('Transaction ${item.index + 1}');
@@ -159,17 +166,17 @@ void main() {
         ),
       );
       await tester.pump();
-      tester
-          .widget<SegmentedButton<ReviewScanProfile>>(
-            find.byKey(const ValueKey('request-profile-choice')),
-          )
-          .onSelectionChanged!({
-        ReviewScanProfile.independentTransactionBatchV1,
-      });
+      await tester.scrollUntilVisible(
+        find.text('Multiple transactions').hitTestable(),
+        180,
+      );
+      await tester.tap(find.text('Multiple transactions'));
       await tester.pump();
-      tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Start scan'))
-          .onPressed!();
+      await tester.scrollUntilVisible(
+        find.text('Start scan').hitTestable(),
+        180,
+      );
+      await tester.tap(find.text('Start scan'));
       await tester.pumpAndSettle();
 
       final id = controller.operationId!;
@@ -182,18 +189,24 @@ void main() {
       ]);
       expect(find.text('Review transactions'), findsOneWidget);
       expect(find.text('3 independent transactions'), findsNWidgets(2));
-      for (
-        var page = 0;
-        page < 20 && find.text('Approve and sign').evaluate().isEmpty;
-        page++
-      ) {
-        await tester.tap(find.byKey(const ValueKey('review-more')));
-        await tester.pumpAndSettle();
-      }
-      expect(find.text('Approve and sign'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.byType(HoldToApprove).hitTestable(),
+        220,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Hold to approve'), findsOneWidget);
+      expect(find.text('Approve and sign'), findsNothing);
+      expect(find.text('More below'), findsNothing);
       expect(service.approvals, isEmpty);
-
-      await tester.tap(find.text('Approve and sign'));
+      await tester.tap(find.text('Hold to approve'));
+      await tester.pump();
+      expect(service.approvals, isEmpty);
+      final held = await tester.startGesture(
+        tester.getCenter(find.byType(HoldToApprove)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 1200));
+      await held.up();
       await tester.pumpAndSettle();
       expect(service.approvals, [id]);
       expect(find.text('Signed response'), findsOneWidget);

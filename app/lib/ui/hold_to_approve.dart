@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+import 'design_tokens.dart';
 
 class HoldToApprove extends StatefulWidget {
   const HoldToApprove({
@@ -209,6 +212,7 @@ class _HoldToApproveState extends State<HoldToApprove>
         focusNode: _focusNode,
         onFocusChange: (focused) {
           if (!focused) _cancelIntent();
+          if (mounted) setState(() {});
         },
         onKeyEvent: _handleKey,
         child: MouseRegion(
@@ -219,46 +223,90 @@ class _HoldToApproveState extends State<HoldToApprove>
             onPointerMove: _handlePointerMove,
             onPointerUp: _handlePointerUp,
             onPointerCancel: (_) => _cancelIntent(),
-            child: AnimatedBuilder(
-              animation: _progress,
-              builder: (context, _) => Container(
-                key: const ValueKey('hold-to-approve-control'),
-                height: 56,
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.primary,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                padding: const EdgeInsets.all(4),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: FractionallySizedBox(
-                          key: const ValueKey('hold-to-approve-progress'),
-                          widthFactor: _progress.value,
-                          heightFactor: 1,
-                          child: ColoredBox(
-                            color: Theme.of(context).colorScheme.onPrimary
-                                .withValues(alpha: 0.22),
-                          ),
-                        ),
-                      ),
-                      Center(
-                        child: Text(
-                          _holding ? 'Release to cancel' : 'Hold to approve',
-                          style: Theme.of(context).textTheme.labelLarge
-                              ?.copyWith(
-                                color: Theme.of(context).colorScheme.onPrimary,
-                              ),
-                        ),
-                      ),
-                    ],
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final label = TextPainter(
+                  text: const TextSpan(
+                    text: 'Release to cancel',
+                    style: HazeType.action,
                   ),
-                ),
-              ),
+                  textDirection: Directionality.of(context),
+                  textScaler: MediaQuery.textScalerOf(context),
+                )..layout(maxWidth: math.max(0, constraints.maxWidth - 40));
+                final height = math.max(HazeSizing.action, label.height + 32);
+                label.dispose();
+                return AnimatedBuilder(
+                  animation: _progress,
+                  builder: (context, _) => Container(
+                    key: const ValueKey('hold-to-approve-control'),
+                    constraints: BoxConstraints(minHeight: height),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.primary,
+                      borderRadius: BorderRadius.circular(HazeRadii.control),
+                      boxShadow:
+                          _focusNode.hasFocus &&
+                              FocusManager.instance.highlightMode ==
+                                  FocusHighlightMode.traditional
+                          ? [
+                              BoxShadow(
+                                color: Theme.of(context).colorScheme.onSurface,
+                                spreadRadius: 4,
+                              ),
+                              BoxShadow(
+                                color: Theme.of(context)
+                                    .scaffoldBackgroundColor,
+                                spreadRadius: 2,
+                              ),
+                            ]
+                          : const [],
+                    ),
+                    padding: const EdgeInsets.all(4),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(
+                        HazeRadii.control - 4,
+                      ),
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: FractionallySizedBox(
+                                key: const ValueKey('hold-to-approve-progress'),
+                                widthFactor: _progress.value,
+                                heightFactor: 1,
+                                child: ColoredBox(
+                                  color: Theme.of(context).colorScheme.onPrimary
+                                      .withValues(alpha: 0.22),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 12,
+                            ),
+                            child: Center(
+                              heightFactor: 1,
+                              child: Text(
+                                _holding
+                                    ? 'Release to cancel'
+                                    : 'Hold to approve',
+                                textAlign: TextAlign.center,
+                                style: HazeType.action.copyWith(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onPrimary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
             ),
           ),
         ),

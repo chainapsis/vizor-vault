@@ -84,9 +84,14 @@ SealController _controller(ProductNative native) => SealController(
   fixtureLoader: () async => {'account': '00', 'request': '00'},
 );
 
-Future<void> _reachProtection(WidgetTester tester) async {
+Future<void> _reachProtection(
+  WidgetTester tester, {
+  bool restoring = false,
+}) async {
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Get started'));
+  await tester.tap(
+    find.text(restoring ? 'Restore a wallet' : 'Create a wallet'),
+  );
   await tester.pumpAndSettle();
   expect(find.text('Prepare this phone'), findsOneWidget);
   await tester.scrollUntilVisible(find.text('Check device protection'), 200);
@@ -159,9 +164,14 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Hardware protection found'), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('Create vault'), 200);
-      expect(find.text('Create vault'), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('Open limited preview'), 200);
+      await tester.scrollUntilVisible(find.text('Create wallet'), 200);
+      expect(find.text('Create wallet'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Open limited preview').hitTestable(),
+        200,
+      );
+      await tester.ensureVisible(find.text('Open limited preview'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Open limited preview'));
       await tester.pumpAndSettle();
 
@@ -219,11 +229,11 @@ void main() {
       SealApp(controller: controller, vaultService: MemoryVaultService()),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Get started'));
+    await tester.tap(find.text('Create a wallet'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
-    expect(find.text('Get started'), findsOneWidget);
+    expect(find.text('Create a wallet'), findsOneWidget);
 
     await _reachProtection(tester);
     await tester.tap(find.byTooltip('Back'));
@@ -234,7 +244,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Inspect protection'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Open limited preview'), 200);
+    await tester.scrollUntilVisible(
+      find.text('Open limited preview').hitTestable(),
+      200,
+    );
+    await tester.ensureVisible(find.text('Open limited preview'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Open limited preview'));
     await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
@@ -287,27 +302,24 @@ void main() {
           recoveryService: recovery,
         ),
       );
-      await _reachProtection(tester);
+      await _reachProtection(tester, restoring: true);
       await tester.tap(find.text('Inspect protection'));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
-        find.text('Restore recovery phrase').hitTestable(),
+        find.text('Restore wallet').hitTestable(),
         180,
       );
       await tester.pumpAndSettle();
-      expect(
-        find.text('Restore recovery phrase').hitTestable(),
-        findsOneWidget,
-      );
-      await tester.tap(find.text('Restore recovery phrase'));
+      expect(find.text('Restore wallet').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('Restore wallet'));
       await tester.pumpAndSettle();
       expect(recovery.calls, [
         (RecoveryMode.restore, RecoveryProfile.androidStrongBox),
       ]);
-      expect(find.text('Review before\nyou sign.'), findsOneWidget);
+      expect(find.text('Sign a payment'), findsOneWidget);
       expect(find.text('Zcash testnet'), findsOneWidget);
       expect(find.textContaining('Zcash testnet ·'), findsNothing);
-      expect(find.text('Get started'), findsNothing);
+      expect(find.text('Create a wallet'), findsNothing);
     },
   );
 
@@ -328,13 +340,15 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Review before\nyou sign.'), findsOneWidget);
+    expect(find.text('Sign a payment'), findsOneWidget);
     expect(find.text('Scan a payment request from Vizor.'), findsOneWidget);
     expect(find.text('Scan request'), findsOneWidget);
     expect(find.text('Keys stay on this phone'), findsNothing);
     expect(find.text('Zcash testnet'), findsOneWidget);
     expect(find.textContaining('Zcash testnet ·'), findsNothing);
-    expect(find.text('Create vault'), findsNothing);
+    expect(find.text('Create wallet'), findsNothing);
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Security'));
     await tester.pumpAndSettle();
     expect(find.text('Vault protected'), findsOneWidget);
@@ -348,7 +362,7 @@ void main() {
     expect(find.text('Fresh device authentication'), findsNothing);
     expect(find.text('QR only'), findsNothing);
     await tester.scrollUntilVisible(
-      find.text('View latest device observation'),
+      find.text('View latest device observation').hitTestable(),
       180,
     );
     expect(find.text('Inspect again').hitTestable(), findsNothing);
@@ -356,7 +370,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('Inspect again'), 120);
     expect(find.text('Inspect again').hitTestable(), findsOneWidget);
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     expect(find.text('App information'), findsOneWidget);
     expect(find.text('Vault status'), findsNothing);
@@ -373,8 +387,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Vault records do not match'), findsOneWidget);
-    expect(find.text('Create vault'), findsNothing);
-    expect(find.text('Get started'), findsNothing);
+    expect(find.text('Create wallet'), findsNothing);
+    expect(find.text('Create a wallet'), findsNothing);
     vault.state = VaultState.missing;
     await tester.pumpWidget(
       SealApp(
@@ -389,8 +403,8 @@ void main() {
       find.textContaining('protected vault needed by this app'),
       findsOneWidget,
     );
-    expect(find.text('Create vault'), findsNothing);
-    expect(find.text('Get started'), findsNothing);
+    expect(find.text('Create wallet'), findsNothing);
+    expect(find.text('Create a wallet'), findsNothing);
   });
 
   testWidgets('basic Home and Security stay readable at narrow large text', (
@@ -414,11 +428,17 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('Scan payment request'), findsOneWidget);
-    expect(find.text('Review before\nyou sign.'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Scan request'), 160);
+    expect(find.bySemanticsLabel(RegExp('Scan request')), findsOneWidget);
+    expect(find.text('Sign a payment'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Scan request').hitTestable(),
+      160,
+    );
+    await tester.pumpAndSettle();
     expect(find.text('Scan request').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Security'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(

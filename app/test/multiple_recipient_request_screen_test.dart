@@ -11,6 +11,7 @@ import 'package:seal/data/review_scan_service.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/main.dart';
 import 'package:seal/ui/qr_camera.dart';
+import 'package:seal/ui/hold_to_approve.dart';
 import 'package:seal/ui/seal_controller.dart';
 
 import 'support/custody_fakes.dart';
@@ -86,20 +87,23 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await tester.scrollUntilVisible(find.text('Scan request'), 180);
+        await tester.scrollUntilVisible(
+          find.text('Scan request').hitTestable(),
+          180,
+        );
         await tester.tap(find.text('Scan request'));
         await tester.pumpAndSettle();
-        tester
-            .widget<SegmentedButton<ReviewScanProfile>>(
-              find.byKey(const ValueKey('request-profile-choice')),
-            )
-            .onSelectionChanged!({ReviewScanProfile.multipleRecipientV1});
+        await tester.scrollUntilVisible(
+          find.text('Multiple recipients').hitTestable(),
+          180,
+        );
+        await tester.tap(find.text('Multiple recipients'));
         await tester.pump();
-        tester
-            .widget<FilledButton>(
-              find.widgetWithText(FilledButton, 'Start scan'),
-            )
-            .onPressed!();
+        await tester.scrollUntilVisible(
+          find.text('Start scan').hitTestable(),
+          180,
+        );
+        await tester.tap(find.text('Start scan'));
         await tester.pumpAndSettle();
 
         final id = service.starts.single;
@@ -116,9 +120,14 @@ void main() {
         expect(find.text('Review recipients'), findsOneWidget);
         expect(find.text('One transaction · 3 recipients'), findsOneWidget);
         expect(find.text('0.00600000 ZEC'), findsNWidgets(2));
-        expect(find.text('Recipient outputs'), findsOneWidget);
-        expect(find.text('Ironwood'), findsNWidgets(3));
-        expect(find.byKey(const ValueKey('review-more')), findsOneWidget);
+        expect(find.text('Recipient outputs'), findsNothing);
+        expect(find.text('Shielded · Ironwood'), findsOneWidget);
+        expect(find.byKey(const ValueKey('review-more')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('scroll-bottom-fade')),
+          findsOneWidget,
+        );
+        expect(find.text('More below'), findsNothing);
         expect(service.approvals, isEmpty);
         expect(service.cancellations, isEmpty);
         expect(service.acknowledgements, isEmpty);
@@ -140,32 +149,28 @@ void main() {
           'multiple-recipient-review-${size.width.toInt()}-$scale-${brightness.name}.png',
         );
 
-        final initialOffset = reviewScroll.pixels;
-        final pageDistance = reviewScroll.viewportDimension - 64;
-        final more = find.byKey(const ValueKey('review-more'));
-        tester.widget<TextButton>(more).focusNode!.requestFocus();
-        await tester.tap(more);
+        await tester.tap(find.text('Shielded · Ironwood'));
         await tester.pumpAndSettle();
-        expect(reviewScroll.pixels - initialOffset, closeTo(pageDistance, 1));
-        expect(service.approvals, isEmpty);
-        expect(service.cancellations, isEmpty);
-        expect(service.acknowledgements, isEmpty);
+        expect(find.text('Recipient outputs'), findsOneWidget);
+        expect(find.text('Ironwood'), findsNWidgets(3));
+        await tester.tap(find.text('Shielded · Ironwood'));
+        await tester.pumpAndSettle();
 
-        for (
-          var page = 0;
-          page < 16 &&
-              find.byKey(const ValueKey('review-more')).evaluate().isNotEmpty;
-          page++
-        ) {
-          await tester.tap(find.byKey(const ValueKey('review-more')));
-          await tester.pumpAndSettle();
-        }
-        expect(find.text('End of payment details'), findsOneWidget);
-        expect(
-          Focus.of(tester.element(find.text('End of payment details')))
-              .hasFocus,
-          isTrue,
+        await tester.scrollUntilVisible(
+          find.byType(HoldToApprove).hitTestable(),
+          220,
         );
+        await tester.pumpAndSettle();
+        expect(find.text('Hold to approve').hitTestable(), findsOneWidget);
+        await tester.tap(find.text('Hold to approve'));
+        await tester.pump();
+        expect(service.approvals, isEmpty);
+        final held = await tester.startGesture(
+          tester.getCenter(find.byType(HoldToApprove)),
+        );
+        await tester.pump(const Duration(milliseconds: 600));
+        await held.up();
+        await tester.pumpAndSettle();
         expect(service.approvals, isEmpty);
 
         final recipients =
@@ -208,7 +213,7 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.text('Approve and sign', skipOffstage: false),
+          find.text('Hold to approve', skipOffstage: false),
           findsOneWidget,
         );
         expect(service.approvals, isEmpty);

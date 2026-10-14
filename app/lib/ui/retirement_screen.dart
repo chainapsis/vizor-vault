@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
 import 'app_controller.dart';
+import 'design_tokens.dart';
 import 'app_theme.dart';
 import 'scroll_affordance.dart';
+import 'haze_components.dart';
 import 'task_heading.dart';
 
 class RetirementScreen extends StatelessWidget {
@@ -11,7 +13,8 @@ class RetirementScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
+    appBar: hazeAppBar(
+      context,
       leading: IconButton(
         tooltip: controller.retirementBusy || controller.canCheckRetirement
             ? 'Close removal'
@@ -24,7 +27,7 @@ class RetirementScreen extends StatelessWidget {
     body: SafeArea(
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 640),
+          constraints: const BoxConstraints(maxWidth: HazeSizing.contentWidth),
           child: ScrollAffordance(
             builder: (scroll) => ListView(
               controller: scroll,

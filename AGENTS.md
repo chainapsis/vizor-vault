@@ -2,7 +2,7 @@
 
 ## Project and scope
 
-- Seal is a tentative working title, not a confirmed product name. `vizor-offline` is a proposed neutral development label; the signet-ring concept is confirmed. Do not infer naming approval from the concept. Existing `seal-*`, `seal_*`, package/bundle/channel identifiers and frozen fixture/schema strings remain technical PoC identifiers. A naming discussion or prose correction does not authorize changing those identifiers or G1 vectors.
+- Haze is the current working name and ronin-in-mist design direction; the final product name is not confirmed. The prior Seal/signet-ring studies are historical. Follow the root DESIGN.md for presentation without inferring repository, bundle or protocol renaming. Existing `seal-*`, `seal_*`, package/bundle/channel identifiers and frozen fixture/schema strings remain technical PoC identifiers. A naming discussion or prose correction does not authorize changing those identifiers or G1 vectors.
 
 - This project is a separate offline Zcash signer. Vizor is the online companion. Product communication uses QR only.
 - Ordinary single-transaction signing and basic creation/restoration, backup/phrase access, pairing, address verification, response and safe cancellation/recovery take priority. Expanded profiles have separate acceptance; linked TEX is lower priority and must not delay ordinary/basic delivery. Preserve its separate unfinished work without exposing it through design adoption.
