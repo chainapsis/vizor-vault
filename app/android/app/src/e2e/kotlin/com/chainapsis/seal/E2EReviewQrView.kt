@@ -91,9 +91,13 @@ internal class E2EReviewQrView(
         activity.addressCaptures.begin(activity, admission.handle) else null
     private val frames: List<String> = if (addressInput != null) emptyList() else
         activity.twoAppRequestFrames?.toList() ?: activity.assets.open(
-            if (activity.intent.getBooleanExtra("sealMultipleRecipient", false))
-                "multiple-recipient-native-vault/request-frames.json"
-            else "native-vault/request-frames.json"
+            when {
+                activity.intent.getBooleanExtra("sealIndependentBatch", false) ->
+                    "independent-batch-native-vault/request-frames.json"
+                activity.intent.getBooleanExtra("sealMultipleRecipient", false) ->
+                    "multiple-recipient-native-vault/request-frames.json"
+                else -> "native-vault/request-frames.json"
+            }
         ).use {
             val bytes = it.readBytes()
             check(bytes.size in 1..96 * 1024)

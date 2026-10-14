@@ -5,24 +5,60 @@ extension IOSVaultReviewProfile {
     switch self {
     case .ordinary: "ordinary_v1"
     case .multipleRecipientV1: "multiple_recipient_v1"
+    case .independentTransactionBatchV1: "independent_transaction_batch_v1"
     }
   }
 }
 
 final class IOSVaultReviewBinding {
-  private var value: SealNativeBinding
+  private enum Value {
+    case ordinary(SealNativeBinding)
+    case independentBatch(SealNativeBatchBinding)
+  }
+  private var value: Value
+  let profile: IOSVaultReviewProfile
   private let handle: String
   private var closed = false
-  private init(_ value: SealNativeBinding, handle: String) { self.value = value; self.handle = handle }
+  private init(_ value: Value, handle: String, profile: IOSVaultReviewProfile) {
+    self.value = value; self.handle = handle; self.profile = profile
+  }
   func matchesHandle(_ handle: String) -> Bool { !closed && self.handle == handle }
   func matches(_ other: IOSVaultReviewBinding) -> Bool {
     guard !closed, !other.closed else { return false }
-    return withUnsafeBytes(of: value) { first in withUnsafeBytes(of: other.value) { first.elementsEqual($0) } }
+    guard profile == other.profile else { return false }
+    switch (value, other.value) {
+    case (.ordinary(let first), .ordinary(let second)):
+      return withUnsafeBytes(of: first) { a in withUnsafeBytes(of: second) { a.elementsEqual($0) } }
+    case (.independentBatch(let first), .independentBatch(let second)):
+      return withUnsafeBytes(of: first) { a in withUnsafeBytes(of: second) { a.elementsEqual($0) } }
+    default: return false
+    }
   }
-  func withBinding<T>(_ body: (SealNativeBinding) -> T) -> T? { closed ? nil : body(value) }
+  func withBinding<T>(ordinary: (SealNativeBinding) -> T,
+                      independentBatch: (SealNativeBatchBinding) -> T) -> T? {
+    guard !closed else { return nil }
+    switch value {
+    case .ordinary(let binding): return ordinary(binding)
+    case .independentBatch(let binding): return independentBatch(binding)
+    }
+  }
+  // Keeps the released ordinary binding accessor source-compatible while the
+  // disjoint batch profile requires callers to name both variants explicitly.
+  func withBinding<T>(_ ordinary: (SealNativeBinding) -> T) -> T? {
+    guard !closed else { return nil }
+    guard case .ordinary(let binding) = value else { return nil }
+    return ordinary(binding)
+  }
   func close() {
     closed = true
-    withUnsafeMutableBytes(of: &value) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+    switch value {
+    case .ordinary(var binding):
+      withUnsafeMutableBytes(of: &binding) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+      value = .ordinary(binding)
+    case .independentBatch(var binding):
+      withUnsafeMutableBytes(of: &binding) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+      value = .independentBatch(binding)
+    }
   }
   deinit { close() }
 
@@ -31,31 +67,42 @@ final class IOSVaultReviewBinding {
     handle: String,
     profile: IOSVaultReviewProfile = .ordinary
   ) -> IOSVaultReviewBinding? {
-    let fields = ["handle", "requestDigest", "reviewHash", "effectHash"]
+    let fields = profile == .independentTransactionBatchV1
+      ? ["handle", "batchDigest", "reviewHash"]
+      : ["handle", "requestDigest", "reviewHash", "effectHash"]
     let profileKeys = profile == .ordinary ? [] : ["profile"]
     guard Set(source.keys) == Set(fields + ["ok", "review"] + profileKeys),
           let ok = source["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue,
           profile == .ordinary || source["profile"] as? String == profile.wireName,
           source["review"] is [String: Any], source["handle"] as? String == handle else { return nil }
-    return fromFields(source, handle: handle)
+    return fromFields(source, handle: handle, profile: profile)
   }
-  static func fromApproval(_ source: [String: Any]) -> IOSVaultReviewBinding? {
+  static func fromApproval(_ source: [String: Any], profile: IOSVaultReviewProfile) -> IOSVaultReviewBinding? {
     guard let handle = source["handle"] as? String else { return nil }
-    return fromFields(source, handle: handle)
+    return fromFields(source, handle: handle, profile: profile)
   }
-  private static func fromFields(_ source: [String: Any], handle: String) -> IOSVaultReviewBinding? {
-    let fields = ["handle", "requestDigest", "reviewHash", "effectHash"]
+  private static func fromFields(_ source: [String: Any], handle: String,
+                                 profile: IOSVaultReviewProfile) -> IOSVaultReviewBinding? {
+    let fields = profile == .independentTransactionBatchV1
+      ? ["handle", "batchDigest", "reviewHash"]
+      : ["handle", "requestDigest", "reviewHash", "effectHash"]
     let values = fields.compactMap { source[$0] as? String }
-    guard values.count == 4, values.allSatisfy(IOSQrFrameValidator.isValidHandle) else { return nil }
-    var binding = SealNativeBinding()
-    withUnsafeMutableBytes(of: &binding) { bytes in
+    guard values.count == fields.count, values.allSatisfy(IOSQrFrameValidator.isValidHandle) else { return nil }
+    func fill(_ bytes: UnsafeMutableRawBufferPointer) {
       for (field, value) in values.enumerated() {
         let hex = Array(value.utf8)
         func digit(_ value: UInt8) -> UInt8 { value <= 57 ? value - 48 : value - 87 }
         for index in 0..<32 { bytes[field * 32 + index] = digit(hex[index * 2]) * 16 + digit(hex[index * 2 + 1]) }
       }
     }
-    return IOSVaultReviewBinding(binding, handle: handle)
+    if profile == .independentTransactionBatchV1 {
+      var binding = SealNativeBatchBinding()
+      withUnsafeMutableBytes(of: &binding, fill)
+      return IOSVaultReviewBinding(.independentBatch(binding), handle: handle, profile: profile)
+    }
+    var binding = SealNativeBinding()
+    withUnsafeMutableBytes(of: &binding, fill)
+    return IOSVaultReviewBinding(.ordinary(binding), handle: handle, profile: profile)
   }
 }
 
@@ -68,12 +115,15 @@ final class IOSVaultReviewApproval {
   }
   func close() { binding.close() }
   deinit { close() }
-  static func parse(_ arguments: Any?) -> IOSVaultReviewApproval? {
+  static func parse(_ arguments: Any?, profile: IOSVaultReviewProfile = .ordinary) -> IOSVaultReviewApproval? {
     guard let source = arguments as? [String: Any],
-          Set(source.keys) == ["version", "id", "handle", "requestDigest", "reviewHash", "effectHash"],
+          Set(source.keys) == (profile == .independentTransactionBatchV1
+            ? ["version", "id", "handle", "profile", "batchDigest", "reviewHash"]
+            : ["version", "id", "handle", "requestDigest", "reviewHash", "effectHash"]),
+          profile != .independentTransactionBatchV1 || source["profile"] as? String == profile.wireName,
           let version = source["version"], let candidateId = source["id"],
           let id = IOSAccountReveal.parse(["version": version, "id": candidateId]),
-          let binding = IOSVaultReviewBinding.fromApproval(source), let handle = source["handle"] as? String else { return nil }
+          let binding = IOSVaultReviewBinding.fromApproval(source, profile: profile), let handle = source["handle"] as? String else { return nil }
     return IOSVaultReviewApproval(id: id, handle: handle, binding: binding)
   }
 }
@@ -152,9 +202,11 @@ final class IOSVaultReviewScan {
     current.timer = expiry
     DispatchQueue.main.asyncAfter(deadline: .now() + 120, execute: expiry)
     coordinator.withStorageOwner(root) {
-      let begin = profile == .ordinary
-        ? coordinator.beginReviewScan
-        : coordinator.beginMultipleRecipientReviewScan
+      let begin: (TimeInterval, @escaping IOSVaultCoordinator.ScanCompletion) -> Void = switch profile {
+      case .ordinary: coordinator.beginReviewScan
+      case .multipleRecipientV1: coordinator.beginMultipleRecipientReviewScan
+      case .independentTransactionBatchV1: coordinator.beginIndependentBatchReviewScan
+      }
       begin(current.deadline) { result in
       guard self.operation === current, current.phase == .preparing else { return }
       switch result {
@@ -230,7 +282,8 @@ final class IOSVaultReviewScan {
   func approve(_ approval: IOSVaultReviewApproval, completion: @escaping IOSVaultCoordinator.Completion) {
     precondition(Thread.isMainThread)
     defer { approval.close() }
-    guard let current = operation, current.id == approval.id, current.hex == approval.handle else {
+    guard let current = operation, current.id == approval.id, current.hex == approval.handle,
+          current.profile == approval.binding.profile else {
       completion(.failure(.cancelled)); return
     }
     guard current.phase == .reviewing else { completion(.failure(.busy)); return }
@@ -238,8 +291,8 @@ final class IOSVaultReviewScan {
     if let failure = activeFailure(current) { retire(current, reason: failure); return }
     guard let binding = current.binding, binding.matches(approval.binding) else { retire(current, reason: .native); return }
     current.phase = .authorizing
-    let started: Void? = binding.withBinding { authoritative in
-      coordinator.withStorageOwner(current.storageOwner) { coordinator.finishSigning(binding: authoritative, deadline: current.deadline) { signed in
+    func finish(_ body: (@escaping (Result<Void, IOSVaultFailure>) -> Void) -> Void) {
+      coordinator.withStorageOwner(current.storageOwner) { body { signed in
         guard self.operation === current, current.phase == .authorizing else { return }
         if case .failure(let failure) = signed { self.retire(current, reason: failure); return }
         if let failure = self.activeFailure(current) { self.retire(current, reason: failure); return }
@@ -261,6 +314,14 @@ final class IOSVaultReviewScan {
         }
       } }
     }
+    let started: Void? = binding.withBinding(
+      ordinary: { authoritative in
+        finish { coordinator.finishSigning(binding: authoritative, deadline: current.deadline, completion: $0) }
+      },
+      independentBatch: { authoritative in
+        finish { coordinator.finishIndependentBatch(binding: authoritative, deadline: current.deadline, completion: $0) }
+      }
+    )
     if started == nil { retire(current, reason: .native) }
   }
 

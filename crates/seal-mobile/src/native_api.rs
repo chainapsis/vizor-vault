@@ -1,7 +1,10 @@
 //! Fixed-layout native-only access to the same process-wide request owner.
 
 use super::*;
-use seal_core::native_operation::{BeginError, NativeOperation, ReviewBinding};
+use seal_core::native_operation::{
+    BeginError, IndependentBatchReviewBinding, NativeIndependentBatchOperation, NativeOperation,
+    ReviewBinding,
+};
 use sha2::{Digest, Sha256};
 
 const AUTHENTICATED_BYTES: usize = seal_core::native_vault::PAYLOAD_BYTES;
@@ -10,8 +13,8 @@ pub(super) const MAX_RESPONSE_DISPLAY_INPUT: usize = 1536;
 pub(super) struct AuthorizingSession {
     pub(super) handle: [u8; HANDLE_BYTES],
     pub(super) opened_at: Instant,
-    operation: NativeOperation,
-    binding: Zeroizing<SealNativeBinding>,
+    operation: NativeSigningOperation,
+    binding: Zeroizing<NativeDisplayBinding>,
     authority: ResponseAuthority,
 }
 
@@ -19,7 +22,7 @@ pub(super) struct SigningSession {
     pub(super) handle: [u8; HANDLE_BYTES],
     pub(super) opened_at: Instant,
     lease: Zeroizing<[u8; HANDLE_BYTES]>,
-    binding: Zeroizing<SealNativeBinding>,
+    binding: Zeroizing<NativeDisplayBinding>,
     authority: ResponseAuthority,
 }
 
@@ -34,7 +37,7 @@ pub(super) struct RespondedSession {
     pub(super) handle: [u8; HANDLE_BYTES],
     pub(super) opened_at: Instant,
     lease: Zeroizing<[u8; HANDLE_BYTES]>,
-    binding: Zeroizing<SealNativeBinding>,
+    binding: Zeroizing<NativeDisplayBinding>,
     authority: ResponseAuthority,
     response_sha256: Zeroizing<[u8; 32]>,
     render_stage: RenderStage,
@@ -44,6 +47,42 @@ pub(super) struct RespondedSession {
 pub(super) struct ResponseAuthority {
     pub(super) profile: SigningProfile,
     pub(super) action_count: u32,
+}
+
+enum NativeSigningOperation {
+    Ordinary(NativeOperation),
+    IndependentBatch(NativeIndependentBatchOperation),
+}
+
+impl NativeSigningOperation {
+    fn lease_bytes(&self) -> &[u8; HANDLE_BYTES] {
+        match self {
+            Self::Ordinary(operation) => operation.lease_bytes(),
+            Self::IndependentBatch(operation) => operation.lease_bytes(),
+        }
+    }
+
+    fn matches_lease(&self, candidate: &[u8; HANDLE_BYTES]) -> bool {
+        match self {
+            Self::Ordinary(operation) => operation.matches_lease(candidate),
+            Self::IndependentBatch(operation) => operation.matches_lease(candidate),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum NativeDisplayBinding {
+    Ordinary(SealNativeBinding),
+    IndependentBatch(SealNativeBatchBinding),
+}
+
+impl Zeroize for NativeDisplayBinding {
+    fn zeroize(&mut self) {
+        match self {
+            Self::Ordinary(binding) => binding.zeroize(),
+            Self::IndependentBatch(binding) => binding.zeroize(),
+        }
+    }
 }
 
 #[repr(C)]
@@ -61,6 +100,14 @@ pub struct SealNativeBinding {
     pub effect_hash: [u8; 32],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SealNativeBatchBinding {
+    pub handle: SealNativeToken,
+    pub batch_digest: [u8; 32],
+    pub review_hash: [u8; 32],
+}
+
 impl Zeroize for SealNativeToken {
     fn zeroize(&mut self) {
         self.bytes.zeroize();
@@ -73,6 +120,14 @@ impl Zeroize for SealNativeBinding {
         self.request_digest.zeroize();
         self.review_hash.zeroize();
         self.effect_hash.zeroize();
+    }
+}
+
+impl Zeroize for SealNativeBatchBinding {
+    fn zeroize(&mut self) {
+        self.handle.zeroize();
+        self.batch_digest.zeroize();
+        self.review_hash.zeroize();
     }
 }
 
@@ -177,7 +232,60 @@ impl SessionOwner {
             PendingRequest::MultipleRecipient(request) => {
                 NativeOperation::begin_multiple_recipient(request, observed)
             }
+            PendingRequest::IndependentBatch(_) => Err(BeginError::BindingMismatch),
         }
+        .map_err(|error| match error {
+            BeginError::BindingMismatch => SealNativeStatus::BindingMismatch,
+            BeginError::EntropyUnavailable => SealNativeStatus::Unavailable,
+        })
+        .map(NativeSigningOperation::Ordinary)?;
+        let lease = SealNativeToken {
+            bytes: *operation.lease_bytes(),
+        };
+        self.state = SessionState::Authorizing(AuthorizingSession {
+            handle: pending.handle,
+            opened_at: pending.opened_at,
+            operation,
+            binding: Zeroizing::new(NativeDisplayBinding::Ordinary(binding)),
+            authority,
+        });
+        Ok(lease)
+    }
+
+    fn begin_native_independent_batch(
+        &mut self,
+        binding: SealNativeBatchBinding,
+        now: Instant,
+    ) -> Result<SealNativeToken, SealNativeStatus> {
+        self.native_expiry(now)?;
+        if matches!(
+            self.state,
+            SessionState::Authorizing(_) | SessionState::Signing(_)
+        ) {
+            return Err(SealNativeStatus::Pending);
+        }
+        let SessionState::Reviewing(pending) = &self.state else {
+            return Err(SealNativeStatus::InvalidHandle);
+        };
+        if pending.handle != binding.handle.bytes {
+            return Err(SealNativeStatus::InvalidHandle);
+        }
+        let SessionState::Reviewing(pending) =
+            std::mem::replace(&mut self.state, SessionState::Idle)
+        else {
+            unreachable!("review state checked above");
+        };
+        let PendingRequest::IndependentBatch(request) = pending.request else {
+            return Err(SealNativeStatus::BindingMismatch);
+        };
+        let authority = ResponseAuthority {
+            profile: SigningProfile::IndependentTransactionBatchV1,
+            action_count: request.review().items.len() as u32,
+        };
+        let operation = NativeIndependentBatchOperation::begin(
+            request,
+            IndependentBatchReviewBinding::from_bytes(binding.batch_digest, binding.review_hash),
+        )
         .map_err(|error| match error {
             BeginError::BindingMismatch => SealNativeStatus::BindingMismatch,
             BeginError::EntropyUnavailable => SealNativeStatus::Unavailable,
@@ -188,8 +296,8 @@ impl SessionOwner {
         self.state = SessionState::Authorizing(AuthorizingSession {
             handle: pending.handle,
             opened_at: pending.opened_at,
-            operation,
-            binding: Zeroizing::new(binding),
+            operation: NativeSigningOperation::IndependentBatch(operation),
+            binding: Zeroizing::new(NativeDisplayBinding::IndependentBatch(binding)),
             authority,
         });
         Ok(lease)
@@ -233,7 +341,7 @@ impl SessionOwner {
         &mut self,
         lease: SealNativeToken,
         now: Instant,
-    ) -> Result<NativeOperation, SealNativeStatus> {
+    ) -> Result<NativeSigningOperation, SealNativeStatus> {
         self.native_expiry(now)?;
         let SessionState::Authorizing(pending) = &self.state else {
             return Err(SealNativeStatus::InvalidLease);
@@ -294,7 +402,7 @@ impl SessionOwner {
         lease: SealNativeToken,
         response_sha256: &[u8; 32],
         now: Instant,
-    ) -> Result<(Zeroizing<SealNativeBinding>, ResponseAuthority), SealNativeStatus> {
+    ) -> Result<(Zeroizing<NativeDisplayBinding>, ResponseAuthority), SealNativeStatus> {
         self.native_expiry(now)?;
         let SessionState::Responded(pending) = &mut self.state else {
             return Err(SealNativeStatus::InvalidLease);
@@ -337,7 +445,7 @@ fn render_response_with(
     owner: &Mutex<SessionOwner>,
     lease: SealNativeToken,
     mut response: Zeroizing<Vec<u8>>,
-    render: impl FnOnce(&[u8], &SealNativeBinding, ResponseAuthority) -> Result<Vec<u8>, StableError>,
+    render: impl FnOnce(&[u8], &NativeDisplayBinding, ResponseAuthority) -> Result<Vec<u8>, StableError>,
 ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
     if response.is_empty() || response.len() > MAX_RESPONSE_DISPLAY_INPUT {
         return Err(SealNativeStatus::ResponseLimit);
@@ -451,16 +559,24 @@ fn finish_authenticated(
         .take_native_operation(lease, Instant::now())?;
     // Signing does not hold the owner lock: background/reset can invalidate it.
     let response = seal_core::native_vault::VaultMaterial::from_protected_payload(&authenticated)
-        .and_then(|material| material.finish(operation, &lease.bytes));
-    authenticated.zeroize();
-    let encoded = response
         .map_err(|_| SealNativeStatus::SigningFailed)
-        .and_then(|response| {
-            Message::SigningResponse(response)
-                .encode()
-                .map(Zeroizing::new)
-                .map_err(|_| SealNativeStatus::ResponseLimit)
+        .and_then(|material| match operation {
+            NativeSigningOperation::Ordinary(operation) => material
+                .finish(operation, &lease.bytes)
+                .map(Message::SigningResponse)
+                .map_err(|_| SealNativeStatus::SigningFailed),
+            NativeSigningOperation::IndependentBatch(operation) => material
+                .finish_independent_batch(operation, &lease.bytes)
+                .map(Message::IndependentBatchResponse)
+                .map_err(|_| SealNativeStatus::SigningFailed),
         });
+    authenticated.zeroize();
+    let encoded = response.and_then(|response| {
+        response
+            .encode()
+            .map(Zeroizing::new)
+            .map_err(|_| SealNativeStatus::ResponseLimit)
+    });
     owner
         .lock()
         .map_err(|_| SealNativeStatus::Internal)?
@@ -487,6 +603,25 @@ pub(super) fn finish_guarded(
 pub extern "C" fn seal_native_begin(binding: SealNativeBinding) -> SealNativeLeaseResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
         with_owner(|owner| owner.begin_native(binding, Instant::now()))?
+    }));
+    match result {
+        Ok(Ok(lease)) => SealNativeLeaseResult {
+            status: SealNativeStatus::Ok,
+            lease,
+        },
+        Ok(Err(status)) => SealNativeLeaseResult::failure(status),
+        Err(_) => SealNativeLeaseResult::failure(SealNativeStatus::Internal),
+    }
+}
+
+/// Begins authorization for the exact complete independent transaction batch.
+/// This cannot adopt ordinary or multiple-recipient review state.
+#[unsafe(no_mangle)]
+pub extern "C" fn seal_native_begin_independent_batch(
+    binding: SealNativeBatchBinding,
+) -> SealNativeLeaseResult {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        with_owner(|owner| owner.begin_native_independent_batch(binding, Instant::now()))?
     }));
     match result {
         Ok(Ok(lease)) => SealNativeLeaseResult {
@@ -689,6 +824,60 @@ mod tests {
         )
     }
 
+    fn reviewed_independent_batch(
+        owner: &mut SessionOwner,
+        now: Instant,
+    ) -> (SealNativeBatchBinding, Value) {
+        let Message::AccountExport(account) = Message::decode(include_bytes!(
+            "../test-fixtures/independent-batch-native-vault/account-export.cbor"
+        ))
+        .unwrap() else {
+            panic!("batch account fixture")
+        };
+        let context = AccountContext::from_ufvk(
+            account.network,
+            &account.canonical_ufvk,
+            account.account_commitment,
+        )
+        .unwrap();
+        let handle = owner
+            .scan_begin_account(context, SigningProfile::IndependentTransactionBatchV1, now)
+            .unwrap();
+        let request = Message::decode(include_bytes!(
+            "../test-fixtures/independent-batch-native-vault/request.cbor"
+        ))
+        .unwrap();
+        let mut review = Value::Null;
+        for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
+            review = command(
+                owner,
+                json!({
+                    "op": "scanframe",
+                    "handle": hex::encode(handle),
+                    "fragment": fragment,
+                }),
+                now,
+            );
+        }
+        assert_eq!(review["ok"], true);
+        let field = |name: &str| -> [u8; 32] {
+            hex::decode(review[name].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap()
+        };
+        (
+            SealNativeBatchBinding {
+                handle: SealNativeToken {
+                    bytes: field("handle"),
+                },
+                batch_digest: field("batchDigest"),
+                review_hash: field("reviewHash"),
+            },
+            review,
+        )
+    }
+
     fn begin(owner: &mut SessionOwner, now: Instant) -> (SealNativeBinding, SealNativeToken) {
         let binding = reviewed(owner, now);
         let lease = owner.begin_native(binding, now).unwrap();
@@ -823,6 +1012,70 @@ mod tests {
             owner.lock().unwrap().abort_native(lease, Instant::now()),
             SealNativeStatus::Ok
         );
+    }
+
+    #[test]
+    fn independent_batch_uses_one_owner_and_publishes_only_the_complete_set() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let (binding, review) = reviewed_independent_batch(&mut owner, now);
+        assert_eq!(review["profile"], "independent_transaction_batch_v1");
+        assert_eq!(review["review"]["items"].as_array().unwrap().len(), 3);
+        assert_eq!(review["batchDigest"], hex::encode(binding.batch_digest));
+        assert_eq!(review["reviewHash"], hex::encode(binding.review_hash));
+
+        let lease = owner.begin_native_independent_batch(binding, now).unwrap();
+        let shared = Mutex::new(owner);
+        let response = finish_authenticated(&shared, lease, synthetic_payload(true)).unwrap();
+        let Message::IndependentBatchResponse(batch) = Message::decode(&response).unwrap() else {
+            panic!("complete batch response")
+        };
+        assert_eq!(batch.items.len(), 3);
+        assert!(
+            batch
+                .items
+                .iter()
+                .all(|item| item.response.signatures.len() == 1)
+        );
+        assert!(response.len() <= MAX_RESPONSE_DISPLAY_INPUT);
+
+        let display =
+            render_response_with(&shared, lease, response, display::signing_response_display)
+                .unwrap();
+        let display: Value = serde_json::from_slice(&display).unwrap();
+        assert_eq!(display["kind"], "independentBatchResponse");
+        assert_eq!(display["itemCount"], 3);
+        assert_eq!(display["reviewHash"], hex::encode(binding.review_hash));
+        assert_eq!(
+            shared.lock().unwrap().native_status(lease, now),
+            SealNativeStatus::InvalidLease
+        );
+    }
+
+    #[test]
+    fn independent_batch_binding_and_profile_crossovers_fail_closed() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let (binding, _) = reviewed_independent_batch(&mut owner, now);
+        let ordinary = SealNativeBinding {
+            handle: binding.handle,
+            request_digest: binding.batch_digest,
+            review_hash: binding.review_hash,
+            effect_hash: [0; 32],
+        };
+        assert!(matches!(
+            owner.begin_native(ordinary, now),
+            Err(SealNativeStatus::BindingMismatch)
+        ));
+        assert!(matches!(owner.state, SessionState::Idle));
+
+        let (mut binding, _) = reviewed_independent_batch(&mut owner, now);
+        binding.review_hash[0] ^= 1;
+        assert!(matches!(
+            owner.begin_native_independent_batch(binding, now),
+            Err(SealNativeStatus::BindingMismatch)
+        ));
+        assert!(matches!(owner.state, SessionState::Idle));
     }
 
     #[test]
@@ -1215,6 +1468,9 @@ mod tests {
             };
             assert_eq!(command(&mut owner, interrupt, now), json!({"ok":true}));
             let (_, newer) = begin(&mut owner, now);
+            let NativeSigningOperation::Ordinary(operation) = operation else {
+                panic!("ordinary operation")
+            };
             let response = synthetic_vault(true)
                 .finish(operation, &lease.bytes)
                 .unwrap();
@@ -1250,6 +1506,9 @@ mod tests {
             json!({"ok":true})
         );
         let (_, newer) = begin(&mut owner, now);
+        let NativeSigningOperation::Ordinary(operation) = operation else {
+            panic!("multiple-recipient operation")
+        };
         let response = synthetic_vault(true)
             .finish(operation, &lease.bytes)
             .unwrap();

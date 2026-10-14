@@ -37,6 +37,9 @@ final class AppFlowUITests: XCTestCase {
   private var multipleRecipient: Bool {
     ProcessInfo.processInfo.environment["SEAL_SIGNING_PROFILE"] == "multiple_recipient_v1"
   }
+  private var independentBatch: Bool {
+    ProcessInfo.processInfo.environment["SEAL_SIGNING_PROFILE"] == "independent_transaction_batch_v1"
+  }
   override func setUpWithError() throws {
     continueAfterFailure = false
     app = XCUIApplication(bundleIdentifier: "com.chainapsis.seal.e2e")
@@ -45,6 +48,8 @@ final class AppFlowUITests: XCTestCase {
       app.launchArguments += ["--seal-two-app-e2e", twoAppNamespace]
     } else if multipleRecipient {
       app.launchArguments += ["--seal-multiple-recipient-e2e"]
+    } else if independentBatch {
+      app.launchArguments += ["--seal-independent-batch-e2e"]
     }
     allowOwnedCameraPromptIfPresent()
     app.launch()
@@ -130,6 +135,26 @@ final class AppFlowUITests: XCTestCase {
     for _ in 0..<6 { app.swipeDown() }
     tap("Scan signing request")
     wait("Review before you sign")
+    if independentBatch {
+      tap("Multiple transactions")
+      tap("Start scan")
+      allowCameraIfPrompted()
+      authenticate("Allow")
+      wait("Review transactions")
+      for label in ["Batch total", "3 independent transactions", "Batch totals",
+                    "Transaction 1", "Transaction 2", "Transaction 3", "Batch details", "Total debit"] {
+        reveal(label)
+      }
+      tap("Approve and sign")
+      authenticate("Allow")
+      wait("Signed response")
+      captureExpandedResponse(profile: "independent-transaction-batch")
+      tap("Vizor scanned it")
+      wait("Signed locally")
+      tap("Back to home")
+      wait("Vault locked")
+      return
+    }
     if multipleRecipient {
       tap("Multiple recipients")
       tap("Start scan")
@@ -142,12 +167,7 @@ final class AppFlowUITests: XCTestCase {
       tap("Approve and sign")
       authenticate("Allow")
       wait("Signed response")
-      let qr = "Signed response QR frame 1 of 1. Scan with Vizor."
-      reveal(qr)
-      let screenshot = XCTAttachment(screenshot: app.screenshot())
-      screenshot.name = "multiple-recipient-signed-response.png"
-      screenshot.lifetime = .keepAlways
-      add(screenshot)
+      captureExpandedResponse(profile: "multiple-recipient")
       tap("Vizor scanned it")
       wait("Signed locally")
       tap("Back to home")
@@ -380,6 +400,41 @@ final class AppFlowUITests: XCTestCase {
     return app.descendants(matching: .any).matching(predicate).firstMatch
   }
   private func wait(_ label: String) { XCTAssertTrue(element(label).waitForExistence(timeout: 15), "Missing public UI label: \(label)") }
+  private func captureExpandedResponse(profile: String) {
+    let prefix = "Signed response QR frame "
+    let frame = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+    XCTAssertTrue(frame.waitForExistence(timeout: 15), "Missing expanded response QR")
+    func position() -> (Int, Int)? {
+      let expression = try! NSRegularExpression(
+        pattern: #"^Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with Vizor\.$"#)
+      let label = frame.label
+      let range = NSRange(label.startIndex..<label.endIndex, in: label)
+      guard let match = expression.firstMatch(in: label, range: range), match.numberOfRanges == 3,
+            let first = Range(match.range(at: 1), in: label),
+            let second = Range(match.range(at: 2), in: label) else { return nil }
+      return (Int(label[first])!, Int(label[second])!)
+    }
+    guard let initial = position(), (1...6).contains(initial.1) else {
+      XCTFail("Invalid expanded response frame position")
+      return
+    }
+    let count = initial.1
+    if count > 1 {
+      tap("Pause QR")
+      for _ in 0..<count where position()?.0 != 1 { tap("Next frame") }
+      XCTAssertEqual(position()?.0, 1)
+    }
+    for index in 1...count {
+      wait("Signed response QR frame \(index) of \(count). Scan with Vizor.")
+      Thread.sleep(forTimeInterval: 0.1)
+      let screenshot = XCTAttachment(screenshot: app.screenshot())
+      screenshot.name = String(format: "%@-signed-response-frame-%03d.png", profile, index)
+      screenshot.lifetime = .keepAlways
+      add(screenshot)
+      if index < count { tap("Next frame") }
+    }
+  }
   private func reveal(_ label: String) {
     for _ in 0..<16 {
       if element(label).exists && element(label).isHittable { return }

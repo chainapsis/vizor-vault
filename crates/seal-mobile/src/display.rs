@@ -1,7 +1,8 @@
 //! Bounded QR presentation, with no spending authorization or key access.
 
 use crate::{
-    SealNativeBinding, SigningProfile, StableError, decode_hex, native_api::ResponseAuthority,
+    SigningProfile, StableError, decode_hex,
+    native_api::{NativeDisplayBinding, ResponseAuthority},
     serialize_json,
 };
 use qrcode::{Color, EcLevel, QrCode};
@@ -42,6 +43,21 @@ struct SigningResponseDisplay {
     request_digest: String,
     review_hash: String,
     effect_hash: String,
+    frames: Vec<QrFrame>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct IndependentBatchResponseDisplay {
+    ok: bool,
+    kind: &'static str,
+    protocol_version: u8,
+    profile: &'static str,
+    batch_id: String,
+    account_commitment: String,
+    batch_digest: String,
+    review_hash: String,
+    item_count: usize,
     frames: Vec<QrFrame>,
 }
 
@@ -129,10 +145,45 @@ fn qr_frames(message: &Message) -> Result<Vec<QrFrame>, StableError> {
 
 pub(super) fn signing_response_display(
     bytes: &[u8],
-    binding: &SealNativeBinding,
+    binding: &NativeDisplayBinding,
     authority: ResponseAuthority,
 ) -> Result<Vec<u8>, StableError> {
     let message = Message::decode(bytes).map_err(|_| StableError::InvalidInput)?;
+    if let (
+        NativeDisplayBinding::IndependentBatch(binding),
+        Message::IndependentBatchResponse(response),
+        SigningProfile::IndependentTransactionBatchV1,
+    ) = (binding, &message, authority.profile)
+    {
+        if response.batch_digest.as_bytes() != &binding.batch_digest
+            || response.items.len() != authority.action_count as usize
+            || !(2..=4).contains(&response.items.len())
+            || response.items.iter().enumerate().any(|(index, item)| {
+                item.index != index as u32
+                    || item.response.signatures.len() != 1
+                    || item.response.signatures[0].pool != PoolId::Ironwood
+            })
+            || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidInput)?).as_slice()
+                != bytes
+        {
+            return Err(StableError::InvalidInput);
+        }
+        return bounded_output(&IndependentBatchResponseDisplay {
+            ok: true,
+            kind: "independentBatchResponse",
+            protocol_version: PROTOCOL_VERSION,
+            profile: "independent_transaction_batch_v1",
+            batch_id: hex::encode(response.batch_id.0),
+            account_commitment: hex::encode(response.account_commitment.0),
+            batch_digest: hex::encode(response.batch_digest.0),
+            review_hash: hex::encode(binding.review_hash),
+            item_count: response.items.len(),
+            frames: qr_frames(&message)?,
+        });
+    }
+    let NativeDisplayBinding::Ordinary(binding) = binding else {
+        return Err(StableError::InvalidInput);
+    };
     let Message::SigningResponse(response) = &message else {
         return Err(StableError::InvalidInput);
     };
@@ -144,6 +195,7 @@ pub(super) fn signing_response_display(
                 (3..=5).contains(&authority.action_count)
                     && response.signatures[0].action_index < authority.action_count
             }
+            SigningProfile::IndependentTransactionBatchV1 => false,
         };
     if response.request_digest.as_bytes() != &binding.request_digest
         || response.review_hash.as_bytes() != &binding.review_hash

@@ -85,7 +85,7 @@ class RequestController extends ChangeNotifier {
   bool _cleanupFault = false;
   CustodyFault? _custodyFault;
   RequestPhase phase = RequestPhase.idle;
-  TransactionReview? review;
+  ReviewedOperation? review;
   SigningResponseDisplay? response;
   String? message;
   int uniqueFragments = 0;
@@ -246,11 +246,14 @@ class RequestController extends ChangeNotifier {
         throw const NativeFailure('invalid_camera_result');
       }
       if (result.containsKey('review')) {
-        final completed = TransactionReview.fromNative(result);
+        final completed = reviewedOperationFromNative(result);
         final matchesProfile = switch (current.profile) {
-          ReviewScanProfile.ordinary => !completed.isMultipleRecipient,
+          ReviewScanProfile.ordinary =>
+            completed is TransactionReview && !completed.isMultipleRecipient,
           ReviewScanProfile.multipleRecipientV1 =>
-            completed.isMultipleRecipient,
+            completed is TransactionReview && completed.isMultipleRecipient,
+          ReviewScanProfile.independentTransactionBatchV1 =>
+            completed is IndependentBatchReview,
         };
         if (completed.handle != handle || !matchesProfile) {
           throw const NativeFailure('invalid_camera_result');

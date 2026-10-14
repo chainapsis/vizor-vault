@@ -76,6 +76,7 @@ configurations.named("e2eApi") {
 abstract class GenerateE2eAssets : DefaultTask() {
     @get:InputDirectory abstract val source: DirectoryProperty
     @get:InputDirectory abstract val multipleRecipientSource: DirectoryProperty
+    @get:InputDirectory abstract val independentBatchSource: DirectoryProperty
     @get:InputDirectory abstract val requestQr: DirectoryProperty
     @get:OutputDirectory abstract val output: DirectoryProperty
     @get:Inject abstract val files: FileSystemOperations
@@ -92,6 +93,12 @@ abstract class GenerateE2eAssets : DefaultTask() {
                 include("account-export.cbor", "request.cbor", "review.json", "request-frames.json")
             }
             into(output.dir("multiple-recipient-native-vault"))
+        }
+        files.sync {
+            from(independentBatchSource) {
+                include("account-export.cbor", "request.cbor", "review.json", "request-frames.json")
+            }
+            into(output.dir("independent-batch-native-vault"))
         }
     }
 }
@@ -119,6 +126,7 @@ val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
     dependsOn(generateE2eReceiveQr)
     source.set(rootProject.file("../../fixtures/native-vault"))
     multipleRecipientSource.set(rootProject.file("../../crates/seal-mobile/test-fixtures/multiple-recipient-native-vault"))
+    independentBatchSource.set(rootProject.file("../../crates/seal-mobile/test-fixtures/independent-batch-native-vault"))
     requestQr.set(e2eRequestQr)
     output.set(layout.buildDirectory.dir("generated/e2eAssets"))
 }

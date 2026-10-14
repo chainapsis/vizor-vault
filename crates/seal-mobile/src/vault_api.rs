@@ -517,6 +517,40 @@ pub unsafe extern "C" fn seal_vault_begin_multiple_recipient_review_scan(
     }
 }
 
+/// Adopts a vault-derived context for the exact bounded independent transaction
+/// batch profile. It performs no approval, signing, or response publication.
+/// # Safety
+/// `input` must be readable for `len` bytes and cleared by the native caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seal_vault_begin_independent_batch_review_scan(
+    input: *const u8,
+    len: usize,
+) -> SealVaultScanResult {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if input.is_null() || len != PAYLOAD_BYTES {
+            return Err(SealNativeStatus::InvalidInput);
+        }
+        // SAFETY: The native caller borrows this fixed payload for the call.
+        let payload = unsafe { std::slice::from_raw_parts(input, len) };
+        native_api::with_owner(|owner| {
+            begin_review_scan(
+                owner,
+                payload,
+                SigningProfile::IndependentTransactionBatchV1,
+                Instant::now(),
+            )
+        })?
+    }))
+    .unwrap_or(Err(SealNativeStatus::Internal));
+    match result {
+        Ok(handle) => SealVaultScanResult {
+            status: SealNativeStatus::Ok,
+            handle,
+        },
+        Err(status) => SealVaultScanResult::failure(status),
+    }
+}
+
 /// Validates an authenticated payload without disclosing a viewing key.
 /// # Safety
 /// `input` must be readable for `len` bytes and cleared by the native caller.

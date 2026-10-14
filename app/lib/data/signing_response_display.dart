@@ -17,7 +17,7 @@ class SigningResponseDisplay {
   factory SigningResponseDisplay.fromReply(
     Map<String, dynamic>? value, {
     required String id,
-    required TransactionReview review,
+    required ReviewedOperation review,
   }) {
     final raw = value?['display'];
     if (!isPrivateOperationId(id) ||
@@ -36,7 +36,7 @@ class SigningResponseDisplay {
     final frames = <QrFrame>[];
     try {
       final source = jsonDecode(utf8.decode(owned));
-      const keys = {
+      const ordinaryKeys = {
         'ok',
         'kind',
         'protocolVersion',
@@ -47,22 +47,50 @@ class SigningResponseDisplay {
         'effectHash',
         'frames',
       };
-      final account = (review.fields['account_commitment'] as List)
-          .cast<int>()
-          .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
-          .join();
-      if (source is! Map<String, dynamic> ||
-          source.length != keys.length ||
-          !source.keys.every(keys.contains) ||
-          source['ok'] != true ||
-          source['kind'] != 'signingResponse' ||
-          source['protocolVersion'] is! int ||
-          source['protocolVersion'] != 1 ||
-          !isPrivateOperationId(source['requestId']) ||
-          source['accountCommitment'] != account ||
-          source['requestDigest'] != review.requestDigest ||
-          source['reviewHash'] != review.reviewHash ||
-          source['effectHash'] != review.effectHash) {
+      const batchKeys = {
+        'ok',
+        'kind',
+        'protocolVersion',
+        'profile',
+        'batchId',
+        'accountCommitment',
+        'batchDigest',
+        'reviewHash',
+        'itemCount',
+        'frames',
+      };
+      final valid = switch (review) {
+        TransactionReview review =>
+          source is Map<String, dynamic> &&
+              source.length == ordinaryKeys.length &&
+              source.keys.every(ordinaryKeys.contains) &&
+              source['ok'] == true &&
+              source['kind'] == 'signingResponse' &&
+              source['protocolVersion'] is int &&
+              source['protocolVersion'] == 1 &&
+              isPrivateOperationId(source['requestId']) &&
+              source['accountCommitment'] ==
+                  _accountCommitment(review.fields) &&
+              source['requestDigest'] == review.requestDigest &&
+              source['reviewHash'] == review.reviewHash &&
+              source['effectHash'] == review.effectHash,
+        IndependentBatchReview review =>
+          source is Map<String, dynamic> &&
+              source.length == batchKeys.length &&
+              source.keys.every(batchKeys.contains) &&
+              source['ok'] == true &&
+              source['kind'] == 'independentBatchResponse' &&
+              source['protocolVersion'] is int &&
+              source['protocolVersion'] == 1 &&
+              source['profile'] == IndependentBatchReview.profileName &&
+              source['batchId'] == review.batchIdHex &&
+              source['accountCommitment'] == review.accountCommitmentHex &&
+              source['batchDigest'] == review.batchDigest &&
+              source['reviewHash'] == review.reviewHash &&
+              source['itemCount'] is int &&
+              source['itemCount'] == review.items.length,
+      };
+      if (!valid) {
         throw const NativeFailure('invalid_response_display');
       }
       final rawFrames = source['frames'];
@@ -72,10 +100,10 @@ class SigningResponseDisplay {
       for (final value in rawFrames) {
         frames.add(QrFrame.fromNative(value));
       }
-      return SigningResponseDisplay._(
-        source['requestId'] as String,
-        List.unmodifiable(frames),
-      );
+      return SigningResponseDisplay._(switch (review) {
+        TransactionReview() => source['requestId'] as String,
+        IndependentBatchReview() => source['batchId'] as String,
+      }, List.unmodifiable(frames));
     } catch (_) {
       for (final frame in frames) {
         frame.close();
@@ -85,6 +113,12 @@ class SigningResponseDisplay {
       owned.fillRange(0, owned.length, 0);
     }
   }
+
+  static String _accountCommitment(Map<String, dynamic> fields) =>
+      (fields['account_commitment'] as List)
+          .cast<int>()
+          .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+          .join();
 
   void close() {
     if (_closed) return;

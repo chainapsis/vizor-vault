@@ -26,9 +26,15 @@ pub const MAX_CUMULATIVE_UR_BYTES: usize = 512 * 1024;
 pub const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
 pub const MAX_ACTION_SIGNATURES: usize = 16;
 pub const MAX_UFVK_BYTES: usize = 1024;
+pub const MIN_INDEPENDENT_BATCH_ITEMS: usize = 2;
+pub const MAX_INDEPENDENT_BATCH_ITEMS: usize = 4;
+pub const MAX_INDEPENDENT_BATCH_PCZT_BYTES: usize = MAX_PCZT_BYTES;
+pub const MAX_MONEY_ZAT: u64 = 2_100_000_000_000_000;
 
 const ACCOUNT_DOMAIN: &[u8] = b"zcash-offline-signer/account/v1";
 const REQUEST_DOMAIN: &[u8] = b"zcash-offline-signer/request/v1";
+const INDEPENDENT_BATCH_REQUEST_DOMAIN: &[u8] =
+    b"zcash-offline-signer/independent-batch/request/v1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -71,6 +77,9 @@ digest_type!(AccountCommitment);
 digest_type!(RequestDigest);
 digest_type!(ReviewHash);
 digest_type!(SeedFingerprint);
+digest_type!(BatchId);
+digest_type!(BatchDigest);
+digest_type!(EffectHash);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AccountCapabilities(pub u32);
@@ -245,10 +254,183 @@ impl SigningResponse {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndependentBatchRequestItem {
+    pub index: u32,
+    pub request_id: RequestId,
+    pczt: Vec<u8>,
+    pub request_digest: RequestDigest,
+    pub review_hash: ReviewHash,
+    pub effect_hash: EffectHash,
+    pub recipient_zat: u64,
+    pub fee_zat: u64,
+    pub total_debit_zat: u64,
+}
+
+impl IndependentBatchRequestItem {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        index: u32,
+        request_id: RequestId,
+        network: NetworkId,
+        account_commitment: AccountCommitment,
+        pczt: Vec<u8>,
+        review_hash: ReviewHash,
+        effect_hash: EffectHash,
+        recipient_zat: u64,
+        fee_zat: u64,
+        total_debit_zat: u64,
+    ) -> Result<Self, Error> {
+        validate_pczt(&pczt)?;
+        validate_item_amounts(recipient_zat, fee_zat, total_debit_zat)?;
+        let request_digest =
+            compute_request_digest(request_id, network, account_commitment, &pczt)?;
+        Ok(Self {
+            index,
+            request_id,
+            pczt,
+            request_digest,
+            review_hash,
+            effect_hash,
+            recipient_zat,
+            fee_zat,
+            total_debit_zat,
+        })
+    }
+
+    pub fn pczt(&self) -> &[u8] {
+        &self.pczt
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndependentBatchRequest {
+    pub batch_id: BatchId,
+    pub network: NetworkId,
+    pub account_commitment: AccountCommitment,
+    pub items: Vec<IndependentBatchRequestItem>,
+    pub total_recipient_zat: u64,
+    pub total_fee_zat: u64,
+    pub total_debit_zat: u64,
+    pub batch_digest: BatchDigest,
+}
+
+impl IndependentBatchRequest {
+    pub fn new(
+        batch_id: BatchId,
+        network: NetworkId,
+        account_commitment: AccountCommitment,
+        items: Vec<IndependentBatchRequestItem>,
+    ) -> Result<Self, Error> {
+        validate_batch_items(network, account_commitment, &items)?;
+        let (total_recipient_zat, total_fee_zat, total_debit_zat) = aggregate_item_amounts(&items)?;
+        let batch_digest = compute_independent_batch_digest(
+            batch_id,
+            network,
+            account_commitment,
+            &items,
+            total_recipient_zat,
+            total_fee_zat,
+            total_debit_zat,
+        )?;
+        Ok(Self {
+            batch_id,
+            network,
+            account_commitment,
+            items,
+            total_recipient_zat,
+            total_fee_zat,
+            total_debit_zat,
+            batch_digest,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndependentBatchResponseItem {
+    pub index: u32,
+    pub effect_hash: EffectHash,
+    pub response: SigningResponse,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndependentBatchResponse {
+    pub batch_id: BatchId,
+    pub account_commitment: AccountCommitment,
+    pub batch_digest: BatchDigest,
+    pub items: Vec<IndependentBatchResponseItem>,
+}
+
+impl IndependentBatchResponse {
+    pub fn new(
+        request: &IndependentBatchRequest,
+        items: Vec<IndependentBatchResponseItem>,
+    ) -> Result<Self, Error> {
+        let response = Self {
+            batch_id: request.batch_id,
+            account_commitment: request.account_commitment,
+            batch_digest: request.batch_digest,
+            items,
+        };
+        validate_batch_response_structure(&response)?;
+        response.verify_binding(request)?;
+        Ok(response)
+    }
+
+    pub fn verify_binding(&self, request: &IndependentBatchRequest) -> Result<(), Error> {
+        if self.batch_id != request.batch_id
+            || self.account_commitment != request.account_commitment
+            || self.batch_digest != request.batch_digest
+        {
+            return Err(Error::BatchBindingMismatch);
+        }
+        if self.items.len() != request.items.len() {
+            return Err(Error::BatchResponseItemCount {
+                expected: request.items.len(),
+                actual: self.items.len(),
+            });
+        }
+        for (index, (response_item, request_item)) in
+            self.items.iter().zip(&request.items).enumerate()
+        {
+            if response_item.index != index as u32 || request_item.index != index as u32 {
+                return Err(Error::NonCanonicalBatchItemOrder);
+            }
+            if response_item.effect_hash != request_item.effect_hash
+                || response_item.response.request_id != request_item.request_id
+                || response_item.response.account_commitment != request.account_commitment
+                || response_item.response.request_digest != request_item.request_digest
+                || response_item.response.review_hash != request_item.review_hash
+            {
+                return Err(Error::BatchItemBindingMismatch(index));
+            }
+        }
+        Ok(())
+    }
+
+    fn from_wire(
+        batch_id: BatchId,
+        account_commitment: AccountCommitment,
+        batch_digest: BatchDigest,
+        items: Vec<IndependentBatchResponseItem>,
+    ) -> Result<Self, Error> {
+        let response = Self {
+            batch_id,
+            account_commitment,
+            batch_digest,
+            items,
+        };
+        validate_batch_response_structure(&response)?;
+        Ok(response)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Message {
     AccountExport(AccountExport),
     SigningRequest(SigningRequest),
     SigningResponse(SigningResponse),
+    IndependentBatchRequest(IndependentBatchRequest),
+    IndependentBatchResponse(IndependentBatchResponse),
 }
 
 impl Message {
@@ -324,6 +506,55 @@ impl Message {
                         .map_err(|_| Error::CborEncode)?
                         .bytes(&signature.signature)
                         .map_err(|_| Error::CborEncode)?;
+                }
+            }
+            Self::IndependentBatchRequest(value) => {
+                encoder
+                    .array(10)
+                    .map_err(|_| Error::CborEncode)?
+                    .u8(PROTOCOL_VERSION)
+                    .map_err(|_| Error::CborEncode)?
+                    .u8(4)
+                    .map_err(|_| Error::CborEncode)?
+                    .bytes(value.batch_id.as_bytes())
+                    .map_err(|_| Error::CborEncode)?
+                    .u8(value.network as u8)
+                    .map_err(|_| Error::CborEncode)?
+                    .bytes(value.account_commitment.as_bytes())
+                    .map_err(|_| Error::CborEncode)?
+                    .array(value.items.len() as u64)
+                    .map_err(|_| Error::CborEncode)?;
+                for item in &value.items {
+                    encode_batch_request_item(&mut encoder, item)?;
+                }
+                encoder
+                    .u64(value.total_recipient_zat)
+                    .map_err(|_| Error::CborEncode)?
+                    .u64(value.total_fee_zat)
+                    .map_err(|_| Error::CborEncode)?
+                    .u64(value.total_debit_zat)
+                    .map_err(|_| Error::CborEncode)?
+                    .bytes(value.batch_digest.as_bytes())
+                    .map_err(|_| Error::CborEncode)?;
+            }
+            Self::IndependentBatchResponse(value) => {
+                encoder
+                    .array(6)
+                    .map_err(|_| Error::CborEncode)?
+                    .u8(PROTOCOL_VERSION)
+                    .map_err(|_| Error::CborEncode)?
+                    .u8(5)
+                    .map_err(|_| Error::CborEncode)?
+                    .bytes(value.batch_id.as_bytes())
+                    .map_err(|_| Error::CborEncode)?
+                    .bytes(value.account_commitment.as_bytes())
+                    .map_err(|_| Error::CborEncode)?
+                    .bytes(value.batch_digest.as_bytes())
+                    .map_err(|_| Error::CborEncode)?
+                    .array(value.items.len() as u64)
+                    .map_err(|_| Error::CborEncode)?;
+                for item in &value.items {
+                    encode_batch_response_item(&mut encoder, item)?;
                 }
             }
         }
@@ -416,7 +647,58 @@ impl Message {
                     signatures,
                 )?)
             }
-            1..=3 => return Err(Error::CborShape),
+            4 if length == 10 => {
+                let batch_id = BatchId(read_fixed::<32>(&mut decoder)?);
+                let network = NetworkId::try_from(decoder.u8().map_err(|_| Error::CborDecode)?)?;
+                let account_commitment = AccountCommitment(read_fixed::<32>(&mut decoder)?);
+                let count = read_batch_item_count(&mut decoder)?;
+                let mut items = Vec::with_capacity(count);
+                for _ in 0..count {
+                    items.push(decode_batch_request_item(
+                        &mut decoder,
+                        network,
+                        account_commitment,
+                    )?);
+                }
+                let claimed_recipient = decoder.u64().map_err(|_| Error::CborDecode)?;
+                let claimed_fee = decoder.u64().map_err(|_| Error::CborDecode)?;
+                let claimed_debit = decoder.u64().map_err(|_| Error::CborDecode)?;
+                let claimed_digest = BatchDigest(read_fixed::<32>(&mut decoder)?);
+                let request =
+                    IndependentBatchRequest::new(batch_id, network, account_commitment, items)?;
+                if (
+                    request.total_recipient_zat,
+                    request.total_fee_zat,
+                    request.total_debit_zat,
+                ) != (claimed_recipient, claimed_fee, claimed_debit)
+                {
+                    return Err(Error::BatchAmountMismatch);
+                }
+                if request.batch_digest != claimed_digest {
+                    return Err(Error::BatchDigestMismatch);
+                }
+                Self::IndependentBatchRequest(request)
+            }
+            5 if length == 6 => {
+                let batch_id = BatchId(read_fixed::<32>(&mut decoder)?);
+                let account_commitment = AccountCommitment(read_fixed::<32>(&mut decoder)?);
+                let batch_digest = BatchDigest(read_fixed::<32>(&mut decoder)?);
+                let count = read_batch_item_count(&mut decoder)?;
+                let mut items = Vec::with_capacity(count);
+                for _ in 0..count {
+                    items.push(decode_batch_response_item(
+                        &mut decoder,
+                        account_commitment,
+                    )?);
+                }
+                Self::IndependentBatchResponse(IndependentBatchResponse::from_wire(
+                    batch_id,
+                    account_commitment,
+                    batch_digest,
+                    items,
+                )?)
+            }
+            1..=5 => return Err(Error::CborShape),
             _ => return Err(Error::UnsupportedMessageKind(kind)),
         };
         if decoder.position() != bytes.len() {
@@ -472,9 +754,345 @@ impl Message {
                     }
                 }
             }
+            Self::IndependentBatchRequest(value) => {
+                let rebuilt = IndependentBatchRequest::new(
+                    value.batch_id,
+                    value.network,
+                    value.account_commitment,
+                    value.items.clone(),
+                )?;
+                if rebuilt.total_recipient_zat != value.total_recipient_zat
+                    || rebuilt.total_fee_zat != value.total_fee_zat
+                    || rebuilt.total_debit_zat != value.total_debit_zat
+                {
+                    return Err(Error::BatchAmountMismatch);
+                }
+                if rebuilt.batch_digest != value.batch_digest {
+                    return Err(Error::BatchDigestMismatch);
+                }
+            }
+            Self::IndependentBatchResponse(value) => {
+                validate_batch_response_structure(value)?;
+            }
         }
         Ok(())
     }
+}
+
+fn encode_batch_request_item(
+    encoder: &mut minicbor::Encoder<Vec<u8>>,
+    item: &IndependentBatchRequestItem,
+) -> Result<(), Error> {
+    encoder
+        .array(9)
+        .map_err(|_| Error::CborEncode)?
+        .u32(item.index)
+        .map_err(|_| Error::CborEncode)?
+        .bytes(item.request_id.as_bytes())
+        .map_err(|_| Error::CborEncode)?
+        .bytes(&item.pczt)
+        .map_err(|_| Error::CborEncode)?
+        .bytes(item.request_digest.as_bytes())
+        .map_err(|_| Error::CborEncode)?
+        .bytes(item.review_hash.as_bytes())
+        .map_err(|_| Error::CborEncode)?
+        .bytes(item.effect_hash.as_bytes())
+        .map_err(|_| Error::CborEncode)?
+        .u64(item.recipient_zat)
+        .map_err(|_| Error::CborEncode)?
+        .u64(item.fee_zat)
+        .map_err(|_| Error::CborEncode)?
+        .u64(item.total_debit_zat)
+        .map_err(|_| Error::CborEncode)?;
+    Ok(())
+}
+
+fn decode_batch_request_item(
+    decoder: &mut minicbor::Decoder<'_>,
+    network: NetworkId,
+    account_commitment: AccountCommitment,
+) -> Result<IndependentBatchRequestItem, Error> {
+    if decoder.array().map_err(|_| Error::CborDecode)? != Some(9) {
+        return Err(Error::CborShape);
+    }
+    let index = decoder.u32().map_err(|_| Error::CborDecode)?;
+    let request_id = RequestId(read_fixed::<32>(decoder)?);
+    let pczt = decoder.bytes().map_err(|_| Error::CborDecode)?.to_vec();
+    let claimed_request_digest = RequestDigest(read_fixed::<32>(decoder)?);
+    let review_hash = ReviewHash(read_fixed::<32>(decoder)?);
+    let effect_hash = EffectHash(read_fixed::<32>(decoder)?);
+    let recipient_zat = decoder.u64().map_err(|_| Error::CborDecode)?;
+    let fee_zat = decoder.u64().map_err(|_| Error::CborDecode)?;
+    let total_debit_zat = decoder.u64().map_err(|_| Error::CborDecode)?;
+    let item = IndependentBatchRequestItem::new(
+        index,
+        request_id,
+        network,
+        account_commitment,
+        pczt,
+        review_hash,
+        effect_hash,
+        recipient_zat,
+        fee_zat,
+        total_debit_zat,
+    )?;
+    if item.request_digest != claimed_request_digest {
+        return Err(Error::RequestDigestMismatch);
+    }
+    Ok(item)
+}
+
+fn encode_batch_response_item(
+    encoder: &mut minicbor::Encoder<Vec<u8>>,
+    item: &IndependentBatchResponseItem,
+) -> Result<(), Error> {
+    encoder
+        .array(6)
+        .map_err(|_| Error::CborEncode)?
+        .u32(item.index)
+        .map_err(|_| Error::CborEncode)?
+        .bytes(item.response.request_id.as_bytes())
+        .map_err(|_| Error::CborEncode)?
+        .bytes(item.response.request_digest.as_bytes())
+        .map_err(|_| Error::CborEncode)?
+        .bytes(item.response.review_hash.as_bytes())
+        .map_err(|_| Error::CborEncode)?
+        .bytes(item.effect_hash.as_bytes())
+        .map_err(|_| Error::CborEncode)?
+        .array(item.response.signatures.len() as u64)
+        .map_err(|_| Error::CborEncode)?;
+    for signature in &item.response.signatures {
+        encoder
+            .array(3)
+            .map_err(|_| Error::CborEncode)?
+            .u8(signature.pool as u8)
+            .map_err(|_| Error::CborEncode)?
+            .u32(signature.action_index)
+            .map_err(|_| Error::CborEncode)?
+            .bytes(&signature.signature)
+            .map_err(|_| Error::CborEncode)?;
+    }
+    Ok(())
+}
+
+fn decode_batch_response_item(
+    decoder: &mut minicbor::Decoder<'_>,
+    account_commitment: AccountCommitment,
+) -> Result<IndependentBatchResponseItem, Error> {
+    if decoder.array().map_err(|_| Error::CborDecode)? != Some(6) {
+        return Err(Error::CborShape);
+    }
+    let index = decoder.u32().map_err(|_| Error::CborDecode)?;
+    let request_id = RequestId(read_fixed::<32>(decoder)?);
+    let request_digest = RequestDigest(read_fixed::<32>(decoder)?);
+    let review_hash = ReviewHash(read_fixed::<32>(decoder)?);
+    let effect_hash = EffectHash(read_fixed::<32>(decoder)?);
+    let count = decoder
+        .array()
+        .map_err(|_| Error::CborDecode)?
+        .ok_or(Error::IndefiniteCbor)? as usize;
+    if count == 0 || count > MAX_ACTION_SIGNATURES {
+        return Err(Error::ActionSignatureCount(count));
+    }
+    let mut signatures = Vec::with_capacity(count);
+    for _ in 0..count {
+        if decoder.array().map_err(|_| Error::CborDecode)? != Some(3) {
+            return Err(Error::CborShape);
+        }
+        signatures.push(ActionSignature {
+            pool: PoolId::try_from(decoder.u8().map_err(|_| Error::CborDecode)?)?,
+            action_index: decoder.u32().map_err(|_| Error::CborDecode)?,
+            signature: read_fixed::<64>(decoder)?,
+        });
+    }
+    Ok(IndependentBatchResponseItem {
+        index,
+        effect_hash,
+        response: SigningResponse::new(
+            request_id,
+            account_commitment,
+            request_digest,
+            review_hash,
+            signatures,
+        )?,
+    })
+}
+
+fn read_batch_item_count(decoder: &mut minicbor::Decoder<'_>) -> Result<usize, Error> {
+    let count = decoder
+        .array()
+        .map_err(|_| Error::CborDecode)?
+        .ok_or(Error::IndefiniteCbor)? as usize;
+    validate_batch_item_count(count)?;
+    Ok(count)
+}
+
+fn validate_batch_item_count(count: usize) -> Result<(), Error> {
+    if !(MIN_INDEPENDENT_BATCH_ITEMS..=MAX_INDEPENDENT_BATCH_ITEMS).contains(&count) {
+        return Err(Error::IndependentBatchItemCount(count));
+    }
+    Ok(())
+}
+
+fn validate_item_amounts(
+    recipient_zat: u64,
+    fee_zat: u64,
+    total_debit_zat: u64,
+) -> Result<(), Error> {
+    if recipient_zat > MAX_MONEY_ZAT
+        || fee_zat > MAX_MONEY_ZAT
+        || total_debit_zat > MAX_MONEY_ZAT
+        || recipient_zat.checked_add(fee_zat) != Some(total_debit_zat)
+    {
+        return Err(Error::BatchAmountMismatch);
+    }
+    Ok(())
+}
+
+fn validate_batch_items(
+    network: NetworkId,
+    account_commitment: AccountCommitment,
+    items: &[IndependentBatchRequestItem],
+) -> Result<(), Error> {
+    validate_batch_item_count(items.len())?;
+    let mut total_pczt_bytes = 0_usize;
+    let mut request_ids = HashSet::with_capacity(items.len());
+    let mut request_digests = HashSet::with_capacity(items.len());
+    let mut effect_hashes = HashSet::with_capacity(items.len());
+    let mut exact_pczts = HashSet::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        if item.index != index as u32 {
+            return Err(Error::NonCanonicalBatchItemOrder);
+        }
+        validate_pczt(&item.pczt)?;
+        validate_item_amounts(item.recipient_zat, item.fee_zat, item.total_debit_zat)?;
+        if compute_request_digest(item.request_id, network, account_commitment, &item.pczt)?
+            != item.request_digest
+        {
+            return Err(Error::RequestDigestMismatch);
+        }
+        total_pczt_bytes = total_pczt_bytes
+            .checked_add(item.pczt.len())
+            .ok_or(Error::IndependentBatchPcztBytes(usize::MAX))?;
+        if !request_ids.insert(item.request_id)
+            || !request_digests.insert(item.request_digest)
+            || !effect_hashes.insert(item.effect_hash)
+            || !exact_pczts.insert(item.pczt.as_slice())
+        {
+            return Err(Error::DuplicateBatchItem);
+        }
+    }
+    if total_pczt_bytes > MAX_INDEPENDENT_BATCH_PCZT_BYTES {
+        return Err(Error::IndependentBatchPcztBytes(total_pczt_bytes));
+    }
+    Ok(())
+}
+
+fn aggregate_item_amounts(items: &[IndependentBatchRequestItem]) -> Result<(u64, u64, u64), Error> {
+    let mut recipient = 0_u64;
+    let mut fee = 0_u64;
+    let mut debit = 0_u64;
+    for item in items {
+        recipient = recipient
+            .checked_add(item.recipient_zat)
+            .filter(|value| *value <= MAX_MONEY_ZAT)
+            .ok_or(Error::BatchAmountMismatch)?;
+        fee = fee
+            .checked_add(item.fee_zat)
+            .filter(|value| *value <= MAX_MONEY_ZAT)
+            .ok_or(Error::BatchAmountMismatch)?;
+        debit = debit
+            .checked_add(item.total_debit_zat)
+            .filter(|value| *value <= MAX_MONEY_ZAT)
+            .ok_or(Error::BatchAmountMismatch)?;
+    }
+    if recipient.checked_add(fee) != Some(debit) {
+        return Err(Error::BatchAmountMismatch);
+    }
+    Ok((recipient, fee, debit))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_independent_batch_digest(
+    batch_id: BatchId,
+    network: NetworkId,
+    account_commitment: AccountCommitment,
+    items: &[IndependentBatchRequestItem],
+    total_recipient_zat: u64,
+    total_fee_zat: u64,
+    total_debit_zat: u64,
+) -> Result<BatchDigest, Error> {
+    let mut encoder = minicbor::Encoder::new(Vec::new());
+    encoder
+        .array(8)
+        .map_err(|_| Error::CborEncode)?
+        .u8(PROTOCOL_VERSION)
+        .map_err(|_| Error::CborEncode)?
+        .bytes(batch_id.as_bytes())
+        .map_err(|_| Error::CborEncode)?
+        .u8(network as u8)
+        .map_err(|_| Error::CborEncode)?
+        .bytes(account_commitment.as_bytes())
+        .map_err(|_| Error::CborEncode)?
+        .array(items.len() as u64)
+        .map_err(|_| Error::CborEncode)?;
+    for item in items {
+        encode_batch_request_item(&mut encoder, item)?;
+    }
+    encoder
+        .u64(total_recipient_zat)
+        .map_err(|_| Error::CborEncode)?
+        .u64(total_fee_zat)
+        .map_err(|_| Error::CborEncode)?
+        .u64(total_debit_zat)
+        .map_err(|_| Error::CborEncode)?;
+    Ok(BatchDigest(domain_hash(
+        INDEPENDENT_BATCH_REQUEST_DOMAIN,
+        &encoder.into_writer(),
+    )))
+}
+
+fn validate_signing_response(response: &SigningResponse) -> Result<(), Error> {
+    if response.signatures.is_empty() || response.signatures.len() > MAX_ACTION_SIGNATURES {
+        return Err(Error::ActionSignatureCount(response.signatures.len()));
+    }
+    for pair in response.signatures.windows(2) {
+        let left = (pair[0].pool as u8, pair[0].action_index);
+        let right = (pair[1].pool as u8, pair[1].action_index);
+        if left == right {
+            return Err(Error::DuplicateActionSignature {
+                pool: pair[0].pool,
+                action_index: pair[0].action_index,
+            });
+        }
+        if left > right {
+            return Err(Error::NonCanonicalActionOrder);
+        }
+    }
+    Ok(())
+}
+
+fn validate_batch_response_structure(response: &IndependentBatchResponse) -> Result<(), Error> {
+    validate_batch_item_count(response.items.len())?;
+    let mut request_ids = HashSet::with_capacity(response.items.len());
+    let mut request_digests = HashSet::with_capacity(response.items.len());
+    let mut effect_hashes = HashSet::with_capacity(response.items.len());
+    for (index, item) in response.items.iter().enumerate() {
+        if item.index != index as u32 {
+            return Err(Error::NonCanonicalBatchItemOrder);
+        }
+        validate_signing_response(&item.response)?;
+        if item.response.account_commitment != response.account_commitment {
+            return Err(Error::BatchItemBindingMismatch(index));
+        }
+        if !request_ids.insert(item.response.request_id)
+            || !request_digests.insert(item.response.request_digest)
+            || !effect_hashes.insert(item.effect_hash)
+        {
+            return Err(Error::DuplicateBatchItem);
+        }
+    }
+    Ok(())
 }
 
 pub fn compute_account_commitment(
@@ -959,6 +1577,15 @@ pub enum Error {
     ActionSignatureCount(usize),
     DuplicateActionSignature { pool: PoolId, action_index: u32 },
     NonCanonicalActionOrder,
+    IndependentBatchItemCount(usize),
+    IndependentBatchPcztBytes(usize),
+    NonCanonicalBatchItemOrder,
+    DuplicateBatchItem,
+    BatchAmountMismatch,
+    BatchDigestMismatch,
+    BatchBindingMismatch,
+    BatchItemBindingMismatch(usize),
+    BatchResponseItemCount { expected: usize, actual: usize },
     UrEncode,
     EncoderExhausted,
     InvalidUrType,

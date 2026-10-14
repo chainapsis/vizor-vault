@@ -4,10 +4,12 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/native_service.dart';
 import 'package:seal/data/review_scan_service.dart';
+import 'package:seal/data/review.dart';
 import 'package:seal/data/signing_response_display.dart';
 import 'package:seal/ui/request_controller.dart';
 
 import 'support/request_fakes.dart';
+import 'support/independent_batch_fakes.dart';
 
 Future<void> settle() => Future<void>.delayed(Duration.zero);
 
@@ -63,6 +65,33 @@ void main() {
     expect(service.cancellations, [id]);
     expect(service.acknowledgements, [id]);
     expect(controller.phase, RequestPhase.idle);
+  });
+
+  test('independent batch profile retains one parent owner through complete approval', () async {
+    controller.selectProfile(ReviewScanProfile.independentTransactionBatchV1);
+    await controller.start();
+    final id = controller.operationId!;
+    final handle = controller.scanHandle!;
+    final result = independentBatchReview()..['handle'] = handle;
+    controller.acceptCameraResult(id, handle, result);
+
+    expect(service.startProfiles, [
+      ReviewScanProfile.independentTransactionBatchV1,
+    ]);
+    expect(
+      controller.operationProfile,
+      ReviewScanProfile.independentTransactionBatchV1,
+    );
+    expect(controller.review, isA<IndependentBatchReview>());
+    expect(controller.canApprove, isTrue);
+
+    await controller.approve();
+    expect(service.approvals, [id]);
+    expect(controller.phase, RequestPhase.responded);
+    expect(
+      controller.response?.requestId,
+      (controller.review! as IndependentBatchReview).batchIdHex,
+    );
   });
 
   test(
@@ -357,7 +386,7 @@ void main() {
       final handle = controller.scanHandle!;
       final original = requestReviewFixture(handle);
       controller.acceptCameraResult(id, handle, original);
-      final reviewed = controller.review!;
+      final reviewed = controller.review! as TransactionReview;
       final amount = reviewed.external['amount_zat'];
       original['review']['external']['amount_zat'] = 1;
       expect(reviewed.external['amount_zat'], amount);
@@ -467,9 +496,10 @@ void main() {
       fields['external']['memo_kind'] = 'arbitrary';
       controller.acceptCameraResult(id, handle, value);
       expect(controller.phase, RequestPhase.reviewing);
-      expect(controller.review!.memoText, 'Binary memo');
-      expect(controller.review!.external['action_index'], 1);
-      expect(controller.review!.change['action_index'], 0);
+      final review = controller.review! as TransactionReview;
+      expect(review.memoText, 'Binary memo');
+      expect(review.external['action_index'], 1);
+      expect(review.change['action_index'], 0);
     },
   );
 

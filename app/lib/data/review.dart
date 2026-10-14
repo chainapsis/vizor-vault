@@ -1,6 +1,16 @@
 import 'dart:convert';
 
-class TransactionReview {
+sealed class ReviewedOperation {
+  String get handle;
+  String get reviewHash;
+}
+
+ReviewedOperation reviewedOperationFromNative(Map<String, dynamic> response) =>
+    response['profile'] == IndependentBatchReview.profileName
+    ? IndependentBatchReview.fromNative(response)
+    : TransactionReview.fromNative(response);
+
+class TransactionReview implements ReviewedOperation {
   factory TransactionReview.fromNative(Map<String, dynamic> response) {
     try {
       final multiple = response['profile'] == 'multiple_recipient_v1';
@@ -126,8 +136,29 @@ class TransactionReview {
   }
 
   void _validateOrdinary() {
-    if (!_integer(fields['action_count'], 2) || fields['action_count'] != 2) {
+    _validateOrdinaryFields(fields);
+  }
+
+  static void _validateOrdinaryFields(Map<String, dynamic> fields) {
+    if (fields.length != _ordinaryKeys.length ||
+        !fields.keys.every(_ordinaryKeys.contains) ||
+        fields['network'] != 'testnet' ||
+        fields['pool'] != 'ironwood' ||
+        !_bytes(fields['account_commitment'], 32) ||
+        !_integer(fields['transaction_version'], 6) ||
+        fields['transaction_version'] != 6 ||
+        !_integer(fields['consensus_branch_id'], 0xffffffff) ||
+        fields['consensus_branch_id'] != 0x37a5165b ||
+        !_integer(fields['expiry_height'], 0xffffffff) ||
+        !_integer(fields['fee_zat'], maximumMoney) ||
+        !_integer(fields['action_count'], 2) ||
+        fields['action_count'] != 2) {
       throw const FormatException('Invalid native review');
+    }
+    final external = fields['external'];
+    final change = fields['change'];
+    if (external is! Map<String, dynamic> || change is! Map<String, dynamic>) {
+      throw const FormatException('Invalid native output');
     }
     _validateOutput(external, maximumActionIndex: 1);
     _validateOutput(change, maximumActionIndex: 1);
@@ -135,14 +166,15 @@ class TransactionReview {
         change['memo_kind'] != 'empty') {
       throw const FormatException('Invalid native output topology');
     }
-    final inputTotal = _validateInputs(maximumActionIndex: 1);
-    final debit = (external['amount_zat'] as int) + feeZat;
+    final inputTotal = _validateInputs(fields, maximumActionIndex: 1);
+    final fee = fields['fee_zat'] as int;
+    final debit = (external['amount_zat'] as int) + fee;
     if (debit > maximumMoney ||
         inputTotal > maximumMoney ||
         inputTotal != debit + (change['amount_zat'] as int)) {
       throw const FormatException('Invalid native value summary');
     }
-    memoText;
+    _memoText(external);
   }
 
   void _validateMultipleRecipient() {
@@ -178,7 +210,10 @@ class TransactionReview {
         change['memo_kind'] != 'empty') {
       throw const FormatException('Invalid native output topology');
     }
-    final inputTotal = _validateInputs(maximumActionIndex: actionCount - 1);
+    final inputTotal = _validateInputs(
+      fields,
+      maximumActionIndex: actionCount - 1,
+    );
     final recipientTotal = fields['recipient_total_zat'] as int;
     final totalDebit = fields['total_debit_zat'] as int;
     if (computedRecipientTotal > maximumMoney ||
@@ -191,7 +226,10 @@ class TransactionReview {
     }
   }
 
-  int _validateInputs({required int maximumActionIndex}) {
+  static int _validateInputs(
+    Map<String, dynamic> fields, {
+    required int maximumActionIndex,
+  }) {
     final inputs = fields['inputs'];
     if (inputs is! List || inputs.length != 1) {
       throw const FormatException('Invalid native inputs');
@@ -265,7 +303,9 @@ class TransactionReview {
       value.length == length &&
       value.every((byte) => _integer(byte, 255));
 
+  @override
   final String handle;
+  @override
   final String reviewHash;
   final String requestDigest;
   final String effectHash;
@@ -288,6 +328,229 @@ class TransactionReview {
   String recipientMemoText(int index) => _memoText(recipients[index]);
 }
 
+class IndependentBatchItemReview {
+  IndependentBatchItemReview._({
+    required this.index,
+    required this.requestId,
+    required this.requestDigest,
+    required this.reviewHash,
+    required this.effectHash,
+    required this.fields,
+  });
+
+  final int index;
+  final List<int> requestId;
+  final List<int> requestDigest;
+  final List<int> reviewHash;
+  final List<int> effectHash;
+  final Map<String, dynamic> fields;
+
+  Map<String, dynamic> get external =>
+      fields['external'] as Map<String, dynamic>;
+  Map<String, dynamic> get change => fields['change'] as Map<String, dynamic>;
+  List<Map<String, dynamic>> get inputs => List.unmodifiable(
+    (fields['inputs'] as List).cast<Map<String, dynamic>>(),
+  );
+  int get feeZat => fields['fee_zat'] as int;
+  int get recipientZat => external['amount_zat'] as int;
+  int get totalDebitZat => recipientZat + feeZat;
+  int get expiryHeight => fields['expiry_height'] as int;
+  String get memoText => _memoText(external);
+  String get memoHex => _memoHex(external);
+  String get requestIdHex => _hex(requestId);
+  String get requestDigestHex => _hex(requestDigest);
+  String get reviewHashHex => _hex(reviewHash);
+  String get effectHashHex => _hex(effectHash);
+}
+
+class IndependentBatchReview implements ReviewedOperation {
+  factory IndependentBatchReview.fromNative(Map<String, dynamic> response) {
+    try {
+      const envelopeKeys = {
+        'ok',
+        'profile',
+        'handle',
+        'batchDigest',
+        'reviewHash',
+        'review',
+      };
+      final handle = response['handle'];
+      final batchDigest = response['batchDigest'];
+      final reviewHash = response['reviewHash'];
+      final fields = _freezeJson(response['review']);
+      if (response.length != envelopeKeys.length ||
+          !response.keys.every(envelopeKeys.contains) ||
+          response['ok'] != true ||
+          response['profile'] != profileName ||
+          handle is! String ||
+          batchDigest is! String ||
+          reviewHash is! String ||
+          fields is! Map<String, dynamic>) {
+        throw const FormatException('Invalid native batch envelope');
+      }
+      return IndependentBatchReview._(
+        handle: handle,
+        batchDigest: batchDigest,
+        reviewHash: reviewHash,
+        fields: fields,
+      );
+    } on FormatException {
+      rethrow;
+    } catch (_) {
+      throw const FormatException('Invalid native batch review');
+    }
+  }
+
+  IndependentBatchReview._({
+    required this.handle,
+    required this.batchDigest,
+    required this.reviewHash,
+    required this.fields,
+  }) {
+    if (!_hex64(handle) || !_hex64(batchDigest) || !_hex64(reviewHash)) {
+      throw const FormatException('Invalid native batch binding');
+    }
+    _validatePresentation();
+  }
+
+  static const profileName = 'independent_transaction_batch_v1';
+  static const _reviewKeys = {
+    'network',
+    'account_commitment',
+    'batch_id',
+    'batch_digest',
+    'items',
+    'total_recipient_zat',
+    'total_fee_zat',
+    'total_debit_zat',
+  };
+  static const _itemKeys = {
+    'index',
+    'request_id',
+    'request_digest',
+    'review_hash',
+    'effect_hash',
+    'review',
+  };
+
+  @override
+  final String handle;
+  final String batchDigest;
+  @override
+  final String reviewHash;
+  final Map<String, dynamic> fields;
+  late final List<IndependentBatchItemReview> items;
+
+  int get totalRecipientZat => fields['total_recipient_zat'] as int;
+  int get totalFeeZat => fields['total_fee_zat'] as int;
+  int get totalDebitZat => fields['total_debit_zat'] as int;
+  String get batchIdHex => _hex((fields['batch_id'] as List).cast<int>());
+  String get accountCommitmentHex =>
+      _hex((fields['account_commitment'] as List).cast<int>());
+
+  void _validatePresentation() {
+    final rawItems = fields['items'];
+    if (fields.length != _reviewKeys.length ||
+        !fields.keys.every(_reviewKeys.contains) ||
+        fields['network'] != 'testnet' ||
+        !TransactionReview._bytes(fields['account_commitment'], 32) ||
+        !TransactionReview._bytes(fields['batch_id'], 32) ||
+        !TransactionReview._bytes(fields['batch_digest'], 32) ||
+        _hex((fields['batch_digest'] as List).cast<int>()) != batchDigest ||
+        rawItems is! List ||
+        rawItems.length < 2 ||
+        rawItems.length > 4 ||
+        !TransactionReview._integer(
+          fields['total_recipient_zat'],
+          TransactionReview.maximumMoney,
+        ) ||
+        !TransactionReview._integer(
+          fields['total_fee_zat'],
+          TransactionReview.maximumMoney,
+        ) ||
+        !TransactionReview._integer(
+          fields['total_debit_zat'],
+          TransactionReview.maximumMoney,
+        )) {
+      throw const FormatException('Invalid native batch review');
+    }
+
+    final parentAccount = (fields['account_commitment'] as List).cast<int>();
+    final seenRequestIds = <String>{};
+    final seenRequestDigests = <String>{};
+    final seenReviewHashes = <String>{};
+    final seenEffectHashes = <String>{};
+    final seenNullifiers = <String>{};
+    final parsed = <IndependentBatchItemReview>[];
+    var recipientTotal = 0;
+    var feeTotal = 0;
+    var debitTotal = 0;
+    for (var index = 0; index < rawItems.length; index++) {
+      final raw = rawItems[index];
+      if (raw is! Map<String, dynamic> ||
+          raw.length != _itemKeys.length ||
+          !raw.keys.every(_itemKeys.contains) ||
+          raw['index'] != index ||
+          !TransactionReview._bytes(raw['request_id'], 32) ||
+          !TransactionReview._bytes(raw['request_digest'], 32) ||
+          !TransactionReview._bytes(raw['review_hash'], 32) ||
+          !TransactionReview._bytes(raw['effect_hash'], 32) ||
+          raw['review'] is! Map<String, dynamic>) {
+        throw const FormatException('Invalid native batch item');
+      }
+      final ordinary = raw['review'] as Map<String, dynamic>;
+      TransactionReview._validateOrdinaryFields(ordinary);
+      if (!(ordinary['account_commitment'] as List).indexed.every(
+            (entry) => parentAccount[entry.$1] == entry.$2,
+          ) ||
+          ordinary['network'] != fields['network']) {
+        throw const FormatException('Invalid native batch account');
+      }
+      final requestId = (raw['request_id'] as List).cast<int>();
+      final requestDigest = (raw['request_digest'] as List).cast<int>();
+      final itemReviewHash = (raw['review_hash'] as List).cast<int>();
+      final effectHash = (raw['effect_hash'] as List).cast<int>();
+      if (!seenRequestIds.add(_hex(requestId)) ||
+          !seenRequestDigests.add(_hex(requestDigest)) ||
+          !seenReviewHashes.add(_hex(itemReviewHash)) ||
+          !seenEffectHashes.add(_hex(effectHash))) {
+        throw const FormatException('Duplicate native batch binding');
+      }
+      for (final input in ordinary['inputs'] as List) {
+        if (!seenNullifiers.add(
+          _hex((input as Map)['nullifier'] as List<dynamic>),
+        )) {
+          throw const FormatException('Conflicting native batch input');
+        }
+      }
+      final item = IndependentBatchItemReview._(
+        index: index,
+        requestId: List<int>.unmodifiable(requestId),
+        requestDigest: List<int>.unmodifiable(requestDigest),
+        reviewHash: List<int>.unmodifiable(itemReviewHash),
+        effectHash: List<int>.unmodifiable(effectHash),
+        fields: ordinary,
+      );
+      recipientTotal += item.recipientZat;
+      feeTotal += item.feeZat;
+      debitTotal += item.totalDebitZat;
+      if (recipientTotal > TransactionReview.maximumMoney ||
+          feeTotal > TransactionReview.maximumMoney ||
+          debitTotal > TransactionReview.maximumMoney) {
+        throw const FormatException('Invalid native batch value summary');
+      }
+      parsed.add(item);
+    }
+    if (recipientTotal != totalRecipientZat ||
+        feeTotal != totalFeeZat ||
+        debitTotal != totalDebitZat ||
+        totalDebitZat != totalRecipientZat + totalFeeZat) {
+      throw const FormatException('Invalid native batch value summary');
+    }
+    items = List.unmodifiable(parsed);
+  }
+}
+
 List<int> _memo(Map<String, dynamic> output) =>
     List<int>.unmodifiable((output['memo'] as List<dynamic>).cast<int>());
 String _memoHex(Map<String, dynamic> output) =>
@@ -301,6 +564,10 @@ String _memoText(Map<String, dynamic> output) {
   }
   return escapeControls(utf8.decode(bytes));
 }
+
+bool _hex64(String value) => RegExp(r'^[0-9a-f]{64}$').hasMatch(value);
+String _hex(Iterable<dynamic> bytes) =>
+    bytes.map((byte) => (byte as int).toRadixString(16).padLeft(2, '0')).join();
 
 Object? _freezeJson(Object? value) {
   if (value is Map<String, dynamic>) {

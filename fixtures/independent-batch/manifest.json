@@ -1,0 +1,155 @@
+{
+  "activation": {
+    "companion_mobile": "closed",
+    "signer_mobile": "closed"
+  },
+  "amounts_zat": {
+    "debit_total": 680000,
+    "fee_each": 10000,
+    "fee_total": 30000,
+    "recipient_total": 650000,
+    "recipients": [
+      200000,
+      350000,
+      100000
+    ]
+  },
+  "artifacts": {
+    "account-export.cbor": {
+      "bytes": 591,
+      "sha256": "2f2b8969ccd1207e6a4499541b22e36566d29964ccb54f8b919bc0f1b1c32a3f"
+    },
+    "item-0-base.pczt": {
+      "bytes": 4759,
+      "sha256": "3967360329067ed78ec8ef18076f407584d9fb921c5d77c43946f3a619287ea2"
+    },
+    "item-0-final.tx": {
+      "bytes": 9166,
+      "sha256": "b782a143e0c3dc9ef5a810a3122a551051c4c07aac8e9adddab9a95372d94cbc"
+    },
+    "item-0-proven.pczt": {
+      "bytes": 12025,
+      "sha256": "37ddc39ce434a347fcc1c262c317a6f63f99136bce789a0915a7484526e83401"
+    },
+    "item-0-review.json": {
+      "bytes": 12126,
+      "sha256": "fbeee2f55848a303e3917b7f68fcee37e792c73ca7e218f00cbba0f298cb5d17"
+    },
+    "item-0-signer.pczt": {
+      "bytes": 1336,
+      "sha256": "61aad49c4b2d00c3b0e25d9cc0c338a33ad05ffa223ea4498bfcaa0d2f860274"
+    },
+    "item-1-base.pczt": {
+      "bytes": 4759,
+      "sha256": "51c8c8aaa903048a411ae789701e968de0b77a81b738f68fbf742ede7adf41b3"
+    },
+    "item-1-final.tx": {
+      "bytes": 9166,
+      "sha256": "91e1f5f72a3ad07e44466adbbecbcdcc3bf4388a345cb8ab61ed99edcbf48179"
+    },
+    "item-1-proven.pczt": {
+      "bytes": 12025,
+      "sha256": "74f99c0bf2485e2daa366e492e4c3c2e3304374d699f631b988c01f0f5268450"
+    },
+    "item-1-review.json": {
+      "bytes": 12137,
+      "sha256": "65c6f6be8b41588167a05bc1d21f16e088ccbd13959ab6a2e061210cf445457d"
+    },
+    "item-1-signer.pczt": {
+      "bytes": 1336,
+      "sha256": "4d7f56f25303ad72199c31c02d391102b67836e47bacb19ef16e53b2d7325878"
+    },
+    "item-2-base.pczt": {
+      "bytes": 4759,
+      "sha256": "836e8fc840b3ce2f87d45fd9da5b2b407fb3146c30bdbf3c88e0518461b2de54"
+    },
+    "item-2-final.tx": {
+      "bytes": 9166,
+      "sha256": "1644cf0ccf3df9efbfcf2e100422e9480b970b4a7eb32a331bf12b5b73a18a03"
+    },
+    "item-2-proven.pczt": {
+      "bytes": 12025,
+      "sha256": "a59ff7f57ada1f9d8fca9e0c767238ebc6021acb66dee5cb5936835364147c3c"
+    },
+    "item-2-review.json": {
+      "bytes": 12142,
+      "sha256": "8aadb42ec5282177ee226913449e18382f89c65e35077e607a19ed9f5cae4dac"
+    },
+    "item-2-signer.pczt": {
+      "bytes": 1336,
+      "sha256": "deb6167dd55f06e4bf7380bd694e5dd66115023706440b4207eb0e1391972e56"
+    },
+    "negative/conflicting-input-request.cbor": {
+      "bytes": 3120,
+      "sha256": "5d914885a18a6e0e13294ab16a8adfbbc2b5463aa019525497794a331736b49d"
+    },
+    "negative/conflicting-input.json": {
+      "bytes": 313,
+      "sha256": "7a55d5d1c73e2970ede153dc819006f846386036a74e2d97ad3a0948e6aaa973"
+    },
+    "negative/foreign-item-response.cbor": {
+      "bytes": 730,
+      "sha256": "3ab4bd1729e9fb56bd6923d7043548180525e8b3469aafde36180b15fdeae797"
+    },
+    "negative/foreign-item-response.json": {
+      "bytes": 262,
+      "sha256": "564f820f70c77873a3abefca7dbc706409bf17c9d9e4b9a87f63822c06d545b7"
+    },
+    "negative/partial-response.cbor": {
+      "bytes": 522,
+      "sha256": "0d75614d649f47d5fa3e50708178c8095a771d1297d370ddc62aaf95a0d1e38f"
+    },
+    "negative/partial-response.json": {
+      "bytes": 249,
+      "sha256": "ed9fcb66ec7aa3c0f4d7b83caa0740b9db979dea4a15511e79f2dc453e0d9cab"
+    },
+    "request.cbor": {
+      "bytes": 4590,
+      "sha256": "d96b53e8fe661b9929ad61cb40cf50a6c6a6c779091ef5badbd20fb92214ad9d"
+    },
+    "response.cbor": {
+      "bytes": 730,
+      "sha256": "c5abfd148dd9df276a359220c042cae2dcced8d2fce3410c47bf2bb3ed4ddbd2"
+    }
+  },
+  "bindings": {
+    "account_commitment": "1ac711e8b18a07918b957676baa0c5c8b6eeb43f617fdd9d7233d556fffa8dc7",
+    "batch_digest": "794d85d5e5950a7d728fa690870b8650738a795b5a8fc77dc81ab2cf8461d2eb",
+    "effect_hashes": [
+      "a8faf4718c3da566a51eec02e02aa3f2154355efbd8e42875d4dc845257c8ca3",
+      "73a0d0b042ee0431595e1883187ccdd83fcb60697348972b847abd2aaec1cd7c",
+      "08fc8f7ded1246964a6931fe75dc4837aa959e9ba8244f2e545c2af7e791b469"
+    ],
+    "request_digests": [
+      "9e604ad8c19f912366140e0ee2c27a9c71d64f5986f96ea8d6fbfe36e2cac17b",
+      "c2a0bd0ac522e11aa14850ac096609b430ff4e697b098ed71920221c37a22980",
+      "7779be96ef357a2220a3563dd2edc5237ad96930ec72e5eece4d2f633f318b52"
+    ],
+    "review_hashes": [
+      "9319fa34ee7dfd5c603b300a851a4f8147a4e7f53b50484546a8fef8c3eae98b",
+      "8d41a70b58305e7b35a247a2297a0059508a5cfc576ab5af704d65616e47a208",
+      "df52948c4e3ebd96fc05f18bc2553b399f4ff8de807866211f1ad973fe345fff"
+    ]
+  },
+  "host_verification": {
+    "all_or_nothing": "the complete response set and all ordinary item reviews are checked before any finalized transaction vector is returned",
+    "conflicting_spends": "derived nullifiers must be unique across items",
+    "distinct_real_inputs": "three independently built owned notes with distinct derived nullifiers",
+    "submission_atomicity": "not claimed; broadcast outcomes remain independent"
+  },
+  "profile": "independent_transaction_batch_v1",
+  "schema": "seal-independent-transaction-batch-host-vector-v1",
+  "synthetic_only": true,
+  "synthetic_seed_public": true,
+  "transport": {
+    "aggregate_pczt_cap_bytes": 65536,
+    "envelope_cap_bytes": 71680,
+    "fixture_items": 3,
+    "physical_qr_measurement": "pending",
+    "request_default_fragment_count": 6,
+    "request_kind": 4,
+    "response_default_fragment_count": 1,
+    "response_kind": 5,
+    "software_item_cap": 4
+  }
+}

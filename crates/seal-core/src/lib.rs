@@ -5,6 +5,7 @@
 //! proving, finalization, or broadcast dependency.
 
 mod bounded;
+pub mod independent_batch;
 pub mod multiple_recipient;
 
 use orchard::{

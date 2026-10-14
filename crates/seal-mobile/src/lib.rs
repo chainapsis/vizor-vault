@@ -14,16 +14,17 @@ pub use address_api::{
     seal_vault_verify_address,
 };
 pub use native_api::{
-    SealNativeBinding, SealNativeDisplayResult, SealNativeFinishResult, SealNativeLeaseResult,
-    SealNativeStatus, SealNativeToken, seal_native_abort, seal_native_begin,
-    seal_native_cancel_handle, seal_native_finish, seal_native_render_response, seal_native_status,
+    SealNativeBatchBinding, SealNativeBinding, SealNativeDisplayResult, SealNativeFinishResult,
+    SealNativeLeaseResult, SealNativeStatus, SealNativeToken, seal_native_abort, seal_native_begin,
+    seal_native_begin_independent_batch, seal_native_cancel_handle, seal_native_finish,
+    seal_native_render_response, seal_native_status,
 };
 pub use phrase_api::{SealPhraseBeginResult, seal_phrase_reveal_begin, seal_vault_reveal_phrase};
 pub use vault_api::{
-    SealVaultScanResult, seal_vault_abort, seal_vault_begin_multiple_recipient_review_scan,
-    seal_vault_begin_review_scan, seal_vault_challenge, seal_vault_confirm, seal_vault_create,
-    seal_vault_dictionary, seal_vault_export, seal_vault_restore, seal_vault_validate,
-    seal_vault_words,
+    SealVaultScanResult, seal_vault_abort, seal_vault_begin_independent_batch_review_scan,
+    seal_vault_begin_multiple_recipient_review_scan, seal_vault_begin_review_scan,
+    seal_vault_challenge, seal_vault_confirm, seal_vault_create, seal_vault_dictionary,
+    seal_vault_export, seal_vault_restore, seal_vault_validate, seal_vault_words,
 };
 
 use std::{
@@ -33,6 +34,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use seal_core::independent_batch::{
+    IndependentBatchPolicy, IndependentBatchReview, ValidatedIndependentBatchRequest,
+    validate_independent_batch_request,
+};
 use seal_core::multiple_recipient::{
     MultipleRecipientPolicy, MultipleRecipientReview, ValidatedMultipleRecipientRequest,
     validate_multiple_recipient_signing_request,
@@ -94,12 +99,14 @@ struct PendingSession {
 enum PendingRequest {
     Ordinary(ValidatedRequest),
     MultipleRecipient(ValidatedMultipleRecipientRequest),
+    IndependentBatch(ValidatedIndependentBatchRequest),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SigningProfile {
     Ordinary,
     MultipleRecipientV1,
+    IndependentTransactionBatchV1,
 }
 
 impl PendingRequest {
@@ -107,6 +114,7 @@ impl PendingRequest {
         match self {
             Self::Ordinary(_) => SigningProfile::Ordinary,
             Self::MultipleRecipient(_) => SigningProfile::MultipleRecipientV1,
+            Self::IndependentBatch(_) => SigningProfile::IndependentTransactionBatchV1,
         }
     }
 
@@ -114,6 +122,7 @@ impl PendingRequest {
         match self {
             Self::Ordinary(request) => request.review().action_count,
             Self::MultipleRecipient(request) => request.review().action_count,
+            Self::IndependentBatch(request) => request.review().items.len() as u32,
         }
     }
 
@@ -129,6 +138,11 @@ impl PendingRequest {
                 *request.request_digest().as_bytes(),
                 *request.review_hash().as_bytes(),
                 *request.effect_hash(),
+            ),
+            Self::IndependentBatch(request) => (
+                *request.batch_digest().as_bytes(),
+                *request.review_hash(),
+                [0; 32],
             ),
         }
     }
@@ -250,6 +264,17 @@ struct MultipleRecipientReviewResponse<'a> {
     review_hash: String,
     request_digest: String,
     effect_hash: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct IndependentBatchReviewResponse<'a> {
+    ok: bool,
+    handle: String,
+    profile: &'static str,
+    review: &'a IndependentBatchReview,
+    batch_digest: String,
+    review_hash: String,
 }
 
 impl SessionOwner {
@@ -440,7 +465,30 @@ impl SessionOwner {
                         )
                         .map_err(|_| StableError::ValidationFailed)?,
                     ),
+                    SigningProfile::IndependentTransactionBatchV1 => {
+                        return Err(StableError::InvalidRequest);
+                    }
                 };
+                self.state = SessionState::Reviewing(PendingSession {
+                    handle,
+                    opened_at: scanning.opened_at,
+                    request,
+                });
+                self.review_for_handle(handle)
+            }
+            Ok(ReceiveStatus::Complete(Message::IndependentBatchRequest(request))) => {
+                if scanning.profile != SigningProfile::IndependentTransactionBatchV1
+                    || request.network != NetworkId::Testnet
+                {
+                    return Err(StableError::InvalidRequest);
+                }
+                let request = validate_independent_batch_request(
+                    IndependentBatchPolicy::bounded_testnet(),
+                    &request,
+                    &scanning.account,
+                )
+                .map(PendingRequest::IndependentBatch)
+                .map_err(|_| StableError::ValidationFailed)?;
                 self.state = SessionState::Reviewing(PendingSession {
                     handle,
                     opened_at: scanning.opened_at,
@@ -509,6 +557,16 @@ impl SessionOwner {
                     review_hash: hex::encode(request.review_hash().as_bytes()),
                     request_digest: hex::encode(request.request_digest().as_bytes()),
                     effect_hash: hex::encode(request.effect_hash()),
+                })
+            }
+            PendingRequest::IndependentBatch(request) => {
+                serialize_json(&IndependentBatchReviewResponse {
+                    ok: true,
+                    handle: hex::encode(pending.handle),
+                    profile: "independent_transaction_batch_v1",
+                    review: request.review(),
+                    batch_digest: hex::encode(request.batch_digest().as_bytes()),
+                    review_hash: hex::encode(request.review_hash()),
                 })
             }
         }
@@ -796,6 +854,42 @@ mod android {
                 status: SealNativeStatus::Internal,
                 lease: SealNativeToken { bytes: [0; 32] },
             },
+        };
+        native_packet(&env, result.status, &result.lease.bytes).unwrap_or_else(|_| {
+            if result.status == SealNativeStatus::Ok {
+                let _ = seal_native_abort(result.lease, 3);
+            }
+            ptr::null_mut()
+        })
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginIndependentBatchOperation<
+        'local,
+    >(
+        env: JNIEnv<'local>,
+        _object: JObject<'local>,
+        binding: JByteArray<'local>,
+    ) -> jbyteArray {
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let bytes = fixed_bytes::<96>(&env, &binding)?;
+            let chunk = |offset| {
+                bytes[offset..offset + 32]
+                    .try_into()
+                    .map_err(|_| SealNativeStatus::InvalidInput)
+            };
+            Ok::<_, SealNativeStatus>(seal_native_begin_independent_batch(
+                SealNativeBatchBinding {
+                    handle: SealNativeToken { bytes: chunk(0)? },
+                    batch_digest: chunk(32)?,
+                    review_hash: chunk(64)?,
+                },
+            ))
+        }));
+        let result = match result {
+            Ok(Ok(result)) => result,
+            Ok(Err(status)) => SealNativeLeaseResult::failure(status),
+            Err(_) => SealNativeLeaseResult::failure(SealNativeStatus::Internal),
         };
         native_packet(&env, result.status, &result.lease.bytes).unwrap_or_else(|_| {
             if result.status == SealNativeStatus::Ok {

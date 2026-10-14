@@ -25,7 +25,7 @@ class RecordingReviewScanService implements ReviewScanService {
   final cancellations = <String>[];
   final acknowledgements = <String>[];
   final approvals = <String>[];
-  Future<SigningResponseDisplay> Function(String, TransactionReview)? onApprove;
+  Future<SigningResponseDisplay> Function(String, ReviewedOperation)? onApprove;
   Future<ReviewScanSession> Function(String)? onStart;
   Future<void> Function(String)? onCancel;
   Future<void> Function(String)? onAcknowledge;
@@ -34,7 +34,7 @@ class RecordingReviewScanService implements ReviewScanService {
   @override
   Future<SigningResponseDisplay> approve(
     String id,
-    TransactionReview review,
+    ReviewedOperation review,
   ) async {
     approvals.add(id);
     return onApprove == null
@@ -63,8 +63,7 @@ class RecordingReviewScanService implements ReviewScanService {
       'version': 1,
       'id': id,
       'handle': ordinal.toRadixString(16).padLeft(64, '0'),
-      if (profile == ReviewScanProfile.multipleRecipientV1)
-        'profile': profile.wireName,
+      if (profile != ReviewScanProfile.ordinary) 'profile': profile.wireName,
     },
     id,
     profile,
@@ -82,26 +81,45 @@ class RecordingReviewScanService implements ReviewScanService {
   }
 }
 
-Map<String, dynamic> responseDisplayFields(TransactionReview review) => {
-  'ok': true,
-  'kind': 'signingResponse',
-  'protocolVersion': 1,
-  'requestId': 'a' * 64,
-  'accountCommitment': (review.fields['account_commitment'] as List)
-      .cast<int>()
-      .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
-      .join(),
-  'requestDigest': review.requestDigest,
-  'reviewHash': review.reviewHash,
-  'effectHash': review.effectHash,
-  'frames': (jsonDecode(
-    File('../fixtures/native-vault/response-display.json').readAsStringSync(),
-  ) as Map<String, dynamic>)['frames'],
-};
+Map<String, dynamic> responseDisplayFields(ReviewedOperation review) =>
+    switch (review) {
+      TransactionReview review => {
+        'ok': true,
+        'kind': 'signingResponse',
+        'protocolVersion': 1,
+        'requestId': 'a' * 64,
+        'accountCommitment': _hex(review.fields['account_commitment'] as List),
+        'requestDigest': review.requestDigest,
+        'reviewHash': review.reviewHash,
+        'effectHash': review.effectHash,
+        'frames': _responseFrames(),
+      },
+      IndependentBatchReview review => {
+        'ok': true,
+        'kind': 'independentBatchResponse',
+        'protocolVersion': 1,
+        'profile': IndependentBatchReview.profileName,
+        'batchId': review.batchIdHex,
+        'accountCommitment': review.accountCommitmentHex,
+        'batchDigest': review.batchDigest,
+        'reviewHash': review.reviewHash,
+        'itemCount': review.items.length,
+        'frames': _responseFrames(),
+      },
+    };
+
+Object? _responseFrames() => (jsonDecode(
+  File('../fixtures/native-vault/response-display.json').readAsStringSync(),
+) as Map<String, dynamic>)['frames'];
+
+String _hex(List<dynamic> bytes) => bytes
+    .cast<int>()
+    .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+    .join();
 
 SigningResponseDisplay responseDisplayFixture(
   String id,
-  TransactionReview review,
+  ReviewedOperation review,
 ) => SigningResponseDisplay.fromReply(
   {
     'version': 1,

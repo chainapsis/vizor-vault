@@ -616,8 +616,7 @@ final class NativeBridge {
       guard !custodyUnavailable, !cameraAdmissions.hasOwner else {
         result(Self.flutterError(code: "vault_busy", message: "Review scan is unavailable now.")); return
       }
-      guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe,
-            cameraAuthorized else {
+      guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe, cameraAuthorized else {
         result(Self.flutterError(code: "vault_unavailable", message: "Private camera is unavailable now.")); return
       }
       reviewScans.start(id: id, profile: .multipleRecipientV1) { completion in
@@ -630,9 +629,50 @@ final class NativeBridge {
           result(Self.flutterError(code: failure.channelCode, message: "Review scan did not complete."))
         }
       }
+    case "startVaultIndependentTransactionBatchReviewScan":
+      guard let id = IOSAccountReveal.parse(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid independent batch review scan.")); return
+      }
+      guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault, !recoveryAdmission.hasFault, !phraseAdmission.hasFault else {
+        result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
+      }
+      guard !custodyUnavailable, !cameraAdmissions.hasOwner else {
+        result(Self.flutterError(code: "vault_busy", message: "Review scan is unavailable now.")); return
+      }
+      guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe, cameraAuthorized else {
+        result(Self.flutterError(code: "vault_unavailable", message: "Private camera is unavailable now.")); return
+      }
+      reviewScans.start(id: id, profile: .independentTransactionBatchV1) { completion in
+        switch completion {
+        case .success(let handle): result([
+          "version": 1, "id": id, "handle": handle,
+          "profile": IOSVaultReviewProfile.independentTransactionBatchV1.wireName,
+        ])
+        case .failure(let failure):
+          result(Self.flutterError(code: failure.channelCode, message: "Review scan did not complete."))
+        }
+      }
     case "approveVaultReview":
       guard let approval = IOSVaultReviewApproval.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid review approval.")); return
+      }
+      reviewScans.approve(approval) { completion in
+        switch completion {
+        case .failure(let failure):
+          result(Self.flutterError(code: failure.channelCode, message: "Signing did not complete. Scan a new request."))
+        case .success(let display):
+          guard let payload = display?.withBytes({ Data(buffer: $0) }) else {
+            self.reviewScans.cancel(id: approval.id)
+            result(Self.flutterError(code: "vault_native", message: "Signed response is unavailable. Scan a new request.")); return
+          }
+          result(["version": 1, "id": approval.id, "display": FlutterStandardTypedData(bytes: payload)])
+        }
+      }
+    case "approveVaultIndependentTransactionBatchReview":
+      guard let approval = IOSVaultReviewApproval.parse(
+        call.arguments, profile: .independentTransactionBatchV1
+      ) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid batch review approval.")); return
       }
       reviewScans.approve(approval) { completion in
         switch completion {

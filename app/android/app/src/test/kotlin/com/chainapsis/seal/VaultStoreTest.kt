@@ -95,6 +95,7 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     val signPackets = mutableListOf<ByteArray>()
     var scans = 0
     var multipleRecipientScans = 0
+    var independentBatchScans = 0
     var activeScan: ByteArray? = null
     var scanPacketOverride: ByteArray? = null
     var scanThrows = false
@@ -138,6 +139,10 @@ internal class SyntheticVaultNative : VaultNativeAccess {
 
     override fun beginMultipleRecipientReviewScan(payload: ByteArray): ByteArray {
         multipleRecipientScans++
+        return beginReviewScan(payload)
+    }
+    override fun beginIndependentBatchReviewScan(payload: ByteArray): ByteArray {
+        independentBatchScans++
         return beginReviewScan(payload)
     }
     override fun cancelHandle(handle: ByteArray): Int {
@@ -542,6 +547,19 @@ class VaultStoreTest {
         val handle = read.finish(read.cipher, f.lifetime, f.ticket)
         assertEquals(1, f.native.multipleRecipientScans)
         assertEquals(1, f.native.scans)
+        read.transferReviewScan(handle)
+        read.close()
+        assertTrue(f.native.cancelledHandles.isEmpty())
+    }
+
+    @Test fun independentBatchReviewUsesOnlyItsExplicitNativePurpose() {
+        val f = fixture()
+        f.create()
+        val read = f.store.prepareIndependentBatchReviewScan()
+        val handle = read.finish(read.cipher, f.lifetime, f.ticket)
+        assertEquals(1, f.native.independentBatchScans)
+        assertEquals(1, f.native.scans)
+        assertEquals(0, f.native.multipleRecipientScans)
         read.transferReviewScan(handle)
         read.close()
         assertTrue(f.native.cancelledHandles.isEmpty())
