@@ -130,6 +130,77 @@ void main() {
   }
 
   testWidgets(
+    'verified address stays readable without exposing selection or clipboard actions',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final clipboardWrites = <MethodCall>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') clipboardWrites.add(call);
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      const fixture = 'rotated_external';
+      final address = addressFields(fixture)['address'] as String;
+      final service = RecordingAddressService()
+        ..onVerify = ((id, handle) async =>
+            addressResult(id, handle, name: fixture));
+      final controller = AddressController(
+        service,
+        camera: RequestCamera(),
+        waitForHiddenFrame: Future<void>.value,
+      );
+      addTearDown(() async {
+        await controller.close();
+        controller.dispose();
+        await service.privacy.close();
+      });
+      await controller.start();
+      final handle = controller.scanHandle!;
+      controller.acceptCameraResult(controller.operationId!, handle, {
+        'ok': true,
+        'handle': handle,
+        'status': 'addressAccepted',
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: AddressScreen(controller: controller, onExit: controller.close),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final fullAddress = find.text(address);
+      expect(fullAddress, findsOneWidget);
+      await tester.scrollUntilVisible(
+        fullAddress,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(fullAddress.hitTestable(), findsOneWidget);
+
+      await tester.longPress(fullAddress);
+      await tester.pumpAndSettle();
+
+      for (final action in ['Copy', 'Select all', 'Share']) {
+        expect(find.text(action), findsNothing);
+      }
+      expect(clipboardWrites, isEmpty);
+      expect(find.byType(SelectableText), findsNothing);
+      expect(find.text(address), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await controller.close();
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
     'locked Home opens address camera result and returns only after hidden ACK plus fresh inventory',
     (tester) async {
       final native = CustodyObservationNative();

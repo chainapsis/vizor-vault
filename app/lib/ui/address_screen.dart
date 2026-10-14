@@ -237,7 +237,7 @@ class _AddressWell extends StatelessWidget {
               ?.copyWith(color: context.secondaryText),
         ),
         const SizedBox(height: 14),
-        SelectableText(
+        Text(
           address,
           textDirection: TextDirection.ltr,
           style: Theme.of(context).textTheme.bodyMedium
