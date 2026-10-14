@@ -137,7 +137,20 @@ Future<void> _makeVisible(
     await _renderStableFrame(tester);
   }
   if (finder.evaluate().isEmpty) return;
-  await tester.scrollUntilVisible(finder.first, delta);
+  final scrollable = find.ancestor(
+    of: finder.first,
+    matching: find.byType(Scrollable),
+  );
+  expect(
+    scrollable,
+    findsWidgets,
+    reason: 'A hidden control must remain in flow',
+  );
+  await tester.scrollUntilVisible(
+    finder.first,
+    delta,
+    scrollable: scrollable.first,
+  );
   await _renderStableFrame(tester);
 }
 

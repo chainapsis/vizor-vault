@@ -68,12 +68,15 @@ final class AppFlowUITests: XCTestCase {
     wait(for: [ready.expectation], timeout: 10)
 
     for _ in 0..<6 { app.swipeDown() }
+    recordDesignScreen("two-app-home-before-signing.png")
     tap("Scan signing request")
     wait("Review before you sign")
+    recordDesignScreen("two-app-scan-handoff.png")
     tap("Start scan")
     allowCameraIfPrompted()
     authenticate("Allow")
     wait("Review payment")
+    recordDesignScreen("two-app-dynamic-review-top.png")
     for label in ["Payment amount", "Recipient address", "Fee", "Total debit", "Verified change",
                   "Memo", "Network / pool", "Expiry height", "Account 0 on this signer"] { reveal(label) }
     let reviewScreenshot = XCTAttachment(screenshot: app.screenshot())
@@ -99,13 +102,22 @@ final class AppFlowUITests: XCTestCase {
 
     tap("Vizor scanned it")
     wait("Signed locally")
+    recordDesignScreen("two-app-signed-locally.png")
     XCTAssertFalse(element(qr).exists)
     tap("Back to home")
     wait("Vault locked")
+    recordDesignScreen("two-app-home-after-signing.png")
 
     let completed = DarwinSignal(test: self, name: signalPrefix + "complete-written")
     DarwinSignal.post(signalPrefix + "complete")
     wait(for: [completed.expectation], timeout: 10)
+  }
+
+  private func recordDesignScreen(_ name: String) {
+    let screenshot = XCTAttachment(screenshot: app.screenshot())
+    screenshot.name = name
+    screenshot.lifetime = .keepAlways
+    add(screenshot)
   }
 
   func testNativeRecoveryAccountSigningAndReceiveAddressOwnership() throws {
