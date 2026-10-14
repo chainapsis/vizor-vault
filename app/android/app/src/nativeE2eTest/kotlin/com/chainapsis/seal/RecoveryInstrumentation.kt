@@ -624,7 +624,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
 
         restore()
-        clickFlutter("Security"); awaitFlutter("Vault stored on this phone")
+        openFlutterSecurity(); awaitFlutter("Vault stored on this phone")
         stage = "Flutter healthy retirement cancellation"
         val original = paths.map { Files.readAllBytes(it) }
         openFinal(); click(activity, "Keep wallet")
@@ -646,7 +646,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
         stage = "Flutter fresh restoration after exact removed receipt and empty proof"
         restore()
-        clickFlutter("Security"); awaitFlutter("Vault stored on this phone")
+        openFlutterSecurity(); awaitFlutter("Vault stored on this phone")
         stage = "Flutter healthy-vault retirement and fresh empty proof"
         openFinal(); remove()
         check(protectedReadDelta == 0 && emptyInventories == 2)
@@ -1060,7 +1060,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun verifyPhraseNavigation(activity: E2EMainActivity, report: Bundle) {
         stage = "Flutter phrase warning and denied authentication"
-        clickFlutter("Security")
+        openFlutterSecurity()
         awaitFlutter("Vault stored on this phone")
         clickFlutter("View recovery words")
         awaitFlutter("View in private")
@@ -1166,7 +1166,7 @@ class RecoveryInstrumentation : Instrumentation() {
         // state and can leave a public unavailable observation. Resolve it
         // through the real public retry before starting this app-owned intent.
         if (flutterNode("Inspect storage again") != null) clickFlutter("Inspect storage again")
-        clickFlutter("Security")
+        openFlutterSecurity()
         awaitFlutter("Vault stored on this phone")
         val path = activity.testRoot.resolve("vault/vault.bin")
         val corrupted = Files.readAllBytes(path)
@@ -1284,6 +1284,11 @@ class RecoveryInstrumentation : Instrumentation() {
             check(activity.lastInventoryState == VaultInventoryState.LOCKED)
             check(!activity.nativeVault.isBusy)
         }
+    }
+
+    private fun openFlutterSecurity() {
+        clickFlutter("Settings")
+        clickFlutter("Security")
     }
 
     private fun holdFlutterApproval() {

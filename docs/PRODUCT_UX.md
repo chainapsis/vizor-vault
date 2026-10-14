@@ -56,9 +56,9 @@ The current reference core accepts one bounded Ironwood-only testnet transaction
 
 ## Information architecture
 
-- Bottom tabs, available after backup confirmation: Home `HOME-01`, Security `SEC-01`, Settings `SET-01`.
-- Task flows open over the tabs: scan and review, account export, receive check.
-- Onboarding and backup confirmation gate the tabs. A vault fault (`VLT-04`) replaces Home until resolved.
+- After verified backup and persistence, Home `HOME-01` has no bottom navigation. Its header settings control opens Settings `SET-01`, with Security `SEC-01` as a focused child page. Back returns through Settings to Home.
+- Task flows open over Home: scan and review, account export, receive check.
+- Onboarding and backup confirmation gate Home. A vault fault (`VLT-04`) replaces Home until resolved.
 - Native states have no wireframe route: OS camera permission (NAT-PERM), OS authentication prompt (NAT-AUTH, placeholder in SGN-01), recovery-word create/restore/view/confirm screens (NAT-SEED, placeholders in VLT-02/VLT-03), app-switcher snapshot cover (NAT-SNAP) and OS settings pages. Vizor's partial-submission handling (COMP-TEX) is an annotation only.
 
 The current Flutter presentation follows the Haze system in [DESIGN.md](../DESIGN.md). The earlier wireframe remains a historical reference for screen IDs. Welcome offers create and restore separately; both choices retain the preparation checklist, observed protection profile and native recovery gates. A locked Home does not create a reusable unlocked session.

@@ -79,13 +79,22 @@ class _ProductShellState extends State<ProductShell> {
     controller.begin();
   }
 
+  Future<void> _goBack() async {
+    if (controller.stage == AppStage.shell &&
+        controller.section != AppSection.home) {
+      controller.selectSection(_parentSection(controller.section));
+      return;
+    }
+    await controller.goBack();
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
     builder: (context, _) => PopScope(
       canPop: controller.stage == AppStage.welcome,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) unawaited(controller.goBack());
+        if (!didPop) unawaited(_goBack());
       },
       child: switch (controller.stage) {
         AppStage.loading ||
@@ -467,6 +476,9 @@ class _RecoveryControls extends StatelessWidget {
   );
 }
 
+AppSection _parentSection(AppSection section) =>
+    section == AppSection.security ? AppSection.settings : AppSection.home;
+
 class MainShell extends StatelessWidget {
   const MainShell({super.key, required this.controller});
 
@@ -480,35 +492,29 @@ class MainShell extends StatelessWidget {
       SettingsScreen(controller: controller),
     ];
     return Scaffold(
+      appBar: controller.section == AppSection.home
+          ? null
+          : AppBar(
+              leading: IconButton(
+                tooltip: 'Back',
+                onPressed: controller.busy
+                    ? null
+                    : () => controller.selectSection(
+                        _parentSection(controller.section),
+                      ),
+                icon: const Icon(Icons.arrow_back),
+              ),
+              title: Text(
+                controller.section == AppSection.security
+                    ? 'Security'
+                    : 'Settings',
+              ),
+            ),
       body: SafeArea(
-        bottom: false,
         child: IndexedStack(
           index: controller.section.index,
           children: sections,
         ),
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: controller.section.index,
-        onDestinationSelected: controller.busy
-            ? null
-            : (index) => controller.selectSection(AppSection.values[index]),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home),
-            label: 'Home',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.shield_outlined),
-            selectedIcon: Icon(Icons.shield),
-            label: 'Security',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings),
-            label: 'Settings',
-          ),
-        ],
       ),
     );
   }
@@ -520,94 +526,110 @@ class HomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => HazePage(
-    child: ScrollAffordance(
-      builder: (scroll) => ListView(
-        controller: scroll,
-        children: [
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              const HazeRoninMark(size: 28),
-              const SizedBox(width: 8),
-              Text('Haze', style: Theme.of(context).textTheme.headlineSmall),
-            ],
-          ),
-          const SizedBox(height: 24),
-          _HomeAccountLine(hasVault: controller.hasLockedVault),
-          const SizedBox(height: 24),
-          if (controller.recoveryMessage case final message?) ...[
-            Semantics(liveRegion: true, child: Text(message)),
-            const SizedBox(height: 24),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const HazeRoninMark(size: 28),
+            const SizedBox(width: 8),
+            Text('Haze', style: Theme.of(context).textTheme.headlineSmall),
+            const Spacer(),
+            IconButton(
+              tooltip: 'Settings',
+              onPressed: controller.busy
+                  ? null
+                  : () => controller.selectSection(AppSection.settings),
+              icon: const Icon(Icons.settings_outlined),
+            ),
           ],
-          if (controller.hasLockedVault) ...[
-            HazeSurface(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const _ScanAperture(),
+        ),
+        const SizedBox(height: 24),
+        Expanded(
+          child: ScrollAffordance(
+            builder: (scroll) => ListView(
+              controller: scroll,
+              children: [
+                _HomeAccountLine(hasVault: controller.hasLockedVault),
+                const SizedBox(height: 24),
+                if (controller.recoveryMessage case final message?) ...[
+                  Semantics(liveRegion: true, child: Text(message)),
                   const SizedBox(height: 24),
-                  Semantics(
-                    header: true,
-                    child: Text(
-                      'Sign a payment',
-                      style: HazeType.task.copyWith(
-                        color: Theme.of(context).colorScheme.onSurface,
-                      ),
+                ],
+                if (controller.hasLockedVault) ...[
+                  HazeSurface(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const _ScanAperture(),
+                        const SizedBox(height: 24),
+                        Semantics(
+                          header: true,
+                          child: Text(
+                            'Sign a payment',
+                            style: HazeType.task.copyWith(
+                              color: Theme.of(context).colorScheme.onSurface,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Scan a payment request from Vizor.',
+                          style: Theme.of(context).textTheme.bodyLarge,
+                        ),
+                        const SizedBox(height: 24),
+                        FilledButton.icon(
+                          onPressed: controller.busy
+                              ? null
+                              : controller.openRequestReview,
+                          icon: const Icon(Icons.qr_code_scanner),
+                          label: const Text('Scan request'),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Scan a payment request from Vizor.',
-                    style: Theme.of(context).textTheme.bodyLarge,
+                  const SizedBox(height: 16),
+                  HazeSurface(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Column(
+                      children: [
+                        _ActionRow(
+                          icon: Icons.qr_code_2,
+                          title: 'Show account QR',
+                          detail: 'Connect this account to Vizor',
+                          onTap: controller.busy
+                              ? null
+                              : controller.openAccountReveal,
+                        ),
+                        const Divider(height: 1),
+                        _ActionRow(
+                          icon: Icons.shield_outlined,
+                          title: 'Check receive address',
+                          detail: 'Verify it belongs to this wallet',
+                          onTap: controller.busy
+                              ? null
+                              : controller.openAddressCheck,
+                        ),
+                      ],
+                    ),
+                  ),
+                ] else ...[
+                  const TaskHeading(
+                    icon: Icons.key_outlined,
+                    title: 'Set up your signer.',
+                    description: 'Create a new recovery phrase or restore your paper backup using protected native screens.',
                   ),
                   const SizedBox(height: 24),
-                  FilledButton.icon(
-                    onPressed: controller.busy
-                        ? null
-                        : controller.openRequestReview,
-                    icon: const Icon(Icons.qr_code_scanner),
-                    label: const Text('Scan request'),
+                  FilledButton(
+                    onPressed: controller.busy ? null : controller.goBack,
+                    child: const Text('Set up a vault'),
                   ),
                 ],
-              ),
+              ],
             ),
-            const SizedBox(height: 16),
-            HazeSurface(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Column(
-                children: [
-                  _ActionRow(
-                    icon: Icons.qr_code_2,
-                    title: 'Show account QR',
-                    detail: 'Connect this account to Vizor',
-                    onTap: controller.busy
-                        ? null
-                        : controller.openAccountReveal,
-                  ),
-                  const Divider(height: 1),
-                  _ActionRow(
-                    icon: Icons.shield_outlined,
-                    title: 'Check receive address',
-                    detail: 'Verify it belongs to this wallet',
-                    onTap: controller.busy ? null : controller.openAddressCheck,
-                  ),
-                ],
-              ),
-            ),
-          ] else ...[
-            const TaskHeading(
-              icon: Icons.key_outlined,
-              title: 'Set up your signer.',
-              description: 'Create a new recovery phrase or restore your paper backup using protected native screens.',
-            ),
-            const SizedBox(height: 24),
-            FilledButton(
-              onPressed: controller.busy ? null : controller.goBack,
-              child: const Text('Set up a vault'),
-            ),
-          ],
-        ],
-      ),
+          ),
+        ),
+      ],
     ),
   );
 }
@@ -749,9 +771,7 @@ class SecurityScreen extends StatelessWidget {
         builder: (scroll) => ListView(
           controller: scroll,
           children: [
-            const SizedBox(height: 12),
-            Text('Security', style: Theme.of(context).textTheme.headlineSmall),
-            const SizedBox(height: 24),
+            const SizedBox(height: 8),
             HazeSurface(
               child: _SecurityLead(
                 hasVault: controller.hasLockedVault,
@@ -925,8 +945,18 @@ class SettingsScreen extends StatelessWidget {
       builder: (scroll) => ListView(
         controller: scroll,
         children: [
-          const SizedBox(height: 12),
-          Text('Settings', style: Theme.of(context).textTheme.headlineSmall),
+          const SizedBox(height: 8),
+          HazeSurface(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: _ActionRow(
+              icon: Icons.shield_outlined,
+              title: 'Security',
+              detail: 'Vault protection and recovery',
+              onTap: controller.busy
+                  ? null
+                  : () => controller.selectSection(AppSection.security),
+            ),
+          ),
           const SizedBox(height: 28),
           Text(
             'App information',

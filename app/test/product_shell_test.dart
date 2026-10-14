@@ -347,6 +347,8 @@ void main() {
     expect(find.text('Zcash testnet'), findsOneWidget);
     expect(find.textContaining('Zcash testnet ·'), findsNothing);
     expect(find.text('Create wallet'), findsNothing);
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Security'));
     await tester.pumpAndSettle();
     expect(find.text('Vault protected'), findsOneWidget);
@@ -368,7 +370,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('Inspect again'), 120);
     expect(find.text('Inspect again').hitTestable(), findsOneWidget);
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     expect(find.text('App information'), findsOneWidget);
     expect(find.text('Vault status'), findsNothing);
@@ -428,10 +430,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.bySemanticsLabel(RegExp('Scan request')), findsOneWidget);
     expect(find.text('Sign a payment'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Scan request').hitTestable(), 160);
+    await tester.scrollUntilVisible(
+      find.text('Scan request').hitTestable(),
+      160,
+    );
     await tester.pumpAndSettle();
     expect(find.text('Scan request').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Security'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(

@@ -63,7 +63,7 @@ Use flat grouped surfaces, thin tonal rules and quiet address wells. Routine UI 
 
 Use spacing4,8,12,16,24,32,48 and64. Phone content insets are24, reduced to20 at widths below360. Task content caps at640-680. Buttons have a minimum56 height; close/icon actions have at least48 targets with24 icons. Routine control radius is14, grouped surfaces16, and Welcome's primary action is a full-width pill. Heights are minimums; text may grow.
 
-Every screen respects native safe areas. Important actions remain visible at ordinary text when the task allows a dock; at larger text the same content and actions move into scroll flow. Keyboard overlap must not cover the focused field or its recovery/next action. No font shrinking, fixed-height text clipping or horizontal address scrolling.
+Every screen respects native safe areas. The operational shell has no persistent navigation bar; Settings and Security are focused pages entered from Home’s small settings control. Important actions remain visible at ordinary text when the task allows a dock; at larger text the same content and actions move into scroll flow. Keyboard overlap must not cover the focused field or its recovery/next action. No font shrinking, fixed-height text clipping or horizontal address scrolling.
 
 Scrollable text content retains the thin scrollbar and focus-safe32px bottom fade. Hide the fade at the end; it never handles pointer input. No More below strip. Scan-critical QR/camera imagery is never covered by a fade, badge, glow or distortion.
 

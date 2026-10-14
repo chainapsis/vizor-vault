@@ -128,11 +128,12 @@ final class AppFlowUITests: XCTestCase {
     tap("Inspect protection")
     restoreFixture()
     recordDesignScreen("basic-home.png")
-    for (tab, name) in [("Security", "basic-security.png"), ("Settings", "basic-settings.png")] {
-      tap(tab)
-      XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-      recordDesignScreen(name)
-    }
+    tap("Settings")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    recordDesignScreen("basic-settings.png")
+    tap("Security")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    recordDesignScreen("basic-security.png")
   }
 
   func testNativeRecoveryAccountSigningAndReceiveAddressOwnership() throws {
@@ -273,7 +274,7 @@ final class AppFlowUITests: XCTestCase {
       waitForLockedHome()
       XCTAssertFalse(element("Full address").exists)
     }
-    tap("Security")
+    openSecurity()
     tap("View recovery words")
     wait("View in private")
     let consent = "I am in a private place and will keep these words secret"
@@ -361,7 +362,7 @@ final class AppFlowUITests: XCTestCase {
     for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
     tap("Check device protection"); tap("Check again")
     restoreFixture()
-    tap("Security"); wait("View recovery words")
+    openSecurity(); wait("View recovery words")
     removeFixture()
     XCTAssertFalse(element("Vault data could not be validated").exists)
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
@@ -370,6 +371,11 @@ final class AppFlowUITests: XCTestCase {
         "freshRestore", "healthyVault", "nativeConfirmation", "noProtectedReadDuringRemoval"]], options: [.sortedKeys])
     let retirementRecord = XCTAttachment(data: retirementCases, uniformTypeIdentifier: "public.json")
     retirementRecord.name = "app-retirement-cases.json"; retirementRecord.lifetime = .keepAlways; add(retirementRecord)
+  }
+
+  private func openSecurity() {
+    tap("Settings")
+    tap("Security")
   }
 
   private func restoreFixture() {
