@@ -10,10 +10,10 @@ This specification defines observable acceptance requirements for the Android/iO
 | Bounded QR input and immutable mobile review | Android/iOS software implemented | Native/session/widget tests, raster-to-ABI checks, builds; no physical camera acceptance |
 | Native capability inspection | Disposable probes implemented | Candidate primitives, not a vault or supported-device claim |
 | Shared direct-native one-use signing | Implemented for the ordinary reference profile | Host C ABI, native platform coordinators and app approval/signing; lifecycle/race tests and independent original-PCZT verification with synthetic custody |
-| Shared Flutter product foundation | Preparation, protection, storage-aware Home/Security/Settings, recovery launch and account reveal connected | Host/widget checks and narrow/large-text captures; actual Android/iOS app recovery/account lanes use synthetic custody |
+| Shared Flutter product foundation | Scan-centered Home, concise Security/Settings, preparation/protection, recovery and account/address tasks connected | 63 deterministic presentation cases across both themes and narrow/200% text; actual iOS basic navigation captures after synthetic protected restoration. Native words and credentials remain outside Flutter; physical acceptance is separate |
 | Vault and native recovery | Native create/restore/confirmation, protected phrase viewing and typed fault guidance connected to Flutter | Protected-store/coordinator, exact cleanup and native presentation tests; typed fault/late-reply and public-guidance controller/widget tests. Isolated app fault lanes use public fixtures and synthetic custody. Full invalidation and physical custody/recovery remain outstanding |
 | Deliberate wallet removal | Both native storage/admission/final-intent flows and shared Flutter receipt/fresh-empty flow implemented | Held-file, marker-last and provider-absence tests; exact iOS coordinator/presentation roots, queued dispatch, permission callback, detached camera shutdown, worker drain and terminal reentry tests; Android native component lifecycle/replay cases; strict Flutter service/controller and narrow/large-text widget checks. Both actual app lanes verify healthy cancellation, corrupt-vault removal, exact receipt/fresh-empty state clearing, restoration in the same engine and healthy removal with synthetic custody and no protected read during removal. iOS additionally verifies actual preconfirm Home/background/return, native UIKit attachment/dismissal, real-storage close/identity uncertainty, committed worker drain and immutable channel replay. Physical deletion acceptance remains outstanding |
-| Operation-bound platform authorization | Native coordinators and deliberate app approval connected | Fresh synthetic protected retrieval/signing in both actual app lanes; actual OS authentication and physical acceptance outstanding |
+| Operation-bound platform authorization | Native coordinators and immutable ordinary approval connected through a continuous 1200ms hold or deliberate assistive-technology activation | Short release, secondary pointer, scroll drag, covered route, focus/lifecycle and changed-binding interruption checks; fresh synthetic protected retrieval/signing in both actual app lanes. Actual OS authentication and physical acceptance remain outstanding |
 | Account QR reveal | Explicit warning, protected export and bounded transient display connected | Exact-owner/lifecycle tests and actual Android/iOS app reveal/denial/hide; independent account QR pixel decoding is Android-only. No physical capture or camera acceptance |
 | Protected account scan ownership | Native transfer, camera/review owners and shared Flutter presentation connected on both platforms | Native and widget tests plus actual Android/iOS app review/discard/replacement with synthetic custody and injected UR input, exact original review/bindings and installed-artifact checks. Sensor acquisition, request camera pixel decoding and physical acceptance remain outstanding |
 | Mobile signing response and response QR | Native exact-lease conversion, platform buffer transfer and strict Flutter display connected | Native ownership/erasure/deadline/cleanup tests, actual Flutter response screenshots independently decoded to fresh canonical CBOR and original-PCZT signatures/effects on both platforms. Synthetic custody only; the mobile graph excludes test authorization |
@@ -30,6 +30,19 @@ This specification defines observable acceptance requirements for the Android/iO
 | Supported-device, offline distribution and update continuity | Unverified | Development APK and unsigned iOS artifact are build evidence only |
 
 Acceptance is recorded separately for Android and iOS. Shared code or a pass on one platform does not complete the other platform. Reports identify the exact source revision, build/profile, device model, OS/security patch, commands and observed result. Software-only evidence must be labeled accordingly.
+
+The ordinary signing composition is verified at signer revision
+`451f947b8ad73621ac8f233c3eba49486d2edcea` and private companion revision
+`fc24694b8704b252ba76ce4d836a53dff1c4b09f` in both Android-signer/iOS-companion
+and two-iOS lanes. Each independently decodes the actual response QR, verifies
+the original PCZT and final transaction, observes exactly one submission,
+adopts native history and completes durable/transient cleanup. Synthetic
+custody, injected camera input and an accepting loopback chain remain explicit.
+The shared Flutter suite passes 342 tests at that signer revision. Subsequent
+Security action-copy/navigation-contrast changes at
+`45a5e15441b9233e49eca19febfd1dc59e4c8d8d` have focused checks, 63 refreshed
+captures and separate actual iOS Home/Security/Settings evidence. Those changes
+do not modify the signing, native authentication, transaction or owner paths.
 
 ## Supported transaction and trust contract
 
