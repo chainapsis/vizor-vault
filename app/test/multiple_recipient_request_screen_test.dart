@@ -156,6 +156,37 @@ void main() {
         await tester.tap(find.text('Shielded · Ironwood'));
         await tester.pumpAndSettle();
 
+        final semantics = tester.ensureSemantics();
+        try {
+          await tester.scrollUntilVisible(find.text('Fees and change'), 220);
+          await tester.pumpAndSettle();
+          final feesHeading = find.bySemanticsLabel(
+            RegExp(r'^Fees and change$'),
+          );
+          expect(feesHeading, findsOneWidget);
+          final feesHeadingData = tester
+              .getSemantics(feesHeading)
+              .getSemanticsData();
+          expect(feesHeadingData.label, 'Fees and change');
+          expect(feesHeadingData.flagsCollection.isHeader, isTrue);
+          final feesSection = find
+              .ancestor(
+                of: find.text('Fees and change'),
+                matching: find.byType(Column),
+              )
+              .first;
+          expect(
+            find.descendant(
+              of: feesSection,
+              matching: find.text('0.00625000 ZEC'),
+            ),
+            findsOneWidget,
+          );
+          expect(service.approvals, isEmpty);
+        } finally {
+          semantics.dispose();
+        }
+
         await tester.scrollUntilVisible(
           find.byType(HoldToApprove).hitTestable(),
           220,

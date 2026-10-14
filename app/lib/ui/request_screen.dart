@@ -1393,7 +1393,11 @@ class _ReviewSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (title case final title?) ...[
-          Text(title, style: Theme.of(context).textTheme.titleMedium),
+          Semantics(
+            container: true,
+            header: true,
+            child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+          ),
           const SizedBox(height: 12),
         ],
         ...?(child == null ? null : <Widget>[child!]),

@@ -185,12 +185,12 @@ final class AppFlowUITests: XCTestCase {
       authenticate("Allow")
       wait("Review transactions")
       recordDesignScreen("haze-independent-review-top.png")
-      for label in ["Payments total", "3 independent transactions", "Batch totals",
-                    "Transaction 1", "Transaction 2", "Transaction 3", "Batch details", "Total debit"] {
-        reveal(label)
+      revealHeadingForCapture("Batch totals")
+      recordDesignScreen("haze-independent-review-batch-totals.png")
+      for label in ["Transaction 1", "Transaction 2", "Transaction 3"] {
+        revealHeadingForCapture(label)
       }
-      recordDesignScreen("haze-independent-review-details.png")
-      holdApproval()
+      holdApproval(capture: "haze-independent-review-approval.png")
       authenticate("Allow")
       wait("Signed response")
       captureExpandedResponse(profile: "independent-transaction-batch")
@@ -208,11 +208,12 @@ final class AppFlowUITests: XCTestCase {
       wait("Review recipients")
       recordDesignScreen("haze-multiple-review-top.png")
       tap("Shielded · Ironwood")
-      for label in ["Recipient total", "One transaction · 4 recipients", "Recipient outputs",
-                    "Recipient 1", "Recipient 2", "Recipient 3", "Recipient 4",
-                    "Fees and change", "Total debit", "Verified change"] { reveal(label) }
-      recordDesignScreen("haze-multiple-review-details.png")
-      holdApproval()
+      for label in ["Recipient 1", "Recipient 2", "Recipient 3", "Recipient 4"] {
+        revealHeadingForCapture(label)
+      }
+      revealHeadingForCapture("Fees and change")
+      recordDesignScreen("haze-multiple-review-fees-and-change.png")
+      holdApproval(capture: "haze-multiple-review-approval.png")
       authenticate("Allow")
       wait("Signed response")
       captureExpandedResponse(profile: "multiple-recipient")
@@ -500,6 +501,46 @@ final class AppFlowUITests: XCTestCase {
       if index < count { tap("Next frame") }
     }
   }
+  @discardableResult
+  private func revealHeadingForCapture(_ label: String) -> XCUIElement {
+    let heading = app.staticTexts
+      .matching(NSPredicate(format: "label == %@", label)).firstMatch
+    let viewport = app.frame
+    let bandTop = viewport.minY + viewport.height * 0.16
+    let bandBottom = viewport.minY + viewport.height * 0.34
+
+    for _ in 0..<16 {
+      if heading.exists {
+        let frame = heading.frame
+        if frame.isEmpty {
+          app.swipeUp(velocity: .slow)
+          continue
+        }
+        if heading.isHittable &&
+            frame.minY >= bandTop &&
+            frame.maxY <= bandBottom {
+          return heading
+        }
+        let distance = frame.midY - ((bandTop + bandBottom) / 2)
+        let travel = min(max(abs(distance) / viewport.height, 0.12), 0.45)
+        let startY: CGFloat = distance > 0 ? 0.72 : 0.28
+        let endY = distance > 0 ? startY - travel : startY + travel
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: startY))
+          .press(
+            forDuration: 0.01,
+            thenDragTo: app.coordinate(
+              withNormalizedOffset: CGVector(dx: 0.5, dy: endY)
+            )
+          )
+      } else {
+        app.swipeUp(velocity: .slow)
+      }
+    }
+
+    XCTFail("Exact section heading did not enter the capture band: \(label)")
+    return heading
+  }
+
   private func reveal(_ label: String) {
     for _ in 0..<16 {
       if element(label).exists && element(label).isHittable { return }
@@ -523,10 +564,11 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
   }
 
-  private func holdApproval() {
+  private func holdApproval(capture name: String? = nil) {
     let label = "Hold to approve"
     reveal(label)
     XCTAssertTrue(element(label).isEnabled && waitForStableAction(label))
+    if let name { recordDesignScreen(name) }
     element(label).press(forDuration: 1.3)
   }
 
