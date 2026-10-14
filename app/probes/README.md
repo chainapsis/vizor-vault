@@ -63,3 +63,32 @@ physical release performance or the complete application's lifecycle. Keep the
 paired real-app and OS-setting evidence separate. The probe publishes only
 public synthetic run/timing/lifecycle metadata; normal `main.dart` still imports
 none of it.
+
+## Native OS reduced motion
+
+The report separates `diagnosticReduceMotionOverride`, the inherited
+`mediaDisableAnimations` / `mediaAccessibleNavigation`, and the actual engine
+`engineDisableAnimations` / `engineAccessibleNavigation` flags. A diagnostic
+checkbox or a host-injected MediaQuery cannot establish native OS propagation.
+
+At a separate native boundary, Root may enable Reduce Motion on its owned
+simulator before launching the same source-bound isolated probe, retain an OS
+setting readback, and select:
+
+```sh
+-only-testing:RunnerAppUITests/MotionProbeUITests/testNativeOSReducedMotion
+```
+
+This case never toggles the diagnostic checkbox. Both repeat runs must observe
+the engine and inherited MediaQuery animation-disable flags enabled, the
+diagnostic override disabled, no observed reveal, and recovered public input.
+An expected environment value is not accepted in place of these observations.
+Keep the ordinary/interruption cases in a separate OS Reduce Motion off lane;
+their initial normal-motion assertions intentionally fail if it remains on.
+
+The host test covers diagnostic-only, injected MediaQuery and simulated engine
+flags separately. It proves report attribution and component behavior, not
+native settings. A passing selected native case establishes propagation into
+the production transition in this public probe; it still does not execute
+actual persisted setup, native key access, assistive focus or physical release
+performance. Restore Root's prior OS setting after its experiment.

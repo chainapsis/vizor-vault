@@ -643,6 +643,9 @@ final class MotionProbeUITests: XCTestCase {
     for (serial, name) in [(1, "warmup"), (2, "repeat-1"), (3, "repeat-2")] {
       let report = try collect(serial: serial, name: name)
       XCTAssertEqual(report["reducedMotion"] as? Bool, false)
+      XCTAssertEqual(report["diagnosticReduceMotionOverride"] as? Bool, false)
+      XCTAssertEqual(report["engineDisableAnimations"] as? Bool, false)
+      XCTAssertEqual(report["mediaDisableAnimations"] as? Bool, false)
       reports.append(report)
     }
 
@@ -711,6 +714,9 @@ final class MotionProbeUITests: XCTestCase {
     XCTAssertEqual(report["outcome"] as? String, "interrupted")
     XCTAssertEqual(report["revealObserved"] as? Bool, true)
     XCTAssertEqual(report["reducedMotion"] as? Bool, false)
+    XCTAssertEqual(report["diagnosticReduceMotionOverride"] as? Bool, false)
+    XCTAssertEqual(report["engineDisableAnimations"] as? Bool, false)
+    XCTAssertEqual(report["mediaDisableAnimations"] as? Bool, false)
     XCTAssertEqual(report["status"] as? String, "timings-recorded")
     XCTAssertEqual(report["timingCoverage"] as? String, "complete-observed-window")
     XCTAssertEqual(report["windowCorrelationKey"] as? String, "engineFrameNumber")
@@ -746,6 +752,23 @@ final class MotionProbeUITests: XCTestCase {
     XCTAssertEqual(reduced["reducedMotion"] as? Bool, true)
     XCTAssertEqual(reduced["outcome"] as? String, "no-reveal")
     XCTAssertEqual(reduced["revealObserved"] as? Bool, false)
+  }
+
+  func testNativeOSReducedMotion() throws {
+    // Root configures the owned simulator before launch. This case never
+    // toggles the probe override or treats an expected setting as observation.
+    for serial in 1...2 {
+      let report = try collect(serial: serial, name: "native-os-reduced-motion-\(serial)")
+      XCTAssertEqual(report["diagnosticReduceMotionOverride"] as? Bool, false)
+      XCTAssertEqual(report["engineDisableAnimations"] as? Bool, true)
+      XCTAssertEqual(report["mediaDisableAnimations"] as? Bool, true)
+      XCTAssertEqual(report["reducedMotion"] as? Bool, true)
+      XCTAssertEqual(report["revealObserved"] as? Bool, false)
+      XCTAssertEqual(report["outcome"] as? String, "no-reveal")
+      let run = app.buttons["Run paper reveal"]
+      makeHittable(run, label: "Run paper reveal")
+      XCTAssertTrue(run.isHittable && run.isEnabled)
+    }
   }
 
   private func collect(serial: Int, name: String) throws -> [String: Any] {

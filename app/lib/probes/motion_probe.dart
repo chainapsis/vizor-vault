@@ -178,6 +178,8 @@ class _MotionProbeState extends State<MotionProbe> with WidgetsBindingObserver {
   void _publish(String outcome) {
     _runClock.stop();
     final media = MediaQuery.of(context);
+    final accessibility =
+        WidgetsBinding.instance.platformDispatcher.accessibilityFeatures;
     final result = <String, Object?>{
       'schema': 'haze.motion-diagnostic.v1',
       'syntheticOnly': true,
@@ -202,6 +204,11 @@ class _MotionProbeState extends State<MotionProbe> with WidgetsBindingObserver {
       'textScaleAt16': media.textScaler.scale(16) / 16,
       'reducedMotion':
           _reduce || media.disableAnimations || media.accessibleNavigation,
+      'diagnosticReduceMotionOverride': _reduce,
+      'mediaDisableAnimations': media.disableAnimations,
+      'mediaAccessibleNavigation': media.accessibleNavigation,
+      'engineDisableAnimations': accessibility.disableAnimations,
+      'engineAccessibleNavigation': accessibility.accessibleNavigation,
       'targetDurationMs': HazeMotion.paperReveal.inMilliseconds,
       'outcome': outcome,
       'revealObserved': _sawReveal,

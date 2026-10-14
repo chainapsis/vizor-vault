@@ -65,16 +65,23 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  for (final systemSetting in [false, true]) {
+  for (final source in ['diagnostic', 'media', 'engine']) {
     testWidgets(
-      '${systemSetting ? 'system' : 'diagnostic'} reduced motion has no reveal wait',
+      '$source reduced motion has no reveal wait and records its source',
       (tester) async {
+        final systemSetting = source != 'diagnostic';
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            FakeAccessibilityFeatures(disableAnimations: source == 'engine');
+        addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
         await tester.pumpWidget(
           MaterialApp(
             home: Builder(
               builder: (context) => MediaQuery(
-                data: MediaQuery.of(context)
-                    .copyWith(disableAnimations: systemSetting),
+                data: source == 'media'
+                    ? MediaQuery.of(context).copyWith(disableAnimations: true)
+                    : MediaQuery.of(context),
                 child: const MotionProbe(),
               ),
             ),
@@ -100,6 +107,12 @@ void main() {
         await tester.pump();
         await tester.scrollUntilVisible(find.textContaining('no-reveal'), 200);
         expect(find.textContaining('"reducedMotion": true'), findsOneWidget);
+        final report = jsonDecode(
+          tester.widget<Text>(find.textContaining('no-reveal')).data!,
+        ) as Map<String, dynamic>;
+        expect(report['diagnosticReduceMotionOverride'], !systemSetting);
+        expect(report['mediaDisableAnimations'], systemSetting);
+        expect(report['engineDisableAnimations'], source == 'engine');
         expect(find.textContaining('missing-frame-evidence'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
