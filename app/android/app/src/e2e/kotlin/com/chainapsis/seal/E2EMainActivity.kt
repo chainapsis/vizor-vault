@@ -24,6 +24,7 @@ internal class E2EVaultKeys(private val path: Path) : VaultKeys, VaultRemovalKey
         check(profile == AndroidVaultProfile.STRONGBOX && !contains())
         Files.createDirectories(path.parent)
         Files.write(path, byteArrayOf(1))
+        creations.incrementAndGet()
         return key()
     }
     override fun deleteCreated(key: VaultWrappingKey) { if (!cleanupNoop) Files.deleteIfExists(path) }
@@ -42,6 +43,7 @@ internal class E2EVaultKeys(private val path: Path) : VaultKeys, VaultRemovalKey
     companion object {
         val protectedReads = java.util.concurrent.atomic.AtomicInteger()
         val removals = java.util.concurrent.atomic.AtomicInteger()
+        val creations = java.util.concurrent.atomic.AtomicInteger()
     }
 }
 
@@ -94,6 +96,7 @@ class E2EMainActivity : MainActivity() {
     internal var fileFailure: String? = null
     internal val inventoryReads = java.util.concurrent.atomic.AtomicInteger()
     @Volatile internal var signedFixtureResponse: ByteArray? = null
+    @Volatile internal var twoAppRequestFrames: List<String>? = null
     @Volatile internal var lastInventoryState: VaultInventoryState? = null
 
     internal override fun createRetirementRemoval(): AndroidVaultRemoval {
