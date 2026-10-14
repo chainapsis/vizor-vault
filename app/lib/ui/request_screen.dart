@@ -6,7 +6,7 @@ import 'qr_camera.dart';
 import 'qr_frame_player.dart';
 import 'request_controller.dart';
 
-class RequestScreen extends StatelessWidget {
+class RequestScreen extends StatefulWidget {
   const RequestScreen({
     super.key,
     required this.controller,
@@ -18,9 +18,120 @@ class RequestScreen extends StatelessWidget {
   final CameraBuilder? cameraBuilder;
 
   @override
+  State<RequestScreen> createState() => _RequestScreenState();
+}
+
+class _RequestScreenState extends State<RequestScreen> {
+  static const _reviewSectionLabels = [
+    'Payment amount',
+    'Recipient address',
+    'Fees and change',
+    'Memo',
+    'Request details',
+    'Approval information',
+  ];
+
+  final _scrollController = ScrollController();
+  final _moreFocusNode = FocusNode();
+  final _endFocusNode = FocusNode();
+  final _reviewSectionKeys = List.generate(
+    _reviewSectionLabels.length,
+    (_) => GlobalKey(),
+  );
+  bool _cueAtEnd = false;
+  List<String> _remainingSections = _reviewSectionLabels;
+  bool _cueUpdateQueued = false;
+  String? _contentIdentity;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_queueCueUpdate);
+  }
+
+  @override
+  void dispose() {
+    _scrollController
+      ..removeListener(_queueCueUpdate)
+      ..dispose();
+    _moreFocusNode.dispose();
+    _endFocusNode.dispose();
+    super.dispose();
+  }
+
+  void _queueCueUpdate() {
+    if (_cueUpdateQueued) return;
+    _cueUpdateQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _cueUpdateQueued = false;
+      if (!mounted || !_scrollController.hasClients) return;
+      final position = _scrollController.position;
+      final atEnd = position.extentAfter <= 2;
+      final viewportRenderObject = position.context.storageContext
+          .findRenderObject();
+      final viewportBottom = switch (viewportRenderObject) {
+        final RenderBox box when box.hasSize =>
+          box.localToGlobal(Offset(0, box.size.height)).dy,
+        _ => MediaQuery.sizeOf(context).height - 64,
+      };
+      final remaining = <String>[];
+      for (var index = 0; index < _reviewSectionKeys.length; index++) {
+        final sectionContext = _reviewSectionKeys[index].currentContext;
+        if (sectionContext == null) {
+          remaining.add(_reviewSectionLabels[index]);
+          continue;
+        }
+        final box = sectionContext.findRenderObject();
+        if (box is RenderBox && box.hasSize) {
+          final bottom = box.localToGlobal(Offset(0, box.size.height)).dy;
+          if (bottom > viewportBottom + 2) {
+            remaining.add(_reviewSectionLabels[index]);
+          }
+        }
+      }
+      if (atEnd) remaining.clear();
+      if (_cueAtEnd == atEnd &&
+          _remainingSections.length == remaining.length &&
+          _remainingSections.indexed.every(
+            (entry) => entry.$2 == remaining[entry.$1],
+          )) {
+        return;
+      }
+      final moveFocusToEnd = atEnd && _moreFocusNode.hasFocus;
+      setState(() {
+        _cueAtEnd = atEnd;
+        _remainingSections = remaining;
+      });
+      if (moveFocusToEnd) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _endFocusNode.requestFocus();
+        });
+      }
+    });
+  }
+
+  Future<void> _showMoreReview() async {
+    if (!_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    final distance = (position.viewportDimension - 64).clamp(
+      64.0,
+      double.infinity,
+    );
+    await _scrollController.animateTo(
+      (position.pixels + distance).clamp(0, position.maxScrollExtent),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
+    );
+    _queueCueUpdate();
+  }
+
+  @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: controller,
+    listenable: widget.controller,
     builder: (context, _) {
+      final controller = widget.controller;
       if (controller.covered) {
         return const Scaffold(body: Center(child: Text('Request hidden')));
       }
@@ -28,11 +139,24 @@ class RequestScreen extends StatelessWidget {
       final response = controller.response;
       final handle = controller.scanHandle;
       final id = controller.operationId;
+      final contentIdentity =
+          '${controller.phase.name}:${review?.handle ?? ''}:'
+          '${response != null}';
+      if (contentIdentity != _contentIdentity) {
+        _contentIdentity = contentIdentity;
+        _cueAtEnd = false;
+        _remainingSections = _reviewSectionLabels;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_scrollController.hasClients) return;
+          _scrollController.jumpTo(0);
+          _queueCueUpdate();
+        });
+      }
       return Scaffold(
         appBar: AppBar(
           leading: IconButton(
             tooltip: 'Close request',
-            onPressed: onExit,
+            onPressed: widget.onExit,
             icon: const Icon(Icons.close),
           ),
           title: Text(
@@ -48,6 +172,7 @@ class RequestScreen extends StatelessWidget {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 680),
               child: ListView(
+                controller: _scrollController,
                 key: ValueKey('request-${controller.phase.name}'),
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
                 children: [
@@ -78,7 +203,10 @@ class RequestScreen extends StatelessWidget {
                       children: [PaymentReview(review: review)],
                     ),
                   ] else if (review != null)
-                    PaymentReview(review: review)
+                    PaymentReview(
+                      review: review,
+                      sectionKeys: _reviewSectionKeys.take(5).toList(),
+                    )
                   else if (controller.phase == RequestPhase.handoff) ...[
                     const Icon(Icons.check_circle_outline, size: 48),
                     const SizedBox(height: 24),
@@ -103,7 +231,7 @@ class RequestScreen extends StatelessWidget {
                     SizedBox(
                       height: 300,
                       child:
-                          cameraBuilder?.call(
+                          widget.cameraBuilder?.call(
                             handle,
                             (result) => controller.acceptCameraResult(
                               id,
@@ -173,7 +301,7 @@ class RequestScreen extends StatelessWidget {
                     )
                   else if (controller.phase == RequestPhase.handoff)
                     FilledButton(
-                      onPressed: onExit,
+                      onPressed: widget.onExit,
                       child: const Text('Back to home'),
                     )
                   else if (controller.canStart)
@@ -183,7 +311,10 @@ class RequestScreen extends StatelessWidget {
                       label: const Text('Start scan'),
                     )
                   else if (controller.canApprove) ...[
-                    _ApprovalSummary(review: review!),
+                    KeyedSubtree(
+                      key: _reviewSectionKeys[5],
+                      child: _ApprovalSummary(review: review!),
+                    ),
                     const SizedBox(height: 16),
                     FilledButton(
                       onPressed: controller.approve,
@@ -221,109 +352,355 @@ class RequestScreen extends StatelessWidget {
             ),
           ),
         ),
+        bottomNavigationBar:
+            review != null && response == null && controller.canApprove
+            ? _ReviewReadingCue(
+                atEnd: _cueAtEnd,
+                remainingSections: _remainingSections,
+                moreFocusNode: _moreFocusNode,
+                endFocusNode: _endFocusNode,
+                onMore: _showMoreReview,
+              )
+            : null,
       );
     },
   );
 }
 
+class _ReviewReadingCue extends StatelessWidget {
+  const _ReviewReadingCue({
+    required this.atEnd,
+    required this.remainingSections,
+    required this.moreFocusNode,
+    required this.endFocusNode,
+    required this.onMore,
+  });
+
+  final bool atEnd;
+  final List<String> remainingSections;
+  final FocusNode moreFocusNode;
+  final FocusNode endFocusNode;
+  final VoidCallback onMore;
+
+  @override
+  Widget build(BuildContext context) {
+    final height = MediaQuery.textScalerOf(context).scale(14) >= 21
+        ? 120.0
+        : 68.0;
+    final content = atEnd
+        ? Semantics(
+            key: const ValueKey('review-details-end'),
+            liveRegion: true,
+            child: Focus(
+              focusNode: endFocusNode,
+              child: const SizedBox(
+                height: 56,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('End of payment details'),
+                ),
+              ),
+            ),
+          )
+        : TextButton(
+            key: const ValueKey('review-more'),
+            focusNode: moreFocusNode,
+            onPressed: onMore,
+            style: TextButton.styleFrom(
+              minimumSize: const Size.fromHeight(56),
+              padding: EdgeInsets.zero,
+              alignment: Alignment.centerLeft,
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'More below',
+                        style: Theme.of(context).textTheme.labelLarge,
+                      ),
+                      if (remainingSections.isNotEmpty)
+                        Text(
+                          remainingSections.take(2).join(' · '),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 16),
+                const Icon(Icons.arrow_downward, size: 18),
+              ],
+            ),
+          );
+    return SafeArea(
+      top: false,
+      child: Material(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(
+              top: BorderSide(color: Theme.of(context).dividerColor),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: SizedBox(
+              height: height,
+              child: AnimatedSwitcher(
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 160),
+                child: content,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Displays only the immutable native review. No host summary supplies labels,
 /// totals, addresses, ownership claims or memo contents.
 class PaymentReview extends StatelessWidget {
-  const PaymentReview({super.key, required this.review});
+  const PaymentReview({super.key, required this.review, this.sectionKeys});
   final TransactionReview review;
+  final List<Key>? sectionKeys;
 
   @override
   Widget build(BuildContext context) {
     final amount = review.external['amount_zat'] as int;
     final fee = review.fields['fee_zat'] as int;
+    final pool = review.fields['pool'] as String;
+    final poolLabel = pool == 'ironwood' ? 'Ironwood' : pool;
+    final largeText = MediaQuery.textScalerOf(context).scale(14) >= 21;
+    Key? sectionKey(int index) => switch (sectionKeys) {
+      final keys? when index < keys.length => keys[index],
+      _ => null,
+    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Payment amount', style: Theme.of(context).textTheme.labelMedium),
-        const SizedBox(height: 6),
-        Text(
-          formatZat(amount),
-          key: const ValueKey('payment-amount'),
-          style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-            fontSize: 44,
-            height: 1.1,
-            fontWeight: FontWeight.w500,
-            fontFeatures: const [FontFeature.tabularFigures()],
+        _ReviewSection(
+          key: sectionKey(0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Payment amount',
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                formatZat(amount),
+                key: const ValueKey('payment-amount'),
+                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                  fontSize: largeText ? 22 : 44,
+                  height: 1.1,
+                  fontWeight: FontWeight.w500,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              const SizedBox(height: 16),
+              _PoolDisclosure(poolLabel: poolLabel),
+            ],
           ),
         ),
         const SizedBox(height: 32),
-        _AddressWell(
-          label: 'Recipient',
-          value: review.external['address'] as String,
+        _ReviewSection(
+          key: sectionKey(1),
+          title: 'Recipient address',
+          child: _AddressWell(
+            label: 'Recipient output · $poolLabel',
+            value: review.external['address'] as String,
+          ),
         ),
         const SizedBox(height: 28),
-        _ValueLedger(
-          children: [
-            _LedgerRow(label: 'Payment amount', value: formatZat(amount)),
-            _LedgerRow(label: 'Fee', value: formatZat(fee)),
-            _LedgerRow(
-              label: 'Total debit',
-              value: formatZat(amount + fee),
-              emphasized: true,
-            ),
-            _LedgerRow(
-              label: 'Verified change',
-              value: formatZat(review.change['amount_zat'] as int),
-            ),
-          ],
+        _ReviewSection(
+          key: sectionKey(2),
+          title: 'Fees and change',
+          child: Column(
+            children: [
+              _ValueLedger(
+                children: [
+                  _LedgerRow(label: 'Payment amount', value: formatZat(amount)),
+                  _LedgerRow(label: 'Fee', value: formatZat(fee)),
+                  _LedgerRow(
+                    label: 'Total debit',
+                    value: formatZat(amount + fee),
+                    emphasized: true,
+                  ),
+                  _LedgerRow(
+                    label: 'Verified change',
+                    value: formatZat(review.change['amount_zat'] as int),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                childrenPadding: const EdgeInsets.only(bottom: 8),
+                title: const Text('Change address'),
+                children: [
+                  _AddressWell(
+                    label: 'Change output · $poolLabel · this account',
+                    value: review.change['address'] as String,
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
-        const SizedBox(height: 16),
-        ExpansionTile(
-          tilePadding: EdgeInsets.zero,
-          childrenPadding: const EdgeInsets.only(bottom: 8),
-          title: const Text('Change address'),
+        _ReviewSection(
+          key: sectionKey(3),
+          title: 'Memo',
           children: [
-            _AddressWell(
-              label: 'Owned by this account',
-              value: review.change['address'] as String,
+            _DetailField(label: 'Memo contents', value: review.memoText),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 8),
+              title: const Text('Inspect memo bytes'),
+              children: [
+                _AddressWell(label: 'All 512 bytes', value: review.memoHex),
+              ],
             ),
-          ],
-        ),
-        _DetailField(label: 'Memo', value: review.memoText),
-        ExpansionTile(
-          tilePadding: EdgeInsets.zero,
-          childrenPadding: const EdgeInsets.only(bottom: 8),
-          title: const Text('Inspect memo bytes'),
-          children: [
-            _AddressWell(label: 'All 512 bytes', value: review.memoHex),
           ],
         ),
         const Divider(height: 32),
-        _DetailField(
-          label: 'Network / pool',
-          value: '${review.fields['network']} / ${review.fields['pool']}',
-        ),
-        _DetailField(
-          label: 'Expiry height',
-          value: '${review.fields['expiry_height']}',
-          tabular: true,
-        ),
-        const _DetailField(label: 'Source', value: 'Account 0 on this signer'),
-        const SizedBox(height: 8),
-        const Text(
-          'This offline signer cannot check the current chain height or whether inputs remain unspent.',
-        ),
-        const SizedBox(height: 12),
-        ExpansionTile(
-          tilePadding: EdgeInsets.zero,
-          childrenPadding: const EdgeInsets.only(bottom: 8),
-          title: const Text('Technical bindings'),
+        _ReviewSection(
+          key: sectionKey(4),
+          title: 'Request details',
           children: [
-            _AddressWell(label: 'Request digest', value: review.requestDigest),
+            _DetailField(
+              label: 'Network / pool',
+              value: '${review.fields['network']} / $pool',
+            ),
+            _DetailField(
+              label: 'Expiry height',
+              value: '${review.fields['expiry_height']}',
+              tabular: true,
+            ),
+            const _DetailField(
+              label: 'Source',
+              value: 'Account 0 on this signer',
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'This offline signer cannot check the current chain height or whether inputs remain unspent.',
+            ),
             const SizedBox(height: 12),
-            _AddressWell(label: 'Review hash', value: review.reviewHash),
-            const SizedBox(height: 12),
-            _AddressWell(label: 'Effect hash', value: review.effectHash),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 8),
+              title: const Text('Technical bindings'),
+              children: [
+                _AddressWell(
+                  label: 'Request digest',
+                  value: review.requestDigest,
+                ),
+                const SizedBox(height: 12),
+                _AddressWell(label: 'Review hash', value: review.reviewHash),
+                const SizedBox(height: 12),
+                _AddressWell(label: 'Effect hash', value: review.effectHash),
+              ],
+            ),
           ],
         ),
       ],
     );
   }
+}
+
+class _ReviewSection extends StatelessWidget {
+  const _ReviewSection({super.key, this.title, this.child, this.children});
+
+  final String? title;
+  final Widget? child;
+  final List<Widget>? children;
+
+  @override
+  Widget build(BuildContext context) {
+    assert((child == null) != (children == null));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (title case final title?) ...[
+          Text(title, style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 12),
+        ],
+        ...?(child == null ? null : <Widget>[child!]),
+        ...?children,
+      ],
+    );
+  }
+}
+
+class _PoolDisclosure extends StatelessWidget {
+  const _PoolDisclosure({required this.poolLabel});
+
+  final String poolLabel;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: context.groupedSurface,
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.shield_outlined, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Shielded · $poolLabel',
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'The native review validates one shielded pool for this payment.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          _PoolScopeRow(label: 'Input pool', value: poolLabel),
+          _PoolScopeRow(label: 'Recipient output', value: poolLabel),
+          _PoolScopeRow(label: 'Change output', value: poolLabel),
+        ],
+      ),
+    ),
+  );
+}
+
+class _PoolScopeRow extends StatelessWidget {
+  const _PoolScopeRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 6),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: Text(label)),
+        const SizedBox(width: 16),
+        Text(value, style: Theme.of(context).textTheme.labelLarge),
+      ],
+    ),
+  );
 }
 
 class _ApprovalSummary extends StatelessWidget {

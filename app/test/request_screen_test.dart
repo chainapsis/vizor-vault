@@ -106,14 +106,29 @@ void main() {
         binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
         await tester.pump();
         expect(vault.inspections, 1);
-        expect(find.text('0.00200000 ZEC'), findsNWidgets(2));
         expect(
-          find.text(
-            requestReviewFixture(handle)['review']['external']['address'],
-          ),
+          find.text('0.00200000 ZEC', skipOffstage: false),
+          findsNWidgets(2),
+        );
+        expect(
+          find.text('Shielded · Ironwood', skipOffstage: false),
           findsOneWidget,
         );
+        expect(find.text('Input pool', skipOffstage: false), findsOneWidget);
+        expect(
+          find.text('Recipient output', skipOffstage: false),
+          findsOneWidget,
+        );
+        expect(find.text('Change output', skipOffstage: false), findsOneWidget);
+        expect(find.byKey(const ValueKey('review-more')), findsOneWidget);
         expect(tester.takeException(), isNull);
+        final reviewScroll = Scrollable.of(
+          tester.element(
+            find.byKey(const ValueKey('payment-amount'), skipOffstage: false),
+          ),
+        ).position;
+        reviewScroll.jumpTo(0);
+        await tester.pumpAndSettle();
         final boundary =
             key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
         await tester.runAsync(() async {
@@ -126,6 +141,39 @@ void main() {
           await destination.writeAsBytes(bytes!.buffer.asUint8List());
           pixels.dispose();
         });
+        final more = find.byKey(const ValueKey('review-more'));
+        final initialOffset = reviewScroll.pixels;
+        final pageDistance = reviewScroll.viewportDimension - 64;
+        tester.widget<TextButton>(more).focusNode!.requestFocus();
+        await tester.tap(more);
+        await tester.pumpAndSettle();
+        expect(reviewScroll.pixels, greaterThan(initialOffset));
+        expect(reviewScroll.pixels - initialOffset, closeTo(pageDistance, 1));
+        expect(service.approvals, isEmpty);
+        expect(service.cancellations, isEmpty);
+        expect(service.acknowledgements, isEmpty);
+        expect(tester.widget<TextButton>(more).focusNode!.hasFocus, isTrue);
+        for (
+          var page = 0;
+          page < 10 &&
+              find.byKey(const ValueKey('review-more')).evaluate().isNotEmpty;
+          page++
+        ) {
+          await tester.tap(find.byKey(const ValueKey('review-more')));
+          await tester.pumpAndSettle();
+        }
+        expect(find.text('End of payment details'), findsOneWidget);
+        expect(
+          Focus.of(tester.element(find.text('End of payment details')))
+              .hasFocus,
+          isTrue,
+        );
+        expect(service.approvals, isEmpty);
+        final address = find.text(
+          requestReviewFixture(handle)['review']['external']['address'],
+        );
+        await tester.scrollUntilVisible(address, 200);
+        expect(address, findsOneWidget);
         service.onAcknowledge = (_) async {
           expect(find.byKey(const ValueKey('payment-amount')), findsNothing);
           expect(find.byKey(const ValueKey('request-camera')), findsNothing);
