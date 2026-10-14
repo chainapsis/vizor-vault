@@ -122,6 +122,12 @@ Future<void> _capture(
   );
   await tester.pumpAndSettle();
   expect(tester.takeException(), isNull);
+  if (surface == 'settings') {
+    expect(find.text('Zcash testnet'), findsOneWidget);
+    expect(find.text('Account 0'), findsOneWidget);
+    expect(find.text('Stored on this phone'), findsOneWidget);
+    expect(find.text('StrongBox'), findsOneWidget);
+  }
 
   final rendered =
       boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
@@ -140,7 +146,7 @@ Future<void> _capture(
     final terminal = switch (surface) {
       'welcome' => find.text('Get started'),
       'protection' => find.text('Open limited preview'),
-      'home' || 'locked' => find.text('Open synthetic review'),
+      'home' || 'locked' => find.text('Check receive address'),
       'security' => find.text('Inspect again'),
       'settings' => find.text('Offline updates are not configured'),
       'review' => find.text('Signing unavailable'),
