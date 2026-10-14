@@ -343,15 +343,17 @@ class Run:
 
     def require_android_absent(self, name):
         remote = f"{self.android_exchange}/{name}"
+        script = f"test ! -e '{remote}' && test ! -L '{remote}'"
         result = subprocess.run(
             [str(item) for item in self.adb_target]
             + [
                 "shell",
+                "-T",
                 "run-as",
                 SIGNER_PACKAGE,
                 "sh",
                 "-c",
-                f"test ! -e '{remote}' && test ! -L '{remote}'",
+                shlex.quote(script),
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

@@ -321,6 +321,70 @@ class IndependentBatchContractTest(unittest.TestCase):
                         (exchange / "request.json.pending").read_bytes(), data[:-1]
                     )
 
+    def test_android_absence_check_preserves_remote_shell_script_and_rejects_links(self):
+        for module in ACQUISITION_MODULES:
+            with tempfile.TemporaryDirectory() as directory:
+                exchange = Path(directory) / "exchange"
+                exchange.mkdir()
+                remote = exchange / "native-response.cbor"
+                active = object.__new__(module.Run)
+                active.android_exchange = str(exchange)
+                active.adb_target = [Path("adb"), "-s", "owned-emulator"]
+                completed = module.subprocess.CompletedProcess([], 0, b"", b"")
+                with mock.patch.object(
+                    module.subprocess, "run", return_value=completed
+                ) as run:
+                    active.require_android_absent(remote.name)
+                script = f"test ! -e '{remote}' && test ! -L '{remote}'"
+                command = run.call_args.args[0]
+                self.assertEqual(
+                    command,
+                    [
+                        "adb",
+                        "-s",
+                        "owned-emulator",
+                        "shell",
+                        "-T",
+                        "run-as",
+                        module.SIGNER_PACKAGE,
+                        "sh",
+                        "-c",
+                        module.shlex.quote(script),
+                    ],
+                )
+                self.assertEqual(run.call_args.kwargs["timeout"], 10)
+                self.assertEqual(module.shlex.split(command[-1]), [script])
+
+                def check(expected):
+                    result = module.subprocess.run(
+                        ["sh", "-c", script],
+                        stdout=module.subprocess.PIPE,
+                        stderr=module.subprocess.PIPE,
+                    )
+                    self.assertEqual(
+                        result.returncode == 0,
+                        expected,
+                        result.stderr,
+                    )
+
+                with self.subTest(profile=module.PROFILE, state="absent"):
+                    check(True)
+                with self.subTest(profile=module.PROFILE, state="regular file"):
+                    remote.write_bytes(b"response")
+                    check(False)
+                    remote.unlink()
+                with self.subTest(profile=module.PROFILE, state="valid symlink"):
+                    target = exchange / "target"
+                    target.write_bytes(b"response")
+                    os.symlink(target, remote)
+                    check(False)
+                    remote.unlink()
+                    target.unlink()
+                with self.subTest(profile=module.PROFILE, state="dangling symlink"):
+                    os.symlink(exchange / "missing-target", remote)
+                    check(False)
+                    remote.unlink()
+
     def test_request_cycle_helper_rejects_invalid_native_input(self):
         for module in ACQUISITION_MODULES:
             with self.subTest(profile=module.PROFILE):
