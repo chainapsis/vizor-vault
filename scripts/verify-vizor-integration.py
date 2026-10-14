@@ -3,8 +3,9 @@
 
 The source lane verifies account admission, unsupported-operation gates and native
 ordinary proposal ownership, QR/deadline/cancellation, original-PCZT signatures,
-proofs and extraction. Application lifecycle wiring, durable submission and
-physical acceptance remain separate from this bounded native lane.
+proofs, extraction, atomic durable checkpoint and process restart recovery.
+Application lifecycle wiring, durable submission and physical acceptance remain
+separate from this bounded native lane.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ GIT = SOURCE["run_git"]
 SOURCE["GIT_ENV"]["GIT_OPTIONAL_LOCKS"] = "0"
 VECTOR_PATH = "fixtures/companion-account/vectors.json"
 VIZOR_VECTOR_PATH = "rust/src/wallet/offline/fixtures/account-vectors.json"
-SCOPE = "native-ordinary-proposal-ownership-and-original-pczt-verification"
+SCOPE = "native-ordinary-durable-checkpoint-and-original-pczt-verification"
 POC_CHECKS = [
     ["cargo", "test", "--locked", "--offline", "-p", "seal-protocol"],
     ["cargo", "test", "--locked", "--offline", "-p", "seal-test-host"],
@@ -66,8 +67,40 @@ REQUIRED_OWNER_TESTS = {
     "dropped_receive_future_keeps_blocking_worker_owned_until_actual_drain",
     "changed_account_binding_prevents_late_proof_publication",
     "shutdown_cleans_session_owner_and_preserves_durable_reservations",
+    "checkpoint_recovery_child",
+    "checkpoint_and_process_restart_preserve_exact_durable_owner_and_family",
+    "checkpoint_sql_failures_roll_back_both_rows_and_retry_original_verified_material",
+    "checkpoint_final_expiry_clock_rollback_and_revocation_cannot_commit",
+    "checkpoint_open_rejects_replacement_and_missing_database_before_writes",
+    "checkpoint_commit_serializes_close_without_releasing_durable_inputs",
+    "checkpoint_recovery_is_read_only_and_rejects_account_binding_drift",
+    "checkpoint_rejects_unverified_and_stale_tokens_without_consuming_current_owner",
+    "checkpoint_shutdown_at_final_admission_rolls_back_and_retires_session_inputs",
 }
-VIZOR_CHECKS = [["cargo", "test", "--locked", "--offline", "--manifest-path", "rust/Cargo.toml", "--lib", selector] for selector in ("wallet::offline::", OWNER_SELECTOR, *VIZOR_REGRESSION_COUNTS)]
+OUTBOX_SELECTOR = "wallet::ledger::operations::tests::"
+REQUIRED_OUTBOX_TESTS = {
+    "signed_checkpoint_atomically_owns_reservation_and_rejects_cancelled_pczt",
+    "checkpoint_roundtrip_lists_metadata_without_pczt_bytes",
+    "pczt_batch_encoding_preserves_round_boundaries_and_rejects_corruption",
+    "checkpoint_rejects_mismatched_pczt_expiry",
+    "checkpoint_is_idempotent_only_for_exactly_matching_data",
+    "checkpoint_conflict_with_different_data_is_terminal",
+    "operation_kind_enforces_external_reference_contract",
+    "checkpoint_rejects_a_signature_pczt_that_cannot_be_extracted",
+    "broadcast_guard_serializes_only_the_same_operation",
+    "old_outbox_migrates_without_losing_pending_payloads",
+    "signer_family_constraints_reject_missing_malformed_or_mixed_offline_authority",
+    "ledger_outcome_and_failure_helpers_cannot_release_offline_reservations",
+    "gift_card_requires_reference_and_acknowledgement",
+    "broadcast_outcomes_transition_and_ack_without_network",
+    "retryable_failure_preserves_signed_operation",
+    "a_final_authority_refusal_discards_the_signed_operation",
+    "terminal_failure_discards_signed_operation",
+    "ledger_recovery_child",
+    "restart_recovers_after_wallet_commit_and_before_outbox_commit",
+}
+
+VIZOR_CHECKS = [["cargo", "test", "--locked", "--offline", "--manifest-path", "rust/Cargo.toml", "--lib", selector] for selector in ("wallet::offline::", OWNER_SELECTOR, OUTBOX_SELECTOR, *VIZOR_REGRESSION_COUNTS)]
 for command in VIZOR_CHECKS:
     if "wallet::sync::send::tests::" in command:
         command.extend(["--", "--include-ignored"])
@@ -175,6 +208,10 @@ def verify_test_output(arguments: list[str], output: str) -> dict:
         expected = {OWNER_SELECTOR + name for name in REQUIRED_OWNER_TESTS}
         if set(passed) != expected or len(passed) != len(expected):
             raise VerificationError("The actual native ordinary owner test set is incomplete")
+    elif OUTBOX_SELECTOR in arguments:
+        expected = {OUTBOX_SELECTOR + name for name in REQUIRED_OUTBOX_TESTS}
+        if set(passed) != expected or len(passed) != len(expected):
+            raise VerificationError("The signed-operation family/checkpoint regression set is incomplete")
     elif any(selector in arguments for selector in VIZOR_REGRESSION_COUNTS):
         selector = next(selector for selector in VIZOR_REGRESSION_COUNTS if selector in arguments)
         if len(passed) != VIZOR_REGRESSION_COUNTS[selector] or any(not name.startswith(selector) for name in passed):
@@ -346,7 +383,7 @@ def verify(arguments: argparse.Namespace) -> dict:
         "companion_revision": manifest["companion_revision"], "companion": companion,
         "expected_tree": manifest["expected_tree"], "checks": [],
         "cache_reused": arguments.reuse_cache,
-        "limitations": ["Flutter and app checks run separately", "No physical camera acceptance", "Native proposal owner and synthetic SQLite/QR/proof checks; no application lifecycle wiring or durable transaction submission", "Temporary ordinary-heap copies of non-secret request/QR metadata remain", "No physical device acceptance", "Cargo offline dependency mode; no process network sandbox", "Existing online PCZT features are unified; validation crates have no privileged features"],
+        "limitations": ["Flutter and app checks run separately", "No physical camera acceptance", "Native proposal owner, atomic durable checkpoint and synthetic SQLite/QR/proof/restart checks; no application lifecycle wiring, durable broadcast/result acknowledgement or complete transaction app E2E", "Temporary ordinary-heap copies of non-secret request/QR metadata remain", "No physical device acceptance", "Cargo offline dependency mode; no process network sandbox", "Existing online PCZT features are unified; validation crates have no privileged features"],
     }
     poc_target = ROOT / "target" if arguments.reuse_cache else output / "poc-target"
     vizor_target = ROOT / "artifacts/vizor-integration-target" if arguments.reuse_cache else output / "vizor-target"

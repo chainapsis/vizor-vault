@@ -201,13 +201,27 @@ class VerifierTest(unittest.TestCase):
         command = next(value for value in RUNNER["VIZOR_CHECKS"] if value[-1] == selector)
         names = sorted(selector + name for name in RUNNER["REQUIRED_OWNER_TESTS"])
         output = "\n".join("test " + name + " ... ok" for name in names)
-        self.assertEqual(validate(command, output)["passed"], 16)
+        self.assertEqual(validate(command, output)["passed"], 25)
         for altered in [
             "\n".join(output.splitlines()[1:]),
             output + "\ntest " + names[0] + " ... ok",
             output.replace(names[0], selector + "unrelated"),
             output.replace(" ... ok", " ... ignored", 1),
         ]:
+            with self.assertRaises(REJECTED):
+                validate(command, altered)
+
+    def test_outbox_requires_exact_family_and_atomic_checkpoint_cases(self):
+        selector = RUNNER["OUTBOX_SELECTOR"]
+        command = next(value for value in RUNNER["VIZOR_CHECKS"] if value[-1] == selector)
+        names = sorted(selector + name for name in RUNNER["REQUIRED_OUTBOX_TESTS"])
+        output = "\n".join("test " + name + " ... ok" for name in names)
+        validate = RUNNER["verify_test_output"]
+        self.assertEqual(validate(command, output)["passed"], 19)
+        for altered in ["\n".join(output.splitlines()[1:]),
+                        output + "\ntest " + names[0] + " ... ok",
+                        output.replace(names[0], selector + "unrelated"),
+                        output.replace(" ... ok", " ... ignored", 1)]:
             with self.assertRaises(REJECTED):
                 validate(command, altered)
 
