@@ -9,6 +9,7 @@ use pczt::roles::{
     signer::Signer, signer::SpendAuthSignature, updater::Updater, verifier::Verifier,
 };
 use rand::{SeedableRng, rngs::StdRng};
+use seal_core::multiple_recipient::{MAX_RECIPIENTS, MIN_RECIPIENTS};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shardtree::{ShardTree, store::memory::MemoryShardStore};
@@ -46,6 +47,7 @@ pub const EXTERNAL_MEMO_TEXT: &str = "Seal G1 synthetic external memo";
 pub const MULTIPLE_RECIPIENT_VALUES: [u64; 4] = [100_000, 110_000, 120_000, 130_000];
 pub const MULTIPLE_RECIPIENT_CHANGE_VALUE: u64 = 515_000;
 pub const MULTIPLE_RECIPIENT_FEE_VALUE: u64 = 25_000;
+const MULTIPLE_RECIPIENT_MARGINAL_FEE: u64 = 5_000;
 
 #[derive(Clone, Debug)]
 pub struct FixtureBuild {
@@ -482,6 +484,17 @@ pub fn build_vault_fixture() -> Result<FixtureBuild> {
 /// Builds the public maximum-cap software vector for the separate bounded
 /// multiple-recipient profile. It does not alter the frozen ordinary fixture.
 pub fn build_multiple_recipient_fixture() -> Result<MultipleRecipientFixtureBuild> {
+    build_multiple_recipient_fixture_for_count(MAX_RECIPIENTS)
+}
+
+/// Builds a fresh synthetic PCZT for one supported recipient count.
+pub fn build_multiple_recipient_fixture_for_count(
+    recipient_count: usize,
+) -> Result<MultipleRecipientFixtureBuild> {
+    ensure!(
+        (MIN_RECIPIENTS..=MAX_RECIPIENTS).contains(&recipient_count),
+        "multiple-recipient fixture count is outside the supported range"
+    );
     let params = TEST_NETWORK;
     let coin_type = params.network_type().coin_type();
     ensure!(coin_type == 1, "synthetic test-network coin type changed");
@@ -501,7 +514,8 @@ pub fn build_multiple_recipient_fixture() -> Result<MultipleRecipientFixtureBuil
         orchard::keys::SpendingKey::from_zip32_seed(&SYNTHETIC_RECIPIENT_SEED, coin_type, account)
             .map_err(|_| anyhow::anyhow!("derive synthetic recipient key"))?;
     let recipient_fvk = orchard::keys::FullViewingKey::from(&recipient_sk);
-    let recipients = (0..4)
+    let recipient_count_u32 = u32::try_from(recipient_count).context("recipient count")?;
+    let recipients = (0..recipient_count_u32)
         .map(|offset| {
             let receiver = recipient_fvk.address_at(7u32 + offset, orchard::keys::Scope::External);
             let encoded =
@@ -576,25 +590,36 @@ pub fn build_multiple_recipient_fixture() -> Result<MultipleRecipientFixtureBuil
         MemoBytes::from_bytes(b"Multiple recipient three")?,
         MemoBytes::from_bytes(&[0xff, 0x01, 0x02, 0x03])?,
     ];
-    for (((receiver, _), value), memo) in recipients
-        .iter()
-        .zip(MULTIPLE_RECIPIENT_VALUES)
-        .zip(memo_payloads)
+    let recipient_values = &MULTIPLE_RECIPIENT_VALUES[..recipient_count];
+    for (((receiver, _), value), memo) in recipients.iter().zip(recipient_values).zip(memo_payloads)
     {
         builder
             .add_ironwood_output::<zip317::FeeError>(
                 Some(sender_fvk.to_ovk(orchard::keys::Scope::External)),
                 *receiver,
-                Zatoshis::const_from_u64(value),
+                Zatoshis::const_from_u64(*value),
                 memo,
             )
             .map_err(|error| anyhow::anyhow!("add multiple-recipient output: {error:?}"))?;
     }
+    let recipient_total = recipient_values.iter().try_fold(0u64, |total, value| {
+        total
+            .checked_add(*value)
+            .context("recipient total overflow")
+    })?;
+    let expected_fee = u64::try_from(recipient_count + 1)
+        .context("recipient action count")?
+        .checked_mul(MULTIPLE_RECIPIENT_MARGINAL_FEE)
+        .context("multiple-recipient fee overflow")?;
+    let change_value = INPUT_VALUE
+        .checked_sub(recipient_total)
+        .and_then(|remainder| remainder.checked_sub(expected_fee))
+        .context("multiple-recipient fixture exceeds its input")?;
     builder
         .add_ironwood_output::<zip317::FeeError>(
             Some(sender_fvk.to_ovk(orchard::keys::Scope::Internal)),
             change_recipient,
-            Zatoshis::const_from_u64(MULTIPLE_RECIPIENT_CHANGE_VALUE),
+            Zatoshis::const_from_u64(change_value),
             MemoBytes::empty(),
         )
         .map_err(|error| anyhow::anyhow!("add multiple-recipient change: {error:?}"))?;
@@ -637,11 +662,11 @@ pub fn build_multiple_recipient_fixture() -> Result<MultipleRecipientFixtureBuil
         .map_err(|error| anyhow::anyhow!("attach recipient addresses: {error:?}"))?
         .finish();
     ensure!(
-        pczt.ironwood().actions().len() == 5,
-        "maximum-cap vector must contain five actions"
+        pczt.ironwood().actions().len() == recipient_count + 1,
+        "fixture action count must equal recipients plus change"
     );
     ensure!(
-        *pczt.ironwood().value_sum() == (MULTIPLE_RECIPIENT_FEE_VALUE, false),
+        *pczt.ironwood().value_sum() == (expected_fee, false),
         "multiple-recipient ZIP 317 fee changed"
     );
     let unsigned = pczt
@@ -676,9 +701,16 @@ pub fn build_multiple_recipient_fixture() -> Result<MultipleRecipientFixtureBuil
     let effect_hash = txid_from_io_finalized_pczt(pczt)?;
     let proven_pczt = prove_pczt(&base_pczt)?;
     ensure!(
-        change_index < 5,
+        change_index < recipient_count + 1,
         "change output must remain in the bounded bundle"
     );
+    if recipient_count == MAX_RECIPIENTS {
+        ensure!(
+            change_value == MULTIPLE_RECIPIENT_CHANGE_VALUE
+                && expected_fee == MULTIPLE_RECIPIENT_FEE_VALUE,
+            "maximum-cap public vector values changed"
+        );
+    }
     Ok(MultipleRecipientFixtureBuild {
         base_pczt,
         signer_pczt,

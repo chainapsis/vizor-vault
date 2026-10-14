@@ -20,8 +20,8 @@ use crate::{
     finalization::{FinalizedTransaction, verify_and_finalize},
     fixture::{
         MULTIPLE_RECIPIENT_CHANGE_VALUE, MULTIPLE_RECIPIENT_FEE_VALUE, MULTIPLE_RECIPIENT_VALUES,
-        MultipleRecipientFixtureBuild, SYNTHETIC_SENDER_SEED, build_multiple_recipient_fixture,
-        sha256,
+        MultipleRecipientFixtureBuild, SYNTHETIC_SENDER_SEED,
+        build_multiple_recipient_fixture_for_count, sha256,
     },
 };
 
@@ -38,7 +38,14 @@ pub struct SignedMultipleRecipientFixture {
 }
 
 pub fn sign_multiple_recipient_fixture() -> Result<SignedMultipleRecipientFixture> {
-    let fixture = build_multiple_recipient_fixture()?;
+    sign_multiple_recipient_fixture_for_count(seal_core::multiple_recipient::MAX_RECIPIENTS)
+}
+
+/// Runs the full synthetic host and signer pipeline for a supported count.
+pub fn sign_multiple_recipient_fixture_for_count(
+    recipient_count: usize,
+) -> Result<SignedMultipleRecipientFixture> {
+    let fixture = build_multiple_recipient_fixture_for_count(recipient_count)?;
     let seed = &SYNTHETIC_SENDER_SEED;
     let seed_fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
         .context("derive synthetic ZIP 32 seed fingerprint")?;

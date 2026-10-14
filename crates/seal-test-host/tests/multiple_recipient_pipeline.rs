@@ -12,10 +12,13 @@ use seal_protocol::{Message, NetworkId, RequestId, SigningRequest};
 use seal_test_host::{
     finalization::{HostVerificationError, verify_and_finalize},
     fixture::{
-        MULTIPLE_RECIPIENT_FEE_VALUE, MULTIPLE_RECIPIENT_VALUES, build_fixture,
+        INPUT_VALUE, MULTIPLE_RECIPIENT_FEE_VALUE, MULTIPLE_RECIPIENT_VALUES, build_fixture,
         build_multiple_recipient_fixture, sha256,
     },
-    multiple_recipient_fixture::sign_multiple_recipient_fixture,
+    multiple_recipient_fixture::{
+        SignedMultipleRecipientFixture, sign_multiple_recipient_fixture,
+        sign_multiple_recipient_fixture_for_count,
+    },
     signed_fixture::sign_fixture,
 };
 use zcash_primitives::transaction::Transaction;
@@ -95,6 +98,92 @@ fn maximum_cap_vector_reviews_signs_and_finalizes_the_original_pczt() {
     assert_eq!(signed.finalized.txid, signed.fixture.effect_hash);
     assert!(!signed.finalized.bytes.is_empty());
     assert!(signed.fixture.signer_pczt.len() < seal_core::MAX_PCZT_BYTES);
+}
+
+fn assert_supported_recipient_pipeline(
+    signed: &SignedMultipleRecipientFixture,
+    recipient_count: usize,
+) {
+    let expected_values = &MULTIPLE_RECIPIENT_VALUES[..recipient_count];
+    let expected_recipient_total = expected_values
+        .iter()
+        .try_fold(0u64, |total, value| total.checked_add(*value))
+        .unwrap();
+    let expected_fee = u64::try_from(recipient_count + 1).unwrap() * 5_000;
+    let expected_change = INPUT_VALUE
+        .checked_sub(expected_recipient_total)
+        .and_then(|remainder| remainder.checked_sub(expected_fee))
+        .unwrap();
+    let expected_memos = [
+        MemoBytes::from_bytes(b"Multiple recipient one")
+            .unwrap()
+            .into_bytes(),
+        MemoBytes::empty().into_bytes(),
+        MemoBytes::from_bytes(b"Multiple recipient three")
+            .unwrap()
+            .into_bytes(),
+        MemoBytes::from_bytes(&[0xff, 0x01, 0x02, 0x03])
+            .unwrap()
+            .into_bytes(),
+    ];
+
+    assert_eq!(signed.review.recipients.len(), recipient_count);
+    for recipient in &signed.review.recipients {
+        let expected_index = signed
+            .fixture
+            .recipient_addresses
+            .iter()
+            .position(|address| address == &recipient.address)
+            .unwrap();
+        assert!(expected_index < recipient_count);
+        assert_eq!(recipient.receiver.len(), 43);
+        assert_eq!(recipient.amount_zat, expected_values[expected_index]);
+        assert_eq!(recipient.memo, expected_memos[expected_index]);
+    }
+    assert_eq!(signed.review.recipient_total_zat, expected_recipient_total);
+    assert_eq!(signed.review.fee_zat, expected_fee);
+    assert_eq!(signed.review.change.amount_zat, expected_change);
+    assert_eq!(
+        signed
+            .review
+            .recipient_total_zat
+            .checked_add(signed.review.fee_zat)
+            .and_then(|debit| debit.checked_add(signed.review.change.amount_zat)),
+        Some(INPUT_VALUE)
+    );
+    assert_eq!(
+        signed.review.total_debit_zat,
+        expected_recipient_total + expected_fee
+    );
+    assert_eq!(
+        signed.review.action_count,
+        u32::try_from(recipient_count + 1).unwrap()
+    );
+    assert_eq!(signed.review.inputs.len(), 1);
+    assert_eq!(signed.response.signatures.len(), 1);
+    assert_eq!(signed.fixture.expected_signing_actions.len(), 1);
+
+    let finalized = verify_and_finalize(
+        &signed.fixture.proven_pczt,
+        &signed.request,
+        signed.response.review_hash,
+        &signed.response,
+    )
+    .unwrap();
+    assert_eq!(finalized.effect_hash, signed.fixture.effect_hash);
+    assert_eq!(finalized.txid, signed.fixture.effect_hash);
+}
+
+#[test]
+fn minimum_two_recipient_pczt_runs_through_the_full_pipeline() {
+    let signed = sign_multiple_recipient_fixture_for_count(2).unwrap();
+    assert_supported_recipient_pipeline(&signed, 2);
+}
+
+#[test]
+fn middle_three_recipient_pczt_runs_through_the_full_pipeline() {
+    let signed = sign_multiple_recipient_fixture_for_count(3).unwrap();
+    assert_supported_recipient_pipeline(&signed, 3);
 }
 
 #[test]
