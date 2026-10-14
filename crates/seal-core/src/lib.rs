@@ -24,6 +24,8 @@ use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use thiserror::Error;
 use zcash_address::unified::{Address as RawUnifiedAddress, Encoding, Receiver};
+#[cfg(any(test, feature = "test-authorization"))]
+use zcash_keys::keys::UnifiedSpendingKey;
 use zcash_keys::{address::Address as ZcashAddress, keys::UnifiedFullViewingKey};
 use zcash_primitives::transaction::txid::{TxIdDigester, to_txid};
 use zcash_protocol::{
@@ -295,12 +297,11 @@ impl AccountContext {
     #[cfg(any(test, feature = "test-authorization"))]
     pub fn from_synthetic_seed(network: NetworkId, seed: &[u8]) -> Result<Self, Error> {
         validate_seed(seed)?;
-        use zcash_address::unified::{Fvk, Ufvk};
-        let sk = derive_spending_key(network, seed)?;
-        let canonical =
-            Ufvk::try_from_items(vec![Fvk::Orchard(FullViewingKey::from(&sk).to_bytes())])
-                .map_err(|e| Error::KeyDerivation(format!("{e:?}")))?
-                .encode(&network_params(network).network_type());
+        let usk = UnifiedSpendingKey::from_seed(&network_params(network), seed, AccountId::ZERO)
+            .map_err(|e| Error::KeyDerivation(format!("{e:?}")))?;
+        let canonical = usk
+            .to_unified_full_viewing_key()
+            .encode(&network_params(network));
         let commitment =
             seal_protocol::compute_account_commitment(network, ACCOUNT_INDEX, &canonical)
                 .map_err(|e| Error::Protocol(format!("{e}")))?;
