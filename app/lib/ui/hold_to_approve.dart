@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -25,6 +26,7 @@ class _HoldToApproveState extends State<HoldToApprove>
   final _focusNode = FocusNode(debugLabel: 'Hold to approve');
   Timer? _completionTimer;
   int? _pointer;
+  Offset? _pointerOrigin;
   LogicalKeyboardKey? _heldKey;
   bool _holding = false;
   bool _completed = false;
@@ -38,6 +40,16 @@ class _HoldToApproveState extends State<HoldToApprove>
       duration: widget.duration,
       animationBehavior: AnimationBehavior.preserve,
     );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_holding &&
+        (!(ModalRoute.isCurrentOf(context) ?? true) ||
+            !TickerMode.valuesOf(context).enabled)) {
+      _cancelIntent(notify: false);
+    }
   }
 
   @override
@@ -77,9 +89,15 @@ class _HoldToApproveState extends State<HoldToApprove>
 
   void _completeIntent() {
     if (_completed || !mounted) return;
+    if (!(ModalRoute.isCurrentOf(context) ?? true) ||
+        !TickerMode.valuesOf(context).enabled) {
+      _cancelIntent();
+      return;
+    }
     _completionTimer?.cancel();
     _completed = true;
     _pointer = null;
+    _pointerOrigin = null;
     _heldKey = null;
     _holding = false;
     _progress
@@ -98,9 +116,16 @@ class _HoldToApproveState extends State<HoldToApprove>
   }
 
   void _cancelIntent({bool resetProgress = true, bool notify = true}) {
+    final hadIntent =
+        _holding ||
+        _pointer != null ||
+        _pointerOrigin != null ||
+        _heldKey != null ||
+        _completionTimer != null;
     _completionTimer?.cancel();
     _completionTimer = null;
     _pointer = null;
+    _pointerOrigin = null;
     _heldKey = null;
     _holding = false;
     if (!mounted) return;
@@ -108,7 +133,7 @@ class _HoldToApproveState extends State<HoldToApprove>
       _progress.stop();
       if (resetProgress && _progress.value != 0) _progress.value = 0;
     }
-    if (notify && mounted) setState(() {});
+    if (notify && mounted && hadIntent) setState(() {});
   }
 
   void _completeAccessibleIntent() {
@@ -141,18 +166,24 @@ class _HoldToApproveState extends State<HoldToApprove>
   }
 
   void _handlePointerDown(PointerDownEvent event) {
-    if (_completed) return;
+    if (_completed || event.buttons != kPrimaryButton) return;
     if (_pointer != null) {
       _cancelIntent();
       return;
     }
     _focusNode.requestFocus();
     _pointer = event.pointer;
+    _pointerOrigin = event.position;
     _startIntent();
   }
 
   void _handlePointerMove(PointerMoveEvent event) {
     if (_pointer != event.pointer || _completed) return;
+    final origin = _pointerOrigin;
+    if (origin == null || (event.position - origin).distance >= kTouchSlop) {
+      _cancelIntent();
+      return;
+    }
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.hasSize) {
       _cancelIntent();
