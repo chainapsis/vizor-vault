@@ -279,11 +279,16 @@ def publish_report(output: Path, receipt: dict) -> None:
 
 
 def source_snapshot(path: Path) -> dict:
-    """Compare only source state; build outputs do not alter this receipt."""
+    """Bind this checkout and protected refs while other worktrees can commit."""
     untracked = GIT(["ls-files", "--others", "--exclude-standard", "-z"], cwd=path).stdout
+    head_ref = GIT(["rev-parse", "--symbolic-full-name", "HEAD"], cwd=path).stdout.strip()
+    watched_refs = {"refs/heads/main", "refs/remotes/origin/main"}
+    if head_ref.startswith("refs/heads/"):
+        watched_refs.update({head_ref, "refs/remotes/origin/" + head_ref.removeprefix("refs/heads/")})
     return {
         "head": GIT(["rev-parse", "HEAD"], cwd=path).stdout.strip(),
-        "refs": GIT(["for-each-ref", "--format=%(refname) %(objectname)"], cwd=path).stdout,
+        "head_ref": head_ref,
+        "refs": GIT(["for-each-ref", "--format=%(refname) %(objectname)", *sorted(watched_refs)], cwd=path).stdout,
         "status_sha256": hashlib.sha256(GIT(["status", "--porcelain=v1", "-z"], cwd=path, text=False).stdout).hexdigest(),
         "diff_sha256": hashlib.sha256(GIT(["diff", "--binary", "HEAD"], cwd=path, text=False).stdout).hexdigest(),
         "working_source_sha256": SOURCE["working_source_digest"](path),

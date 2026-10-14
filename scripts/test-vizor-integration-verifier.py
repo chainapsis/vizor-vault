@@ -101,6 +101,32 @@ class VerifierTest(unittest.TestCase):
             self.run_verify()
         self.assertFalse(self.output.exists())
 
+    def test_parallel_worktree_commit_preserves_the_pinned_checkout_snapshot(self):
+        before = RUNNER["source_snapshot"](self.source)
+        parallel = self.fixture.root / "parallel-companion"
+        self.git(self.source, "worktree", "add", "--quiet", "-b", "rowan/parallel-test", str(parallel))
+        (parallel / "tracked.txt").write_text("Synthetic parallel implementation.\n")
+        self.git(parallel, "add", "tracked.txt")
+        self.git(parallel, "commit", "--quiet", "-m", "test: commit parallel implementation")
+        self.assertEqual(before, RUNNER["source_snapshot"](self.source))
+
+    def test_current_checkout_commit_and_branch_changes_are_detected(self):
+        before = RUNNER["source_snapshot"](self.source)
+        self.git(self.source, "commit", "--quiet", "--allow-empty", "-m", "test: change pinned head")
+        self.assertNotEqual(before, RUNNER["source_snapshot"](self.source))
+        committed = RUNNER["source_snapshot"](self.source)
+        self.git(self.source, "checkout", "--quiet", "-b", "rowan/switched-checkout")
+        self.assertNotEqual(committed, RUNNER["source_snapshot"](self.source))
+
+    def test_protected_main_ref_and_upstream_changes_are_detected(self):
+        before = RUNNER["source_snapshot"](self.source)
+        self.git(self.source, "update-ref", "refs/heads/main", self.fixture.base)
+        self.assertNotEqual(before, RUNNER["source_snapshot"](self.source))
+        protected = RUNNER["source_snapshot"](self.source)
+        branch = self.git(self.source, "branch", "--show-current").stdout.strip()
+        self.git(self.source, "update-ref", "refs/remotes/origin/" + branch, self.fixture.base)
+        self.assertNotEqual(protected, RUNNER["source_snapshot"](self.source))
+
     def test_failed_check_has_no_pass_receipt_and_retains_guarded_assemblies(self):
         def failed(*args):
             self.synthetic_check(*args)
