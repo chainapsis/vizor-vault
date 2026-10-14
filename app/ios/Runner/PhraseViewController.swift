@@ -313,12 +313,30 @@ private final class IOSPhraseWordView: UIView {
   private let words: IOSPhraseWords
   private let dictionary: [String]
   private let position: Int
+  private var measuredWidth: CGFloat = 0
   init(_ words: IOSPhraseWords, _ dictionary: [String], _ position: Int) {
     self.words = words; self.dictionary = dictionary; self.position = position; super.init(frame: .zero)
     backgroundColor = .clear; isAccessibilityElement = true; accessibilityLabel = "Recovery word \(position + 1)"
   }
   required init?(coder: NSCoder) { nil }
-  override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: ceil(IOSRecoveryStyle.font(18, "Medium").lineHeight) + 32) }
+  override var intrinsicContentSize: CGSize {
+    let font = IOSRecoveryStyle.font(18, "Medium")
+    guard let index = words.wordIndex(at: position) else {
+      return CGSize(width: UIView.noIntrinsicMetric, height: ceil(font.lineHeight) + 32)
+    }
+    return CGSize(width: UIView.noIntrinsicMetric,
+      height: IOSRecoveryWordLayout.height(dictionary[index], font: font, width: bounds.width))
+  }
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    if abs(measuredWidth - bounds.width) > 0.5 {
+      measuredWidth = bounds.width; invalidateIntrinsicContentSize(); setNeedsDisplay()
+    }
+  }
+  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    invalidateIntrinsicContentSize(); setNeedsDisplay()
+  }
   override var accessibilityValue: String? {
     get { guard let index = words.wordIndex(at: position) else { return nil }; return dictionary[index] }
     set { }
@@ -326,7 +344,6 @@ private final class IOSPhraseWordView: UIView {
   override func draw(_ rect: CGRect) {
     guard let index = words.wordIndex(at: position) else { return }
     let font = IOSRecoveryStyle.font(18, "Medium")
-    String(position + 1).draw(at: CGPoint(x: 16, y: 16), withAttributes: [.font: font, .foregroundColor: IOSRecoveryStyle.secondary])
-    dictionary[index].draw(at: CGPoint(x: 64, y: 16), withAttributes: [.font: font, .foregroundColor: IOSRecoveryStyle.heading])
+    IOSRecoveryWordLayout.draw(dictionary[index], position: position, font: font, bounds: bounds)
   }
 }

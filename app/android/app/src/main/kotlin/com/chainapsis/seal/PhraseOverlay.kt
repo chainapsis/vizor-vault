@@ -42,6 +42,7 @@ internal class AndroidPhraseOverlay(
     private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
     private val semibold = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-SemiBold.ttf")
     private val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
     private val scroll = ScrollView(activity)
     private var words: AndroidPhraseWords? = null
     private var page = 0
@@ -57,6 +58,7 @@ internal class AndroidPhraseOverlay(
         filterTouchesWhenObscured = true
         isClickable = true
         isFocusableInTouchMode = true
+        accessibilityPaneTitle = "Recovery words"
         setBackgroundColor(ground)
         setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
@@ -75,6 +77,11 @@ internal class AndroidPhraseOverlay(
 
     fun present(parent: ViewGroup) {
         check(Looper.myLooper() == Looper.getMainLooper())
+        repeat(parent.childCount) { index ->
+            val child = parent.getChildAt(index)
+            hiddenSiblings.add(child to child.importantForAccessibility)
+            child.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
         parent.addView(this, ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         requestApplyInsets()
         requestFocus()
@@ -143,6 +150,8 @@ internal class AndroidPhraseOverlay(
             val outcome = if (cleanup.isFailure) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else result
             finished = cleanup
             (parent as? ViewGroup)?.removeView(this)
+            hiddenSiblings.forEach { (view, previous) -> view.importantForAccessibility = previous }
+            hiddenSiblings.clear()
             val callback = completion
             completion = null
             val waiters = closeWaiters.toList()
@@ -158,7 +167,12 @@ internal class AndroidPhraseOverlay(
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = sp(18f) }
         init { isSaveEnabled = false; importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO; isFocusable = true }
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), (paint.fontSpacing + dp(32)).toInt())
+            val width = MeasureSpec.getSize(widthMeasureSpec)
+            val index = words?.wordIndex(position)
+            val x = NativeRecoveryWordLayout.wordOrigin(paint, dp(16).toFloat(), dp(48).toFloat())
+            val lines = if (index == null) 1 else NativeRecoveryWordLayout.lineCount(
+                paint, dictionary[index], width - x - dp(16))
+            setMeasuredDimension(width, kotlin.math.ceil(paint.fontSpacing * lines + dp(32)).toInt())
         }
         override fun onDraw(canvas: Canvas) {
             val index = words?.wordIndex(position) ?: return
@@ -166,7 +180,8 @@ internal class AndroidPhraseOverlay(
             paint.color = secondary
             canvas.drawText((position + 1).toString().padStart(2, '0'), dp(16).toFloat(), y, paint)
             paint.color = heading
-            canvas.drawText(dictionary[index], dp(64).toFloat(), y, paint)
+            val x = NativeRecoveryWordLayout.wordOrigin(paint, dp(16).toFloat(), dp(48).toFloat())
+            NativeRecoveryWordLayout.draw(canvas, paint, dictionary[index], x, y, width - x - dp(16))
         }
         override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
             super.onInitializeAccessibilityNodeInfo(info)
@@ -184,7 +199,9 @@ internal class AndroidPhraseOverlay(
     private fun button(label: String, filled: Boolean, action: () -> Unit) = Button(activity).apply {
         text = label; textSize = 16f; typeface = medium; isAllCaps = false
         setTextColor(if (filled) buttonInk else heading)
-        background = surface(if (filled) buttonFill else ground)
+        backgroundTintList = null
+        background = nativeRecoveryControl(if (filled) buttonFill else ground,
+            if (filled) buttonInk else heading, dp(14).toFloat(), dp(2))
         minHeight = dp(if (filled) 56 else 48); minimumWidth = 0; gravity = Gravity.CENTER
         setPadding(dp(12), dp(12), dp(12), dp(12)); isSaveEnabled = false; filterTouchesWhenObscured = true
         setOnClickListener { if (!closing) action() }

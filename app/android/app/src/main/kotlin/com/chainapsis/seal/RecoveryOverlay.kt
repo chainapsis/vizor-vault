@@ -2,10 +2,13 @@ package com.chainapsis.seal
 
 import android.app.Activity
 import android.content.res.Configuration
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -51,6 +54,7 @@ internal class AndroidRecoveryOverlay(
     private var matches: LinearLayout? = null
     private var selectedWords: LinearLayout? = null
     private var primary: Button? = null
+    private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
 
     private val expiry = object : Runnable {
         override fun run() {
@@ -68,6 +72,7 @@ internal class AndroidRecoveryOverlay(
         filterTouchesWhenObscured = true
         isClickable = true
         isFocusableInTouchMode = true
+        accessibilityPaneTitle = "Wallet setup"
         setBackgroundColor(ground)
         setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
@@ -85,6 +90,11 @@ internal class AndroidRecoveryOverlay(
 
     fun present(parent: ViewGroup) {
         check(Looper.myLooper() == Looper.getMainLooper())
+        repeat(parent.childCount) { index ->
+            val child = parent.getChildAt(index)
+            hiddenSiblings.add(child to child.importantForAccessibility)
+            child.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
         parent.addView(this, ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         requestApplyInsets()
         requestFocus()
@@ -185,6 +195,7 @@ internal class AndroidRecoveryOverlay(
         inputTitle?.text = if (restoring) {
             if (session.selectedCount == 24) "All 24 words entered" else "Enter word ${session.selectedCount + 1} of 24"
         } else session.confirmationPosition()?.let { "Enter word ${it + 1}" } ?: "Three words entered"
+        prefixView?.requestLayout()
         prefixView?.invalidate()
         matches?.removeAllViews()
         session.candidates().forEach { index ->
@@ -217,6 +228,8 @@ internal class AndroidRecoveryOverlay(
         column.removeAllViews()
         submission.cancel { cleanup ->
             (parent as? ViewGroup)?.removeView(this)
+            hiddenSiblings.forEach { (view, previous) -> view.importantForAccessibility = previous }
+            hiddenSiblings.clear()
             callback?.invoke(if (cleanup.isSuccess) result else failure(VaultFailureCode.STORAGE))
         }
     }
@@ -232,7 +245,12 @@ internal class AndroidRecoveryOverlay(
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = sp(18f) }
         init { isSaveEnabled = false; importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO; isFocusable = true }
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), (paint.fontSpacing + dp(32)).toInt())
+            val width = MeasureSpec.getSize(widthMeasureSpec)
+            val index = runCatching { session.wordIndex(position) }.getOrNull()
+            val x = NativeRecoveryWordLayout.wordOrigin(paint, dp(16).toFloat(), dp(48).toFloat())
+            val lines = if (index == null) 1 else NativeRecoveryWordLayout.lineCount(
+                paint, session.dictionary[index], width - x - dp(16))
+            setMeasuredDimension(width, kotlin.math.ceil(paint.fontSpacing * lines + dp(32)).toInt())
         }
         override fun onDraw(canvas: Canvas) {
             val index = runCatching { session.wordIndex(position) }.getOrNull() ?: return
@@ -240,7 +258,8 @@ internal class AndroidRecoveryOverlay(
             paint.color = secondary
             canvas.drawText((position + 1).toString().padStart(2, '0'), dp(16).toFloat(), y, paint)
             paint.color = heading
-            canvas.drawText(session.dictionary[index], dp(64).toFloat(), y, paint)
+            val x = NativeRecoveryWordLayout.wordOrigin(paint, dp(16).toFloat(), dp(48).toFloat())
+            NativeRecoveryWordLayout.draw(canvas, paint, session.dictionary[index], x, y, width - x - dp(16))
         }
         override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
             super.onInitializeAccessibilityNodeInfo(info)
@@ -256,11 +275,23 @@ internal class AndroidRecoveryOverlay(
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = medium; textSize = sp(20f); color = heading }
         init { background = surface(base); isSaveEnabled = false; importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO }
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), (paint.fontSpacing + dp(32)).toInt())
+            val width = MeasureSpec.getSize(widthMeasureSpec)
+            var lines = 1
+            runCatching { session.drawPrefix { chars, count ->
+                lines = NativeRecoveryWordLayout.prefixLines(paint, chars, count, width - dp(32).toFloat())
+            } }
+            setMeasuredDimension(width, kotlin.math.ceil(paint.fontSpacing * lines + dp(32)).toInt())
         }
         override fun onDraw(canvas: Canvas) {
             runCatching { session.drawPrefix { chars, count ->
-                canvas.drawText(chars, 0, count, dp(16).toFloat(), dp(16) - paint.fontMetrics.ascent, paint)
+                var start = 0
+                var y = dp(16) - paint.fontMetrics.ascent
+                while (start < count) {
+                    val length = paint.breakText(chars, start, count - start,
+                        maxOf(1f, width - dp(32).toFloat()), null).coerceAtLeast(1)
+                    canvas.drawText(chars, start, length, dp(16).toFloat(), y, paint)
+                    start += length; y += paint.fontSpacing
+                }
             } }
         }
     }
@@ -282,7 +313,9 @@ internal class AndroidRecoveryOverlay(
         typeface = medium
         isAllCaps = false
         setTextColor(if (filled) buttonInk else heading)
-        background = surface(if (filled) buttonFill else ground)
+        backgroundTintList = null
+        background = nativeRecoveryControl(if (filled) buttonFill else ground,
+            if (filled) buttonInk else heading, dp(14).toFloat(), dp(2))
         minHeight = dp(if (filled) 56 else 48)
         minimumWidth = 0
         gravity = Gravity.CENTER
@@ -300,4 +333,56 @@ internal class AndroidRecoveryOverlay(
     private fun sp(value: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)
     private fun color(value: String) = android.graphics.Color.parseColor(value)
     private fun failure(code: VaultFailureCode): Result<Unit> = Result.failure(VaultFailure(code))
+}
+
+// Draw bounded dictionary glyph ranges without retaining a word layout or
+// creating a text-input/selection/state-restoration surface.
+internal object NativeRecoveryWordLayout {
+    fun prefixLines(paint: Paint, chars: CharArray, count: Int, width: Float): Int {
+        var start = 0
+        var lines = 0
+        while (start < count) {
+            start += paint.breakText(chars, start, count - start, maxOf(1f, width), null).coerceAtLeast(1)
+            lines++
+        }
+        return maxOf(1, lines)
+    }
+
+    fun wordOrigin(paint: Paint, inset: Float, minimumColumn: Float): Float =
+        inset + maxOf(minimumColumn, paint.measureText("24") + inset)
+
+    fun lineCount(paint: Paint, word: String, width: Float): Int {
+        var start = 0
+        var lines = 0
+        while (start < word.length) {
+            start += paint.breakText(word, start, word.length, true, maxOf(1f, width), null).coerceAtLeast(1)
+            lines++
+        }
+        return maxOf(1, lines)
+    }
+
+    fun draw(canvas: Canvas, paint: Paint, word: String, x: Float, baseline: Float, width: Float) {
+        var start = 0
+        var y = baseline
+        while (start < word.length) {
+            val end = start + paint.breakText(word, start, word.length, true, maxOf(1f, width), null).coerceAtLeast(1)
+            canvas.drawText(word, start, end, x, y, paint)
+            start = end
+            y += paint.fontSpacing
+        }
+    }
+}
+
+internal fun nativeRecoveryControl(fill: Int, ink: Int, radius: Float, focusWidth: Int,
+                                   outline: Int? = null): RippleDrawable {
+    fun surface(focused: Boolean) = GradientDrawable().apply {
+        setColor(fill); cornerRadius = radius
+        if (focused || outline != null) setStroke(if (focused) focusWidth else maxOf(1, focusWidth / 2), outline ?: ink)
+    }
+    val states = StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_enabled, android.R.attr.state_focused), surface(true))
+        addState(intArrayOf(), surface(false))
+    }
+    val mask = GradientDrawable().apply { setColor(android.graphics.Color.WHITE); cornerRadius = radius }
+    return RippleDrawable(ColorStateList.valueOf((ink and 0x00ffffff) or 0x33000000), states, mask)
 }

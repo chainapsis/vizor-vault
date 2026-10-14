@@ -71,7 +71,7 @@ internal class AndroidRetirementOverlay(
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f); setTextColor(danger)
             minHeight = dp(56); isEnabled = false; alpha = 0.5f; filterTouchesWhenObscured = true
             backgroundTintList = null
-            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(ground); setStroke(dp(1), danger) }
+            background = nativeRecoveryControl(ground, danger, dp(14).toFloat(), dp(2), outline = danger)
             setOnClickListener { if (!disabled && acknowledgment.isChecked && isAttachedToWindow) confirm?.invoke() }
         }
         column.addView(primary, row(20))
@@ -81,7 +81,8 @@ internal class AndroidRetirementOverlay(
             setTextColor(Color.parseColor(if (dark) "#151B1D" else "#F8F7F3"))
             minHeight = dp(56); filterTouchesWhenObscured = true
             backgroundTintList = null
-            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor(if (dark) "#E7ECE8" else "#283334")) }
+            background = nativeRecoveryControl(Color.parseColor(if (dark) "#E7ECE8" else "#283334"),
+                Color.parseColor(if (dark) "#151B1D" else "#F8F7F3"), dp(14).toFloat(), dp(2))
             setOnClickListener { if (!disabled) cancel?.invoke() }
         }
         column.addView(cancelButton, row(12))

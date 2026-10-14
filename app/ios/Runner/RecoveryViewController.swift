@@ -295,6 +295,7 @@ final class IOSRecoveryViewController: UIViewController {
     if !restoring, session.answerCount == 3 { try render(); scroll.setContentOffset(.zero, animated: false); return }
     if restoring { inputTitle?.text = session.selectedCount == 24 ? "All 24 words entered" : "Enter word \(session.selectedCount + 1) of 24" }
     else { inputTitle?.text = try session.confirmationPosition().map { "Enter word \($0 + 1)" } ?? "Three words entered" }
+    prefixView?.invalidateIntrinsicContentSize()
     prefixView?.setNeedsDisplay()
     clear(matches); clear(selectedWords)
     for index in try session.candidates() {
@@ -432,15 +433,74 @@ enum IOSRecoveryStyle {
   }
 }
 
+enum IOSRecoveryWordLayout {
+  static func prefix(_ bytes: UnsafeBufferPointer<UInt8>, font: UIFont, width: CGFloat,
+                     drawing: Bool) -> CGFloat {
+    guard width > 0 else { return ceil(font.lineHeight) + 32 }
+    let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: IOSRecoveryStyle.heading]
+    var x: CGFloat = 16
+    var y: CGFloat = 16
+    for byte in bytes {
+      let letter = IOSRecoveryStyle.alphabet[Int(byte - 97)]
+      let letterWidth = letter.size(withAttributes: attributes).width
+      if x > 16 && x + letterWidth > width - 16 { x = 16; y += font.lineHeight }
+      if drawing { letter.draw(at: CGPoint(x: x, y: y), withAttributes: attributes) }
+      x += letterWidth
+    }
+    return ceil(y + font.lineHeight) + 16
+  }
+
+  static func origin(_ font: UIFont) -> CGFloat {
+    16 + max(48, ("24" as NSString).size(withAttributes: [.font: font]).width + 16)
+  }
+  static func attributes(_ font: UIFont) -> [NSAttributedString.Key: Any] {
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.lineBreakMode = .byCharWrapping
+    return [.font: font, .paragraphStyle: paragraph, .foregroundColor: IOSRecoveryStyle.heading]
+  }
+  static func height(_ word: String, font: UIFont, width: CGFloat) -> CGFloat {
+    guard width > 0 else { return ceil(font.lineHeight) + 32 }
+    let measured = (word as NSString).boundingRect(
+      with: CGSize(width: max(1, width - origin(font) - 16), height: .greatestFiniteMagnitude),
+      options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: attributes(font), context: nil)
+    return ceil(max(font.lineHeight, measured.height)) + 32
+  }
+  static func draw(_ word: String, position: Int, font: UIFont, bounds: CGRect) {
+    String(position + 1).draw(at: CGPoint(x: 16, y: 16),
+      withAttributes: [.font: font, .foregroundColor: IOSRecoveryStyle.secondary])
+    let x = origin(font)
+    word.draw(in: CGRect(x: x, y: 16, width: max(1, bounds.width - x - 16),
+      height: max(font.lineHeight, bounds.height - 32)), withAttributes: attributes(font))
+  }
+}
+
 private final class IOSRecoveryWordView: UIView {
   private let session: IOSRecoverySession
   private let position: Int
+  private var measuredWidth: CGFloat = 0
   init(_ session: IOSRecoverySession, _ position: Int) {
     self.session = session; self.position = position; super.init(frame: .zero)
     backgroundColor = .clear; isAccessibilityElement = true; accessibilityLabel = "Recovery word \(position + 1)"
   }
   required init?(coder: NSCoder) { nil }
-  override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: ceil(IOSRecoveryStyle.font(18, "Medium").lineHeight) + 32) }
+  override var intrinsicContentSize: CGSize {
+    let font = IOSRecoveryStyle.font(18, "Medium")
+    guard let index = try? session.wordIndex(at: position) else {
+      return CGSize(width: UIView.noIntrinsicMetric, height: ceil(font.lineHeight) + 32)
+    }
+    return CGSize(width: UIView.noIntrinsicMetric,
+      height: IOSRecoveryWordLayout.height(session.dictionary[index], font: font, width: bounds.width))
+  }
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    if abs(measuredWidth - bounds.width) > 0.5 {
+      measuredWidth = bounds.width; invalidateIntrinsicContentSize(); setNeedsDisplay()
+    }
+  }
+  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    invalidateIntrinsicContentSize(); setNeedsDisplay()
+  }
   override var accessibilityValue: String? {
     get { guard let index = try? session.wordIndex(at: position) else { return nil }; return session.dictionary[index] }
     set { }
@@ -448,29 +508,39 @@ private final class IOSRecoveryWordView: UIView {
   override func draw(_ rect: CGRect) {
     guard let index = try? session.wordIndex(at: position) else { return }
     let font = IOSRecoveryStyle.font(18, "Medium")
-    String(position + 1).draw(at: CGPoint(x: 16, y: 16), withAttributes: [.font: font, .foregroundColor: IOSRecoveryStyle.secondary])
-    session.dictionary[index].draw(at: CGPoint(x: 64, y: 16), withAttributes: [.font: font, .foregroundColor: IOSRecoveryStyle.heading])
+    IOSRecoveryWordLayout.draw(session.dictionary[index], position: position, font: font, bounds: bounds)
   }
 }
 
 private final class IOSRecoveryPrefixView: UIView {
   private let session: IOSRecoverySession
+  private var measuredWidth: CGFloat = 0
   init(_ session: IOSRecoverySession) {
     self.session = session; super.init(frame: .zero)
     backgroundColor = IOSRecoveryStyle.base; layer.cornerRadius = 12
     isAccessibilityElement = true; accessibilityLabel = "Recovery word input"
   }
   required init?(coder: NSCoder) { nil }
-  override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: ceil(IOSRecoveryStyle.font(20, "Medium").lineHeight) + 32) }
-  override func draw(_ rect: CGRect) {
-    let attributes: [NSAttributedString.Key: Any] = [.font: IOSRecoveryStyle.font(20, "Medium"), .foregroundColor: IOSRecoveryStyle.heading]
-    try? session.drawPrefix { bytes in
-      var x: CGFloat = 16
-      for byte in bytes {
-        let letter = IOSRecoveryStyle.alphabet[Int(byte - 97)]
-        letter.draw(at: CGPoint(x: x, y: 16), withAttributes: attributes)
-        x += letter.size(withAttributes: attributes).width
-      }
+  override var intrinsicContentSize: CGSize {
+    CGSize(width: UIView.noIntrinsicMetric, height: contentHeight(drawing: false))
+  }
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    if abs(measuredWidth - bounds.width) > 0.5 {
+      measuredWidth = bounds.width; invalidateIntrinsicContentSize(); setNeedsDisplay()
     }
   }
+  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    invalidateIntrinsicContentSize(); setNeedsDisplay()
+  }
+  private func contentHeight(drawing: Bool) -> CGFloat {
+    let font = IOSRecoveryStyle.font(20, "Medium")
+    var height = ceil(font.lineHeight) + 32
+    try? session.drawPrefix { bytes in
+      height = IOSRecoveryWordLayout.prefix(bytes, font: font, width: bounds.width, drawing: drawing)
+    }
+    return height
+  }
+  override func draw(_ rect: CGRect) { _ = contentHeight(drawing: true) }
 }

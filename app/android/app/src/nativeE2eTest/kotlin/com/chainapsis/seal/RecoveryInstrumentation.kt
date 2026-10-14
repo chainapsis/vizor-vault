@@ -76,6 +76,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 .putExtra("sealMultipleRecipient", multipleRecipient)
                 .putExtra("sealIndependentBatch", independentBatch)) as E2EMainActivity
             currentActivity = activity
+            var accessibilitySibling: View? = null
             waitForIdleSync()
             check(targetContext.packageName == "com.chainapsis.seal.e2e")
             stage = "atomic vault publication"
@@ -98,11 +99,14 @@ class RecoveryInstrumentation : Instrumentation() {
                 val content = activity.findViewById<ViewGroup>(android.R.id.content)
                 var underlyingTouches = 0
                 val underlying = View(activity).apply {
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
                     setOnTouchListener { _, _ -> underlyingTouches++; true }
                 }
+                accessibilitySibling = underlying
                 content.addView(underlying, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                 activity.beginRestore()
                 val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
+                check(underlying.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS)
                 check(overlay.isClickable)
                 check(overlay.importantForAutofill == View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS)
                 check(overlay.importantForContentCapture == View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS)
@@ -135,7 +139,12 @@ class RecoveryInstrumentation : Instrumentation() {
                 verifyUndeliveredScanStarts(activity, report)
             } else {
                 await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
-                mainNow { activity.recoveryResult!!.getOrThrow() }
+                mainNow {
+                    activity.recoveryResult!!.getOrThrow()
+                    check(accessibilitySibling?.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_YES)
+                    accessibilitySibling = null
+                    report.putBoolean("nativeModalSemanticsRestoredAfterCleanup", true)
+                }
             }
 
             mainNow {
@@ -1606,6 +1615,19 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun capture(activity: Activity, report: Bundle, key: String) {
         mainNow {
             val view = activity.window.decorView
+            descendants(view).filter { it is AndroidRecoveryOverlay || it is AndroidPhraseOverlay }.forEach { modal ->
+                val parent = modal.parent as ViewGroup
+                repeat(parent.childCount) { index ->
+                    val sibling = parent.getChildAt(index)
+                    if (sibling !== modal) check(sibling.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS)
+                }
+                check(!modal.accessibilityPaneTitle.isNullOrEmpty())
+                descendants(modal).filterIsInstance<Button>().forEach { button ->
+                    check(button.background is android.graphics.drawable.RippleDrawable)
+                    check(button.background.isStateful)
+                }
+                report.putBoolean("nativeModalSemanticsIsolated", true)
+            }
             val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             view.draw(android.graphics.Canvas(bitmap))
             val output = ByteArrayOutputStream()
