@@ -115,5 +115,68 @@ class RequestEvidenceTest(unittest.TestCase):
                 lane["verify_request_captures"](raw)
 
 
+class ResponseChromeEvidenceTest(unittest.TestCase):
+    def raw(self, namespace="Ordinary", expected=True, observed=True):
+        fields = {
+            "StatusContrastRequired": True, "StatusContrastPassed": True,
+            "ExpectedLightStatusBars": expected,
+            **{f"{phase}LightStatusBars": observed
+               for phase in ("BeforeCapture", "DuringCapture", "AfterCapture")},
+        }
+        return "\n".join(f"INSTRUMENTATION_RESULT: flutter{namespace}Response{field}={str(value).lower()}"
+                         for field, value in fields.items())
+
+    def test_all_fixed_profiles_retain_separate_contrast_evidence(self):
+        for namespace, profile in (("Ordinary", "ordinary_send_v1"),
+                                   ("MultipleRecipient", "multiple_recipient_v1"),
+                                   ("IndependentBatch", "independent_transaction_batch_v1")):
+            for light in (True, False):
+                with self.subTest(profile=profile, light=light):
+                    evidence = lane["verify_response_chrome"](self.raw(namespace, light, light), profile)
+                    self.assertEqual(evidence["profile"], profile)
+                    self.assertIs(evidence["statusContrastPassed"], True)
+                    self.assertIs(evidence["expectedLightStatusBars"], light)
+                    self.assertEqual(evidence["lightStatusBars"], {
+                        phase: light for phase in ("beforeCapture", "duringCapture", "afterCapture")})
+
+    def test_controller_mismatch_is_retained_as_observation(self):
+        evidence = lane["verify_response_chrome"](self.raw(observed=False))
+        self.assertIs(evidence["expectedLightStatusBars"], True)
+        self.assertEqual(set(evidence["lightStatusBars"].values()), {False})
+
+    def test_missing_false_malformed_or_duplicate_contrast_cannot_pass(self):
+        raw = self.raw()
+        for field in ("StatusContrastRequired", "StatusContrastPassed"):
+            key = f"INSTRUMENTATION_RESULT: flutterOrdinaryResponse{field}="
+            for replacement in ("false", "True", "1", "true extra", ""):
+                with self.subTest(field=field, value=replacement), self.assertRaises(RuntimeError):
+                    lane["verify_response_chrome"](raw.replace(key + "true", key + replacement))
+            with self.subTest(field=field, duplicate=True), self.assertRaises(RuntimeError):
+                lane["verify_response_chrome"](raw + "\n" + key + "true")
+        with self.assertRaises(RuntimeError):
+            lane["verify_response_chrome"]("")
+
+    def test_missing_or_ambiguous_appearance_observation_fails(self):
+        lines = self.raw().splitlines()
+        for index in range(2, len(lines)):
+            with self.subTest(index=index, missing=True), self.assertRaises(RuntimeError):
+                lane["verify_response_chrome"]("\n".join(lines[:index] + lines[index + 1:]))
+            with self.subTest(index=index, duplicate=True), self.assertRaises(RuntimeError):
+                lane["verify_response_chrome"]("\n".join(lines + [lines[index]]))
+
+    def test_other_profile_cannot_substitute_for_ordinary(self):
+        with self.assertRaises(RuntimeError):
+            lane["verify_response_chrome"](self.raw("MultipleRecipient"))
+        with self.assertRaises(RuntimeError):
+            lane["verify_response_chrome"](self.raw(), "unsupported")
+
+    def test_combined_profile_observations_do_not_overwrite_each_other(self):
+        raw = self.raw() + "\n" + self.raw("MultipleRecipient", False, False)
+        ordinary = lane["verify_response_chrome"](raw)
+        recipient = lane["verify_response_chrome"](raw, "multiple_recipient_v1")
+        self.assertIs(ordinary["lightStatusBars"]["afterCapture"], True)
+        self.assertIs(recipient["lightStatusBars"]["afterCapture"], False)
+
+
 if __name__ == "__main__":
     unittest.main()

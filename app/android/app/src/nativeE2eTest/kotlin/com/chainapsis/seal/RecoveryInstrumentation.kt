@@ -832,10 +832,14 @@ class RecoveryInstrumentation : Instrumentation() {
                 signed.fill(0)
                 activity.signedFixtureResponse = null
                 // The excluded public-fixture lane alone can capture QR pixels.
+                recordResponseStatusBarAppearance(activity, report, "Ordinary", "BeforeCapture")
+                report.putBoolean("flutterOrdinaryResponseStatusContrastRequired", true)
                 mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
                 try {
+                    recordResponseStatusBarAppearance(activity, report, "Ordinary", "DuringCapture")
                     Thread.sleep(150)
-                    val screen = publicScreenshot(qrPrefix = "ur:bytes/")
+                    val screen = publicScreenshot(qrPrefix = "ur:bytes/", checkStatusContrast = true)
+                    report.putBoolean("flutterOrdinaryResponseStatusContrastPassed", true)
                     try {
                         check(screen.width in 1..4096 && screen.height in 1..4096)
                         val output = ByteArrayOutputStream()
@@ -848,7 +852,10 @@ class RecoveryInstrumentation : Instrumentation() {
                             putString("signedResponseQr1Part", "$part/${parts.size}:$value")
                         }) }
                     } finally { screen.recycle() }
-                } finally { mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) } }
+                } finally {
+                    mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+                    recordResponseStatusBarAppearance(activity, report, "Ordinary", "AfterCapture")
+                }
                 clickFlutter("Vizor scanned it")
                 awaitFlutter("Signed locally")
                 check(flutterNode("Signed response QR frame 1 of 1. Scan with Vizor.") == null)
@@ -880,7 +887,7 @@ class RecoveryInstrumentation : Instrumentation() {
         holdFlutterApproval()
         allow(activity)
         awaitFlutter("Signed response")
-        captureExpandedResponseQr(activity, report)
+        captureExpandedResponseQr(activity, report, "MultipleRecipient")
         val signed = activity.signedFixtureResponse ?: error("No fresh multiple-recipient response")
         check(signed.size in 1..1536)
         report.putString("flutterMultipleRecipientResponseHex", hex(signed))
@@ -909,7 +916,7 @@ class RecoveryInstrumentation : Instrumentation() {
         holdFlutterApproval()
         allow(activity)
         awaitFlutter("Signed response")
-        captureExpandedResponseQr(activity, report)
+        captureExpandedResponseQr(activity, report, "IndependentBatch")
         val signed = activity.signedFixtureResponse ?: error("No fresh independent-batch response")
         check(signed.size in 1..1536)
         report.putString("flutterIndependentBatchResponseHex", hex(signed))
@@ -921,7 +928,7 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitLockedHome()
     }
 
-    private fun captureExpandedResponseQr(activity: E2EMainActivity, report: Bundle) {
+    private fun captureExpandedResponseQr(activity: E2EMainActivity, report: Bundle, profile: String) {
         scrollFlutterToTop()
         val labelPattern = Regex("Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with Vizor\\.")
         fun current(): Pair<Int, Int>? {
@@ -953,12 +960,15 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             check(current() == (1 to total))
         }
+        recordResponseStatusBarAppearance(activity, report, profile, "BeforeCapture")
+        report.putBoolean("flutter${profile}ResponseStatusContrastRequired", true)
         mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
         try {
+            recordResponseStatusBarAppearance(activity, report, profile, "DuringCapture")
             for (index in 1..total) {
                 awaitFlutter("Signed response QR frame $index of $total. Scan with Vizor.")
                 Thread.sleep(100)
-                val screen = publicScreenshot(qrPrefix = "ur:bytes/")
+                val screen = publicScreenshot(qrPrefix = "ur:bytes/", checkStatusContrast = true)
                 try {
                     val output = ByteArrayOutputStream()
                     check(screen.compress(Bitmap.CompressFormat.PNG, 100, output))
@@ -975,8 +985,23 @@ class RecoveryInstrumentation : Instrumentation() {
                     await { current()?.first == index + 1 }
                 }
             }
-        } finally { mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) } }
+            report.putBoolean("flutter${profile}ResponseStatusContrastPassed", true)
+        } finally {
+            mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+            recordResponseStatusBarAppearance(activity, report, profile, "AfterCapture")
+        }
         report.putInt("expandedResponseFrameCount", total)
+    }
+
+    private fun recordResponseStatusBarAppearance(activity: E2EMainActivity, report: Bundle, profile: String, phase: String) {
+        mainNow {
+            val dark = activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+            report.putBoolean("flutter${profile}ResponseExpectedLightStatusBars", !dark)
+            report.putBoolean("flutter${profile}Response${phase}LightStatusBars",
+                androidx.core.view.WindowInsetsControllerCompat(activity.window, activity.window.decorView)
+                    .isAppearanceLightStatusBars)
+        }
     }
 
     private fun revealFlutter(label: String) {

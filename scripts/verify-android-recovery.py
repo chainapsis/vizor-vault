@@ -120,6 +120,38 @@ def verify_undelivered_scan_cleanup(raw):
         raise RuntimeError("Missing or ambiguous exact cleanup after undelivered scan starts")
 
 
+def verify_response_chrome(raw, profile="ordinary_send_v1"):
+    namespaces = {
+        "ordinary_send_v1": "Ordinary",
+        "multiple_recipient_v1": "MultipleRecipient",
+        "independent_transaction_batch_v1": "IndependentBatch",
+    }
+    if profile not in namespaces:
+        raise RuntimeError("Unsupported response chrome evidence profile")
+    prefix = f"flutter{namespaces[profile]}Response"
+
+    def boolean(field):
+        values = re.findall(rf"^INSTRUMENTATION_RESULT: {prefix}{field}=([^\r\n]*)$", raw, re.MULTILINE)
+        if len(values) != 1 or values[0] not in ("true", "false"):
+            raise RuntimeError("Missing, ambiguous or malformed response chrome observation")
+        return values[0] == "true"
+
+    required = boolean("StatusContrastRequired")
+    passed = boolean("StatusContrastPassed")
+    if not required or not passed:
+        raise RuntimeError("Response capture did not pass the required status contrast gate")
+    return {
+        "schema": "seal.android-response-chrome.v1",
+        "profile": profile,
+        "syntheticOnly": True,
+        "statusContrastRequired": required,
+        "statusContrastPassed": passed,
+        "expectedLightStatusBars": boolean("ExpectedLightStatusBars"),
+        "lightStatusBars": {phase: boolean(f"{phase[0].upper()}{phase[1:]}LightStatusBars")
+                            for phase in ("beforeCapture", "duringCapture", "afterCapture")},
+    }
+
+
 def verify_native_retirement_cases(value):
     expected = {"schema", "syntheticOnly", "cases", "protectedReadsBefore", "protectedReadsAfter", "verifiedRemovals", "preconfirmBytesUnchanged"}
     if not isinstance(value, dict) or set(value) != expected or value["schema"] != "seal.android-native-retirement.v1" or \
@@ -294,6 +326,7 @@ def main():
     }
     if args.app_flow:
         verify_undelivered_scan_cleanup(raw)
+        report["responseChrome"] = verify_response_chrome(raw)
         retirement_capture = re.search(r"^INSTRUMENTATION_RESULT: nativeRetirementCases=([^\r\n]{1,2048})$", raw, re.MULTILINE)
         if retirement_capture is None:
             raise RuntimeError("Missing native retirement lifecycle evidence")
@@ -391,6 +424,7 @@ def main():
                                "actual Flutter request route and native protected scan owner", "native camera admission, injected UR frame dispatch and immutable review publication", "full visible recipient, amount, fee, debit, change, memo, network and expiry", "independent exact original review and request/review/effect bindings", "discard and hidden ACK release ownership before a second distinct request"]
         report["verified"] += ["explicit Flutter approval, fresh synthetic authentication and native one-use signing",
                                "actual Flutter response QR pixels decode to the fresh canonical response and original-PCZT signatures/effects",
+                               "ordinary response capture passes the status-bar pixel contrast gate; public window appearance is recorded before/during/after test capture",
                                "scan acknowledgement hides response and exact cleanup precedes handoff guidance/home"]
         report["verified"] += ["plain-address inputs generated as QR pixels and independently decoded by macOS Vision",
                                "native address scan purpose and stop acknowledgement before fresh protected read",

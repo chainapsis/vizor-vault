@@ -84,6 +84,7 @@ def source_identity():
         "app/android", "app/ios", "app/lib", "app/assets", "crates", "Cargo.toml",
         "Cargo.lock", "rust-toolchain.toml", "app/pubspec.yaml", "app/pubspec.lock",
         "scripts/verify-expanded-one-app.py", "scripts/prepare-ios-app-e2e.py",
+        "scripts/verify-android-recovery.py",
         "scripts/decode-qr-screenshot.swift", "scripts/inspect-android-artifact.py",
     ]).split("\0")
     return {name: digest(ROOT / name) for name in sorted(set(names) - {""})}
@@ -335,6 +336,7 @@ class ExpandedOneAppRun:
         (self.output / "instrumentation.txt").write_text(raw)
         if re.search(r"^INSTRUMENTATION_CODE: -1\s*$", raw, re.MULTILINE) is None:
             raise RuntimeError("Expanded Android instrumentation did not pass")
+        response_chrome = runpy.run_path(str(ROOT / "scripts/verify-android-recovery.py"))["verify_response_chrome"](raw, self.profile)
         response_match = re.search(
             rf"^INSTRUMENTATION_RESULT: {self.definition['android_response']}=([0-9a-f]{{2,3072}})\s*$",
             raw, re.MULTILINE,
@@ -369,6 +371,7 @@ class ExpandedOneAppRun:
         return {"device": {"serial": serial, "avd": avd, "airplaneMode": True}, "artifacts": installed,
                 "gradle": {"path": str(gradle), "sha256": digest(gradle)},
                 "responseSha256": digest(response), "responseScreenshots": [digest(path) for path in screenshots],
+                "responseChrome": response_chrome,
                 "decodedFrames": str(merged.relative_to(ROOT)), "hostVerification": verification,
                 "result": {"instrumentationCode": -1, "lockedHomeAfterAck": True}}
 
