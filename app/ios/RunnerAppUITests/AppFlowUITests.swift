@@ -120,6 +120,21 @@ final class AppFlowUITests: XCTestCase {
     add(screenshot)
   }
 
+  func testBasicNavigationAvoidsKeyAccessPrompt() throws {
+    XCTAssertNil(twoAppNamespace)
+    tap("Get started")
+    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
+    tap("Check device protection")
+    tap("Inspect protection")
+    restoreFixture()
+    recordDesignScreen("basic-home.png")
+    for (tab, name) in [("Security", "basic-security.png"), ("Settings", "basic-settings.png")] {
+      tap(tab)
+      XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+      recordDesignScreen(name)
+    }
+  }
+
   func testNativeRecoveryAccountSigningAndReceiveAddressOwnership() throws {
     if let twoAppNamespace {
       try runTwoAppDynamicOrdinarySigningRoundTrip(namespace: twoAppNamespace)

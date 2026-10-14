@@ -725,21 +725,10 @@ class SecurityScreen extends StatelessWidget {
                 style: Theme.of(context).textTheme.labelMedium,
               ),
               const SizedBox(height: 10),
-              const _SettingRow(
-                label: 'Setup requirement',
-                value: 'Backup confirmation required at setup',
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Current paper backup status is not stored in public vault metadata. Review the protected words privately and compare every word with your backup.',
-                style: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(color: context.secondaryText),
-              ),
-              const SizedBox(height: 20),
               _ActionRow(
                 icon: Icons.key_outlined,
                 title: 'View recovery words',
-                detail: 'Authenticate in the protected native view',
+                detail: 'Compare with your paper backup',
                 onTap: controller.busy ? null : controller.openPhraseView,
               ),
               const Divider(height: 1),

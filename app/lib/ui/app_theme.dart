@@ -163,6 +163,7 @@ ThemeData buildAppTheme(Brightness brightness) {
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: base,
       indicatorColor: raised,
+      iconTheme: WidgetStatePropertyAll(IconThemeData(color: heading)),
       elevation: 0,
       height: 68,
       labelTextStyle: WidgetStatePropertyAll(textTheme.labelMedium),

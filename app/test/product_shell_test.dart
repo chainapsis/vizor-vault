@@ -340,7 +340,7 @@ void main() {
     expect(find.text('Vault protected'), findsOneWidget);
     expect(find.textContaining('StrongBox ·'), findsOneWidget);
     expect(find.text('Recovery backup'), findsOneWidget);
-    expect(find.text('Backup confirmation required at setup'), findsOneWidget);
+    expect(find.text('Compare with your paper backup'), findsOneWidget);
     expect(find.text('Vault access'), findsNothing);
     expect(find.text('Vault status'), findsNothing);
     await tester.scrollUntilVisible(find.text('Device checklist'), 180);
@@ -422,10 +422,10 @@ void main() {
     await tester.tap(find.text('Security'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
-      find.text('Backup confirmation required at setup'),
+      find.text('Compare with your paper backup'),
       180,
     );
-    expect(find.text('Backup confirmation required at setup'), findsOneWidget);
+    expect(find.text('Compare with your paper backup'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Device checklist'), 180);
     expect(find.text('Device checklist'), findsOneWidget);
     expect(tester.takeException(), isNull);
