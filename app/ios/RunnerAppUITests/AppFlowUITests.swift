@@ -369,16 +369,38 @@ final class AppFlowUITests: XCTestCase {
     XCTFail("Public UI field is not visible: \(label)")
   }
   private func tap(_ label: String) {
+    var scrolled = false
     for _ in 0..<16 {
       let value = element(label)
-      if value.exists && value.isHittable && value.isEnabled { value.tap(); return }
+      if value.exists && value.isHittable && value.isEnabled {
+        if !scrolled || waitForStableAction(label) { element(label).tap(); return }
+      }
       app.swipeUp()
+      scrolled = true
     }
     for _ in 0..<16 {
       let value = element(label)
-      if value.exists && value.isHittable && value.isEnabled { value.tap(); return }
+      if value.exists && value.isHittable && value.isEnabled {
+        if waitForStableAction(label) { element(label).tap(); return }
+      }
       app.swipeDown()
     }
     XCTFail("Public UI action is not available: \(label)")
+  }
+
+  private func waitForStableAction(_ label: String) -> Bool {
+    let deadline = Date().addingTimeInterval(3)
+    var previous: CGRect?
+    var unchanged = 0
+    while Date() < deadline {
+      let current = element(label)
+      guard current.exists && current.isHittable && current.isEnabled else { return false }
+      let frame = current.frame
+      unchanged = frame == previous ? unchanged + 1 : 0
+      if unchanged >= 3 { return true }
+      previous = frame
+      RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+    }
+    return false
   }
 }

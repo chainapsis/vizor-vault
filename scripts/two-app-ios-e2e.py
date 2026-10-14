@@ -84,7 +84,8 @@ class Run:
         temporary.replace(path)
 
     def capture(self, command, cwd=ROOT):
-        return subprocess.check_output([str(x) for x in command], cwd=cwd, text=True).strip()
+        return subprocess.check_output([str(x) for x in command], cwd=cwd, text=True,
+                                       stderr=subprocess.PIPE).strip()
 
     def run(self, name, command, cwd=ROOT, environment=None, timeout=900):
         print(name, flush=True)
@@ -153,6 +154,9 @@ class Run:
                 "decoderSha256": digest(ROOT / "scripts/decode-qr-screenshot.swift")}
 
     def build(self):
+        self.run("response-verifier-build", ["cargo", "build", "--locked", "--offline", "-p", "seal-test-host"])
+        self.response_verifier = ROOT / "target/debug/seal-test-host"
+        self.report["responseVerifierSha256"] = digest(self.response_verifier)
         for simulator in (self.signer, self.online):
             devices = json.loads(self.capture(["xcrun", "simctl", "list", "devices", "available", "--json"]))
             matches = [d for group in devices["devices"].values() for d in group if d["udid"] == simulator]
@@ -278,17 +282,23 @@ class Run:
         atomic_json(exchange / "signer-ready.json", ready)
         request = self.wait_file(exchange / "request.json", [signer, companion], timeout=90)
         self.envelope(request, "vizor.offline-ordinary-request.v1")
+        staging_deadline = time.monotonic() + 15
         self.run("request-screenshot", ["xcrun", "simctl", "io", self.online, "screenshot",
-                                        self.output / "companion-request.png"], timeout=15)
+                                        self.output / "companion-request.png"],
+                 timeout=max(0.1, staging_deadline - time.monotonic()))
         self.run("request-pixel-decode", [self.output / "qr-decoder", self.output / "companion-request.png",
-                                          self.output / "request-decoded.json"], timeout=15)
+                                          self.output / "request-decoded.json"],
+                 timeout=max(0.1, staging_deadline - time.monotonic()))
         decoded_request = read_json(self.output / "request-decoded.json")
         if decoded_request["frames"][0] not in request["frames"]:
             raise RuntimeError("Actual companion QR differs from its displayed native cycle")
         atomic_bytes(signer_exchange / "request.json", (exchange / "request.json").read_bytes())
+        if time.monotonic() >= staging_deadline:
+            raise RuntimeError("Request capture/staging exceeded its shared bounded deadline")
         atomic_json(exchange / "request-staged.json", {"schema": "vizor.offline-ordinary-request-staged.v1",
                     "syntheticOnly": True, "namespace": self.namespace,
                     "requestSha256": digest(exchange / "request.json")})
+        receipt_deadline = time.monotonic() + 113
         signed = self.wait_state(signer_exchange / "result.json", "signed_response", [signer, companion])
         self.envelope(signed, "seal.two-app.signer-result.v1")
         response = signer_data / "Documents/seal-app-e2e-signed-response.cbor"
@@ -301,14 +311,17 @@ class Run:
                                          self.output / "signer-response.png"], timeout=15)
         self.run("response-pixel-decode", [self.output / "qr-decoder", self.output / "signer-response.png",
                                            self.output / "response-decoded.json"], timeout=15)
-        self.run("response-cbor-verify", ["cargo", "run", "--locked", "--offline", "-p", "seal-test-host", "--",
+        if digest(self.response_verifier) != self.report["responseVerifierSha256"]:
+            raise RuntimeError("Prebuilt response verifier changed during execution")
+        self.run("response-cbor-verify", [self.response_verifier,
                                           "verify-response-frames", self.output / "response-decoded.json", response], timeout=30)
         frames = read_json(self.output / "response-decoded.json")["frames"]
         atomic_json(exchange / "response-frames.json", {"schema": "vizor.offline-ordinary-response.v1",
                     "syntheticOnly": True, "namespace": self.namespace, "source": "signer-qr-screenshot",
                     "responseSha256": response_hash, "screenshotSha256": digest(self.output / "signer-response.png"),
                     "frames": frames})
-        receipt = self.wait_file(exchange / "receipt.json", [signer, companion], timeout=90)
+        receipt = self.wait_file(exchange / "receipt.json", [signer, companion],
+                                 timeout=max(0.1, receipt_deadline - time.monotonic()))
         self.envelope(receipt, "vizor.offline-ordinary-receipt.v1")
         if (receipt.get("status") != "broadcasted" or receipt.get("responseSha256") != response_hash
                 or any(receipt.get(k) is not True for k in
