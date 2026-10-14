@@ -73,13 +73,15 @@ Future<void> _capture(
     await signer.cancel();
     signer.dispose();
   });
-  if (surface == 'home' || surface == 'locked') await signer.probe();
+  if ({'home', 'locked', 'security', 'settings'}.contains(surface)) {
+    await signer.probe();
+  }
   if (surface == 'review') await signer.loadRequest();
 
   final stage = switch (surface) {
     'welcome' => AppStage.welcome,
     'protection' => AppStage.protection,
-    'home' || 'locked' => AppStage.shell,
+    'home' || 'locked' || 'security' || 'settings' => AppStage.shell,
     'review' => AppStage.syntheticReview,
     _ => throw ArgumentError.value(surface),
   };
@@ -88,8 +90,10 @@ Future<void> _capture(
     addressService: RecordingAddressService(),
     initialStage: stage,
     vaultService: MemoryVaultService(
-      state: surface == 'locked' ? VaultState.locked : VaultState.empty,
-      profile: surface == 'locked'
+      state: {'locked', 'security', 'settings'}.contains(surface)
+          ? VaultState.locked
+          : VaultState.empty,
+      profile: {'locked', 'security', 'settings'}.contains(surface)
           ? RecoveryProfile.androidStrongBox.wireId
           : null,
     ),
@@ -97,6 +101,8 @@ Future<void> _capture(
   addTearDown(app.dispose);
   if (surface != 'review') await app.refreshInventory();
   if (surface == 'protection') await app.runCapabilityProbe();
+  if (surface == 'security') app.selectSection(AppSection.security);
+  if (surface == 'settings') app.selectSection(AppSection.settings);
   final boundary = GlobalKey();
 
   await tester.pumpWidget(
@@ -135,6 +141,8 @@ Future<void> _capture(
       'welcome' => find.text('Get started'),
       'protection' => find.text('Open limited preview'),
       'home' || 'locked' => find.text('Open synthetic review'),
+      'security' => find.text('Inspect again'),
+      'settings' => find.text('Offline updates are not configured'),
       'review' => find.text('Signing unavailable'),
       _ => throw ArgumentError.value(surface),
     };
@@ -144,6 +152,19 @@ Future<void> _capture(
         find.byType(ListView),
         const Offset(0, -240),
       );
+    } else if (surface == 'security' || surface == 'settings') {
+      final heading = find
+          .text(surface == 'security' ? 'Security' : 'Settings')
+          .first;
+      final scrollable = Scrollable.of(tester.element(heading));
+      for (
+        var attempt = 0;
+        attempt < 5 && terminal.evaluate().isEmpty;
+        attempt++
+      ) {
+        scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+        await tester.pumpAndSettle();
+      }
     } else {
       await tester.scrollUntilVisible(terminal, 240);
     }
@@ -174,7 +195,15 @@ void main() {
     ]);
   });
 
-  for (final surface in ['welcome', 'protection', 'home', 'locked', 'review']) {
+  for (final surface in [
+    'welcome',
+    'protection',
+    'home',
+    'locked',
+    'security',
+    'settings',
+    'review',
+  ]) {
     testWidgets('capture $surface at 390', (tester) async {
       await _capture(
         tester,
