@@ -2,7 +2,7 @@
 
 Naming: the product name is undecided. Seal was a tentative working title; `vizor-offline` is a proposed development label. Existing `seal-*` identifiers are technical PoC names.
 
-This document defines design and verification requirements alongside the Rust reference and [synthetic mobile prototype](G2_MOBILE.md). Shared native recovery and one-use signing primitives and platform protected-store/coordinator components exist. The ordinary recovery-to-signing app flow is connected and has Android/iOS software E2E using excluded synthetic custody adapters. Actual response QR pixels are independently verified against the original PCZT. There is no physical-device custody evidence or completed security audit.
+This document defines design and verification requirements alongside the Rust reference and [synthetic mobile prototype](G2_MOBILE.md). Shared native recovery and one-use signing primitives and platform protected-store/coordinator components exist. The ordinary recovery-to-signing app flow is connected and has Android/iOS software E2E using excluded synthetic custody adapters. Actual response QR pixels are independently verified against the original PCZT. The repository source audit is complete at its recorded revision; full private-companion, runtime, release and physical acceptance remain outstanding.
 
 ## Assets and trust assumptions
 
@@ -194,6 +194,16 @@ The device completes OS updates before seed generation, then operates as a dedic
 G2 selects supported devices and defines and physically verifies the lock-screen, bootloader or secure-boot state, OS, and security-patch policies. Root or jailbreak detection is not an integrity proof, and bypassable heuristics must not be marketed as a guarantee.
 
 Before making a supported-device claim, G2 must publish the tested model and OS build, required boot state and security-patch floor, patch-age or retirement policy, and the critical-advisory process for stopping signing and preparing a patched replacement device. Select those criteria from actual device support and threat evidence; this draft does not invent a universal safe offline lifetime. An offline app cannot discover a newly published advisory without an external operational process.
+
+### Dedicated-device OS profiles
+
+Stock Android/Samsung, a supported Pixel running GrapheneOS, and iOS require separate physical evidence. A [currently supported GrapheneOS Pixel](https://grapheneos.org/faq#supported-devices) is an additional candidate. Record the exact model, OS/build and patch levels, remaining complete firmware support, bootloader state and verified-boot identity. Compare the full GrapheneOS boot-key hash with the [official installation reference](https://grapheneos.org/install/web#verifying-installation). Optional local Auditor pairing is pre-seed device-integrity evidence; it does not replace native custody or add runtime attestation to the app.
+
+Test the production-signed release/AOT artifact with Network permission denied and the selected USB-C, auto-reboot, memory-tagging and dynamic-code-loading controls recorded. [GrapheneOS protections](https://grapheneos.org/features) require actual Flutter, JNI/Rust, camera, recovery, authentication, signing and QR compatibility checks. A blocked protection profile remains unsupported until resolved; do not silently weaken the controls or substitute a debug/JIT build. Apply the same measured StrongBox/TEE and fresh authenticated cryptographic-operation floor.
+
+Application lock, device screen lock and reboot/Before First Unlock are distinct observations. Screen relocking does not establish removal of all decrypted OS state; see [Apple Data Protection classes](https://support.apple.com/guide/security/data-protection-classes-secb010e978a/web). Verify intentional reboot, protected-record unavailability before first unlock and fresh reviewed authorization after unlocking. Owned-buffer cleanup does not establish deletion of OS-managed memory.
+
+Application and OS updates need separate verified maintenance procedures. [GrapheneOS recovery sideload](https://grapheneos.org/faq#how-do-i-update-without-connecting-the-device-to-the-internet) introduces a USB/recovery boundary to measure; it is not QR product transport or accepted update continuity. Backup/transfer exclusion and replacement-device recovery remain required. Device generations, OS floors, passcode policy and retirement intervals derive from measured capabilities and firmware support rather than an article's suggested setup.
 
 ## Platform installation and updates
 

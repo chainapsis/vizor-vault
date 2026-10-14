@@ -91,9 +91,18 @@ The lower-priority TEX semantic findings remain behind their closed product
 profile. At `668fcf9`, all three synthetic captured-response verifiers consume
 at most 1,537 bytes and accept at most 1,536 bytes. Four focused integration
 tests and ten library tests pass; the reader regression measures actual
-consumption rather than only checking the returned error. Android build-byte
-verification and release signing identity still require remediation before full audit and
-release acceptance. The source audit does not cover the complete private
+consumption rather than only checking the returned error. At
+`f7f24a18caee8383266b3c122687c26e3f895e93`, the tracked Android wrapper and
+distribution checksum are pinned, and strict verification records 768 artifacts
+from 429 dependency components without trusted-artifact exemptions. Inspection
+and E2E builds pass; altered and missing decoder checksums are rejected. A
+fresh isolated wrapper state also rejects a synthetic distribution checksum
+mismatch. The unsigned `.inspection` release/AOT APK passes 17 artifact checks,
+and both production APK and App Bundle tasks reject absent external signing
+inputs. The dependency baseline comes from the existing resolved cache; these
+checks do not authenticate every upstream publisher or establish production
+key operations, first-install trust, reproducibility or physical update
+continuity. The source audit does not cover the complete private
 companion or establish physical custody, runtime network, installation or
 update continuity.
 
@@ -173,6 +182,17 @@ The same native owner must bind account, exact request bytes, immutable review, 
 | Unsupported protection | Software/unknown Android protection or an unverified platform profile cannot create a custody vault. An authentication failure does not silently change the configured profile |
 
 Requested Android settings or hardware feature flags alone do not prove a key's properties. See [Android Keystore](https://developer.android.com/privacy-and-security/keystore) and [authentication-bound cryptographic operations](https://developer.android.com/identity/sign-in/biometric-auth). The iOS fresh-context rule is project policy built on [protected Keychain retrieval](https://developer.apple.com/documentation/localauthentication/accessing-keychain-items-with-face-id-or-touch-id), not a promise of a platform transaction display or Secure Enclave Zcash signing.
+
+### Dedicated-device OS evidence
+
+Record stock Android/Samsung, supported Pixel + GrapheneOS and iOS independently under the [OS-profile policy](SECURITY.md#dedicated-device-os-profiles). GrapheneOS remains a physical candidate. Its evidence must include:
+
+- current official device support, exact OS/patch and firmware lifecycle, locked bootloader and verified boot-key identity;
+- the production-signed release/AOT artifact completing the flow with Network denied and the chosen USB-C, auto-reboot, memory-tagging and dynamic-code controls recorded;
+- actual protected-key properties, fresh cryptographic-operation authorization, immutable review and one-use signing under those settings;
+- distinct app-lock, screen-lock, reboot/first-unlock, backup/transfer and verified app/OS-maintenance or replacement-device recovery observations.
+
+OS branding, reported build strings, a debug build or an integrity observation alone does not establish these results. Every platform retains the same custody floor and QR-only product contract.
 
 ## Vault and recovery
 
