@@ -687,7 +687,7 @@ class _OrdinaryResponseDecision extends StatelessWidget {
         ),
         const SizedBox(height: 3),
         Text(
-          'Finish once Vizor confirms receipt.',
+          'After Vizor scans the QR, finish here.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 14),

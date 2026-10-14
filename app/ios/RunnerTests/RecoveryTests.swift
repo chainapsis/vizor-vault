@@ -93,6 +93,39 @@ private final class RecoveryFaultNative: IOSRecoveryNative {
 }
 
 final class RecoveryTests: XCTestCase {
+  func testRecoveryWordLayoutWrapsAtLargeTextWithoutShrinking() {
+    let font = UIFont.systemFont(ofSize: 72, weight: .medium)
+    let narrow = IOSRecoveryWordLayout.height("squirrel", font: font, width: 224)
+    let wide = IOSRecoveryWordLayout.height("squirrel", font: font, width: 680)
+    XCTAssertGreaterThan(narrow, wide)
+    XCTAssertGreaterThan(narrow, font.lineHeight + 32)
+    XCTAssertGreaterThanOrEqual(wide, font.lineHeight + 32)
+    XCTAssertGreaterThanOrEqual(IOSRecoveryWordLayout.origin(font), 64)
+    let image = UIGraphicsImageRenderer(size: CGSize(width: 224, height: narrow)).image { _ in
+      IOSRecoveryWordLayout.draw("squirrel", position: 23, font: font,
+        bounds: CGRect(x: 0, y: 0, width: 224, height: narrow))
+    }
+    XCTAssertEqual(image.size.height, narrow)
+  }
+
+  func testRecoveryWordLayoutKeepsOrdinaryTextCompact() {
+    let font = UIFont.systemFont(ofSize: 18, weight: .medium)
+    let height = IOSRecoveryWordLayout.height("squirrel", font: font, width: 272)
+    XCTAssertEqual(height, ceil(font.lineHeight) + 32)
+  }
+
+  func testRecoveryPrefixWrapsInsideTheBorrowedBuffer() {
+    let font = UIFont.systemFont(ofSize: 72, weight: .medium)
+    let fixture = Array("squirrel".utf8)
+    fixture.withUnsafeBufferPointer { bytes in
+      let narrow = IOSRecoveryWordLayout.prefix(bytes, font: font, width: 96, drawing: false)
+      let wide = IOSRecoveryWordLayout.prefix(bytes, font: font, width: 680, drawing: false)
+      XCTAssertGreaterThan(narrow, wide)
+      XCTAssertGreaterThan(narrow, font.lineHeight + 32)
+      XCTAssertEqual(wide, ceil(font.lineHeight) + 32)
+    }
+  }
+
   func testRecoveryLaunchRejectsExpansionWrongPlatformAndNonintegerVersion() {
     let request: [String: Any] = ["version": 1, "mode": "restore", "profile": "ios-keychain-user-presence"]
     XCTAssertEqual(IOSRecoveryLaunch.parse(request)?.mode, .restore)

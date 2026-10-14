@@ -84,7 +84,7 @@ A real returned status notice remains an accessible status, not a marketing subt
 - **Choice:** a whole-row or chip48 target with text, selected mark and visible focus. Protection remains based on the existing observed native profile and explicit platform contract.
 - **Status:** one restrained mark, direct headline, one explanation and a concrete next action. Distinguish cancelled, expired, rejected, cleanup-blocked and signed locally.
 - **Private handoff:** native auth and native recovery words stay native. Flutter shows the reason and outcome, never OS credential collection or recovery words.
-- **Input:** preserve system IME and existing validation. Use labels, focused border, stable error space where appropriate, and safe keyboard scrolling.
+- **Input:** preserve the existing input contract. Native recovery entry and phrase viewing keep their no-IME, no-clipboard, no-state-restoration boundary; never introduce a Flutter text field for recovery words. Any ordinary non-secret text input uses labels, visible focus, stable validation feedback and safe keyboard scrolling.
 - **Navigation:** preserve shell child state and immediate Home/Security/Settings selection. Optional account/context controls expose only verified metadata.
 
 There is no custom unlock session in the current app. Locked Home and fresh per-operation OS key access implement the unlock experience. A new PIN, biometric bypass or persistent unlocked flag is outside this design.
