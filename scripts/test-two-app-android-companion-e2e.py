@@ -106,16 +106,24 @@ class AndroidCompanionContractTest(unittest.TestCase):
             with self.subTest(listing=listing), self.assertRaises(RuntimeError):
                 MODULE.validate_reverse_listing(listing, self.emulator, 43127)
 
-    def test_reverse_collision_or_foreign_serial_never_acquires_ownership(self):
-        self.assertEqual(
-            MODULE.acquire_reverse_ownership(
-                None,
-                ["emulator-5554 tcp:43127 tcp:43127"],
-                self.emulator,
-                43127,
-            ),
-            43127,
+    def test_reverse_command_state_tracks_success_before_listing_verification(self):
+        self.assertIsNone(
+            MODULE.record_reverse_acquisition(
+                None, False, self.emulator, 43127
+            )
         )
+        acquired = MODULE.record_reverse_acquisition(
+            None, True, self.emulator, 43127
+        )
+        self.assertEqual(
+            acquired,
+            {"serial": self.emulator, "port": 43127, "verified": False},
+        )
+        verified = MODULE.verify_reverse_acquisition(
+            acquired, ["emulator-5554 tcp:43127 tcp:43127"]
+        )
+        self.assertEqual(verified["verified"], True)
+
         for listing in (
             ["emulator-5556 tcp:43127 tcp:43127"],
             [
@@ -123,12 +131,9 @@ class AndroidCompanionContractTest(unittest.TestCase):
                 "emulator-5556 tcp:43127 tcp:43127",
             ],
         ):
-            acquired = None
             with self.subTest(listing=listing), self.assertRaises(RuntimeError):
-                acquired = MODULE.acquire_reverse_ownership(
-                    acquired, listing, self.emulator, 43127
-                )
-            self.assertIsNone(acquired)
+                MODULE.verify_reverse_acquisition(acquired, listing)
+            self.assertEqual(acquired["verified"], False)
 
     def test_installed_artifact_must_equal_selected_apk_bytes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -145,48 +150,72 @@ class AndroidCompanionContractTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 MODULE.validate_artifact_bytes(selected, installed)
 
-    def test_marker_pid_and_instrumentation_target_must_match(self):
+    def test_marker_pid_must_match_the_selected_device_process(self):
         marker = {"pid": 4172}
         self.assertEqual(MODULE.validate_marker_pid(marker, "4172\n"), 4172)
         for value, pidof in (({"pid": 0}, "0"), (marker, "4173"), (marker, "4172 4173")):
             with self.subTest(value=value, pidof=pidof), self.assertRaises(RuntimeError):
                 MODULE.validate_marker_pid(value, pidof)
 
-        test_package = self.package + ".test"
-        valid = (
-            f"instrumentation:{test_package}/androidx.test.runner.AndroidJUnitRunner "
-            f"(target={self.package})"
-        )
-        self.assertEqual(
-            MODULE.validate_instrumentation([valid], self.package),
-            (test_package, f"{test_package}/androidx.test.runner.AndroidJUnitRunner"),
-        )
-        for lines in (
-            [valid.replace(f"target={self.package}", "target=com.keplr.vizor")],
-            [valid, valid.replace("AndroidJUnitRunner", "ForeignRunner")],
-            [valid.replace(test_package, "com.keplr.vizor.test")],
-        ):
-            with self.subTest(lines=lines), self.assertRaises(RuntimeError):
-                MODULE.validate_instrumentation(lines, self.package)
-
     def test_cleanup_requires_the_exact_acquired_identity(self):
         expected = {
             "serial": self.emulator,
             "package": self.package,
             "appSha256": "ab" * 32,
-            "testSha256": "cd" * 32,
         }
         self.assertTrue(MODULE.cleanup_ownership_matches(expected, dict(expected)))
         for key, value in (
             ("serial", "emulator-5556"),
             ("package", "com.keplr.vizor"),
             ("appSha256", "ef" * 32),
-            ("testSha256", "01" * 32),
         ):
             changed = dict(expected)
             changed[key] = value
             with self.subTest(key=key):
                 self.assertFalse(MODULE.cleanup_ownership_matches(expected, changed))
+
+    def test_flutter_result_and_cleanup_failure_are_bound_to_report_status(self):
+        MODULE.validate_flutter_test_log(
+            "sends a synthetic ordinary transaction through the offline signer apps\n"
+            "All tests passed!\n"
+        )
+        with self.assertRaises(RuntimeError):
+            MODULE.validate_flutter_test_log("All tests passed!\n")
+
+        report = {"status": "pass"}
+        message = MODULE.apply_cleanup_result(
+            report, ["owned reverse cleanup could not be verified"]
+        )
+        self.assertEqual(report["status"], "fail")
+        self.assertEqual(report["error"], message)
+        failed_report = {"status": "fail", "error": "primary failure"}
+        self.assertIsNone(
+            MODULE.apply_cleanup_result(failed_report, ["cleanup also failed"])
+        )
+        self.assertEqual(failed_report["error"], "primary failure")
+
+    def test_close_persists_failed_status_and_retains_unverified_reverse(self):
+        active = object.__new__(MODULE.Run)
+        active.fixture_stop = None
+        active.children = []
+        active.owned_companion = None
+        active.reverse_owner = {
+            "serial": self.emulator,
+            "port": 43127,
+            "verified": False,
+        }
+        active.adb_target = ["adb", "-s", self.emulator]
+        active.report = {"status": "pass"}
+        active.capture = lambda _: "emulator-5556 tcp:43127 tcp:43127"
+        saves = []
+        active.save = lambda: saves.append(dict(active.report))
+
+        with self.assertRaises(RuntimeError):
+            active.close()
+        self.assertEqual(active.report["status"], "fail")
+        self.assertEqual(active.report["reverseCleanup"]["retained"], True)
+        self.assertEqual(active.report["reverseCleanup"]["removed"], False)
+        self.assertEqual(saves[-1]["status"], "fail")
 
 
 if __name__ == "__main__":
