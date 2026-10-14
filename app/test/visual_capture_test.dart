@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,9 +7,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/account_service.dart';
 import 'package:seal/data/native_service.dart';
 import 'package:seal/data/recovery_service.dart';
+import 'package:seal/data/signing_response_display.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/ui/app_controller.dart';
 import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/hold_to_approve.dart';
 import 'package:seal/ui/product_shell.dart';
 import 'package:seal/ui/qr_frame_player.dart';
 import 'package:seal/ui/request_controller.dart';
@@ -185,7 +188,10 @@ Future<void> _prepareRequest(
   final id = controller.operationId!;
   final handle = controller.scanHandle!;
   controller.acceptCameraResult(id, handle, requestReviewFixture(handle));
-  if (scenario == 'ordinary-review') return;
+  if (scenario.startsWith('ordinary-review') ||
+      scenario == 'ordinary-authorizing') {
+    return;
+  }
   if (scenario == 'ordinary-auth-denied') {
     service.onApprove = (_, _) =>
         Future.error(const NativeFailure('vault_denied'));
@@ -210,13 +216,22 @@ void main() {
 
   const requestScenarios = {
     'ordinary-scan': ['Cancel scan'],
-    'ordinary-review': ['Approve and sign', 'Discard request'],
+    'ordinary-review': ['Hold to approve'],
+    'ordinary-review-hold': ['Release to cancel'],
+    'ordinary-authorizing': <String>[],
     'ordinary-auth-denied': ['Start scan'],
     'ordinary-response': ['Vizor scanned it', 'Discard response'],
     'ordinary-finished': ['Back to home'],
   };
   for (final viewport in captureViewports) {
     for (final entry in requestScenarios.entries) {
+      if (const {
+            'ordinary-review-hold',
+            'ordinary-authorizing',
+          }.contains(entry.key) &&
+          viewport.name != '390-dark') {
+        continue;
+      }
       testWidgets('capture actual ${entry.key} at ${viewport.name}', (
         tester,
       ) async {
@@ -256,37 +271,78 @@ void main() {
         );
         await _renderStableFrame(tester);
         String? focusEvidence;
-        if (entry.key == 'ordinary-review') {
-          if (viewport.textScale == 2) {
-            for (
-              var page = 0;
-              page < 10 &&
-                  find
-                      .byKey(const ValueKey('review-more'))
-                      .evaluate()
-                      .isNotEmpty;
-              page++
-            ) {
-              await tester.tap(find.byKey(const ValueKey('review-more')));
-              await _renderStableFrame(tester);
-            }
-            await _makeVisible(tester, 'Approve and sign');
-          }
-          if (viewport.textScale == 2) {
-            final end = find.text('End of payment details');
-            expect(end, findsOneWidget);
-            final focusNode = Focus.of(tester.element(end));
-            focusNode.requestFocus();
+        TestGesture? heldApproval;
+        Completer<SigningResponseDisplay>? pendingAuthorization;
+        if (entry.key.startsWith('ordinary-review') ||
+            entry.key == 'ordinary-authorizing') {
+          await _makeVisible(tester, 'Hold to approve');
+          final decisionKey = ValueKey(
+            viewport.textScale == 2
+                ? 'ordinary-review-decision-flow'
+                : 'ordinary-review-decision-dock',
+          );
+          final decision = find.byKey(decisionKey);
+          expect(decision, findsOneWidget);
+          await tester.ensureVisible(decision);
+          await _renderStableFrame(tester);
+          expect(find.text('Total leaving Account 0'), findsOneWidget);
+          expect(
+            find.text('Includes 0.00010000 ZEC network fee'),
+            findsOneWidget,
+          );
+          expect(find.text('More below'), findsNothing);
+          expect(find.text('End of payment details'), findsNothing);
+          expect(find.text('Discard request'), findsNothing);
+          expect(find.byTooltip('Close request'), findsOneWidget);
+          if (entry.key == 'ordinary-review') {
+            await tester.tap(find.text('Hold to approve'));
             await tester.pump();
+            expect(service.approvals, isEmpty);
+            final focusNode = Focus.of(
+              tester.element(find.text('Hold to approve')),
+            );
             expect(focusNode.hasFocus, isTrue);
-            focusEvidence = 'review-details-end';
+            focusEvidence = 'hold-to-approve';
           } else {
-            final more = find.byKey(const ValueKey('review-more'));
-            final focusNode = tester.widget<TextButton>(more).focusNode!;
-            focusNode.requestFocus();
+            if (entry.key == 'ordinary-authorizing') {
+              service.onApprove = (_, _) {
+                pendingAuthorization = Completer<SigningResponseDisplay>();
+                return pendingAuthorization!.future;
+              };
+            }
+            heldApproval = await tester.startGesture(
+              tester.getCenter(find.byType(HoldToApprove)),
+            );
             await tester.pump();
-            expect(focusNode.hasFocus, isTrue);
-            focusEvidence = 'review-more';
+            await tester.pump(
+              Duration(
+                milliseconds: entry.key == 'ordinary-review-hold' ? 600 : 1200,
+              ),
+            );
+            if (entry.key == 'ordinary-review-hold') {
+              expect(find.text('Release to cancel'), findsOneWidget);
+              expect(service.approvals, isEmpty);
+              focusEvidence = 'hold-to-approve-midpoint';
+            } else {
+              await heldApproval.up();
+              heldApproval = null;
+              await tester.pump();
+              expect(controller.phase, RequestPhase.authorizing);
+              expect(
+                find.byKey(const ValueKey('authorizing-approval-summary')),
+                findsOneWidget,
+              );
+              expect(
+                find.text('Single payment · 1 transaction'),
+                findsOneWidget,
+              );
+              expect(find.text('Total leaving Account 0'), findsOneWidget);
+              expect(
+                find.text('Includes 0.00010000 ZEC network fee'),
+                findsOneWidget,
+              );
+              focusEvidence = 'authorizing-approval-summary';
+            }
           }
         } else if (entry.value.isNotEmpty) {
           await _makeVisible(tester, entry.value.first);
@@ -295,13 +351,6 @@ void main() {
           _expectControlsInFlow(tester, entry.value);
         }
         final controlPlacements = _controlPlacements(tester, entry.value);
-        if (entry.key == 'ordinary-review' && viewport.textScale == 1) {
-          for (final label in entry.value) {
-            if (controlPlacements[label] == 'missing') {
-              controlPlacements[label] = 'deferred-review-flow';
-            }
-          }
-        }
         if (entry.key == 'ordinary-response' && viewport.textScale == 2) {
           final scrollable = find.byType(Scrollable).first;
           tester.state<ScrollableState>(scrollable).position.jumpTo(0);
@@ -323,6 +372,20 @@ void main() {
           'effectHash': manifest['effect_hash'],
           'primaryControlPlacement': controlPlacements,
         };
+        if (entry.key == 'ordinary-review-hold') {
+          final holdProgress = tester
+              .widget<FractionallySizedBox>(
+                find.byKey(const ValueKey('hold-to-approve-progress')),
+              )
+              .widthFactor!;
+          expect(holdProgress, closeTo(0.5, 0.05));
+          evidence.addAll({
+            'holdDurationMs': 1200,
+            'capturedAtMs': 600,
+            'holdProgress': holdProgress,
+            'approvalCallbacks': service.approvals.length,
+          });
+        }
         if (qr.evaluate().isNotEmpty) {
           final painter = tester.widget<CustomPaint>(qr.first).painter!;
           expect(painter, isA<QrMatrixPainter>());
@@ -341,6 +404,18 @@ void main() {
           focusEvidence: focusEvidence,
           evidence: evidence,
         );
+        if (heldApproval != null) {
+          await heldApproval.up();
+          await tester.pump();
+          expect(service.approvals, isEmpty);
+        }
+        if (pendingAuthorization != null) {
+          pendingAuthorization!.completeError(
+            const NativeFailure('vault_denied'),
+          );
+          await tester.pump();
+          await tester.pump();
+        }
         controller.dispose();
         controllerDisposed = true;
         expect(tester.takeException(), isNull);
@@ -352,7 +427,7 @@ void main() {
     'protection': ['Inspect protection'],
     'create': ['Create vault'],
     'restore': ['Restore recovery phrase'],
-    'locked-home': ['Scan signing request'],
+    'locked-home': ['Scan request'],
     'account-reveal': ['Hide account QR'],
     'receive-verified': ['Hide and return home'],
     'security': ['Inspect again'],
@@ -385,12 +460,30 @@ void main() {
           _expectControlsInFlow(tester, entry.value);
         }
         final controlPlacements = _controlPlacements(tester, entry.value);
+        String? focusEvidence;
+        if (viewport.textScale == 2 &&
+            const {'create', 'restore'}.contains(entry.key)) {
+          await _makeVisible(tester, 'StrongBox');
+          final choiceLabel = find.text('StrongBox');
+          expect(choiceLabel, findsOneWidget);
+          await tester.ensureVisible(choiceLabel);
+          final focusNode = Focus.of(tester.element(choiceLabel));
+          focusNode.requestFocus();
+          await tester.pump();
+          expect(focusNode.hasFocus, isTrue);
+          final labelRect = tester.getRect(choiceLabel);
+          final viewportRect = Offset.zero & tester.view.physicalSize;
+          expect(viewportRect.contains(labelRect.topLeft), isTrue);
+          expect(viewportRect.contains(labelRect.bottomRight), isTrue);
+          focusEvidence = 'StrongBox choice label';
+        }
         await captureDesignSurface(
           tester,
           boundaryKey: boundary,
           scenario: entry.key,
           viewport: viewport,
           primaryControls: entry.value,
+          focusEvidence: focusEvidence,
           evidence: {
             'fixture': entry.key == 'account-reveal'
                 ? 'test/fixtures/account-display.json'
