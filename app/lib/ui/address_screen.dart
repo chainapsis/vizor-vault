@@ -4,6 +4,7 @@ import '../data/address_service.dart';
 import 'address_controller.dart';
 import 'app_theme.dart';
 import 'qr_camera.dart';
+import 'scroll_affordance.dart';
 
 class AddressScreen extends StatelessWidget {
   const AddressScreen({
@@ -38,10 +39,12 @@ class AddressScreen extends StatelessWidget {
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 680),
-              child: ListView(
-                key: ValueKey('address-${controller.phase.name}'),
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-                children: [
+              child: ScrollAffordance(
+                builder: (scroll) => ListView(
+                  controller: scroll,
+                  key: ValueKey('address-${controller.phase.name}'),
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+                  children: [
                   if (result != null) ...[
                     _AddressStatus(
                       ownership: result.ownership,
@@ -159,7 +162,8 @@ class AddressScreen extends StatelessWidget {
                       child: const Text('Cancel check'),
                     ),
                   ],
-                ],
+                  ],
+                ),
               ),
             ),
           ),

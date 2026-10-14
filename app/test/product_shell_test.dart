@@ -166,7 +166,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Set up your signer.'), findsOneWidget);
-      expect(find.text('Scan signing request'), findsNothing);
+      expect(find.text('Scan request'), findsNothing);
       expect(find.text('Show account QR'), findsNothing);
       expect(find.text('Open synthetic review'), findsNothing);
       expect(find.text('Set up your signer.'), findsOneWidget);
@@ -304,8 +304,9 @@ void main() {
       expect(recovery.calls, [
         (RecoveryMode.restore, RecoveryProfile.androidStrongBox),
       ]);
-      expect(find.text('Ready to sign.'), findsOneWidget);
-      expect(find.text('Zcash testnet · StrongBox'), findsOneWidget);
+      expect(find.text('Review before\nyou sign.'), findsOneWidget);
+      expect(find.text('Zcash testnet'), findsOneWidget);
+      expect(find.textContaining('Zcash testnet ·'), findsNothing);
       expect(find.text('Get started'), findsNothing);
     },
   );
@@ -327,8 +328,23 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Ready to sign.'), findsOneWidget);
+    expect(find.text('Review before\nyou sign.'), findsOneWidget);
+    expect(find.text('Scan a payment request from Vizor.'), findsOneWidget);
+    expect(find.text('Scan request'), findsOneWidget);
+    expect(find.text('Keys stay on this phone'), findsNothing);
+    expect(find.text('Zcash testnet'), findsOneWidget);
+    expect(find.textContaining('Zcash testnet ·'), findsNothing);
     expect(find.text('Create vault'), findsNothing);
+    await tester.tap(find.text('Security'));
+    await tester.pumpAndSettle();
+    expect(find.text('Vault protected'), findsOneWidget);
+    expect(find.text('StrongBox'), findsOneWidget);
+    expect(find.text('Recovery backup'), findsOneWidget);
+    expect(find.text('Not tracked by this app'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Device checklist'), 180);
+    expect(find.text('Device checklist'), findsOneWidget);
+    expect(find.text('Fresh device authentication'), findsNothing);
+    expect(find.text('QR only'), findsNothing);
     vault.profile = null;
     vault.state = VaultState.inconsistent;
     await tester.pumpWidget(
@@ -358,5 +374,40 @@ void main() {
     );
     expect(find.text('Create vault'), findsNothing);
     expect(find.text('Get started'), findsNothing);
+  });
+
+  testWidgets('basic Home and Security stay readable at narrow large text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 740);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final signer = _controller(ProductNative());
+    addTearDown(signer.dispose);
+    await tester.pumpWidget(
+      SealApp(
+        controller: signer,
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: RecoveryProfile.androidStrongBox.wireId,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('Scan payment request'), findsOneWidget);
+    expect(find.text('Review before\nyou sign.'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Scan request'), 160);
+    expect(find.text('Scan request').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Security'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Not tracked by this app'), 180);
+    expect(find.text('Not tracked by this app'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Device checklist'), 180);
+    expect(find.text('Device checklist'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

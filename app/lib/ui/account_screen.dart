@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'app_controller.dart';
 import 'app_theme.dart';
 import 'qr_frame_player.dart';
+import 'scroll_affordance.dart';
 
 class AccountScreen extends StatelessWidget {
   const AccountScreen({super.key, required this.controller});
@@ -21,10 +22,12 @@ class AccountScreen extends StatelessWidget {
         title: const Text('Account QR'),
       ),
       body: SafeArea(
-        child: ListView(
-          key: ValueKey(display != null),
-          padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
-          children: [
+        child: ScrollAffordance(
+          builder: (scroll) => ListView(
+            controller: scroll,
+            key: ValueKey(display != null),
+            padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
+            children: [
             if (display == null) ...[
               Text(
                 'Share viewing access only',
@@ -149,7 +152,8 @@ class AccountScreen extends StatelessWidget {
                     ?.copyWith(color: context.secondaryText),
               ),
             ],
-          ],
+            ],
+          ),
         ),
       ),
     );
