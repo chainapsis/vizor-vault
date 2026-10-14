@@ -8,7 +8,9 @@ The latest private companion checkpoint adds direct account connection,
 sequential QR signing handoff and safe camera recovery while preserving the
 original request lifetime and exact native cleanup. Native iOS account
 import/locked restart and two-app ordinary signing pass with eight settled
-screens independently reviewed. [Product acceptance](docs/PRODUCT_ACCEPTANCE.md)
+screens independently reviewed. The Haze checkpoint additionally passes 392
+Flutter tests, both complete native basic-app lanes, and separate iOS
+dark/large-text navigation and UIKit layout checks. [Product acceptance](docs/PRODUCT_ACCEPTANCE.md)
 records exact revisions and the remaining physical, security/privacy and
 distribution gates; this remains a software PoC.
 

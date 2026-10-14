@@ -10,7 +10,7 @@ This specification defines observable acceptance requirements for the Android/iO
 | Bounded QR input and immutable mobile review | Android/iOS software implemented | Native/session/widget tests, raster-to-ABI checks, builds; no physical camera acceptance |
 | Native capability inspection | Disposable probes implemented | Candidate primitives, not a vault or supported-device claim |
 | Shared direct-native one-use signing | Implemented for the ordinary reference profile | Host C ABI, native platform coordinators and app approval/signing; lifecycle/race tests and independent original-PCZT verification with synthetic custody |
-| Shared Flutter product foundation | Scan-centered Home, concise Security/Settings, preparation/protection, recovery and account/address tasks connected | 63 deterministic presentation cases across both themes and narrow/200% text; actual iOS basic navigation captures after synthetic protected restoration. Native words and credentials remain outside Flutter; physical acceptance is separate |
+| Shared Flutter product foundation | Haze Home, Settings/Security, preparation/protection, recovery and account/address tasks connected | Deterministic presentation cases across both themes and narrow/large text; actual Android/iOS basic flows and iOS dark/large-text navigation after synthetic protected restoration. Native words and credentials remain outside Flutter; physical acceptance is separate |
 | Vault and native recovery | Native create/restore/confirmation, protected phrase viewing and typed fault guidance connected to Flutter | Protected-store/coordinator, exact cleanup and native presentation tests; typed fault/late-reply and public-guidance controller/widget tests. Isolated app fault lanes use public fixtures and synthetic custody. Full invalidation and physical custody/recovery remain outstanding |
 | Deliberate wallet removal | Both native storage/admission/final-intent flows and shared Flutter receipt/fresh-empty flow implemented | Held-file, marker-last and provider-absence tests; exact iOS coordinator/presentation roots, queued dispatch, permission callback, detached camera shutdown, worker drain and terminal reentry tests; Android native component lifecycle/replay cases; strict Flutter service/controller and narrow/large-text widget checks. Both actual app lanes verify healthy cancellation, corrupt-vault removal, exact receipt/fresh-empty state clearing, restoration in the same engine and healthy removal with synthetic custody and no protected read during removal. iOS additionally verifies actual preconfirm Home/background/return, native UIKit attachment/dismissal, real-storage close/identity uncertainty, committed worker drain and immutable channel replay. Physical deletion acceptance remains outstanding |
 | Operation-bound platform authorization | Native coordinators and immutable ordinary approval connected through a continuous 1200ms hold or deliberate assistive-technology activation | Short release, secondary pointer, scroll drag, covered route, focus/lifecycle and changed-binding interruption checks; fresh synthetic protected retrieval/signing in both actual app lanes. Actual OS authentication and physical acceptance remain outstanding |
@@ -93,6 +93,42 @@ release signing identity still require remediation before full audit and
 release acceptance. The source audit does not cover the complete private
 companion or establish physical custody, runtime network, installation or
 update continuity.
+
+The Haze application checkpoint at
+`3b14a93d78b2699586726251d9cd18cc12a4d01a` passes 392 Flutter tests and both
+complete native application lanes. These drive creation cancellation,
+restoration, locked Home, account reveal/denial, ordinary review/signing,
+independent response-pixel verification, all three address ownership results,
+native phrase pages/concealment, corrupt-custody guidance and wallet removal.
+Android additionally exercises modal accessibility isolation and exact sibling
+restoration. Recovery words remain native. Full addresses remain readable
+without selection, sharing or clipboard actions. Normal-text address dismissal
+is docked within the safe area; large-text dismissal stays scrollable with no
+fade covering its action. The same exact-owner close and hidden ACK are used.
+
+At `2702204f7477264d570a409566204c15347d8bc2`, the selected iOS navigation
+case passes Home → Settings → Security → Back → Settings → Back → locked Home
+with dark appearance and the observed `accessibility-medium` OS text category.
+Five original captures are retained, and no synthetic key-access alert appears
+on those shell transitions. This is an OS text category, not a claimed Flutter
+scale percentage. Three UIKit word/prefix layout tests also pass on the owned
+Simulator. The later address action correction has its separate full native
+application evidence above.
+
+The earlier Haze ordinary two-app lane at
+`73e574dd139b7b1581a0a06fa2b4e07942bb6903` with private companion
+`99efe3a33ad9bf4fec49d6277dcd057d2b088ef8` passes original-PCZT verification,
+one submission, history adoption and durable/transient ACK. Subsequent changes
+preserve that protocol and custody path; the final application lanes verify
+fresh ordinary signatures and response pixels separately. Synthetic custody,
+decoded-camera injection and the loopback-chain boundary remain explicit.
+
+An isolated native debug/profile motion diagnostic renders the production
+entry transition around a public inert scene. The normal app does not import
+it, and it invokes no vault, authorization, camera or wallet service. Its bounded
+collector distinguishes missing, partial and complete observed timing windows.
+Native frame measurements and physical release-device performance remain
+pending; diagnostic availability and widget tests do not establish either.
 
 ## Supported transaction and trust contract
 
