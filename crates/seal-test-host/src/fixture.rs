@@ -515,6 +515,14 @@ pub fn build_vault_fixture() -> Result<FixtureBuild> {
 /// The ordinal changes note randomness, addresses and transaction randomness
 /// while retaining the same canonical account and ordinary transaction policy.
 pub fn build_independent_batch_item(ordinal: usize) -> Result<FixtureBuild> {
+    build_independent_batch_item_for_seed(&SYNTHETIC_SENDER_SEED, ordinal, false)
+}
+
+pub fn build_independent_batch_item_for_seed(
+    seed: &[u8],
+    ordinal: usize,
+    native_vault: bool,
+) -> Result<FixtureBuild> {
     let external_value = *INDEPENDENT_BATCH_EXTERNAL_VALUES
         .get(ordinal)
         .context("independent batch fixture ordinal")?;
@@ -526,8 +534,8 @@ pub fn build_independent_batch_item(ordinal: usize) -> Result<FixtureBuild> {
     build_for_seed(
         FixtureVariant::Normal,
         true,
-        &SYNTHETIC_SENDER_SEED,
-        false,
+        seed,
+        native_vault,
         OrdinaryFixtureValues {
             ordinal: u8::try_from(ordinal).context("independent batch fixture ordinal")?,
             external_value,

@@ -26,7 +26,7 @@ use crate::{
     finalization::{FinalizedTransaction, verify_and_finalize},
     fixture::{
         FEE_VALUE, FixtureBuild, INDEPENDENT_BATCH_EXTERNAL_VALUES, SYNTHETIC_SENDER_SEED,
-        TARGET_HEIGHT, build_fixture, build_independent_batch_item, mutate_expiry_height,
+        TARGET_HEIGHT, build_fixture, build_independent_batch_item_for_seed, mutate_expiry_height,
         resign_dummy_action, sha256,
     },
 };
@@ -62,8 +62,15 @@ pub enum BatchHostVerificationError {
 }
 
 pub fn sign_independent_batch_fixture() -> Result<SignedIndependentBatchFixture> {
+    sign_independent_batch_fixture_for_seed(&SYNTHETIC_SENDER_SEED, false)
+}
+
+pub fn sign_independent_batch_fixture_for_seed(
+    seed: &[u8],
+    native_vault: bool,
+) -> Result<SignedIndependentBatchFixture> {
     let fixtures = (0..PUBLIC_BATCH_ITEMS)
-        .map(build_independent_batch_item)
+        .map(|ordinal| build_independent_batch_item_for_seed(seed, ordinal, native_vault))
         .collect::<Result<Vec<_>>>()?;
     ensure!(
         fixtures
@@ -71,7 +78,7 @@ pub fn sign_independent_batch_fixture() -> Result<SignedIndependentBatchFixture>
             .all(|fixture| fixture.account_ufvk == fixtures[0].account_ufvk),
         "independent batch fixtures must use one account"
     );
-    let account_export = account_export(&fixtures[0].account_ufvk)?;
+    let account_export = account_export_for_seed(&fixtures[0].account_ufvk, seed)?;
     let account = AccountContext::from_ufvk(
         NetworkId::Testnet,
         &fixtures[0].account_ufvk,
@@ -136,9 +143,8 @@ pub fn sign_independent_batch_fixture() -> Result<SignedIndependentBatchFixture>
             .eq(reviews.iter()),
         "batch authority and independent ordinary reviews differ"
     );
-    let response =
-        sign_independent_batch_authorized(validated.authorize_for_test(), &SYNTHETIC_SENDER_SEED)
-            .map_err(|error| anyhow::anyhow!("sign independent batch authority: {error}"))?;
+    let response = sign_independent_batch_authorized(validated.authorize_for_test(), seed)
+        .map_err(|error| anyhow::anyhow!("sign independent batch authority: {error}"))?;
     let originals = fixtures
         .iter()
         .map(|fixture| fixture.proven_pczt.as_slice())
@@ -302,7 +308,11 @@ pub fn build_conflicting_batch_request() -> Result<(AccountExport, IndependentBa
 }
 
 fn account_export(canonical_ufvk: &str) -> Result<AccountExport> {
-    let seed_fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(&SYNTHETIC_SENDER_SEED)
+    account_export_for_seed(canonical_ufvk, &SYNTHETIC_SENDER_SEED)
+}
+
+fn account_export_for_seed(canonical_ufvk: &str, seed: &[u8]) -> Result<AccountExport> {
+    let seed_fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
         .context("derive synthetic ZIP 32 seed fingerprint")?;
     let capabilities = AccountCapabilities::new(
         AccountCapabilities::VERIFY_ORCHARD_RECEIVE | AccountCapabilities::SIGN_IRONWOOD,
