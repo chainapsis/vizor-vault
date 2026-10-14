@@ -4,6 +4,14 @@ Repository: [chainapsis/vizor-offline-wallet-poc](https://github.com/chainapsis/
 
 This PoC explores a separate offline Zcash signing app that communicates with Vizor through QR codes. The confirmed **signet ring** concept shares Vizor's medieval setting and complements Vizor's helmet. The product name is undecided: **Seal was tentative**, and `vizor-offline` is a proposed neutral development label.
 
+The latest private companion checkpoint adds direct account connection,
+sequential QR signing handoff and safe camera recovery while preserving the
+original request lifetime and exact native cleanup. Native iOS account
+import/locked restart and two-app ordinary signing pass with eight settled
+screens independently reviewed. [Product acceptance](docs/PRODUCT_ACCEPTANCE.md)
+records exact revisions and the remaining physical, security/privacy and
+distribution gates; this remains a software PoC.
+
 The project contains the **G1 Rust core and protocol reference** using synthetic fixtures: independent transaction review and signing, bounded CBOR/UR transport, receiving-address verification, and a host that verifies signatures against the original PCZT and generates real proofs and final transactions. G2.1 adds a Flutter Android/iOS app, one native Rust session owner and disposable platform capability probes. The subsequent QR software milestone adds native camera adapters and a bounded scan-to-review path with an online-only synthetic QR display. Native vault, recovery controls and signing components have separate emulator/simulator verification. The ordinary app signing flow has Android/iOS software E2E with synthetic custody and independent verification of actual response QR pixels. Private ordinary companion integration is connected, and two-app software E2E has passed with both an Android signer/iOS companion and two separate iOS apps. Android companion composition, expanded transaction app acceptance, physical-device acceptance, completed security/privacy audit and verified distribution remain outstanding.
 
 Ordinary single-transaction signing and basic wallet behavior are the primary delivery: create/restore, backup and phrase access, locked Home, account pairing, address verification, complete review, approval, response QR and safe cancellation/recovery. Multiple-recipient and independent-batch support have separate acceptance; linked TEX is a lower-priority extension. Expanded examples and source implementations do not establish application or physical support.

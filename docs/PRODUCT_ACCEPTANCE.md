@@ -44,6 +44,28 @@ Security action-copy/navigation-contrast changes at
 captures and separate actual iOS Home/Security/Settings evidence. Those changes
 do not modify the signing, native authentication, transaction or owner paths.
 
+The newer private companion checkpoint
+`54988ff9477a4d4ce10471040486784c471026e3` adds direct offline-account
+connection, verified account/network display, sequential QR handoff and
+ordinary camera recovery. A permission dialog preserves only its pending
+initialization; real background/route loss immediately conceals the request.
+Concurrent cancellation waits for the exact native close, camera-stop
+uncertainty remains owned, and temporary read failure retries the existing
+request without resetting its lifetime. Permission denial requires a fresh
+send after checking system settings. Durable submission still survives Close.
+
+Merged component checks cover 95 desktop cases, 50 mobile onboarding/form
+cases, 14 mobile ordinary/recovery cases and five SDK camera contracts. The
+same companion source passes native iOS account import/locked process restart
+and the two-iOS ordinary round trip with signer app source
+`a8e06b867df4e4871249974ee48542bd494dfcd5`. Eight settled UIKit screens
+were independently reviewed at 390×844, dark theme, 3× pixel ratio and native
+insets; each capture records geometry and hashes. The exact private source,
+canonical native validation source and regenerated public vectors also pass
+the bounded paired lane with recorded Cargo-cache reuse. These results retain
+synthetic custody, decoded-camera injection and loopback-chain limits;
+physical and full security/privacy/distribution acceptance remains pending.
+
 ## Supported transaction and trust contract
 
 Ordinary single-transaction signing is the primary functional slice. Creation/restoration, backup and protected phrase access, locked Home, pairing, address verification, complete review, approval, response QR, cancellation and recovery are core tasks. Multiple-recipient and independent-batch profiles retain separate acceptance; linked TEX is a lower-priority extension and does not block delivery of the ordinary/basic slice. Final security/privacy and platform acceptance remain required.
