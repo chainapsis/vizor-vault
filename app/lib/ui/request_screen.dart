@@ -859,6 +859,249 @@ class MultipleRecipientPaymentReview extends StatelessWidget {
   }
 }
 
+/// Displays one complete, immutable set of independent transaction reviews.
+///
+/// This widget has no approval or signing callback. Reading or scrolling the
+/// review therefore cannot advance the native operation.
+class IndependentBatchPaymentReview extends StatelessWidget {
+  const IndependentBatchPaymentReview({
+    super.key,
+    required this.review,
+    this.sectionKeys,
+  });
+
+  final IndependentBatchReview review;
+  final List<Key>? sectionKeys;
+
+  @override
+  Widget build(BuildContext context) {
+    final items = review.items;
+    final pool = items.first.fields['pool'] as String;
+    final poolLabel = pool == 'ironwood' ? 'Ironwood' : pool;
+    final largeText = MediaQuery.textScalerOf(context).scale(14) >= 21;
+    Key? sectionKey(int index) => switch (sectionKeys) {
+      final keys? when index < keys.length => keys[index],
+      _ => null,
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _ReviewSection(
+          key: sectionKey(0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Batch total',
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                formatZat(review.totalRecipientZat),
+                key: const ValueKey('independent-batch-total'),
+                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                  fontSize: largeText ? 22 : 44,
+                  height: 1.1,
+                  fontWeight: FontWeight.w500,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                '${items.length} independent transactions',
+                style: Theme.of(context).textTheme.bodyLarge,
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'Review every transaction. The signer returns one complete batch response and does not export a partial result.',
+              ),
+              const SizedBox(height: 16),
+              _PoolDisclosure(
+                poolLabel: poolLabel,
+                recipientLabel: 'Recipient outputs',
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 32),
+        _ReviewSection(
+          title: 'Batch totals',
+          child: _ValueLedger(
+            children: [
+              _LedgerRow(
+                label: 'Recipient total',
+                value: formatZat(review.totalRecipientZat),
+              ),
+              _LedgerRow(
+                label: 'Total fees',
+                value: formatZat(review.totalFeeZat),
+              ),
+              _LedgerRow(
+                label: 'Total debit',
+                value: formatZat(review.totalDebitZat),
+                emphasized: true,
+              ),
+            ],
+          ),
+        ),
+        for (var index = 0; index < items.length; index++) ...[
+          const Divider(height: 40),
+          _IndependentBatchItemSection(
+            key: sectionKey(index + 1),
+            item: items[index],
+            poolLabel: poolLabel,
+          ),
+        ],
+        const Divider(height: 40),
+        _ReviewSection(
+          key: sectionKey(items.length + 1),
+          title: 'Batch details',
+          children: [
+            _DetailField(
+              label: 'Transaction shape',
+              value: '${items.length} independent transactions',
+            ),
+            _DetailField(
+              label: 'Network / pool',
+              value: '${review.fields['network']} / $pool',
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'These transactions are separate. Signing the batch does not make their broadcast or confirmation atomic. This offline signer cannot check the current chain height or whether inputs remain unspent.',
+            ),
+            const SizedBox(height: 12),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 8),
+              title: const Text('Technical bindings'),
+              children: [
+                _AddressWell(label: 'Batch ID', value: review.batchIdHex),
+                const SizedBox(height: 12),
+                _AddressWell(label: 'Batch digest', value: review.batchDigest),
+                const SizedBox(height: 12),
+                _AddressWell(label: 'Review hash', value: review.reviewHash),
+                const SizedBox(height: 12),
+                _AddressWell(
+                  label: 'Account commitment',
+                  value: review.accountCommitmentHex,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _IndependentBatchItemSection extends StatelessWidget {
+  const _IndependentBatchItemSection({
+    super.key,
+    required this.item,
+    required this.poolLabel,
+  });
+
+  final IndependentBatchItemReview item;
+  final String poolLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final inputTotal = item.inputs.fold<int>(
+      0,
+      (sum, input) => sum + (input['value_zat'] as int),
+    );
+    return _ReviewSection(
+      title: 'Transaction ${item.index + 1}',
+      children: [
+        Text(
+          formatZat(item.recipientZat),
+          style: Theme.of(context).textTheme.titleLarge
+              ?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+        ),
+        const SizedBox(height: 12),
+        _AddressWell(
+          label: 'Recipient output · $poolLabel',
+          value: item.external['address'] as String,
+        ),
+        const SizedBox(height: 12),
+        _DetailField(label: 'Memo contents', value: item.memoText),
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: const EdgeInsets.only(bottom: 8),
+          title: const Text('Inspect memo bytes'),
+          children: [_AddressWell(label: 'All 512 bytes', value: item.memoHex)],
+        ),
+        const SizedBox(height: 8),
+        _ValueLedger(
+          children: [
+            _LedgerRow(
+              label: 'Recipient amount',
+              value: formatZat(item.recipientZat),
+            ),
+            _LedgerRow(label: 'Fee', value: formatZat(item.feeZat)),
+            _LedgerRow(
+              label: 'Total debit',
+              value: formatZat(item.totalDebitZat),
+              emphasized: true,
+            ),
+            _LedgerRow(
+              label: 'Verified change',
+              value: formatZat(item.change['amount_zat'] as int),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: const EdgeInsets.only(bottom: 8),
+          title: const Text('Change address'),
+          children: [
+            _AddressWell(
+              label: 'Change output · $poolLabel · this account',
+              value: item.change['address'] as String,
+            ),
+          ],
+        ),
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: const EdgeInsets.only(bottom: 8),
+          title: const Text('Input ownership'),
+          children: [
+            _ValueLedger(
+              children: [
+                _LedgerRow(
+                  label: 'Inputs from this account',
+                  value: '${item.inputs.length}',
+                ),
+                _LedgerRow(label: 'Input total', value: formatZat(inputTotal)),
+              ],
+            ),
+          ],
+        ),
+        _DetailField(
+          label: 'Expiry height',
+          value: '${item.expiryHeight}',
+          tabular: true,
+        ),
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: const EdgeInsets.only(bottom: 8),
+          title: const Text('Transaction bindings'),
+          children: [
+            _AddressWell(label: 'Request ID', value: item.requestIdHex),
+            const SizedBox(height: 12),
+            _AddressWell(label: 'Request digest', value: item.requestDigestHex),
+            const SizedBox(height: 12),
+            _AddressWell(label: 'Review hash', value: item.reviewHashHex),
+            const SizedBox(height: 12),
+            _AddressWell(label: 'Effect hash', value: item.effectHashHex),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
 class _ReviewSection extends StatelessWidget {
   const _ReviewSection({super.key, this.title, this.child, this.children});
 
