@@ -463,7 +463,7 @@ final class AppFlowUITests: XCTestCase {
   private func wait(_ label: String) { XCTAssertTrue(element(label).waitForExistence(timeout: 15), "Missing public UI label: \(label)") }
   private func captureExpandedResponse(profile: String) {
     let prefix = "Signed response QR frame "
-    let frame = app.descendants(matching: .any)
+    let frame = app.images
       .matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
     XCTAssertTrue(frame.waitForExistence(timeout: 15), "Missing expanded response QR")
     func position() -> (Int, Int)? {
