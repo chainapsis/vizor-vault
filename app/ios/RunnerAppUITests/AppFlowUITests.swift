@@ -144,6 +144,150 @@ final class AppFlowUITests: XCTestCase {
     recordDesignScreen("basic-home-after-back.png")
   }
 
+  private func restorePublicFixtureForDesign() throws -> String {
+    XCTAssertNil(twoAppNamespace)
+    XCTAssertFalse(multipleRecipient || independentBatch)
+    let revision = try XCTUnwrap(
+      ProcessInfo.processInfo.environment["SEAL_EXPECTED_SOURCE_REVISION"]
+    )
+    XCTAssertNotNil(revision.range(of: "^[0-9a-f]{40}$", options: .regularExpression))
+    wait("Your own path.")
+    // This selects the setup intent only. Never invoke native generation in
+    // the recordable case; restoreFixture enters the known public mnemonic.
+    tap("Create a wallet")
+    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
+    tap("Check device protection")
+    tap("Inspect protection")
+    restoreFixture(captureDesign: true)
+    return revision
+  }
+
+  func testPublicPersistedEntryDesign() throws {
+    let revision = try restorePublicFixtureForDesign()
+    assertPublicHomeAfterEntry()
+    tap("Settings")
+    recordDesignScreen("haze-entry-settings.png")
+    tap("Back")
+    assertPublicHomeAfterEntry()
+    recordDesignScreen("haze-entry-home-after-back.png")
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) ||
+                  app.state == .runningBackgroundSuspended)
+    app.activate()
+    assertPublicHomeAfterEntry()
+    recordDesignScreen("haze-entry-home-after-resume.png")
+    try recordPublicDesignReceipt([
+      "schema": "haze.public-persisted-entry.v1",
+      "sourceRevision": revision,
+      "syntheticOnly": true,
+      "nativeGenerationInvoked": false,
+      "lockedHomeObservedAfter": ["restore", "settings-back", "background-return"],
+      "normalSpeedMotionReviewed": false,
+      "continuousNoReplayObservation": false,
+      "realOSAuthenticationEstablished": false,
+    ], name: "haze-public-persisted-entry.json")
+  }
+
+  func testPublicRecoveryDesign() throws {
+    let revision = try restorePublicFixtureForDesign()
+    assertPublicHomeAfterEntry()
+    openSecurity()
+    recordDesignScreen("haze-recovery-security.png")
+    tap("View recovery words")
+    wait("View in private")
+    recordDesignScreen("haze-recovery-consent.png")
+    tap("I am in a private place and will keep these words secret")
+    tap("Authenticate to view words")
+    authenticate("Allow")
+    for page in 0..<4 {
+      guard element("Your recovery words").waitForExistence(timeout: 10) else {
+        failAfterConcealingUnverifiedPhrase()
+        return
+      }
+      let first = page * 6 + 1
+      let last = page * 6 + 6
+      let words = app.descendants(matching: .any)
+        .matching(NSPredicate(format: "label MATCHES %@", "^Recovery word [0-9]+$"))
+      guard words.count == 6 else {
+        failAfterConcealingUnverifiedPhrase()
+        return
+      }
+      // Do not print an unexpected value or save a screenshot before checking
+      // that this modal still contains only the public fixture.
+      for position in first...last {
+        let word = words.matching(
+          NSPredicate(format: "label == %@", "Recovery word \(position)")
+        ).firstMatch
+        guard word.exists, word.value as? String == (position == 24 ? "art" : "abandon") else {
+          failAfterConcealingUnverifiedPhrase()
+          return
+        }
+      }
+      recordDesignScreen("haze-recovery-page-\(page + 1)-entry.png")
+      let next = page < 3 ? "Next words" : "Done viewing"
+      reveal(next)
+      XCTAssertTrue(element(next).isHittable && element(next).isEnabled)
+      recordDesignScreen("haze-recovery-page-\(page + 1)-action.png")
+      tap(next)
+    }
+    wait("Recovery words hidden.")
+    XCTAssertFalse(element("Your recovery words").exists)
+    recordDesignScreen("haze-recovery-hidden.png")
+    tap("Close phrase viewing")
+    wait("Security")
+    tap("Back")
+    wait("Settings")
+    tap("Back")
+    assertPublicHomeAfterEntry()
+
+    try recordPublicDesignReceipt([
+      "schema": "haze.public-recovery-design.v1",
+      "sourceRevision": revision,
+      "syntheticOnly": true,
+      "nativeGenerationInvoked": false,
+      "lockedHomeObservedAfter": ["restore", "phrase-done"],
+      "publicWordPageCounts": [6, 6, 6, 6],
+      "normalSpeedMotionReviewed": false,
+      "continuousNoReplayObservation": false,
+      "realOSAuthenticationEstablished": false,
+    ], name: "haze-public-recovery-design.json")
+  }
+
+  private func failAfterConcealingUnverifiedPhrase() {
+    XCUIDevice.shared.press(.home)
+    let backgrounded = app.wait(for: .runningBackground, timeout: 10) ||
+      app.state == .runningBackgroundSuspended
+    if backgrounded {
+      app.activate()
+      let cancelled = element("Phrase viewing cancelled.").waitForExistence(timeout: 10)
+      if cancelled && !element("Your recovery words").exists {
+        XCTFail("Public fixture validation failed; native viewing was concealed and cancelled")
+        return
+      }
+    }
+    XCUIDevice.shared.press(.home)
+    let concealed = app.wait(for: .runningBackground, timeout: 10) ||
+      app.state == .runningBackgroundSuspended
+    XCTFail(concealed
+      ? "Public fixture validation failed; background confirmed but cleanup was not confirmed"
+      : "Public fixture validation failed; background and cleanup remain unconfirmed after two Home attempts")
+  }
+
+  private func recordPublicDesignReceipt(_ receipt: [String: Any], name: String) throws {
+    let data = try JSONSerialization.data(withJSONObject: receipt, options: [.prettyPrinted, .sortedKeys])
+    let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+    attachment.name = name
+    attachment.lifetime = .keepAlways
+    add(attachment)
+  }
+
+  private func assertPublicHomeAfterEntry() {
+    waitForLockedHome()
+    XCTAssertFalse(element("Wallet ready").exists)
+    XCTAssertFalse(app.buttons["Continue"].exists)
+    XCTAssertTrue(element("Settings").isHittable)
+  }
+
   func testNativeRecoveryAccountSigningAndReceiveAddressOwnership() throws {
     if let twoAppNamespace {
       try runTwoAppDynamicOrdinarySigningRoundTrip(namespace: twoAppNamespace)
