@@ -1,8 +1,8 @@
 use seal_protocol::{
     AccountCommitment, ActionSignature, EffectHash, Error, LinkedTexFundingRequest,
     LinkedTexPaymentRequest, LinkedTexPaymentResponse, LinkedTexRequest, LinkedTexResponse,
-    Message, NetworkId, PoolId, RequestId, ReviewHash, SigningResponse, TexAccountExtension,
-    TexCapabilities,
+    MAX_ACTION_SIGNATURES, Message, NetworkId, PROTOCOL_VERSION, PoolId, RequestId, ReviewHash,
+    SigningResponse, TexAccountExtension, TexCapabilities,
 };
 
 fn extension() -> TexAccountExtension {
@@ -85,6 +85,38 @@ fn response(request: &LinkedTexRequest) -> LinkedTexResponse {
     LinkedTexResponse::new(request, funding, payment).unwrap()
 }
 
+fn linked_tex_response_with_signature_count(count: u64) -> Vec<u8> {
+    let mut encoder = minicbor::Encoder::new(Vec::new());
+    encoder
+        .array(8)
+        .unwrap()
+        .u8(PROTOCOL_VERSION)
+        .unwrap()
+        .u8(8)
+        .unwrap()
+        .bytes(&[0x11; 32])
+        .unwrap()
+        .bytes(&[0x22; 32])
+        .unwrap()
+        .bytes(&[0x33; 32])
+        .unwrap()
+        .bytes(&[0x44; 32])
+        .unwrap()
+        .array(5)
+        .unwrap()
+        .bytes(&[0x55; 32])
+        .unwrap()
+        .bytes(&[0x66; 32])
+        .unwrap()
+        .bytes(&[0x77; 32])
+        .unwrap()
+        .bytes(&[0x88; 32])
+        .unwrap()
+        .array(count)
+        .unwrap();
+    encoder.into_writer()
+}
+
 #[test]
 fn account_extension_and_complete_pair_are_canonical_roundtrips() {
     let extension_message = Message::TexAccountExtension(extension());
@@ -139,6 +171,20 @@ fn response_rejects_partial_or_foreign_binding() {
         .unwrap();
     malformed.pop();
     assert!(Message::decode(&malformed).is_err());
+}
+
+#[test]
+fn response_rejects_unbounded_signature_counts_before_allocation() {
+    for (count, expected) in [
+        (0, 0),
+        (MAX_ACTION_SIGNATURES as u64 + 1, MAX_ACTION_SIGNATURES + 1),
+        (u64::MAX, usize::MAX),
+    ] {
+        assert_eq!(
+            Message::decode(&linked_tex_response_with_signature_count(count)),
+            Err(Error::ActionSignatureCount(expected)),
+        );
+    }
 }
 
 #[test]

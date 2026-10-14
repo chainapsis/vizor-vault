@@ -1061,6 +1061,7 @@ mod tests {
     const TAMPERED_REQUEST: &[u8] = include_bytes!(
         "../../../fixtures/ordinary-send/negative/incorrect-note-commitment-request.cbor"
     );
+    const OVERSIZED_LINKED_TEX_SIGNATURE_COUNT_UR: &str = "ur:bytes/hkadbzloadayhdcxbybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybyhdcxcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcphdcxeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeohdcxfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfylphdcxgogogogogogogogogogogogogogogogogogogogogogogogogogogogogogogogohdcxiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyhdcxktktktktktktktktktktktktktktktktktktktktktktktktktktktktktktktkthdcxlolololololololololololololololololololololololololololololololomegwlsgwft";
 
     fn call(owner: &mut SessionOwner, value: Value, now: Instant) -> Value {
         serde_json::from_slice(&dispatch_with_owner(
@@ -1372,6 +1373,31 @@ mod tests {
                 json!({"ok": false, "error": "invalid_handle"})
             );
         }
+    }
+
+    #[test]
+    fn ordinary_scan_rejects_oversized_linked_tex_signature_count() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let begun = scan_begin(&mut owner, now);
+
+        assert_eq!(
+            scan_frame(
+                &mut owner,
+                &begun["handle"],
+                OVERSIZED_LINKED_TEX_SIGNATURE_COUNT_UR,
+                now + Duration::from_millis(1),
+            ),
+            json!({"ok": false, "error": "invalid_fragment"})
+        );
+        assert_eq!(
+            call(
+                &mut owner,
+                json!({"op": "review", "handle": begun["handle"]}),
+                now + Duration::from_millis(2),
+            ),
+            json!({"ok": false, "error": "invalid_handle"})
+        );
     }
 
     #[test]

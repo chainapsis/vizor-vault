@@ -737,10 +737,15 @@ fn decode_signing_response(d: &mut Decoder<'_>) -> Result<SigningResponse, Error
     let digest = RequestDigest(read_fixed(d)?);
     let review = ReviewHash(read_fixed(d)?);
     let account = AccountCommitment(read_fixed(d)?);
-    let count = d
-        .array()
-        .map_err(|_| Error::CborDecode)?
-        .ok_or(Error::IndefiniteCbor)? as usize;
+    let count = usize::try_from(
+        d.array()
+            .map_err(|_| Error::CborDecode)?
+            .ok_or(Error::IndefiniteCbor)?,
+    )
+    .map_err(|_| Error::ActionSignatureCount(usize::MAX))?;
+    if count == 0 || count > crate::MAX_ACTION_SIGNATURES {
+        return Err(Error::ActionSignatureCount(count));
+    }
     let mut sigs = Vec::with_capacity(count);
     for _ in 0..count {
         if d.array().map_err(|_| Error::CborDecode)? != Some(3) {
