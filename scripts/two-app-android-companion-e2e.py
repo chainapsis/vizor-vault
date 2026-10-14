@@ -134,12 +134,35 @@ def validate_receipt(value: dict, namespace: str, response_hash: str, fixture_ur
         raise RuntimeError("Companion did not verify, adopt and ACK the exact transaction")
 
 
-def validate_reverse_listing(lines: list[str], serial: str, port: int) -> None:
+def validate_selected_android_device(
+    serial_reply: str,
+    expected_serial: str,
+    avd_lines: list[str],
+    expected_avd: str,
+) -> None:
+    if serial_reply.strip() != expected_serial:
+        raise RuntimeError("Selected Android device serial differs from the task-owned resource")
+    avd_names = [
+        line.strip() for line in avd_lines if line.strip() and line.strip() != "OK"
+    ]
+    if avd_names != [expected_avd]:
+        raise RuntimeError("Emulator AVD does not match the task-owned resource")
+
+
+def validate_reverse_listing(
+    lines: list[str], port: int, expected_backend_label: str | None = None
+) -> str:
     endpoint = f"tcp:{port}"
-    expected = [serial, endpoint, endpoint]
-    owned = [line.split() for line in lines if endpoint in line.split()]
-    if owned != [expected]:
+    rows = [line.split() for line in lines if line.strip()]
+    if any(len(row) != 3 or not row[0] for row in rows):
+        raise RuntimeError("Android companion loopback reverse listing is malformed")
+    owned = [row for row in rows if endpoint in row[1:]]
+    if len(owned) != 1 or owned[0][1:] != [endpoint, endpoint]:
         raise RuntimeError("Android companion loopback reverse is not uniquely device-scoped")
+    backend_label = owned[0][0]
+    if expected_backend_label is not None and backend_label != expected_backend_label:
+        raise RuntimeError("Android companion loopback reverse backend identity changed")
+    return backend_label
 
 
 def record_reverse_acquisition(
@@ -149,12 +172,22 @@ def record_reverse_acquisition(
         return current
     if current is not None:
         raise RuntimeError("A loopback reverse is already owned by this run")
-    return {"serial": serial, "port": port, "verified": False}
+    return {
+        "serial": serial,
+        "port": port,
+        "backendLabel": None,
+        "verified": False,
+    }
 
 
 def verify_reverse_acquisition(current: dict, lines: list[str]) -> dict:
-    validate_reverse_listing(lines, current["serial"], current["port"])
-    return {**current, "verified": True}
+    expected_backend = None
+    if current.get("verified"):
+        expected_backend = current.get("backendLabel")
+        if not isinstance(expected_backend, str) or not expected_backend:
+            raise RuntimeError("Verified loopback reverse has no backend identity")
+    backend_label = validate_reverse_listing(lines, current["port"], expected_backend)
+    return {**current, "backendLabel": backend_label, "verified": True}
 
 
 def validate_marker_pid(value: dict, pidof_output: str) -> int:
@@ -521,9 +554,12 @@ class Run:
         if matches[0]["state"] == "Shutdown":
             self.run("boot-signer", ["xcrun", "simctl", "boot", self.signer], timeout=60)
         self.run("bootstatus-signer", ["xcrun", "simctl", "bootstatus", self.signer, "-b"], timeout=180)
-        avd = self.capture(self.adb_target + ["emu", "avd", "name"]).splitlines()
-        if not avd or avd[0].strip() != self.avd:
-            raise RuntimeError("Emulator AVD does not match the task-owned resource")
+        validate_selected_android_device(
+            self.capture(self.adb_target + ["get-serialno"]),
+            self.online,
+            self.capture(self.adb_target + ["emu", "avd", "name"]).splitlines(),
+            self.avd,
+        )
         if self.capture(self.adb_target + ["shell", "getprop", "ro.kernel.qemu"]) != "1":
             raise RuntimeError("Companion target is not an Android emulator")
         self.run("decoder-build", ["xcrun", "swiftc", ROOT / "scripts/decode-qr-screenshot.swift",
@@ -901,6 +937,8 @@ class Run:
                 cleanup_errors.append("owned companion cleanup could not be verified")
         if self.reverse_owner is not None:
             try:
+                if not self.reverse_owner.get("verified"):
+                    raise RuntimeError("Loopback reverse acquisition was never verified")
                 listing = self.capture(self.adb_target + ["reverse", "--list"]).splitlines()
                 verified = verify_reverse_acquisition(self.reverse_owner, listing)
                 removed = subprocess.run(

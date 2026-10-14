@@ -106,19 +106,45 @@ class AndroidCompanionContractTest(unittest.TestCase):
                 )
 
     def test_reverse_listing_requires_one_exact_port_mapping(self):
-        MODULE.validate_reverse_listing(
-            ["emulator-5554 tcp:43127 tcp:43127"], self.emulator, 43127
+        self.assertEqual(
+            MODULE.validate_reverse_listing(
+                ["host-20 tcp:43127 tcp:43127"], 43127
+            ),
+            "host-20",
         )
         for listing in (
             [],
-            ["emulator-5554 tcp:43128 tcp:43128"],
+            ["host-20 tcp:43128 tcp:43128"],
+            ["host-20 tcp:43127 tcp:43128"],
             [
-                "emulator-5554 tcp:43127 tcp:43127",
-                "emulator-5556 tcp:43127 tcp:43127",
+                "host-20 tcp:43127 tcp:43127",
+                "host-21 tcp:43127 tcp:43127",
             ],
         ):
             with self.subTest(listing=listing), self.assertRaises(RuntimeError):
-                MODULE.validate_reverse_listing(listing, self.emulator, 43127)
+                MODULE.validate_reverse_listing(listing, 43127)
+
+    def test_selected_android_device_requires_exact_serial_and_avd(self):
+        MODULE.validate_selected_android_device(
+            self.emulator,
+            self.emulator,
+            ["vizor_offline_mvp_01a12dcd", "OK"],
+            "vizor_offline_mvp_01a12dcd",
+        )
+        for serial_reply, avd_lines in (
+            ("emulator-5556", ["vizor_offline_mvp_01a12dcd", "OK"]),
+            (self.emulator, ["another_avd", "OK"]),
+            (self.emulator, ["vizor_offline_mvp_01a12dcd", "another_avd"]),
+        ):
+            with self.subTest(serial=serial_reply, avd=avd_lines), self.assertRaises(
+                RuntimeError
+            ):
+                MODULE.validate_selected_android_device(
+                    serial_reply,
+                    self.emulator,
+                    avd_lines,
+                    "vizor_offline_mvp_01a12dcd",
+                )
 
     def test_reverse_command_state_tracks_success_before_listing_verification(self):
         self.assertIsNone(
@@ -131,23 +157,33 @@ class AndroidCompanionContractTest(unittest.TestCase):
         )
         self.assertEqual(
             acquired,
-            {"serial": self.emulator, "port": 43127, "verified": False},
+            {
+                "serial": self.emulator,
+                "port": 43127,
+                "backendLabel": None,
+                "verified": False,
+            },
         )
         verified = MODULE.verify_reverse_acquisition(
-            acquired, ["emulator-5554 tcp:43127 tcp:43127"]
+            acquired, ["host-20 tcp:43127 tcp:43127"]
         )
         self.assertEqual(verified["verified"], True)
+        self.assertEqual(verified["backendLabel"], "host-20")
 
         for listing in (
-            ["emulator-5556 tcp:43127 tcp:43127"],
             [
-                "emulator-5554 tcp:43127 tcp:43127",
-                "emulator-5556 tcp:43127 tcp:43127",
+                "host-20 tcp:43127 tcp:43127",
+                "host-21 tcp:43127 tcp:43127",
             ],
         ):
             with self.subTest(listing=listing), self.assertRaises(RuntimeError):
                 MODULE.verify_reverse_acquisition(acquired, listing)
             self.assertEqual(acquired["verified"], False)
+
+        with self.assertRaises(RuntimeError):
+            MODULE.verify_reverse_acquisition(
+                verified, ["host-21 tcp:43127 tcp:43127"]
+            )
 
     def test_installed_artifact_must_equal_selected_apk_bytes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -216,11 +252,12 @@ class AndroidCompanionContractTest(unittest.TestCase):
         active.reverse_owner = {
             "serial": self.emulator,
             "port": 43127,
+            "backendLabel": None,
             "verified": False,
         }
         active.adb_target = ["adb", "-s", self.emulator]
         active.report = {"status": "pass"}
-        active.capture = lambda _: "emulator-5556 tcp:43127 tcp:43127"
+        active.capture = lambda _: "host-20 tcp:43127 tcp:43127"
         saves = []
         active.save = lambda: saves.append(dict(active.report))
 
@@ -230,6 +267,27 @@ class AndroidCompanionContractTest(unittest.TestCase):
         self.assertEqual(active.report["reverseCleanup"]["retained"], True)
         self.assertEqual(active.report["reverseCleanup"]["removed"], False)
         self.assertEqual(saves[-1]["status"], "fail")
+
+    def test_failed_no_rebind_collision_is_never_deleted(self):
+        collision = ["host-20 tcp:43127 tcp:43127"]
+        self.assertEqual(
+            MODULE.validate_reverse_listing(collision, 43127),
+            "host-20",
+        )
+        active = object.__new__(MODULE.Run)
+        active.fixture_stop = None
+        active.children = []
+        active.owned_companion = None
+        active.reverse_owner = MODULE.record_reverse_acquisition(
+            None, False, self.emulator, 43127
+        )
+        active.report = {"status": "pass"}
+        captures = []
+        active.capture = lambda command: captures.append(command)
+        active.save = lambda: None
+        active.close()
+        self.assertNotIn("reverseCleanup", active.report)
+        self.assertEqual(captures, [])
 
     def test_run_timeout_drains_only_its_synthetic_process_group(self):
         with tempfile.TemporaryDirectory() as directory:
