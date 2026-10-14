@@ -48,6 +48,7 @@ mod tests {
     }
 }
 
+pub mod dynamic_independent_batch_response;
 pub mod finalization;
 pub mod fixture;
 pub mod independent_batch_fixture;
