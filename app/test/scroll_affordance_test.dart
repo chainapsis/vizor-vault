@@ -1,0 +1,107 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/ui/scroll_affordance.dart';
+
+void main() {
+  testWidgets(
+    'content fade disappears at the end and leaves scrolling usable',
+    (tester) async {
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ScrollAffordance(
+              controller: controller,
+              builder: (scroll) => ListView(
+                controller: scroll,
+                children: const [SizedBox(height: 1600)],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsOneWidget);
+      controller.jumpTo(controller.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsNothing);
+      controller.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsOneWidget);
+      await tester.drag(find.byType(ListView), const Offset(0, -100));
+      await tester.pumpAndSettle();
+      expect(controller.offset, greaterThan(0));
+    },
+  );
+
+  testWidgets(
+    'fade clears around a focused full control and never intercepts it',
+    (tester) async {
+      final controller = ScrollController();
+      final focus = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(focus.dispose);
+      var activations = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                height: 300,
+                child: ScrollAffordance(
+                  controller: controller,
+                  builder: (scroll) => ListView(
+                    controller: scroll,
+                    children: [
+                      const SizedBox(height: 400),
+                      TextButton(
+                        focusNode: focus,
+                        onPressed: () => activations++,
+                        child: const Text('Inspect full details'),
+                      ),
+                      const SizedBox(height: 800),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      controller.jumpTo(200);
+      await tester.pumpAndSettle();
+      final control = find.widgetWithText(TextButton, 'Inspect full details');
+      await Scrollable.ensureVisible(tester.element(control), alignment: 1);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsOneWidget);
+      focus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsNothing);
+      await tester.tap(control);
+      expect(activations, 1);
+      focus.unfocus();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsOneWidget);
+    },
+  );
+
+  testWidgets('short content needs no fade', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ScrollAffordance(
+            builder: (scroll) => ListView(
+              controller: scroll,
+              children: const [Text('Complete information')],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsNothing);
+  });
+}
