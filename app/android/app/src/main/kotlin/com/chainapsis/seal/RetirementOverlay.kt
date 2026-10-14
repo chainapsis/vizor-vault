@@ -23,10 +23,10 @@ internal class AndroidRetirementOverlay(
     private var cancel: (() -> Unit)?,
 ) : FrameLayout(activity) {
     private val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-    private val ground = Color.parseColor(if (dark) "#1B1F1F" else "#F7F7F7")
-    private val ink = Color.parseColor(if (dark) "#FFFFFF" else "#141818")
-    private val body = Color.parseColor(if (dark) "#C2C3C3" else "#4D5252")
-    private val danger = Color.parseColor(if (dark) "#FFB4AB" else "#A32928")
+    private val ground = Color.parseColor(if (dark) "#151B1D" else "#F8F7F3")
+    private val ink = Color.parseColor(if (dark) "#F2F1EA" else "#1F2B2D")
+    private val body = Color.parseColor(if (dark) "#C5CDCD" else "#425457")
+    private val danger = Color.parseColor(if (dark) "#ED9FA7" else "#963E49")
     private val regular = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Regular.ttf")
     private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
     private val semibold = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-SemiBold.ttf")
@@ -78,10 +78,10 @@ internal class AndroidRetirementOverlay(
         cancelButton.apply {
             text = "Keep wallet"; isAllCaps = false; typeface = medium
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            setTextColor(Color.parseColor(if (dark) "#1B1F1F" else "#EBEBEB"))
+            setTextColor(Color.parseColor(if (dark) "#151B1D" else "#F8F7F3"))
             minHeight = dp(56); filterTouchesWhenObscured = true
             backgroundTintList = null
-            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor(if (dark) "#F7F7F7" else "#2E3232")) }
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor(if (dark) "#E7ECE8" else "#283334")) }
             setOnClickListener { if (!disabled) cancel?.invoke() }
         }
         column.addView(cancelButton, row(12))

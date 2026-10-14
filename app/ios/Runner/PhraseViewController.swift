@@ -283,10 +283,10 @@ final class IOSPhraseViewController: UIViewController {
     config.title = title
     config.baseForegroundColor = filled ? IOSRecoveryStyle.buttonInk : IOSRecoveryStyle.heading
     config.background.backgroundColor = filled ? IOSRecoveryStyle.buttonFill : .clear
-    config.background.cornerRadius = 12
+    config.background.cornerRadius = 14
     config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0)
     config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
-      var result = attributes; result.font = IOSRecoveryStyle.font(16, filled ? "SemiBold" : "Medium"); return result
+      var result = attributes; result.font = IOSRecoveryStyle.font(16, "Medium"); return result
     }
     button.configuration = config
     button.configurationUpdateHandler = { button in
@@ -296,7 +296,7 @@ final class IOSPhraseViewController: UIViewController {
       configuration.background.backgroundColor = filled ? (button.isEnabled ? IOSRecoveryStyle.buttonFill : IOSRecoveryStyle.disabledFill) : .clear
       configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
         var result = attributes
-        result.font = IOSRecoveryStyle.font(16, filled ? "SemiBold" : "Medium")
+        result.font = IOSRecoveryStyle.font(16, "Medium")
         result.foregroundColor = ink
         return result
       }
@@ -304,7 +304,7 @@ final class IOSPhraseViewController: UIViewController {
     }
     button.titleLabel?.numberOfLines = 0
     button.titleLabel?.textAlignment = .center
-    button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
+    button.heightAnchor.constraint(greaterThanOrEqualToConstant: filled ? 56 : 48).isActive = true
     button.addAction(UIAction { [weak self] _ in if self?.closed == false { action() } }, for: .touchUpInside)
     return button
   }
