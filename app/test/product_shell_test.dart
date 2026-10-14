@@ -168,14 +168,11 @@ void main() {
       expect(find.text('Set up your offline vault'), findsOneWidget);
       expect(
         tester
-            .widget<ListTile>(
-              find.ancestor(
-                of: find.text('Scan signing request'),
-                matching: find.byType(ListTile),
-              ),
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Scan signing request'),
             )
-            .enabled,
-        isFalse,
+            .onPressed,
+        isNull,
       );
       expect(
         find.text('Share viewing access with your intended companion'),

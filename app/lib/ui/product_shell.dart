@@ -165,16 +165,31 @@ class WelcomeScreen extends StatelessWidget {
                       const SizedBox(height: 24),
                     ],
                     const Spacer(),
-                    const _SignetMark(size: 108),
-                    const SizedBox(height: 32),
+                    Text(
+                      'Offline signer',
+                      style: Theme.of(context).textTheme.labelMedium,
+                    ),
+                    const SizedBox(height: 20),
                     Text(
                       'Your signature,\nkept apart',
                       style: Theme.of(context).textTheme.displaySmall,
                     ),
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 16),
                     Text(
                       'Review requests received from Vizor by QR. This app never syncs, broadcasts, or shows online wallet activity.',
                       style: Theme.of(context).textTheme.bodyLarge,
+                    ),
+                    const SizedBox(height: 32),
+                    const _InfoRow(
+                      icon: Icons.wallet_outlined,
+                      title: 'Prepare in Vizor',
+                      detail: 'Your online wallet creates the request.',
+                    ),
+                    const SizedBox(height: 20),
+                    const _InfoRow(
+                      icon: Icons.key_outlined,
+                      title: 'Sign on this phone',
+                      detail: 'The key stays here. Only the response leaves.',
                     ),
                     const Spacer(),
                     FilledButton(
@@ -485,86 +500,140 @@ class HomeScreen extends StatelessWidget {
           'Offline signer',
           style: Theme.of(context).textTheme.headlineSmall,
         ),
-        const SizedBox(height: 48),
-        Center(
-          child: _SignetMark(size: 132, muted: !controller.hasLockedVault),
+        const SizedBox(height: 24),
+        _AccountStatusPanel(
+          hasLockedVault: controller.hasLockedVault,
+          profile: controller.inventory?.profile,
         ),
-        const SizedBox(height: 26),
-        Text(
-          controller.hasLockedVault
-              ? 'Vault locked'
-              : 'Set up your offline vault',
-          textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.headlineSmall,
-        ),
-        const SizedBox(height: 10),
-        Text(
-          controller.hasLockedVault
-              ? 'Stored with ${_profileLabel(controller.inventory?.profile)}. Protected access uses native controls. Physical-device validation is pending. Use test accounts only.'
-              : 'Create a new recovery phrase or restore your backup using this phone’s native controls.',
-          textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.bodyLarge,
-        ),
-        const SizedBox(height: 38),
+        const SizedBox(height: 32),
         if (!controller.hasLockedVault) ...[
           OutlinedButton(
             onPressed: controller.busy ? null : controller.goBack,
             child: const Text('Set up a vault'),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 16),
         ],
         if (controller.recoveryMessage case final message?) ...[
           Text(message, style: Theme.of(context).textTheme.bodyMedium),
-          const SizedBox(height: 20),
+          const SizedBox(height: 16),
         ],
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.qr_code_scanner),
-          title: const Text('Scan signing request'),
-          subtitle: const Text('Review a request for this account from Vizor'),
-          trailing: const Icon(Icons.chevron_right),
-          enabled: controller.hasLockedVault && !controller.busy,
-          onTap: controller.hasLockedVault && !controller.busy
+        FilledButton.icon(
+          onPressed: controller.hasLockedVault && !controller.busy
               ? controller.openRequestReview
               : null,
+          icon: const Icon(Icons.qr_code_scanner),
+          label: const Text('Scan signing request'),
         ),
-        const Divider(height: 1),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.qr_code_2),
-          title: const Text('Show account QR'),
-          subtitle: const Text(
-            'Share viewing access with your intended companion',
+        const SizedBox(height: 32),
+        _SurfacePanel(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              _ActionRow(
+                icon: Icons.qr_code_2,
+                title: 'Show account QR',
+                detail: 'Share viewing access with your intended companion',
+                onTap: controller.hasLockedVault && !controller.busy
+                    ? controller.openAccountReveal
+                    : null,
+              ),
+              const Divider(height: 1),
+              _ActionRow(
+                icon: Icons.shield_outlined,
+                title: 'Check receive address',
+                detail: 'Verify a receive address against this vault',
+                onTap: controller.hasLockedVault && !controller.busy
+                    ? controller.openAddressCheck
+                    : null,
+              ),
+            ],
           ),
-          trailing: const Icon(Icons.chevron_right),
-          enabled: controller.hasLockedVault && !controller.busy,
-          onTap: controller.hasLockedVault && !controller.busy
-              ? controller.openAccountReveal
-              : null,
         ),
-        const Divider(height: 1),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.shield_outlined),
-          title: const Text('Check receive address'),
-          subtitle: const Text('Verify a receive address against this vault'),
-          trailing: const Icon(Icons.chevron_right),
-          enabled: controller.hasLockedVault && !controller.busy,
-          onTap: controller.hasLockedVault && !controller.busy
-              ? controller.openAddressCheck
-              : null,
-        ),
-        const SizedBox(height: 28),
+        const SizedBox(height: 32),
         Text(
           'Development evidence',
           style: Theme.of(context).textTheme.labelMedium,
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         _ActionRow(
           icon: Icons.science_outlined,
           title: 'Open synthetic review',
           detail: 'Exercise the bounded QR and immutable review path',
           onTap: controller.openSyntheticReview,
+        ),
+      ],
+    ),
+  );
+}
+
+class _AccountStatusPanel extends StatelessWidget {
+  const _AccountStatusPanel({
+    required this.hasLockedVault,
+    required this.profile,
+  });
+
+  final bool hasLockedVault;
+  final String? profile;
+
+  @override
+  Widget build(BuildContext context) => _SurfacePanel(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final compact =
+                MediaQuery.textScalerOf(context).scale(14) >= 21 ||
+                constraints.maxWidth < 280;
+            final account = Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.account_balance_wallet_outlined, size: 18),
+                const SizedBox(width: 8),
+                Text(
+                  'Account 0',
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+              ],
+            );
+            final network = Text(
+              'Testnet fixture only',
+              textAlign: compact ? TextAlign.start : TextAlign.end,
+              style: Theme.of(context).textTheme.labelMedium,
+            );
+            if (compact) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [account, const SizedBox(height: 8), network],
+              );
+            }
+            return Row(
+              children: [
+                const Icon(Icons.account_balance_wallet_outlined, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Account 0',
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Flexible(child: network),
+              ],
+            );
+          },
+        ),
+        const Divider(height: 32),
+        Text(
+          hasLockedVault ? 'Vault locked' : 'Set up your offline vault',
+          style: Theme.of(context).textTheme.headlineSmall,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          hasLockedVault
+              ? 'Stored with ${_profileLabel(profile)}. Protected access uses native controls. Physical-device validation is pending. Use test accounts only.'
+              : 'Create a new recovery phrase or restore your backup using this phone’s native controls.',
+          style: Theme.of(context).textTheme.bodyLarge,
         ),
       ],
     ),
@@ -585,13 +654,15 @@ class SecurityScreen extends StatelessWidget {
           const SizedBox(height: 12),
           Text('Security', style: Theme.of(context).textTheme.headlineSmall),
           const SizedBox(height: 8),
-          Text(
-            'This phone has not passed physical-device validation. Use test accounts only.',
-            style: Theme.of(context).textTheme.bodyLarge,
+          const _UnavailableNotice(
+            title: 'Physical validation pending',
+            body: 'This phone has not passed physical-device validation. Use test accounts only.',
           ),
           const SizedBox(height: 28),
           if (assessment != null) _CapabilityReport(assessment: assessment),
-          const SizedBox(height: 20),
+          const SizedBox(height: 24),
+          Text('Vault access', style: Theme.of(context).textTheme.labelMedium),
+          const SizedBox(height: 8),
           _UnavailableNotice(
             title: controller.hasLockedVault
                 ? 'Vault stored on this phone'
@@ -600,23 +671,33 @@ class SecurityScreen extends StatelessWidget {
                 ? 'Protection: ${_profileLabel(controller.inventory?.profile)}. Authenticate separately to view recovery words.'
                 : 'Create or restore a vault from Device protection. Recovery words stay in native controls.',
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 24),
           if (controller.hasLockedVault) ...[
-            OutlinedButton.icon(
-              onPressed: controller.busy ? null : controller.openPhraseView,
-              icon: const Icon(Icons.key_outlined),
-              label: const Text('View recovery words'),
+            _SurfacePanel(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: [
+                  _ActionRow(
+                    icon: Icons.key_outlined,
+                    title: 'View recovery words',
+                    detail: 'Authenticate in the protected native view',
+                    onTap: controller.busy ? null : controller.openPhraseView,
+                  ),
+                  const Divider(height: 1),
+                  _ActionRow(
+                    icon: Icons.warning_amber_outlined,
+                    title: 'My recovery words may be exposed',
+                    detail: 'Review the safe recovery path',
+                    onTap: controller.canOpenRecoveryGuide
+                        ? () => controller.openRecoveryGuide(
+                            topic: RecoveryTopic.phraseExposure,
+                          )
+                        : null,
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(height: 16),
-            TextButton(
-              onPressed: controller.canOpenRecoveryGuide
-                  ? () => controller.openRecoveryGuide(
-                      topic: RecoveryTopic.phraseExposure,
-                    )
-                  : null,
-              child: const Text('My recovery words may be exposed'),
-            ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 24),
           ],
           OutlinedButton(
             onPressed: controller.busy ? null : controller.runCapabilityProbe,
@@ -652,20 +733,30 @@ class SettingsScreen extends StatelessWidget {
         const SizedBox(height: 12),
         Text('Settings', style: Theme.of(context).textTheme.headlineSmall),
         const SizedBox(height: 28),
-        const _SettingRow(label: 'Network', value: 'Testnet fixture only'),
-        const Divider(height: 1),
-        const _SettingRow(label: 'Product transport', value: 'QR only'),
-        const Divider(height: 1),
-        const _SettingRow(
-          label: 'App capability',
-          value: 'Ordinary testnet signing',
+        Text('Signer profile', style: Theme.of(context).textTheme.labelMedium),
+        const SizedBox(height: 8),
+        const _SurfacePanel(
+          child: Column(
+            children: [
+              _SettingRow(label: 'Network', value: 'Testnet fixture only'),
+              Divider(height: 1),
+              _SettingRow(label: 'Product transport', value: 'QR only'),
+              Divider(height: 1),
+              _SettingRow(
+                label: 'App capability',
+                value: 'Ordinary testnet signing',
+              ),
+              Divider(height: 1),
+              _SettingRow(
+                label: 'Key access',
+                value: 'Device authentication for each protected action',
+              ),
+            ],
+          ),
         ),
-        const Divider(height: 1),
-        const _SettingRow(
-          label: 'Key access',
-          value: 'Device authentication for each protected action',
-        ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 24),
+        Text('Privacy', style: Theme.of(context).textTheme.labelMedium),
+        const SizedBox(height: 8),
         const Text(
           'Use this phone’s screen lock to restrict access to the app. There is no separate app PIN. Leaving the app clears private presentations; device authentication is still required for each protected action.',
         ),
@@ -694,93 +785,6 @@ class _Page extends StatelessWidget {
       ),
     ),
   );
-}
-
-class _SignetMark extends StatelessWidget {
-  const _SignetMark({required this.size, this.muted = false});
-
-  final double size;
-  final bool muted;
-
-  @override
-  Widget build(BuildContext context) {
-    final border = Theme.of(context).colorScheme.outline;
-    return Semantics(
-      label: muted ? 'Signing unavailable' : 'Offline signer mark',
-      child: SizedBox.square(
-        dimension: size,
-        child: CustomPaint(
-          painter: _SignetPainter(
-            border: border,
-            face: context.groupedSurface,
-            muted: muted,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SignetPainter extends CustomPainter {
-  const _SignetPainter({
-    required this.border,
-    required this.face,
-    required this.muted,
-  });
-
-  final Color border;
-  final Color face;
-  final bool muted;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = size.center(Offset.zero);
-    final radius = size.shortestSide / 2;
-    canvas.drawCircle(center, radius - 2, Paint()..color = face);
-    canvas.drawCircle(
-      center,
-      radius - 3,
-      Paint()
-        ..color = border
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2,
-    );
-    canvas.drawCircle(
-      center,
-      radius * .66,
-      Paint()
-        ..color = border.withValues(alpha: .72)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5,
-    );
-    canvas.drawLine(
-      Offset(center.dx - radius * .27, center.dy),
-      Offset(center.dx + radius * .27, center.dy),
-      Paint()
-        ..color = border
-        ..strokeWidth = 2.2
-        ..strokeCap = StrokeCap.round,
-    );
-    if (!muted) {
-      canvas.drawArc(
-        Rect.fromCircle(center: center, radius: radius - 3),
-        -1.15,
-        .72,
-        false,
-        Paint()
-          ..color = AppColors.accent
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 4
-          ..strokeCap = StrokeCap.round,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_SignetPainter oldDelegate) =>
-      border != oldDelegate.border ||
-      face != oldDelegate.face ||
-      muted != oldDelegate.muted;
 }
 
 class _ChecklistRow extends StatelessWidget {
@@ -864,64 +868,113 @@ class _CapabilityReport extends StatelessWidget {
   final CapabilityAssessment assessment;
 
   @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.phonelink_lock_outlined, size: 20),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  assessment.platformLabel,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
+  Widget build(BuildContext context) => _SurfacePanel(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.phonelink_lock_outlined, size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                assessment.platformLabel,
+                style: Theme.of(context).textTheme.titleMedium,
               ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            assessment.physicalValidation
-                ? 'Physically checked'
-                : 'Software observation',
-            style: Theme.of(context).textTheme.labelMedium,
-          ),
-          if (assessment.profiles.isNotEmpty) ...[
-            const Divider(height: 30),
-            for (final profile in assessment.profiles) ...[
-              Text(profile.name, style: Theme.of(context).textTheme.labelLarge),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          assessment.physicalValidation
+              ? 'Physically checked'
+              : 'Software observation',
+          style: Theme.of(context).textTheme.labelMedium,
+        ),
+        if (assessment.profiles.isNotEmpty) ...[
+          const Divider(height: 30),
+          for (final profile in assessment.profiles) ...[
+            Text(profile.name, style: Theme.of(context).textTheme.labelLarge),
+            const SizedBox(height: 4),
+            Text(
+              profile.statusLabel,
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              profile.reason,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: context.secondaryText),
+            ),
+            if (profile.securityLevel case final level?) ...[
               const SizedBox(height: 4),
               Text(
-                profile.statusLabel,
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                profile.reason,
+                'Reported level: ${level.replaceAll('_', ' ')} · hardware authentication: ${profile.hardwareAuthentication == true ? 'yes' : 'no'}',
                 style: Theme.of(context).textTheme.bodySmall
                     ?.copyWith(color: context.secondaryText),
               ),
-              if (profile.securityLevel case final level?) ...[
-                const SizedBox(height: 4),
-                Text(
-                  'Reported level: ${level.replaceAll('_', ' ')} · hardware authentication: ${profile.hardwareAuthentication == true ? 'yes' : 'no'}',
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: context.secondaryText),
-                ),
-              ],
-              const SizedBox(height: 14),
             ],
-          ],
-          for (final detail in assessment.details) ...[
-            Text('• $detail', style: Theme.of(context).textTheme.bodySmall),
-            const SizedBox(height: 6),
+            const SizedBox(height: 14),
           ],
         ],
-      ),
+        for (final detail in assessment.details) ...[
+          Text('• $detail', style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 6),
+        ],
+      ],
     ),
+  );
+}
+
+class _SurfacePanel extends StatelessWidget {
+  const _SurfacePanel({
+    required this.child,
+    this.padding = const EdgeInsets.all(16),
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: context.groupedSurface,
+    borderRadius: BorderRadius.circular(12),
+    clipBehavior: Clip.antiAlias,
+    child: Padding(padding: padding, child: child),
+  );
+}
+
+class _InfoRow extends StatelessWidget {
+  const _InfoRow({
+    required this.icon,
+    required this.title,
+    required this.detail,
+  });
+
+  final IconData icon;
+  final String title;
+  final String detail;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: Icon(icon, size: 20, color: context.secondaryText),
+      ),
+      const SizedBox(width: 16),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 4),
+            Text(detail),
+          ],
+        ),
+      ),
+    ],
   );
 }
 
@@ -961,16 +1014,17 @@ class _ActionRow extends StatelessWidget {
   final IconData icon;
   final String title;
   final String detail;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) => ListTile(
-    contentPadding: EdgeInsets.zero,
-    minTileHeight: 64,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+    minTileHeight: 72,
     leading: Icon(icon),
     title: Text(title, style: Theme.of(context).textTheme.titleMedium),
     subtitle: Text(detail),
     trailing: const Icon(Icons.chevron_right),
+    enabled: onTap != null,
     onTap: onTap,
   );
 }
@@ -982,21 +1036,28 @@ class _SettingRow extends StatelessWidget {
   final String value;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 18),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(child: Text(label)),
-        const SizedBox(width: 16),
-        Flexible(
-          child: Text(
-            value,
-            textAlign: TextAlign.end,
-            style: Theme.of(context).textTheme.labelLarge,
-          ),
-        ),
-      ],
-    ),
-  );
+  Widget build(BuildContext context) {
+    final largeText = MediaQuery.textScalerOf(context).scale(14) >= 21;
+    final valueText = Text(
+      value,
+      textAlign: largeText ? TextAlign.start : TextAlign.end,
+      style: Theme.of(context).textTheme.labelLarge,
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 14),
+      child: largeText
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [Text(label), const SizedBox(height: 6), valueText],
+            )
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: Text(label)),
+                const SizedBox(width: 16),
+                Flexible(child: valueText),
+              ],
+            ),
+    );
+  }
 }
