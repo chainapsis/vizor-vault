@@ -1,0 +1,678 @@
+#!/usr/bin/env python3
+"""Run the Android Vizor companion against the isolated iOS signer."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import runpy
+import secrets
+import shlex
+import shutil
+import stat
+import subprocess
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+SIGNER_BUNDLE = "com.chainapsis.seal.e2e"
+COMPANION_BUNDLE = "com.keplr.vizor"
+TEST = "RunnerAppUITests/AppFlowUITests/testNativeRecoveryAccountSigningAndReceiveAddressOwnership"
+FIXTURE_TEST = "wallet::sync::offline_app_fixture::export_public_wallet_and_serve_loopback_lightwalletd"
+OWNER = "01a12dcd-51a3-7272-ae10-76b0e3f9cfe6"
+
+
+def companion_package(namespace: str) -> str:
+    if re.fullmatch(r"[a-f0-9]{16}", namespace) is None:
+        raise RuntimeError("Namespace must be 16 lowercase hexadecimal characters")
+    return f"{COMPANION_BUNDLE}.offline_pairing_test.n{namespace}"
+
+
+def android_exchange_path(package: str, namespace: str) -> str:
+    if package != companion_package(namespace):
+        raise RuntimeError("Companion package differs from the owned namespace")
+    return f"/data/user/0/{package}/files/offline-ordinary-e2e/{namespace}"
+
+
+def validate_companion_ready(value: dict, namespace: str, package: str, emulator: str) -> str:
+    exchange = android_exchange_path(package, namespace)
+    if (
+        value.get("schema") != "vizor.offline-ordinary-input-ready.v1"
+        or value.get("syntheticOnly") is not True
+        or value.get("namespace") != namespace
+        or value.get("bundle") != package
+        or value.get("simulator") != emulator
+        or value.get("supportDirectory") != exchange
+    ):
+        raise RuntimeError("Companion ready marker escaped the owned Android lane")
+    names = {
+        "walletDbDestination": "wallet.db",
+        "fixtureManifestDestination": "fixture-manifest.json",
+        "fixtureReadyGate": "fixture-ready.json",
+        "signerReadyGate": "signer-ready.json",
+        "requestStagedGate": "request-staged.json",
+        "responseFramesDestination": "response-frames.json",
+    }
+    if any(value.get(key) != f"{exchange}/{name}" for key, name in names.items()):
+        raise RuntimeError("Companion handoff escaped its owned Android namespace")
+    return exchange
+
+
+def validate_receipt(value: dict, namespace: str, response_hash: str, fixture_url: str) -> None:
+    if (
+        value.get("schema") != "vizor.offline-ordinary-receipt.v1"
+        or value.get("syntheticOnly") is not True
+        or value.get("namespace") != namespace
+        or value.get("status") != "broadcasted"
+        or value.get("responseSha256") != response_hash
+        or value.get("lightwalletdUrl") != fixture_url
+        or any(
+            value.get(key) is not True
+            for key in ("nativeHistoryObserved", "outboxAbsentAfterAck", "transientOwnerRetired")
+        )
+    ):
+        raise RuntimeError("Companion did not verify, adopt and ACK the exact transaction")
+
+
+def validate_reverse_listing(lines: list[str], port: int) -> None:
+    endpoint = f"tcp:{port}"
+    owned = [line.split() for line in lines if line.split()[-2:] == [endpoint, endpoint]]
+    if len(owned) != 1:
+        raise RuntimeError("Android companion loopback reverse is not uniquely device-scoped")
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def atomic_bytes(path: Path, data: bytes) -> None:
+    if path.exists() or path.is_symlink():
+        raise RuntimeError(f"Refusing to replace a handoff file: {path.name}")
+    temporary = path.with_name(path.name + ".pending")
+    with temporary.open("xb") as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+    temporary.rename(path)
+
+
+def atomic_json(path: Path, data: dict) -> None:
+    atomic_bytes(path, (json.dumps(data, sort_keys=True) + "\n").encode())
+
+
+def read_json(path: Path, maximum: int = 96 * 1024) -> dict:
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not 0 < info.st_size <= maximum:
+        raise RuntimeError("Handoff must be a bounded, unlinked regular file")
+    value = json.loads(path.read_bytes())
+    if not isinstance(value, dict):
+        raise RuntimeError("Invalid handoff object")
+    return value
+
+
+class Run:
+    def __init__(self, args):
+        self.companion = args.companion.resolve()
+        self.namespace = secrets.token_hex(8)
+        self.output = args.output or ROOT / "artifacts/two-app-android-companion" / ("run-" + self.namespace)
+        self.output = self.output.absolute()
+        self.output.mkdir(parents=True, exist_ok=False)
+        self.resources = read_json(args.resources)
+        if self.resources.get("owner") != OWNER:
+            raise RuntimeError("Test resources belong to another task")
+        self.signer = self.resources["ios_simulator"]["id"]
+        android = self.resources["android_emulator"]
+        self.online = f"emulator-{android['port']}"
+        self.avd = android["name"]
+        self.companion_package = companion_package(self.namespace)
+        self.android_exchange = android_exchange_path(self.companion_package, self.namespace)
+        self.children = []
+        self.fixture_stop = None
+        self.environment = dict(os.environ, RUSTUP_TOOLCHAIN="1.95.0", CARGO_NET_OFFLINE="true")
+        inspection = runpy.run_path(str(ROOT / "scripts/inspect-android-artifact.py"))
+        self.android_sdk, _, self.aapt, _ = inspection["find_build_tools"]()
+        self.adb = self.android_sdk / "platform-tools/adb"
+        self.adb_target = [self.adb, "-s", self.online]
+        self.reverse_port = None
+        self.report = {"schema": "vizor.two-app-android-companion-e2e.v1", "status": "incomplete",
+                       "syntheticOnly": True, "namespace": self.namespace,
+                       "signerSimulator": self.signer, "companionEmulator": self.online,
+                       "companionPackage": self.companion_package,
+                       "commands": [], "scope": "native-app-ordinary-qr-sign-verify-submit-adopt-ack",
+                       "limitations": ["synthetic custody and loopback chain",
+                                       "decoded camera input injection; no physical camera acquisition",
+                                       "no real OS key-access authentication or named-chain confirmation"]}
+
+    def save(self):
+        path = self.output / "report.json"
+        temporary = path.with_suffix(".pending.json")
+        temporary.write_text(json.dumps(self.report, indent=2) + "\n")
+        temporary.replace(path)
+
+    def capture(self, command, cwd=ROOT):
+        return subprocess.check_output([str(x) for x in command], cwd=cwd, text=True,
+                                       stderr=subprocess.PIPE).strip()
+
+    def run(self, name, command, cwd=ROOT, environment=None, timeout=900):
+        print(name, flush=True)
+        log = self.output / (name + ".log")
+        with log.open("x") as stream:
+            result = subprocess.run([str(x) for x in command], cwd=cwd,
+                                    env=environment or self.environment, stdout=stream,
+                                    stderr=subprocess.STDOUT, timeout=timeout)
+        self.report["commands"].append({"name": name, "exitCode": result.returncode,
+                                       "logSha256": digest(log)})
+        self.save()
+        if result.returncode:
+            raise RuntimeError(f"{name} failed; see its local log")
+
+    def start(self, name, command, cwd=ROOT, environment=None):
+        print(name, flush=True)
+        stream = (self.output / (name + ".log")).open("x")
+        child = subprocess.Popen([str(x) for x in command], cwd=cwd,
+                                 env=environment or self.environment, stdout=stream, stderr=subprocess.STDOUT)
+        self.children.append((name, child, stream))
+        self.report["commands"].append({"name": name, "pid": child.pid, "state": "running"})
+        self.save()
+        return child
+
+    def wait_file(self, path, children=(), timeout=180):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if path.is_file():
+                return read_json(path)
+            for child in children:
+                if child.poll() is not None:
+                    raise RuntimeError(f"Owned process exited before {path.name}")
+            time.sleep(0.1)
+        raise RuntimeError(f"Timed out waiting for {path.name}; process output is retained")
+
+    def wait_state(self, path, state, children=(), timeout=90):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if path.is_file():
+                value = read_json(path)
+                if value.get("state") == state:
+                    return value
+                if str(value.get("state", "")).endswith("rejected"):
+                    raise RuntimeError("Signer rejected the fresh two-app handoff")
+            for child in children:
+                if child.poll() is not None:
+                    raise RuntimeError(f"Owned process exited before signer state {state}")
+            time.sleep(0.1)
+        raise RuntimeError(f"Signer did not reach {state} before the bounded wait")
+
+    def app_container(self, simulator, bundle, kind):
+        return Path(self.capture(["xcrun", "simctl", "get_app_container", simulator, bundle, kind]))
+
+    def envelope(self, value, schema):
+        if (value.get("schema") != schema or value.get("syntheticOnly") is not True
+                or value.get("namespace") != self.namespace):
+            raise RuntimeError("Handoff schema/namespace differs from this run")
+
+    def android_bytes(self, name, maximum, missing_ok=False):
+        remote = f"files/offline-ordinary-e2e/{self.namespace}/{name}"
+        result = subprocess.run(
+            [str(item) for item in self.adb_target]
+            + ["exec-out", "run-as", self.companion_package, "cat", remote],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=10,
+        )
+        if result.returncode:
+            if missing_ok and any(
+                marker in result.stderr
+                for marker in (
+                    b"No such file",
+                    b"is unknown",
+                    b"Could not access the package",
+                    b"package not found",
+                )
+            ):
+                return None
+            raise RuntimeError(f"Android companion did not expose {name}")
+        if not 0 < len(result.stdout) <= maximum:
+            raise RuntimeError(f"Android companion file is outside bounds: {name}")
+        return result.stdout
+
+    def android_json(self, name, maximum=96 * 1024, missing_ok=False):
+        data = self.android_bytes(name, maximum, missing_ok)
+        if data is None:
+            return None
+        value = json.loads(data)
+        if not isinstance(value, dict):
+            raise RuntimeError("Android companion handoff is not an object")
+        return value
+
+    def wait_android(self, name, children=(), timeout=180):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            value = self.android_json(name, missing_ok=True)
+            if value is not None:
+                return value
+            for child in children:
+                if child.poll() is not None:
+                    raise RuntimeError(f"Owned process exited before {name}")
+            time.sleep(0.1)
+        raise RuntimeError(f"Timed out waiting for Android companion {name}")
+
+    def write_android(self, name, data):
+        remote = f"files/offline-ordinary-e2e/{self.namespace}/{name}"
+        temporary = f"{remote}.pending"
+        script = (
+            "set -eu; umask 077; "
+            f"test ! -e '{remote}'; test ! -L '{remote}'; "
+            f"test ! -e '{temporary}'; test ! -L '{temporary}'; "
+            f"head -c {len(data)} > '{temporary}'; chmod 600 '{temporary}'; "
+            f"mv '{temporary}' '{remote}'"
+        )
+        result = subprocess.run(
+            [str(item) for item in self.adb_target]
+            + ["shell", "-T", "run-as", self.companion_package, "sh", "-c", shlex.quote(script)],
+            input=data,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=15,
+        )
+        if result.returncode:
+            raise RuntimeError(f"Failed to atomically stage Android companion {name}")
+
+    def android_screenshot(self, destination):
+        result = subprocess.run(
+            [str(item) for item in self.adb_target] + ["exec-out", "screencap", "-p"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=15,
+        )
+        if result.returncode or not result.stdout.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise RuntimeError("Android companion screenshot failed")
+        if not 0 < len(result.stdout) <= 16 * 1024 * 1024:
+            raise RuntimeError("Android companion screenshot is outside bounds")
+        atomic_bytes(destination, result.stdout)
+
+    def source(self):
+        support = runpy.run_path(str(self.companion / "scripts/e2e/offline_pairing_runner_support.py"))
+        signer = runpy.run_path(str(ROOT / "scripts/verify-ios-app.py"))
+        return {"companion": support["source_tree"](self.companion),
+                "signerHead": self.capture(["git", "rev-parse", "HEAD"]),
+                "signerInputs": signer["source_identity"](),
+                "runnerSha256": digest(Path(__file__)),
+                "decoderSha256": digest(ROOT / "scripts/decode-qr-screenshot.swift")}
+
+    def build(self):
+        self.run("response-verifier-build", ["cargo", "build", "--locked", "--offline", "-p", "seal-test-host"])
+        self.response_verifier = ROOT / "target/debug/seal-test-host"
+        self.report["responseVerifierSha256"] = digest(self.response_verifier)
+        fixture_environment = dict(
+            self.environment, CARGO_INCREMENTAL="0",
+            CARGO_TARGET_DIR=str(ROOT / "artifacts/vizor-integration-target"),
+        )
+        self.run(
+            "fixture-host-build",
+            ["cargo", "test", "--locked", "--offline", "--manifest-path",
+             "rust/Cargo.toml", "--lib", FIXTURE_TEST, "--no-run"],
+            cwd=self.companion, environment=fixture_environment,
+        )
+        devices = json.loads(self.capture(["xcrun", "simctl", "list", "devices", "available", "--json"]))
+        matches = [d for group in devices["devices"].values() for d in group if d["udid"] == self.signer]
+        if len(matches) != 1:
+            raise RuntimeError("Owned signer simulator is unavailable")
+        if matches[0]["state"] == "Shutdown":
+            self.run("boot-signer", ["xcrun", "simctl", "boot", self.signer], timeout=60)
+        self.run("bootstatus-signer", ["xcrun", "simctl", "bootstatus", self.signer, "-b"], timeout=180)
+        avd = self.capture(self.adb_target + ["emu", "avd", "name"]).splitlines()
+        if not avd or avd[0].strip() != self.avd:
+            raise RuntimeError("Emulator AVD does not match the task-owned resource")
+        if self.capture(self.adb_target + ["shell", "getprop", "ro.kernel.qemu"]) != "1":
+            raise RuntimeError("Companion target is not an Android emulator")
+        self.run("decoder-build", ["xcrun", "swiftc", ROOT / "scripts/decode-qr-screenshot.swift",
+                                   "-o", self.output / "qr-decoder"])
+        self.run("signer-config", ["fvm", "flutter", "build", "ios", "--simulator", "--debug",
+                                   "--config-only", "--no-pub"], cwd=ROOT / "app")
+        self.signer_build = ROOT / "artifacts/ios-app-e2e/build"
+        self.run("signer-build", ["xcodebuild", "-workspace", "app/ios/Runner.xcworkspace",
+                                  "-scheme", "RunnerAppE2E", "-configuration", "Debug", "-sdk", "iphonesimulator",
+                                  "-destination", f"platform=iOS Simulator,id={self.signer}",
+                                  "-derivedDataPath", self.signer_build, "CODE_SIGNING_ALLOWED=NO",
+                                  "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E", "SEAL_APP_BUNDLE_IDENTIFIER=" + SIGNER_BUNDLE,
+                                  "-parallel-testing-enabled", "NO", "build-for-testing"])
+        self.defines = ["VIZOR_FORM_FACTOR=mobile", "VIZOR_OFFLINE_ORDINARY_ACCEPTANCE=true",
+                        "VIZOR_OFFLINE_ORDINARY_CAPTURE=true",
+                        "VIZOR_OFFLINE_PAIRING_ACCEPTANCE=true", "VIZOR_DEGOOGLED=true",
+                        "ZCASH_DEFAULT_NETWORK=test",
+                        "ZCASH_E2E_LIGHTWALLETD_URL=http://127.0.0.1:1",
+                        "VIZOR_OFFLINE_PAIRING_TEST_NAMESPACE=" + self.namespace,
+                        "VIZOR_OFFLINE_PAIRING_BUNDLE=" + self.companion_package,
+                        "VIZOR_OFFLINE_PAIRING_SIMULATOR=" + self.online]
+        self.run("companion-build", ["fvm", "flutter", "build", "apk", "--debug", "--no-pub",
+                                     "--target=integration_test/offline_ordinary_send_test.dart",
+                                     *["--dart-define=" + d for d in self.defines]],
+                 cwd=self.companion)
+        self.companion_apk = self.companion / "build/app/outputs/flutter-apk/app-debug.apk"
+        badging = self.capture([self.aapt, "dump", "badging", self.companion_apk])
+        if re.search(rf"^package: name='{re.escape(self.companion_package)}'", badging, re.MULTILINE) is None:
+            raise RuntimeError("Android companion APK escaped the isolated package")
+        self.report["companionArtifact"] = {
+            "package": self.companion_package,
+            "sha256": digest(self.companion_apk),
+        }
+
+    def execute(self):
+        initial_source = self.source()
+        self.report["source"] = initial_source
+        self.save()
+        self.build()
+        if self.source() != initial_source:
+            raise RuntimeError("Source changed during two-app build")
+
+        products = self.signer_build / "Build/Products"
+        manifests = list(products.glob("RunnerAppE2E_*.xctestrun"))
+        if len(manifests) != 1:
+            raise RuntimeError("Expected one signer test manifest")
+        manifest = plistlib.loads(manifests[0].read_bytes())
+        target = manifest["RunnerAppUITests"]
+        target.setdefault("EnvironmentVariables", {})["SEAL_TWO_APP_NAMESPACE"] = self.namespace
+        test_run = products / ("TwoAppAndroidCompanion_" + self.namespace + ".xctestrun")
+        with test_run.open("xb") as stream:
+            plistlib.dump(manifest, stream)
+        signer_app = products / "Debug-iphonesimulator/Runner.app"
+        checker = runpy.run_path(str(ROOT / "scripts/verify-ios-app.py"))
+        expected_signer = checker["identity"](signer_app)
+        self.run("signer-install", ["xcrun", "simctl", "install", self.signer, signer_app], timeout=90)
+        installed = self.app_container(self.signer, SIGNER_BUNDLE, "app")
+        if checker["identity"](installed) != expected_signer:
+            raise RuntimeError("Installed signer differs from the selected artifact")
+        self.report["signerArtifact"] = expected_signer
+
+        fixture_root = self.output / "host-fixture"
+        fixture_environment = dict(
+            self.environment,
+            VIZOR_OFFLINE_E2E_FIXTURE_DIR=str(fixture_root),
+            CARGO_INCREMENTAL="0",
+            CARGO_TARGET_DIR=str(ROOT / "artifacts/vizor-integration-target"),
+        )
+        host = self.start(
+            "fixture-host",
+            ["cargo", "test", "--locked", "--offline", "--manifest-path", "rust/Cargo.toml",
+             "--lib", FIXTURE_TEST, "--", "--ignored", "--exact", "--nocapture"],
+            cwd=self.companion,
+            environment=fixture_environment,
+        )
+        fixture_ready = self.wait_file(fixture_root / "ready.json", [host])
+        self.fixture_stop = fixture_root / "stop"
+        if fixture_ready["stop_file"] != str(self.fixture_stop):
+            raise RuntimeError("Fixture stop file differs from its owned directory")
+        fixture_manifest = fixture_root / "manifest.json"
+        fixture = read_json(fixture_manifest)
+        fixture_url = fixture.get("lightwalletd_url", "")
+        if (
+            fixture.get("synthetic_only") is not True
+            or fixture.get("acceptance_evidence") is not False
+            or re.fullmatch(r"http://127\.0\.0\.1:[0-9]+", fixture_url) is None
+            or fixture.get("account_commitment")
+            != "275e8f875703f3e575376f44233cff14d7feb0e4f9ec18838b0587a2c4129d44"
+            or fixture["files"]["wallet.db"] != digest(fixture_root / "wallet.db")
+        ):
+            raise RuntimeError("Unexpected public account fixture")
+        self.reverse_port = int(fixture_url.rsplit(":", 1)[1])
+        self.run(
+            "companion-loopback-reverse",
+            self.adb_target + ["reverse", "--no-rebind", f"tcp:{self.reverse_port}", f"tcp:{self.reverse_port}"],
+        )
+        reverse = self.capture(self.adb_target + ["reverse", "--list"]).splitlines()
+        validate_reverse_listing(reverse, self.reverse_port)
+
+        companion = self.start(
+            "companion-test",
+            ["fvm", "flutter", "test", "--no-pub", "--no-uninstall",
+             "integration_test/offline_ordinary_send_test.dart", "-d", self.online,
+             "--reporter=expanded", "--tags", "mobile", "--run-skipped",
+             *["--dart-define=" + item for item in self.defines]],
+            cwd=self.companion,
+        )
+        signer = self.start(
+            "signer-test",
+            ["xcodebuild", "test-without-building", "-xctestrun", test_run,
+             "-destination", f"platform=iOS Simulator,id={self.signer}",
+             "-parallel-testing-enabled", "NO", "-only-testing:" + TEST,
+             "-collect-test-diagnostics", "never",
+             "-resultBundlePath", self.output / "Signer.xcresult"],
+        )
+
+        online_ready = self.wait_android("companion-input-ready.json", [companion, signer])
+        validate_companion_ready(
+            online_ready, self.namespace, self.companion_package, self.online
+        )
+        paths = self.capture(
+            self.adb_target + ["shell", "pm", "path", self.companion_package]
+        ).splitlines()
+        if len(paths) != 1 or not paths[0].endswith("/base.apk"):
+            raise RuntimeError("Installed Android companion has no unique base APK")
+        self.installed_companion_remote = paths[0].removeprefix("package:")
+        installed_apk = self.output / "installed-companion.apk"
+        self.run(
+            "pull-installed-companion",
+            self.adb_target + ["pull", self.installed_companion_remote, installed_apk],
+        )
+        self.report["companionArtifact"]["installedSha256"] = digest(installed_apk)
+        self.write_android("wallet.db", (fixture_root / "wallet.db").read_bytes())
+        self.write_android("fixture-manifest.json", fixture_manifest.read_bytes())
+        self.write_android(
+            "fixture-ready.json",
+            (json.dumps({
+                "schema": "vizor.offline-ordinary-fixture-ready.v1",
+                "syntheticOnly": True,
+                "namespace": self.namespace,
+                "walletDbSha256": digest(fixture_root / "wallet.db"),
+                "fixtureManifestSha256": digest(fixture_manifest),
+            }, sort_keys=True) + "\n").encode(),
+        )
+
+        signer_data = self.app_container(self.signer, SIGNER_BUNDLE, "data")
+        signer_exchange = signer_data / "Documents/seal-two-app" / self.namespace
+        ready = self.wait_file(signer_exchange / "signer-ready.json", [signer, companion])
+        self.envelope(ready, "vizor.offline-ordinary-signer-ready.v1")
+        self.write_android("signer-ready.json", (json.dumps(ready, sort_keys=True) + "\n").encode())
+        request = self.wait_android("request.json", [signer, companion], timeout=90)
+        self.envelope(request, "vizor.offline-ordinary-request.v1")
+        request_bytes = self.android_bytes("request.json", 96 * 1024)
+        staging_deadline = time.monotonic() + 15
+        self.android_screenshot(self.output / "companion-request.png")
+        self.run(
+            "request-pixel-decode",
+            [self.output / "qr-decoder", self.output / "companion-request.png", self.output / "request-decoded.json"],
+            timeout=max(0.1, staging_deadline - time.monotonic()),
+        )
+        decoded_request = read_json(self.output / "request-decoded.json")
+        if decoded_request.get("frames", [None])[0] not in request["frames"]:
+            raise RuntimeError("Actual Android companion QR differs from its native cycle")
+        atomic_bytes(signer_exchange / "request.json", request_bytes)
+        if time.monotonic() >= staging_deadline:
+            raise RuntimeError("Request capture/staging exceeded its shared bounded deadline")
+        self.write_android(
+            "request-staged.json",
+            (json.dumps({
+                "schema": "vizor.offline-ordinary-request-staged.v1",
+                "syntheticOnly": True,
+                "namespace": self.namespace,
+                "requestSha256": hashlib.sha256(request_bytes).hexdigest(),
+            }, sort_keys=True) + "\n").encode(),
+        )
+
+        receipt_deadline = time.monotonic() + 113
+        signed = self.wait_state(signer_exchange / "result.json", "signed_response", [signer, companion])
+        self.envelope(signed, "seal.two-app.signer-result.v1")
+        response = signer_data / "Documents/seal-app-e2e-signed-response.cbor"
+        response_hash = digest(response)
+        if (
+            signed["nativeResponse"]["sha256"] != response_hash
+            or signed["nativeResponse"]["bytes"] != response.stat().st_size
+        ):
+            raise RuntimeError("Signer result does not bind the fresh native response")
+        shutil.copyfile(response, self.output / "response.cbor")
+        self.run("response-screenshot", ["xcrun", "simctl", "io", self.signer, "screenshot",
+                                         self.output / "signer-response.png"], timeout=15)
+        self.run("response-pixel-decode", [self.output / "qr-decoder", self.output / "signer-response.png",
+                                           self.output / "response-decoded.json"], timeout=15)
+        if digest(self.response_verifier) != self.report["responseVerifierSha256"]:
+            raise RuntimeError("Prebuilt response verifier changed during execution")
+        self.run("response-cbor-verify", [self.response_verifier, "verify-response-transport",
+                                          self.output / "response-decoded.json", response], timeout=30)
+        frames = read_json(self.output / "response-decoded.json")["frames"]
+        self.write_android(
+            "response-frames.json",
+            (json.dumps({
+                "schema": "vizor.offline-ordinary-response.v1",
+                "syntheticOnly": True,
+                "namespace": self.namespace,
+                "source": "signer-qr-screenshot",
+                "responseSha256": response_hash,
+                "screenshotSha256": digest(self.output / "signer-response.png"),
+                "frames": frames,
+            }, sort_keys=True) + "\n").encode(),
+        )
+        receipt = self.wait_android(
+            "receipt.json", [signer, companion], timeout=max(0.1, receipt_deadline - time.monotonic())
+        )
+        validate_receipt(receipt, self.namespace, response_hash, fixture_url)
+        atomic_json(
+            signer_exchange / "handoff-complete.json",
+            {"schema": "vizor.offline-ordinary-handoff-complete.v1", "syntheticOnly": True,
+             "namespace": self.namespace, "responseSha256": response_hash},
+        )
+
+        for child in (signer, companion):
+            if child.wait(timeout=90):
+                raise RuntimeError("A two-app test process failed")
+        completed = read_json(signer_exchange / "result.json")
+        self.envelope(completed, "seal.two-app.signer-result.v1")
+        if completed.get("state") != "complete":
+            raise RuntimeError("Signer cleanup did not return to locked Home")
+        if response.exists() or response.is_symlink():
+            raise RuntimeError("Signer retained the fresh native response after handoff")
+
+        atomic_bytes(self.fixture_stop, b"stop\n")
+        if host.wait(timeout=15):
+            raise RuntimeError("Fixture host failed")
+        rpc_report = read_json(fixture_root / "report.json")
+        if rpc_report["unexpected_requests"] or rpc_report["request_counts"]["send_transaction"] != 1:
+            raise RuntimeError("Unexpected or repeated fixture transaction submission")
+        broadcasts = rpc_report.get("broadcasts", [])
+        if len(broadcasts) != 1 or broadcasts[0].get("file") != "broadcast-0.bin":
+            raise RuntimeError("Missing exact transmitted transaction bytes")
+        broadcast = fixture_root / "broadcast-0.bin"
+        if (
+            broadcasts[0]["txid"] != receipt["txid"]
+            or broadcasts[0]["sha256"] != digest(broadcast)
+            or broadcasts[0]["length"] != broadcast.stat().st_size
+        ):
+            raise RuntimeError("Transmitted transaction does not match the adopted canonical txid")
+        summary = json.loads(self.capture(["xcrun", "xcresulttool", "get", "test-results", "summary",
+                                           "--path", self.output / "Signer.xcresult"]))
+        tests = json.loads(self.capture(["xcrun", "xcresulttool", "get", "test-results", "tests",
+                                        "--path", self.output / "Signer.xcresult"]))
+        checker["verify_test_result"](summary, tests, self.signer)
+        if "All tests passed!" not in (self.output / "companion-test.log").read_text():
+            raise RuntimeError("Companion integration test did not pass")
+        paths = self.capture(
+            self.adb_target + ["shell", "pm", "path", self.companion_package]
+        ).splitlines()
+        remote_hash = self.capture(
+            self.adb_target + ["shell", "sha256sum", self.installed_companion_remote]
+        ).split()
+        if (
+            paths != ["package:" + self.installed_companion_remote]
+            or not remote_hash
+            or remote_hash[0] != self.report["companionArtifact"]["installedSha256"]
+            or digest(self.output / "installed-companion.apk")
+            != self.report["companionArtifact"]["installedSha256"]
+        ):
+            raise RuntimeError("Installed Android companion identity changed")
+        capture_dir = self.output / "companion-captures"
+        capture_dir.mkdir()
+        captures = []
+        for name in ("prepared-review", "request-qr", "response-scan", "transaction-sent"):
+            image = self.android_bytes(f"captures/{name}.png", 16 * 1024 * 1024)
+            if not image.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise RuntimeError("The settled Android companion capture is invalid")
+            metadata = self.android_bytes(f"captures/{name}.json", 96 * 1024)
+            details = json.loads(metadata)
+            if not isinstance(details, dict):
+                raise RuntimeError("Android companion capture metadata is not an object")
+            if details.get("syntheticOnly") is not True or details.get("formFactor") != "mobile":
+                raise RuntimeError("Android companion capture metadata escaped the isolated lane")
+            image_path = capture_dir / f"{name}.png"
+            metadata_path = capture_dir / f"{name}.json"
+            atomic_bytes(image_path, image)
+            atomic_bytes(metadata_path, metadata)
+            captures.append({
+                "name": name,
+                "sha256": digest(image_path),
+                "metadataSha256": digest(metadata_path),
+                "geometry": details,
+            })
+        self.report["companionCaptures"] = captures
+        if self.source() != initial_source:
+            raise RuntimeError("Source changed during actual application execution")
+        self.report.update(
+            status="pass",
+            companionReceipt=receipt,
+            signerReceipt=completed,
+            fixtureRpc=rpc_report,
+            responseSha256=response_hash,
+            signerScreenshotSha256=digest(self.output / "signer-response.png"),
+            companionScreenshotSha256=digest(self.output / "companion-request.png"),
+        )
+        self.save()
+
+
+    def close(self):
+        if self.reverse_port is not None:
+            try:
+                subprocess.run(
+                    [str(item) for item in self.adb_target]
+                    + ["reverse", "--remove", f"tcp:{self.reverse_port}"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=10,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            self.reverse_port = None
+        if self.fixture_stop and not self.fixture_stop.exists():
+            atomic_bytes(self.fixture_stop, b"stop\n")
+        for name, child, stream in self.children:
+            if child.poll() is None:
+                try:
+                    child.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    child.terminate()
+                    child.wait(timeout=10)
+            stream.close()
+            self.report.setdefault("processes", []).append({"name": name, "pid": child.pid,
+                                                            "exitCode": child.returncode})
+        self.save()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--companion", type=Path,
+                        default=Path("/Users/rowan/keplr-workspace/vizor-wallet-offline-local"))
+    parser.add_argument("--resources", type=Path, default=ROOT / "artifacts/platform-test-resources.json")
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    active = Run(args)
+    try:
+        active.execute()
+    except Exception as error:
+        active.report.update(status="fail", error=str(error))
+        raise
+    finally:
+        active.close()
+
+
+if __name__ == "__main__":
+    main()
