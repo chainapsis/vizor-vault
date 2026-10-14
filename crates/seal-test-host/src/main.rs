@@ -124,7 +124,7 @@ fn run() -> Result<()> {
             verify_mobile_response_bytes(&bytes, true)?;
             seal_test_host::qr_fixture::write_response_fixture(&destination, &bytes)
         }
-        Some("verify-response-frames") => {
+        Some(command @ ("verify-response-frames" | "verify-response-transport")) => {
             let frames = args
                 .next()
                 .map(PathBuf::from)
@@ -134,13 +134,15 @@ fn run() -> Result<()> {
                 .map(PathBuf::from)
                 .context("expected response.cbor")?;
             if args.next().is_some() {
-                bail!(
-                    "usage: seal-test-host verify-response-frames <decoded-frames.json> <response.cbor>"
-                );
+                bail!("usage: seal-test-host {command} <decoded-frames.json> <response.cbor>");
             }
             let bytes = read_mobile_response(response)?;
             seal_test_host::qr_fixture::verify_response_frames(&frames, &bytes)?;
-            verify_mobile_response_bytes(&bytes, true)
+            if command == "verify-response-frames" {
+                verify_mobile_response_bytes(&bytes, true)
+            } else {
+                Ok(())
+            }
         }
         Some("generate") => {
             let destination = args
@@ -163,7 +165,7 @@ fn run() -> Result<()> {
             reprove(base)
         }
         _ => bail!(
-            "usage: seal-test-host <companion-account-vectors <destination.json> | generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | vault-fixture [destination] | verify-mobile-response <response.cbor> | verify-vault-response <response.cbor>>"
+            "usage: seal-test-host <companion-account-vectors <destination.json> | generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-response-transport <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | vault-fixture [destination] | verify-mobile-response <response.cbor> | verify-vault-response <response.cbor>>"
         ),
     }
 }

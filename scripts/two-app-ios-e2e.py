@@ -314,7 +314,7 @@ class Run:
         if digest(self.response_verifier) != self.report["responseVerifierSha256"]:
             raise RuntimeError("Prebuilt response verifier changed during execution")
         self.run("response-cbor-verify", [self.response_verifier,
-                                          "verify-response-frames", self.output / "response-decoded.json", response], timeout=30)
+                                          "verify-response-transport", self.output / "response-decoded.json", response], timeout=30)
         frames = read_json(self.output / "response-decoded.json")["frames"]
         atomic_json(exchange / "response-frames.json", {"schema": "vizor.offline-ordinary-response.v1",
                     "syntheticOnly": True, "namespace": self.namespace, "source": "signer-qr-screenshot",
