@@ -514,61 +514,45 @@ class HomeScreen extends StatelessWidget {
         const SizedBox(height: 12),
         Text('Vizor Offline', style: Theme.of(context).textTheme.headlineSmall),
         const SizedBox(height: 20),
-        _HomeAccountLine(
-          hasVault: controller.hasLockedVault,
-          profile: controller.inventory?.profile,
-        ),
+        _HomeAccountLine(hasVault: controller.hasLockedVault),
         if (controller.recoveryMessage case final message?) ...[
           const SizedBox(height: 24),
           Text(message, style: Theme.of(context).textTheme.bodyMedium),
         ],
         const SizedBox(height: 48),
         if (controller.hasLockedVault) ...[
+          const Center(child: _ScanAperture()),
+          const SizedBox(height: 32),
           Text(
-            'Ready to sign.',
+            'Review before\nyou sign.',
+            textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.displaySmall,
           ),
           const SizedBox(height: 12),
           Text(
-            'Prepare a payment in Vizor. Bring its QR here to review and sign.',
+            'Scan a payment request from Vizor.',
+            textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.bodyLarge,
           ),
           const SizedBox(height: 24),
-        FilledButton.icon(
+          FilledButton.icon(
             onPressed: controller.busy ? null : controller.openRequestReview,
-          icon: const Icon(Icons.qr_code_scanner),
-          label: const Text('Scan signing request'),
-        ),
+            icon: const Icon(Icons.qr_code_scanner),
+            label: const Text('Scan request'),
+          ),
           const SizedBox(height: 40),
-              _ActionRow(
-                icon: Icons.qr_code_2,
-                title: 'Show account QR',
-                detail: 'Share viewing access with your intended companion',
+          _ActionRow(
+            icon: Icons.qr_code_2,
+            title: 'Show account QR',
+            detail: 'Share viewing access with your intended companion',
             onTap: controller.busy ? null : controller.openAccountReveal,
-              ),
-              const Divider(height: 1),
-              _ActionRow(
-                icon: Icons.shield_outlined,
-                title: 'Check receive address',
+          ),
+          const Divider(height: 1),
+          _ActionRow(
+            icon: Icons.shield_outlined,
+            title: 'Check receive address',
             detail: 'Compare it with this vault',
             onTap: controller.busy ? null : controller.openAddressCheck,
-          ),
-          const SizedBox(height: 20),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.lock_outline, size: 14, color: context.secondaryText),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  'Keys stay on this phone',
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: context.secondaryText,
-                  ),
-                ),
-              ),
-            ],
           ),
         ] else ...[
           Text(
@@ -592,10 +576,9 @@ class HomeScreen extends StatelessWidget {
 }
 
 class _HomeAccountLine extends StatelessWidget {
-  const _HomeAccountLine({required this.hasVault, required this.profile});
+  const _HomeAccountLine({required this.hasVault});
 
   final bool hasVault;
-  final String? profile;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -620,9 +603,7 @@ class _HomeAccountLine extends StatelessWidget {
               ],
             );
         final contextLabel = Text(
-          hasVault
-              ? 'Zcash testnet · ${_profileLabel(profile)}'
-              : 'Setup required',
+          hasVault ? 'Zcash testnet' : 'Setup required',
               textAlign: compact ? TextAlign.start : TextAlign.end,
           style: Theme.of(
             context,
@@ -643,6 +624,78 @@ class _HomeAccountLine extends StatelessWidget {
           },
         ),
   );
+}
+
+class _ScanAperture extends StatelessWidget {
+  const _ScanAperture();
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: 'Scan payment request',
+    image: true,
+    excludeSemantics: true,
+    child: SizedBox.square(
+      dimension: 112,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Positioned.fill(
+            child: CustomPaint(
+              painter: _ScanAperturePainter(
+                color: Theme.of(context).colorScheme.onSurface,
+              ),
+            ),
+          ),
+          Icon(
+            Icons.qr_code_scanner,
+            size: 34,
+            color: context.secondaryText,
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _ScanAperturePainter extends CustomPainter {
+  const _ScanAperturePainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.square;
+    const arm = 25.0;
+    final right = size.width;
+    final bottom = size.height;
+    canvas.drawPath(
+      Path()..moveTo(0, arm)..lineTo(0, 0)..lineTo(arm, 0),
+      paint,
+    );
+    canvas.drawPath(
+      Path()..moveTo(right - arm, 0)..lineTo(right, 0)..lineTo(right, arm),
+      paint,
+    );
+    canvas.drawPath(
+      Path()
+        ..moveTo(right, bottom - arm)
+        ..lineTo(right, bottom)
+        ..lineTo(right - arm, bottom),
+      paint,
+    );
+    canvas.drawPath(
+      Path()..moveTo(arm, bottom)..lineTo(0, bottom)..lineTo(0, bottom - arm),
+      paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ScanAperturePainter oldDelegate) =>
+      oldDelegate.color != color;
 }
 
 class SecurityScreen extends StatelessWidget {
@@ -685,13 +738,24 @@ class SecurityScreen extends StatelessWidget {
                 ? _profileLabel(controller.inventory?.profile)
                 : 'Unavailable until setup',
           ),
-          const Divider(height: 1),
-          const _SettingRow(
-            label: 'Key access',
-            value: 'Fresh device authentication',
-          ),
           const SizedBox(height: 28),
           if (controller.hasLockedVault) ...[
+            Text(
+              'Recovery backup',
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+            const SizedBox(height: 10),
+            const _SettingRow(
+              label: 'Backup status',
+              value: 'Not tracked by this app',
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Review the protected words privately and compare every word with your paper backup.',
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: context.secondaryText),
+            ),
+            const SizedBox(height: 20),
             _ActionRow(
               icon: Icons.key_outlined,
               title: 'View recovery words',
@@ -712,6 +776,13 @@ class SecurityScreen extends StatelessWidget {
             ),
             const SizedBox(height: 28),
           ],
+          Text(
+            'Device checklist',
+            style: Theme.of(context).textTheme.labelMedium,
+          ),
+          const SizedBox(height: 10),
+          const _DeviceChecklist(),
+          const SizedBox(height: 28),
           if (assessment != null) ...[
             Text(
               'Latest protection observation',
@@ -740,6 +811,26 @@ class SecurityScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+class _DeviceChecklist extends StatelessWidget {
+  const _DeviceChecklist();
+
+  @override
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Icon(Icons.check_circle_outline, size: 18, color: context.secondaryText),
+      const SizedBox(width: 9),
+      Expanded(
+        child: Text(
+          'Keep the OS current and confirm the phone stays offline in system settings. This app cannot verify either condition.',
+          style: Theme.of(context).textTheme.bodyMedium
+              ?.copyWith(color: context.secondaryText),
+        ),
+      ),
+    ],
+  );
 }
 
 class _SecurityLead extends StatelessWidget {
