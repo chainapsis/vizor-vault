@@ -127,18 +127,20 @@ loopback RPC, dropped/duplicate listeners, pre/post-intent and lost-final faults
 new-process recovery, corrupted admission/final data, the frozen schema, copied
 files/path aliases, replacement/missing-file cutpoints, strict ACK ownership and
 rollback, mined payload/rescan guards, fully scanned expiry and shutdown. These
-are native component checks; no transaction API/Flutter route is enabled by them.
+are native component checks. The dedicated application path below has separate
+controller, widget and lifecycle evidence; these native checks alone do not
+establish application transaction execution.
 The held identity and process writer protect app-owned mutation boundaries, not
 a hostile OS replacing descriptors or controlling the process.
 
 ## Account and protocol boundary
 
-The integration base is `857c047c6bb7de47f41025e7b8f47ab950b73bb4`. Account storage and native ordinary ownership enforce the following contract; application lifecycle and transaction routing remain incomplete:
+The integration base is `857c047c6bb7de47f41025e7b8f47ab950b73bb4`. Account storage, native ordinary ownership and the dedicated application path enforce the following contract; complete companion-to-signer app E2E remains outstanding:
 
 - PoC `AccountExport` carries network, account index, seed fingerprint, UFVK, capabilities and account commitment, but no birthday height. Vizor hardware account import requires a birthday. The initial pairing design reuses Vizor's birthday selection after account QR import; automatic birthday import requires an explicit protocol revision. Host input cannot expand signer capabilities.
 - Dart/Rust signer kinds distinguish Keystone, Ledger, Offline and unavailable. Offline uses the distinct key source `vizor.hardware.offline.v1`. An explicit unknown source remains hardware/unavailable; only an absent native source identifies software. Legacy backfill accepts only Keystone/Ledger and never overwrites an explicit source.
 - Persist advertised protocol/capabilities and commitment with the account in one Rust DB transaction. Recompute the commitment from authoritative DB network/index/UFVK during bootstrap; missing or inconsistent metadata leaves that account unavailable. Deletion removes the metadata in the account's deletion transaction. Secure-store UI metadata cannot widen signer capabilities.
-- Desktop/mobile send and broadcast routes need an offline-signer payload and lifecycle. Reusing Keystone's screen structure is permissible; reusing its incompatible application wire format is not.
+- Desktop/mobile ordinary send uses a distinct offline-signer payload and lifecycle. It does not reuse Keystone's incompatible application wire format.
 - Match request ID, account commitment, request digest, review binding, exact action set and signature locations to the original pending PCZT. Verify every signature against that PCZT's actual sighash and keys before applying it. Do not trust response hashes or indexes as proof by themselves.
 - Keep proposal ownership through proof/finalization, submission and durable result persistence. Cancellation and late responses must not affect another proposal. Clearly distinguish signing completion from submission and confirmation.
 
@@ -180,11 +182,50 @@ An admitted account is testnet/account zero with capabilities 3. Its birthday mu
 
 Bootstrap reads native key source, index, UFVK and metadata from one SQLite snapshot and recomputes the commitment. It checks metadata type and length before allocating the commitment. Missing, malformed or mismatched metadata leaves Offline unavailable; an inspection error blocks startup. Stored Flutter UI metadata grants no capability. Interrupted import validates signer kind, index and verified binding before treating an existing account as recovered. Name, profile and order may be restored from the journal; birthday remains authoritative in the wallet DB, including existing legacy birthday normalization.
 
-Application transaction availability remains disabled for Offline accounts. Advertising capability bits does not activate a companion route. Send, Swap/Pay, Gift Card funding, shielding, migration preparation and voting mutation/signature storage reject Offline/unavailable sources before proposal stores, secrets, provider intents, sidecar writes or new network work. Relevant native entries independently re-check the source. Existing signed migration outbox reconciliation and cleanup remain available.
+Generic transaction availability remains disabled for Offline accounts. A separate ordinary-send predicate admits only a verified testnet/account-zero binding. Advertising capability bits alone cannot activate that path. Generic Send, Swap/Pay, Gift Card funding, shielding, migration preparation and voting mutation/signature storage reject Offline/unavailable sources before proposal stores, secrets, provider intents, sidecar writes or new network work. Relevant native entries independently re-check the source. Existing signed migration outbox reconciliation and cleanup remain available.
 
 Gift Card receipt spends from its isolated software card wallet; the recipient supplies an address and does not sign the card's spend. An Offline recipient therefore does not bypass the source guard and is not excluded from receipt. Tests use only public synthetic card material with no funds. Native tests keep the confirmed CardInput path gated when the source is relabeled Offline/unavailable; Flutter regression checks verify that an Offline recipient still reaches the isolated card source.
 
-Enabling ordinary Offline signing later requires an operation/profile-specific availability policy. Changing a global Offline flag to available would also release unrelated Swap, Gift Card, voting and migration routes. Each expanded profile must pass its own schema, review, native-owner and independent-host acceptance before exposure.
+Ordinary Offline signing uses an operation/profile-specific availability policy. Changing a global Offline flag to available would also release unrelated Swap, Gift Card, voting and migration routes. Each expanded profile must pass its own schema, review, native-owner and independent-host acceptance before exposure.
+
+## Ordinary companion application flow
+
+The dedicated Rust/FRB API exposes proposal identifiers, immutable review,
+bounded QR text and durable result metadata. Original PCZT, signatures, proofs,
+private review bindings and spending secrets remain native. Errors expose fixed
+codes and messages instead of internal database or transaction diagnostics.
+
+Desktop and mobile ordinary send enter a dedicated review/request/response
+screen. The request QR uses black square modules on white with a four-module
+quiet zone. Camera callbacks are bounded, serialized and tied to the current
+screen generation; background and navigation retire capture. Native timeouts
+remain authoritative and cannot be renewed by a screen transition.
+The existing generic fee and Max estimators reject Offline sources and are not
+used by this path. The dedicated immutable native review determines the actual
+fee before request display. Max remains explicitly unavailable in this scoped
+ordinary MVP until a dedicated authoritative estimator is implemented.
+
+A lifecycle lease begins before recovery or proposal creation. Exact checkpoint
+publication transfers input ownership to the durable row; closing the transient
+token afterward cannot release those inputs. Lost checkpoint replies recover
+the exact operation before deciding whether to retry. Accepted submission,
+application result adoption and ACK outlive route disposal. Unknown submission
+results remain durable and recover through observation-only reconciliation.
+Broadcasted adoption requires the exact account-scoped transaction in native
+wallet history. The recovery host resumes saved work after unlock/restart and
+never re-submits an ambiguous result.
+
+Account changes quiesce transient work and drain accepted work. An unresolved
+durable result defers a destructive mutation with a fixed recovery message,
+instead of waiting indefinitely or deleting the row. Full reset holds the app
+mutation gate from native wallet-wide readiness through deletion. Ordinary
+lock/background does not invoke the irreversible process-shutdown gate.
+
+Focused component and widget checks cover these paths. A test-only host fixture
+can export a public synthetic spendable wallet and serve bounded loopback RPC;
+it is excluded from production and does not itself establish an app round trip.
+Complete two-app execution, camera acquisition, named-chain confirmation and
+physical acceptance remain separate gates.
 
 ## Native ordinary request and original-PCZT verification
 
@@ -202,13 +243,13 @@ The dedicated native proposer accepts only the admitted single-recipient Ironwoo
 
 A CSPRNG operation token owns the immutable original/request/review, response reassembler and original 120-second monotonic lifetime. Repeated QR cycles and fresh callbacks cannot extend that lifetime. Complete response admission consumes the prepared request before asynchronous verification/proof work. Replay is busy; it cannot cancel the accepted worker. Aborted preparation wakes its owned network wait. Aborted response handling revokes publication while the actual blocking worker retains the lock until it drains. Late work must recheck the exact token, phase, deadline and current account/file binding before publication.
 
-Cancellation releases only the exact ephemeral owner after accepted work drains. Cleanup failure retains a retryable tombstone and blocks replacement/deletion. Generic cleanup also checks proposal-time file identity before writable open/unlock; a same-account replacement at the same path cannot inherit the proposal. A lock tombstone remains authoritative even after generic discard removes the proposal. Native account deletion and shutdown inspect these owners. Full wallet reset, account switching, navigation and background still require their application drain wiring.
+Cancellation releases only the exact ephemeral owner after accepted work drains. Cleanup failure retains a retryable tombstone and blocks replacement/deletion. Generic cleanup also checks proposal-time file identity before writable open/unlock; a same-account replacement at the same path cannot inherit the proposal. A lock tombstone remains authoritative even after generic discard removes the proposal. Native account deletion and shutdown inspect these owners. Full wallet reset, account switching, navigation and background use the application drains described above; complete app E2E remains required.
 
 Sixteen native owner regressions use real SQLite and scanned public synthetic notes, the production proposer/PCZT builder, actual bounded QR exchange, independent signature checks, real proof/extraction, concurrent discard/claim, exact cancellation, original expiry/rollback, response replay, aborted asynchronous tasks, account/file replacement, cleanup faults and shutdown. Live expiry lookup cancellation uses only an owned loopback listener. Synthetic activation/chain-tip inputs do not establish named-chain submission.
 
 Stored request/response/proven buffers and cached primary QR strings are zeroizing. QR encoding, decoded protocol objects and returned frames still create temporary ordinary-heap copies of recipient/amount/memo metadata; no spending secret is present. This residual belongs in the full privacy audit, and these tests do not claim complete allocator/caller erasure.
 
-The native primitives grant no application availability. Global Offline operation gates remain closed. A dedicated application path must wire exact lifecycle drains, ordinary APIs/services/routes and durable result adoption/ACK before transaction execution is accepted. Expanded profiles remain unavailable.
+The native primitives grant no generic application availability. Global Offline operation gates remain closed; the dedicated ordinary path applies its own exact lifecycle, account/profile and durable adoption/ACK policy. Expanded profiles remain unavailable. Component evidence does not establish complete app execution.
 
 The separate Flutter lane requires the pinned Flutter SDK and cached locked dependencies. Run `fvm flutter pub get --offline` and `fvm flutter analyze --no-pub`, then the account model/bootstrap/recovery, send, payment-link, migration, swap and voting regressions. Every mobile-targeted test invocation uses `--tags mobile --run-skipped --dart-define=VIZOR_FORM_FACTOR=mobile`. Source checks and widget tests do not establish camera, simulator app flows or physical acceptance.
 
