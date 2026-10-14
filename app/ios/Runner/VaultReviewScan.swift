@@ -244,6 +244,20 @@ final class IOSVaultReviewScan {
     return current.profile
   }
 
+  func parseTransactionApproval(_ arguments: Any?) -> IOSVaultReviewApproval? {
+    precondition(Thread.isMainThread)
+    guard let source = arguments as? [String: Any], let handle = source["handle"] as? String,
+          let profile = profile(for: handle) else { return nil }
+    // The shared transaction route has no caller-selected profile. Bind it to
+    // the exact native owner and keep the disjoint batch route explicit.
+    switch profile {
+    case .ordinary, .multipleRecipientV1:
+      return IOSVaultReviewApproval.parse(arguments, profile: profile)
+    case .independentTransactionBatchV1:
+      return nil
+    }
+  }
+
   func storageOwner(for handle: String) -> IOSVaultStorageGate.Owner? {
     guard let current = operation, current.hex == handle, current.phase != .retiring,
           current.storageOwner.isCurrent else { return nil }

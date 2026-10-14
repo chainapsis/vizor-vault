@@ -449,7 +449,7 @@ open class MainActivity : FlutterActivity() {
                         }
                     }
                     "approveVaultReview" -> {
-                        val approval = VaultReviewApproval.parse(call.arguments)
+                        val approval = reviewScans.parseTransactionApproval(call.arguments)
                         if (approval == null) result.error("invalid_argument", "Invalid review approval.", null)
                         else reviewScans.approve(approval) { completion ->
                             completion.fold({ display ->

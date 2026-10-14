@@ -2757,6 +2757,77 @@ final class VaultTests: XCTestCase {
     XCTAssertNil(IOSVaultReviewApproval.parse(missing))
   }
 
+  func testTransactionApprovalUsesTheStoredOrdinaryOrMultipleOwnerProfileOnly() {
+    for profile in [IOSVaultReviewProfile.ordinary, .multipleRecipientV1] {
+      let sessions = FaultVaultSessions()
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+        testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+      let registry = IOSCameraAdmissionRegistry()
+      let owner = reviewOwner(coordinator, registry: registry, sessions: sessions)
+      onMain { coordinator.didBecomeActive() }
+      create(coordinator)
+      let id = String(repeating: "ab", count: 32)
+      let handle = startReview(owner, id: id, profile: profile)!
+      let fields: [String: Any] = ["version": 1, "id": id, "handle": handle,
+        "requestDigest": String(repeating: "01", count: 32),
+        "reviewHash": String(repeating: "02", count: 32),
+        "effectHash": String(repeating: "03", count: 32)]
+
+      onMain {
+        XCTAssertNil(owner.parseTransactionApproval(
+          fields.merging(["handle": String(repeating: "ee", count: 32)]) { _, replacement in replacement }
+        ))
+        XCTAssertNil(owner.parseTransactionApproval(
+          fields.merging(["reviewHash": String(repeating: "f", count: 63)]) { _, replacement in replacement }
+        ))
+        let changedHash = owner.parseTransactionApproval(
+          fields.merging(["reviewHash": String(repeating: "ee", count: 32)]) { _, replacement in replacement }
+        )!
+        XCTAssertEqual(changedHash.binding.profile, profile)
+        changedHash.close()
+      }
+
+      let stale = expectation(description: "stored profile keeps stale id in the approval guard")
+      onMain {
+        let approval = owner.parseTransactionApproval(
+          fields.merging(["id": String(repeating: "ee", count: 32)]) { _, replacement in replacement }
+        )!
+        XCTAssertEqual(approval.binding.profile, profile)
+        owner.approve(approval) { XCTAssertEqual($0.failure, .cancelled); stale.fulfill() }
+      }
+      wait(for: [stale], timeout: 8)
+
+      let current = expectation(description: "stored profile reaches the current owner guard")
+      onMain {
+        let approval = owner.parseTransactionApproval(fields)!
+        XCTAssertEqual(approval.binding.profile, profile)
+        owner.approve(approval) { XCTAssertEqual($0.failure, .busy); current.fulfill() }
+      }
+      wait(for: [current], timeout: 8)
+      onMain { XCTAssertTrue(owner.cancel(id: id)) }
+      acknowledgeReview(owner, id: id)
+    }
+
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    let registry = IOSCameraAdmissionRegistry()
+    let owner = reviewOwner(coordinator, registry: registry, sessions: sessions)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    let id = String(repeating: "ab", count: 32)
+    let handle = startReview(owner, id: id, profile: .independentTransactionBatchV1)!
+    let generic: [String: Any] = ["version": 1, "id": id, "handle": handle,
+      "requestDigest": String(repeating: "01", count: 32),
+      "reviewHash": String(repeating: "02", count: 32),
+      "effectHash": String(repeating: "03", count: 32)]
+    onMain {
+      XCTAssertNil(owner.parseTransactionApproval(generic))
+      XCTAssertTrue(owner.cancel(id: id))
+    }
+    acknowledgeReview(owner, id: id)
+  }
+
   func testStaleApprovalPreservesReviewAndEveryCurrentBindingMismatchPreventsRead() {
     for field in ["id", "handle", "requestDigest", "reviewHash", "effectHash"] {
       let keychain = SyntheticVaultKeychain()
@@ -4076,10 +4147,18 @@ final class VaultTests: XCTestCase {
       clearCamera: { registry.clearHandle($0)?() }, cancelNative: sessions.cancelHandle, revoke: revoke)
   }
 
-  private func startReview(_ owner: IOSVaultReviewScan, id: String) -> String? {
+  private func startReview(
+    _ owner: IOSVaultReviewScan,
+    id: String,
+    profile: IOSVaultReviewProfile = .ordinary
+  ) -> String? {
     let done = expectation(description: "protected scan reaches its native camera owner")
     var handle: String?
-    onMain { owner.start(id: id) { result in XCTAssertNil(result.failure); handle = try? result.get(); done.fulfill() } }
+    onMain {
+      owner.start(id: id, profile: profile) { result in
+        XCTAssertNil(result.failure); handle = try? result.get(); done.fulfill()
+      }
+    }
     wait(for: [done], timeout: 8)
     return handle
   }

@@ -198,6 +198,20 @@ internal class AndroidVaultReviewScan(
     fun profileForHandle(handle: String): VaultReviewProfile? =
         operation?.takeIf { it.hex == handle }?.profile
 
+    fun parseTransactionApproval(arguments: Any?): VaultReviewApproval? {
+        scheduler.requireMain()
+        val source = arguments as? Map<*, *> ?: return null
+        val handle = source["handle"] as? String ?: return null
+        val profile = profileForHandle(handle) ?: return null
+        // The shared transaction route has no caller-selected profile. Bind it
+        // to the exact native owner and keep the disjoint batch route explicit.
+        return when (profile) {
+            VaultReviewProfile.ORDINARY, VaultReviewProfile.MULTIPLE_RECIPIENT_V1 ->
+                VaultReviewApproval.parse(arguments, profile)
+            VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1 -> null
+        }
+    }
+
     // Candidate fields select the exact displayed review; only the retained
     // native binding can enter custody. Every approval is consumed once.
     fun approve(approval: VaultReviewApproval, completion: (Result<ByteArray?>) -> Unit) {

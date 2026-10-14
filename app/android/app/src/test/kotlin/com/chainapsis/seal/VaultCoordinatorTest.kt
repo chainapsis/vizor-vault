@@ -641,17 +641,65 @@ class VaultCoordinatorTest {
         }
     }
 
-    private fun reviewed(f: Fixture, id: String = "ab".repeat(32)): Map<String, Any> {
+    private fun reviewed(
+        f: Fixture,
+        id: String = "ab".repeat(32),
+        profile: VaultReviewProfile = VaultReviewProfile.ORDINARY,
+    ): Map<String, Any> {
         f.existingVault()
         var opened: String? = null
-        f.reviewScans.start(id) { opened = it.getOrThrow() }
+        f.reviewScans.start(id, profile) { opened = it.getOrThrow() }
         f.scheduler.drain()
         f.success()
         val handle = opened!!
         val camera = f.cameras.reserve(1, handle)!!
-        assertTrue(f.reviewScans.completeReview(handle, reviewBinding(handle)) { f.cameras.complete(camera) })
+        assertTrue(f.reviewScans.completeReview(handle, reviewBinding(handle, profile)) { f.cameras.complete(camera) })
         return mapOf("version" to 1, "id" to id, "handle" to handle,
             "requestDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32), "effectHash" to "03".repeat(32))
+    }
+
+    @Test fun transactionApprovalUsesTheStoredOrdinaryOrMultipleOwnerProfileOnly() {
+        for (profile in listOf(VaultReviewProfile.ORDINARY, VaultReviewProfile.MULTIPLE_RECIPIENT_V1)) {
+            val f = fixture()
+            val fields = reviewed(f, profile = profile)
+            assertNull(f.reviewScans.parseTransactionApproval(fields + ("handle" to "ee".repeat(32))))
+            assertNull(f.reviewScans.parseTransactionApproval(fields + ("reviewHash" to "f".repeat(63))))
+            f.reviewScans.parseTransactionApproval(fields + ("reviewHash" to "ee".repeat(32)))!!.also {
+                assertEquals(profile, it.profile)
+                it.close()
+            }
+
+            val staleId = f.reviewScans.parseTransactionApproval(fields + ("id" to "ee".repeat(32)))!!
+            assertEquals(profile, staleId.profile)
+            f.reviewScans.approve(staleId) {
+                assertEquals(VaultFailureCode.CANCELLED, (it.exceptionOrNull() as VaultFailure).code)
+            }
+            assertTrue(f.reviewScans.hasOwner)
+
+            val approval = f.reviewScans.parseTransactionApproval(fields)!!
+            assertEquals(profile, approval.profile)
+            f.reviewScans.approve(approval, f.results::add)
+            f.scheduler.drain()
+            f.success()
+            assertTrue(f.results.single().isSuccess)
+            assertTrue(f.reviewScans.cancel(fields["id"] as String))
+            acknowledgeReview(f, fields["id"] as String)
+        }
+
+        val batch = fixture()
+        batch.existingVault()
+        val id = "ab".repeat(32)
+        var handle: String? = null
+        batch.reviewScans.start(id, VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1) {
+            handle = it.getOrThrow()
+        }
+        batch.scheduler.drain()
+        batch.success()
+        val generic = mapOf<String, Any>("version" to 1, "id" to id, "handle" to handle!!,
+            "requestDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32), "effectHash" to "03".repeat(32))
+        assertNull(batch.reviewScans.parseTransactionApproval(generic))
+        assertTrue(batch.reviewScans.cancel(id))
+        acknowledgeReview(batch, id)
     }
 
     @Test fun approvalParserRequiresExactVersionIdentityAndBindings() {
@@ -975,10 +1023,22 @@ class VaultCoordinatorTest {
         }
     }
 
-    private fun reviewBinding(handle: String) = VaultReviewBinding.fromCompleted(mapOf(
-        "ok" to true, "handle" to handle, "review" to emptyMap<String, Any>(),
-        "requestDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32), "effectHash" to "03".repeat(32),
-    ), handle)!!
+    private fun reviewBinding(
+        handle: String,
+        profile: VaultReviewProfile = VaultReviewProfile.ORDINARY,
+    ): VaultReviewBinding {
+        val ordinary = mapOf<String, Any>("ok" to true, "handle" to handle, "review" to emptyMap<String, Any>(),
+            "requestDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32), "effectHash" to "03".repeat(32))
+        val fields = when (profile) {
+            VaultReviewProfile.ORDINARY -> ordinary
+            VaultReviewProfile.MULTIPLE_RECIPIENT_V1 -> ordinary + ("profile" to profile.wireName)
+            VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1 -> mapOf(
+                "ok" to true, "handle" to handle, "review" to emptyMap<String, Any>(),
+                "profile" to profile.wireName, "batchDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32),
+            )
+        }
+        return VaultReviewBinding.fromCompleted(fields, handle, profile)!!
+    }
 
     @Test fun reviewScanStartIdentityRemainsExactAndCarriesNoAuthority() {
         val id = "ab".repeat(32)

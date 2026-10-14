@@ -653,7 +653,7 @@ final class NativeBridge {
         }
       }
     case "approveVaultReview":
-      guard let approval = IOSVaultReviewApproval.parse(call.arguments) else {
+      guard let approval = reviewScans.parseTransactionApproval(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid review approval.")); return
       }
       reviewScans.approve(approval) { completion in
