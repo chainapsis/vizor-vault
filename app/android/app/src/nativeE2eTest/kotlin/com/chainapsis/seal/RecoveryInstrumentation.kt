@@ -30,10 +30,18 @@ class RecoveryInstrumentation : Instrumentation() {
         super.onCreate(arguments)
         val lane = arguments?.getString("lane")
         appFlow = lane == "app"
-        multipleRecipient = arguments?.getString("profile") == "multiple_recipient_v1"
-        independentBatch = arguments?.getString("profile") == "independent_transaction_batch_v1"
+        val requestedProfile = arguments?.getString("profile")
+        check(
+            requestedProfile == null || requestedProfile in setOf(
+                "multiple_recipient_v1",
+                "independent_transaction_batch_v1",
+            ),
+        ) { "Unsupported excluded profile" }
+        multipleRecipient = requestedProfile == "multiple_recipient_v1"
+        independentBatch = requestedProfile == "independent_transaction_batch_v1"
         check(!(multipleRecipient && independentBatch))
-        check((!multipleRecipient && !independentBatch) || appFlow)
+        check(!independentBatch || appFlow)
+        check(!multipleRecipient || appFlow || lane == "two-app")
         if (lane == "two-app") {
             twoAppNamespace = arguments.getString("namespace")
                 ?: error("Two-app lane requires an explicit namespace")
@@ -45,7 +53,15 @@ class RecoveryInstrumentation : Instrumentation() {
         val report = Bundle()
         try {
             twoAppNamespace?.let { namespace ->
-                runTwoAppSigning(namespace, report)
+                runTwoAppSigning(
+                    namespace,
+                    if (multipleRecipient) {
+                        TwoAppSigningProfile.MULTIPLE_RECIPIENT
+                    } else {
+                        TwoAppSigningProfile.ORDINARY
+                    },
+                    report,
+                )
                 return
             }
             if (appFlow) {
@@ -208,9 +224,13 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
-    private fun runTwoAppSigning(namespace: String, report: Bundle) {
+    private fun runTwoAppSigning(
+        namespace: String,
+        profile: TwoAppSigningProfile,
+        report: Bundle,
+    ) {
         check(targetContext.packageName == "com.chainapsis.seal.e2e")
-        val contract = TwoAppSigningContract.open(targetContext.filesDir.toPath(), namespace)
+        val contract = TwoAppSigningContract.open(targetContext.filesDir.toPath(), namespace, profile)
         contract.reset()
         val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
         Files.deleteIfExists(root.resolve("vault/vault.bin"))
@@ -222,11 +242,19 @@ class RecoveryInstrumentation : Instrumentation() {
         val activity = startActivitySync(
             Intent(targetContext, E2EMainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra("sealTwoAppNamespace", namespace),
+                .putExtra("sealTwoAppNamespace", namespace)
+                .putExtra(
+                    "sealMultipleRecipient",
+                    profile == TwoAppSigningProfile.MULTIPLE_RECIPIENT,
+                ),
         ) as E2EMainActivity
         currentActivity = activity
         waitForIdleSync()
         check(activity.intent.getStringExtra("sealTwoAppNamespace") == namespace)
+        check(
+            activity.intent.getBooleanExtra("sealMultipleRecipient", false) ==
+                (profile == TwoAppSigningProfile.MULTIPLE_RECIPIENT),
+        )
         fun publish(
             state: String,
             responseBytes: Int? = null,
@@ -268,9 +296,18 @@ class RecoveryInstrumentation : Instrumentation() {
         scrollFlutterToTop()
         clickFlutter("Scan signing request")
         awaitFlutter("Review before you sign")
+        if (profile == TwoAppSigningProfile.MULTIPLE_RECIPIENT) {
+            clickFlutter("Multiple recipients")
+        }
         clickFlutter("Start scan")
         allow(activity)
-        awaitFlutter("Review payment")
+        awaitFlutter(
+            if (profile == TwoAppSigningProfile.MULTIPLE_RECIPIENT) {
+                "Review recipients"
+            } else {
+                "Review payment"
+            },
+        )
         await {
             activity.requestCaptures.snapshot().let { captures ->
                 captures.length() == 1 && captures.getJSONObject(0).has("final")
@@ -325,6 +362,7 @@ class RecoveryInstrumentation : Instrumentation() {
         publish("complete", responseBytes = responseSize, responseSha256 = responseSha256)
         activity.twoAppRequestFrames = null
         report.putString("twoAppNamespace", namespace)
+        profile.wireId?.let { report.putString("twoAppProfile", it) }
         report.putString("twoAppResponseSha256", responseSha256)
         report.putBoolean("twoAppComplete", true)
         finish(Activity.RESULT_OK, report)

@@ -7,7 +7,9 @@ use seal_core::{
 use seal_protocol::{Message, UrReassembler};
 use seal_test_host::{
     finalization::verify_and_finalize,
-    native_vault_multiple_recipient_fixture::write_public_native_vault_fixture,
+    native_vault_multiple_recipient_fixture::{
+        verify_dynamic_captured_response, write_public_native_vault_fixture,
+    },
 };
 use zcash_primitives::transaction::Transaction;
 use zcash_protocol::consensus::BranchId;
@@ -70,6 +72,41 @@ fn public_native_vault_fixture_matches_account_and_finalizes_its_original_pczt()
     .unwrap();
     assert_eq!(finalized.txid, *stored_transaction.txid().as_ref());
     assert_eq!(finalized.txid, *validated.effect_hash());
+    let proof_batch = destination.join("proof-pczt-batch.bin");
+    let proof = fs::read(destination.join("proven.pczt")).unwrap();
+    let mut batch = b"VLB1".to_vec();
+    batch.extend_from_slice(&1u32.to_le_bytes());
+    batch.extend_from_slice(&(proof.len() as u32).to_le_bytes());
+    batch.extend_from_slice(&proof);
+    fs::write(&proof_batch, batch).unwrap();
+    let receipt = verify_dynamic_captured_response(
+        &destination.join("account-export.cbor"),
+        &destination.join("request-frames.json"),
+        &proof_batch,
+        &destination.join("response.cbor"),
+    )
+    .unwrap();
+    assert_eq!(receipt["profile"], "multiple_recipient_v1");
+    assert_eq!(receipt["recipientCount"], 4);
+    assert_eq!(receipt["nativeTxid"], hex::encode(finalized.txid));
+    assert_eq!(
+        receipt["txid"],
+        hex::encode(finalized.txid.iter().rev().copied().collect::<Vec<_>>())
+    );
+
+    let tampered = destination.join("tampered-response.cbor");
+    let mut bytes = fs::read(destination.join("response.cbor")).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(&tampered, bytes).unwrap();
+    assert!(
+        verify_dynamic_captured_response(
+            &destination.join("account-export.cbor"),
+            &destination.join("request-frames.json"),
+            &proof_batch,
+            &tampered,
+        )
+        .is_err()
+    );
 
     let frames: serde_json::Value =
         serde_json::from_slice(&fs::read(destination.join("request-frames.json")).unwrap())
