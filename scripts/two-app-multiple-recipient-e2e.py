@@ -25,8 +25,8 @@ SIGNER_INSTRUMENTATION = (
 )
 COMPANION_BUNDLE = "com.keplr.vizor"
 FIXTURE_TEST = (
-    "wallet::sync::offline_multiple_recipient_app_fixture::"
-    "export_public_wallet_and_serve_loopback_lightwalletd"
+    "wallet::sync::offline_app_fixture::"
+    "export_public_multiple_recipient_wallet_and_serve_loopback_lightwalletd"
 )
 OWNER = "01a12dcd-51a3-7272-ae10-76b0e3f9cfe6"
 DEFAULT_RESOURCES = Path(
