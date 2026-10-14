@@ -107,6 +107,90 @@ class AndroidCompanionContractTest(unittest.TestCase):
                     changed, self.namespace, response_hash, fixture_url
                 )
 
+    def test_retained_synthetic_signer_evidence_stays_bound_after_completion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            response = root / "signer-response.cbor"
+            copied = root / "response.cbor"
+            payload = b"fresh synthetic signer response"
+            response.write_bytes(payload)
+            copied.write_bytes(payload)
+            response_hash = MODULE.hashlib.sha256(payload).hexdigest()
+            native = {"bytes": len(payload), "sha256": response_hash}
+
+            evidence = MODULE.validate_retained_signer_test_evidence(
+                response, copied, response_hash, native, dict(native)
+            )
+
+            self.assertEqual(
+                evidence,
+                {
+                    "classification": "synthetic-signer-test-evidence",
+                    "bytes": len(payload),
+                    "sha256": response_hash,
+                },
+            )
+
+    def test_retained_signer_evidence_rejects_tampering_and_changed_completion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            response = root / "signer-response.cbor"
+            copied = root / "response.cbor"
+            payload = b"fresh synthetic signer response"
+            response.write_bytes(payload)
+            copied.write_bytes(payload)
+            response_hash = MODULE.hashlib.sha256(payload).hexdigest()
+            native = {"bytes": len(payload), "sha256": response_hash}
+
+            response.write_bytes(b"tampered synthetic signer response")
+            with self.assertRaisesRegex(RuntimeError, "differs from"):
+                MODULE.validate_retained_signer_test_evidence(
+                    response, copied, response_hash, native, dict(native)
+                )
+            response.write_bytes(payload)
+            changed = {"bytes": len(payload), "sha256": "cd" * 32}
+            with self.assertRaisesRegex(RuntimeError, "completion changed"):
+                MODULE.validate_retained_signer_test_evidence(
+                    response, copied, response_hash, native, changed
+                )
+
+    def test_retained_signer_evidence_rejects_symlink_hardlink_and_oversize_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "target.cbor"
+            response = root / "signer-response.cbor"
+            copied = root / "response.cbor"
+            payload = b"fresh synthetic signer response"
+            target.write_bytes(payload)
+            response.symlink_to(target)
+            copied.write_bytes(payload)
+            response_hash = MODULE.hashlib.sha256(payload).hexdigest()
+            native = {"bytes": len(payload), "sha256": response_hash}
+            with self.assertRaisesRegex(RuntimeError, "missing or unsafe"):
+                MODULE.validate_retained_signer_test_evidence(
+                    response, copied, response_hash, native, dict(native)
+                )
+
+            response.unlink()
+            oversized = b"x" * (MODULE.SIGNER_TEST_EVIDENCE_LIMIT + 1)
+            response.write_bytes(oversized)
+            with self.assertRaisesRegex(RuntimeError, "bounded single-linked"):
+                MODULE.validate_retained_signer_test_evidence(
+                    response,
+                    copied,
+                    response_hash,
+                    native,
+                    dict(native),
+                )
+
+            response.unlink()
+            response.write_bytes(payload)
+            os.link(response, root / "second-link.cbor")
+            with self.assertRaisesRegex(RuntimeError, "bounded single-linked"):
+                MODULE.validate_retained_signer_test_evidence(
+                    response, copied, response_hash, native, dict(native)
+                )
+
     def test_reverse_listing_requires_one_exact_port_mapping(self):
         self.assertEqual(
             MODULE.validate_reverse_listing(

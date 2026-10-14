@@ -25,6 +25,7 @@ TEST = "RunnerAppUITests/AppFlowUITests/testNativeRecoveryAccountSigningAndRecei
 FIXTURE_TEST = "wallet::sync::offline_app_fixture::export_public_wallet_and_serve_loopback_lightwalletd"
 OWNER = "01a12dcd-51a3-7272-ae10-76b0e3f9cfe6"
 CLI_DIAGNOSTIC_LIMIT = 4096
+SIGNER_TEST_EVIDENCE_LIMIT = 1536
 
 
 def companion_build_command(defines: list[str]) -> list[str]:
@@ -133,6 +134,89 @@ def validate_receipt(value: dict, namespace: str, response_hash: str, fixture_ur
         )
     ):
         raise RuntimeError("Companion did not verify, adopt and ACK the exact transaction")
+
+
+def read_immutable_test_evidence(path: Path, maximum: int) -> bytes:
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as error:
+        raise RuntimeError("Signer test evidence is missing or unsafe") from error
+    try:
+        before = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or before.st_nlink != 1
+            or before.st_size <= 0
+            or before.st_size > maximum
+        ):
+            raise RuntimeError("Signer test evidence is not a bounded single-linked file")
+        data = b""
+        while len(data) <= maximum:
+            chunk = os.read(descriptor, min(64 * 1024, maximum + 1 - len(data)))
+            if not chunk:
+                break
+            data += chunk
+        after = os.fstat(descriptor)
+    finally:
+        os.close(descriptor)
+    try:
+        current = os.stat(path, follow_symlinks=False)
+    except OSError as error:
+        raise RuntimeError("Signer test evidence path changed during validation") from error
+
+    def identity(value: os.stat_result) -> tuple[int, ...]:
+        return (
+            value.st_dev,
+            value.st_ino,
+            value.st_mode,
+            value.st_nlink,
+            value.st_size,
+            value.st_mtime_ns,
+            value.st_ctime_ns,
+        )
+
+    if (
+        len(data) != before.st_size
+        or identity(before) != identity(after)
+        or identity(after) != identity(current)
+    ):
+        raise RuntimeError("Signer test evidence changed during validation")
+    return data
+
+
+def validate_retained_signer_test_evidence(
+    response: Path,
+    copied_response: Path,
+    expected_hash: str,
+    signed_native: dict,
+    completed_native: dict,
+) -> dict:
+    expected_size = signed_native.get("bytes")
+    completed_size = completed_native.get("bytes")
+    if (
+        type(expected_size) is not int
+        or type(completed_size) is not int
+        or not 1 <= expected_size <= SIGNER_TEST_EVIDENCE_LIMIT
+        or signed_native.get("sha256") != expected_hash
+        or completed_size != expected_size
+        or completed_native.get("sha256") != expected_hash
+    ):
+        raise RuntimeError("Signer completion changed the fresh native response binding")
+    retained = read_immutable_test_evidence(response, SIGNER_TEST_EVIDENCE_LIMIT)
+    copied = read_immutable_test_evidence(copied_response, SIGNER_TEST_EVIDENCE_LIMIT)
+    retained_hash = hashlib.sha256(retained).hexdigest()
+    if (
+        len(retained) != expected_size
+        or retained_hash != expected_hash
+        or copied != retained
+    ):
+        raise RuntimeError("Retained signer test evidence differs from the fresh native response")
+    return {
+        "classification": "synthetic-signer-test-evidence",
+        "bytes": len(retained),
+        "sha256": retained_hash,
+    }
 
 
 def validate_selected_android_device(
@@ -943,6 +1027,8 @@ class Run:
             "receipt.json", [signer, companion], timeout=max(0.1, receipt_deadline - time.monotonic())
         )
         validate_receipt(receipt, self.namespace, response_hash, fixture_url)
+        self.report["companionReceipt"] = receipt
+        self.save()
         atomic_json(
             signer_exchange / "handoff-complete.json",
             {"schema": "vizor.offline-ordinary-handoff-complete.v1", "syntheticOnly": True,
@@ -956,8 +1042,14 @@ class Run:
         self.envelope(completed, "seal.two-app.signer-result.v1")
         if completed.get("state") != "complete":
             raise RuntimeError("Signer cleanup did not return to locked Home")
-        if response.exists() or response.is_symlink():
-            raise RuntimeError("Signer retained the fresh native response after handoff")
+        self.report["signerTestEvidence"] = validate_retained_signer_test_evidence(
+            response,
+            self.output / "response.cbor",
+            response_hash,
+            signed.get("nativeResponse", {}),
+            completed.get("nativeResponse", {}),
+        )
+        self.save()
 
         atomic_bytes(self.fixture_stop, b"stop\n")
         if host.wait(timeout=15):
