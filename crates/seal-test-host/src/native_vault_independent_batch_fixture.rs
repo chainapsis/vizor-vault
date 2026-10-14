@@ -3,6 +3,7 @@
 use std::{fs, path::Path};
 
 use anyhow::{Result, ensure};
+use seal_core::AccountContext;
 use seal_protocol::{Message, UrFragmentEncoder};
 use serde_json::json;
 
@@ -122,5 +123,72 @@ pub fn write_public_native_vault_batch_fixture(destination: &Path) -> Result<()>
             "artifacts": hashes,
         }))?,
     )?;
+    Ok(())
+}
+
+/// Independently verifies a captured complete response against every exact
+/// original PCZT in the public fixture.
+pub fn verify_captured_response(fixture_directory: &Path, response_path: &Path) -> Result<()> {
+    let Message::AccountExport(account) =
+        Message::decode(&fs::read(fixture_directory.join("account-export.cbor"))?)?
+    else {
+        anyhow::bail!("fixture account export is invalid")
+    };
+    let Message::IndependentBatchRequest(request) =
+        Message::decode(&fs::read(fixture_directory.join("request.cbor"))?)?
+    else {
+        anyhow::bail!("fixture request is invalid")
+    };
+    let response_bytes = fs::read(response_path)?;
+    ensure!(
+        response_bytes.len() <= 1536,
+        "response exceeds mobile display bound"
+    );
+    let Message::IndependentBatchResponse(response) = Message::decode(&response_bytes)? else {
+        anyhow::bail!("captured message is not an independent batch response")
+    };
+    ensure!(
+        request.items.len() == response.items.len() && (2..=4).contains(&request.items.len()),
+        "captured batch is incomplete or outside the fixed item bound"
+    );
+    let context = AccountContext::from_ufvk(
+        account.network,
+        &account.canonical_ufvk,
+        account.account_commitment,
+    )?;
+    let validated = seal_core::independent_batch::validate_independent_batch_request(
+        seal_core::independent_batch::IndependentBatchPolicy::bounded_testnet(),
+        &request,
+        &context,
+    )?;
+    let originals = (0..request.items.len())
+        .map(|index| fs::read(fixture_directory.join(format!("item-{index}-proven.pczt"))))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    let original_refs = originals.iter().map(Vec::as_slice).collect::<Vec<_>>();
+    let finalized = verify_and_finalize_independent_batch(
+        &original_refs,
+        &request,
+        &response,
+        &account.canonical_ufvk,
+    )
+    .map_err(|error| anyhow::anyhow!("verify captured independent batch: {error}"))?;
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixture_directory.join("manifest.json"))?)?;
+    ensure!(
+        manifest["profile"] == "independent_transaction_batch_v1"
+            && manifest["item_count"] == request.items.len()
+            && manifest["batch_digest"] == hex::encode(request.batch_digest.as_bytes())
+            && manifest["review_hash"] == hex::encode(validated.review_hash()),
+        "captured response does not match the pinned fixture manifest"
+    );
+    println!(
+        "Verified captured independent-batch response against {} original proven PCZTs; txids={}",
+        finalized.len(),
+        finalized
+            .iter()
+            .map(|transaction| hex::encode(transaction.txid))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
     Ok(())
 }

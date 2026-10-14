@@ -825,6 +825,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Approve and sign")
         allow(activity)
         awaitFlutter("Signed response")
+        captureExpandedResponseQr(activity, report)
         val signed = activity.signedFixtureResponse ?: error("No fresh multiple-recipient response")
         check(signed.size in 1..1536)
         report.putString("flutterMultipleRecipientResponseHex", hex(signed))
@@ -853,8 +854,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Approve and sign")
         allow(activity)
         awaitFlutter("Signed response")
-        scrollFlutterToTop()
-        awaitFlutter("Signed response QR frame")
+        captureExpandedResponseQr(activity, report)
         val signed = activity.signedFixtureResponse ?: error("No fresh independent-batch response")
         check(signed.size in 1..1536)
         report.putString("flutterIndependentBatchResponseHex", hex(signed))
@@ -864,6 +864,64 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("Signed locally")
         clickFlutter("Back to home")
         awaitFlutter("Vault locked")
+    }
+
+    private fun captureExpandedResponseQr(activity: E2EMainActivity, report: Bundle) {
+        scrollFlutterToTop()
+        val labelPattern = Regex("Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with Vizor\\.")
+        fun current(): Pair<Int, Int>? {
+            val root = uiAutomation.rootInActiveWindow ?: return null
+            fun visit(node: AccessibilityNodeInfo): Pair<Int, Int>? {
+                val values = listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
+                for (value in values) {
+                    for (line in value.lineSequence()) {
+                        val match = labelPattern.matchEntire(line) ?: continue
+                        return match.groupValues[1].toInt() to match.groupValues[2].toInt()
+                    }
+                }
+                repeat(node.childCount) {
+                    node.getChild(it)?.let { child -> visit(child)?.let { found -> return found } }
+                }
+                return null
+            }
+            return visit(root)
+        }
+        await { current() != null }
+        val total = current()?.second ?: error("Missing signed response QR frame count")
+        check(total in 1..6)
+        if (total > 1) {
+            clickFlutter("Pause QR")
+            repeat(total) {
+                if (current()?.first == 1) return@repeat
+                clickFlutter("Next frame")
+                Thread.sleep(100)
+            }
+            check(current() == (1 to total))
+        }
+        mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+        try {
+            for (index in 1..total) {
+                awaitFlutter("Signed response QR frame $index of $total. Scan with Vizor.")
+                Thread.sleep(100)
+                val screen = publicScreenshot(qrPrefix = "ur:bytes/")
+                try {
+                    val output = ByteArrayOutputStream()
+                    check(screen.compress(Bitmap.CompressFormat.PNG, 100, output))
+                    val bytes = output.toByteArray()
+                    check(bytes.size in 1..8 * 1024 * 1024)
+                    val parts = Base64.encodeToString(bytes, Base64.NO_WRAP).chunked(32 * 1024)
+                    check(parts.size in 1..384)
+                    parts.forEachIndexed { part, value -> sendStatus(2, Bundle().apply {
+                        putString("expandedResponseQr${index}Part", "$part/${parts.size}:$value")
+                    }) }
+                } finally { screen.recycle() }
+                if (index < total) {
+                    clickFlutter("Next frame")
+                    await { current()?.first == index + 1 }
+                }
+            }
+        } finally { mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) } }
+        report.putInt("expandedResponseFrameCount", total)
     }
 
     private fun revealFlutter(label: String) {

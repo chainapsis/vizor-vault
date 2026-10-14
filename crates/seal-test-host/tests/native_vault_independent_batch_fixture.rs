@@ -3,7 +3,9 @@ use std::{fs, time::Duration};
 use seal_protocol::{Message, ReceiveStatus, UrReassembler};
 use seal_test_host::{
     independent_batch_fixture::verify_and_finalize_independent_batch,
-    native_vault_independent_batch_fixture::write_public_native_vault_batch_fixture,
+    native_vault_independent_batch_fixture::{
+        verify_captured_response, write_public_native_vault_batch_fixture,
+    },
 };
 use zcash_primitives::transaction::Transaction;
 use zcash_protocol::consensus::BranchId;
@@ -77,4 +79,17 @@ fn public_native_vault_batch_finalizes_every_original_pczt_as_one_complete_set()
         decoded.unwrap().encode().unwrap(),
         Message::IndependentBatchRequest(request).encode().unwrap()
     );
+
+    verify_captured_response(&destination, &destination.join("response.cbor")).unwrap();
+    let mut incomplete = response;
+    incomplete.items.pop();
+    let incomplete_path = temporary.path().join("incomplete-response.cbor");
+    fs::write(
+        &incomplete_path,
+        Message::IndependentBatchResponse(incomplete)
+            .encode()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(verify_captured_response(&destination, &incomplete_path).is_err());
 }

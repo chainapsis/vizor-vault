@@ -30,6 +30,11 @@ if enabled:
     shutil.copyfile(generated / "receive-qr-decoded.json", output / "receive-qr-decoded.json")
     shutil.copyfile(
         ROOT
+        / "crates/seal-mobile/test-fixtures/multiple-recipient-native-vault/request-frames.json",
+        output / "multiple-recipient-request-frames.json",
+    )
+    shutil.copyfile(
+        ROOT
         / "crates/seal-mobile/test-fixtures/independent-batch-native-vault/request-frames.json",
         output / "independent-batch-request-frames.json",
     )
