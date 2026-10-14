@@ -1,0 +1,248 @@
+// Separate diagnostic entry point: never imported by lib/main.dart.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+
+import '../ui/app_theme.dart';
+import '../ui/design_tokens.dart';
+import '../ui/haze_components.dart';
+import '../ui/vault_entry_transition.dart';
+import 'frame_window.dart';
+
+void main() {
+  if (kIsWeb || kReleaseMode) {
+    throw StateError('Use a native debug/profile diagnostic target.');
+  }
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(
+    MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: buildAppTheme(Brightness.light),
+      darkTheme: buildAppTheme(Brightness.dark),
+      home: const MotionProbe(),
+    ),
+  );
+}
+
+/// Measures the actual production transition around an inert public fixture.
+/// No vault/controller/native service, wallet data or persistence is involved.
+class MotionProbe extends StatefulWidget {
+  const MotionProbe({super.key});
+
+  @override
+  State<MotionProbe> createState() => _MotionProbeState();
+}
+
+class _MotionProbeState extends State<MotionProbe> with WidgetsBindingObserver {
+  final _transition = GlobalKey();
+  FrameWindow _window = FrameWindow();
+  Timer? _drain;
+  Timer? _watchdog;
+  int _serial = 0;
+  int _generation = 0;
+  bool _busy = false;
+  bool _sawReveal = false;
+  bool _reduce = false;
+  Map<String, Object?>? _report;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    SchedulerBinding.instance.addTimingsCallback(_timings);
+  }
+
+  void _timings(List<ui.FrameTiming> frames) {
+    if (_busy) _window.add(frames);
+  }
+
+  bool _hasReveal(Element root) {
+    if (root.widget.key == const ValueKey('vault-entry-reveal')) return true;
+    var found = false;
+    root.visitChildElements((child) {
+      if (!found) found = _hasReveal(child);
+    });
+    return found;
+  }
+
+  void _run() {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _sawReveal = false;
+      _window = FrameWindow();
+      _report = null;
+      _serial++;
+      _generation++;
+    });
+    final generation = _generation;
+    SchedulerBinding.instance.addPostFrameCallback((_) => _observe(generation));
+    _watchdog = Timer(const Duration(seconds: 5), () {
+      if (mounted && generation == _generation && _window.end == null) {
+        _closeWindow('observation-timeout');
+      }
+    });
+  }
+
+  void _observe(int generation) {
+    if (!mounted || generation != _generation || _window.end != null) return;
+    final raw =
+        SchedulerBinding.instance.currentSystemFrameTimeStamp.inMicroseconds;
+    _window.observe(raw);
+    final root = _transition.currentContext;
+    final present = root is Element && _hasReveal(root);
+    _sawReveal |= present;
+    if (!present) {
+      _closeWindow(_sawReveal ? 'reveal-hidden' : 'no-reveal');
+      return;
+    }
+    SchedulerBinding.instance.addPostFrameCallback((_) => _observe(generation));
+  }
+
+  void _closeWindow(String outcome) {
+    if (_window.end != null) return;
+    _window.end =
+        SchedulerBinding.instance.currentSystemFrameTimeStamp.inMicroseconds;
+    _watchdog?.cancel();
+    final generation = _generation;
+    // Allow batched engine timings to arrive; coverage remains explicit.
+    _drain = Timer(const Duration(milliseconds: 1500), () {
+      if (!mounted || generation != _generation) return;
+      final media = MediaQuery.of(context);
+      final result = <String, Object?>{
+        'schema': 'haze.motion-diagnostic.v1',
+        'syntheticOnly': true,
+        'realPersistedSetupExecuted': false,
+        'sourceRevision': const String.fromEnvironment(
+          'SEAL_CAPTURE_SOURCE_REVISION',
+          defaultValue: 'unspecified',
+        ),
+        'sourceRevisionProvided':
+            const String.fromEnvironment(
+              'SEAL_CAPTURE_SOURCE_REVISION',
+              defaultValue: 'unspecified',
+            ) !=
+            'unspecified',
+        'platform': defaultTargetPlatform.name,
+        'rendererMode': kProfileMode ? 'profile' : 'debug',
+        'brightness': Theme.of(context).brightness.name,
+        'logicalWidth': media.size.width,
+        'logicalHeight': media.size.height,
+        'devicePixelRatio': media.devicePixelRatio,
+        'textScaleAt16': media.textScaler.scale(16) / 16,
+        'reducedMotion':
+            _reduce || media.disableAnimations || media.accessibleNavigation,
+        'targetDurationMs': HazeMotion.paperReveal.inMilliseconds,
+        'outcome': outcome,
+        'revealObserved': _sawReveal,
+        'naturalCompletionVerified': false,
+        'observer':
+            'post-frame element traversal; observer overhead is present',
+        ..._window.summary(refreshRate: View.of(context).display.refreshRate),
+      };
+      // Numeric public-fixture diagnostics only, in this separate entry point.
+      debugPrint('HAZE_MOTION_METRICS ${jsonEncode(result)}');
+      setState(() {
+        _busy = false;
+        _report = result;
+      });
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_busy && state != AppLifecycleState.resumed) {
+      _closeWindow('interrupted');
+    }
+  }
+
+  @override
+  void dispose() {
+    _generation++;
+    _drain?.cancel();
+    _watchdog?.cancel();
+    SchedulerBinding.instance.removeTimingsCallback(_timings);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => MediaQuery(
+    data: MediaQuery.of(context).copyWith(
+      disableAnimations: _reduce || MediaQuery.of(context).disableAnimations,
+    ),
+    child: VaultEntryTransition(
+      key: _transition,
+      completionSerial: _serial,
+      child: Scaffold(
+        body: SafeArea(
+          child: HazePage(
+            child: ListView(
+              children: [
+                const Row(
+                  children: [
+                    HazeRoninMark(size: 28),
+                    SizedBox(width: 12),
+                    Text(
+                      'Haze',
+                      style: TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 24),
+                const Text('Public rendering fixture · no wallet'),
+                const Divider(height: 32),
+                HazeSurface(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Icon(Icons.qr_code_scanner, size: 48),
+                      const SizedBox(height: 24),
+                      Text(
+                        'Sign a payment',
+                        style: Theme.of(context).textTheme.headlineSmall,
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'This scene contains no keys, requests or native services.',
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 24),
+                const HazeSurface(
+                  child: Text('Account QR\nReceive address check'),
+                ),
+                const SizedBox(height: 24),
+                CheckboxListTile(
+                  value: _reduce,
+                  onChanged: _busy
+                      ? null
+                      : (value) => setState(() => _reduce = value!),
+                  title: const Text('Reduce motion for diagnostic'),
+                ),
+                FilledButton(
+                  onPressed: _busy ? null : _run,
+                  child: Text(
+                    _busy ? 'Collecting frame timings…' : 'Run paper reveal',
+                  ),
+                ),
+                if (_report != null) ...[
+                  const SizedBox(height: 16),
+                  Text(const JsonEncoder.withIndent('  ').convert(_report)),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
