@@ -23,15 +23,25 @@ class RecoveryInstrumentation : Instrumentation() {
     private var stage = "startup"
     private var currentActivity: E2EMainActivity? = null
     private var appFlow = false
+    private var twoAppNamespace: String? = null
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
-        appFlow = arguments?.getString("lane") == "app"
+        val lane = arguments?.getString("lane")
+        appFlow = lane == "app"
+        if (lane == "two-app") {
+            twoAppNamespace = arguments.getString("namespace")
+                ?: error("Two-app lane requires an explicit namespace")
+        }
         start()
     }
 
     override fun onStart() {
         val report = Bundle()
         try {
+            twoAppNamespace?.let { namespace ->
+                runTwoAppSigning(namespace, report)
+                return
+            }
             if (appFlow) {
                 check(targetContext.packageName == "com.chainapsis.seal.e2e")
                 val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
@@ -188,6 +198,131 @@ class RecoveryInstrumentation : Instrumentation() {
             report.putString("stream", "Native recovery component failed: ${error.javaClass.simpleName} ${(error as? VaultFailure)?.code?.name ?: ""} during $stage at ${location?.methodName}:${location?.lineNumber}; file ${currentActivity?.fileFailure ?: "none"}\n")
             finish(Activity.RESULT_CANCELED, report)
         }
+    }
+
+    private fun runTwoAppSigning(namespace: String, report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val contract = TwoAppSigningContract.open(targetContext.filesDir.toPath(), namespace)
+        contract.reset()
+        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
+        Files.deleteIfExists(root.resolve("vault/vault.bin"))
+        Files.deleteIfExists(root.resolve("vault/vault.expected"))
+        Files.deleteIfExists(root.resolve("key-marker"))
+        E2EVaultKeys.protectedReads.set(0)
+        E2EVaultKeys.creations.set(0)
+
+        val activity = startActivitySync(
+            Intent(targetContext, E2EMainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra("sealTwoAppNamespace", namespace),
+        ) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+        check(activity.intent.getStringExtra("sealTwoAppNamespace") == namespace)
+        fun publish(
+            state: String,
+            responseBytes: Int? = null,
+            responseSha256: String? = null,
+            failure: String? = null,
+        ) = contract.publishResult(
+            state,
+            activity.requestCaptures.snapshot(),
+            E2EVaultKeys.protectedReads.get(),
+            E2EVaultKeys.creations.get(),
+            responseBytes,
+            responseSha256,
+            failure,
+        )
+
+        stage = "two-app native restoration"
+        publish("awaiting_home")
+        verifyAppNavigation(activity)
+        enterAndConfirm(activity)
+        click(activity, "Protect vault")
+        allow(activity)
+        awaitFlutter("Vault locked")
+        mainNow { check(!activity.nativeVault.isBusy && activity.lastInventoryState == VaultInventoryState.LOCKED) }
+        check(E2EVaultKeys.creations.get() == 1)
+        publish("ready")
+        val readySeconds = contract.publishReady()
+
+        stage = "two-app dynamic request"
+        awaitTwoAppFile(120_000, contract::requestExists)
+        val request = try {
+            contract.readRequest(readySeconds)
+        } catch (_: Exception) {
+            publish("request_rejected", failure = "invalid_request")
+            error("Two-app request rejected")
+        }
+        activity.twoAppRequestFrames = request.frames
+        publish("request_accepted")
+
+        scrollFlutterToTop()
+        clickFlutter("Scan signing request")
+        awaitFlutter("Review before you sign")
+        clickFlutter("Start scan")
+        allow(activity)
+        awaitFlutter("Review payment")
+        await {
+            activity.requestCaptures.snapshot().let { captures ->
+                captures.length() == 1 && captures.getJSONObject(0).has("final")
+            }
+        }
+        publish("review_ready")
+
+        stage = "two-app protected signing"
+        clickFlutter("Approve and sign")
+        allow(activity)
+        awaitFlutter("Signed response")
+        scrollFlutterToTop()
+        awaitFlutter("Signed response QR frame 1 of 1. Scan with Vizor.")
+        val nativeResponse = activity.signedFixtureResponse?.copyOf()
+            ?: error("No fresh two-app native response")
+        check(nativeResponse.size in 1..1536)
+        val responseSize = nativeResponse.size
+        val responseSha256 = TwoAppSigningContract.sha256(nativeResponse)
+        val nativeResponseSeconds = publish("native_response", responseSize, responseSha256)
+        nativeResponse.fill(0)
+        activity.signedFixtureResponse?.fill(0)
+        activity.signedFixtureResponse = null
+
+        stage = "two-app handoff acknowledgement"
+        // Only this excluded synthetic lane permits the host orchestrator to
+        // capture the actual Flutter QR surface while the handoff is pending.
+        mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+        try {
+            publish("signed_response", responseSize, responseSha256)
+            awaitTwoAppFile(120_000, contract::handoffExists)
+            try {
+                contract.readHandoff(nativeResponseSeconds, responseSha256)
+            } catch (_: Exception) {
+                publish("handoff_rejected", responseSize, responseSha256, "invalid_handoff")
+                error("Two-app handoff rejected")
+            }
+        } finally {
+            mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+        }
+        publish("handoff_accepted", responseBytes = responseSize, responseSha256 = responseSha256)
+        clickFlutter("Vizor scanned it")
+        awaitFlutter("Signed locally")
+        check(flutterNode("Signed response QR frame 1 of 1. Scan with Vizor.") == null)
+        clickFlutter("Back to home")
+        awaitFlutter("Vault locked")
+        publish("complete", responseBytes = responseSize, responseSha256 = responseSha256)
+        activity.twoAppRequestFrames = null
+        report.putString("twoAppNamespace", namespace)
+        report.putString("twoAppResponseSha256", responseSha256)
+        report.putBoolean("twoAppComplete", true)
+        finish(Activity.RESULT_OK, report)
+    }
+
+    private fun awaitTwoAppFile(timeoutMilliseconds: Long, predicate: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMilliseconds
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (predicate()) return
+            Thread.sleep(100)
+        }
+        error("Two-app file deadline exceeded")
     }
 
     private fun verifyProtectedScanTransfer(activity: E2EMainActivity, account: ByteArray) {

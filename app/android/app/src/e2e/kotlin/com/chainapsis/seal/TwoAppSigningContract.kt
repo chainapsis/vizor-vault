@@ -1,0 +1,321 @@
+package com.chainapsis.seal
+
+import android.system.Os
+import android.system.OsConstants
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.security.MessageDigest
+import java.util.UUID
+
+internal data class TwoAppRequest(val frames: List<String>)
+
+internal class TwoAppResultLifecycle {
+    private var current: String? = null
+    private val transitions = mapOf(
+        null to setOf("awaiting_home"),
+        "awaiting_home" to setOf("ready"),
+        "ready" to setOf("request_accepted", "request_rejected"),
+        "request_accepted" to setOf("review_ready"),
+        "review_ready" to setOf("native_response"),
+        "native_response" to setOf("signed_response"),
+        "signed_response" to setOf("handoff_accepted", "handoff_rejected"),
+        "handoff_accepted" to setOf("complete"),
+    )
+
+    fun requireNext(next: String) {
+        require(next in transitions[current].orEmpty()) { "invalid_result_transition" }
+    }
+
+    fun commit(next: String) {
+        requireNext(next)
+        current = next
+    }
+}
+
+/** Test-only file handoff for the excluded Android E2E application ID. */
+internal class TwoAppSigningContract private constructor(
+    internal val namespace: String,
+    private val root: Path,
+) {
+    private val resultLifecycle = TwoAppResultLifecycle()
+    private data class Snapshot(
+        val device: Long,
+        val inode: Long,
+        val links: Long,
+        val size: Long,
+        val modifiedSeconds: Long,
+    )
+
+    companion object {
+        private val namespacePattern = Regex("^[a-f0-9]{16}$")
+        private val shaPattern = Regex("^[a-f0-9]{64}$")
+        private val urPattern = Regex("^ur:bytes/(?:[0-9]+-[0-9]+/)?[a-z]+$")
+        private const val MAX_REQUEST_BYTES = 96 * 1024L
+        private const val MAX_HANDOFF_BYTES = 4 * 1024L
+
+        fun open(filesDirectory: Path, namespace: String): TwoAppSigningContract {
+            require(namespacePattern.matches(namespace)) { "invalid_namespace" }
+            requirePrivateDirectory(filesDirectory)
+            val parent = filesDirectory.resolve("seal-two-app")
+            createPrivateDirectory(parent)
+            val root = parent.resolve(namespace)
+            createPrivateDirectory(root)
+            return TwoAppSigningContract(namespace, root)
+        }
+
+        internal fun validateFrames(frames: List<String>): List<String> {
+            require(frames.size in 1..128) { "invalid_frame_count" }
+            frames.forEach { frame ->
+                require(frame.length in 1..4096 && urPattern.matches(frame)) { "invalid_ur_frame" }
+                require(CameraFramePolicy.fragmentError(frame) == null) { "invalid_ur_frame" }
+            }
+            return frames.toList()
+        }
+
+        internal fun validateRequestEnvelope(
+            keys: Set<String>,
+            schema: Any?,
+            syntheticOnly: Any?,
+            expectedNamespace: String,
+            actualNamespace: Any?,
+            frames: List<String>,
+        ): TwoAppRequest {
+            require(keys == setOf("schema", "syntheticOnly", "namespace", "frames")) {
+                "invalid_request_fields"
+            }
+            require(schema == "vizor.offline-ordinary-request.v1") { "invalid_request_schema" }
+            require(syntheticOnly == true) { "invalid_synthetic_scope" }
+            require(actualNamespace == expectedNamespace) { "wrong_namespace" }
+            return TwoAppRequest(validateFrames(frames))
+        }
+
+        internal fun validateHandoffNamespaceAndHash(
+            expectedNamespace: String,
+            actualNamespace: String,
+            expectedSha256: String,
+            actualSha256: String,
+        ) {
+            require(actualNamespace == expectedNamespace) { "wrong_namespace" }
+            require(shaPattern.matches(actualSha256) && actualSha256 == expectedSha256) {
+                "wrong_response_hash"
+            }
+        }
+
+        internal fun validateHandoffEnvelope(
+            keys: Set<String>,
+            schema: Any?,
+            syntheticOnly: Any?,
+            expectedNamespace: String,
+            actualNamespace: Any?,
+            expectedSha256: String,
+            actualSha256: Any?,
+        ) {
+            require(keys == setOf("schema", "syntheticOnly", "namespace", "responseSha256")) {
+                "invalid_handoff_fields"
+            }
+            require(schema == "vizor.offline-ordinary-handoff-complete.v1") {
+                "invalid_handoff_schema"
+            }
+            require(syntheticOnly == true) { "invalid_synthetic_scope" }
+            validateHandoffNamespaceAndHash(
+                expectedNamespace,
+                actualNamespace as? String ?: error("invalid_namespace"),
+                expectedSha256,
+                actualSha256 as? String ?: error("invalid_response_hash"),
+            )
+        }
+
+        fun sha256(bytes: ByteArray): String =
+            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+        private fun createPrivateDirectory(path: Path) {
+            runCatching { Files.createDirectory(path) }.onFailure { error ->
+                if (!Files.isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) throw error
+            }
+            requirePrivateDirectory(path)
+        }
+
+        private fun requirePrivateDirectory(path: Path) {
+            val stat = Os.lstat(path.toString())
+            require(OsConstants.S_ISDIR(stat.st_mode) && stat.st_nlink >= 1) { "unsafe_directory" }
+        }
+    }
+
+    fun reset() {
+        listOf("request.json", "signer-ready.json", "result.json", "handoff-complete.json").forEach {
+            Files.deleteIfExists(root.resolve(it))
+        }
+    }
+
+    fun publishReady(): Long = atomicJson(
+        "signer-ready.json",
+        JSONObject()
+            .put("schema", "vizor.offline-ordinary-signer-ready.v1")
+            .put("syntheticOnly", true)
+            .put("namespace", namespace),
+    )
+
+    fun readRequest(notBeforeSeconds: Long): TwoAppRequest {
+        val bytes = stableRead("request.json", MAX_REQUEST_BYTES, notBeforeSeconds)
+        val value = try {
+            JSONObject(bytes.toString(Charsets.UTF_8))
+        } finally {
+            bytes.fill(0)
+        }
+        val array = value.get("frames") as? JSONArray ?: error("invalid_frames")
+        val frames = (0 until array.length()).map { index ->
+            array.get(index) as? String ?: error("invalid_frame")
+        }
+        return validateRequestEnvelope(
+            value.keys().asSequence().toSet(),
+            value.opt("schema"),
+            value.opt("syntheticOnly"),
+            namespace,
+            value.opt("namespace"),
+            frames,
+        )
+    }
+
+    fun readHandoff(notBeforeSeconds: Long, expectedSha256: String) {
+        val bytes = stableRead("handoff-complete.json", MAX_HANDOFF_BYTES, notBeforeSeconds)
+        val value = try {
+            JSONObject(bytes.toString(Charsets.UTF_8))
+        } finally {
+            bytes.fill(0)
+        }
+        validateHandoffEnvelope(
+            value.keys().asSequence().toSet(),
+            value.opt("schema"),
+            value.opt("syntheticOnly"),
+            namespace,
+            value.opt("namespace"),
+            expectedSha256,
+            value.opt("responseSha256"),
+        )
+    }
+
+    fun publishResult(
+        state: String,
+        captures: JSONArray,
+        protectedReads: Int,
+        nativeCreations: Int,
+        nativeResponseBytes: Int? = null,
+        nativeResponseSha256: String? = null,
+        failure: String? = null,
+    ): Long {
+        require(
+            state in setOf(
+                "ready",
+                "awaiting_home",
+                "request_accepted",
+                "request_rejected",
+                "review_ready",
+                "native_response",
+                "signed_response",
+                "handoff_accepted",
+                "handoff_rejected",
+                "complete",
+            ),
+        ) { "invalid_result_state" }
+        require((nativeResponseBytes == null) == (nativeResponseSha256 == null)) { "incomplete_native_response" }
+        val value = JSONObject()
+            .put("schema", "seal.two-app.signer-result.v1")
+            .put("syntheticOnly", true)
+            .put("namespace", namespace)
+            .put("state", state)
+            .put("captures", JSONArray(captures.toString()))
+            .put("protectedReads", protectedReads)
+            .put("nativeCreations", nativeCreations)
+        if (nativeResponseBytes != null) {
+            require(nativeResponseBytes in 1..1536 && shaPattern.matches(nativeResponseSha256!!)) {
+                "invalid_native_response"
+            }
+            value.put(
+                "nativeResponse",
+                JSONObject().put("bytes", nativeResponseBytes).put("sha256", nativeResponseSha256),
+            )
+        }
+        failure?.let { value.put("failure", it.take(64)) }
+        resultLifecycle.requireNext(state)
+        val timestamp = atomicJson("result.json", value)
+        resultLifecycle.commit(state)
+        return timestamp
+    }
+
+    private fun stableRead(name: String, maximumBytes: Long, notBeforeSeconds: Long): ByteArray {
+        val path = root.resolve(name)
+        val before = snapshot(path)
+        require(before.size in 1..maximumBytes && before.modifiedSeconds >= notBeforeSeconds) { "stale_or_oversized_$name" }
+        fun readOnce(): ByteArray = Files.newInputStream(path, StandardOpenOption.READ).use { input ->
+            val output = ByteArrayOutputStream(minOf(before.size, maximumBytes).toInt())
+            val chunk = ByteArray(4096)
+            while (true) {
+                val count = input.read(chunk)
+                if (count < 0) break
+                require(output.size().toLong() + count <= maximumBytes) { "oversized_$name" }
+                output.write(chunk, 0, count)
+            }
+            chunk.fill(0)
+            output.toByteArray()
+        }
+        val first = readOnce()
+        val middle = snapshot(path)
+        val second = readOnce()
+        val after = snapshot(path)
+        try {
+            require(before == middle && middle == after && first.contentEquals(second)) { "changed_$name" }
+            return first
+        } catch (error: Throwable) {
+            first.fill(0)
+            throw error
+        } finally {
+            second.fill(0)
+        }
+    }
+
+    fun requestExists(): Boolean = Files.exists(root.resolve("request.json"), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+
+    fun handoffExists(): Boolean =
+        Files.exists(root.resolve("handoff-complete.json"), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+
+    private fun snapshot(path: Path): Snapshot {
+        val stat = Os.lstat(path.toString())
+        require(OsConstants.S_ISREG(stat.st_mode) && stat.st_nlink == 1L) { "unsafe_${path.fileName}" }
+        return Snapshot(stat.st_dev, stat.st_ino, stat.st_nlink, stat.st_size, stat.st_mtime)
+    }
+
+    private fun atomicJson(name: String, value: JSONObject): Long {
+        val target = root.resolve(name)
+        val temporary = root.resolve(".$name.${UUID.randomUUID()}.tmp")
+        val bytes = (value.toString() + "\n").encodeToByteArray()
+        try {
+            FileChannel.open(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { channel ->
+                val buffer = ByteBuffer.wrap(bytes)
+                while (buffer.hasRemaining()) channel.write(buffer)
+                channel.force(true)
+            }
+            try {
+                Files.move(
+                    temporary,
+                    target,
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                error("atomic_move_unavailable")
+            }
+            return snapshot(target).modifiedSeconds
+        } finally {
+            bytes.fill(0)
+            Files.deleteIfExists(temporary)
+        }
+    }
+}

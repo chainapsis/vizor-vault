@@ -89,15 +89,16 @@ internal class E2EReviewQrView(
     private val capture = if (admission.purpose == CameraPurpose.REQUEST_REVIEW) captures.begin(admission.handle) else -1
     private val addressInput = if (admission.purpose == CameraPurpose.RECEIVE_ADDRESS)
         activity.addressCaptures.begin(activity, admission.handle) else null
-    private val frames: List<String> = if (addressInput != null) emptyList() else activity.assets.open("native-vault/request-frames.json").use {
-        val bytes = it.readBytes()
-        check(bytes.size in 1..96 * 1024)
-        val array = JSONObject(bytes.toString(Charsets.UTF_8)).getJSONArray("frames")
-        check(array.length() in 1..128)
-        List(array.length()) { index -> array.getString(index).also { frame ->
-            check(frame.length in 1..2048 && CameraFramePolicy.fragmentError(frame) == null)
-        } }
-    }
+    private val frames: List<String> = if (addressInput != null) emptyList() else
+        activity.twoAppRequestFrames?.toList() ?: activity.assets.open("native-vault/request-frames.json").use {
+            val bytes = it.readBytes()
+            check(bytes.size in 1..96 * 1024)
+            val array = JSONObject(bytes.toString(Charsets.UTF_8)).getJSONArray("frames")
+            check(array.length() in 1..128)
+            List(array.length()) { index -> array.getString(index).also { frame ->
+                check(frame.length in 1..2048 && CameraFramePolicy.fragmentError(frame) == null)
+            } }
+        }
     private var started = false
     @Volatile private var closed = false
 
