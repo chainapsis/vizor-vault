@@ -36,22 +36,21 @@ DEFAULT_RESOURCES = Path(
 PROFILE = "multiple_recipient_v1"
 
 
-def pinned_gradle() -> Path:
-    properties = (ROOT / "app/android/gradle/wrapper/gradle-wrapper.properties").read_text()
-    match = re.search(r"^distributionUrl=.*?/([^/]+)\.zip$", properties, re.MULTILINE)
-    if match is None:
-        raise RuntimeError("Missing pinned Android Gradle distribution")
-    distribution = match.group(1)
-    version = re.fullmatch(r"gradle-([0-9.]+)-(?:all|bin)", distribution)
-    if version is None:
-        raise RuntimeError("Unsupported pinned Android Gradle distribution")
-    home = Path(os.environ.get("GRADLE_USER_HOME", Path.home() / ".gradle"))
-    matches = list((home / "wrapper/dists" / distribution).glob(
-        f"*/gradle-{version.group(1)}/bin/gradle"
-    ))
-    if len(matches) != 1 or not matches[0].is_file():
-        raise RuntimeError("Pinned Android Gradle runtime is unavailable")
-    return matches[0]
+def gradle_wrapper() -> Path:
+    android = ROOT / "app/android"
+    wrapper = android / "gradlew"
+    jar = android / "gradle/wrapper/gradle-wrapper.jar"
+    properties = (android / "gradle/wrapper/gradle-wrapper.properties").read_text()
+    expected_url = "distributionUrl=https\\://services.gradle.org/distributions/gradle-9.3.1-all.zip"
+    expected_sum = "distributionSha256Sum=17f277867f6914d61b1aa02efab1ba7bb439ad652ca485cd8ca6842fccec6e43"
+    if expected_url not in properties.splitlines() or expected_sum not in properties.splitlines():
+        raise RuntimeError("Gradle 9.3.1 distribution pin is missing")
+    actual_jar = hashlib.sha256(jar.read_bytes()).hexdigest() if jar.is_file() else None
+    if actual_jar != "b3a875ddc1f044746e1b1a55f645584505f4a10438c1afea9f15e92a7c42ec13":
+        raise RuntimeError("Gradle 9.3.1 Wrapper JAR checksum differs")
+    if not wrapper.is_file() or not os.access(wrapper, os.X_OK):
+        raise RuntimeError("Tracked Gradle Wrapper entrypoint is unavailable")
+    return wrapper
 
 
 def digest(path: Path) -> str:
@@ -466,7 +465,7 @@ class Run:
         if not self.host_verifier.is_file() or not self.profile_verifier.is_file():
             raise RuntimeError("Prebuilt response verifier is missing")
 
-        gradle = pinned_gradle()
+        gradle = gradle_wrapper()
         self.run(
             "signer-build",
             [

@@ -22,7 +22,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
 fi
 if [[ "$lane" == android || "$lane" == all ]]; then
   bash scripts/verify-g2.sh android
-  (cd app/android && ./gradlew :app:dependencies --configuration releaseRuntimeClasspath) > artifacts/qr-android-dependencies.log
+  (cd app/android && ./gradlew :app:dependencies --configuration inspectionRuntimeClasspath) > artifacts/qr-android-dependencies.log
   python3 scripts/check-camera-dependencies.py
 fi
 if [[ "$lane" == ios || "$lane" == all ]]; then

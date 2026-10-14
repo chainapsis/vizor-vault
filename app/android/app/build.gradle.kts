@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -6,6 +8,22 @@ plugins {
 }
 
 val nativeE2e = providers.gradleProperty("sealNativeE2e").map { it == "true" }.orElse(false)
+
+val releaseSigningPropertiesFile = rootProject.file("key.properties")
+val releaseSigningProperties = Properties().apply {
+    if (releaseSigningPropertiesFile.isFile) {
+        releaseSigningPropertiesFile.inputStream().use { load(it) }
+    }
+}
+val releaseSigningKeys = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+val releaseSigningValues = releaseSigningKeys.associateWith {
+    releaseSigningProperties.getProperty(it).orEmpty()
+}
+val releaseStoreFile = releaseSigningValues.getValue("storeFile")
+    .takeIf(String::isNotEmpty)
+    ?.let(rootProject::file)
+val releaseSigningInputsComplete =
+    releaseSigningValues.values.all(String::isNotEmpty) && releaseStoreFile?.isFile == true
 
 android {
     namespace = "com.chainapsis.seal"
@@ -34,16 +52,39 @@ android {
         }
     }
 
+    signingConfigs {
+        if (releaseSigningInputsComplete) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = releaseSigningValues.getValue("storePassword")
+                keyAlias = releaseSigningValues.getValue("keyAlias")
+                keyPassword = releaseSigningValues.getValue("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // Prototype inspection only. A production signing identity is not
-            // configured for this prototype.
-            signingConfig = signingConfigs.getByName("debug")
+            // Production release never falls back to the Android debug identity.
+            signingConfig = if (releaseSigningInputsComplete) {
+                signingConfigs.getByName("release")
+            } else {
+                null
+            }
+        }
+        create("inspection") {
+            initWith(getByName("release"))
+            // Artifact-only parity lane. It is intentionally unsigned and uses
+            // an identity that cannot be mistaken for the production package.
+            signingConfig = null
+            applicationIdSuffix = ".inspection"
+            versionNameSuffix = "-inspection"
+            matchingFallbacks += listOf("release")
         }
         create("e2e") {
             initWith(getByName("release"))
-            // Cross-APK instrumentation calls native controls directly. Keep
-            // those test-only entry points stable without changing Release.
+            // Installable synthetic test lane, isolated from production signing.
+            signingConfig = signingConfigs.getByName("debug")
             isDebuggable = true
             isMinifyEnabled = false
             isShrinkResources = false
@@ -56,6 +97,22 @@ android {
         testBuildType = "e2e"
         sourceSets.getByName("androidTest").java.srcDir("src/nativeE2eTest/kotlin")
     }
+}
+
+val requireProductionSigning by tasks.registering {
+    group = "verification"
+    description = "Fails production Release tasks when external signing inputs are unavailable."
+    doLast {
+        if (!releaseSigningInputsComplete) {
+            throw GradleException(
+                "Production release signing inputs are unavailable. " +
+                    "Provide the ignored app/android/key.properties file and its external keystore."
+            )
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn(requireProductionSigning)
 }
 
 // Flutter registers engine coordinates before custom build-type configuration.
@@ -164,10 +221,10 @@ flutter {
 }
 
 dependencies {
-    implementation("androidx.camera:camera-core:1.6.2")
-    implementation("androidx.camera:camera-camera2:1.6.2")
-    implementation("androidx.camera:camera-lifecycle:1.6.2")
-    implementation("androidx.camera:camera-view:1.6.2")
-    implementation("com.google.zxing:core:3.5.4")
+    implementation("androidx.camera:camera-core") { version { strictly("1.6.2") } }
+    implementation("androidx.camera:camera-camera2") { version { strictly("1.6.2") } }
+    implementation("androidx.camera:camera-lifecycle") { version { strictly("1.6.2") } }
+    implementation("androidx.camera:camera-view") { version { strictly("1.6.2") } }
+    implementation("com.google.zxing:core") { version { strictly("3.5.4") } }
     testImplementation("junit:junit:4.13.2")
 }

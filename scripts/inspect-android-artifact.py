@@ -13,16 +13,19 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_APK = ROOT / "app/build/app/outputs/flutter-apk/app-release.apk"
+DEFAULT_INSPECTION_APK = ROOT / "app/build/app/outputs/apk/inspection/app-inspection-unsigned.apk"
+DEFAULT_RELEASE_APK = ROOT / "app/build/app/outputs/flutter-apk/app-release.apk"
 DEFAULT_OUTPUT = ROOT / "artifacts/android-artifact.json"
-PACKAGE = "com.chainapsis.seal"
-SIGNATURE_PERMISSION = f"{PACKAGE}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
-EXPECTED_PERMISSIONS = {
-    "android.permission.CAMERA",
-    "android.permission.USE_BIOMETRIC",
-    "android.permission.HIDE_OVERLAY_WINDOWS",
-    SIGNATURE_PERMISSION,
-}
+BASE_PACKAGE = "com.chainapsis.seal"
+
+
+def expected_permissions(signature_permission):
+    return {
+        "android.permission.CAMERA",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.HIDE_OVERLAY_WINDOWS",
+        signature_permission,
+    }
 EXPECTED_LIBRARIES = {
     "lib/arm64-v8a/libapp.so",
     "lib/arm64-v8a/libflutter.so",
@@ -131,24 +134,113 @@ def excluded_domains(xmltree):
     return {domain for domain, path in pairs if path == "."}, len(pairs)
 
 
-def permission_declaration_is_signature(manifest_tree):
+def permission_declaration_is_signature(manifest_tree, signature_permission):
     blocks = re.findall(
         r"(?ms)^\s+E: permission\b.*?(?=^\s+E: (?:uses-permission|application|queries)\b|\Z)",
         manifest_tree,
     )
     return any(
-        f'="{SIGNATURE_PERMISSION}"' in block
+        f'="{signature_permission}"' in block
         and re.search(r"protectionLevel[^\n]*=0x0*2\b", block)
         for block in blocks
     )
 
 
+def assess_signing(profile, returncode, output, expected_certificate_sha256=None):
+    if profile == "inspection":
+        normalized = output.lower()
+        unsigned_markers = (
+            "no signatures found",
+            "no signers found",
+            "missing meta-inf/manifest.mf",
+        )
+        invalid_signature_markers = (
+            "digest did not verify",
+            "signature did not verify",
+            "failed to verify",
+            "malformed",
+            "signer #",
+        )
+        is_unsigned = (
+            returncode != 0
+            and "does not verify" in normalized
+            and any(marker in normalized for marker in unsigned_markers)
+            and not any(marker in normalized for marker in invalid_signature_markers)
+        )
+        return {
+            "valid": is_unsigned,
+            "verified": False,
+            "schemes": {},
+            "signerCount": 0,
+            "certificateDn": None,
+            "certificateSha256": None,
+            "developmentSigned": False,
+            "productionReleaseIdentityValidated": False,
+            "assessment": (
+                "Unsigned inspection artifact; no production release identity is claimed."
+                if is_unsigned else
+                "Inspection artifact is signed or its signature state is not unambiguously unsigned."
+            ),
+        }
+    expected = (expected_certificate_sha256 or "").lower()
+    if re.fullmatch(r"[0-9a-f]{64}", expected) is None:
+        raise ValueError("Release inspection requires an exact 64-hex expected certificate SHA-256.")
+    if returncode != 0:
+        return {
+            "valid": False,
+            "verified": False,
+            "schemes": {},
+            "signerCount": 0,
+            "certificateDn": None,
+            "certificateSha256": None,
+            "developmentSigned": False,
+            "productionReleaseIdentityValidated": False,
+            "assessment": "Production release signature did not verify.",
+        }
+    certificate_dn = match_one(r"^Signer #1 certificate DN: (.+)$", output, "certificate DN")
+    certificate_sha256 = match_one(
+        r"^Signer #1 certificate SHA-256 digest: ([0-9a-f]+)$", output,
+        "certificate SHA-256",
+    ).lower()
+    signer_count = int(match_one(r"^Number of signers: ([0-9]+)$", output, "signer count"))
+    schemes = {
+        match.group(1): match.group(2) == "true"
+        for match in re.finditer(
+            r"^Verified using (v[0-9.]+) scheme[^:]*: (true|false)$",
+            output,
+            re.MULTILINE,
+        )
+    }
+    development_signed = "CN=Android Debug" in certificate_dn
+    identity_valid = signer_count == 1 and not development_signed and certificate_sha256 == expected
+    return {
+        "valid": identity_valid,
+        "verified": True,
+        "schemes": schemes,
+        "signerCount": signer_count,
+        "certificateDn": certificate_dn,
+        "certificateSha256": certificate_sha256,
+        "developmentSigned": development_signed,
+        "productionReleaseIdentityValidated": identity_valid,
+        "assessment": (
+            "Production release signature and pinned publisher certificate verified."
+            if identity_valid else
+            "Signature exists, but the exact production publisher identity did not validate."
+        ),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--apk", default=str(DEFAULT_APK), help="release APK to inspect")
+    parser.add_argument("--profile", choices=("inspection", "release"), default="inspection")
+    parser.add_argument("--apk", help="APK to inspect; defaults to the selected profile output")
+    parser.add_argument("--expected-certificate-sha256")
     parser.add_argument("--output", default=str(DEFAULT_OUTPUT), help="JSON report path")
     args = parser.parse_args()
-    apk = resolve_from_root(args.apk)
+    if args.profile == "release" and args.expected_certificate_sha256 is None:
+        parser.error("--expected-certificate-sha256 is required for release inspection")
+    default_apk = DEFAULT_INSPECTION_APK if args.profile == "inspection" else DEFAULT_RELEASE_APK
+    apk = resolve_from_root(args.apk or default_apk)
     output = resolve_from_root(args.output)
     if not apk.is_file():
         raise RuntimeError(f"APK not found: {apk}")
@@ -162,7 +254,17 @@ def main():
     extraction_id, extraction_file = resource_file(resources, "xml/data_extraction_rules")
     backup_tree = run([aapt2, "dump", "xmltree", apk, "--file", backup_file])
     extraction_tree = run([aapt2, "dump", "xmltree", apk, "--file", extraction_file])
-    signing = run([apksigner, "verify", "--verbose", "--print-certs", apk])
+    signing_process = subprocess.run(
+        [apksigner, "verify", "--verbose", "--print-certs", apk],
+        text=True,
+        capture_output=True,
+    )
+    signing = assess_signing(
+        args.profile,
+        signing_process.returncode,
+        signing_process.stdout + signing_process.stderr,
+        args.expected_certificate_sha256,
+    )
 
     package = match_one(r"^package: name='([^']+)'", badging, "package name")
     minimum_sdk = int(match_one(r"^minSdkVersion:'([0-9]+)'", badging, "minimum SDK"))
@@ -196,30 +298,14 @@ def main():
     cloud_domains, cloud_count = excluded_domains(cloud_text)
     transfer_domains, transfer_count = excluded_domains(marker + transfer_text)
 
-    certificate_dn = match_one(r"^Signer #1 certificate DN: (.+)$", signing, "certificate DN")
-    certificate_sha256 = match_one(
-        r"^Signer #1 certificate SHA-256 digest: ([0-9a-f]+)$",
-        signing,
-        "certificate SHA-256",
-    )
-    signer_count = int(match_one(r"^Number of signers: ([0-9]+)$", signing, "signer count"))
-    schemes = {
-        match.group(1): match.group(2) == "true"
-        for match in re.finditer(
-            r"^Verified using (v[0-9.]+) scheme[^:]*: (true|false)$",
-            signing,
-            re.MULTILINE,
-        )
-    }
-    development_certificate = "CN=Android Debug" in certificate_dn
-
     def exact_exclusions(domains, count):
         return domains == BACKUP_DOMAINS and count == len(BACKUP_DOMAINS)
 
+    expected_package = BASE_PACKAGE + (".inspection" if args.profile == "inspection" else "")
+    signature_permission = f"{expected_package}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
     checks = {
-        "signature_verifies": True,
-        "one_development_signer": signer_count == 1 and development_certificate,
-        "package_is_seal": package == PACKAGE,
+        "signing_matches_profile": signing["valid"],
+        "package_matches_profile": package == expected_package,
         "minimum_sdk_is_30": minimum_sdk == 30,
         "backup_is_disabled": not allow_backup,
         "backup_resources_are_referenced": (
@@ -235,7 +321,7 @@ def main():
         "legacy_backup_excludes_all_domains": exact_exclusions(legacy_domains, legacy_count),
         "cloud_backup_excludes_all_domains": exact_exclusions(cloud_domains, cloud_count),
         "device_transfer_excludes_all_domains": exact_exclusions(transfer_domains, transfer_count),
-        "permissions_are_exact": set(permissions) == EXPECTED_PERMISSIONS,
+        "permissions_are_exact": set(permissions) == expected_permissions(signature_permission),
         "internet_bluetooth_nfc_microphone_permissions_are_absent": not any(
             permission in {
                 "android.permission.INTERNET",
@@ -246,7 +332,7 @@ def main():
             or "BLUETOOTH" in permission
             for permission in permissions
         ),
-        "app_permission_is_signature_protected": permission_declaration_is_signature(manifest_tree),
+        "app_permission_is_signature_protected": permission_declaration_is_signature(manifest_tree, signature_permission),
         "native_libraries_are_exact_arm64_set": set(libraries) == EXPECTED_LIBRARIES,
         "test_custody_components_are_absent": test_components_absent,
         "test_vault_fixtures_are_absent": test_assets_absent,
@@ -278,7 +364,7 @@ def main():
         },
         "permissions": {
             "uses": permissions,
-            "declaredAppPermission": SIGNATURE_PERMISSION,
+            "declaredAppPermission": signature_permission,
             "declaredAppPermissionProtection": "signature",
         },
         "nativeLibraries": {"abis": abis, "files": libraries},
@@ -287,28 +373,19 @@ def main():
             "cloudExcludedDomains": sorted(cloud_domains),
             "deviceTransferExcludedDomains": sorted(transfer_domains),
         },
-        "signing": {
-            "verified": checks["signature_verifies"],
-            "schemes": schemes,
-            "signerCount": signer_count,
-            "certificateDn": certificate_dn,
-            "certificateSha256": certificate_sha256,
-            "developmentSignedPrototype": development_certificate,
-            "productionReleaseIdentityValidated": False,
-            "assessment": "Development-signed prototype; this is not a production release identity.",
-        },
+        "signing": signing,
         "checks": checks,
         "limitations": [
             "Static APK inspection does not execute the app or prove runtime network or radio behavior.",
             "Manifest and backup-resource inspection does not validate OEM device-transfer behavior.",
-            "The development certificate establishes APK integrity only, not a production publisher identity.",
+            "The inspection profile is unsigned; release identity is accepted only against an explicit certificate SHA-256.",
             "No physical-device, Android Keystore, installation, or update behavior is validated here.",
         ],
     }
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     print(f"Android artifact inspection {status}: {artifact_path}")
-    print("Signing: verified development-signed prototype; production release identity not validated.")
+    print(f"Signing: {signing['assessment']}")
     print(f"Report: {output}")
     if status != "pass":
         failed = ", ".join(name for name, passed in checks.items() if not passed)
@@ -320,6 +397,6 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (OSError, RuntimeError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
         print(f"Android artifact inspection error: {error}", file=sys.stderr)
         sys.exit(2)

@@ -34,11 +34,10 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   )
 fi
 if [[ "$lane" == android || "$lane" == all ]]; then
+  (cd app && fvm flutter pub get --enforce-lockfile)
   bash scripts/build-mobile-native.sh android clippy
-  # Flutter creates ignored local.properties and wrapper files in a fresh checkout.
-  (cd app && fvm flutter build apk --release --target-platform android-arm64)
-  (cd app/android && ./gradlew testDebugUnitTest)
-  python3 scripts/inspect-android-artifact.py
+  (cd app/android && ./gradlew :app:assembleInspection testDebugUnitTest)
+  python3 scripts/inspect-android-artifact.py --profile inspection
 fi
 if [[ "$lane" == ios || "$lane" == all ]]; then
   (cd app && fvm flutter build ios --simulator --debug)
