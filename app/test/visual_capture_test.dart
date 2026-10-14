@@ -326,7 +326,7 @@ void main() {
             } else {
               await heldApproval.up();
               heldApproval = null;
-              await tester.pump();
+              await _renderStableFrame(tester);
               expect(controller.phase, RequestPhase.authorizing);
               expect(
                 find.byKey(const ValueKey('authorizing-approval-summary')),
