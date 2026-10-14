@@ -26,7 +26,7 @@ This specification defines observable acceptance requirements for the Android/iO
 | Native ordinary durable checkpoint | Exact native publication and application lost-reply recovery implemented | Required native SQL/COMMIT/deadline/family/foreign-file cases and both ordinary two-app software lanes through checkpoint/submission/adoption/ACK. Full grouped-profile and physical acceptance remain required |
 | Complete app signing E2E | Ordinary software vertical verified with synthetic custody | Both actual app lanes drive restoration, review, deliberate approval, fresh synthetic authentication, native signing, response QR and cleanup/handoff. Broader fault/profile/restart/rotation/private-companion acceptance remains incomplete |
 | Android emulator and iOS simulator signing acceptance | Ordinary synthetic software flow verified on both | Fresh app/test/installed-artifact evidence and independent response-pixel verification; real OS custody, camera sensor exchange and physical signing acceptance remain unverified |
-| Security and privacy audit closure | Repository source audit complete; full closure pending | The audit recorded one medium and five low findings at its frozen revision. The reachable QR allocation issue has a bounded fix and focused retests; remaining remediation, private-companion coverage and runtime/physical acceptance are separate requirements |
+| Security and privacy audit closure | Repository source audit complete; full closure pending | The audit recorded one medium and five low findings at its frozen revision. The reachable QR allocation and synthetic captured-response file reads have bounded fixes and focused retests; remaining remediation, private-companion coverage and runtime/physical acceptance are separate requirements |
 | Supported-device, offline distribution and update continuity | Unverified | Development APK and unsigned iOS artifact are build evidence only |
 
 Acceptance is recorded separately for Android and iOS. Shared code or a pass on one platform does not complete the other platform. Reports identify the exact source revision, build/profile, device model, OS/security patch, commands and observed result. Software-only evidence must be labeled accordingly.
@@ -88,8 +88,11 @@ allocation finding and five low findings. The allocation guard is fixed in
 `0fa0dff1dd676cecf9ec504018ceab4e5ef438a1`, with 29 protocol and 76 mobile tests
 passing, including ordinary-scan rejection and byte-identical ordinary vectors.
 The lower-priority TEX semantic findings remain behind their closed product
-profile. Synthetic verifier file bounds, Android build-byte verification and
-release signing identity still require remediation before full audit and
+profile. At `668fcf9`, all three synthetic captured-response verifiers consume
+at most 1,537 bytes and accept at most 1,536 bytes. Four focused integration
+tests and ten library tests pass; the reader regression measures actual
+consumption rather than only checking the returned error. Android build-byte
+verification and release signing identity still require remediation before full audit and
 release acceptance. The source audit does not cover the complete private
 companion or establish physical custody, runtime network, installation or
 update continuity.
@@ -123,12 +126,32 @@ preserve that protocol and custody path; the final application lanes verify
 fresh ordinary signatures and response pixels separately. Synthetic custody,
 decoded-camera injection and the loopback-chain boundary remain explicit.
 
-An isolated native debug/profile motion diagnostic renders the production
-entry transition around a public inert scene. The normal app does not import
-it, and it invokes no vault, authorization, camera or wallet service. Its bounded
-collector distinguishes missing, partial and complete observed timing windows.
-Native frame measurements and physical release-device performance remain
-pending; diagnostic availability and widget tests do not establish either.
+The complete iOS basic app lane passes again at
+`59fd87723cd4a5f9c56d4d7e9aab0617dc82e93e`, including independent fresh-response
+verification. Seven original onboarding captures come from its exact passing
+test: Welcome, preparation, observed protection, creation cancellation, blank
+native restoration, public-fixture backup confirmation and persisted locked
+Home. Newly generated recovery words are not captured.
+
+An isolated diagnostic at `d35fe02a70a44c6c76365e69a50900e4e78c476d`
+measures the production entry transition around a public inert scene on the
+iOS 27 Simulator in Debug mode. Light/OS `large` and dark/OS
+`accessibility-medium` each execute warm-up, two repeats and reduced motion.
+All eight windows have complete observed frame-number coverage. The dark
+large-text runtime reports an actual 16-point text scale of approximately
+1.647; this does not describe every font size or native recovery screen.
+Reduced motion observes no reveal and releases the public controls. Each
+selected test, installed app, source, test runner, original/injected manifest,
+result and exported attachments is bound to its recorded identity; both runs
+restore the owned Simulator's appearance and text category.
+
+The normal app does not import the diagnostic, and it invokes no vault,
+authorization, camera or wallet service. The bounded collector joins the
+engine's frame number exactly and retains missing/partial states. Debug
+simulation, observer overhead and an inert scene do not establish whole-app
+or physical release performance. No performance threshold is applied; native
+background interruption and real persisted-setup motion still have separate
+acceptance. Earlier timestamp-based measurements remain partial evidence.
 
 ## Supported transaction and trust contract
 
