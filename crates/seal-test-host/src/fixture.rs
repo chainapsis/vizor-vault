@@ -44,6 +44,7 @@ pub const EXTERNAL_VALUE: u64 = 200_000;
 pub const CHANGE_VALUE: u64 = 790_000;
 pub const FEE_VALUE: u64 = 10_000;
 pub const EXTERNAL_MEMO_TEXT: &str = "Seal G1 synthetic external memo";
+pub const INDEPENDENT_BATCH_EXTERNAL_VALUES: [u64; 3] = [200_000, 350_000, 100_000];
 pub const MULTIPLE_RECIPIENT_VALUES: [u64; 4] = [100_000, 110_000, 120_000, 130_000];
 pub const MULTIPLE_RECIPIENT_CHANGE_VALUE: u64 = 515_000;
 pub const MULTIPLE_RECIPIENT_FEE_VALUE: u64 = 25_000;
@@ -473,12 +474,67 @@ enum FixtureVariant {
     NonownedInput,
 }
 
+struct OrdinaryFixtureValues<'a> {
+    ordinal: u8,
+    external_value: u64,
+    change_value: u64,
+    memo_text: &'a str,
+}
+
 fn build_fixture_variant(variant: FixtureVariant, create_proof: bool) -> Result<FixtureBuild> {
-    build_for_seed(variant, create_proof, &SYNTHETIC_SENDER_SEED, false)
+    build_for_seed(
+        variant,
+        create_proof,
+        &SYNTHETIC_SENDER_SEED,
+        false,
+        OrdinaryFixtureValues {
+            ordinal: 0,
+            external_value: EXTERNAL_VALUE,
+            change_value: CHANGE_VALUE,
+            memo_text: EXTERNAL_MEMO_TEXT,
+        },
+    )
 }
 
 pub fn build_vault_fixture() -> Result<FixtureBuild> {
-    build_for_seed(FixtureVariant::Normal, true, &SYNTHETIC_VAULT_SEED, true)
+    build_for_seed(
+        FixtureVariant::Normal,
+        true,
+        &SYNTHETIC_VAULT_SEED,
+        true,
+        OrdinaryFixtureValues {
+            ordinal: 0,
+            external_value: EXTERNAL_VALUE,
+            change_value: CHANGE_VALUE,
+            memo_text: EXTERNAL_MEMO_TEXT,
+        },
+    )
+}
+
+/// Builds one ordinary transaction backed by its own synthetic note/nullifier.
+/// The ordinal changes note randomness, addresses and transaction randomness
+/// while retaining the same canonical account and ordinary transaction policy.
+pub fn build_independent_batch_item(ordinal: usize) -> Result<FixtureBuild> {
+    let external_value = *INDEPENDENT_BATCH_EXTERNAL_VALUES
+        .get(ordinal)
+        .context("independent batch fixture ordinal")?;
+    let change_value = INPUT_VALUE
+        .checked_sub(external_value)
+        .and_then(|value| value.checked_sub(FEE_VALUE))
+        .context("independent batch fixture amount conservation")?;
+    let memo = format!("Independent payment {}", ordinal + 1);
+    build_for_seed(
+        FixtureVariant::Normal,
+        true,
+        &SYNTHETIC_SENDER_SEED,
+        false,
+        OrdinaryFixtureValues {
+            ordinal: u8::try_from(ordinal).context("independent batch fixture ordinal")?,
+            external_value,
+            change_value,
+            memo_text: &memo,
+        },
+    )
 }
 
 /// Builds the public maximum-cap software vector for the separate bounded
@@ -761,7 +817,14 @@ fn build_for_seed(
     create_proof: bool,
     seed: &[u8],
     orchard_only: bool,
+    values: OrdinaryFixtureValues<'_>,
 ) -> Result<FixtureBuild> {
+    let OrdinaryFixtureValues {
+        ordinal,
+        external_value,
+        change_value,
+        memo_text,
+    } = values;
     let params = TEST_NETWORK;
     let coin_type = params.network_type().coin_type();
     ensure!(coin_type == 1, "synthetic test-network coin type changed");
@@ -784,7 +847,7 @@ fn build_for_seed(
     let sender_sk = orchard::keys::SpendingKey::from_zip32_seed(seed, coin_type, account)
         .map_err(|e| anyhow::anyhow!("derive synthetic sender key: {e:?}"))?;
     let sender_fvk = orchard::keys::FullViewingKey::from(&sender_sk);
-    let sender_address = sender_fvk.address_at(0u32, orchard::keys::Scope::External);
+    let sender_address = sender_fvk.address_at(u32::from(ordinal), orchard::keys::Scope::External);
     let sender_address_encoded =
         zcash_keys::address::UnifiedAddress::from_receivers(Some(sender_address), None, None)
             .expect("an Orchard receiver forms a unified address")
@@ -800,16 +863,18 @@ fn build_for_seed(
         sender_fvk.clone()
     };
     let spending_ivk = spending_fvk.to_ivk(orchard::keys::Scope::External);
-    let spending_address = spending_fvk.address_at(0u32, orchard::keys::Scope::External);
-    let recipient = recipient_fvk.address_at(7u32, orchard::keys::Scope::External);
+    let spending_address =
+        spending_fvk.address_at(u32::from(ordinal), orchard::keys::Scope::External);
+    let recipient =
+        recipient_fvk.address_at(7 + u32::from(ordinal), orchard::keys::Scope::External);
     let recipient_address_encoded =
         zcash_keys::address::UnifiedAddress::from_receivers(Some(recipient), None, None)
             .expect("an Orchard receiver forms a unified address")
             .encode(&params);
     let change_recipient = if variant == FixtureVariant::NonownedChange {
-        recipient_fvk.address_at(1u32, orchard::keys::Scope::Internal)
+        recipient_fvk.address_at(1 + u32::from(ordinal), orchard::keys::Scope::Internal)
     } else {
-        sender_fvk.address_at(1u32, orchard::keys::Scope::Internal)
+        sender_fvk.address_at(1 + u32::from(ordinal), orchard::keys::Scope::Internal)
     };
     let change_address_encoded =
         zcash_keys::address::UnifiedAddress::from_receivers(Some(change_recipient), None, None)
@@ -820,7 +885,7 @@ fn build_for_seed(
         "external recipient must be a distinct account"
     );
 
-    let mut note_rng = StdRng::from_seed([0x4e; 32]);
+    let mut note_rng = StdRng::from_seed([0x4e_u8.wrapping_add(ordinal); 32]);
     let note = {
         let version = orchard::bundle::BundleVersion::ironwood_v3();
         let mut builder = orchard::builder::Builder::new(
@@ -887,8 +952,8 @@ fn build_for_seed(
         .add_ironwood_output::<zip317::FeeError>(
             Some(sender_fvk.to_ovk(orchard::keys::Scope::External)),
             recipient,
-            Zatoshis::const_from_u64(EXTERNAL_VALUE),
-            MemoBytes::from_bytes(&padded_text_memo(EXTERNAL_MEMO_TEXT))
+            Zatoshis::const_from_u64(external_value),
+            MemoBytes::from_bytes(&padded_text_memo(memo_text))
                 .expect("synthetic memo has the required length"),
         )
         .map_err(|e| anyhow::anyhow!("add external Ironwood output: {e:?}"))?;
@@ -896,12 +961,12 @@ fn build_for_seed(
         .add_ironwood_output::<zip317::FeeError>(
             Some(sender_fvk.to_ovk(orchard::keys::Scope::Internal)),
             change_recipient,
-            Zatoshis::const_from_u64(CHANGE_VALUE),
+            Zatoshis::const_from_u64(change_value),
             MemoBytes::empty(),
         )
         .map_err(|e| anyhow::anyhow!("add Ironwood change output: {e:?}"))?;
 
-    let mut tx_rng = StdRng::from_seed([0x54; 32]);
+    let mut tx_rng = StdRng::from_seed([0x54_u8.wrapping_add(ordinal); 32]);
     let PcztResult {
         pczt_parts,
         ironwood_meta,
