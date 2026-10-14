@@ -126,6 +126,29 @@ void main() {
         );
         expect(find.text('Change output', skipOffstage: false), findsOneWidget);
         expect(find.byKey(const ValueKey('review-more')), findsOneWidget);
+        expect(
+          find.text('Single payment · 1 transaction', skipOffstage: false),
+          scale == 1.0 ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.text('Includes 0.00010000 ZEC network fee', skipOffstage: false),
+          scale == 1.0 ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.text('Approve and sign').hitTestable(),
+          scale == 1.0 ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.byKey(
+            ValueKey(
+              scale == 1.0
+                  ? 'ordinary-review-decision-dock'
+                  : 'ordinary-review-decision-flow',
+            ),
+            skipOffstage: false,
+          ),
+          scale == 1.0 ? findsOneWidget : findsNothing,
+        );
         expect(tester.takeException(), isNull);
         final reviewScroll = Scrollable.of(
           tester.element(
@@ -185,6 +208,21 @@ void main() {
           expect(find.text('Closing private request'), findsOneWidget);
         };
         await tester.scrollUntilVisible(find.text('Discard request'), 300);
+        expect(find.text('Single payment · 1 transaction'), findsOneWidget);
+        expect(
+          find.text('Includes 0.00010000 ZEC network fee'),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(
+            ValueKey(
+              scale == 1.0
+                  ? 'ordinary-review-decision-dock'
+                  : 'ordinary-review-decision-flow',
+            ),
+          ),
+          findsOneWidget,
+        );
         await tester.tap(find.text('Discard request'));
         expect(service.acknowledgements, isEmpty);
         await tester.pumpAndSettle();
@@ -222,6 +260,33 @@ void main() {
         expect(service.approvals, [signedId]);
         expect(find.text('Signed response'), findsOneWidget);
         expect(find.byType(QrFramePlayer), findsOneWidget);
+        expect(
+          tester.getTopLeft(find.byType(QrFramePlayer)).dy,
+          lessThan(
+            tester
+                .getTopLeft(
+                  find.text('Scan with Vizor. Keep this screen open.'),
+                )
+                .dy,
+          ),
+        );
+        expect(
+          scale == 1.0
+              ? find.text('Vizor scanned it').hitTestable()
+              : find.text('Vizor scanned it', skipOffstage: false),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(
+            ValueKey(
+              scale == 1.0
+                  ? 'ordinary-response-decision-dock'
+                  : 'ordinary-response-decision-flow',
+            ),
+            skipOffstage: false,
+          ),
+          findsOneWidget,
+        );
         await Scrollable.ensureVisible(
           tester.element(find.byType(QrFramePlayer)),
           alignment: .3,
