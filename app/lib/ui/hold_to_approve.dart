@@ -239,6 +239,7 @@ class _HoldToApproveState extends State<HoldToApprove>
                         child: FractionallySizedBox(
                           key: const ValueKey('hold-to-approve-progress'),
                           widthFactor: _progress.value,
+                          heightFactor: 1,
                           child: ColoredBox(
                             color: Theme.of(context).colorScheme.onPrimary
                                 .withValues(alpha: 0.22),

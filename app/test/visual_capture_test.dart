@@ -225,11 +225,11 @@ void main() {
   };
   for (final viewport in captureViewports) {
     for (final entry in requestScenarios.entries) {
-      if (const {
-            'ordinary-review-hold',
-            'ordinary-authorizing',
-          }.contains(entry.key) &&
-          viewport.name != '390-dark') {
+      if (entry.key == 'ordinary-review-hold' &&
+          !const {'390-dark', '390-light'}.contains(viewport.name)) {
+        continue;
+      }
+      if (entry.key == 'ordinary-authorizing' && viewport.name != '390-dark') {
         continue;
       }
       testWidgets('capture actual ${entry.key} at ${viewport.name}', (
@@ -373,16 +373,35 @@ void main() {
           'primaryControlPlacement': controlPlacements,
         };
         if (entry.key == 'ordinary-review-hold') {
+          final progressFinder = find.byKey(
+            const ValueKey('hold-to-approve-progress'),
+          );
+          final controlFinder = find.byKey(
+            const ValueKey('hold-to-approve-control'),
+          );
           final holdProgress = tester
-              .widget<FractionallySizedBox>(
-                find.byKey(const ValueKey('hold-to-approve-progress')),
-              )
+              .widget<FractionallySizedBox>(progressFinder)
               .widthFactor!;
+          final progressSize = tester.getSize(progressFinder);
+          final controlSize = tester.getSize(controlFinder);
           expect(holdProgress, closeTo(0.5, 0.05));
+          expect(progressSize.height, closeTo(controlSize.height - 8, 0.01));
+          expect(
+            progressSize.width,
+            closeTo((controlSize.width - 8) * holdProgress, 1),
+          );
           evidence.addAll({
             'holdDurationMs': 1200,
             'capturedAtMs': 600,
             'holdProgress': holdProgress,
+            'holdProgressPixels': {
+              'width': progressSize.width,
+              'height': progressSize.height,
+            },
+            'holdControlPixels': {
+              'width': controlSize.width,
+              'height': controlSize.height,
+            },
             'approvalCallbacks': service.approvals.length,
           });
         }
