@@ -1,26 +1,30 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'design_tokens.dart';
+
 abstract final class AppColors {
   static const accent = Color(0xFFA83861);
-  static const darkGround = Color(0xFF1B1F1F);
-  static const darkBase = Color(0xFF232828);
-  static const darkRaised = Color(0xFF2D3232);
-  static const darkHeading = Color(0xFFFFFFFF);
-  static const darkBody = Color(0xFFC2C3C3);
-  static const darkSecondary = Color(0xFFA3A4A4);
-  static const darkBorder = Color(0xFF4D5252);
-  static const lightGround = Color(0xFFFFFFFF);
-  static const lightBase = Color(0xFFF7F7F7);
-  static const lightRaised = Color(0xFFEBEBEB);
-  static const lightHeading = Color(0xFF141818);
-  static const lightBody = Color(0xFF4D5252);
-  static const lightSecondary = Color(0xFF626767);
-  static const lightBorder = Color(0xFFD4D4D4);
-  static const positive = Color(0xFF3BD38B);
-  static const warning = Color(0xFFCD9F64);
-  static const destructive = Color(0xFFB85BC8);
-  static const lightDestructive = Color(0xFFAB40BF);
+  static const darkGround = Color(0xFF151B1D);
+  static const darkBase = Color(0xFF1D2527);
+  static const darkRaised = Color(0xFF283235);
+  static const darkHeading = Color(0xFFF2F1EA);
+  static const darkBody = Color(0xFFC5CDCD);
+  static const darkSecondary = Color(0xFF98A5A5);
+  static const darkBorder = Color(0xFF3C484A);
+  static const lightGround = Color(0xFFF8F7F3);
+  static const lightBase = Color(0xFFF0F1ED);
+  static const lightRaised = Color(0xFFE7ECE8);
+  static const lightHeading = Color(0xFF1F2B2D);
+  static const lightBody = Color(0xFF425457);
+  static const lightSecondary = Color(0xFF5E6C6F);
+  static const lightBorder = Color(0xFFCBD4D0);
+  static const positive = Color(0xFF7EC5A0);
+  static const lightPositive = Color(0xFF226C52);
+  static const warning = Color(0xFFD7B481);
+  static const lightWarning = Color(0xFF825B29);
+  static const destructive = Color(0xFFED9FA7);
+  static const lightDestructive = Color(0xFF963E49);
 }
 
 ThemeData buildAppTheme(Brightness brightness) {
@@ -32,10 +36,8 @@ ThemeData buildAppTheme(Brightness brightness) {
   final body = dark ? AppColors.darkBody : AppColors.lightBody;
   final secondary = dark ? AppColors.darkSecondary : AppColors.lightSecondary;
   final border = dark ? AppColors.darkBorder : AppColors.lightBorder;
-  final primaryButton = dark
-      ? const Color(0xFFF7F7F7)
-      : const Color(0xFF2E3232);
-  final onPrimary = dark ? AppColors.darkGround : AppColors.lightRaised;
+  final primaryButton = dark ? AppColors.lightRaised : const Color(0xFF283334);
+  final onPrimary = dark ? AppColors.darkGround : AppColors.lightGround;
 
   final scheme = ColorScheme(
     brightness: brightness,
@@ -43,6 +45,8 @@ ThemeData buildAppTheme(Brightness brightness) {
     onPrimary: onPrimary,
     secondary: AppColors.accent,
     onSecondary: Colors.white,
+    tertiary: dark ? AppColors.positive : AppColors.lightPositive,
+    onTertiary: ground,
     error: dark ? AppColors.destructive : AppColors.lightDestructive,
     onError: Colors.white,
     surface: base,
@@ -52,7 +56,11 @@ ThemeData buildAppTheme(Brightness brightness) {
   );
 
   final textTheme = ThemeData(brightness: brightness).textTheme
-      .apply(fontFamily: 'Geist', bodyColor: body, displayColor: heading)
+      .apply(
+        fontFamily: HazeType.uiFamily,
+        bodyColor: body,
+        displayColor: heading,
+      )
       .copyWith(
         displaySmall: TextStyle(
           fontFamily: 'Geist',
@@ -61,13 +69,7 @@ ThemeData buildAppTheme(Brightness brightness) {
           height: 1.12,
           color: heading,
         ),
-        headlineMedium: TextStyle(
-          fontFamily: 'Geist',
-          fontWeight: FontWeight.w500,
-          fontSize: 28,
-          height: 1.2,
-          color: heading,
-        ),
+        headlineMedium: HazeType.task.copyWith(color: heading),
         headlineSmall: TextStyle(
           fontFamily: 'Geist',
           fontWeight: FontWeight.w500,
@@ -122,7 +124,7 @@ ThemeData buildAppTheme(Brightness brightness) {
     colorScheme: scheme,
     scaffoldBackgroundColor: ground,
     useMaterial3: true,
-    fontFamily: 'Geist',
+    fontFamily: HazeType.uiFamily,
     textTheme: textTheme,
     appBarTheme: AppBarTheme(
       backgroundColor: ground,
@@ -142,21 +144,27 @@ ThemeData buildAppTheme(Brightness brightness) {
       color: base,
       elevation: 0,
       margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(HazeRadii.surface),
+      ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        minimumSize: const Size.fromHeight(52),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        minimumSize: const Size.fromHeight(HazeSizing.action),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(HazeRadii.control),
+        ),
         textStyle: textTheme.labelLarge,
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        minimumSize: const Size.fromHeight(52),
+        minimumSize: const Size.fromHeight(HazeSizing.action),
         foregroundColor: heading,
         side: BorderSide(color: border),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(HazeRadii.control),
+        ),
         textStyle: textTheme.labelLarge,
       ),
     ),
@@ -180,4 +188,8 @@ extension AppThemeContext on BuildContext {
   Color get secondaryText => Theme.of(this).brightness == Brightness.dark
       ? AppColors.darkSecondary
       : AppColors.lightSecondary;
+  Color get positiveMark => Theme.of(this).colorScheme.tertiary;
+  Color get warningMark => Theme.of(this).brightness == Brightness.dark
+      ? AppColors.warning
+      : AppColors.lightWarning;
 }

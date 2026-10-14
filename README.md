@@ -2,7 +2,7 @@
 
 Repository: [chainapsis/vizor-offline-wallet-poc](https://github.com/chainapsis/vizor-offline-wallet-poc) (private). Local workspace: `/Users/rowan/keplr-workspace/vizor-offline-wallet-poc`.
 
-This PoC explores a separate offline Zcash signing app that communicates with Vizor through QR codes. The confirmed **signet ring** concept shares Vizor's medieval setting and complements Vizor's helmet. The product name is undecided: **Seal was tentative**, and `vizor-offline` is a proposed neutral development label.
+This PoC explores a separate offline Zcash signing app that communicates with Vizor through QR codes. **Haze** is the current working name and design direction: a ronin within mist, with an authored Welcome and a restrained operational interface. The final product name remains undecided. The earlier Seal and signet-ring studies are historical; repository, bundle and protocol identifiers remain technical PoC names. [DESIGN.md](DESIGN.md) defines the current visual system and preserved signing contracts.
 
 The latest private companion checkpoint adds direct account connection,
 sequential QR signing handoff and safe camera recovery while preserving the
@@ -53,7 +53,8 @@ Protected retrieval has distinct typed missing/corrupt faults. They block furthe
 
 | Status | Decision |
 | --- | --- |
-| User-confirmed | Signet ring concept; a separate offline signer; QR-only product communication with Vizor |
+| Current design direction | Haze working name; ronin and mist; **Your own path.** Welcome with bottom create/restore actions |
+| User-confirmed | A separate offline signer; QR-only product communication with Vizor |
 | User-confirmed | Flutter for the shared app; Android and iOS are product targets |
 | User-confirmed | Optimize security and privacy for each mobile platform; use Keystone as an interoperability benchmark, not a custody or operating-system blueprint |
 | Implemented native/app boundary | Shared Rust request owner; Kotlin/Swift custody and review owners; deliberate Flutter approval, one-use signing and transient response QR; real OS custody and physical acceptance remain unverified |
