@@ -49,12 +49,27 @@ android {
             isShrinkResources = false
             applicationIdSuffix = ".e2e"
             versionNameSuffix = "-e2e"
-            matchingFallbacks += listOf("release")
+            matchingFallbacks += listOf("debug")
         }
     }
     if (nativeE2e.get()) {
         testBuildType = "e2e"
         sourceSets.getByName("androidTest").java.srcDir("src/nativeE2eTest/kotlin")
+    }
+}
+
+// Flutter registers engine coordinates before custom build-type configuration.
+// Keep this debuggable lane's engine and Dart compilation in the same mode.
+configurations.named("e2eApi") {
+    withDependencies {
+        filterIsInstance<org.gradle.api.artifacts.ExternalModuleDependency>()
+            .filter { it.group == "io.flutter" && it.name.endsWith("_release") }
+            .forEach { engine ->
+                remove(engine)
+                add(project.dependencies.create(
+                    "${engine.group}:${engine.name.removeSuffix("_release")}_debug:${engine.version}"
+                ))
+            }
     }
 }
 

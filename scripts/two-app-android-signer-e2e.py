@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import runpy
 import secrets
+import shlex
 import stat
 import subprocess
 import sys
@@ -250,11 +251,12 @@ class Run:
             [str(item) for item in self.adb_target]
             + [
                 "shell",
+                "-T",
                 "run-as",
                 SIGNER_PACKAGE,
                 "sh",
                 "-c",
-                f"test ! -e '{remote}' && test ! -L '{remote}'",
+                shlex.quote(f"test ! -e '{remote}' && test ! -L '{remote}'"),
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -285,13 +287,13 @@ class Run:
             "set -eu; umask 077; "
             f"test ! -e '{remote}'; test ! -L '{remote}'; "
             f"test ! -e '{temporary}'; test ! -L '{temporary}'; "
-            f"cat > '{temporary}'; chmod 600 '{temporary}'; "
+            f"head -c {len(data)} > '{temporary}'; chmod 600 '{temporary}'; "
             f"mv '{temporary}' '{remote}'"
         )
         timeout = 10 if deadline is None else max(0.1, deadline - time.monotonic())
         result = subprocess.run(
             [str(item) for item in self.adb_target]
-            + ["exec-out", "run-as", SIGNER_PACKAGE, "sh", "-c", script],
+            + ["shell", "-T", "run-as", SIGNER_PACKAGE, "sh", "-c", shlex.quote(script)],
             input=data,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
