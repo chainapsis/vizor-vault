@@ -525,15 +525,23 @@ final class AppFlowUITests: XCTestCase {
     let deadline = Date().addingTimeInterval(3)
     var previous: CGRect?
     var unchanged = 0
+    var samples: [String] = []
     while Date() < deadline {
       let current = element(label)
       guard current.exists && current.isHittable && current.isEnabled else { return false }
       let frame = current.frame
+      samples.append("type=\(current.elementType.rawValue) " +
+        [frame.origin.x, frame.origin.y, frame.width, frame.height]
+          .map { String(format: "%.17g", Double($0)) }.joined(separator: ","))
       unchanged = frame == previous ? unchanged + 1 : 0
       if unchanged >= 3 { return true }
       previous = frame
       RunLoop.current.run(until: Date().addingTimeInterval(0.2))
     }
+    let geometry = XCTAttachment(string: "Action: \(label)\n" + samples.joined(separator: "\n"))
+    geometry.name = "public-ui-action-stability"
+    geometry.lifetime = .keepAlways
+    add(geometry)
     return false
   }
 }
