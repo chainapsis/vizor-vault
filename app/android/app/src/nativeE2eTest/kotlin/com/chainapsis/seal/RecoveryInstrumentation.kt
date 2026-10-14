@@ -405,7 +405,12 @@ class RecoveryInstrumentation : Instrumentation() {
         for (index in 1..3) {
             awaitFlutter("Signed response QR frame $index of 3. Scan with Vizor.")
             Thread.sleep(100)
-            val screen = publicScreenshot(qrPrefix = "ur:bytes/", checkStatusContrast = true)
+            val screen = publicScreenshot(
+                qrTextPredicate = { frame ->
+                    TwoAppResponseCaptureCycle.acceptsDecodedFrame(frame, index, 3)
+                },
+                checkStatusContrast = true,
+            )
             try {
                 val output = ByteArrayOutputStream()
                 check(screen.compress(Bitmap.CompressFormat.PNG, 100, output))
@@ -1277,7 +1282,12 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("custodyRetained", true).toString())
     }
 
-    private fun publicScreenshot(qrPrefix: String? = null, checkStatusContrast: Boolean = false): Bitmap {
+    private fun publicScreenshot(
+        qrPrefix: String? = null,
+        qrTextPredicate: ((String) -> Boolean)? = null,
+        checkStatusContrast: Boolean = false,
+    ): Bitmap {
+        check(qrPrefix == null || qrTextPredicate == null)
         repeat(30) {
             val image = uiAutomation.takeScreenshot()
             if (image == null) {
@@ -1288,7 +1298,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             check(image.width in 1..4096 && image.height in 1..4096)
             var visible = true
-            if (qrPrefix != null) {
+            if (qrPrefix != null || qrTextPredicate != null) {
                 val pixels = IntArray(image.width * image.height)
                 image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
                 visible = runCatching {
@@ -1296,7 +1306,8 @@ class RecoveryInstrumentation : Instrumentation() {
                     val reader = com.google.zxing.qrcode.QRCodeReader()
                     try {
                         val decoded = reader.decode(com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(source)))
-                        decoded.text.length in 1..4096 && decoded.text.startsWith(qrPrefix)
+                        decoded.text.length in 1..4096 &&
+                            (qrTextPredicate?.invoke(decoded.text) ?: decoded.text.startsWith(checkNotNull(qrPrefix)))
                     } finally { reader.reset() }
                 }.getOrDefault(false)
                 pixels.fill(0)

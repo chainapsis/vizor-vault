@@ -43,6 +43,20 @@ internal enum class TwoAppSigningProfile(
 
 internal data class TwoAppRequest(val frames: List<String>)
 
+internal object TwoAppResponseCaptureCycle {
+    private val multipartUrPattern = Regex("^ur:bytes/([1-9][0-9]*)-([1-9][0-9]*)/[a-z]+$")
+
+    fun acceptsDecodedFrame(frame: String, expectedIndex: Int, total: Int): Boolean {
+        if (total !in 1..128 || expectedIndex !in 1..total || frame.length !in 1..4096) {
+            return false
+        }
+        val match = multipartUrPattern.matchEntire(frame) ?: return false
+        return match.groupValues[1].toIntOrNull() == expectedIndex &&
+            match.groupValues[2].toIntOrNull() == total &&
+            CameraFramePolicy.fragmentError(frame) == null
+    }
+}
+
 internal class TwoAppResultLifecycle {
     private var current: String? = null
     private val transitions = mapOf(

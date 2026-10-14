@@ -1,10 +1,29 @@
 package com.chainapsis.seal
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TwoAppSigningContractTest {
+    @Test
+    fun `response capture admits only the expected multipart frame pixels`() {
+        val frames = listOf(
+            "ur:bytes/1-3/lpadamcs",
+            "ur:bytes/2-3/oeadgdst",
+            "ur:bytes/3-3/axhdclao",
+        )
+
+        assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame(frames[0], 2, 3))
+        assertTrue(TwoAppResponseCaptureCycle.acceptsDecodedFrame(frames[1], 2, 3))
+        assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame(frames[2], 2, 3))
+        assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame("ur:bytes/2-4/oeadgdst", 2, 3))
+        assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame("ur:bytes/2-3/UPPERCASE", 2, 3))
+        assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame(frames[1], 0, 3))
+        assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame("a".repeat(4097), 2, 3))
+    }
+
     @Test
     fun `request frames require bounded byte UR values`() {
         val values = listOf("ur:bytes/1-2/lpadamcs", "ur:bytes/2-2/oeadgdst")
