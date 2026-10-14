@@ -32,6 +32,7 @@ PROFILES = {
         "android_response": "flutterMultipleRecipientResponseHex",
         "attachment_prefix": "multiple-recipient",
         "verifier": "verify_native_vault_multiple_recipient_response",
+        "transport_verifier": "verify-response-transport",
         "scope": {"transactions": 1, "recipients": 4},
     },
     "independent_transaction_batch_v1": {
@@ -41,6 +42,7 @@ PROFILES = {
         "android_response": "flutterIndependentBatchResponseHex",
         "attachment_prefix": "independent-transaction-batch",
         "verifier": "verify_native_vault_independent_batch_response",
+        "transport_verifier": "verify-independent-response-transport",
         "scope": {"transactions": 3, "recipientsPerTransaction": 1},
     },
 }
@@ -219,7 +221,7 @@ def verify_response(profile, fixture, response, screenshots, output):
     merge_decoded_frames(decoded, merged)
     command([
         "cargo", "run", "--locked", "-p", "seal-test-host", "--",
-        "verify-response-transport", merged, response,
+        PROFILES[profile]["transport_verifier"], merged, response,
     ], timeout=180)
     verifier = PROFILES[profile]["verifier"]
     verification = command([

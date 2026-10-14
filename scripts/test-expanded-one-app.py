@@ -97,6 +97,10 @@ class ExpandedOneAppRunnerTests(unittest.TestCase):
         self.assertEqual(profiles["independent_transaction_batch_v1"]["scope"], {
             "transactions": 3, "recipientsPerTransaction": 1,
         })
+        self.assertEqual(profiles["multiple_recipient_v1"]["transport_verifier"],
+                         "verify-response-transport")
+        self.assertEqual(profiles["independent_transaction_batch_v1"]["transport_verifier"],
+                         "verify-independent-response-transport")
         for value in profiles.values():
             self.assertTrue((value["fixture"] / "manifest.json").is_file())
             self.assertTrue((value["fixture"] / "request-frames.json").is_file())

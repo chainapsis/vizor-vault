@@ -124,7 +124,11 @@ fn run() -> Result<()> {
             verify_mobile_response_bytes(&bytes, true)?;
             seal_test_host::qr_fixture::write_response_fixture(&destination, &bytes)
         }
-        Some(command @ ("verify-response-frames" | "verify-response-transport")) => {
+        Some(
+            command @ ("verify-response-frames"
+            | "verify-response-transport"
+            | "verify-independent-response-transport"),
+        ) => {
             let frames = args
                 .next()
                 .map(PathBuf::from)
@@ -137,7 +141,11 @@ fn run() -> Result<()> {
                 bail!("usage: seal-test-host {command} <decoded-frames.json> <response.cbor>");
             }
             let bytes = read_mobile_response(response)?;
-            seal_test_host::qr_fixture::verify_response_frames(&frames, &bytes)?;
+            if command == "verify-independent-response-transport" {
+                seal_test_host::qr_fixture::verify_independent_response_frames(&frames, &bytes)?;
+            } else {
+                seal_test_host::qr_fixture::verify_response_frames(&frames, &bytes)?;
+            }
             if command == "verify-response-frames" {
                 verify_mobile_response_bytes(&bytes, true)
             } else {
