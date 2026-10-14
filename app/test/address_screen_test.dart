@@ -43,7 +43,11 @@ void main() {
         testWidgets('$name result in ${theme.name} at text scale $scale', (
           tester,
         ) async {
-          tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 844);
+          final viewportHeight = scale == 1 ? 844.0 : 568.0;
+          tester.view.physicalSize = Size(
+            scale == 1 ? 390 : 320,
+            viewportHeight,
+          );
           tester.view.devicePixelRatio = 1;
           addTearDown(tester.view.resetPhysicalSize);
           addTearDown(tester.view.resetDevicePixelRatio);
@@ -72,8 +76,11 @@ void main() {
             MaterialApp(
               theme: buildAppTheme(theme),
               builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(context)
-                    .copyWith(textScaler: TextScaler.linear(scale)),
+                data: MediaQuery.of(context).copyWith(
+                  textScaler: TextScaler.linear(scale),
+                  padding: const EdgeInsets.only(top: 47, bottom: 34),
+                  viewPadding: const EdgeInsets.only(top: 47, bottom: 34),
+                ),
                 child: child!,
               ),
               home: RepaintBoundary(
@@ -87,10 +94,6 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(find.text(title), findsOneWidget);
-          expect(
-            find.text(addressFields(name)['address'] as String),
-            findsOneWidget,
-          );
           if (name != 'rotated_external') {
             expect(
               find.text('This address belongs to Account 0'),
@@ -98,6 +101,28 @@ void main() {
             );
           }
           expect(tester.takeException(), isNull);
+          final dock = find.byKey(
+            const ValueKey('address-result-decision-dock'),
+          );
+          if (scale == 1) {
+            expect(dock, findsOneWidget);
+            final decision = find.text('Hide and return home').hitTestable();
+            expect(decision, findsOneWidget);
+            final buttonRect = tester.getRect(
+              find.ancestor(of: decision, matching: find.byType(FilledButton)),
+            );
+            expect(buttonRect.bottom, lessThanOrEqualTo(viewportHeight - 34));
+            final fade = find.byKey(const ValueKey('scroll-bottom-fade'));
+            if (fade.evaluate().isNotEmpty) {
+              expect(tester.getRect(fade).overlaps(buttonRect), isFalse);
+            }
+          } else {
+            expect(dock, findsNothing);
+            expect(
+              find.byKey(const ValueKey('scroll-bottom-fade')),
+              findsNothing,
+            );
+          }
           await tester.runAsync(() async {
             final image =
                 await (boundary.currentContext!.findRenderObject()!
@@ -113,12 +138,30 @@ void main() {
             await destination.writeAsBytes(bytes!.buffer.asUint8List());
             image.dispose();
           });
+          final fullAddress = find.text(
+            addressFields(name)['address'] as String,
+          );
+          await tester.scrollUntilVisible(
+            fullAddress,
+            200,
+            scrollable: find.byType(Scrollable).first,
+          );
+          await tester.pumpAndSettle();
+          expect(fullAddress, findsOneWidget);
           await tester.scrollUntilVisible(
             find.text('Hide and return home').hitTestable(),
             250,
             scrollable: find.byType(Scrollable).first,
           );
           await tester.pumpAndSettle();
+          final clearDecision = tester.getRect(
+            find.ancestor(
+              of: find.text('Hide and return home'),
+              matching: find.byType(FilledButton),
+            ),
+          );
+          expect(clearDecision.top, greaterThanOrEqualTo(47));
+          expect(clearDecision.bottom, lessThanOrEqualTo(viewportHeight - 34));
           await tester.tap(find.text('Hide and return home'));
           await tester.pumpAndSettle();
           expect(controller.verification, isNull);
@@ -128,6 +171,77 @@ void main() {
       }
     }
   }
+
+  testWidgets(
+    'verified address stays readable without exposing selection or clipboard actions',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final clipboardWrites = <MethodCall>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') clipboardWrites.add(call);
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      const fixture = 'rotated_external';
+      final address = addressFields(fixture)['address'] as String;
+      final service = RecordingAddressService()
+        ..onVerify = ((id, handle) async =>
+            addressResult(id, handle, name: fixture));
+      final controller = AddressController(
+        service,
+        camera: RequestCamera(),
+        waitForHiddenFrame: Future<void>.value,
+      );
+      addTearDown(() async {
+        await controller.close();
+        controller.dispose();
+        await service.privacy.close();
+      });
+      await controller.start();
+      final handle = controller.scanHandle!;
+      controller.acceptCameraResult(controller.operationId!, handle, {
+        'ok': true,
+        'handle': handle,
+        'status': 'addressAccepted',
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: AddressScreen(controller: controller, onExit: controller.close),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final fullAddress = find.text(address);
+      expect(fullAddress, findsOneWidget);
+      await tester.scrollUntilVisible(
+        fullAddress,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(fullAddress.hitTestable(), findsOneWidget);
+
+      await tester.longPress(fullAddress);
+      await tester.pumpAndSettle();
+
+      for (final action in ['Copy', 'Select all', 'Share']) {
+        expect(find.text(action), findsNothing);
+      }
+      expect(clipboardWrites, isEmpty);
+      expect(find.byType(SelectableText), findsNothing);
+      expect(find.text(address), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await controller.close();
+      await tester.pumpAndSettle();
+    },
+  );
 
   testWidgets(
     'locked Home opens address camera result and returns only after hidden ACK plus fresh inventory',

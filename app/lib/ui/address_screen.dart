@@ -28,6 +28,8 @@ class AddressScreen extends StatelessWidget {
       final result = controller.verification,
           handle = controller.scanHandle,
           id = controller.operationId;
+      final largeText = MediaQuery.textScalerOf(context).scale(14) >= 21;
+      final dockDecision = result != null && !largeText;
       return Scaffold(
         appBar: hazeAppBar(
           context,
@@ -45,7 +47,7 @@ class AddressScreen extends StatelessWidget {
                 maxWidth: HazeSizing.contentWidth,
               ),
               child: ScrollAffordance(
-                fadeEnabled: handle == null,
+                fadeEnabled: handle == null && (result == null || dockDecision),
                 builder: (scroll) => ListView(
                   controller: scroll,
                   key: ValueKey('address-${controller.phase.name}'),
@@ -89,11 +91,10 @@ class AddressScreen extends StatelessWidget {
                         icon: Icons.info_outline,
                         text: 'This check confirms local ownership only. It does not authenticate Vizor or check balances and confirmations.',
                       ),
-                      const SizedBox(height: 28),
-                      FilledButton(
-                        onPressed: onExit,
-                        child: const Text('Hide and return home'),
-                      ),
+                      if (!dockDecision) ...[
+                        const SizedBox(height: 28),
+                        _AddressDecision(onExit: onExit),
+                      ],
                     ] else if (handle != null && id != null) ...[
                       Text(
                         'Scan the address in Vizor',
@@ -165,8 +166,49 @@ class AddressScreen extends StatelessWidget {
             ),
           ),
         ),
+        bottomNavigationBar: dockDecision
+            ? _AddressDecisionDock(onExit: onExit)
+            : null,
       );
     },
+  );
+}
+
+class _AddressDecision extends StatelessWidget {
+  const _AddressDecision({required this.onExit});
+  final Future<void> Function() onExit;
+
+  @override
+  Widget build(BuildContext context) => FilledButton(
+    onPressed: onExit,
+    child: const Text('Hide and return home'),
+  );
+}
+
+class _AddressDecisionDock extends StatelessWidget {
+  const _AddressDecisionDock({required this.onExit});
+  final Future<void> Function() onExit;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    key: const ValueKey('address-result-decision-dock'),
+    color: Theme.of(context).scaffoldBackgroundColor,
+    child: SafeArea(
+      top: false,
+      child: Center(
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: HazeSizing.contentWidth),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+            child: SizedBox(
+              width: double.infinity,
+              child: _AddressDecision(onExit: onExit),
+            ),
+          ),
+        ),
+      ),
+    ),
   );
 }
 
@@ -237,7 +279,7 @@ class _AddressWell extends StatelessWidget {
               ?.copyWith(color: context.secondaryText),
         ),
         const SizedBox(height: 14),
-        SelectableText(
+        Text(
           address,
           textDirection: TextDirection.ltr,
           style: Theme.of(context).textTheme.bodyMedium
