@@ -12,8 +12,8 @@ import runpy
 import stat
 
 
-MATERIALIZER = runpy.run_path(str(Path(__file__).with_name("materialize-vizor-integration.py")))
-GIT = MATERIALIZER["run_git"]
+SOURCE = runpy.run_path(str(Path(__file__).with_name("private-companion-source.py")))
+GIT = SOURCE["run_git"]
 PREFIXES = ("crates/seal-core", "crates/seal-protocol", "fixtures/ordinary-send")
 PACKAGE_FIELDS = {
     "version": "0.1.0", "edition": "2024", "rust-version": "1.95",
@@ -102,8 +102,8 @@ def expected_snapshot(poc: Path, revision: str) -> tuple[dict, dict[str, bytes]]
 
 def verify_sources(poc: Path, companion: Path, revision: str) -> dict:
     try:
-        MATERIALIZER["reject_symlink_components"](companion)
-    except MATERIALIZER["MaterializeError"] as error:
+        SOURCE["reject_symlink_components"](companion)
+    except SOURCE["SourceError"] as error:
         raise SnapshotError("The companion path contains a symlink.") from error
     provenance, expected = expected_snapshot(poc, revision)
     destination = companion / "rust/vendor/seal"

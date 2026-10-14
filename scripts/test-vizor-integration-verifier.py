@@ -22,36 +22,19 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = runpy.run_path(str(ROOT / "scripts/verify-vizor-integration.py"))
-FIXTURES = runpy.run_path(str(ROOT / "scripts/test-vizor-materializer.py"))
+FIXTURES = runpy.run_path(str(ROOT / "scripts/test-private-companion-source.py"))
 VerificationError = RUNNER["VerificationError"]
+REJECTED = (VerificationError, RUNNER["SOURCE"]["SourceError"])
 
 
 class VerifierTest(unittest.TestCase):
     def setUp(self):
-        self.fixture = FIXTURES["MaterializerTest"]()
+        self.fixture = FIXTURES["SourceFixture"]()
         self.fixture.setUp()
         self.source = self.fixture.source
         self.output = Path(tempfile.mkdtemp(prefix="vizor-verifier-test-", dir=ROOT / "artifacts"))
         self.output.rmdir()
         self.git = FIXTURES["git"]
-        # The synthetic private patch adds only a public account vector copy.
-        vector = self.source / RUNNER["VIZOR_VECTOR_PATH"]
-        vector.parent.mkdir(parents=True)
-        vector.write_bytes((ROOT / RUNNER["VECTOR_PATH"]).read_bytes())
-        self.git(self.source, "add", RUNNER["VIZOR_VECTOR_PATH"])
-        self.git(self.source, "commit", "--quiet", "-m", "test: add synthetic codec fixture")
-        tree = self.git(self.source, "rev-parse", "HEAD^{tree}").stdout.strip()
-        self.fixture.patch_one.write_bytes(self.git(self.source, "format-patch", "--stdout", "--full-index", "--binary", "-1", text=False).stdout)
-        self.fixture.write_manifest(tree=tree)
-        content = self.fixture.manifest.read_text()
-        content = content.replace('poc_test_commands = ["cargo test --locked -p seal-protocol"]',
-                                  'poc_test_commands = ' + json.dumps([' '.join(value) for value in RUNNER["POC_CHECKS"]]))
-        content = content.replace('vizor_test_commands = ["fvm flutter test --dart-define=VIZOR_FORM_FACTOR=mobile"]',
-                                  'vizor_test_commands = ' + json.dumps([' '.join(value) for value in RUNNER["VIZOR_CHECKS"]]))
-        self.fixture.manifest.write_text(content)
-        self.git(self.source, "checkout", "--quiet", "--detach", self.fixture.base)
-        (self.source / "tracked.txt").write_text("unrelated in-progress work\n")
-        (self.source / "untracked.txt").write_text("unrelated untracked work\n")
         self.arguments = argparse.Namespace(manifest=self.fixture.manifest, source=self.source, output=self.output, reuse_cache=False)
         self.calls = []
 
@@ -81,38 +64,40 @@ class VerifierTest(unittest.TestCase):
     def report(self):
         return json.loads((self.output / "report.json").read_text())
 
-    def test_assembles_pinned_sources_and_preserves_dirty_originals(self):
+    def test_verifies_full_private_source_directly_and_preserves_inputs(self):
         before = RUNNER["source_snapshot"](self.source)
         report = self.run_verify()
         self.assertEqual(report["status"], "pass")
-        self.assertEqual(report["scope"], "ordinary-request-review-and-original-pczt-verification")
-        self.assertTrue(report["read_only_sources_preserved"])
+        self.assertEqual(report["scope"], RUNNER["SCOPE"])
+        self.assertTrue(report["source_snapshots_preserved"])
         self.assertEqual(before, RUNNER["source_snapshot"](self.source))
         self.assertEqual(len(self.calls), len(RUNNER["POC_CHECKS"]) + len(RUNNER["VIZOR_CHECKS"]) + 2)
         self.assertFalse(report["cache_reused"])
         self.assertEqual(report["observed_poc_revision"], self.fixture.poc_revision)
         self.assertEqual(report["observed_vizor_tree"], report["expected_tree"])
-        self.assertEqual(len(report["patches"]), 1)
+        self.assertEqual(report["source_model"], "full-private-repository")
+        self.assertEqual(report["companion_revision"], self.fixture.record["companion_revision"])
+        self.assertFalse((self.output / "vizor-source").exists())
         self.assertEqual(report["toolchain"]["toolchain"], "1.95.0")
         self.assertEqual(report["toolchain"]["cargo_configuration"], "none")
         poc = self.output / "poc-source"
-        vizor = self.output / "vizor-source"
+        vizor = self.source
         self.assertEqual(self.git(poc, "rev-parse", "HEAD").stdout.strip(), self.fixture.poc_revision)
         self.assertEqual(self.git(vizor, "rev-parse", "HEAD^{tree}").stdout.strip(), report["expected_tree"])
         for _, path in self.calls:
             self.assertIn(path, [poc, vizor])
-        for path in [poc, vizor]:
+        for path in [poc]:
             self.assertEqual(self.git(path, "remote").stdout.strip(), "")
-            hook = RUNNER["MATERIALIZER"]["hook_path"](path)
-            RUNNER["MATERIALIZER"]["verify_guard"](path, hashlib.sha256(hook.read_bytes()).hexdigest())
+            hook = RUNNER["SOURCE"]["hook_path"](path)
+            RUNNER["SOURCE"]["verify_guard"](path, hashlib.sha256(hook.read_bytes()).hexdigest())
 
     def test_commands_cannot_run_shell_or_escape_the_bounded_verification_scope(self):
         for value in ["cargo test --locked --offline; touch surprise", "sh -c true", "cargo test -p seal-protocol", "cargo test --locked --offline --config x=y"]:
-            with self.assertRaises(VerificationError):
+            with self.assertRaises(REJECTED):
                 RUNNER["test_command"](value)
         text = self.fixture.manifest.read_text().replace("wallet::offline::", "--manifest-path /outside/Cargo.toml")
         self.fixture.manifest.write_text(text)
-        with self.assertRaises(VerificationError):
+        with self.assertRaises(REJECTED):
             self.run_verify()
         self.assertFalse(self.output.exists())
 
@@ -120,12 +105,12 @@ class VerifierTest(unittest.TestCase):
         def failed(*args):
             self.synthetic_check(*args)
             raise VerificationError("Synthetic test failure")
-        with self.assertRaises(VerificationError):
+        with self.assertRaises(REJECTED):
             self.run_verify(failed)
         self.assertEqual(self.report()["status"], "fail")
-        self.assertTrue(self.report()["read_only_sources_preserved"])
-        self.assertTrue((self.output / "poc-source/.git/materializer-hooks/pre-push").is_file())
-        self.assertTrue((self.output / "vizor-source/.git/materializer-hooks/pre-push").is_file())
+        self.assertTrue(self.report()["source_snapshots_preserved"])
+        self.assertTrue((self.output / "poc-source/.git/source-verification-hooks/pre-push").is_file())
+        self.assertTrue((self.source / ".git/private-companion-hooks/pre-push").is_file())
 
     def test_generated_vector_mutation_cannot_pass(self):
         def altered(*args):
@@ -133,7 +118,7 @@ class VerifierTest(unittest.TestCase):
             if "companion-account-vectors" in args[0]:
                 Path(args[0][-1]).write_text("{}")
             return receipt
-        with self.assertRaises(VerificationError):
+        with self.assertRaises(REJECTED):
             self.run_verify(altered)
         self.assertEqual(self.report()["status"], "fail")
 
@@ -144,11 +129,11 @@ class VerifierTest(unittest.TestCase):
                 (self.source / "tracked.txt").write_text("concurrent synthetic change\n")
                 self.fixture.manifest.write_text(self.fixture.manifest.read_text() + "\n")
             return receipt
-        with self.assertRaises(VerificationError):
+        with self.assertRaises(REJECTED):
             self.run_verify(changed)
         report = self.report()
         self.assertEqual(report["status"], "fail")
-        self.assertFalse(report["read_only_sources_preserved"])
+        self.assertFalse(report["source_snapshots_preserved"])
 
     def test_test_mutation_of_assembled_source_cannot_pass(self):
         def changed(*args):
@@ -156,7 +141,7 @@ class VerifierTest(unittest.TestCase):
             if len(self.calls) == 1:
                 (args[1] / "unexpected.txt").write_text("synthetic check source mutation\n")
             return receipt
-        with self.assertRaises(VerificationError):
+        with self.assertRaises(REJECTED):
             self.run_verify(changed)
         self.assertEqual(self.report()["status"], "fail")
 
@@ -164,7 +149,7 @@ class VerifierTest(unittest.TestCase):
         self.output.mkdir()
         keep = self.output / "preserve.txt"
         keep.write_text("preserve existing output\n")
-        with self.assertRaises(VerificationError):
+        with self.assertRaises(REJECTED):
             self.run_verify()
         self.assertEqual(keep.read_text(), "preserve existing output\n")
 
@@ -186,20 +171,20 @@ class VerifierTest(unittest.TestCase):
                 self.git(args[1], "config", "user.email", "synthetic@example.invalid")
                 self.git(args[1], "commit", "--quiet", "--allow-empty", "-m", "test: change synthetic head")
             return receipt
-        with self.assertRaises(VerificationError):
+        with self.assertRaises(REJECTED):
             self.run_verify(changed)
         self.assertEqual(self.report()["status"], "fail")
 
     def test_external_bundle_and_fake_zero_test_success_are_rejected(self):
-        with self.assertRaises(VerificationError):
+        with self.assertRaises(REJECTED):
             RUNNER["require_bundle_manifest"](self.fixture.manifest)
         validate = RUNNER["verify_test_output"]
         command = RUNNER["VIZOR_CHECKS"][0]
-        with self.assertRaises(VerificationError):
+        with self.assertRaises(REJECTED):
             validate(command, "test result: ok. 0 passed; 0 failed;\n")
         complete = "\n".join("test wallet::offline::" + name + " ... ok" for name in RUNNER["REQUIRED_VIZOR_TESTS"])
         self.assertEqual(validate(command, complete)["passed"], 42)
-        with self.assertRaises(VerificationError):
+        with self.assertRaises(REJECTED):
             validate(command, complete.replace(" ... ok", " ... ignored", 1))
 
     def test_report_write_failure_leaves_no_final_pass(self):
@@ -210,12 +195,28 @@ class VerifierTest(unittest.TestCase):
         self.assertFalse((self.output / "report.json").exists())
         self.assertEqual(json.loads((self.output / "report.pending.json").read_text()), {"status": "pass"})
 
+    def test_native_owner_requires_every_named_case_once(self):
+        validate = RUNNER["verify_test_output"]
+        selector = RUNNER["OWNER_SELECTOR"]
+        command = next(value for value in RUNNER["VIZOR_CHECKS"] if value[-1] == selector)
+        names = sorted(selector + name for name in RUNNER["REQUIRED_OWNER_TESTS"])
+        output = "\n".join("test " + name + " ... ok" for name in names)
+        self.assertEqual(validate(command, output)["passed"], 16)
+        for altered in [
+            "\n".join(output.splitlines()[1:]),
+            output + "\ntest " + names[0] + " ... ok",
+            output.replace(names[0], selector + "unrelated"),
+            output.replace(" ... ok", " ... ignored", 1),
+        ]:
+            with self.assertRaises(REJECTED):
+                validate(command, altered)
+
     def test_adjacent_regressions_require_their_scope_and_card_source_guard(self):
         validate = RUNNER["verify_test_output"]
         for command in RUNNER["VIZOR_CHECKS"][1:]:
-            with self.assertRaises(VerificationError):
+            with self.assertRaises(REJECTED):
                 validate(command, "test result: ok. 0 passed; 0 failed;\n")
-            with self.assertRaises(VerificationError):
+            with self.assertRaises(REJECTED):
                 validate(command, "test unrelated::case ... ok\n")
         command = next(command for command in RUNNER["VIZOR_CHECKS"]
                        if command[-1] == "wallet::sync::send::gift_card_input::")
@@ -223,17 +224,17 @@ class VerifierTest(unittest.TestCase):
         required = selector + "tests::a_confirmed_card_never_bypasses_an_unavailable_source_signer"
         output = "\n".join("test " + name + " ... ok" for name in [required] + [selector + f"tests::synthetic_{index}" for index in range(21)])
         self.assertEqual(validate(command, output)["passed"], 22)
-        with self.assertRaises(VerificationError):
+        with self.assertRaises(REJECTED):
             validate(command, output.replace(required, selector + "tests::unrelated"))
 
     def test_snapshot_failure_prevents_checks_and_a_pass_receipt(self):
         def rejected(poc, vizor, revision, metadata):
             self.assertEqual(poc.name, "poc-source")
-            self.assertEqual(vizor.name, "vizor-source")
+            self.assertEqual(vizor, self.source)
             self.assertEqual(revision, self.fixture.poc_revision)
             self.assertEqual(metadata.name, "companion-metadata.json")
             raise VerificationError("Synthetic source boundary rejection")
-        with self.assertRaises(VerificationError):
+        with self.assertRaises(REJECTED):
             self.run_verify(boundary=rejected)
         self.assertEqual(self.report()["status"], "fail")
         self.assertEqual(len(self.calls), 1)
@@ -265,7 +266,7 @@ class VerifierTest(unittest.TestCase):
         self.assertEqual(result["doc_passed"], 1)
         for output in [units, units + "\n" + document.replace(" ... ok", " ... ignored"),
                        units + "\n" + document.replace("AuthorizedRequest", "unrelated")]:
-            with self.subTest(output=output), self.assertRaises(VerificationError):
+            with self.subTest(output=output), self.assertRaises(REJECTED):
                 validate(command, output)
 
     def test_external_cargo_configuration_created_during_checks_cannot_pass(self):
@@ -277,7 +278,7 @@ class VerifierTest(unittest.TestCase):
                 (cargo_home / "config.toml").write_text("[build]\nrustflags = []\n")
             return receipt
         with patch.dict(os.environ, {"CARGO_HOME": str(cargo_home)}):
-            with self.assertRaises(VerificationError):
+            with self.assertRaises(REJECTED):
                 self.run_verify(changed)
         self.assertEqual(self.report()["status"], "fail")
 
@@ -286,7 +287,7 @@ class VerifierTest(unittest.TestCase):
             receipt = self.synthetic_check(*args)
             receipt["executable_sha256"] = "0" * 64
             return receipt
-        with self.assertRaises(VerificationError):
+        with self.assertRaises(REJECTED):
             self.run_verify(changed)
         self.assertEqual(self.report()["status"], "fail")
 
