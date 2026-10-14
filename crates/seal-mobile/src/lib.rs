@@ -20,9 +20,10 @@ pub use native_api::{
 };
 pub use phrase_api::{SealPhraseBeginResult, seal_phrase_reveal_begin, seal_vault_reveal_phrase};
 pub use vault_api::{
-    SealVaultScanResult, seal_vault_abort, seal_vault_begin_review_scan, seal_vault_challenge,
-    seal_vault_confirm, seal_vault_create, seal_vault_dictionary, seal_vault_export,
-    seal_vault_restore, seal_vault_validate, seal_vault_words,
+    SealVaultScanResult, seal_vault_abort, seal_vault_begin_multiple_recipient_review_scan,
+    seal_vault_begin_review_scan, seal_vault_challenge, seal_vault_confirm, seal_vault_create,
+    seal_vault_dictionary, seal_vault_export, seal_vault_restore, seal_vault_validate,
+    seal_vault_words,
 };
 
 use std::{
@@ -32,6 +33,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use seal_core::multiple_recipient::{
+    MultipleRecipientPolicy, MultipleRecipientReview, ValidatedMultipleRecipientRequest,
+    validate_multiple_recipient_signing_request,
+};
 use seal_core::{AccountContext, Policy, ValidatedRequest, validate_signing_request};
 use seal_protocol::{Message, NetworkId, ReceiveStatus, UrReassembler};
 use serde::{Deserialize, Serialize};
@@ -83,13 +88,57 @@ impl Drop for Command {
 struct PendingSession {
     handle: [u8; HANDLE_BYTES],
     opened_at: Instant,
-    request: ValidatedRequest,
+    request: PendingRequest,
+}
+
+enum PendingRequest {
+    Ordinary(ValidatedRequest),
+    MultipleRecipient(ValidatedMultipleRecipientRequest),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SigningProfile {
+    Ordinary,
+    MultipleRecipientV1,
+}
+
+impl PendingRequest {
+    fn profile(&self) -> SigningProfile {
+        match self {
+            Self::Ordinary(_) => SigningProfile::Ordinary,
+            Self::MultipleRecipient(_) => SigningProfile::MultipleRecipientV1,
+        }
+    }
+
+    fn action_count(&self) -> u32 {
+        match self {
+            Self::Ordinary(request) => request.review().action_count,
+            Self::MultipleRecipient(request) => request.review().action_count,
+        }
+    }
+
+    #[cfg(test)]
+    fn binding_bytes(&self) -> ([u8; 32], [u8; 32], [u8; 32]) {
+        match self {
+            Self::Ordinary(request) => (
+                *request.request_digest().as_bytes(),
+                *request.review_hash().as_bytes(),
+                *request.effect_hash(),
+            ),
+            Self::MultipleRecipient(request) => (
+                *request.request_digest().as_bytes(),
+                *request.review_hash().as_bytes(),
+                *request.effect_hash(),
+            ),
+        }
+    }
 }
 
 struct ScanningSession {
     handle: [u8; HANDLE_BYTES],
     opened_at: Instant,
     account: AccountContext,
+    profile: SigningProfile,
     reassembler: UrReassembler,
 }
 
@@ -191,6 +240,18 @@ struct ReviewResponse<'a> {
     effect_hash: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MultipleRecipientReviewResponse<'a> {
+    ok: bool,
+    handle: String,
+    profile: &'static str,
+    review: &'a MultipleRecipientReview,
+    review_hash: String,
+    request_digest: String,
+    effect_hash: String,
+}
+
 impl SessionOwner {
     fn dispatch(&mut self, command: &Command, now: Instant) -> Result<Vec<u8>, StableError> {
         match command {
@@ -252,7 +313,7 @@ impl SessionOwner {
         self.state = SessionState::Reviewing(PendingSession {
             handle,
             opened_at: now,
-            request: validated,
+            request: PendingRequest::Ordinary(validated),
         });
         self.review_for_handle(handle)
     }
@@ -278,7 +339,7 @@ impl SessionOwner {
             account_export.account_commitment,
         )
         .map_err(|_| StableError::InvalidAccount)?;
-        let handle = self.scan_begin_account(account, now)?;
+        let handle = self.scan_begin_account(account, SigningProfile::Ordinary, now)?;
         serialize_json(&ScanBeginResponse {
             ok: true,
             handle: hex::encode(handle),
@@ -289,6 +350,7 @@ impl SessionOwner {
     fn scan_begin_account(
         &mut self,
         account: AccountContext,
+        profile: SigningProfile,
         now: Instant,
     ) -> Result<[u8; HANDLE_BYTES], StableError> {
         self.clear_expired(now);
@@ -300,6 +362,7 @@ impl SessionOwner {
             handle,
             opened_at: now,
             account,
+            profile,
             reassembler: UrReassembler::new(),
         });
         Ok(handle)
@@ -360,16 +423,28 @@ impl SessionOwner {
                 if signing_request.network != NetworkId::Testnet {
                     return Err(StableError::WrongNetwork);
                 }
-                let validated = validate_signing_request(
-                    Policy::nu6_3(NetworkId::Testnet),
-                    &signing_request,
-                    &scanning.account,
-                )
-                .map_err(|_| StableError::ValidationFailed)?;
+                let request = match scanning.profile {
+                    SigningProfile::Ordinary => PendingRequest::Ordinary(
+                        validate_signing_request(
+                            Policy::nu6_3(NetworkId::Testnet),
+                            &signing_request,
+                            &scanning.account,
+                        )
+                        .map_err(|_| StableError::ValidationFailed)?,
+                    ),
+                    SigningProfile::MultipleRecipientV1 => PendingRequest::MultipleRecipient(
+                        validate_multiple_recipient_signing_request(
+                            MultipleRecipientPolicy::bounded_testnet(),
+                            &signing_request,
+                            &scanning.account,
+                        )
+                        .map_err(|_| StableError::ValidationFailed)?,
+                    ),
+                };
                 self.state = SessionState::Reviewing(PendingSession {
                     handle,
                     opened_at: scanning.opened_at,
-                    request: validated,
+                    request,
                 });
                 self.review_for_handle(handle)
             }
@@ -416,14 +491,27 @@ impl SessionOwner {
         if pending.handle != handle {
             return Err(StableError::InvalidHandle);
         }
-        serialize_json(&ReviewResponse {
-            ok: true,
-            handle: hex::encode(pending.handle),
-            review: pending.request.review(),
-            review_hash: hex::encode(pending.request.review_hash().as_bytes()),
-            request_digest: hex::encode(pending.request.request_digest().as_bytes()),
-            effect_hash: hex::encode(pending.request.effect_hash()),
-        })
+        match &pending.request {
+            PendingRequest::Ordinary(request) => serialize_json(&ReviewResponse {
+                ok: true,
+                handle: hex::encode(pending.handle),
+                review: request.review(),
+                review_hash: hex::encode(request.review_hash().as_bytes()),
+                request_digest: hex::encode(request.request_digest().as_bytes()),
+                effect_hash: hex::encode(request.effect_hash()),
+            }),
+            PendingRequest::MultipleRecipient(request) => {
+                serialize_json(&MultipleRecipientReviewResponse {
+                    ok: true,
+                    handle: hex::encode(pending.handle),
+                    profile: "multiple_recipient_v1",
+                    review: request.review(),
+                    review_hash: hex::encode(request.review_hash().as_bytes()),
+                    request_digest: hex::encode(request.request_digest().as_bytes()),
+                    effect_hash: hex::encode(request.effect_hash()),
+                })
+            }
+        }
     }
 
     fn is_expired(&self, now: Instant) -> bool {

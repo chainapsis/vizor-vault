@@ -397,9 +397,14 @@ private final class IOSSigningLeaseOwner {
 private enum IOSVaultReadIntent {
   case sign(IOSSigningLeaseOwner)
   case exportAccount
-  case reviewScan(IOSVaultScanHandleOwner)
+  case reviewScan(IOSVaultScanHandleOwner, IOSVaultReviewProfile)
   case addressVerify(IOSAddressVerificationInput)
   case phrase(IOSPhraseOwner)
+}
+
+enum IOSVaultReviewProfile {
+  case ordinary
+  case multipleRecipientV1
 }
 
 /// Only purpose-specific operations can use a protected item. No plaintext getter.
@@ -522,10 +527,13 @@ private final class IOSVaultStore {
         result = finished
       case .exportAccount:
         result = seal_vault_export(pointer, IOSVaultQueries.payloadBytes)
-      case .reviewScan(let owner):
+      case .reviewScan(let owner, let profile):
         let accepted: Result<IOSVaultReadResult, IOSVaultFailure>? = admission.dispatch(admissionTicket) {
           guard isCurrent(), owner.beginAdoption() else { return .failure(.cancelled) }
-          var scan = seal_vault_begin_review_scan(pointer, IOSVaultQueries.payloadBytes)
+          var scan = sessions.beginReviewScan(
+            profile,
+            UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes)
+          )
           defer { withUnsafeMutableBytes(of: &scan.handle.bytes) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
           return owner.accept(scan).map { .reviewScan(owner) }
         }
@@ -792,6 +800,7 @@ private final class IOSVaultAnswers {
 protocol IOSVaultNativeSessions {
   func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult
   func beginPhrase() -> SealPhraseBeginResult
+  func beginReviewScan(_ profile: IOSVaultReviewProfile, _ protected: UnsafeBufferPointer<UInt8>) -> SealVaultScanResult
   func revealPhrase(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32
   func finish(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult
   func renderResponse(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult
@@ -804,6 +813,14 @@ protocol IOSVaultNativeSessions {
 private struct IOSDirectVaultSessions: IOSVaultNativeSessions {
   func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult { seal_native_begin(binding) }
   func beginPhrase() -> SealPhraseBeginResult { seal_phrase_reveal_begin() }
+  func beginReviewScan(_ profile: IOSVaultReviewProfile, _ protected: UnsafeBufferPointer<UInt8>) -> SealVaultScanResult {
+    switch profile {
+    case .ordinary:
+      seal_vault_begin_review_scan(protected.baseAddress, protected.count)
+    case .multipleRecipientV1:
+      seal_vault_begin_multiple_recipient_review_scan(protected.baseAddress, protected.count)
+    }
+  }
   func revealPhrase(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
     seal_vault_reveal_phrase(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
   }
@@ -1290,6 +1307,19 @@ final class IOSVaultCoordinator {
   }
 
   func beginReviewScan(deadline: TimeInterval, completion: @escaping ScanCompletion) {
+    beginReviewScan(profile: .ordinary, deadline: deadline, completion: completion)
+  }
+
+  /// Native product admission only. No Flutter channel calls this method.
+  func beginMultipleRecipientReviewScan(deadline: TimeInterval, completion: @escaping ScanCompletion) {
+    beginReviewScan(profile: .multipleRecipientV1, deadline: deadline, completion: completion)
+  }
+
+  private func beginReviewScan(
+    profile: IOSVaultReviewProfile,
+    deadline: TimeInterval,
+    completion: @escaping ScanCompletion
+  ) {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
     guard deadline.isFinite, deadline > now(), deadline - now() <= 120 else {
@@ -1301,7 +1331,7 @@ final class IOSVaultCoordinator {
     let accepted = admission.transitionWithTicket { admissionTicket in
       guard let ticket = lifetime.reserve(deadline: deadline) else { return false }
       let owner = IOSVaultScanHandleOwner(deadline: deadline, cancel: sessions.cancelHandle)
-      read(ticket: ticket, intent: .reviewScan(owner), custody: custody, admissionTicket: admissionTicket,
+      read(ticket: ticket, intent: .reviewScan(owner, profile), custody: custody, admissionTicket: admissionTicket,
            reason: "Authenticate to review a request for this account.") { result in
         switch result {
         case .failure(let failure): completion(.failure(failure))
@@ -1487,7 +1517,7 @@ final class IOSVaultCoordinator {
       if case .read(.addressVerify(let input)) = operation.intent { input.close() }
       if case .read(.phrase(let owner)) = operation.intent { owner.close() }
       let exactReleased: Bool
-      if case .read(.reviewScan(let owner)) = operation.intent { exactReleased = owner.close() }
+      if case .read(.reviewScan(let owner, _)) = operation.intent { exactReleased = owner.close() }
       else { exactReleased = true }
       let verifiedRelease = exactReleased && released
       DispatchQueue.main.async {
