@@ -5,6 +5,7 @@
 
 pub mod finalization;
 pub mod fixture;
+pub mod independent_batch_fixture;
 pub mod multiple_recipient_fixture;
 pub mod signed_fixture;
 

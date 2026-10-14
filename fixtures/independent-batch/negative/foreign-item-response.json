@@ -1,0 +1,6 @@
+{
+  "authority_result": "the companion must reject the foreign item binding without finalizing or submitting any item",
+  "expected_protocol_error": "BatchItemBindingMismatch",
+  "name": "foreign-item-response",
+  "schema": "seal-independent-batch-negative-v1"
+}
