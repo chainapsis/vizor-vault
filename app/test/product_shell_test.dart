@@ -338,13 +338,33 @@ void main() {
     await tester.tap(find.text('Security'));
     await tester.pumpAndSettle();
     expect(find.text('Vault protected'), findsOneWidget);
-    expect(find.text('StrongBox'), findsOneWidget);
+    expect(find.textContaining('StrongBox ·'), findsOneWidget);
     expect(find.text('Recovery backup'), findsOneWidget);
-    expect(find.text('Not tracked by this app'), findsOneWidget);
+    expect(
+      find.text('Backup confirmation required at setup'),
+      findsOneWidget,
+    );
+    expect(find.text('Vault access'), findsNothing);
+    expect(find.text('Vault status'), findsNothing);
     await tester.scrollUntilVisible(find.text('Device checklist'), 180);
     expect(find.text('Device checklist'), findsOneWidget);
     expect(find.text('Fresh device authentication'), findsNothing);
     expect(find.text('QR only'), findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('View latest device observation'),
+      180,
+    );
+    expect(find.text('Inspect again').hitTestable(), findsNothing);
+    await tester.tap(find.text('View latest device observation'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Inspect again'), 120);
+    expect(find.text('Inspect again').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('App information'), findsOneWidget);
+    expect(find.text('Vault status'), findsNothing);
+    expect(find.text('Protection'), findsNothing);
+    expect(find.text('Offline updates are not configured'), findsNothing);
     vault.profile = null;
     vault.state = VaultState.inconsistent;
     await tester.pumpWidget(
@@ -404,8 +424,14 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('Security'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Not tracked by this app'), 180);
-    expect(find.text('Not tracked by this app'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Backup confirmation required at setup'),
+      180,
+    );
+    expect(
+      find.text('Backup confirmation required at setup'),
+      findsOneWidget,
+    );
     await tester.scrollUntilVisible(find.text('Device checklist'), 180);
     expect(find.text('Device checklist'), findsOneWidget);
     expect(tester.takeException(), isNull);
