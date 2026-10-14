@@ -209,7 +209,7 @@ class VerifierTest(unittest.TestCase):
         with self.assertRaises(REJECTED):
             validate(command, "test result: ok. 0 passed; 0 failed;\n")
         complete = "\n".join("test wallet::offline::" + name + " ... ok" for name in RUNNER["REQUIRED_VIZOR_TESTS"])
-        self.assertEqual(validate(command, complete)["passed"], 42)
+        self.assertEqual(validate(command, complete)["passed"], 49)
         with self.assertRaises(REJECTED):
             validate(command, complete.replace(" ... ok", " ... ignored", 1))
 
@@ -227,7 +227,7 @@ class VerifierTest(unittest.TestCase):
         command = next(value for value in RUNNER["VIZOR_CHECKS"] if value[-1] == selector)
         names = sorted(selector + name for name in RUNNER["REQUIRED_OWNER_TESTS"])
         output = "\n".join("test " + name + " ... ok" for name in names)
-        self.assertEqual(validate(command, output)["passed"], 44)
+        self.assertEqual(validate(command, output)["passed"], 45)
         for altered in [
             "\n".join(output.splitlines()[1:]),
             output + "\ntest " + names[0] + " ... ok",
@@ -251,7 +251,7 @@ class VerifierTest(unittest.TestCase):
             with self.assertRaises(REJECTED):
                 validate(command, altered)
 
-    def test_adjacent_regressions_require_their_scope_and_card_source_guard(self):
+    def test_adjacent_regressions_require_their_scope_and_named_guards(self):
         validate = RUNNER["verify_test_output"]
         for command in RUNNER["VIZOR_CHECKS"][1:]:
             with self.assertRaises(REJECTED):
@@ -266,6 +266,15 @@ class VerifierTest(unittest.TestCase):
         self.assertEqual(validate(command, output)["passed"], 22)
         with self.assertRaises(REJECTED):
             validate(command, output.replace(required, selector + "tests::unrelated"))
+
+        selector = "wallet::sync::send::tests::"
+        command = next(command for command in RUNNER["VIZOR_CHECKS"] if selector in command)
+        required = selector + "offline_multiple_recipient_request_is_bounded_and_preserves_memos"
+        output = "\n".join("test " + name + " ... ok" for name in
+                           [required] + [selector + f"synthetic_{index}" for index in range(106)])
+        self.assertEqual(validate(command, output)["passed"], 107)
+        with self.assertRaises(REJECTED):
+            validate(command, output.replace(required, selector + "unrelated"))
 
     def test_snapshot_failure_prevents_checks_and_a_pass_receipt(self):
         def rejected(poc, vizor, revision, metadata):
@@ -296,13 +305,29 @@ class VerifierTest(unittest.TestCase):
         self.assertEqual(Path(receipt["stderr_log"]).read_text(), "Synthetic Cargo warning\n")
         self.assertEqual(receipt["stderr_sha256"], hashlib.sha256(b"Synthetic Cargo warning\n").hexdigest())
 
+    def test_poc_packages_require_the_new_named_native_regressions(self):
+        validate = RUNNER["verify_test_output"]
+        for package, count in RUNNER["POC_TEST_COUNTS"].items():
+            command = next(command for command in RUNNER["POC_CHECKS"] if package in command)
+            required = sorted(RUNNER["REQUIRED_POC_TESTS"][package])
+            names = required + [f"synthetic_{index}" for index in range(count - len(required))]
+            output = "\n".join("test " + name + " ... ok" for name in names)
+            if package == "seal-core":
+                output += "\ntest crates/seal-core/src/lib.rs - AuthorizedRequest (line 224) - compile fail ... ok"
+            result = validate(command, output)
+            self.assertEqual(result["passed"], count)
+            with self.subTest(package=package), self.assertRaises(REJECTED):
+                validate(command, output.replace(required[0], "unrelated", 1))
+
     def test_core_requires_the_pinned_one_use_compile_failure(self):
         validate = RUNNER["verify_test_output"]
         command = RUNNER["POC_CHECKS"][-1]
-        units = "\n".join(f"test tests::synthetic_{index} ... ok" for index in range(14))
-        document = "test crates/seal-core/src/lib.rs - AuthorizedRequest (line 222) - compile fail ... ok"
+        required = sorted(RUNNER["REQUIRED_POC_TESTS"]["seal-core"])
+        names = required + [f"tests::synthetic_{index}" for index in range(17 - len(required))]
+        units = "\n".join("test " + name + " ... ok" for name in names)
+        document = "test crates/seal-core/src/lib.rs - AuthorizedRequest (line 224) - compile fail ... ok"
         result = validate(command, units + "\n" + document)
-        self.assertEqual(result["passed"], 14)
+        self.assertEqual(result["passed"], 17)
         self.assertEqual(result["doc_passed"], 1)
         for output in [units, units + "\n" + document.replace(" ... ok", " ... ignored"),
                        units + "\n" + document.replace("AuthorizedRequest", "unrelated")]:
