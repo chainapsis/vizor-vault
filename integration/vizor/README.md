@@ -1,6 +1,6 @@
 # Private Vizor integration bundle
 
-This directory is the durable, private input to the Vizor integration workflow. Eight patches implement an independent account codec, native owned UR sessions, atomic account/binding storage, Flutter bootstrap/import recovery, unsupported-operation gates, dedicated account-scanning onboarding and an isolated iOS app import/restart lane. Desktop/mobile birthday, persona and credential routes retain the exact canonical draft. The camera and scan owner drain before route replacement or a fresh scan. The bundle has public interoperability vectors, a paired manifest, guarded remote-free assemblies and an executable native verifier. Its scope remains `account-storage-and-operation-gates`; Flutter and app checks run separately. Physical camera exchange and transaction execution remain outstanding.
+This directory is the durable, private input to the Vizor integration workflow. Ten patches implement an independent account codec, native owned UR sessions, atomic account/binding storage, Flutter bootstrap/import recovery, unsupported-operation gates, dedicated account-scanning onboarding, an isolated iOS app import/restart lane and native ordinary request/response verification. Desktop/mobile birthday, persona and credential routes retain the exact canonical draft. The camera and scan owner drain before route replacement or a fresh scan. The bundle has public interoperability vectors, a paired manifest, guarded remote-free assemblies and an executable native verifier. Its scope is `ordinary-request-review-and-original-pczt-verification`; Flutter and app checks run separately. App proposal ownership, submission, physical camera exchange and complete transaction execution remain outstanding.
 
 ## Bundle shape
 
@@ -18,6 +18,8 @@ integration/vizor/
   patches/0006-*.patch
   patches/0007-*.patch
   patches/0008-*.patch
+  patches/0009-*.patch
+  patches/0010-*.patch
 ```
 
 `pairing.toml` has this strict schema. The placeholder values below are documentation, not a usable manifest.
@@ -67,19 +69,21 @@ The push guard prevents an ordinary accidental push and pins the local hook path
 
 Materialization only assembles source. It reports the manifest's PoC and Vizor verification commands but does not execute them. Running those commands, collecting results and accepting the integration remain a separate workflow.
 
-## Verify the account-storage bundle
+## Verify the native integration bundle
 
 The verifier uses the canonical manifest and a new output directory below private ignored artifacts:
 
 ```bash
 bash scripts/verify-vizor-integration.sh \
   --source /Users/rowan/keplr-workspace/vizor-wallet \
-  --output /Users/rowan/keplr-workspace/vizor-offline-wallet-poc/artifacts/companion-account-run
+  --output /Users/rowan/keplr-workspace/vizor-offline-wallet-poc/artifacts/companion-ordinary-run
 ```
 
-Each invocation requires a new output path. The development checkout is already populated and is never reused as a materialization destination. The runner verifies 229 tests from pinned assemblies: 20 protocol, 22 host, 31 named companion, 26 Keystone, 46 account-key, 54 voting API, 8 voting-session and 22 Gift Card input tests. It regenerates both public account vectors. Original envelopes, pinned vectors and the private Vizor copy must match exactly. Atomic `report.json` records scope, revisions, tree, patch/vector/compiler/verifier hashes, test names/log hashes, source preservation and verified push guards. A zero-test or skipped-test result fails.
+Each invocation requires a new output path. The development checkout is already populated and is never reused as a materialization destination. The runner verifies 288 unit/integration tests: 20 PoC protocol, 22 host, 14 PoC core, 42 named companion, 26 Keystone, 46 account-key, 54 voting API, 8 voting-session, 22 Gift Card input, 14 vendored core and 20 vendored protocol tests. Both core copies also require their one-use authorization compile-failure doc test, for 290 executed tests in total. It regenerates both public account vectors. Original envelopes, pinned vectors and the private Vizor copy must match exactly. Atomic `report.json` records scope, revisions, tree, patch/vector/compiler/verifier hashes, test names/log hashes, source preservation and verified push guards. A zero-test or skipped-test result fails.
 
-By default builds use new targets. Optional `--reuse-cache` reuses only private ignored Cargo targets and records the choice. This is not a clean rebuild claim. Cargo offline mode limits dependency resolution; it does not provide an OS network sandbox. Flutter checks run separately. No Flutter onboarding/camera pairing, transaction submission or physical-device acceptance follows from this native pass. The account-storage and operation contract is specified in [COMPANION_INTEGRATION.md](../../docs/COMPANION_INTEGRATION.md).
+Before the tests, the runner compares every vendored validation source and public ordinary vector against immutable objects at the paired PoC revision. Only the declared standalone Cargo package-field transform is permitted. Provenance, file inventory, regular files and path components are checked. Cargo metadata stdout and stderr have separate hashed files. The graph must retain the exact wallet workspace/root, direct unconditional local dependencies with default features disabled at the root declaration, no privileged active or dormant features and one exact pinned PCZT Git source. An empty workspace-member `default` label requires an exactly empty definition. The same source/graph boundary is checked again after execution. This is the online companion's graph; its existing proof/finalization features remain enabled separately from validation.
+
+By default builds use new targets. Optional `--reuse-cache` reuses only private ignored Cargo targets and records the choice. This is not a clean rebuild claim. Cargo offline mode limits dependency resolution; it does not provide an OS network sandbox. Flutter checks run separately. The native ordinary tests cover immutable review, original-PCZT signatures, real proofs and extraction using public synthetic inputs and the actual proposal builder. They do not establish app proposal ownership, transaction submission or physical-device acceptance. The account-storage and transaction contract is specified in [COMPANION_INTEGRATION.md](../../docs/COMPANION_INTEGRATION.md).
 
 ## Verify iOS app import and restart
 
@@ -108,6 +112,7 @@ The synthetic test suite creates only temporary repositories and uses no network
 ```bash
 python3 scripts/test-vizor-materializer.py
 python3 scripts/test-vizor-integration-verifier.py
+python3 scripts/test-companion-validation-snapshot.py
 ```
 
-Materializer tests cover full-index binary patches, manifest/source binding, hashes/tree identity, traversal/symlinks, empty/nonempty destinations, source preservation, no-remote/guard invariants, inherited Git configuration and partial-apply cleanup. Verifier tests use disposable Git repositories and synthetic checks for pinned assemblies, real nested Cargo workspace discovery, failures, zero/ignored tests, clean HEAD changes, source/manifest/vector/config/compiler mutations and atomic report publication. This suite does not run Cargo builds or provide the actual companion test result; the real verifier does.
+Materializer tests cover full-index binary patches, manifest/source binding, hashes/tree identity, traversal/symlinks, empty/nonempty destinations, source preservation, no-remote/guard invariants, inherited Git configuration and partial-apply cleanup. Verifier tests use disposable Git repositories and synthetic checks for pinned assemblies, real nested Cargo workspace discovery, failures, zero/ignored tests, required compile-failure docs, separate metadata stderr, source-boundary rejection, clean HEAD changes, source/manifest/vector/config/compiler mutations and atomic report publication. Snapshot tests independently reject source/provenance/vector tampering, special filesystem entries, symlinked ancestors, external/conditional dependencies, workspace changes and privileged active or dormant features. These suites do not run Cargo builds or provide the actual companion test result; the real verifier does.
