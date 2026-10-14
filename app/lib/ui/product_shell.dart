@@ -449,7 +449,7 @@ class MainShell extends StatelessWidget {
     final sections = <Widget>[
       HomeScreen(controller: controller),
       SecurityScreen(controller: controller),
-      const SettingsScreen(),
+      SettingsScreen(controller: controller),
     ];
     return Scaffold(
       body: SafeArea(
@@ -712,7 +712,9 @@ String _profileLabel(String? id) => switch (id) {
 };
 
 class SettingsScreen extends StatelessWidget {
-  const SettingsScreen({super.key});
+  const SettingsScreen({super.key, required this.controller});
+
+  final AppController controller;
 
   @override
   Widget build(BuildContext context) => _Page(
@@ -723,19 +725,35 @@ class SettingsScreen extends StatelessWidget {
         const SizedBox(height: 28),
         Text('Signer profile', style: Theme.of(context).textTheme.labelMedium),
         const SizedBox(height: 8),
-        const _SurfacePanel(
+        _SurfacePanel(
           child: Column(
             children: [
-              _SettingRow(label: 'Network', value: 'Testnet fixture only'),
-              Divider(height: 1),
-              _SettingRow(label: 'Product transport', value: 'QR only'),
-              Divider(height: 1),
+              const _SettingRow(label: 'Network', value: 'Zcash testnet'),
+              const Divider(height: 1),
+              const _SettingRow(label: 'Account', value: 'Account 0'),
+              const Divider(height: 1),
               _SettingRow(
+                label: 'Vault status',
+                value: controller.hasLockedVault
+                    ? 'Stored on this phone'
+                    : 'Not set up',
+              ),
+              const Divider(height: 1),
+              _SettingRow(
+                label: 'Protection',
+                value: controller.hasLockedVault
+                    ? _profileLabel(controller.inventory?.profile)
+                    : 'Unavailable until setup',
+              ),
+              const Divider(height: 1),
+              const _SettingRow(label: 'Product transport', value: 'QR only'),
+              const Divider(height: 1),
+              const _SettingRow(
                 label: 'App capability',
                 value: 'Ordinary testnet signing',
               ),
-              Divider(height: 1),
-              _SettingRow(
+              const Divider(height: 1),
+              const _SettingRow(
                 label: 'Key access',
                 value: 'Device authentication for each protected action',
               ),

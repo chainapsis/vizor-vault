@@ -122,6 +122,12 @@ Future<void> _capture(
   );
   await tester.pumpAndSettle();
   expect(tester.takeException(), isNull);
+  if (surface == 'settings') {
+    expect(find.text('Zcash testnet'), findsOneWidget);
+    expect(find.text('Account 0'), findsOneWidget);
+    expect(find.text('Stored on this phone'), findsOneWidget);
+    expect(find.text('StrongBox'), findsOneWidget);
+  }
 
   final rendered =
       boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
