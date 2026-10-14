@@ -157,6 +157,16 @@ class Run:
         self.run("response-verifier-build", ["cargo", "build", "--locked", "--offline", "-p", "seal-test-host"])
         self.response_verifier = ROOT / "target/debug/seal-test-host"
         self.report["responseVerifierSha256"] = digest(self.response_verifier)
+        fixture_environment = dict(
+            self.environment, CARGO_INCREMENTAL="0",
+            CARGO_TARGET_DIR=str(ROOT / "artifacts/vizor-integration-target"),
+        )
+        self.run(
+            "fixture-host-build",
+            ["cargo", "test", "--locked", "--offline", "--manifest-path",
+             "rust/Cargo.toml", "--lib", FIXTURE_TEST, "--no-run"],
+            cwd=self.companion, environment=fixture_environment,
+        )
         for simulator in (self.signer, self.online):
             devices = json.loads(self.capture(["xcrun", "simctl", "list", "devices", "available", "--json"]))
             matches = [d for group in devices["devices"].values() for d in group if d["udid"] == simulator]
