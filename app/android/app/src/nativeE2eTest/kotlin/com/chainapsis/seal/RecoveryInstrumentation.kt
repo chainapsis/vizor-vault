@@ -55,7 +55,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 Files.deleteIfExists(root.resolve("vault/vault.expected"))
                 Files.deleteIfExists(root.resolve("key-marker"))
             }
-            var activity = startActivitySync(Intent(targetContext, E2EMainActivity::class.java)
+            var activity = startActivitySync(fixtureIntent()
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra("sealMultipleRecipient", multipleRecipient)
                 .putExtra("sealIndependentBatch", independentBatch)) as E2EMainActivity
@@ -208,6 +208,10 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
+    private fun fixtureIntent() = Intent(targetContext, E2EMainActivity::class.java)
+        .putExtra("sealMultipleRecipient", multipleRecipient)
+        .putExtra("sealIndependentBatch", independentBatch)
+
     private fun runTwoAppSigning(namespace: String, report: Bundle) {
         check(targetContext.packageName == "com.chainapsis.seal.e2e")
         val contract = TwoAppSigningContract.open(targetContext.filesDir.toPath(), namespace)
@@ -220,7 +224,7 @@ class RecoveryInstrumentation : Instrumentation() {
         E2EVaultKeys.creations.set(0)
 
         val activity = startActivitySync(
-            Intent(targetContext, E2EMainActivity::class.java)
+            fixtureIntent()
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra("sealTwoAppNamespace", namespace),
         ) as E2EMainActivity
@@ -458,7 +462,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(completed!!.getOrThrow() == VaultRetirementOutcome.CANCELLED)
         unchanged()
         stage = "native retirement return after preconfirm cancellation"
-        targetContext.startActivity(Intent(targetContext, E2EMainActivity::class.java)
+        targetContext.startActivity(fixtureIntent()
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
         await { activity.hasWindowFocus() }
 
@@ -1085,7 +1089,7 @@ class RecoveryInstrumentation : Instrumentation() {
         launch(); allow(activity); assertPage(0)
         check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
         await { !activity.hasWindowFocus() && !activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay } }
-        targetContext.startActivity(android.content.Intent(targetContext, E2EMainActivity::class.java)
+        targetContext.startActivity(fixtureIntent()
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
         await { activity.hasWindowFocus() }
         awaitFlutter("Phrase viewing cancelled.")
@@ -1139,7 +1143,7 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("Protect a fresh wallet")
         check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
         await { !activity.hasWindowFocus() }
-        targetContext.startActivity(Intent(targetContext, E2EMainActivity::class.java)
+        targetContext.startActivity(fixtureIntent()
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
         await { activity.hasWindowFocus() }
         awaitFlutter("Protect a fresh wallet")
