@@ -889,7 +889,7 @@ class _PoolDisclosure extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            'The native review validates one shielded pool for this payment.',
+            'This payment uses one shielded pool for inputs, recipients and change.',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 12),
