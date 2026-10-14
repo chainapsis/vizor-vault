@@ -2,11 +2,11 @@ schema_version = 1
 protocol_version = 1
 upstream = "chainapsis/vizor-wallet"
 base_commit = "857c047c6bb7de47f41025e7b8f47ab950b73bb4"
-poc_revision = "cf950b3f2a8438af783bb3b3e86de1008bc84f32"
+poc_revision = "942ef69f105b22246428d972524aa64a73190668"
 fixture_manifest_sha256 = "9b5ea30a828e9ed9037b0124f161c9436e17b542fbd385e69497a8d5cd29f0ab"
-expected_tree = "e2faaaaceeb9190c0051bffb4b8fce7bb88b96f3"
-poc_test_commands = ["cargo test --locked --offline -p seal-protocol", "cargo test --locked --offline -p seal-test-host"]
-vizor_test_commands = ["cargo test --locked --offline --manifest-path rust/Cargo.toml --lib wallet::offline::", "cargo test --locked --offline --manifest-path rust/Cargo.toml --lib wallet::keystone::", "cargo test --locked --offline --manifest-path rust/Cargo.toml --lib wallet::keys::", "cargo test --locked --offline --manifest-path rust/Cargo.toml --lib api::voting::", "cargo test --locked --offline --manifest-path rust/Cargo.toml --lib api::voting_session::", "cargo test --locked --offline --manifest-path rust/Cargo.toml --lib wallet::sync::send::gift_card_input::"]
+expected_tree = "7fe25fc6ca78d33373c3aa1e45c26fc7951215b2"
+poc_test_commands = ["cargo test --locked --offline -p seal-protocol", "cargo test --locked --offline -p seal-test-host", "cargo test --locked --offline -p seal-core"]
+vizor_test_commands = ["cargo test --locked --offline --manifest-path rust/Cargo.toml --lib wallet::offline::", "cargo test --locked --offline --manifest-path rust/Cargo.toml --lib wallet::keystone::", "cargo test --locked --offline --manifest-path rust/Cargo.toml --lib wallet::keys::", "cargo test --locked --offline --manifest-path rust/Cargo.toml --lib api::voting::", "cargo test --locked --offline --manifest-path rust/Cargo.toml --lib api::voting_session::", "cargo test --locked --offline --manifest-path rust/Cargo.toml --lib wallet::sync::send::gift_card_input::", "cargo test --locked --offline --manifest-path rust/Cargo.toml -p seal-core", "cargo test --locked --offline --manifest-path rust/Cargo.toml -p seal-protocol"]
 
 [[patches]]
 path = "patches/0001-feat-offline-validate-bounded-account-qr-exports.patch"
@@ -39,3 +39,11 @@ sha256 = "6dafd112c5ffa53efcb8ce58071dd9ae485a7ed83030ac1a7c8894e501a2c02e"
 [[patches]]
 path = "patches/0008-test-offline-verify-native-pairing-across-app-restarts.patch"
 sha256 = "4ac7e2263f8fc07d9688484ce1b7f5e3ad594610619d6e1c35d326950f88880d"
+
+[[patches]]
+path = "patches/0009-build-offline-vendor-pinned-transaction-validation.patch"
+sha256 = "c6ea912a17d0bf799ce2526670e4c35a23acca944021f9477447ac17a09d0819"
+
+[[patches]]
+path = "patches/0010-feat-offline-validate-ordinary-requests-and-responses.patch"
+sha256 = "76c8f4224d159ddee780ec4a20389cbc71844aa5cce916ca9b7b5ec535b11ada"

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Verify the private bundle using exact, guarded local source assemblies.
 
-The bundle verifies account admission/storage and unsupported-operation gates.
-It does not establish application onboarding, transaction execution or physical
-acceptance. Flutter checks remain a separate application validation lane.
+The bundle verifies account admission, unsupported-operation gates and native
+ordinary request review, original-PCZT signatures, proofs and extraction.
+Application proposal ownership, submission and physical acceptance remain
+separate from this bounded native lane.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 MATERIALIZER = runpy.run_path(str(ROOT / "scripts/materialize-vizor-integration.py"))
+SNAPSHOT = runpy.run_path(str(ROOT / "scripts/verify-companion-validation-snapshot.py"))
 GIT = MATERIALIZER["run_git"]
 MATERIALIZER["GIT_ENV"]["GIT_OPTIONAL_LOCKS"] = "0"
 VECTOR_PATH = "fixtures/companion-account/vectors.json"
@@ -31,6 +33,7 @@ VIZOR_VECTOR_PATH = "rust/src/wallet/offline/fixtures/account-vectors.json"
 POC_CHECKS = [
     ["cargo", "test", "--locked", "--offline", "-p", "seal-protocol"],
     ["cargo", "test", "--locked", "--offline", "-p", "seal-test-host"],
+    ["cargo", "test", "--locked", "--offline", "-p", "seal-core"],
 ]
 VIZOR_REGRESSION_COUNTS = {
     "wallet::keystone::": 26,
@@ -40,7 +43,19 @@ VIZOR_REGRESSION_COUNTS = {
     "wallet::sync::send::gift_card_input::": 22,
 }
 VIZOR_CHECKS = [["cargo", "test", "--locked", "--offline", "--manifest-path", "rust/Cargo.toml", "--lib", selector] for selector in ("wallet::offline::", *VIZOR_REGRESSION_COUNTS)]
+VIZOR_CHECKS += [["cargo", "test", "--locked", "--offline", "--manifest-path", "rust/Cargo.toml", "-p", package] for package in ("seal-core", "seal-protocol")]
 REQUIRED_VIZOR_TESTS = {
+    "signing::tests::compact_request_and_full_review_match_independent_frozen_signer",
+    "signing::tests::frozen_signature_applies_to_original_proofs_and_preserves_transaction_identity",
+    "signing::tests::response_cannot_choose_its_own_expected_review_or_request_binding",
+    "signing::tests::forged_and_other_transaction_signatures_fail_on_original_sighash",
+    "signing::tests::response_locations_must_equal_the_original_single_ironwood_action",
+    "signing::tests::retained_original_and_request_cannot_be_replaced_after_review",
+    "signing::tests::proposal_owner_stays_in_original_and_is_absent_from_export",
+    "signing::tests::actual_ironwood_proposal_builder_matches_offline_ordinary_profile",
+    "signing::tests::actual_builder_rejects_regtest_user_address_in_testnet_request",
+    "signing::tests::unknown_online_metadata_never_leaves_in_signing_request",
+    "signing::tests::public_prepare_uses_native_offline_source_and_verified_database_binding",
     'session::tests::exact_owner_cancellation_cannot_close_a_replacement',
     'session::tests::deadline_includes_wait_before_first_frame_and_allows_new_owner',
     'session::tests::malformed_input_and_clock_rollback_are_terminal_only_for_the_owner',
@@ -119,7 +134,9 @@ def toolchain_provenance(checkouts: list[Path], target: Path) -> dict:
 def verify_test_output(arguments: list[str], output: str) -> dict:
     if arguments[1] != "test":
         return {}
-    passed = re.findall(r"(?m)^test (\S+) \.\.\. ok$", output)
+    all_passed = re.findall(r"(?m)^test (.+) \.\.\. ok$", output)
+    documents = [name for name in all_passed if name.endswith(" - compile fail")]
+    passed = [name for name in all_passed if name not in documents]
     if re.search(r"(?m)^test .+ \.\.\. (?:ignored|FAILED)", output):
         raise VerificationError("A required test failed or was skipped")
     if "wallet::offline::" in arguments:
@@ -139,9 +156,17 @@ def verify_test_output(arguments: list[str], output: str) -> dict:
         required = "qr_fixture::tests::companion_account_vectors_reproduce_both_public_accounts"
         if len(passed) != 22 or required not in passed:
             raise VerificationError("The actual pinned host test set is incomplete")
+    elif "seal-core" in arguments:
+        if len(passed) != 14 or len(documents) != 1 or not documents[0].endswith(
+            "/src/lib.rs - AuthorizedRequest (line 222) - compile fail"
+        ):
+            raise VerificationError("The actual pinned validation core and one-use type checks are incomplete")
     else:
         raise VerificationError("Unexpected test-output scope")
-    return {"passed": len(passed), "failed": 0, "ignored": 0, "names": sorted(passed)}
+    if documents and "seal-core" not in arguments:
+        raise VerificationError("An unexpected documentation test entered the bounded scope")
+    return {"passed": len(passed), "failed": 0, "ignored": 0, "names": sorted(passed),
+            "doc_passed": len(documents), "doc_names": documents}
 
 
 def publish_report(output: Path, receipt: dict) -> None:
@@ -207,16 +232,34 @@ def run_check(arguments: list[str], cwd: Path, target: Path, log_path: Path) -> 
     selected = subprocess.run([rustup, "which", "--toolchain", "1.95.0", "cargo"], env=environment, capture_output=True, text=True, check=True)
     executable = Path(selected.stdout.strip())
     started = time.monotonic()
+    metadata = arguments[1] == "metadata"
+    stderr_path = log_path.with_suffix(".stderr.log") if metadata else None
     with log_path.open("x", encoding="utf-8") as log:
-        result = subprocess.run([str(executable), *arguments[1:]], cwd=cwd, env=environment, stdout=log, stderr=subprocess.STDOUT)
+        if stderr_path is not None:
+            with stderr_path.open("x", encoding="utf-8") as stderr:
+                result = subprocess.run([str(executable), *arguments[1:]], cwd=cwd, env=environment, stdout=log, stderr=stderr)
+        else:
+            result = subprocess.run([str(executable), *arguments[1:]], cwd=cwd, env=environment, stdout=log, stderr=subprocess.STDOUT)
     receipt = {
         "arguments": arguments, "executable": str(executable), "executable_sha256": MATERIALIZER["sha256"](executable), "source": str(cwd), "target": str(target),
         "log": str(log_path), "log_sha256": MATERIALIZER["sha256"](log_path),
         "exit_code": result.returncode, "seconds": round(time.monotonic() - started, 3),
     }
+    if stderr_path is not None:
+        receipt.update(stderr_log=str(stderr_path), stderr_sha256=MATERIALIZER["sha256"](stderr_path))
     if result.returncode:
         raise VerificationError(f"Verification command failed; inspect {log_path}")
     receipt["tests"] = verify_test_output(arguments, log_path.read_text(encoding="utf-8"))
+    return receipt
+
+
+def verify_validation_boundary(poc: Path, vizor: Path, revision: str, metadata: Path) -> dict:
+    try:
+        receipt = SNAPSHOT["verify_sources"](poc, vizor, revision)
+        receipt.update(SNAPSHOT["verify_graph"](json.loads(metadata.read_text()), vizor))
+    except (SNAPSHOT["SnapshotError"], ValueError, KeyError) as error:
+        raise VerificationError("The pinned companion validation source or graph is invalid") from error
+    receipt["metadata_sha256"] = MATERIALIZER["sha256"](metadata)
     return receipt
 
 
@@ -246,7 +289,7 @@ def verify(arguments: argparse.Namespace) -> dict:
     poc_commands = [test_command(value) for value in manifest["poc_commands"]]
     vizor_commands = [test_command(value) for value in manifest["vizor_commands"]]
     if poc_commands != POC_CHECKS or vizor_commands != VIZOR_CHECKS:
-        raise VerificationError("Manifest checks do not match the account storage and operation gate verification scope")
+        raise VerificationError("Manifest checks do not match the ordinary request and original-PCZT verification scope")
     source = arguments.source.absolute()
     output = arguments.output.absolute()
     MATERIALIZER["reject_symlink_components"](output, allow_missing_leaf=True)
@@ -263,13 +306,13 @@ def verify(arguments: argparse.Namespace) -> dict:
     vizor = output / "vizor-source"
     receipt = {
         "schema": "vizor.private-integration-verification.v1", "status": "running",
-        "scope": "account-storage-and-operation-gates", "manifest": "integration/vizor/pairing.toml", "manifest_sha256": bundle_hash,
-        "verifier_sources": {name: MATERIALIZER["sha256"](ROOT / "scripts" / name) for name in ("verify-vizor-integration.py", "verify-vizor-integration.sh", "materialize-vizor-integration.py")},
+        "scope": "ordinary-request-review-and-original-pczt-verification", "manifest": "integration/vizor/pairing.toml", "manifest_sha256": bundle_hash,
+        "verifier_sources": {name: MATERIALIZER["sha256"](ROOT / "scripts" / name) for name in ("verify-vizor-integration.py", "verify-vizor-integration.sh", "materialize-vizor-integration.py", "verify-companion-validation-snapshot.py")},
         "poc_revision": manifest["poc_revision"], "vizor_base": manifest["base_commit"],
         "expected_tree": manifest["expected_tree"], "checks": [],
         "patches": [{"path": str(path.relative_to(manifest_path.parent)), "sha256": MATERIALIZER["sha256"](path)} for path in manifest["patches"]],
         "cache_reused": arguments.reuse_cache,
-        "limitations": ["No Flutter onboarding or camera acceptance", "Flutter regression checks run separately", "No transaction execution", "No physical device acceptance", "Cargo offline dependency mode; no process network sandbox"],
+        "limitations": ["Flutter and app checks run separately", "No physical camera acceptance", "Native review, signature verification, proofs and extraction only; no app proposal lifecycle or transaction submission", "No physical device acceptance", "Cargo offline dependency mode; no process network sandbox", "Existing online PCZT features are unified; validation crates have no privileged features"],
     }
     poc_target = ROOT / "target" if arguments.reuse_cache else output / "poc-target"
     vizor_target = ROOT / "artifacts/vizor-integration-target" if arguments.reuse_cache else output / "vizor-target"
@@ -280,6 +323,12 @@ def verify(arguments: argparse.Namespace) -> dict:
         assembled = MATERIALIZER["materialize"](manifest_path, source, vizor)
         vizor_guard = MATERIALIZER["sha256"](MATERIALIZER["hook_path"](vizor))
         receipt["toolchain"] = toolchain_provenance([poc, vizor], poc_target)
+        metadata = output / "companion-metadata.json"
+        receipt["checks"].append(run_check(
+            ["cargo", "metadata", "--locked", "--offline", "--manifest-path", "rust/Cargo.toml", "--format-version", "1"],
+            vizor, vizor_target, metadata,
+        ))
+        receipt["validation_snapshot"] = verify_validation_boundary(poc, vizor, manifest["poc_revision"], metadata)
         for lane, commands, cwd, target in [
             ("poc", poc_commands, poc, poc_target),
             ("vizor", vizor_commands, vizor, vizor_target),
@@ -292,6 +341,8 @@ def verify(arguments: argparse.Namespace) -> dict:
             ["cargo", "run", "--locked", "--offline", "-p", "seal-test-host", "--",
              "companion-account-vectors", str(generated)], poc, poc_target, output / "vectors.log"))
         receipt["vectors_sha256"] = verify_vectors(poc, vizor, generated)
+        if verify_validation_boundary(poc, vizor, manifest["poc_revision"], metadata) != receipt["validation_snapshot"]:
+            raise VerificationError("The validation snapshot or dependency evidence changed during checks")
         if toolchain_provenance([poc, vizor], poc_target) != receipt["toolchain"]:
             raise VerificationError("The pinned toolchain or Cargo configuration changed during checks")
         cargo = receipt["toolchain"]["tools"]["cargo"]

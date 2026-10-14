@@ -14,6 +14,7 @@ from pathlib import Path
 import runpy
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -67,8 +68,14 @@ class VerifierTest(unittest.TestCase):
         provenance = RUNNER["toolchain_provenance"]([cwd], target)["tools"]["cargo"]
         return {"arguments": arguments, "executable": provenance["path"], "executable_sha256": provenance["sha256"], "source": str(cwd), "log": str(log_path), "exit_code": 0}
 
-    def run_verify(self, check=None):
-        with patch.dict(RUNNER["verify"].__globals__, {"run_check": check or self.synthetic_check, "require_bundle_manifest": lambda path: None}):
+    def run_verify(self, check=None, boundary=None):
+        with patch.dict(RUNNER["verify"].__globals__, {
+            "run_check": check or self.synthetic_check,
+            "require_bundle_manifest": lambda path: None,
+            # Source/graph tampering has its own real temporary-source suite.
+            # These cases exercise only assembly and orchestration failure gates.
+            "verify_validation_boundary": boundary or (lambda *args: {"synthetic_orchestration": True}),
+        }):
             return RUNNER["verify"](self.arguments)
 
     def report(self):
@@ -78,10 +85,10 @@ class VerifierTest(unittest.TestCase):
         before = RUNNER["source_snapshot"](self.source)
         report = self.run_verify()
         self.assertEqual(report["status"], "pass")
-        self.assertEqual(report["scope"], "account-storage-and-operation-gates")
+        self.assertEqual(report["scope"], "ordinary-request-review-and-original-pczt-verification")
         self.assertTrue(report["read_only_sources_preserved"])
         self.assertEqual(before, RUNNER["source_snapshot"](self.source))
-        self.assertEqual(len(self.calls), len(RUNNER["POC_CHECKS"]) + len(RUNNER["VIZOR_CHECKS"]) + 1)
+        self.assertEqual(len(self.calls), len(RUNNER["POC_CHECKS"]) + len(RUNNER["VIZOR_CHECKS"]) + 2)
         self.assertFalse(report["cache_reused"])
         self.assertEqual(report["observed_poc_revision"], self.fixture.poc_revision)
         self.assertEqual(report["observed_vizor_tree"], report["expected_tree"])
@@ -169,9 +176,12 @@ class VerifierTest(unittest.TestCase):
         self.assertEqual(self.report()["status"], "fail")
 
     def test_clean_poc_revision_change_cannot_pass(self):
+        mutated = False
         def changed(*args):
+            nonlocal mutated
             receipt = self.synthetic_check(*args)
-            if len(self.calls) == 1:
+            if args[1].name == "poc-source" and not mutated:
+                mutated = True
                 self.git(args[1], "config", "user.name", "Synthetic Test")
                 self.git(args[1], "config", "user.email", "synthetic@example.invalid")
                 self.git(args[1], "commit", "--quiet", "--allow-empty", "-m", "test: change synthetic head")
@@ -188,7 +198,7 @@ class VerifierTest(unittest.TestCase):
         with self.assertRaises(VerificationError):
             validate(command, "test result: ok. 0 passed; 0 failed;\n")
         complete = "\n".join("test wallet::offline::" + name + " ... ok" for name in RUNNER["REQUIRED_VIZOR_TESTS"])
-        self.assertEqual(validate(command, complete)["passed"], 31)
+        self.assertEqual(validate(command, complete)["passed"], 42)
         with self.assertRaises(VerificationError):
             validate(command, complete.replace(" ... ok", " ... ignored", 1))
 
@@ -207,13 +217,56 @@ class VerifierTest(unittest.TestCase):
                 validate(command, "test result: ok. 0 passed; 0 failed;\n")
             with self.assertRaises(VerificationError):
                 validate(command, "test unrelated::case ... ok\n")
-        command = RUNNER["VIZOR_CHECKS"][-1]
+        command = next(command for command in RUNNER["VIZOR_CHECKS"]
+                       if command[-1] == "wallet::sync::send::gift_card_input::")
         selector = command[-1]
         required = selector + "tests::a_confirmed_card_never_bypasses_an_unavailable_source_signer"
         output = "\n".join("test " + name + " ... ok" for name in [required] + [selector + f"tests::synthetic_{index}" for index in range(21)])
         self.assertEqual(validate(command, output)["passed"], 22)
         with self.assertRaises(VerificationError):
             validate(command, output.replace(required, selector + "tests::unrelated"))
+
+    def test_snapshot_failure_prevents_checks_and_a_pass_receipt(self):
+        def rejected(poc, vizor, revision, metadata):
+            self.assertEqual(poc.name, "poc-source")
+            self.assertEqual(vizor.name, "vizor-source")
+            self.assertEqual(revision, self.fixture.poc_revision)
+            self.assertEqual(metadata.name, "companion-metadata.json")
+            raise VerificationError("Synthetic source boundary rejection")
+        with self.assertRaises(VerificationError):
+            self.run_verify(boundary=rejected)
+        self.assertEqual(self.report()["status"], "fail")
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.calls[0][0][1], "metadata")
+
+    def test_metadata_stderr_cannot_corrupt_json_and_is_hashed(self):
+        self.output.mkdir()
+        metadata = self.output / "companion-metadata.json"
+        def synthetic_process(arguments, **keywords):
+            if "which" in arguments:
+                return subprocess.CompletedProcess(arguments, 0, stdout=sys.executable + "\n", stderr="")
+            self.assertIsNot(keywords["stdout"], keywords["stderr"])
+            keywords["stdout"].write('{"synthetic_metadata": true}\n')
+            keywords["stderr"].write("Synthetic Cargo warning\n")
+            return subprocess.CompletedProcess(arguments, 0)
+        with patch.object(subprocess, "run", side_effect=synthetic_process):
+            receipt = RUNNER["run_check"](["cargo", "metadata"], self.source, self.output / "target", metadata)
+        self.assertEqual(json.loads(metadata.read_text()), {"synthetic_metadata": True})
+        self.assertEqual(Path(receipt["stderr_log"]).read_text(), "Synthetic Cargo warning\n")
+        self.assertEqual(receipt["stderr_sha256"], hashlib.sha256(b"Synthetic Cargo warning\n").hexdigest())
+
+    def test_core_requires_the_pinned_one_use_compile_failure(self):
+        validate = RUNNER["verify_test_output"]
+        command = RUNNER["POC_CHECKS"][-1]
+        units = "\n".join(f"test tests::synthetic_{index} ... ok" for index in range(14))
+        document = "test crates/seal-core/src/lib.rs - AuthorizedRequest (line 222) - compile fail ... ok"
+        result = validate(command, units + "\n" + document)
+        self.assertEqual(result["passed"], 14)
+        self.assertEqual(result["doc_passed"], 1)
+        for output in [units, units + "\n" + document.replace(" ... ok", " ... ignored"),
+                       units + "\n" + document.replace("AuthorizedRequest", "unrelated")]:
+            with self.subTest(output=output), self.assertRaises(VerificationError):
+                validate(command, output)
 
     def test_external_cargo_configuration_created_during_checks_cannot_pass(self):
         cargo_home = self.fixture.root / "cargo-home"
