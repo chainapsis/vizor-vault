@@ -477,7 +477,11 @@ final class AppFlowUITests: XCTestCase {
       return (Int(label[first])!, Int(label[second])!)
     }
     guard let initial = position(), (1...6).contains(initial.1) else {
-      XCTFail("Invalid expanded response frame position")
+      let observation = XCTAttachment(string: String(frame.label.prefix(1024)))
+      observation.name = "expanded-response-frame-label.txt"
+      observation.lifetime = .keepAlways
+      add(observation)
+      XCTFail("Invalid expanded response frame position: \(String(frame.label.prefix(1024)))")
       return
     }
     let count = initial.1
