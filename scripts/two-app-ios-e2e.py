@@ -192,6 +192,7 @@ class Run:
                                  f"VIZOR_OFFLINE_PAIRING_TEST_NAMESPACE = {self.namespace}\n")
         self.companion_environment = dict(self.environment, XCODE_XCCONFIG_FILE=str(configuration))
         self.defines = ["VIZOR_FORM_FACTOR=mobile", "VIZOR_OFFLINE_ORDINARY_ACCEPTANCE=true",
+                        "VIZOR_OFFLINE_ORDINARY_CAPTURE=true",
                         "VIZOR_OFFLINE_PAIRING_ACCEPTANCE=true", "ZCASH_DEFAULT_NETWORK=test",
                         "ZCASH_E2E_LIGHTWALLETD_URL=http://127.0.0.1:1",
                         "VIZOR_OFFLINE_PAIRING_TEST_NAMESPACE=" + self.namespace,
@@ -368,6 +369,22 @@ class Run:
             raise RuntimeError("Companion integration test did not pass")
         if self.source() != initial_source:
             raise RuntimeError("Source changed during actual application execution")
+        capture_dir = self.output / "companion-captures"
+        capture_dir.mkdir()
+        captures = []
+        for name in ("prepared-review", "request-qr", "response-scan", "transaction-sent"):
+            image = exchange / "captures" / f"{name}.png"
+            metadata = exchange / "captures" / f"{name}.json"
+            if image.is_symlink() or not image.is_file() or image.read_bytes()[:8] != b"\x89PNG\r\n\x1a\n":
+                raise RuntimeError("The settled native handoff capture is missing or invalid")
+            details = read_json(metadata)
+            if details.get("syntheticOnly") is not True or details.get("formFactor") != "mobile":
+                raise RuntimeError("The native handoff capture metadata is outside the isolated lane")
+            shutil.copyfile(image, capture_dir / image.name)
+            shutil.copyfile(metadata, capture_dir / metadata.name)
+            captures.append({"name": name, "sha256": digest(image), "metadataSha256": digest(metadata),
+                             "geometry": details})
+        self.report["companionCaptures"] = captures
         self.report.update(status="pass", companionReceipt=receipt, signerReceipt=completed,
                            fixtureRpc=rpc_report, responseSha256=response_hash,
                            signerScreenshotSha256=digest(self.output / "signer-response.png"),
