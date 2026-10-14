@@ -636,7 +636,9 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       addressCapture = nil
       capture = IOSAppE2E.begin(handle)
       if !ProcessInfo.processInfo.arguments.contains("--seal-two-app-e2e") {
-        let data = try! Data(contentsOf: Bundle.main.url(forResource: "request-frames", withExtension: "json", subdirectory: "seal-app-e2e")!)
+        let fixture = ProcessInfo.processInfo.arguments.contains("--seal-multiple-recipient-e2e")
+          ? "multiple-recipient-request-frames" : "request-frames"
+        let data = try! Data(contentsOf: Bundle.main.url(forResource: fixture, withExtension: "json", subdirectory: "seal-app-e2e")!)
         precondition(data.count <= 96 * 1024)
         frames = (try! JSONSerialization.jsonObject(with: data) as! [String: Any])["frames"] as! [String]
         precondition((1...128).contains(frames.count) && frames.allSatisfy(IOSQrFrameValidator.isValidFragment))

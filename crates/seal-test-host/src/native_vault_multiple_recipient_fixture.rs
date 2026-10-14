@@ -99,6 +99,10 @@ pub fn write_public_native_vault_fixture(destination: &Path) -> Result<()> {
         ("response.cbor", response_wire.as_slice()),
         ("review.json", review_wire.as_slice()),
         ("request-frames.json", frame_wire.as_slice()),
+        (
+            "multiple-recipient-request-frames.json",
+            frame_wire.as_slice(),
+        ),
         ("base.pczt", fixture.base_pczt.as_slice()),
         ("signer-view.pczt", fixture.signer_pczt.as_slice()),
         ("proven.pczt", fixture.proven_pczt.as_slice()),

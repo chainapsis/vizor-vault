@@ -35,6 +35,10 @@
     "signer-view.pczt": {
       "bytes": 3536,
       "sha256": "8963a97165e5ef76776e2fff456dd4dd93d9f9e9e546c9e40fa0857ec9779c1e"
+    },
+    "multiple-recipient-request-frames.json": {
+      "bytes": 8334,
+      "sha256": "e5990ac82fed980009eb37c5739d4b36b1c85b2f38c7d9814e326095c8828f15"
     }
   },
   "bindings": {
