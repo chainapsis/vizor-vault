@@ -10,6 +10,7 @@ import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/signing_response_display.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/main.dart';
+import 'package:seal/ui/hold_to_approve.dart';
 import 'package:seal/ui/qr_camera.dart';
 import 'package:seal/ui/qr_frame_player.dart';
 import 'package:seal/ui/seal_controller.dart';
@@ -114,50 +115,41 @@ void main() {
         await tester.pump();
         expect(vault.inspections, 1);
         expect(
-          find.text('0.00200000 ZEC', skipOffstage: false),
+          find.text('0.00200000 ZEC', findRichText: true, skipOffstage: false),
           findsNWidgets(2),
+        );
+        final paymentAmount = tester.widget<Text>(
+          find.byKey(const ValueKey('payment-amount')),
+        );
+        final amountSpans = (paymentAmount.textSpan! as TextSpan).children!;
+        expect(
+          amountSpans.last.style!.fontSize,
+          lessThan(paymentAmount.style!.fontSize!),
         );
         expect(
           find.text('Shielded · Ironwood', skipOffstage: false),
           findsOneWidget,
         );
-        expect(find.text('Input pool', skipOffstage: false), findsOneWidget);
-        expect(
-          find.text('Recipient output', skipOffstage: false),
-          findsOneWidget,
-        );
-        expect(find.text('Change output', skipOffstage: false), findsOneWidget);
-        expect(find.byKey(const ValueKey('review-more')), findsOneWidget);
-        final cueTexts = tester
-            .widgetList<Text>(
-              find.descendant(
-                of: find.byKey(const ValueKey('review-more')),
-                matching: find.byType(Text),
-              ),
-            )
-            .map((text) => text.data)
-            .whereType<String>()
-            .toList();
-        expect(cueTexts, hasLength(2));
-        expect(cueTexts.first, 'More below');
-        expect(const {
-          'Payment amount',
-          'Recipient address',
-          'Fees and change',
-          'Memo',
-          'Request details',
-        }, contains(cueTexts.last));
-        expect(cueTexts.last, isNot(contains(' · ')));
-        expect(
-          find.text('Single payment · 1 transaction', skipOffstage: false),
-          scale == 1.0 ? findsOneWidget : findsNothing,
-        );
+        expect(find.text('Input pool'), findsNothing);
+        expect(find.text('Recipient output'), findsNothing);
+        expect(find.text('Change output'), findsNothing);
+        await tester.tap(find.byKey(const ValueKey('ordinary-pool-details')));
+        await tester.pumpAndSettle();
+        expect(find.text('Input pool'), findsOneWidget);
+        expect(find.text('Recipient output'), findsOneWidget);
+        expect(find.text('Change output'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('ordinary-pool-details')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('review-more')), findsNothing);
+        expect(find.text('More below'), findsNothing);
+        expect(find.text('End of payment details'), findsNothing);
+        expect(find.text('Discard request'), findsNothing);
         expect(
           find.text('Includes 0.00010000 ZEC network fee', skipOffstage: false),
           scale == 1.0 ? findsOneWidget : findsNothing,
         );
         expect(
-          find.text('Approve and sign').hitTestable(),
+          find.text('Hold to approve').hitTestable(),
           scale == 1.0 ? findsOneWidget : findsNothing,
         );
         expect(
@@ -177,6 +169,13 @@ void main() {
             find.byKey(const ValueKey('payment-amount'), skipOffstage: false),
           ),
         ).position;
+        expect(
+          find.byKey(const ValueKey('scroll-bottom-fade')),
+          findsOneWidget,
+        );
+        reviewScroll.jumpTo(reviewScroll.maxScrollExtent);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsNothing);
         reviewScroll.jumpTo(0);
         await tester.pumpAndSettle();
         final boundary =
@@ -191,48 +190,9 @@ void main() {
           await destination.writeAsBytes(bytes!.buffer.asUint8List());
           pixels.dispose();
         });
-        final more = find.byKey(const ValueKey('review-more'));
-        final initialOffset = reviewScroll.pixels;
-        final pageDistance = reviewScroll.viewportDimension - 64;
-        tester.widget<TextButton>(more).focusNode!.requestFocus();
-        await tester.tap(more);
-        await tester.pumpAndSettle();
-        expect(reviewScroll.pixels, greaterThan(initialOffset));
-        expect(reviewScroll.pixels - initialOffset, closeTo(pageDistance, 1));
         expect(service.approvals, isEmpty);
         expect(service.cancellations, isEmpty);
         expect(service.acknowledgements, isEmpty);
-        expect(tester.widget<TextButton>(more).focusNode!.hasFocus, isTrue);
-        for (
-          var page = 0;
-          page < 10 &&
-              find.byKey(const ValueKey('review-more')).evaluate().isNotEmpty;
-          page++
-        ) {
-          final cue = find.byKey(const ValueKey('review-more'));
-          final nextSections = tester
-              .widgetList<Text>(
-                find.descendant(of: cue, matching: find.byType(Text)),
-              )
-              .map((text) => text.data)
-              .whereType<String>()
-              .where((text) => text != 'More below')
-              .toList();
-          expect(nextSections, hasLength(1));
-          expect(nextSections.single, isNot(contains(' · ')));
-          if (scale == 1.0) {
-            expect(nextSections.single, isNot('Approval information'));
-          }
-          await tester.tap(find.byKey(const ValueKey('review-more')));
-          await tester.pumpAndSettle();
-        }
-        expect(find.text('End of payment details'), findsOneWidget);
-        expect(
-          Focus.of(tester.element(find.text('End of payment details')))
-              .hasFocus,
-          isTrue,
-        );
-        expect(service.approvals, isEmpty);
         final address = find.text(
           requestReviewFixture(handle)['review']['external']['address'],
         );
@@ -243,31 +203,11 @@ void main() {
           expect(find.byKey(const ValueKey('request-camera')), findsNothing);
           expect(find.text('Closing private request'), findsOneWidget);
         };
-        await tester.scrollUntilVisible(find.text('Discard request'), 300);
-        expect(find.text('Single payment · 1 transaction'), findsOneWidget);
-        expect(
-          find.text('Includes 0.00010000 ZEC network fee'),
-          findsOneWidget,
-        );
-        expect(
-          find.byKey(
-            ValueKey(
-              scale == 1.0
-                  ? 'ordinary-review-decision-dock'
-                  : 'ordinary-review-decision-flow',
-            ),
-          ),
-          findsOneWidget,
-        );
-        await tester.tap(find.text('Discard request'));
+        await tester.tap(find.byTooltip('Close request'));
         expect(service.acknowledgements, isEmpty);
         await tester.pumpAndSettle();
         expect(service.cancellations, [id]);
         expect(service.acknowledgements, [id]);
-        expect(find.text('Start scan'), findsOneWidget);
-        expect(vault.inspections, 1);
-        await tester.tap(find.byTooltip('Close request'));
-        await tester.pumpAndSettle();
         await tester.scrollUntilVisible(find.text('Scan signing request'), 180);
         expect(find.text('Scan signing request'), findsOneWidget);
         expect(vault.inspections, 2);
@@ -287,9 +227,10 @@ void main() {
         ).handle;
         cameraResult!(requestReviewFixture(signedHandle));
         await tester.pumpAndSettle();
-        await tester.scrollUntilVisible(find.text('Approve and sign'), 220);
+        await tester.scrollUntilVisible(find.text('Hold to approve'), 220);
         expect(find.text('Total leaving Account 0'), findsOneWidget);
-        await tester.ensureVisible(find.text('Approve and sign'));
+        expect(find.text('Discard request'), findsNothing);
+        await tester.ensureVisible(find.text('Hold to approve'));
         await tester.pumpAndSettle();
         late void Function() finishApproval;
         service.onApprove = (id, review) {
@@ -298,7 +239,17 @@ void main() {
               pending.complete(responseDisplayFixture(id, review));
           return pending.future;
         };
-        await tester.tap(find.text('Approve and sign'));
+        await tester.tap(find.text('Hold to approve'));
+        await tester.pump();
+        expect(service.approvals, isEmpty);
+        final approvalGesture = await tester.startGesture(
+          tester.getCenter(find.byType(HoldToApprove)),
+        );
+        await tester.pump(const Duration(milliseconds: 1199));
+        expect(service.approvals, isEmpty);
+        expect(find.text('Release to cancel'), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 1));
+        await approvalGesture.up();
         await tester.pump();
         expect(
           find.byKey(const ValueKey('authorizing-approval-summary')),
