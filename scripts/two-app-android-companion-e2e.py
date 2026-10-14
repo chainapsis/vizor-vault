@@ -18,6 +18,8 @@ import stat
 import subprocess
 import time
 
+from cargo_native_cache import prepare_companion_cache
+
 ROOT = Path(__file__).resolve().parents[1]
 SIGNER_BUNDLE = "com.chainapsis.seal.e2e"
 COMPANION_BUNDLE = "com.keplr.vizor"
@@ -423,7 +425,9 @@ class Run:
         self.android_exchange = android_exchange_path(self.companion_package, self.namespace)
         self.children = []
         self.fixture_stop = None
-        self.environment = dict(os.environ, RUSTUP_TOOLCHAIN="1.95.0", CARGO_NET_OFFLINE="true")
+        self.fixture_cache = None
+        self.environment = dict(os.environ, RUSTUP_TOOLCHAIN="1.95.0", CARGO_NET_OFFLINE="true",
+                                CARGO_TARGET_DIR=str(ROOT / "target"))
         inspection = runpy.run_path(str(ROOT / "scripts/inspect-android-artifact.py"))
         self.android_sdk, _, self.aapt, _ = inspection["find_build_tools"]()
         self.adb = self.android_sdk / "platform-tools/adb"
@@ -764,16 +768,11 @@ class Run:
         self.run("response-verifier-build", ["cargo", "build", "--locked", "--offline", "-p", "seal-test-host"])
         self.response_verifier = ROOT / "target/debug/seal-test-host"
         self.report["responseVerifierSha256"] = digest(self.response_verifier)
-        fixture_environment = dict(
-            self.environment, CARGO_INCREMENTAL="0",
-            CARGO_TARGET_DIR=str(ROOT / "artifacts/vizor-integration-target"),
+        self.fixture_cache = prepare_companion_cache(
+            self.companion, ROOT / "artifacts/vizor-integration-target",
+            self.environment, FIXTURE_TEST, self.run,
         )
-        self.run(
-            "fixture-host-build",
-            ["cargo", "test", "--locked", "--offline", "--manifest-path",
-             "rust/Cargo.toml", "--lib", FIXTURE_TEST, "--no-run"],
-            cwd=self.companion, environment=fixture_environment,
-        )
+        self.report["fixtureCache"] = self.fixture_cache.receipt()
         devices = json.loads(self.capture(["xcrun", "simctl", "list", "devices", "available", "--json"]))
         matches = [d for group in devices["devices"].values() for d in group if d["udid"] == self.signer]
         if len(matches) != 1:
@@ -851,19 +850,19 @@ class Run:
 
         fixture_root = self.output / "host-fixture"
         fixture_environment = dict(
-            self.environment,
+            self.fixture_cache.environment,
             VIZOR_OFFLINE_E2E_FIXTURE_DIR=str(fixture_root),
-            CARGO_INCREMENTAL="0",
-            CARGO_TARGET_DIR=str(ROOT / "artifacts/vizor-integration-target"),
         )
         host = self.start(
             "fixture-host",
-            ["cargo", "test", "--locked", "--offline", "--manifest-path", "rust/Cargo.toml",
-             "--lib", FIXTURE_TEST, "--", "--ignored", "--exact", "--nocapture"],
+            self.fixture_cache.fixture_command(FIXTURE_TEST),
             cwd=self.companion,
             environment=fixture_environment,
         )
         fixture_ready = self.wait_file(fixture_root / "ready.json", [host])
+        self.fixture_cache.mark_ready()
+        self.report["fixtureCache"]["markerCommittedAfterReady"] = True
+        self.save()
         self.fixture_stop = fixture_root / "stop"
         if fixture_ready["stop_file"] != str(self.fixture_stop):
             raise RuntimeError("Fixture stop file differs from its owned directory")
@@ -1054,6 +1053,8 @@ class Run:
         atomic_bytes(self.fixture_stop, b"stop\n")
         if host.wait(timeout=15):
             raise RuntimeError("Fixture host failed")
+        self.fixture_cache.verify_unchanged()
+        self.report["fixtureCache"]["verifiedUnchangedAfterExit"] = True
         rpc_report = read_json(fixture_root / "report.json")
         if rpc_report["unexpected_requests"] or rpc_report["request_counts"]["send_transaction"] != 1:
             raise RuntimeError("Unexpected or repeated fixture transaction submission")
@@ -1121,15 +1122,24 @@ class Run:
 
     def close(self):
         cleanup_errors = []
-        if self.fixture_stop and not self.fixture_stop.exists():
-            atomic_bytes(self.fixture_stop, b"stop\n")
+        try:
+            if self.fixture_stop and not self.fixture_stop.exists():
+                atomic_bytes(self.fixture_stop, b"stop\n")
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            cleanup_errors.append(f"fixture stop cleanup failed: {error}")
         for name, child, stream, pgid in self.children:
             group_cleanup = None
-            if child.poll() is None or owned_group_alive(pgid):
-                group_cleanup = terminate_owned_process_group(child, pgid)
-            else:
-                child.wait()
-            stream.close()
+            try:
+                if child.poll() is None or owned_group_alive(pgid):
+                    group_cleanup = terminate_owned_process_group(child, pgid)
+                else:
+                    child.wait()
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                cleanup_errors.append(f"{name} process cleanup failed: {error}")
+            try:
+                stream.close()
+            except OSError as error:
+                cleanup_errors.append(f"{name} log cleanup failed: {error}")
             self.report.setdefault("processes", []).append(
                 {
                     "name": name,
@@ -1229,6 +1239,14 @@ class Run:
                 }
                 cleanup_errors.append("owned reverse cleanup could not be verified")
             self.reverse_owner = None
+        fixture_cache = getattr(self, "fixture_cache", None)
+        if fixture_cache is not None:
+            try:
+                fixture_cache.close()
+            except (OSError, RuntimeError) as error:
+                cleanup_errors.append(f"fixture cache cleanup failed: {error}")
+            finally:
+                self.fixture_cache = None
         if cleanup_errors:
             self.report["cleanupErrors"] = cleanup_errors
         message = apply_cleanup_result(self.report, cleanup_errors)

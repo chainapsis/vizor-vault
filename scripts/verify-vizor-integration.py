@@ -26,6 +26,12 @@ import subprocess
 import sys
 import time
 
+from cargo_native_cache import (
+    COMPANION_SOURCE, POC_SOURCE, CacheLease, collect_identity,
+    filesystem_source_inventory, git_source_inventory, local_workspace_packages,
+    helper_sha256, marker_value, pin_cache_environment, require_identity_unchanged,
+)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = runpy.run_path(str(ROOT / "scripts/private-companion-source.py"))
@@ -247,8 +253,8 @@ def execution_environment(target: Path) -> dict:
             "RUSTFLAGS", "RUSTC", "RUSTDOC", "RUSTC_BOOTSTRAP", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
         }:
             environment.pop(key, None)
-    environment.update({"CARGO_NET_OFFLINE": "true", "CARGO_TARGET_DIR": str(target), "RUSTUP_TOOLCHAIN": "1.95.0"})
-    return environment
+    environment.update({"CARGO_NET_OFFLINE": "true", "RUSTUP_TOOLCHAIN": "1.95.0"})
+    return pin_cache_environment(environment, target)
 
 
 def toolchain_provenance(checkouts: list[Path], target: Path) -> dict:
@@ -266,7 +272,7 @@ def toolchain_provenance(checkouts: list[Path], target: Path) -> dict:
     receipt = {"toolchain": "1.95.0", "cargo_home": str(cargo_home), "cargo_configuration": "none", "tools": {}}
     for name, flags in [("cargo", ["--version"]), ("rustc", ["--version", "--verbose"])]:
         selected = subprocess.run([rustup, "which", "--toolchain", "1.95.0", name], env=environment, capture_output=True, text=True, check=True)
-        executable = Path(selected.stdout.strip())
+        executable = Path(selected.stdout.strip()).resolve(strict=True)
         version = subprocess.run([str(executable), *flags], env=environment, capture_output=True, text=True, check=True)
         receipt["tools"][name] = {"path": str(executable), "sha256": SOURCE["sha256"](executable), "version": version.stdout.strip()}
     return receipt
@@ -380,13 +386,21 @@ def assemble_poc(revision: str, destination: Path) -> str:
     return guard
 
 
-def run_check(arguments: list[str], cwd: Path, target: Path, log_path: Path) -> dict:
-    environment = execution_environment(target)
-    rustup = shutil.which("rustup")
-    if rustup is None:
-        raise VerificationError("Pinned Rust toolchain resolver is unavailable")
-    selected = subprocess.run([rustup, "which", "--toolchain", "1.95.0", "cargo"], env=environment, capture_output=True, text=True, check=True)
-    executable = Path(selected.stdout.strip())
+def run_check(
+    arguments: list[str], cwd: Path, target: Path, log_path: Path,
+    environment: dict | None = None, cargo_path: str | None = None,
+) -> dict:
+    environment = environment or execution_environment(target)
+    if cargo_path is None:
+        rustup = shutil.which("rustup")
+        if rustup is None:
+            raise VerificationError("Pinned Rust toolchain resolver is unavailable")
+        selected = subprocess.run(
+            [rustup, "which", "--toolchain", "1.95.0", "cargo"],
+            env=environment, capture_output=True, text=True, check=True,
+        )
+        cargo_path = selected.stdout.strip()
+    executable = Path(cargo_path).resolve(strict=True)
     started = time.monotonic()
     metadata = arguments[1] == "metadata"
     stderr_path = log_path.with_suffix(".stderr.log") if metadata else None
@@ -463,7 +477,7 @@ def verify(arguments: argparse.Namespace) -> dict:
     receipt = {
         "schema": "vizor.private-integration-verification.v2", "status": "running",
         "scope": SCOPE, "manifest": "integration/vizor/pairing.toml", "manifest_sha256": bundle_hash,
-        "verifier_sources": {name: SOURCE["sha256"](ROOT / "scripts" / name) for name in ("verify-vizor-integration.py", "verify-vizor-integration.sh", "private-companion-source.py", "verify-companion-validation-snapshot.py")},
+        "verifier_sources": {name: SOURCE["sha256"](ROOT / "scripts" / name) for name in ("verify-vizor-integration.py", "verify-vizor-integration.sh", "private-companion-source.py", "verify-companion-validation-snapshot.py", "cargo_native_cache.py")},
         "poc_revision": manifest["poc_revision"], "vizor_base": manifest["base_commit"],
         "source_model": "full-private-repository", "companion_repository": manifest["companion_repository"],
         "companion_revision": manifest["companion_revision"], "companion": companion,
@@ -471,18 +485,72 @@ def verify(arguments: argparse.Namespace) -> dict:
         "cache_reused": arguments.reuse_cache,
         "limitations": ["Flutter and app checks run separately", "No physical camera acceptance", "Native proposal owner, atomic checkpoint, owned submission/reconciliation/ACK and synthetic SQLite/QR/proof/restart checks; no application lifecycle wiring or complete transaction app E2E", "Synthetic RPC and stored scan observations do not establish named-chain submission or confirmation", "Temporary ordinary-heap copies of non-secret request/QR metadata remain", "No physical device acceptance", "Cargo offline dependency mode; no process network sandbox", "Existing online PCZT features are unified; validation crates have no privileged features"],
     }
-    poc_target = ROOT / "target" if arguments.reuse_cache else output / "poc-target"
+    poc_target = ROOT / "artifacts/canonical-poc-integration-target" if arguments.reuse_cache else output / "poc-target"
     vizor_target = ROOT / "artifacts/vizor-integration-target" if arguments.reuse_cache else output / "vizor-target"
+    cache_leases = []
+    cache_identities = {}
+    cache_environments = {}
+    cache_packages = {}
     try:
         for target in (poc_target, vizor_target):
             SOURCE["reject_symlink_components"](target, allow_missing_leaf=True)
         poc_guard = assemble_poc(manifest["poc_revision"], poc)
         receipt["toolchain"] = toolchain_provenance([poc, vizor], poc_target)
+        if arguments.reuse_cache:
+            cache_environments = {
+                "poc": execution_environment(poc_target),
+                "vizor": execution_environment(vizor_target),
+            }
+            cache_identities = {
+                "poc": collect_identity(
+                    poc, cache_environments["poc"], POC_SOURCE,
+                    filesystem_source_inventory(poc, POC_SOURCE),
+                ),
+                "vizor": collect_identity(
+                    vizor, cache_environments["vizor"], COMPANION_SOURCE,
+                    git_source_inventory(vizor, COMPANION_SOURCE),
+                ),
+            }
+            for lane, target in (("poc", poc_target), ("vizor", vizor_target)):
+                lease = CacheLease(target, cache_identities[lane])
+                cache_leases.append(lease)
+            require_identity_unchanged(
+                cache_identities["poc"], poc, cache_environments["poc"], POC_SOURCE,
+                filesystem_source_inventory(poc, POC_SOURCE),
+            )
+            require_identity_unchanged(
+                cache_identities["vizor"], vizor, cache_environments["vizor"],
+                COMPANION_SOURCE, git_source_inventory(vizor, COMPANION_SOURCE),
+            )
         metadata = output / "companion-metadata.json"
         receipt["checks"].append(run_check(
             ["cargo", "metadata", "--locked", "--offline", "--manifest-path", "rust/Cargo.toml", "--format-version", "1"],
             vizor, vizor_target, metadata,
+            **({"environment": cache_environments["vizor"],
+                "cargo_path": cache_identities["vizor"].cargo_path}
+               if arguments.reuse_cache else {}),
         ))
+        if arguments.reuse_cache:
+            poc_metadata = output / "poc-metadata.json"
+            receipt["checks"].append(run_check(
+                ["cargo", "metadata", "--locked", "--offline", "--format-version", "1"],
+                poc, poc_target, poc_metadata, cache_environments["poc"],
+                cache_identities["poc"].cargo_path,
+            ))
+            cache_packages = {
+                "poc": local_workspace_packages(json.loads(poc_metadata.read_text()), poc, POC_SOURCE),
+                "vizor": local_workspace_packages(json.loads(metadata.read_text()), vizor, COMPANION_SOURCE),
+            }
+            for index, (lane, cwd, manifest_root) in enumerate((
+                ("poc", poc, poc / "Cargo.toml"),
+                ("vizor", vizor, vizor / "rust/Cargo.toml"),
+            )):
+                lease = cache_leases[index]
+                for command in lease.prepare_commands(manifest_root, cache_packages[lane]):
+                    receipt["checks"].append(run_check(
+                        command, cwd, lease.target, output / f"{lane}-cache-clean.log",
+                        cache_environments[lane], cache_identities[lane].cargo_path,
+                    ))
         receipt["validation_snapshot"] = verify_validation_boundary(poc, vizor, manifest["poc_revision"], metadata)
         for lane, commands, cwd, target in [
             ("poc", poc_commands, poc, poc_target),
@@ -490,11 +558,19 @@ def verify(arguments: argparse.Namespace) -> dict:
         ]:
             for index, command in enumerate(commands):
                 print(f"Checking {lane} command {index + 1} against its pinned source", flush=True)
-                receipt["checks"].append(run_check(command, cwd, target, output / f"{lane}-{index + 1}.log"))
+                receipt["checks"].append(run_check(
+                    command, cwd, target, output / f"{lane}-{index + 1}.log",
+                    **({"environment": cache_environments[lane],
+                        "cargo_path": cache_identities[lane].cargo_path}
+                       if arguments.reuse_cache else {}),
+                ))
         generated = output / "generated-vectors.json"
         receipt["checks"].append(run_check(
             ["cargo", "run", "--locked", "--offline", "-p", "seal-test-host", "--",
-             "companion-account-vectors", str(generated)], poc, poc_target, output / "vectors.log"))
+             "companion-account-vectors", str(generated)], poc, poc_target, output / "vectors.log",
+            **({"environment": cache_environments["poc"],
+                "cargo_path": cache_identities["poc"].cargo_path}
+               if arguments.reuse_cache else {})))
         receipt["vectors_sha256"] = verify_vectors(poc, vizor, generated)
         if verify_validation_boundary(poc, vizor, manifest["poc_revision"], metadata) != receipt["validation_snapshot"]:
             raise VerificationError("The validation snapshot or dependency evidence changed during checks")
@@ -503,6 +579,26 @@ def verify(arguments: argparse.Namespace) -> dict:
         cargo = receipt["toolchain"]["tools"]["cargo"]
         if any(check.get("executable") != cargo["path"] or check.get("executable_sha256") != cargo["sha256"] for check in receipt["checks"]):
             raise VerificationError("A check used a different Cargo executable from the pinned toolchain")
+        if arguments.reuse_cache:
+            require_identity_unchanged(
+                cache_identities["poc"], poc, cache_environments["poc"], POC_SOURCE,
+                filesystem_source_inventory(poc, POC_SOURCE),
+            )
+            require_identity_unchanged(
+                cache_identities["vizor"], vizor, cache_environments["vizor"],
+                COMPANION_SOURCE, git_source_inventory(vizor, COMPANION_SOURCE),
+            )
+            for lane, lease in zip(("poc", "vizor"), cache_leases):
+                lease.commit()
+            receipt["cache_provenance"] = {
+                lane: {
+                    "target": str(lease.target),
+                    "packages": cache_packages[lane],
+                    "marker": marker_value(cache_identities[lane]),
+                    "helper_sha256": helper_sha256(),
+                }
+                for lane, lease in zip(("poc", "vizor"), cache_leases)
+            }
         for path, guard in [(poc, poc_guard)]:
             SOURCE["verify_guard"](path, guard)
             if GIT(["status", "--porcelain"], cwd=path).stdout:
@@ -534,6 +630,17 @@ def verify(arguments: argparse.Namespace) -> dict:
             receipt["source_snapshots_preserved"] = False
         if not receipt["source_snapshots_preserved"]:
             receipt.update({"status": "fail", "error": "A pinned source changed during verification"})
+        cleanup_errors = []
+        for lease in reversed(cache_leases):
+            try:
+                lease.close()
+            except (OSError, RuntimeError) as error:
+                cleanup_errors.append(
+                    f"cache lease cleanup failed for {lease.target}: {error}"
+                )
+        if cleanup_errors:
+            receipt["cleanupErrors"] = cleanup_errors
+            receipt.update(status="fail", error="; ".join(cleanup_errors))
         publish_report(output, receipt)
     if receipt["status"] != "pass":
         raise VerificationError("Pinned source preservation failed")
