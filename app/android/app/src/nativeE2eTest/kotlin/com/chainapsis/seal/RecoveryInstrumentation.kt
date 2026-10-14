@@ -40,7 +40,7 @@ class RecoveryInstrumentation : Instrumentation() {
         multipleRecipient = requestedProfile == "multiple_recipient_v1"
         independentBatch = requestedProfile == "independent_transaction_batch_v1"
         check(!(multipleRecipient && independentBatch))
-        check(!independentBatch || appFlow)
+        check(!independentBatch || appFlow || lane == "two-app")
         check(!multipleRecipient || appFlow || lane == "two-app")
         if (lane == "two-app") {
             twoAppNamespace = arguments.getString("namespace")
@@ -55,10 +55,10 @@ class RecoveryInstrumentation : Instrumentation() {
             twoAppNamespace?.let { namespace ->
                 runTwoAppSigning(
                     namespace,
-                    if (multipleRecipient) {
-                        TwoAppSigningProfile.MULTIPLE_RECIPIENT
-                    } else {
-                        TwoAppSigningProfile.ORDINARY
+                    when {
+                        multipleRecipient -> TwoAppSigningProfile.MULTIPLE_RECIPIENT
+                        independentBatch -> TwoAppSigningProfile.INDEPENDENT_BATCH
+                        else -> TwoAppSigningProfile.ORDINARY
                     },
                     report,
                 )
@@ -259,6 +259,10 @@ class RecoveryInstrumentation : Instrumentation() {
                 .putExtra(
                     "sealMultipleRecipient",
                     profile == TwoAppSigningProfile.MULTIPLE_RECIPIENT,
+                )
+                .putExtra(
+                    "sealIndependentBatch",
+                    profile == TwoAppSigningProfile.INDEPENDENT_BATCH,
                 ),
         ) as E2EMainActivity
         currentActivity = activity
@@ -267,6 +271,10 @@ class RecoveryInstrumentation : Instrumentation() {
         check(
             activity.intent.getBooleanExtra("sealMultipleRecipient", false) ==
                 (profile == TwoAppSigningProfile.MULTIPLE_RECIPIENT),
+        )
+        check(
+            activity.intent.getBooleanExtra("sealIndependentBatch", false) ==
+                (profile == TwoAppSigningProfile.INDEPENDENT_BATCH),
         )
         fun publish(
             state: String,
@@ -311,14 +319,16 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("Review before you sign")
         if (profile == TwoAppSigningProfile.MULTIPLE_RECIPIENT) {
             clickFlutter("Multiple recipients")
+        } else if (profile == TwoAppSigningProfile.INDEPENDENT_BATCH) {
+            clickFlutter("Multiple transactions")
         }
         clickFlutter("Start scan")
         allow(activity)
         awaitFlutter(
-            if (profile == TwoAppSigningProfile.MULTIPLE_RECIPIENT) {
-                "Review recipients"
-            } else {
-                "Review payment"
+            when (profile) {
+                TwoAppSigningProfile.MULTIPLE_RECIPIENT -> "Review recipients"
+                TwoAppSigningProfile.INDEPENDENT_BATCH -> "Review transactions"
+                TwoAppSigningProfile.ORDINARY -> "Review payment"
             },
         )
         await {
@@ -333,7 +343,8 @@ class RecoveryInstrumentation : Instrumentation() {
         allow(activity)
         awaitFlutter("Signed response")
         scrollFlutterToTop()
-        awaitFlutter("Signed response QR frame 1 of 1. Scan with Vizor.")
+        val responseFrameCount = if (profile == TwoAppSigningProfile.INDEPENDENT_BATCH) 3 else 1
+        awaitFlutter("Signed response QR frame 1 of $responseFrameCount. Scan with Vizor.")
         check(E2EVaultKeys.protectedReads.get() == 2)
         val nativeResponse = activity.signedFixtureResponse?.copyOf()
             ?: error("No fresh two-app native response")
@@ -354,6 +365,9 @@ class RecoveryInstrumentation : Instrumentation() {
         // capture the actual Flutter QR surface while the handoff is pending.
         mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
         try {
+            if (profile == TwoAppSigningProfile.INDEPENDENT_BATCH) {
+                captureIndependentTwoAppResponse(activity, contract)
+            }
             publish("signed_response", responseSize, responseSha256)
             awaitTwoAppFile(120_000, contract::handoffExists)
             try {
@@ -369,7 +383,7 @@ class RecoveryInstrumentation : Instrumentation() {
         publish("handoff_accepted", responseBytes = responseSize, responseSha256 = responseSha256)
         clickFlutter("Vizor scanned it")
         awaitFlutter("Signed locally")
-        check(flutterNode("Signed response QR frame 1 of 1. Scan with Vizor.") == null)
+        check(flutterNode("Signed response QR frame 1 of $responseFrameCount. Scan with Vizor.") == null)
         clickFlutter("Back to home")
         awaitLockedHome()
         publish("complete", responseBytes = responseSize, responseSha256 = responseSha256)
@@ -379,6 +393,34 @@ class RecoveryInstrumentation : Instrumentation() {
         report.putString("twoAppResponseSha256", responseSha256)
         report.putBoolean("twoAppComplete", true)
         finish(Activity.RESULT_OK, report)
+    }
+
+    private fun captureIndependentTwoAppResponse(
+        activity: E2EMainActivity,
+        contract: TwoAppSigningContract,
+    ) {
+        scrollFlutterToTop()
+        clickFlutter("Pause QR")
+        val hashes = mutableListOf<String>()
+        for (index in 1..3) {
+            awaitFlutter("Signed response QR frame $index of 3. Scan with Vizor.")
+            Thread.sleep(100)
+            val screen = publicScreenshot(qrPrefix = "ur:bytes/", checkStatusContrast = true)
+            try {
+                val output = ByteArrayOutputStream()
+                check(screen.compress(Bitmap.CompressFormat.PNG, 100, output))
+                val bytes = output.toByteArray()
+                try {
+                    hashes += contract.publishResponseCapture(index, 3, bytes)
+                } finally {
+                    bytes.fill(0)
+                }
+            } finally {
+                screen.recycle()
+            }
+            if (index < 3) clickFlutter("Next frame")
+        }
+        contract.publishResponseCaptureManifest(hashes)
     }
 
     private fun awaitTwoAppFile(timeoutMilliseconds: Long, predicate: () -> Boolean) {

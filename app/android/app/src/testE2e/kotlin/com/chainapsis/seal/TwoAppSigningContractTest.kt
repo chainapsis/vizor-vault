@@ -121,6 +121,56 @@ class TwoAppSigningContractTest {
     }
 
     @Test
+    fun `independent batch requires exactly three ordered response frames and screenshot hashes`() {
+        val namespace = "0123456789abcdef"
+        val responseHash = "a5".repeat(32)
+        val profile = TwoAppSigningProfile.INDEPENDENT_BATCH
+        val frames = listOf(
+            "ur:bytes/1-3/lpadamcs",
+            "ur:bytes/2-3/oeadgdst",
+            "ur:bytes/3-3/axhdclao",
+        )
+        val screenshotHashes = listOf("11".repeat(32), "22".repeat(32), "33".repeat(32))
+
+        assertEquals(
+            frames,
+            TwoAppSigningContract.validateRequestEnvelope(
+                setOf("schema", "syntheticOnly", "namespace", "profile", "frames"),
+                profile.requestSchema,
+                true,
+                namespace,
+                namespace,
+                frames,
+                profile.wireId,
+                profile,
+            ).frames,
+        )
+        val keys = setOf(
+            "schema", "syntheticOnly", "namespace", "profile", "source",
+            "responseSha256", "screenshotSha256s", "frames",
+        )
+        TwoAppSigningContract.validateHandoffEnvelope(
+            keys, profile.handoffSchema, true, namespace, namespace, responseHash,
+            responseHash, profile.wireId, profile, "actual-signer-app-pixels",
+            screenshotHashes, frames,
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateHandoffEnvelope(
+                keys, profile.handoffSchema, true, namespace, namespace, responseHash,
+                responseHash, profile.wireId, profile, "actual-signer-app-pixels",
+                screenshotHashes, listOf(frames[1], frames[0], frames[2]),
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateHandoffEnvelope(
+                keys, profile.handoffSchema, true, namespace, namespace, responseHash,
+                responseHash, profile.wireId, profile, "actual-signer-app-pixels",
+                screenshotHashes.dropLast(1), frames,
+            )
+        }
+    }
+
+    @Test
     fun `handoff binds exact namespace and response hash`() {
         val namespace = "0123456789abcdef"
         val responseHash = "a5".repeat(32)

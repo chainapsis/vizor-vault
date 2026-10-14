@@ -33,6 +33,12 @@ internal enum class TwoAppSigningProfile(
         "vizor.offline-multiple-recipient-signer-ready.v1",
         "vizor.offline-multiple-recipient-handoff-complete.v1",
     ),
+    INDEPENDENT_BATCH(
+        "independent_transaction_batch_v1",
+        "vizor.offline-independent-batch-request.v1",
+        "vizor.offline-independent-batch-signer-ready.v1",
+        "vizor.offline-independent-batch-handoff-complete.v1",
+    ),
 }
 
 internal data class TwoAppRequest(val frames: List<String>)
@@ -79,6 +85,7 @@ internal class TwoAppSigningContract private constructor(
         private val namespacePattern = Regex("^[a-f0-9]{16}$")
         private val shaPattern = Regex("^[a-f0-9]{64}$")
         private val urPattern = Regex("^ur:bytes/(?:[0-9]+-[0-9]+/)?[a-z]+$")
+        private val multipartUrPattern = Regex("^ur:bytes/([1-9][0-9]*)-([1-9][0-9]*)/[a-z]+$")
         private const val MAX_REQUEST_BYTES = 96 * 1024L
         private const val MAX_HANDOFF_BYTES = 4 * 1024L
 
@@ -149,9 +156,20 @@ internal class TwoAppSigningContract private constructor(
             actualSha256: Any?,
             actualProfile: Any? = null,
             profile: TwoAppSigningProfile = TwoAppSigningProfile.ORDINARY,
+            source: Any? = null,
+            screenshotSha256s: List<String>? = null,
+            frames: List<String>? = null,
         ) {
-            val expectedKeys = setOf("schema", "syntheticOnly", "namespace", "responseSha256") +
-                listOfNotNull(profile.wireId?.let { "profile" })
+            val independent = profile == TwoAppSigningProfile.INDEPENDENT_BATCH
+            val expectedKeys = if (independent) {
+                setOf(
+                    "schema", "syntheticOnly", "namespace", "profile", "source",
+                    "responseSha256", "screenshotSha256s", "frames",
+                )
+            } else {
+                setOf("schema", "syntheticOnly", "namespace", "responseSha256") +
+                    listOfNotNull(profile.wireId?.let { "profile" })
+            }
             require(keys == expectedKeys) {
                 "invalid_handoff_fields"
             }
@@ -160,12 +178,38 @@ internal class TwoAppSigningContract private constructor(
             }
             require(actualProfile == profile.wireId) { "wrong_profile" }
             require(syntheticOnly == true) { "invalid_synthetic_scope" }
+            if (independent) {
+                require(source == "actual-signer-app-pixels") { "invalid_response_source" }
+                validateIndependentResponseEvidence(screenshotSha256s, frames)
+            }
             validateHandoffNamespaceAndHash(
                 expectedNamespace,
                 actualNamespace as? String ?: error("invalid_namespace"),
                 expectedSha256,
                 actualSha256 as? String ?: error("invalid_response_hash"),
             )
+        }
+
+        internal fun validateIndependentResponseEvidence(
+            screenshotSha256s: List<String>?,
+            frames: List<String>?,
+        ) {
+            val responseFrames = requireNotNull(frames) { "invalid_response_frame_count" }
+            val hashes = requireNotNull(screenshotSha256s) { "invalid_response_frame_count" }
+            require(responseFrames.size == 3 && hashes.size == responseFrames.size) {
+                "invalid_response_frame_count"
+            }
+            require(hashes.toSet().size == 3) { "duplicate_screenshot_hash" }
+            responseFrames.forEachIndexed { index, frame ->
+                require(frame.length in 1..4096 && urPattern.matches(frame)) { "invalid_response_frame" }
+                val match = multipartUrPattern.matchEntire(frame)
+                    ?: error("invalid_response_frame")
+                require(match.groupValues[1].toInt() == index + 1 && match.groupValues[2].toInt() == 3) {
+                    "invalid_response_frame_order"
+                }
+                require(CameraFramePolicy.fragmentError(frame) == null) { "invalid_response_frame" }
+                require(shaPattern.matches(hashes[index])) { "invalid_screenshot_hash" }
+            }
         }
 
         fun sha256(bytes: ByteArray): String =
@@ -191,6 +235,10 @@ internal class TwoAppSigningContract private constructor(
             "result.json",
             "handoff-complete.json",
             "native-response.cbor",
+            "response-captures.json",
+            "response-frame-001.png",
+            "response-frame-002.png",
+            "response-frame-003.png",
         ).forEach {
             Files.deleteIfExists(root.resolve(it))
         }
@@ -235,6 +283,12 @@ internal class TwoAppSigningContract private constructor(
         } finally {
             bytes.fill(0)
         }
+        val screenshotSha256s = (value.opt("screenshotSha256s") as? JSONArray)?.let { array ->
+            (0 until array.length()).map { array.get(it) as? String ?: error("invalid_screenshot_hash") }
+        }
+        val frames = (value.opt("frames") as? JSONArray)?.let { array ->
+            (0 until array.length()).map { array.get(it) as? String ?: error("invalid_response_frame") }
+        }
         validateHandoffEnvelope(
             value.keys().asSequence().toSet(),
             value.opt("schema"),
@@ -245,6 +299,36 @@ internal class TwoAppSigningContract private constructor(
             value.opt("responseSha256"),
             value.opt("profile").takeUnless { it == JSONObject.NULL },
             profile,
+            value.opt("source").takeUnless { it == JSONObject.NULL },
+            screenshotSha256s,
+            frames,
+        )
+    }
+
+    fun publishResponseCapture(index: Int, total: Int, png: ByteArray): String {
+        require(profile == TwoAppSigningProfile.INDEPENDENT_BATCH) { "unexpected_response_capture" }
+        require(total == 3 && index in 1..total && png.size in 1..8 * 1024 * 1024) {
+            "invalid_response_capture"
+        }
+        val hash = sha256(png)
+        atomicBytes("response-frame-${index.toString().padStart(3, '0')}.png", png, replace = false)
+        return hash
+    }
+
+    fun publishResponseCaptureManifest(screenshotSha256s: List<String>) {
+        require(profile == TwoAppSigningProfile.INDEPENDENT_BATCH && screenshotSha256s.size == 3) {
+            "invalid_response_capture_manifest"
+        }
+        require(screenshotSha256s.all(shaPattern::matches)) { "invalid_screenshot_hash" }
+        require(screenshotSha256s.toSet().size == 3) { "duplicate_screenshot_hash" }
+        atomicJson(
+            "response-captures.json",
+            JSONObject()
+                .put("schema", "seal.two-app.independent-response-captures.v1")
+                .put("syntheticOnly", true)
+                .put("namespace", namespace)
+                .put("profile", profile.wireId)
+                .put("screenshotSha256s", JSONArray(screenshotSha256s)),
         )
     }
 
