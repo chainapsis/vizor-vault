@@ -219,12 +219,17 @@ class _RequestScreenState extends State<RequestScreen> {
       final ordinaryReviewDecision =
           ordinaryReview && response == null && controller.canApprove;
       final ordinaryResponseDecision = ordinaryReview && response != null;
+      final ordinaryAuthorizing =
+          ordinaryReview && controller.phase == RequestPhase.authorizing;
       final contentIdentity =
           '${controller.phase.name}:${review?.handle ?? ''}:'
           '${response != null}';
       if (contentIdentity != _contentIdentity) {
         _contentIdentity = contentIdentity;
-        _reviewSectionLabels = _sectionLabels(review);
+        _reviewSectionLabels = _sectionLabels(
+          review,
+          ordinaryDecisionDock: ordinaryReview && !largeText,
+        );
         _cueAtEnd = false;
         _remainingSections = _reviewSectionLabels;
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -409,6 +414,7 @@ class _RequestScreenState extends State<RequestScreen> {
                   const SizedBox(height: 24),
                   if (controller.busy)
                     Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         if (controller.phase == RequestPhase.authorizing) ...[
                           const Text('Authenticate to sign'),
@@ -526,8 +532,9 @@ class _RequestScreenState extends State<RequestScreen> {
           ordinaryResponseDecision,
           largeText,
           review != null && response == null && controller.canApprove,
+          ordinaryAuthorizing,
         )) {
-          (true, _, false, _) => Column(
+          (true, _, false, _, _) => Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               _ReviewReadingCue(
@@ -546,17 +553,30 @@ class _RequestScreenState extends State<RequestScreen> {
               ),
             ],
           ),
-          (_, true, false, _) => _OrdinaryResponseDecision(
+          (_, true, false, _, _) => _OrdinaryResponseDecision(
             onAcknowledge: controller.acknowledgeResponse,
             onDiscard: controller.close,
             safeArea: true,
           ),
-          (_, _, _, true) => _ReviewReadingCue(
+          (_, _, _, true, _) => _ReviewReadingCue(
             atEnd: _cueAtEnd,
             remainingSections: _remainingSections,
             moreFocusNode: _moreFocusNode,
             endFocusNode: _endFocusNode,
             onMore: _showMoreReview,
+          ),
+          (_, _, _, _, true) => SafeArea(
+            top: false,
+            child: Material(
+              color: Theme.of(context).scaffoldBackgroundColor,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                child: KeyedSubtree(
+                  key: const ValueKey('authorizing-approval-summary'),
+                  child: _ApprovalSummary(review: review!),
+                ),
+              ),
+            ),
           ),
           _ => null,
         },
@@ -564,7 +584,10 @@ class _RequestScreenState extends State<RequestScreen> {
     },
   );
 
-  List<String> _sectionLabels(ReviewedOperation? review) {
+  List<String> _sectionLabels(
+    ReviewedOperation? review, {
+    required bool ordinaryDecisionDock,
+  }) {
     return switch (review) {
       IndependentBatchReview review => [
         'Batch total',
@@ -581,7 +604,13 @@ class _RequestScreenState extends State<RequestScreen> {
         'Request details',
         'Approval information',
       ],
-      _ => _ordinaryReviewSectionLabels,
+      _ =>
+        ordinaryDecisionDock
+            ? _ordinaryReviewSectionLabels.sublist(
+                0,
+                _ordinaryReviewSectionLabels.length - 1,
+              )
+            : _ordinaryReviewSectionLabels,
     };
   }
 }
@@ -832,9 +861,7 @@ class _ReviewReadingCue extends StatelessWidget {
                       ),
                       if (remainingSections.isNotEmpty)
                         Text(
-                          remainingSections.take(2).join(' · '),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+                          remainingSections.first,
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                     ],
@@ -1553,17 +1580,42 @@ class _ApprovalSummary extends StatelessWidget {
       TransactionReview review =>
         (review.external['amount_zat'] as int) + review.feeZat,
     };
+    final ordinary = switch (review) {
+      TransactionReview review when !review.isMultipleRecipient => review,
+      _ => null,
+    };
     return DecoratedBox(
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: Theme.of(context).dividerColor)),
       ),
       child: Padding(
         padding: const EdgeInsets.only(top: 16),
-        child: _LedgerRow(
-          label: 'Total leaving Account 0',
-          value: formatZat(totalDebit),
-          emphasized: true,
-        ),
+        child: ordinary == null
+            ? _LedgerRow(
+                label: 'Total leaving Account 0',
+                value: formatZat(totalDebit),
+                emphasized: true,
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Single payment · 1 transaction',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 4),
+                  _LedgerRow(
+                    label: 'Total leaving Account 0',
+                    value: formatZat(totalDebit),
+                    emphasized: true,
+                    compact: true,
+                  ),
+                  Text(
+                    'Includes ${formatZat(ordinary.feeZat)} network fee',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
       ),
     );
   }
