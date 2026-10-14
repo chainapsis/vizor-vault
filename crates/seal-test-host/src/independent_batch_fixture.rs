@@ -6,11 +6,18 @@
 use std::{collections::HashSet, fs, path::Path};
 
 use anyhow::{Context, Result, ensure};
-use seal_core::{AccountContext, Policy, Review, validate_signing_request};
+use seal_core::{
+    AccountContext, Policy, Review,
+    independent_batch::{
+        IndependentBatchPolicy, sign_independent_batch_authorized,
+        validate_independent_batch_request,
+    },
+    validate_signing_request,
+};
 use seal_protocol::{
     AccountCapabilities, AccountExport, BatchId, EffectHash, IndependentBatchRequest,
-    IndependentBatchRequestItem, IndependentBatchResponse, IndependentBatchResponseItem, Message,
-    NetworkId, RequestId, SeedFingerprint, SigningRequest, encode_ur_fragments,
+    IndependentBatchRequestItem, IndependentBatchResponse, Message, NetworkId, RequestId,
+    SeedFingerprint, SigningRequest, encode_ur_fragments,
 };
 use serde_json::json;
 use thiserror::Error;
@@ -73,7 +80,6 @@ pub fn sign_independent_batch_fixture() -> Result<SignedIndependentBatchFixture>
     .context("construct independent batch account context")?;
 
     let mut request_items = Vec::with_capacity(fixtures.len());
-    let mut response_items = Vec::with_capacity(fixtures.len());
     let mut reviews = Vec::with_capacity(fixtures.len());
     for (index, fixture) in fixtures.iter().enumerate() {
         let request = SigningRequest::new(
@@ -104,15 +110,7 @@ pub fn sign_independent_batch_fixture() -> Result<SignedIndependentBatchFixture>
             review.external.amount_zat + review.fee_zat,
         )
         .map_err(|error| anyhow::anyhow!("construct batch request item: {error}"))?;
-        let response =
-            seal_core::sign_authorized(validated.authorize_for_test(), &SYNTHETIC_SENDER_SEED)
-                .context("sign authorized independent ordinary item")?;
         request_items.push(request_item);
-        response_items.push(IndependentBatchResponseItem {
-            index: index as u32,
-            effect_hash: EffectHash::new(fixture.effect_hash),
-            response,
-        });
         reviews.push(review);
     }
 
@@ -123,8 +121,24 @@ pub fn sign_independent_batch_fixture() -> Result<SignedIndependentBatchFixture>
         request_items,
     )
     .map_err(|error| anyhow::anyhow!("construct independent batch request: {error}"))?;
-    let response = IndependentBatchResponse::new(&request, response_items)
-        .map_err(|error| anyhow::anyhow!("construct independent batch response: {error}"))?;
+    let validated = validate_independent_batch_request(
+        IndependentBatchPolicy::bounded_testnet(),
+        &request,
+        &account,
+    )
+    .map_err(|error| anyhow::anyhow!("validate independent batch authority: {error}"))?;
+    ensure!(
+        validated
+            .review()
+            .items
+            .iter()
+            .map(|item| &item.review)
+            .eq(reviews.iter()),
+        "batch authority and independent ordinary reviews differ"
+    );
+    let response =
+        sign_independent_batch_authorized(validated.authorize_for_test(), &SYNTHETIC_SENDER_SEED)
+            .map_err(|error| anyhow::anyhow!("sign independent batch authority: {error}"))?;
     let originals = fixtures
         .iter()
         .map(|fixture| fixture.proven_pczt.as_slice())

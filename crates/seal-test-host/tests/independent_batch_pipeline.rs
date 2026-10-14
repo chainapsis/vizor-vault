@@ -1,7 +1,8 @@
 use seal_core::{AccountContext, Policy, validate_signing_request};
 use seal_protocol::{
-    EffectHash, IndependentBatchResponse, IndependentBatchResponseItem, Message, ReceiveStatus,
-    SigningRequest, UrReassembler, encode_ur_fragments,
+    BatchId, EffectHash, IndependentBatchRequest, IndependentBatchResponse,
+    IndependentBatchResponseItem, Message, ReceiveStatus, SigningRequest, UrReassembler,
+    encode_ur_fragments,
 };
 use seal_test_host::independent_batch_fixture::{
     BatchHostVerificationError, build_conflicting_batch_request, sign_independent_batch_fixture,
@@ -144,6 +145,23 @@ fn host_rejects_partial_reordered_and_foreign_response_sets() {
             &originals,
             &signed.request,
             &foreign,
+            &signed.fixtures[0].account_ufvk,
+        ),
+        Err(BatchHostVerificationError::ProtocolBinding)
+    ));
+
+    let replay_target = IndependentBatchRequest::new(
+        BatchId::new([0xa2; 32]),
+        signed.request.network,
+        signed.request.account_commitment,
+        signed.request.items.clone(),
+    )
+    .unwrap();
+    assert!(matches!(
+        verify_and_finalize_independent_batch(
+            &originals,
+            &replay_target,
+            &signed.response,
             &signed.fixtures[0].account_ufvk,
         ),
         Err(BatchHostVerificationError::ProtocolBinding)
