@@ -142,6 +142,19 @@ test: Welcome, preparation, observed protection, creation cancellation, blank
 native restoration, public-fixture backup confirmation and persisted locked
 Home. Newly generated recovery words are not captured.
 
+At `a7bf9dc72d4bd04986df339795126ad911b07ac9`, common transaction approval
+selects the profile retained by the exact native owner. The generic route admits
+ordinary/multiple only; independent batches retain their explicit route. All
+221 Android JVM tests and six focused iOS approval/binding/deadline/one-use
+cases pass. The Android basic app lane passes again at
+`69bd66c62b7256df5bd944117d4287a0badbaed0`, including fresh ordinary signing,
+actual response-pixel verification, address results, protected phrase viewing,
+fault recovery and wallet removal. Its response status-bar pixel contrast gate
+passes, with the expected light-background/dark-icon window setting unchanged
+before, during and after excluded test screenshot capture. This is light-theme
+emulator evidence with synthetic custody and injected input; actual OS
+authentication, runtime network and physical acceptance remain unverified.
+
 An isolated diagnostic at `d35fe02a70a44c6c76365e69a50900e4e78c476d`
 measures the production entry transition around a public inert scene on the
 iOS 27 Simulator in Debug mode. Light/OS `large` and dark/OS
@@ -168,7 +181,7 @@ Ordinary single-transaction signing is the primary functional slice. Creation/re
 
 The first product slice retains the reference testnet ordinary-send policy, account 0 and Ironwood/version constraints. Network activation and upstream protocol compatibility must be checked before selecting a live test chain or expanding policy. Mainnet, more accounts, other pools and additional product flows require explicit support criteria. There is no blind signing, hash signing, protocol downgrade or automatic weaker custody fallback.
 
-The product design also covers multiple recipients in one transaction, independent ordinary-transaction batches and linked TEX plans. These are separate later support profiles. Bounded multiple-recipient and independent-batch source implementations have native/host/component evidence, but complete expanded application acceptance remains pending. TEX application integration remains separate unfinished work. Each profile requires its bounded schema, validation policy, native authorization, independent host verification and complete application path before accepted product exposure. A clickable example or an adjacent native regression does not expand ordinary app acceptance.
+The product design also covers multiple recipients in one transaction, independent ordinary-transaction batches and linked TEX plans. These are separate later support profiles. Bounded multiple-recipient and independent-batch source implementations have native/host/component evidence. The iOS multiple-recipient application additionally passes at `69bd66c62b7256df5bd944117d4287a0badbaed0`: one transaction with four recipients reaches full review, deliberate approval, fresh synthetic protected retrieval, native signing, response QR and exact cleanup. Actual QR pixels reproduce its bounded response, whose signatures and final transaction are verified against the original proven PCZT. Two original review captures retain the passing case's source identity. Android and private-companion expanded acceptance remain separate, so this does not complete the profile. TEX application integration remains separate unfinished work. Each profile requires its bounded schema, validation policy, native authorization, independent host verification and complete application path before accepted product exposure. A clickable example or an adjacent native regression does not expand ordinary app acceptance.
 
 The same native owner must bind account, exact request bytes, immutable review, expiry, authenticated secret access and one-use signing. The production authorization transition must be narrow, bound to an actual platform key/item access operation and unavailable through a generic Dart callback or arbitrary request constructor. The default mobile graph must continue to exclude `test-authorization`, database, networking, proving and broadcast dependencies.
 
