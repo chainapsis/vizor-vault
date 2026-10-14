@@ -729,22 +729,6 @@ class SecurityScreen extends StatelessWidget {
                 'This phone has not passed physical-device validation. Use test accounts only.',
           ),
           const SizedBox(height: 28),
-          Text('Vault access', style: Theme.of(context).textTheme.labelMedium),
-          const SizedBox(height: 10),
-          _SettingRow(
-            label: 'Vault status',
-            value: controller.hasLockedVault
-                ? 'Stored on this phone'
-                : 'Not set up',
-          ),
-          const Divider(height: 1),
-          _SettingRow(
-            label: 'Protection',
-            value: controller.hasLockedVault
-                ? _profileLabel(controller.inventory?.profile)
-                : 'Unavailable until setup',
-          ),
-          const SizedBox(height: 28),
           if (controller.hasLockedVault) ...[
             Text(
               'Recovery backup',
@@ -752,12 +736,12 @@ class SecurityScreen extends StatelessWidget {
             ),
             const SizedBox(height: 10),
             const _SettingRow(
-              label: 'Backup status',
-              value: 'Not tracked by this app',
+              label: 'Setup requirement',
+              value: 'Backup confirmation required at setup',
             ),
             const SizedBox(height: 8),
             Text(
-              'Review the protected words privately and compare every word with your paper backup.',
+              'Current paper backup status is not stored in public vault metadata. Review the protected words privately and compare every word with your backup.',
               style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(color: context.secondaryText),
             ),
@@ -789,19 +773,34 @@ class SecurityScreen extends StatelessWidget {
           const SizedBox(height: 10),
           const _DeviceChecklist(),
           const SizedBox(height: 28),
-          if (assessment != null) ...[
-            Text(
-              'Latest protection observation',
-              style: Theme.of(context).textTheme.labelMedium,
-            ),
-            const SizedBox(height: 10),
-            _CapabilityReport(assessment: assessment),
-            const SizedBox(height: 24),
-          ],
-          OutlinedButton.icon(
-            onPressed: controller.busy ? null : controller.runCapabilityProbe,
-            icon: const Icon(Icons.refresh),
-            label: const Text('Inspect again'),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: const EdgeInsets.only(bottom: 12),
+            title: const Text('View latest device observation'),
+            children: [
+              if (assessment != null)
+                _CapabilityReport(assessment: assessment)
+              else
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'No device observation is available in this session.',
+                    style: Theme.of(context).textTheme.bodyMedium
+                        ?.copyWith(color: context.secondaryText),
+                  ),
+                ),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: controller.busy
+                      ? null
+                      : controller.runCapabilityProbe,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Inspect again'),
+                ),
+              ),
+            ],
           ),
           if (controller.canOpenRetirement) ...[
             const SizedBox(height: 28),
@@ -899,25 +898,11 @@ class SettingsScreen extends StatelessWidget {
         const SizedBox(height: 12),
         Text('Settings', style: Theme.of(context).textTheme.headlineSmall),
         const SizedBox(height: 28),
-        Text('Signer profile', style: Theme.of(context).textTheme.labelMedium),
+        Text('App information', style: Theme.of(context).textTheme.labelMedium),
         const SizedBox(height: 10),
         const _SettingRow(label: 'Network', value: 'Zcash testnet'),
         const Divider(height: 1),
         const _SettingRow(label: 'Account', value: 'Account 0'),
-        const Divider(height: 1),
-        _SettingRow(
-          label: 'Vault status',
-          value: controller.hasLockedVault
-              ? 'Stored on this phone'
-              : 'Not set up',
-        ),
-        const Divider(height: 1),
-        _SettingRow(
-          label: 'Protection',
-          value: controller.hasLockedVault
-              ? _profileLabel(controller.inventory?.profile)
-              : 'Unavailable until setup',
-        ),
         const SizedBox(height: 28),
         Text('Signing', style: Theme.of(context).textTheme.labelMedium),
         const SizedBox(height: 10),
@@ -927,23 +912,12 @@ class SettingsScreen extends StatelessWidget {
           label: 'Capability',
           value: 'Ordinary testnet signing',
         ),
-        const Divider(height: 1),
-        const _SettingRow(
-          label: 'Key access',
-          value: 'Device authentication for each protected action',
-        ),
         const SizedBox(height: 28),
         Text('Privacy', style: Theme.of(context).textTheme.labelMedium),
         const SizedBox(height: 10),
         const _PrivacyAside(
           text:
               'Use this phone’s screen lock to restrict access. Leaving the app clears private presentations, and every protected action still requires device authentication.',
-        ),
-        const SizedBox(height: 28),
-        const _UnavailableNotice(
-          title: 'Offline updates are not configured',
-          body:
-              'Installation identity, update continuity, and rollback protection still require separate Android and iOS acceptance.',
         ),
         ],
       ),
