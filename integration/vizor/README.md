@@ -1,118 +1,69 @@
-# Private Vizor integration bundle
+# Private Vizor companion source
 
-This directory is the durable, private input to the Vizor integration workflow. Ten patches implement an independent account codec, native owned UR sessions, atomic account/binding storage, Flutter bootstrap/import recovery, unsupported-operation gates, dedicated account-scanning onboarding, an isolated iOS app import/restart lane and native ordinary request/response verification. Desktop/mobile birthday, persona and credential routes retain the exact canonical draft. The camera and scan owner drain before route replacement or a fresh scan. The bundle has public interoperability vectors, a paired manifest, guarded remote-free assemblies and an executable native verifier. Its scope is `ordinary-request-review-and-original-pczt-verification`; Flutter and app checks run separately. App proposal ownership, submission, physical camera exchange and complete transaction execution remain outstanding.
+The complete companion source and Git history live in [chainapsis/vizor-wallet-offline-companion](https://github.com/chainapsis/vizor-wallet-offline-companion). Edit and commit directly in its private working copy. This PoC retains the paired source manifest and independent protocol/validation fixtures; patch application is no longer part of development or verification.
 
-## Bundle shape
+## Development checkout
 
-The bundle uses this structure:
+The current checkout is `/Users/rowan/keplr-workspace/vizor-wallet-offline-local` on `rowan/offline-companion`. A fresh checkout uses the private repository directly:
 
-```text
-integration/vizor/
-  README.md
-  pairing.toml
-  patches/0001-*.patch
-  patches/0002-*.patch
-  patches/0003-*.patch
-  patches/0004-*.patch
-  patches/0005-*.patch
-  patches/0006-*.patch
-  patches/0007-*.patch
-  patches/0008-*.patch
-  patches/0009-*.patch
-  patches/0010-*.patch
+```bash
+git clone --branch rowan/offline-companion https://github.com/chainapsis/vizor-wallet-offline-companion.git
+cd vizor-wallet-offline-companion
+python3 scripts/install-private-companion-guard.py
 ```
 
-`pairing.toml` has this strict schema. The placeholder values below are documentation, not a usable manifest.
+Keep only the designated private `origin`. Its installed guard checks the exact URL, live GitHub PRIVATE visibility and `rowan/` branches, rejecting `main`, tags, deletion and non-fast-forward updates. Check visibility and ancestry before ordinary batched pushes. The public Vizor checkout/repository and local/remote `main` remain read-only. The new private copy's inherited scheduled Actions workflow is disabled; no release/deployment is implied.
 
-Python 3.11 and newer use the standard-library TOML parser. The Python 3.9/3.10 compatibility parser intentionally supports only this schema's basic `key = value` assignments, full-line comments, quoted strings, integers, one-line string arrays and `[[patches]]` tables. Keep command arrays on one line and do not use inline comments or additional TOML features.
+## Exact source pairing
+
+`pairing.toml` uses strict schema 2. Its committed values are authoritative; these placeholders only explain the shape:
 
 ```toml
-schema_version = 1
+schema_version = 2
 protocol_version = 1
-upstream = "chainapsis/vizor-wallet"
-base_commit = "<exact 40-character Vizor commit>"
-poc_revision = "<exact 40-character PoC commit>"
-fixture_manifest_sha256 = "<SHA-256 of fixtures/ordinary-send/manifest.json at poc_revision>"
-expected_tree = "<exact 40-character resulting Vizor tree>"
-poc_test_commands = ["<explicit PoC verification command>"]
-vizor_test_commands = ["<explicit Vizor verification command>"]
-
-[[patches]]
-path = "patches/0001-example.patch"
-sha256 = "<SHA-256 of the exact patch bytes>"
+companion_repository = "chainapsis/vizor-wallet-offline-companion"
+companion_branch = "rowan/offline-companion"
+companion_revision = "<exact companion commit>"
+base_commit = "<original source-history base>"
+poc_revision = "<exact canonical PoC commit>"
+fixture_manifest_sha256 = "<committed canonical fixture SHA-256>"
+expected_tree = "<exact companion Git tree>"
+poc_test_commands = ["<fixed canonical PoC command>"]
+vizor_test_commands = ["<fixed companion command>"]
 ```
 
-Patch order is manifest order. Every patch must stay below `patches/`, be a regular file, carry full 40-character index lines and match its SHA-256. Export an authorized private commit range with binary data and full indexes:
+Unknown fields, patch tables, symbolic revisions and unapproved destinations fail. Python 3.9/3.10 support only these flat assignments and one-line string arrays; Python 3.11+ use `tomllib`. Updating companion code requires a normal private commit and a matching revision/tree update here. The canonical PoC pin changes only when the vendored validation source/fixtures are deliberately refreshed; the two repository heads do not need to match.
 
-```bash
-git format-patch --full-index --binary --output-directory /path/to/private-bundle/patches <base>..HEAD
-```
+## Verify the full private checkout
 
-Record the patch paths and hashes only after the final files are in place. Updating the Vizor base, PoC revision, fixture or patch bytes requires a corresponding manifest update and a new expected tree.
-
-## Materialize source
-
-Use an existing read-only local clone that identifies `chainapsis/vizor-wallet` as one of its configured remotes and already contains the exact base object. The command does not fetch from a network:
-
-```bash
-python3 scripts/materialize-vizor-integration.py \
-  --manifest integration/vizor/pairing.toml \
-  --source /Users/rowan/keplr-workspace/vizor-wallet \
-  --destination /Users/rowan/keplr-workspace/vizor-wallet-offline-reproduction
-```
-
-The destination must be absent or an empty directory outside the source tree. The materializer validates the complete bundle and source before creating it. It then initializes a standalone repository, installs and verifies a deny-all `pre-push` hook, imports the pinned base through a local object fetch, and applies the patch series with three-way recovery disabled. It configures no remote and no object alternates. It finishes only when the checkout is clean and its tree exactly matches `expected_tree`.
-
-The source checkout is never changed. A patch failure is aborted back to the pinned base. A later failure or interruption can leave confidential material only in the standalone destination, where the no-remote state and push guard are already installed. Do not reuse a nonempty or dirty checkout as the destination.
-
-The push guard prevents an ordinary accidental push and pins the local hook path so inherited Git configuration cannot replace it. It is not a security boundary against a person who can edit the destination's Git configuration or invoke Git while deliberately bypassing hooks. Never add a remote to an assembled checkout.
-
-Materialization only assembles source. It reports the manifest's PoC and Vizor verification commands but does not execute them. Running those commands, collecting results and accepting the integration remain a separate workflow.
-
-## Verify the native integration bundle
-
-The verifier uses the canonical manifest and a new output directory below private ignored artifacts:
+Run from the PoC against the clean committed companion:
 
 ```bash
 bash scripts/verify-vizor-integration.sh \
-  --source /Users/rowan/keplr-workspace/vizor-wallet \
-  --output /Users/rowan/keplr-workspace/vizor-offline-wallet-poc/artifacts/companion-ordinary-run
+  --source /Users/rowan/keplr-workspace/vizor-wallet-offline-local \
+  --output /Users/rowan/keplr-workspace/vizor-offline-wallet-poc/artifacts/companion-owner-run
 ```
 
-Each invocation requires a new output path. The development checkout is already populated and is never reused as a materialization destination. The runner verifies 288 unit/integration tests: 20 PoC protocol, 22 host, 14 PoC core, 42 named companion, 26 Keystone, 46 account-key, 54 voting API, 8 voting-session, 22 Gift Card input, 14 vendored core and 20 vendored protocol tests. Both core copies also require their one-use authorization compile-failure doc test, for 290 executed tests in total. It regenerates both public account vectors. Original envelopes, pinned vectors and the private Vizor copy must match exactly. Atomic `report.json` records scope, revisions, tree, patch/vector/compiler/verifier hashes, test names/log hashes, source preservation and verified push guards. A zero-test or skipped-test result fails.
+Every invocation requires a new private ignored output directory. The runner tests the companion directly and never injects source, applies patches, changes its refs, or touches the original public Vizor checkout. It verifies exact commit/tree, original-base ancestry, complete non-shallow history, no missing objects/alternates, sole private fetch/push destination, branch and installed guard before and after testing. Tracked working bytes and executable modes are independently hashed against the committed index; hidden assume-unchanged/skip-worktree flags, symlinks and unresolved files fail. The paired canonical PoC alone is assembled into a separate remote-free, deny-push source directory.
 
-Before the tests, the runner compares every vendored validation source and public ordinary vector against immutable objects at the paired PoC revision. Only the declared standalone Cargo package-field transform is permitted. Provenance, file inventory, regular files and path components are checked. Cargo metadata stdout and stderr have separate hashed files. The graph must retain the exact wallet workspace/root, direct unconditional local dependencies with default features disabled at the root declaration, no privileged active or dormant features and one exact pinned PCZT Git source. An empty workspace-member `default` label requires an exactly empty definition. The same source/graph boundary is checked again after execution. This is the online companion's graph; its existing proof/finalization features remain enabled separately from validation.
+The fixed scope is `native-ordinary-proposal-ownership-and-original-pczt-verification`. It requires **480 unit/integration tests plus two one-use compile-failure docs**: 20 canonical protocol, 22 host, 14 canonical core, 42 account/ordinary validation, 16 named ordinary owner, 26 Keystone, 46 account-key, 54 voting API, 8 voting-session, 22 Gift Card input, 13 shared sync, 15 proposal-lock recovery, 29 PCZT, 106 send, 13 mined recovery, 14 vendored core and 20 vendored protocol. The send lane explicitly includes its ordinarily ignored construction regression. Required test failures, skips, missing names, duplicates and zero-test success fail the receipt.
 
-By default builds use new targets. Optional `--reuse-cache` reuses only private ignored Cargo targets and records the choice. This is not a clean rebuild claim. Cargo offline mode limits dependency resolution; it does not provide an OS network sandbox. Flutter checks run separately. The native ordinary tests cover immutable review, original-PCZT signatures, real proofs and extraction using public synthetic inputs and the actual proposal builder. They do not establish app proposal ownership, transaction submission or physical-device acceptance. The account-storage and transaction contract is specified in [COMPANION_INTEGRATION.md](../../docs/COMPANION_INTEGRATION.md).
+The lane regenerates both public account vectors and checks original canonical envelopes. Exact vendored source/provenance/inventory/bytes and production Cargo metadata are checked before and after execution. Validation cannot activate native-vault/test-authorization or depend on fixture-only host/mobile code; existing online proof/finalization features stay separately enabled. Metadata stdout and diagnostic stderr are hashed separately. Atomic receipts bind the full private source, observed revisions/trees, working-byte digest, compiler/verifier/manifest/vector hashes, exact test names/logs and preserved source snapshots.
 
-## Verify iOS app import and restart
+Default builds use new targets. Optional `--reuse-cache` reuses only private ignored targets and records that limitation; it is not a clean-source rebuild. Cargo offline mode controls dependency resolution, not OS process networking. Native tests use public synthetic SQLite notes, bounded QR, signatures and real proofs. Flutter/app lifecycle, durable submission/reconciliation, full audit, camera/custody/distribution/update/recovery and physical/named-chain acceptance remain separate gates.
 
-Run the companion's separate app lane from an authorized guarded assembly with the pinned Flutter SDK and cached dependencies:
-
-```bash
-python3 scripts/e2e/test-offline-pairing-runner.py -v
-python3 scripts/e2e/flutter-ios-offline-pairing.py \
-  --output /path/to/private/ignored/new-run \
-  --resources /path/to/private/ignored/platform-test-resources.json \
-  --owner <current-task-owner>
-```
-
-The resource record must have the exact `owner`, plus `ios_simulator.id` and `ios_simulator.name` for a task-owned booted Simulator. The app must be absent before the run; the lane refuses to replace an existing installation. It records the staged source tree and guarded repository identity, builds Debug for that Simulator and requires the resolved native and Dart test flags to agree on an exact random Keychain namespace. Before Dart starts, native fresh-install cleanup and migration are restricted to that namespace. Release builds and physical devices cannot activate this native test scope.
-
-The prepare phase drives production mobile account onboarding, the real native QR/import API, SQLite account/binding storage and companion Keychain credential storage. It injects only a decoded public synthetic account frame, disables remote birthday metadata and uses inert sync with a narrow test Home. The app is then allowed to exit. A separate process must bootstrap locked, unlock through the actual mobile passcode flow and recover the same account UUID, address, birthday, database and native binding. `--no-uninstall` preserves the installed app between phases. After verification, the lane clears its exact namespace and owned database, removes its installation and retains the task-owned Simulator. A failed test retains a failed report even when scoped cleanup succeeds.
-
-Swift guard tests, fixture/source/build-setting hashes, distinct process IDs, exact receipt checks, cleanup and app removal are required. A Dart HTTP-client tripwire and the configured loopback RPC listener must observe no calls or accepted connections; this is a bounded observation, not an OS network sandbox. This lane verifies real companion import and process restart with public synthetic material. It does not verify camera acquisition, full normal startup/Home, hardware custody, physical authentication, transaction signing or submission.
-
-`fixtures/companion-account/vectors.json` originates in the PoC's independent protocol implementation. The companion has a test-only copy, not a dependency on the PoC decoder. Regenerate with `seal-test-host companion-account-vectors <destination.json>` from the paired PoC revision. The fingerprint is untrusted derivation metadata; current pairing policy is testnet/account zero with capabilities 3.
-
-## Verify the materializer
-
-The synthetic test suite creates only temporary repositories and uses no network:
+## Tooling regressions
 
 ```bash
-python3 scripts/test-vizor-materializer.py
+python3 scripts/test-private-companion-source.py
 python3 scripts/test-vizor-integration-verifier.py
 python3 scripts/test-companion-validation-snapshot.py
 ```
 
-Materializer tests cover full-index binary patches, manifest/source binding, hashes/tree identity, traversal/symlinks, empty/nonempty destinations, source preservation, no-remote/guard invariants, inherited Git configuration and partial-apply cleanup. Verifier tests use disposable Git repositories and synthetic checks for pinned assemblies, real nested Cargo workspace discovery, failures, zero/ignored tests, required compile-failure docs, separate metadata stderr, source-boundary rejection, clean HEAD changes, source/manifest/vector/config/compiler mutations and atomic report publication. Snapshot tests independently reject source/provenance/vector tampering, special filesystem entries, symlinked ancestors, external/conditional dependencies, workspace changes and privileged active or dormant features. These suites do not run Cargo builds or provide the actual companion test result; the real verifier does.
+These disposable-Git/synthetic checks cover exact source and history, private destinations/guards, physical working bytes and index flags, source/manifest/vector/compiler/config mutations, complete required test sets, source/graph rejection and atomic receipts. They do not execute the actual companion Cargo lane. Companion-side `scripts/test-private-companion-guard.py` separately exercises push admission without network; `scripts/e2e/test-offline-pairing-runner.py` checks receipt/observer/working-source behavior without launching an app.
+
+## Separate iOS app import and restart
+
+The companion's `scripts/e2e/flutter-ios-offline-pairing.py` runs the actual native import/bootstrap/restart lane from the private working copy. It requires an owned booted iOS Simulator and exact resource/owner record, no preexisting app, the pinned Flutter SDK and cached dependencies. A guarded Debug/Simulator-only namespace restricts native Keychain/DB cleanup. Public decoded camera input, inert sync and a narrow test Home remain explicit test adapters. Prepare and resume must execute in different processes, restore the same authoritative account/binding and exact database, observe zero scoped RPC attempts, then clear only owned test state and remove the test app. Source bytes/guard are rechecked after execution. This lane does not establish physical camera acquisition, full normal startup, OS authentication or transaction submission.
+
+The complete account, ownership and remaining application contract is in [COMPANION_INTEGRATION.md](../../docs/COMPANION_INTEGRATION.md). Software results cannot become overall MVP or physical acceptance claims.
