@@ -251,7 +251,7 @@ final class AppFlowUITests: XCTestCase {
     let cases = fixture["cases"] as! [[String: String]]
     for (index, name) in ["rotated_external", "rotated_external", "internal_change", "other_account"].enumerated() {
       tap("Check receive address")
-      wait("Check before receiving")
+      wait("Check a receiving address")
       tap("Scan address")
       if index == 0 {
         authenticate("Deny")
