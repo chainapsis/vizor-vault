@@ -165,21 +165,11 @@ void main() {
       await tester.tap(find.text('Open limited preview'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Set up your offline vault'), findsOneWidget);
-      expect(
-        tester
-            .widget<FilledButton>(
-              find.widgetWithText(FilledButton, 'Scan signing request'),
-            )
-            .onPressed,
-        isNull,
-      );
-      expect(
-        find.text('Share viewing access with your intended companion'),
-        findsOneWidget,
-      );
+      expect(find.text('Set up your signer.'), findsOneWidget);
+      expect(find.text('Scan signing request'), findsNothing);
+      expect(find.text('Show account QR'), findsNothing);
       expect(find.text('Open synthetic review'), findsNothing);
-      expect(find.text('Set up your offline vault'), findsOneWidget);
+      expect(find.text('Set up your signer.'), findsOneWidget);
       expect(controller.review, isNull);
       await controller.cancel();
     },
@@ -314,11 +304,8 @@ void main() {
       expect(recovery.calls, [
         (RecoveryMode.restore, RecoveryProfile.androidStrongBox),
       ]);
-      expect(find.text('Vault locked'), findsOneWidget);
-      expect(
-        find.textContaining('Physical-device validation is pending'),
-        findsOneWidget,
-      );
+      expect(find.text('Ready to sign.'), findsOneWidget);
+      expect(find.text('Zcash testnet · StrongBox'), findsOneWidget);
       expect(find.text('Get started'), findsNothing);
     },
   );
@@ -340,7 +327,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Vault locked'), findsOneWidget);
+    expect(find.text('Ready to sign.'), findsOneWidget);
     expect(find.text('Create vault'), findsNothing);
     vault.profile = null;
     vault.state = VaultState.inconsistent;

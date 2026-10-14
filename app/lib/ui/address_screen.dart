@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/address_service.dart';
 import 'address_controller.dart';
+import 'app_theme.dart';
 import 'qr_camera.dart';
 
 class AddressScreen extends StatelessWidget {
@@ -42,41 +43,48 @@ class AddressScreen extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
                 children: [
                   if (result != null) ...[
-                    Icon(switch (result.ownership) {
-                      AddressOwnership.external => Icons.verified_outlined,
-                      AddressOwnership.internal => Icons.info_outline,
-                      AddressOwnership.notOwned => Icons.error_outline,
-                    }, size: 44),
-                    const SizedBox(height: 24),
-                    Text(switch (result.ownership) {
-                      AddressOwnership.external => 'Receive address verified',
-                      AddressOwnership.internal => 'Internal change address',
-                      AddressOwnership.notOwned =>
-                        'Address does not belong to this account',
-                    }, style: Theme.of(context).textTheme.headlineSmall),
-                    const SizedBox(height: 12),
-                    Text(switch (result.ownership) {
-                      AddressOwnership.external => 'This signer derived the address from this vault. Compare the full address with Vizor before receiving.',
-                      AddressOwnership.internal => 'This address belongs to the vault’s internal change scope. Use an external receive address shown by Vizor and check it again.',
-                      AddressOwnership.notOwned => 'Do not receive to this address for this vault. Check the account selected in Vizor and scan a new address.',
-                    }),
+                    _AddressStatus(
+                      ownership: result.ownership,
+                      title: switch (result.ownership) {
+                        AddressOwnership.external =>
+                          'This address belongs to Account 0',
+                        AddressOwnership.internal =>
+                          'This is a change address',
+                        AddressOwnership.notOwned =>
+                          'Not from this wallet',
+                      },
+                      message: switch (result.ownership) {
+                        AddressOwnership.external =>
+                          'The signer derived this external receiving address from the local vault.',
+                        AddressOwnership.internal =>
+                          'This address belongs to the vault’s internal change scope. Use an external receiving address shown by Vizor.',
+                        AddressOwnership.notOwned =>
+                          'Do not receive to this address for this vault. Check the account selected in Vizor.',
+                      },
+                    ),
                     const SizedBox(height: 28),
-                    Text(
-                      'Full address',
-                      style: Theme.of(context).textTheme.labelLarge,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      result.address,
-                      textDirection: TextDirection.ltr,
-                      style: Theme.of(context).textTheme.bodyMedium
-                          ?.copyWith(fontFamily: 'Geist Mono', height: 1.6),
-                    ),
+                    _AddressWell(address: result.address),
+                    if (result.ownership == AddressOwnership.external) ...[
+                      const SizedBox(height: 20),
+                      const _AddressAside(
+                        icon: Icons.compare_arrows_outlined,
+                        text:
+                            'Compare every character with the address shown in Vizor before using it. This phone cannot inspect Vizor’s screen.',
+                      ),
+                    ],
                     const SizedBox(height: 24),
-                    const Text('Zcash testnet · Account 0 · Orchard'),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'Ownership does not authenticate Vizor or the QR source. This phone cannot check balances or confirmations.',
+                    const _AddressFacts(
+                      rows: [
+                        ('Wallet account', 'Account 0'),
+                        ('Wallet network', 'Zcash testnet'),
+                        ('Shielded pool', 'Orchard'),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+                    const _AddressAside(
+                      icon: Icons.info_outline,
+                      text:
+                          'This check confirms local ownership only. It does not authenticate Vizor or check balances and confirmations.',
                     ),
                     const SizedBox(height: 28),
                     FilledButton(
@@ -85,7 +93,7 @@ class AddressScreen extends StatelessWidget {
                     ),
                   ] else if (handle != null && id != null) ...[
                     Text(
-                      'Scan your receive address in Vizor',
+                      'Scan the address in Vizor',
                       style: Theme.of(context).textTheme.headlineSmall,
                     ),
                     const SizedBox(height: 12),
@@ -119,13 +127,15 @@ class AddressScreen extends StatelessWidget {
                     const SizedBox(height: 28),
                     Text(
                       controller.phase == AddressPhase.authenticating
-                          ? 'Checking ownership'
-                          : 'Check before receiving',
+                          ? 'Checking address ownership'
+                          : 'Check a receiving address',
                       style: Theme.of(context).textTheme.headlineSmall,
                     ),
                     const SizedBox(height: 12),
-                    const Text(
-                      'Scan a receive address shown by Vizor. This signer will use fresh native authentication to check it against the local vault.',
+                    Text(
+                      controller.phase == AddressPhase.authenticating
+                          ? 'The camera has stopped and the scanned address is fixed for this check. Confirm fresh device authentication to continue.'
+                          : 'Scan a receiving address shown by Vizor. This signer will use fresh device authentication to check it against the local vault.',
                     ),
                     const SizedBox(height: 28),
                     if (controller.busy)
@@ -156,5 +166,139 @@ class AddressScreen extends StatelessWidget {
         ),
       );
     },
+  );
+}
+
+class _AddressStatus extends StatelessWidget {
+  const _AddressStatus({
+    required this.ownership,
+    required this.title,
+    required this.message,
+  });
+
+  final AddressOwnership ownership;
+  final String title;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = switch (ownership) {
+      AddressOwnership.external => AppColors.positive,
+      AddressOwnership.internal => AppColors.warning,
+      AddressOwnership.notOwned => AppColors.destructive,
+    };
+    final icon = switch (ownership) {
+      AddressOwnership.external => Icons.verified_outlined,
+      AddressOwnership.internal => Icons.info_outline,
+      AddressOwnership.notOwned => Icons.error_outline,
+    };
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(left: BorderSide(color: color, width: 2)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.only(left: 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, color: color, size: 22),
+            const SizedBox(height: 14),
+            Text(title, style: Theme.of(context).textTheme.headlineSmall),
+            const SizedBox(height: 8),
+            Text(message),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AddressWell extends StatelessWidget {
+  const _AddressWell({required this.address});
+  final String address;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Checked address',
+          style: Theme.of(context).textTheme.labelLarge,
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'Shielded · Orchard',
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: context.secondaryText),
+        ),
+        const SizedBox(height: 14),
+        SelectableText(
+          address,
+          textDirection: TextDirection.ltr,
+          style: Theme.of(context).textTheme.bodyMedium
+              ?.copyWith(fontFamily: 'Geist Mono', height: 1.6),
+        ),
+      ],
+    ),
+  );
+}
+
+class _AddressAside extends StatelessWidget {
+  const _AddressAside({required this.icon, required this.text});
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Icon(icon, size: 17, color: context.secondaryText),
+      const SizedBox(width: 8),
+      Expanded(
+        child: Text(
+          text,
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: context.secondaryText),
+        ),
+      ),
+    ],
+  );
+}
+
+class _AddressFacts extends StatelessWidget {
+  const _AddressFacts({required this.rows});
+  final List<(String, String)> rows;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      for (var index = 0; index < rows.length; index++) ...[
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: Text(rows[index].$1)),
+              const SizedBox(width: 16),
+              Flexible(
+                child: Text(
+                  rows[index].$2,
+                  textAlign: TextAlign.end,
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (index != rows.length - 1) const Divider(height: 1),
+      ],
+    ],
   );
 }

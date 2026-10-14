@@ -25,7 +25,8 @@ class ProductShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
-    builder: (context, _) => PopScope(
+    builder:
+        (context, _) => PopScope(
       canPop: controller.stage == AppStage.welcome,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(controller.goBack());
@@ -104,7 +105,8 @@ class StorageScreen extends StatelessWidget {
                   else ...[
                     if (problem.canInspect)
                       FilledButton(
-                        onPressed: controller.busy
+                        onPressed:
+                            controller.busy
                             ? null
                             : controller.refreshInventory,
                         child: const Text('Inspect storage again'),
@@ -112,14 +114,16 @@ class StorageScreen extends StatelessWidget {
                     const SizedBox(height: 12),
                     if (problem.canInspect)
                       OutlinedButton(
-                        onPressed: controller.canOpenRecoveryGuide
+                        onPressed:
+                            controller.canOpenRecoveryGuide
                             ? controller.openRecoveryGuide
                             : null,
                         child: const Text('Review recovery steps'),
                       )
                     else
                       FilledButton(
-                        onPressed: controller.canOpenRecoveryGuide
+                        onPressed:
+                            controller.canOpenRecoveryGuide
                             ? controller.openRecoveryGuide
                             : null,
                         child: const Text('Review recovery steps'),
@@ -153,7 +157,8 @@ class WelcomeScreen extends StatelessWidget {
     body: SafeArea(
       child: _Page(
         child: LayoutBuilder(
-          builder: (context, constraints) => SingleChildScrollView(
+          builder:
+              (context, constraints) => SingleChildScrollView(
             child: ConstrainedBox(
               constraints: BoxConstraints(minHeight: constraints.maxHeight),
               child: IntrinsicHeight(
@@ -189,7 +194,8 @@ class WelcomeScreen extends StatelessWidget {
                     const _InfoRow(
                       icon: Icons.key_outlined,
                       title: 'Sign on this phone',
-                      detail: 'The key stays here. Only the response leaves.',
+                          detail:
+                              'The key stays here. Only the response leaves.',
                     ),
                     const Spacer(),
                     FilledButton(
@@ -282,7 +288,8 @@ class _PreparationScreenState extends State<PreparationScreen> {
                 value: widget.controller.isPreparationChecked(index),
                 focusNode: _focusNodes[index],
                 showError: widget.controller.preparationErrorIndex == index,
-                onChanged: (value) => widget.controller.setPreparationItem(
+                onChanged:
+                    (value) => widget.controller.setPreparationItem(
                   index,
                   checked: value ?? false,
                 ),
@@ -322,14 +329,17 @@ class ProtectionScreen extends StatelessWidget {
           child: ListView(
             children: [
               _StatusLead(
-                icon: capability == null
+                icon:
+                    capability == null
                     ? Icons.shield_outlined
                     : Icons.gpp_maybe_outlined,
                 eyebrow: 'Protection status',
                 title:
                     capability?.observationTitle ??
                     'Check this phone before continuing',
-                body: capability?.custodyMessage ?? 'The check uses a temporary key. It does not create a wallet or read a recovery phrase.',
+                body:
+                    capability?.custodyMessage ??
+                    'The check uses a temporary key. It does not create a wallet or read a recovery phrase.',
               ),
               const SizedBox(height: 28),
               if (capability case final result?) ...[
@@ -338,17 +348,18 @@ class ProtectionScreen extends StatelessWidget {
                 if (controller.recoveryProfiles.isEmpty)
                   const _UnavailableNotice(
                     title: 'Required protection unavailable',
-                    body: 'Vault setup needs an observed native protection profile on this phone.',
+                    body:
+                        'Vault setup needs an observed native protection profile on this phone.',
                   )
                 else
                   _RecoveryControls(controller: controller),
                 const SizedBox(height: 20),
               ],
               FilledButton.icon(
-                onPressed: controller.busy
-                    ? null
-                    : controller.runCapabilityProbe,
-                icon: controller.busy
+                onPressed:
+                    controller.busy ? null : controller.runCapabilityProbe,
+                icon:
+                    controller.busy
                     ? const SizedBox.square(
                         dimension: 18,
                         child: CircularProgressIndicator(strokeWidth: 2),
@@ -361,17 +372,17 @@ class ProtectionScreen extends StatelessWidget {
               if (capability != null) ...[
                 const SizedBox(height: 12),
                 OutlinedButton(
-                  onPressed: controller.busy
-                      ? null
-                      : controller.openLimitedShell,
+                  onPressed:
+                      controller.busy ? null : controller.openLimitedShell,
                   child: const Text('Open limited preview'),
                 ),
                 const SizedBox(height: 10),
                 Text(
                   'The preview contains no active vault and cannot sign.',
                   textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: context.secondaryText),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: context.secondaryText),
                 ),
               ],
             ],
@@ -403,7 +414,8 @@ class _RecoveryControls extends StatelessWidget {
             ChoiceChip(
               label: Text(profile.label),
               selected: controller.selectedProfile == profile,
-              onSelected: controller.busy
+              onSelected:
+                  controller.busy
                   ? null
                   : (_) => controller.selectRecoveryProfile(profile),
             ),
@@ -414,19 +426,22 @@ class _RecoveryControls extends StatelessWidget {
         controller.selectedProfile == RecoveryProfile.androidTee
             ? 'You selected the trusted environment profile. It is evaluated separately from StrongBox. Native storage checks this exact profile again.'
             : 'Native storage checks the selected profile again before protecting your vault.',
-        style: Theme.of(context).textTheme.bodySmall
-            ?.copyWith(color: context.secondaryText),
+        style: Theme.of(
+          context,
+        ).textTheme.bodySmall?.copyWith(color: context.secondaryText),
       ),
       const SizedBox(height: 20),
       FilledButton(
-        onPressed: controller.canAttemptRecovery
+        onPressed:
+            controller.canAttemptRecovery
             ? () => controller.launchRecovery(RecoveryMode.create)
             : null,
         child: const Text('Create vault'),
       ),
       const SizedBox(height: 10),
       OutlinedButton(
-        onPressed: controller.canAttemptRecovery
+        onPressed:
+            controller.canAttemptRecovery
             ? () => controller.launchRecovery(RecoveryMode.restore)
             : null,
         child: const Text('Restore recovery phrase'),
@@ -461,7 +476,8 @@ class MainShell extends StatelessWidget {
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: controller.section.index,
-        onDestinationSelected: controller.busy
+        onDestinationSelected:
+            controller.busy
             ? null
             : (index) => controller.selectSection(AppSection.values[index]),
         destinations: const [
@@ -496,79 +512,98 @@ class HomeScreen extends StatelessWidget {
     child: ListView(
       children: [
         const SizedBox(height: 12),
-        Text(
-          'Offline signer',
-          style: Theme.of(context).textTheme.headlineSmall,
-        ),
-        const SizedBox(height: 24),
-        _AccountStatusPanel(
-          hasLockedVault: controller.hasLockedVault,
+        Text('Vizor Offline', style: Theme.of(context).textTheme.headlineSmall),
+        const SizedBox(height: 20),
+        _HomeAccountLine(
+          hasVault: controller.hasLockedVault,
           profile: controller.inventory?.profile,
         ),
-        const SizedBox(height: 32),
-        if (!controller.hasLockedVault) ...[
-          OutlinedButton(
-            onPressed: controller.busy ? null : controller.goBack,
-            child: const Text('Set up a vault'),
-          ),
-          const SizedBox(height: 16),
-        ],
         if (controller.recoveryMessage case final message?) ...[
+          const SizedBox(height: 24),
           Text(message, style: Theme.of(context).textTheme.bodyMedium),
-          const SizedBox(height: 16),
         ],
+        const SizedBox(height: 48),
+        if (controller.hasLockedVault) ...[
+          Text(
+            'Ready to sign.',
+            style: Theme.of(context).textTheme.displaySmall,
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Prepare a payment in Vizor. Bring its QR here to review and sign.',
+            style: Theme.of(context).textTheme.bodyLarge,
+          ),
+          const SizedBox(height: 24),
         FilledButton.icon(
-          onPressed: controller.hasLockedVault && !controller.busy
-              ? controller.openRequestReview
-              : null,
+            onPressed: controller.busy ? null : controller.openRequestReview,
           icon: const Icon(Icons.qr_code_scanner),
           label: const Text('Scan signing request'),
         ),
-        const SizedBox(height: 32),
-        _SurfacePanel(
-          padding: EdgeInsets.zero,
-          child: Column(
-            children: [
+          const SizedBox(height: 40),
               _ActionRow(
                 icon: Icons.qr_code_2,
                 title: 'Show account QR',
                 detail: 'Share viewing access with your intended companion',
-                onTap: controller.hasLockedVault && !controller.busy
-                    ? controller.openAccountReveal
-                    : null,
+            onTap: controller.busy ? null : controller.openAccountReveal,
               ),
               const Divider(height: 1),
               _ActionRow(
                 icon: Icons.shield_outlined,
                 title: 'Check receive address',
-                detail: 'Verify a receive address against this vault',
-                onTap: controller.hasLockedVault && !controller.busy
-                    ? controller.openAddressCheck
-                    : null,
+            detail: 'Compare it with this vault',
+            onTap: controller.busy ? null : controller.openAddressCheck,
+          ),
+          const SizedBox(height: 20),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.lock_outline, size: 14, color: context.secondaryText),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  'Keys stay on this phone',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: context.secondaryText,
+                  ),
+                ),
               ),
             ],
           ),
+        ] else ...[
+          Text(
+            'Set up your signer.',
+            style: Theme.of(context).textTheme.displaySmall,
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Create a new recovery phrase or restore your paper backup using protected native screens.',
+            style: Theme.of(context).textTheme.bodyLarge,
+          ),
+          const SizedBox(height: 24),
+          FilledButton(
+            onPressed: controller.busy ? null : controller.goBack,
+            child: const Text('Set up a vault'),
         ),
+      ],
       ],
     ),
   );
 }
 
-class _AccountStatusPanel extends StatelessWidget {
-  const _AccountStatusPanel({
-    required this.hasLockedVault,
-    required this.profile,
-  });
+class _HomeAccountLine extends StatelessWidget {
+  const _HomeAccountLine({required this.hasVault, required this.profile});
 
-  final bool hasLockedVault;
+  final bool hasVault;
   final String? profile;
 
   @override
-  Widget build(BuildContext context) => _SurfacePanel(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        LayoutBuilder(
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.only(bottom: 14),
+    decoration: BoxDecoration(
+      border: Border(bottom: BorderSide(color: Theme.of(context).dividerColor)),
+    ),
+    child: LayoutBuilder(
           builder: (context, constraints) {
             final compact =
                 MediaQuery.textScalerOf(context).scale(14) >= 21 ||
@@ -576,55 +611,37 @@ class _AccountStatusPanel extends StatelessWidget {
             final account = Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.account_balance_wallet_outlined, size: 18),
-                const SizedBox(width: 8),
+            const Icon(Icons.account_balance_wallet_outlined, size: 16),
+            const SizedBox(width: 7),
                 Text(
-                  'Account 0',
+              hasVault ? 'Account 0' : 'No vault',
                   style: Theme.of(context).textTheme.labelLarge,
                 ),
               ],
             );
-            final network = Text(
-              'Testnet fixture only',
+        final contextLabel = Text(
+          hasVault
+              ? 'Zcash testnet · ${_profileLabel(profile)}'
+              : 'Setup required',
               textAlign: compact ? TextAlign.start : TextAlign.end,
-              style: Theme.of(context).textTheme.labelMedium,
+          style: Theme.of(
+            context,
+          ).textTheme.labelMedium?.copyWith(color: context.secondaryText),
             );
-            if (compact) {
-              return Column(
+        return compact
+            ? Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                children: [account, const SizedBox(height: 8), network],
-              );
-            }
-            return Row(
+              children: [account, const SizedBox(height: 8), contextLabel],
+            )
+            : Row(
               children: [
-                const Icon(Icons.account_balance_wallet_outlined, size: 18),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Account 0',
-                    style: Theme.of(context).textTheme.labelLarge,
-                  ),
-                ),
+                Expanded(child: account),
                 const SizedBox(width: 16),
-                Flexible(child: network),
+                Flexible(child: contextLabel),
               ],
             );
           },
         ),
-        const Divider(height: 32),
-        Text(
-          hasLockedVault ? 'Vault locked' : 'Set up your offline vault',
-          style: Theme.of(context).textTheme.headlineSmall,
-        ),
-        const SizedBox(height: 8),
-        Text(
-          hasLockedVault
-              ? 'Stored with ${_profileLabel(profile)}. Protected access uses native controls. Physical-device validation is pending. Use test accounts only.'
-              : 'Create a new recovery phrase or restore your backup using this phone’s native controls.',
-          style: Theme.of(context).textTheme.bodyLarge,
-        ),
-      ],
-    ),
   );
 }
 
@@ -641,67 +658,126 @@ class SecurityScreen extends StatelessWidget {
         children: [
           const SizedBox(height: 12),
           Text('Security', style: Theme.of(context).textTheme.headlineSmall),
-          const SizedBox(height: 8),
-          const _UnavailableNotice(
-            title: 'Physical validation pending',
-            body: 'This phone has not passed physical-device validation. Use test accounts only.',
+          const SizedBox(height: 24),
+          _SecurityLead(
+            hasVault: controller.hasLockedVault,
+            profile: controller.inventory?.profile,
           ),
           const SizedBox(height: 28),
-          if (assessment != null) _CapabilityReport(assessment: assessment),
-          const SizedBox(height: 24),
-          Text('Vault access', style: Theme.of(context).textTheme.labelMedium),
-          const SizedBox(height: 8),
-          _UnavailableNotice(
-            title: controller.hasLockedVault
-                ? 'Vault stored on this phone'
-                : 'No confirmed vault',
-            body: controller.hasLockedVault
-                ? 'Protection: ${_profileLabel(controller.inventory?.profile)}. Authenticate separately to view recovery words.'
-                : 'Create or restore a vault from Device protection. Recovery words stay in native controls.',
+          const _UnavailableNotice(
+            title: 'Physical validation pending',
+            body:
+                'This phone has not passed physical-device validation. Use test accounts only.',
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 28),
+          Text('Vault access', style: Theme.of(context).textTheme.labelMedium),
+          const SizedBox(height: 10),
+          _SettingRow(
+            label: 'Vault status',
+            value: controller.hasLockedVault
+                ? 'Stored on this phone'
+                : 'Not set up',
+          ),
+          const Divider(height: 1),
+          _SettingRow(
+            label: 'Protection',
+            value: controller.hasLockedVault
+                ? _profileLabel(controller.inventory?.profile)
+                : 'Unavailable until setup',
+          ),
+          const Divider(height: 1),
+          const _SettingRow(
+            label: 'Key access',
+            value: 'Fresh device authentication',
+          ),
+          const SizedBox(height: 28),
           if (controller.hasLockedVault) ...[
-            _SurfacePanel(
-              padding: EdgeInsets.zero,
-              child: Column(
-                children: [
-                  _ActionRow(
-                    icon: Icons.key_outlined,
-                    title: 'View recovery words',
-                    detail: 'Authenticate in the protected native view',
-                    onTap: controller.busy ? null : controller.openPhraseView,
-                  ),
-                  const Divider(height: 1),
-                  _ActionRow(
-                    icon: Icons.warning_amber_outlined,
-                    title: 'My recovery words may be exposed',
-                    detail: 'Review the safe recovery path',
-                    onTap: controller.canOpenRecoveryGuide
-                        ? () => controller.openRecoveryGuide(
-                            topic: RecoveryTopic.phraseExposure,
-                          )
-                        : null,
-                  ),
-                ],
-              ),
+            _ActionRow(
+              icon: Icons.key_outlined,
+              title: 'View recovery words',
+              detail: 'Authenticate in the protected native view',
+              onTap: controller.busy ? null : controller.openPhraseView,
             ),
+            const Divider(height: 1),
+            _ActionRow(
+              icon: Icons.warning_amber_outlined,
+              title: 'My recovery words may be exposed',
+              detail: 'Review the safe recovery path',
+              onTap:
+                  controller.canOpenRecoveryGuide
+                  ? () => controller.openRecoveryGuide(
+                      topic: RecoveryTopic.phraseExposure,
+                    )
+                  : null,
+            ),
+            const SizedBox(height: 28),
+          ],
+          if (assessment != null) ...[
+            Text(
+              'Latest protection observation',
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+            const SizedBox(height: 10),
+            _CapabilityReport(assessment: assessment),
             const SizedBox(height: 24),
           ],
-          OutlinedButton(
+          OutlinedButton.icon(
             onPressed: controller.busy ? null : controller.runCapabilityProbe,
-            child: const Text('Inspect again'),
+            icon: const Icon(Icons.refresh),
+            label: const Text('Inspect again'),
           ),
           if (controller.canOpenRetirement) ...[
             const SizedBox(height: 28),
-            TextButton(
-              onPressed: controller.openRetirement,
-              child: const Text('Remove wallet from this phone'),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: controller.openRetirement,
+                child: const Text('Remove wallet from this phone'),
+              ),
             ),
           ],
         ],
       ),
     );
   }
+}
+
+class _SecurityLead extends StatelessWidget {
+  const _SecurityLead({required this.hasVault, required this.profile});
+
+  final bool hasVault;
+  final String? profile;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Icon(
+        hasVault ? Icons.shield_outlined : Icons.shield_moon_outlined,
+        size: 30,
+      ),
+      const SizedBox(width: 14),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              hasVault ? 'Vault protected' : 'Vault not set up',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 5),
+            Text(
+              hasVault
+                  ? '${_profileLabel(profile)} · Keys stay on this phone'
+                  : 'Create or restore a vault after checking this phone.',
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: context.secondaryText),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
 }
 
 String _profileLabel(String? id) => switch (id) {
@@ -724,55 +800,75 @@ class SettingsScreen extends StatelessWidget {
         Text('Settings', style: Theme.of(context).textTheme.headlineSmall),
         const SizedBox(height: 28),
         Text('Signer profile', style: Theme.of(context).textTheme.labelMedium),
-        const SizedBox(height: 8),
-        _SurfacePanel(
-          child: Column(
-            children: [
-              const _SettingRow(label: 'Network', value: 'Zcash testnet'),
-              const Divider(height: 1),
-              const _SettingRow(label: 'Account', value: 'Account 0'),
-              const Divider(height: 1),
-              _SettingRow(
-                label: 'Vault status',
-                value: controller.hasLockedVault
-                    ? 'Stored on this phone'
-                    : 'Not set up',
-              ),
-              const Divider(height: 1),
-              _SettingRow(
-                label: 'Protection',
-                value: controller.hasLockedVault
-                    ? _profileLabel(controller.inventory?.profile)
-                    : 'Unavailable until setup',
-              ),
-              const Divider(height: 1),
-              const _SettingRow(label: 'Product transport', value: 'QR only'),
-              const Divider(height: 1),
-              const _SettingRow(
-                label: 'App capability',
-                value: 'Ordinary testnet signing',
-              ),
-              const Divider(height: 1),
-              const _SettingRow(
-                label: 'Key access',
-                value: 'Device authentication for each protected action',
-              ),
-            ],
-          ),
+        const SizedBox(height: 10),
+        const _SettingRow(label: 'Network', value: 'Zcash testnet'),
+        const Divider(height: 1),
+        const _SettingRow(label: 'Account', value: 'Account 0'),
+        const Divider(height: 1),
+        _SettingRow(
+          label: 'Vault status',
+          value: controller.hasLockedVault
+              ? 'Stored on this phone'
+              : 'Not set up',
         ),
-        const SizedBox(height: 24),
+        const Divider(height: 1),
+        _SettingRow(
+          label: 'Protection',
+          value: controller.hasLockedVault
+              ? _profileLabel(controller.inventory?.profile)
+              : 'Unavailable until setup',
+        ),
+        const SizedBox(height: 28),
+        Text('Signing', style: Theme.of(context).textTheme.labelMedium),
+        const SizedBox(height: 10),
+        const _SettingRow(label: 'Transport', value: 'QR only'),
+        const Divider(height: 1),
+        const _SettingRow(
+          label: 'Capability',
+          value: 'Ordinary testnet signing',
+        ),
+        const Divider(height: 1),
+        const _SettingRow(
+          label: 'Key access',
+          value: 'Device authentication for each protected action',
+        ),
+        const SizedBox(height: 28),
         Text('Privacy', style: Theme.of(context).textTheme.labelMedium),
-        const SizedBox(height: 8),
-        const Text(
-          'Use this phone’s screen lock to restrict access to the app. There is no separate app PIN. Leaving the app clears private presentations; device authentication is still required for each protected action.',
+        const SizedBox(height: 10),
+        const _PrivacyAside(
+          text:
+              'Use this phone’s screen lock to restrict access. Leaving the app clears private presentations, and every protected action still requires device authentication.',
         ),
         const SizedBox(height: 28),
         const _UnavailableNotice(
           title: 'Offline updates are not configured',
-          body: 'Installation identity, update continuity, and rollback protection still require separate Android and iOS acceptance.',
+          body:
+              'Installation identity, update continuity, and rollback protection still require separate Android and iOS acceptance.',
         ),
       ],
     ),
+  );
+}
+
+class _PrivacyAside extends StatelessWidget {
+  const _PrivacyAside({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Icon(Icons.lock_outline, size: 17, color: context.secondaryText),
+      const SizedBox(width: 8),
+      Expanded(
+        child: Text(
+          text,
+          style: Theme.of(context).textTheme.bodyMedium
+              ?.copyWith(color: context.secondaryText),
+        ),
+      ),
+    ],
   );
 }
 
@@ -832,8 +928,9 @@ class _ChecklistRow extends StatelessWidget {
           padding: const EdgeInsets.only(left: 56, bottom: 8),
           child: Text(
             'Confirm this preparation step to continue.',
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: Theme.of(context).colorScheme.error),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.error,
+            ),
           ),
         ),
     ],
@@ -909,15 +1006,17 @@ class _CapabilityReport extends StatelessWidget {
             const SizedBox(height: 4),
             Text(
               profile.reason,
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: context.secondaryText),
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: context.secondaryText),
             ),
             if (profile.securityLevel case final level?) ...[
               const SizedBox(height: 4),
               Text(
                 'Reported level: ${level.replaceAll('_', ' ')} · hardware authentication: ${profile.hardwareAuthentication == true ? 'yes' : 'no'}',
-                style: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(color: context.secondaryText),
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: context.secondaryText),
               ),
             ],
             const SizedBox(height: 14),
@@ -933,20 +1032,16 @@ class _CapabilityReport extends StatelessWidget {
 }
 
 class _SurfacePanel extends StatelessWidget {
-  const _SurfacePanel({
-    required this.child,
-    this.padding = const EdgeInsets.all(16),
-  });
+  const _SurfacePanel({required this.child});
 
   final Widget child;
-  final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) => Material(
     color: context.groupedSurface,
     borderRadius: BorderRadius.circular(12),
     clipBehavior: Clip.antiAlias,
-    child: Padding(padding: padding, child: child),
+    child: Padding(padding: const EdgeInsets.all(16), child: child),
   );
 }
 
@@ -1051,7 +1146,8 @@ class _SettingRow extends StatelessWidget {
     );
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 14),
-      child: largeText
+      child:
+          largeText
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [Text(label), const SizedBox(height: 6), valueText],
