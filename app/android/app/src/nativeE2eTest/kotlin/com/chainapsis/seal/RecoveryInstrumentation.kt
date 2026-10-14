@@ -676,7 +676,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun verifyAccountNavigation(activity: E2EMainActivity, report: Bundle) {
         stage = "Flutter viewing-key acknowledgement and denied authentication"
         clickFlutter("Show account QR")
-        awaitFlutter("Share viewing access")
+        awaitFlutter("Share viewing access only")
         clickFlutter("I understand this shares viewing access")
         clickFlutter("Reveal account QR")
         await { activity.testAuth.dialog?.isShowing == true }
@@ -987,22 +987,22 @@ class RecoveryInstrumentation : Instrumentation() {
         for ((index, name) in names.withIndex()) {
             scrollFlutterToTop()
             clickFlutter("Check receive address")
-            awaitFlutter("Check before receiving")
+            awaitFlutter("Check a receiving address")
             clickFlutter("Scan address")
             if (index == 0) {
                 stage = "Flutter receive-address denied authentication"
                 await { activity.testAuth.dialog?.isShowing == true }
                 mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
                 awaitFlutter("Authentication was cancelled. Start a new scan when you are ready.")
-                check(flutterNode("Receive address verified") == null)
+                check(flutterNode("This address belongs to Account 0") == null)
                 clickFlutter("Close address check")
             } else {
                 stage = "Flutter receive-address ownership $name"
                 allow(activity)
                 val title = when (name) {
-                    "rotated_external" -> "Receive address verified"
-                    "internal_change" -> "Internal change address"
-                    else -> "Address does not belong to this account"
+                    "rotated_external" -> "This address belongs to Account 0"
+                    "internal_change" -> "This is a change address"
+                    else -> "Not from this wallet"
                 }
                 awaitFlutter(title)
                 mainNow {
@@ -1013,8 +1013,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 }
                 val item = (0 until cases.length()).map { cases.getJSONObject(it) }.single { it.getString("name") == name }
                 revealFlutter(item.getString("address"))
-                revealFlutter("Zcash testnet · Account 0 · Orchard")
-                if (index != 1) check(flutterNode("Receive address verified") == null)
+                for (fact in listOf("Wallet account", "Account 0", "Wallet network", "Zcash testnet", "Shielded pool", "Orchard")) revealFlutter(fact)
+                if (index != 1) check(flutterNode("This address belongs to Account 0") == null)
                 mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
                 try {
                     // Wait for the excluded test window's public-fixture
@@ -1048,7 +1048,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 clickFlutter("Hide and return home")
             }
             awaitLockedHome()
-            check(flutterNode("Full address") == null)
+            check(flutterNode("Checked address") == null)
             mainNow { check(!activity.nativeVault.isBusy && !activity.nativeVault.hasCleanupFault) }
         }
         report.putString("flutterAddressCaptures", activity.addressCaptures.snapshot().toString())
@@ -1262,7 +1262,7 @@ class RecoveryInstrumentation : Instrumentation() {
             Thread.sleep(50)
         }
         // Only known public UI labels and structural test state enter diagnostics.
-        val visible = listOf("Vault locked", "Vault storage needs attention", "Device protection", "Share viewing access", "Scan with Vizor", "Create wallet", "Use a recovery phrase instead",
+        val visible = listOf("Vault locked", "Vault storage needs attention", "Device protection", "Share viewing access only", "Scan with Vizor", "Create wallet", "Use a recovery phrase instead",
             "View in private", "View recovery words", "Recovery words hidden.", "Phrase viewing cancelled.",
             "Phrase viewing did not complete. Try again while this app is active.",
             "The account could not be revealed. Keep your recovery backup and inspect this device before retrying.",
