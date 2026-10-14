@@ -276,6 +276,7 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("Signed response")
         scrollFlutterToTop()
         awaitFlutter("Signed response QR frame 1 of 1. Scan with Vizor.")
+        check(E2EVaultKeys.protectedReads.get() == 2)
         val nativeResponse = activity.signedFixtureResponse?.copyOf()
             ?: error("No fresh two-app native response")
         check(nativeResponse.size in 1..1536)

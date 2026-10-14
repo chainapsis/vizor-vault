@@ -210,7 +210,7 @@ class Run:
         self.envelope(value, "seal.two-app.signer-result.v1")
         if (
             type(value.get("protectedReads")) is not int
-            or value["protectedReads"] != 1
+            or value["protectedReads"] != 2
             or type(value.get("nativeCreations")) is not int
             or value["nativeCreations"] != 1
             or not isinstance(value.get("captures"), list)
@@ -702,6 +702,7 @@ class Run:
         )
         if time.monotonic() >= request_deadline:
             raise RuntimeError("The request screenshot handoff exceeded 20 seconds")
+        receipt_deadline = time.monotonic() + 113
 
         signed = self.wait_android(
             "result.json", [signer, companion], state="signed_response", timeout=90
@@ -749,9 +750,9 @@ class Run:
                 "frames": frames,
             },
         )
-        receipt_timeout = 112
-        if handoff_deadline - time.monotonic() <= receipt_timeout:
-            raise RuntimeError("Response verification left no bounded receipt window")
+        receipt_timeout = min(receipt_deadline, handoff_deadline) - time.monotonic()
+        if receipt_timeout <= 0:
+            raise RuntimeError("Response verification exceeded the receipt deadline")
         receipt = self.wait_file(
             exchange / "receipt.json",
             [signer, companion],
