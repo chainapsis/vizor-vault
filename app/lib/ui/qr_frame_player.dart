@@ -47,6 +47,7 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
     return Column(
       children: [
         Semantics(
+          container: true,
           label:
               '${widget.label} frame ${_index + 1} of $count. Scan with Vizor.',
           image: true,
