@@ -24,13 +24,16 @@ class RecoveryInstrumentation : Instrumentation() {
     private var currentActivity: E2EMainActivity? = null
     private var appFlow = false
     private var multipleRecipient = false
+    private var independentBatch = false
     private var twoAppNamespace: String? = null
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         val lane = arguments?.getString("lane")
         appFlow = lane == "app"
         multipleRecipient = arguments?.getString("profile") == "multiple_recipient_v1"
-        check(!multipleRecipient || appFlow)
+        independentBatch = arguments?.getString("profile") == "independent_transaction_batch_v1"
+        check(!(multipleRecipient && independentBatch))
+        check((!multipleRecipient && !independentBatch) || appFlow)
         if (lane == "two-app") {
             twoAppNamespace = arguments.getString("namespace")
                 ?: error("Two-app lane requires an explicit namespace")
@@ -54,7 +57,8 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             var activity = startActivitySync(Intent(targetContext, E2EMainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra("sealMultipleRecipient", multipleRecipient)) as E2EMainActivity
+                .putExtra("sealMultipleRecipient", multipleRecipient)
+                .putExtra("sealIndependentBatch", independentBatch)) as E2EMainActivity
             currentActivity = activity
             waitForIdleSync()
             check(targetContext.packageName == "com.chainapsis.seal.e2e")
@@ -716,6 +720,10 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun verifyRequestNavigation(activity: E2EMainActivity, report: Bundle) {
+        if (independentBatch) {
+            verifyIndependentBatchRequestNavigation(activity, report)
+            return
+        }
         if (multipleRecipient) {
             verifyMultipleRecipientRequestNavigation(activity, report)
             return
@@ -820,6 +828,36 @@ class RecoveryInstrumentation : Instrumentation() {
         val signed = activity.signedFixtureResponse ?: error("No fresh multiple-recipient response")
         check(signed.size in 1..1536)
         report.putString("flutterMultipleRecipientResponseHex", hex(signed))
+        signed.fill(0)
+        activity.signedFixtureResponse = null
+        clickFlutter("Vizor scanned it")
+        awaitFlutter("Signed locally")
+        clickFlutter("Back to home")
+        awaitFlutter("Vault locked")
+    }
+
+    private fun verifyIndependentBatchRequestNavigation(activity: E2EMainActivity, report: Bundle) {
+        scrollFlutterToTop()
+        clickFlutter("Scan signing request")
+        awaitFlutter("Review before you sign")
+        clickFlutter("Multiple transactions")
+        clickFlutter("Start scan")
+        allow(activity)
+        awaitFlutter("Review transactions")
+        for (label in listOf(
+            "Batch total", "3 independent transactions", "Batch totals",
+            "Transaction 1", "Transaction 2", "Transaction 3", "Batch details",
+            "Total debit"
+        )) revealFlutter(label)
+        stage = "Flutter independent-batch deliberate approval"
+        clickFlutter("Approve and sign")
+        allow(activity)
+        awaitFlutter("Signed response")
+        scrollFlutterToTop()
+        awaitFlutter("Signed response QR frame")
+        val signed = activity.signedFixtureResponse ?: error("No fresh independent-batch response")
+        check(signed.size in 1..1536)
+        report.putString("flutterIndependentBatchResponseHex", hex(signed))
         signed.fill(0)
         activity.signedFixtureResponse = null
         clickFlutter("Vizor scanned it")

@@ -37,6 +37,9 @@ final class AppFlowUITests: XCTestCase {
   private var multipleRecipient: Bool {
     ProcessInfo.processInfo.environment["SEAL_SIGNING_PROFILE"] == "multiple_recipient_v1"
   }
+  private var independentBatch: Bool {
+    ProcessInfo.processInfo.environment["SEAL_SIGNING_PROFILE"] == "independent_transaction_batch_v1"
+  }
   override func setUpWithError() throws {
     continueAfterFailure = false
     app = XCUIApplication(bundleIdentifier: "com.chainapsis.seal.e2e")
@@ -45,6 +48,8 @@ final class AppFlowUITests: XCTestCase {
       app.launchArguments += ["--seal-two-app-e2e", twoAppNamespace]
     } else if multipleRecipient {
       app.launchArguments += ["--seal-multiple-recipient-e2e"]
+    } else if independentBatch {
+      app.launchArguments += ["--seal-independent-batch-e2e"]
     }
     allowOwnedCameraPromptIfPresent()
     app.launch()
@@ -130,6 +135,31 @@ final class AppFlowUITests: XCTestCase {
     for _ in 0..<6 { app.swipeDown() }
     tap("Scan signing request")
     wait("Review before you sign")
+    if independentBatch {
+      tap("Multiple transactions")
+      tap("Start scan")
+      allowCameraIfPrompted()
+      authenticate("Allow")
+      wait("Review transactions")
+      for label in ["Batch total", "3 independent transactions", "Batch totals",
+                    "Transaction 1", "Transaction 2", "Transaction 3", "Batch details", "Total debit"] {
+        reveal(label)
+      }
+      tap("Approve and sign")
+      authenticate("Allow")
+      wait("Signed response")
+      let qr = "Signed response QR frame"
+      reveal(qr)
+      let screenshot = XCTAttachment(screenshot: app.screenshot())
+      screenshot.name = "independent-batch-signed-response.png"
+      screenshot.lifetime = .keepAlways
+      add(screenshot)
+      tap("Vizor scanned it")
+      wait("Signed locally")
+      tap("Back to home")
+      wait("Vault locked")
+      return
+    }
     if multipleRecipient {
       tap("Multiple recipients")
       tap("Start scan")

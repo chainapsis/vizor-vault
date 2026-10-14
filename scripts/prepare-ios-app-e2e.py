@@ -28,6 +28,11 @@ if enabled:
     output.mkdir(parents=True)
     shutil.copyfile(generated / "frames.json", output / "request-frames.json")
     shutil.copyfile(generated / "receive-qr-decoded.json", output / "receive-qr-decoded.json")
+    shutil.copyfile(
+        ROOT
+        / "crates/seal-mobile/test-fixtures/independent-batch-native-vault/request-frames.json",
+        output / "independent-batch-request-frames.json",
+    )
     for name in ("review.json", "manifest.json"):
         shutil.copyfile(ROOT / "fixtures/native-vault" / name, output / name)
     print(json.dumps({"testFixtures": "public native-vault QR/review only", "isolatedSimulatorApp": True}))

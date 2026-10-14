@@ -438,6 +438,9 @@ enum IOSAppE2E {
 
 private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult { seal_native_begin(binding) }
+  func beginIndependentBatch(_ binding: SealNativeBatchBinding) -> SealNativeLeaseResult {
+    seal_native_begin_independent_batch(binding)
+  }
   func finish(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
     seal_native_finish(lease, protected.baseAddress, protected.count)
   }
@@ -451,6 +454,8 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     case .ordinary: return seal_vault_begin_review_scan(protected.baseAddress, protected.count)
     case .multipleRecipientV1:
       return seal_vault_begin_multiple_recipient_review_scan(protected.baseAddress, protected.count)
+    case .independentTransactionBatchV1:
+      return seal_vault_begin_independent_batch_review_scan(protected.baseAddress, protected.count)
     }
   }
   func revealPhrase(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
@@ -636,8 +641,14 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       addressCapture = nil
       capture = IOSAppE2E.begin(handle)
       if !ProcessInfo.processInfo.arguments.contains("--seal-two-app-e2e") {
-        let fixture = ProcessInfo.processInfo.arguments.contains("--seal-multiple-recipient-e2e")
-          ? "multiple-recipient-request-frames" : "request-frames"
+        let fixture: String
+        if ProcessInfo.processInfo.arguments.contains("--seal-independent-batch-e2e") {
+          fixture = "independent-batch-request-frames"
+        } else if ProcessInfo.processInfo.arguments.contains("--seal-multiple-recipient-e2e") {
+          fixture = "multiple-recipient-request-frames"
+        } else {
+          fixture = "request-frames"
+        }
         let data = try! Data(contentsOf: Bundle.main.url(forResource: fixture, withExtension: "json", subdirectory: "seal-app-e2e")!)
         precondition(data.count <= 96 * 1024)
         frames = (try! JSONSerialization.jsonObject(with: data) as! [String: Any])["frames"] as! [String]

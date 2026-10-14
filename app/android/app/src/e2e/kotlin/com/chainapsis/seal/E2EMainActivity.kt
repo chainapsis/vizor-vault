@@ -130,6 +130,8 @@ class E2EMainActivity : MainActivity() {
             override fun beginReviewScan(payload: ByteArray) = NativeBridge.vaultBeginReviewScan(payload)
             override fun beginMultipleRecipientReviewScan(payload: ByteArray) =
                 NativeBridge.vaultBeginMultipleRecipientReviewScan(payload)
+            override fun beginIndependentBatchReviewScan(payload: ByteArray) =
+                NativeBridge.vaultBeginIndependentBatchReviewScan(payload)
             override fun validateAddressCandidate(address: ByteArray) = NativeBridge.validateAddressCandidate(address)
             override fun verifyAddress(handle: ByteArray, payload: ByteArray, address: ByteArray) = NativeBridge.verifyVaultAddress(handle, payload, address)
             override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
@@ -140,6 +142,13 @@ class E2EMainActivity : MainActivity() {
             override fun beginPhrase() = consumeNativeBeginPacket(NativeBridge.beginPhraseReveal())
             override fun begin(binding: ByteArray): ByteArray {
                 val packet = NativeBridge.beginNativeOperation(binding)
+                try {
+                    check(packet.size == 36 && java.nio.ByteBuffer.wrap(packet).int == 0)
+                    return packet.copyOfRange(4, 36)
+                } finally { packet.fill(0) }
+            }
+            override fun beginIndependentBatch(binding: ByteArray): ByteArray {
+                val packet = NativeBridge.beginIndependentBatchOperation(binding)
                 try {
                     check(packet.size == 36 && java.nio.ByteBuffer.wrap(packet).int == 0)
                     return packet.copyOfRange(4, 36)
