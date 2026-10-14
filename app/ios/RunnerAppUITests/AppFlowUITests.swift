@@ -570,3 +570,139 @@ final class AppFlowUITests: XCTestCase {
     return false
   }
 }
+
+final class MotionProbeUITests: XCTestCase {
+  private let bundleIdentifier = "com.chainapsis.seal.motionprobe"
+  private var expectedRevision = ""
+  private var app: XCUIApplication!
+
+  override func setUpWithError() throws {
+    continueAfterFailure = false
+    expectedRevision = try XCTUnwrap(
+      ProcessInfo.processInfo.environment["SEAL_EXPECTED_SOURCE_REVISION"]
+    )
+    XCTAssertNotNil(
+      expectedRevision.range(of: "^[0-9a-f]{40}$", options: .regularExpression)
+    )
+    app = XCUIApplication(bundleIdentifier: bundleIdentifier)
+    XCTAssertTrue(app.launchArguments.isEmpty)
+    XCTAssertTrue(app.launchEnvironment.isEmpty)
+    app.launch()
+    XCTAssertTrue(exactElement("Public rendering fixture · no wallet").waitForExistence(timeout: 20))
+    makeHittable(app.buttons["Run paper reveal"], label: "Run paper reveal")
+  }
+
+  func testMotionProbeDiagnostics() throws {
+    var reports: [[String: Any]] = []
+    for (serial, name) in [(1, "warmup"), (2, "repeat-1"), (3, "repeat-2")] {
+      let report = try collect(serial: serial, name: name)
+      XCTAssertEqual(report["reducedMotion"] as? Bool, false)
+      reports.append(report)
+    }
+
+    let reduceMotion = exactElement("Reduce motion for diagnostic")
+    XCTAssertTrue(reduceMotion.exists && reduceMotion.isHittable && reduceMotion.isEnabled)
+    reduceMotion.tap()
+    let reduced = try collect(serial: 4, name: "reduced-motion")
+    XCTAssertEqual(reduced["reducedMotion"] as? Bool, true)
+    XCTAssertEqual(reduced["revealObserved"] as? Bool, false)
+    XCTAssertEqual(reduced["outcome"] as? String, "no-reveal")
+    let released = app.buttons["Run paper reveal"]
+    XCTAssertTrue(released.exists && released.isHittable && released.isEnabled,
+                  "Reduced motion must release public input")
+    XCTAssertTrue(reduceMotion.isHittable && reduceMotion.isEnabled)
+    reduceMotion.tap()
+    reports.append(reduced)
+
+    let assessment: [String: Any] = [
+      "schema": "haze.motion-interruption-assessment.v1",
+      "measurement": "unmeasured",
+      "reason": "XCUIElement.tap may return only after the 760 ms reveal is idle; a later Home press would not establish an in-flight interruption.",
+      "backgroundInterruptionClaimed": false,
+      "sourceRevision": expectedRevision,
+    ]
+    addJSON(assessment, name: "motion-interruption-unmeasured.json")
+
+    XCTAssertEqual(reports.count, 4)
+  }
+
+  private func collect(serial: Int, name: String) throws -> [String: Any] {
+    let run = app.buttons["Run paper reveal"]
+    makeHittable(run, label: "Run paper reveal")
+    run.tap()
+    let deadline = Date().addingTimeInterval(12)
+    var report: [String: Any]?
+    var reveals = 0
+    while Date() < deadline {
+      let metrics = app.descendants(matching: .any)
+        .matching(identifier: "motion-metrics").firstMatch
+      if metrics.exists, let raw = metrics.value as? String,
+         let data = raw.data(using: .utf8),
+         let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+         value["runSerial"] as? Int == serial {
+        report = value
+        break
+      }
+      // The report is below the triggering control in a lazy ListView. Wait for
+      // the exact idle label before bounded scrolling, and never accept a stale
+      // report from the previous serial.
+      if app.buttons["Run paper reveal"].exists && reveals < 12 {
+        app.swipeUp()
+        reveals += 1
+      } else {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+      }
+    }
+    guard let report else {
+      XCTFail("Missing actual probe metrics for \(name)")
+      throw NSError(domain: "MotionProbeUITests", code: serial)
+    }
+    validate(report, serial: serial)
+    addJSON(report, name: "motion-metrics-\(name).json")
+    let capture = XCTAttachment(screenshot: app.screenshot())
+    capture.name = "motion-\(name).png"
+    capture.lifetime = .keepAlways
+    add(capture)
+    return report
+  }
+
+  private func validate(_ report: [String: Any], serial: Int) {
+    XCTAssertEqual(report["schema"] as? String, "haze.motion-diagnostic.v1")
+    XCTAssertEqual(report["syntheticOnly"] as? Bool, true)
+    XCTAssertEqual(report["realPersistedSetupExecuted"] as? Bool, false)
+    XCTAssertEqual(report["sourceRevision"] as? String, expectedRevision)
+    XCTAssertEqual(report["sourceRevisionProvided"] as? Bool, true)
+    XCTAssertEqual(report["runSerial"] as? Int, serial)
+    XCTAssertEqual(report["platform"] as? String, "iOS")
+    XCTAssertEqual(report["rendererMode"] as? String, "debug")
+    XCTAssertTrue(["light", "dark"].contains(report["brightness"] as? String ?? ""))
+    XCTAssertNotNil(report["textScaleAt16"] as? NSNumber)
+    XCTAssertTrue(["timings-recorded", "partial-frame-evidence", "missing-frame-evidence"]
+      .contains(report["status"] as? String ?? ""))
+    XCTAssertTrue(["complete-observed-window", "partial-or-missing"]
+      .contains(report["timingCoverage"] as? String ?? ""))
+    XCTAssertNotNil(report["sampleCount"] as? NSNumber)
+    XCTAssertNotNil(report["observedFrameCount"] as? NSNumber)
+  }
+
+  private func makeHittable(_ element: XCUIElement, label: String) {
+    for _ in 0..<12 {
+      if element.exists && element.isHittable && element.isEnabled { return }
+      app.swipeUp()
+    }
+    XCTFail("Exact probe control is not available: \(label)")
+  }
+
+  private func exactElement(_ label: String) -> XCUIElement {
+    app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label == %@", label)).firstMatch
+  }
+
+  private func addJSON(_ value: [String: Any], name: String) {
+    let data = try! JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys])
+    let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+    attachment.name = name
+    attachment.lifetime = .keepAlways
+    add(attachment)
+  }
+}

@@ -127,6 +127,7 @@ class _MotionProbeState extends State<MotionProbe> with WidgetsBindingObserver {
               defaultValue: 'unspecified',
             ) !=
             'unspecified',
+        'runSerial': _serial,
         'platform': defaultTargetPlatform.name,
         'rendererMode': kProfileMode ? 'profile' : 'debug',
         'brightness': Theme.of(context).brightness.name,
@@ -234,9 +235,18 @@ class _MotionProbeState extends State<MotionProbe> with WidgetsBindingObserver {
                     _busy ? 'Collecting frame timings…' : 'Run paper reveal',
                   ),
                 ),
-                if (_report != null) ...[
+                if (_report case final report?) ...[
                   const SizedBox(height: 16),
-                  Text(const JsonEncoder.withIndent('  ').convert(_report)),
+                  Semantics(
+                    identifier: 'motion-metrics',
+                    label: 'Motion metrics',
+                    value: jsonEncode(report),
+                    child: ExcludeSemantics(
+                      child: Text(
+                        const JsonEncoder.withIndent('  ').convert(report),
+                      ),
+                    ),
+                  ),
                 ],
               ],
             ),
