@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -6,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/recovery_service.dart';
+import 'package:seal/data/signing_response_display.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/main.dart';
 import 'package:seal/ui/qr_camera.dart';
@@ -126,6 +128,49 @@ void main() {
         );
         expect(find.text('Change output', skipOffstage: false), findsOneWidget);
         expect(find.byKey(const ValueKey('review-more')), findsOneWidget);
+        final cueTexts = tester
+            .widgetList<Text>(
+              find.descendant(
+                of: find.byKey(const ValueKey('review-more')),
+                matching: find.byType(Text),
+              ),
+            )
+            .map((text) => text.data)
+            .whereType<String>()
+            .toList();
+        expect(cueTexts, hasLength(2));
+        expect(cueTexts.first, 'More below');
+        expect(const {
+          'Payment amount',
+          'Recipient address',
+          'Fees and change',
+          'Memo',
+          'Request details',
+        }, contains(cueTexts.last));
+        expect(cueTexts.last, isNot(contains(' · ')));
+        expect(
+          find.text('Single payment · 1 transaction', skipOffstage: false),
+          scale == 1.0 ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.text('Includes 0.00010000 ZEC network fee', skipOffstage: false),
+          scale == 1.0 ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.text('Approve and sign').hitTestable(),
+          scale == 1.0 ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.byKey(
+            ValueKey(
+              scale == 1.0
+                  ? 'ordinary-review-decision-dock'
+                  : 'ordinary-review-decision-flow',
+            ),
+            skipOffstage: false,
+          ),
+          scale == 1.0 ? findsOneWidget : findsNothing,
+        );
         expect(tester.takeException(), isNull);
         final reviewScroll = Scrollable.of(
           tester.element(
@@ -164,6 +209,20 @@ void main() {
               find.byKey(const ValueKey('review-more')).evaluate().isNotEmpty;
           page++
         ) {
+          final cue = find.byKey(const ValueKey('review-more'));
+          final nextSections = tester
+              .widgetList<Text>(
+                find.descendant(of: cue, matching: find.byType(Text)),
+              )
+              .map((text) => text.data)
+              .whereType<String>()
+              .where((text) => text != 'More below')
+              .toList();
+          expect(nextSections, hasLength(1));
+          expect(nextSections.single, isNot(contains(' · ')));
+          if (scale == 1.0) {
+            expect(nextSections.single, isNot('Approval information'));
+          }
           await tester.tap(find.byKey(const ValueKey('review-more')));
           await tester.pumpAndSettle();
         }
@@ -185,6 +244,21 @@ void main() {
           expect(find.text('Closing private request'), findsOneWidget);
         };
         await tester.scrollUntilVisible(find.text('Discard request'), 300);
+        expect(find.text('Single payment · 1 transaction'), findsOneWidget);
+        expect(
+          find.text('Includes 0.00010000 ZEC network fee'),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(
+            ValueKey(
+              scale == 1.0
+                  ? 'ordinary-review-decision-dock'
+                  : 'ordinary-review-decision-flow',
+            ),
+          ),
+          findsOneWidget,
+        );
         await tester.tap(find.text('Discard request'));
         expect(service.acknowledgements, isEmpty);
         await tester.pumpAndSettle();
@@ -217,11 +291,57 @@ void main() {
         expect(find.text('Total leaving Account 0'), findsOneWidget);
         await tester.ensureVisible(find.text('Approve and sign'));
         await tester.pumpAndSettle();
+        late void Function() finishApproval;
+        service.onApprove = (id, review) {
+          final pending = Completer<SigningResponseDisplay>();
+          finishApproval = () =>
+              pending.complete(responseDisplayFixture(id, review));
+          return pending.future;
+        };
         await tester.tap(find.text('Approve and sign'));
+        await tester.pump();
+        expect(
+          find.byKey(const ValueKey('authorizing-approval-summary')),
+          findsOneWidget,
+        );
+        expect(find.text('Single payment · 1 transaction'), findsOneWidget);
+        expect(
+          find.text('Includes 0.00010000 ZEC network fee'),
+          findsOneWidget,
+        );
+        finishApproval();
         await tester.pumpAndSettle();
+        service.onApprove = null;
         expect(service.approvals, [signedId]);
         expect(find.text('Signed response'), findsOneWidget);
         expect(find.byType(QrFramePlayer), findsOneWidget);
+        expect(
+          tester.getTopLeft(find.byType(QrFramePlayer)).dy,
+          lessThan(
+            tester
+                .getTopLeft(
+                  find.text('Scan with Vizor. Keep this screen open.'),
+                )
+                .dy,
+          ),
+        );
+        expect(
+          scale == 1.0
+              ? find.text('Vizor scanned it').hitTestable()
+              : find.text('Vizor scanned it', skipOffstage: false),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(
+            ValueKey(
+              scale == 1.0
+                  ? 'ordinary-response-decision-dock'
+                  : 'ordinary-response-decision-flow',
+            ),
+            skipOffstage: false,
+          ),
+          findsOneWidget,
+        );
         await Scrollable.ensureVisible(
           tester.element(find.byType(QrFramePlayer)),
           alignment: .3,
