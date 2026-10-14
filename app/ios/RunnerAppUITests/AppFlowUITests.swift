@@ -169,11 +169,11 @@ final class AppFlowUITests: XCTestCase {
       allowCameraIfPrompted()
       authenticate("Allow")
       wait("Review transactions")
-      for label in ["Batch total", "3 independent transactions", "Batch totals",
+      for label in ["Payments total", "3 independent transactions", "Batch totals",
                     "Transaction 1", "Transaction 2", "Transaction 3", "Batch details", "Total debit"] {
         reveal(label)
       }
-      tap("Approve and sign")
+      holdApproval()
       authenticate("Allow")
       wait("Signed response")
       captureExpandedResponse(profile: "independent-transaction-batch")
@@ -189,10 +189,11 @@ final class AppFlowUITests: XCTestCase {
       allowCameraIfPrompted()
       authenticate("Allow")
       wait("Review recipients")
+      tap("Shielded · Ironwood")
       for label in ["Recipient total", "One transaction · 4 recipients", "Recipient outputs",
                     "Recipient 1", "Recipient 2", "Recipient 3", "Recipient 4",
                     "Fees and change", "Total debit", "Verified change"] { reveal(label) }
-      tap("Approve and sign")
+      holdApproval()
       authenticate("Allow")
       wait("Signed response")
       captureExpandedResponse(profile: "multiple-recipient")

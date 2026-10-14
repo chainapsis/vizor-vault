@@ -10,6 +10,7 @@ import 'qr_camera.dart';
 import 'qr_frame_player.dart';
 import 'request_controller.dart';
 import 'scroll_affordance.dart';
+import 'haze_components.dart';
 
 class RequestScreen extends StatefulWidget {
   const RequestScreen({
@@ -37,102 +38,30 @@ class _RequestScreenState extends State<RequestScreen> {
   ];
 
   final _scrollController = ScrollController();
-  final _moreFocusNode = FocusNode();
-  final _endFocusNode = FocusNode();
   final _reviewSectionKeys = List.generate(8, (_) => GlobalKey());
-  bool _cueAtEnd = false;
   List<String> _reviewSectionLabels = _ordinaryReviewSectionLabels;
-  List<String> _remainingSections = _ordinaryReviewSectionLabels;
-  bool _cueUpdateQueued = false;
   String? _contentIdentity;
 
   @override
-  void initState() {
-    super.initState();
-    _scrollController.addListener(_queueCueUpdate);
-  }
-
-  @override
   void dispose() {
-    _scrollController
-      ..removeListener(_queueCueUpdate)
-      ..dispose();
-    _moreFocusNode.dispose();
-    _endFocusNode.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
-  void _queueCueUpdate() {
-    if (_cueUpdateQueued) return;
-    _cueUpdateQueued = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _cueUpdateQueued = false;
-      if (!mounted || !_scrollController.hasClients) return;
-      final position = _scrollController.position;
-      final atEnd = position.extentAfter <= 2;
-      final viewportRenderObject = position.context.storageContext
-          .findRenderObject();
-      final viewportBottom = switch (viewportRenderObject) {
-        final RenderBox box when box.hasSize =>
-          box.localToGlobal(Offset(0, box.size.height)).dy,
-        _ => MediaQuery.sizeOf(context).height - 64,
-      };
-      final remaining = <String>[];
-      for (var index = 0; index < _reviewSectionLabels.length; index++) {
-        final sectionContext = _reviewSectionKeys[index].currentContext;
-        if (sectionContext == null) {
-          remaining.add(_reviewSectionLabels[index]);
-          continue;
-        }
-        final box = sectionContext.findRenderObject();
-        if (box is RenderBox && box.hasSize) {
-          final bottom = box.localToGlobal(Offset(0, box.size.height)).dy;
-          if (bottom > viewportBottom + 2) {
-            remaining.add(_reviewSectionLabels[index]);
-          }
-        }
-      }
-      if (atEnd) remaining.clear();
-      if (_cueAtEnd == atEnd &&
-          _remainingSections.length == remaining.length &&
-          _remainingSections.indexed.every(
-            (entry) => entry.$2 == remaining[entry.$1],
-          )) {
-        return;
-      }
-      final moveFocusToEnd = atEnd && _moreFocusNode.hasFocus;
-      setState(() {
-        _cueAtEnd = atEnd;
-        _remainingSections = remaining;
-      });
-      if (moveFocusToEnd) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _endFocusNode.requestFocus();
-        });
-      }
-    });
-  }
-
-  Future<void> _showMoreReview() async {
-    if (!_scrollController.hasClients) return;
-    final position = _scrollController.position;
-    final distance = (position.viewportDimension - 64).clamp(
-      64.0,
-      double.infinity,
-    );
-    final target = (position.pixels + distance)
-        .clamp(0.0, position.maxScrollExtent)
-        .toDouble();
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _scrollController.jumpTo(target);
-    } else {
-      await _scrollController.animateTo(
-        target,
-        duration: const Duration(milliseconds: 240),
-        curve: Curves.easeOutCubic,
-      );
+  String _approvalBinding(String operationId, ReviewedOperation review) {
+    if (review is IndependentBatchReview) {
+      return [
+        operationId,
+        review.handle,
+        review.reviewHash,
+        review.batchIdHex,
+        review.batchDigest,
+        review.accountCommitmentHex,
+        for (final item in review.items)
+          '${item.index}:${item.requestDigestHex}:${item.reviewHashHex}:${item.effectHashHex}',
+      ].join(':');
     }
-    _queueCueUpdate();
+    return _ordinaryApprovalBinding(operationId, review as TransactionReview);
   }
 
   String _ordinaryApprovalBinding(
@@ -150,7 +79,7 @@ class _RequestScreenState extends State<RequestScreen> {
     ].join(':');
   }
 
-  void _approveOrdinaryBound(String operationId, TransactionReview review) {
+  void _approveBound(String operationId, ReviewedOperation review) {
     final controller = widget.controller;
     if (controller.operationId != operationId ||
         !identical(controller.review, review) ||
@@ -227,6 +156,57 @@ class _RequestScreenState extends State<RequestScreen> {
     ),
   ];
 
+  List<Widget> _expandedSignedResponseChildren({
+    required ReviewedOperation review,
+    required SigningResponseDisplay response,
+  }) => [
+    Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 300),
+        child: QrFramePlayer(
+          key: ObjectKey(response),
+          frames: response.frames,
+          isClosed: () => response.isClosed,
+          label: 'Signed response QR',
+        ),
+      ),
+    ),
+    const SizedBox(height: 16),
+    Text(
+      'Scan with Vizor. Keep this screen open.',
+      style: Theme.of(context).textTheme.labelLarge,
+    ),
+    const SizedBox(height: 4),
+    Text(switch (review) {
+      IndependentBatchReview review =>
+        '${review.items.length} signed transactions · Account 0 · Testnet',
+      TransactionReview review =>
+        '1 signed transaction · ${review.recipients.length} recipients · Account 0 · Testnet',
+    }, style: Theme.of(context).textTheme.bodySmall),
+    const SizedBox(height: 20),
+    const Text('Signed here. Check sending and confirmation in Vizor.'),
+    const SizedBox(height: 16),
+    FilledButton(
+      onPressed: widget.controller.acknowledgeResponse,
+      child: const Text('Vizor scanned it'),
+    ),
+    const SizedBox(height: 16),
+    ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      title: const Text('Signed payment details'),
+      children: [
+        switch (review) {
+          IndependentBatchReview review => IndependentBatchPaymentReview(
+            review: review,
+          ),
+          TransactionReview review => MultipleRecipientPaymentReview(
+            review: review,
+          ),
+        },
+      ],
+    ),
+  ];
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.controller,
@@ -258,16 +238,14 @@ class _RequestScreenState extends State<RequestScreen> {
           review,
           ordinaryDecisionDock: ordinaryReview && !largeText,
         );
-        _cueAtEnd = false;
-        _remainingSections = _reviewSectionLabels;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || !_scrollController.hasClients) return;
           _scrollController.jumpTo(0);
-          if (response == null) _queueCueUpdate();
         });
       }
       return Scaffold(
-        appBar: AppBar(
+        appBar: hazeAppBar(
+          context,
           leading: IconButton(
             tooltip: 'Close request',
             onPressed: widget.onExit,
@@ -306,47 +284,11 @@ class _RequestScreenState extends State<RequestScreen> {
                             response: response,
                             showDecisionInFlow: largeText,
                           )
-                        else ...[
-                          Text(
-                            'Scan this QR with Vizor',
-                            style: Theme.of(context).textTheme.headlineSmall,
+                        else
+                          ..._expandedSignedResponseChildren(
+                            review: review,
+                            response: response,
                           ),
-                          const SizedBox(height: 12),
-                          const Text(
-                            'This transaction is signed locally. Vizor must verify and submit it. This phone cannot check whether it was sent or confirmed.',
-                          ),
-                          const SizedBox(height: 16),
-                          Text(
-                            formatZat(switch (review) {
-                              IndependentBatchReview review =>
-                                review.totalRecipientZat,
-                              TransactionReview review =>
-                                review.recipientTotalZat,
-                            }),
-                            style: Theme.of(context).textTheme.titleLarge,
-                          ),
-                          const SizedBox(height: 24),
-                          QrFramePlayer(
-                            key: ObjectKey(response),
-                            frames: response.frames,
-                            isClosed: () => response.isClosed,
-                            label: 'Signed response QR',
-                          ),
-                          const SizedBox(height: 20),
-                          ExpansionTile(
-                            title: const Text('Signed payment details'),
-                            children: [
-                              switch (review) {
-                                IndependentBatchReview review =>
-                                  IndependentBatchPaymentReview(review: review),
-                                TransactionReview review =>
-                                  MultipleRecipientPaymentReview(
-                                    review: review,
-                                  ),
-                              },
-                            ],
-                          ),
-                        ],
                       ] else if (review != null)
                         switch (review) {
                           IndependentBatchReview review =>
@@ -475,26 +417,45 @@ class _RequestScreenState extends State<RequestScreen> {
                               style: Theme.of(context).textTheme.labelLarge,
                             ),
                             const SizedBox(height: 8),
-                            SegmentedButton<ReviewScanProfile>(
-                              key: const ValueKey('request-profile-choice'),
-                              segments: const [
-                                ButtonSegment(
-                                  value: ReviewScanProfile.ordinary,
-                                  label: Text('One recipient'),
+                            HazeSurface(
+                              padding: EdgeInsets.zero,
+                              child: RadioGroup<ReviewScanProfile>(
+                                key: const ValueKey('request-profile-choice'),
+                                groupValue: controller.selectedProfile,
+                                onChanged: (profile) {
+                                  if (profile != null) {
+                                    controller.selectProfile(profile);
+                                  }
+                                },
+                                child: Column(
+                                  children: [
+                                    for (final (profile, label) in const [
+                                      (
+                                        ReviewScanProfile.ordinary,
+                                        'One recipient',
+                                      ),
+                                      (
+                                        ReviewScanProfile.multipleRecipientV1,
+                                        'Multiple recipients',
+                                      ),
+                                      (
+                                        ReviewScanProfile
+                                            .independentTransactionBatchV1,
+                                        'Multiple transactions',
+                                      ),
+                                    ])
+                                      RadioListTile<ReviewScanProfile>(
+                                        value: profile,
+                                        title: Text(label),
+                                        contentPadding:
+                                            const EdgeInsets.symmetric(
+                                              horizontal: 12,
+                                              vertical: 4,
+                                            ),
+                                      ),
+                                  ],
                                 ),
-                                ButtonSegment(
-                                  value: ReviewScanProfile.multipleRecipientV1,
-                                  label: Text('Multiple recipients'),
-                                ),
-                                ButtonSegment(
-                                  value: ReviewScanProfile
-                                      .independentTransactionBatchV1,
-                                  label: Text('Multiple transactions'),
-                                ),
-                              ],
-                              selected: {controller.selectedProfile},
-                              onSelectionChanged: (selection) =>
-                                  controller.selectProfile(selection.single),
+                              ),
                             ),
                             const SizedBox(height: 16),
                             FilledButton.icon(
@@ -516,8 +477,7 @@ class _RequestScreenState extends State<RequestScreen> {
                                 id!,
                                 review,
                               ),
-                              onApprove: () =>
-                                  _approveOrdinaryBound(id, review),
+                              onApprove: () => _approveBound(id, review),
                             ),
                           )
                         else if (!ordinaryReview) ...[
@@ -528,9 +488,10 @@ class _RequestScreenState extends State<RequestScreen> {
                             child: _ApprovalSummary(review: review!),
                           ),
                           const SizedBox(height: 16),
-                          FilledButton(
-                            onPressed: controller.approve,
-                            child: const Text('Approve and sign'),
+                          HoldToApprove(
+                            key: ValueKey(_approvalBinding(id!, review)),
+                            binding: _approvalBinding(id, review),
+                            onCompleted: () => _approveBound(id, review),
                           ),
                         ],
                       ],
@@ -541,13 +502,9 @@ class _RequestScreenState extends State<RequestScreen> {
                             'Hiding this QR does not erase a response already copied to Vizor. Check Vizor before you sign again.',
                           ),
                         ),
-                      if (response != null && !ordinaryReview)
-                        FilledButton(
-                          onPressed: controller.acknowledgeResponse,
-                          child: const Text('Vizor scanned it'),
-                        ),
                       if (controller.hasOwner &&
                           controller.phase != RequestPhase.closing &&
+                          (review == null || response != null) &&
                           !ordinaryReviewDecision &&
                           !ordinaryResponseDecision &&
                           !(ordinaryReview && response == null)) ...[
@@ -565,12 +522,11 @@ class _RequestScreenState extends State<RequestScreen> {
                       ],
                     ],
                   );
-                  return ordinaryReview
-                      ? ScrollAffordance(
-                          controller: _scrollController,
-                          builder: content,
-                        )
-                      : content(_scrollController);
+                  return ScrollAffordance(
+                    controller: _scrollController,
+                    fadeEnabled: response == null && handle == null,
+                    builder: content,
+                  );
                 },
               ),
             ),
@@ -580,34 +536,23 @@ class _RequestScreenState extends State<RequestScreen> {
           ordinaryReviewDecision,
           ordinaryResponseDecision,
           largeText,
-          !ordinaryReview &&
-              review != null &&
-              response == null &&
-              controller.canApprove,
           ordinaryAuthorizing,
         )) {
-          (true, _, false, _, _) => _OrdinaryReviewDecision(
+          (true, _, false, _) => _OrdinaryReviewDecision(
             review: review! as TransactionReview,
             approvalBinding: _ordinaryApprovalBinding(
               id!,
               review as TransactionReview,
             ),
-            onApprove: () => _approveOrdinaryBound(id, review),
+            onApprove: () => _approveBound(id, review),
             safeArea: true,
           ),
-          (_, true, false, _, _) => _OrdinaryResponseDecision(
+          (_, true, false, _) => _OrdinaryResponseDecision(
             onAcknowledge: controller.acknowledgeResponse,
             onDiscard: controller.close,
             safeArea: true,
           ),
-          (_, _, _, true, _) => _ReviewReadingCue(
-            atEnd: _cueAtEnd,
-            remainingSections: _remainingSections,
-            moreFocusNode: _moreFocusNode,
-            endFocusNode: _endFocusNode,
-            onMore: _showMoreReview,
-          ),
-          (_, _, _, _, true) => SafeArea(
+          (_, _, _, true) => SafeArea(
             top: false,
             child: Material(
               color: Theme.of(context).scaffoldBackgroundColor,
@@ -833,104 +778,6 @@ class _DecisionActions extends StatelessWidget {
 
 /// Displays only the immutable native review. No host summary supplies labels,
 /// totals, addresses, ownership claims or memo contents.
-class _ReviewReadingCue extends StatelessWidget {
-  const _ReviewReadingCue({
-    required this.atEnd,
-    required this.remainingSections,
-    required this.moreFocusNode,
-    required this.endFocusNode,
-    required this.onMore,
-  });
-
-  final bool atEnd;
-  final List<String> remainingSections;
-  final FocusNode moreFocusNode;
-  final FocusNode endFocusNode;
-  final VoidCallback onMore;
-
-  @override
-  Widget build(BuildContext context) {
-    final height = MediaQuery.textScalerOf(context).scale(14) >= 21
-        ? 120.0
-        : 68.0;
-    final content = atEnd
-        ? Semantics(
-            key: const ValueKey('review-details-end'),
-            liveRegion: true,
-            child: Focus(
-              focusNode: endFocusNode,
-              child: const SizedBox(
-                height: 56,
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text('End of payment details'),
-                ),
-              ),
-            ),
-          )
-        : TextButton(
-            key: const ValueKey('review-more'),
-            focusNode: moreFocusNode,
-            onPressed: onMore,
-            style: TextButton.styleFrom(
-              minimumSize: const Size.fromHeight(56),
-              padding: EdgeInsets.zero,
-              alignment: Alignment.centerLeft,
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'More below',
-                        style: Theme.of(context).textTheme.labelLarge,
-                      ),
-                      if (remainingSections.isNotEmpty)
-                        Text(
-                          remainingSections.first,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 16),
-                const Icon(Icons.arrow_downward, size: 18),
-              ],
-            ),
-          );
-    return SafeArea(
-      top: false,
-      child: Material(
-        color: Theme.of(context).scaffoldBackgroundColor,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            border: Border(
-              top: BorderSide(color: Theme.of(context).dividerColor),
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: SizedBox(
-              height: height,
-              child: AnimatedSwitcher(
-                duration: MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : const Duration(milliseconds: 160),
-                child: content,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Displays only the immutable native review. No host summary supplies labels,
-/// totals, addresses, ownership claims or memo contents.
 class PaymentReview extends StatelessWidget {
   const PaymentReview({super.key, required this.review, this.sectionKeys});
   final TransactionReview review;
@@ -1095,6 +942,34 @@ class PaymentReview extends StatelessWidget {
   }
 }
 
+class _ReviewAmount extends StatelessWidget {
+  const _ReviewAmount({required this.amount, super.key});
+  final int amount;
+
+  @override
+  Widget build(BuildContext context) {
+    final large = MediaQuery.textScalerOf(context).scale(14) >= 21;
+    return Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(text: formatZat(amount).replaceFirst(' ZEC', '')),
+          TextSpan(
+            text: ' ZEC',
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              color: context.secondaryText,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+      style: HazeType.amount.copyWith(
+        fontSize: large ? 22 : 44,
+        color: Theme.of(context).colorScheme.onSurface,
+      ),
+    );
+  }
+}
+
 class MultipleRecipientPaymentReview extends StatelessWidget {
   const MultipleRecipientPaymentReview({
     super.key,
@@ -1110,7 +985,6 @@ class MultipleRecipientPaymentReview extends StatelessWidget {
     final recipients = review.recipients;
     final pool = review.fields['pool'] as String;
     final poolLabel = pool == 'ironwood' ? 'Ironwood' : pool;
-    final largeText = MediaQuery.textScalerOf(context).scale(14) >= 21;
     Key? sectionKey(int index) => switch (sectionKeys) {
       final keys? when index < keys.length => keys[index],
       _ => null,
@@ -1128,15 +1002,9 @@ class MultipleRecipientPaymentReview extends StatelessWidget {
                 style: Theme.of(context).textTheme.labelMedium,
               ),
               const SizedBox(height: 6),
-              Text(
-                formatZat(review.recipientTotalZat),
+              _ReviewAmount(
+                amount: review.recipientTotalZat,
                 key: const ValueKey('multiple-recipient-total'),
-                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                  fontSize: largeText ? 22 : 44,
-                  height: 1.1,
-                  fontWeight: FontWeight.w500,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
               ),
               const SizedBox(height: 10),
               Text(
@@ -1147,6 +1015,7 @@ class MultipleRecipientPaymentReview extends StatelessWidget {
               _PoolDisclosure(
                 poolLabel: poolLabel,
                 recipientLabel: 'Recipient outputs',
+                compact: true,
               ),
             ],
           ),
@@ -1294,7 +1163,6 @@ class IndependentBatchPaymentReview extends StatelessWidget {
     final items = review.items;
     final pool = items.first.fields['pool'] as String;
     final poolLabel = pool == 'ironwood' ? 'Ironwood' : pool;
-    final largeText = MediaQuery.textScalerOf(context).scale(14) >= 21;
     Key? sectionKey(int index) => switch (sectionKeys) {
       final keys? when index < keys.length => keys[index],
       _ => null,
@@ -1308,19 +1176,13 @@ class IndependentBatchPaymentReview extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Batch total',
+                'Payments total',
                 style: Theme.of(context).textTheme.labelMedium,
               ),
               const SizedBox(height: 6),
-              Text(
-                formatZat(review.totalRecipientZat),
+              _ReviewAmount(
+                amount: review.totalRecipientZat,
                 key: const ValueKey('independent-batch-total'),
-                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                  fontSize: largeText ? 22 : 44,
-                  height: 1.1,
-                  fontWeight: FontWeight.w500,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
               ),
               const SizedBox(height: 10),
               Text(
@@ -1328,13 +1190,12 @@ class IndependentBatchPaymentReview extends StatelessWidget {
                 style: Theme.of(context).textTheme.bodyLarge,
               ),
               const SizedBox(height: 10),
-              const Text(
-                'Review every transaction. The signer returns one complete batch response and does not export a partial result.',
-              ),
+              const Text('Review each payment. Sign the full batch or cancel.'),
               const SizedBox(height: 16),
               _PoolDisclosure(
                 poolLabel: poolLabel,
                 recipientLabel: 'Recipient outputs',
+                compact: true,
               ),
             ],
           ),
@@ -1665,10 +1526,22 @@ class _ApprovalSummary extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.only(top: 16),
         child: ordinary == null
-            ? _LedgerRow(
-                label: 'Total leaving Account 0',
-                value: formatZat(totalDebit),
-                emphasized: true,
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(switch (review) {
+                    IndependentBatchReview review =>
+                      '${review.items.length} independent transactions',
+                    TransactionReview review =>
+                      'One transaction · ${review.recipients.length} recipients',
+                  }, style: Theme.of(context).textTheme.bodySmall),
+                  const SizedBox(height: 4),
+                  _LedgerRow(
+                    label: 'Total leaving Account 0',
+                    value: formatZat(totalDebit),
+                    emphasized: true,
+                  ),
+                ],
               )
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,

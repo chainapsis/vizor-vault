@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'app_controller.dart';
 import 'design_tokens.dart';
 import 'scroll_affordance.dart';
+import 'haze_components.dart';
 import 'task_heading.dart';
 import 'vault_problem.dart';
 
@@ -49,7 +50,8 @@ class RecoveryGuide extends StatelessWidget {
             ),
           ];
     return Scaffold(
-      appBar: AppBar(
+      appBar: hazeAppBar(
+        context,
         leading: IconButton(
           tooltip: 'Back',
           onPressed: controller.closeRecoveryGuide,

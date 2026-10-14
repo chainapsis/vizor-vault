@@ -14,7 +14,8 @@ class AccountScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final display = controller.accountDisplay;
     return Scaffold(
-      appBar: AppBar(
+      appBar: hazeAppBar(
+        context,
         leading: IconButton(
           tooltip: 'Close account QR',
           onPressed: controller.closeAccountReveal,
@@ -25,6 +26,7 @@ class AccountScreen extends StatelessWidget {
       body: SafeArea(
         child: HazePage(
           child: ScrollAffordance(
+            fadeEnabled: display == null,
             builder: (scroll) => ListView(
               controller: scroll,
               key: ValueKey(display != null),

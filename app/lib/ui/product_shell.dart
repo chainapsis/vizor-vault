@@ -266,7 +266,8 @@ class _PreparationScreenState extends State<PreparationScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
+    appBar: hazeAppBar(
+      context,
       leading: IconButton(
         tooltip: 'Back',
         onPressed: widget.controller.goBack,
@@ -322,7 +323,8 @@ class ProtectionScreen extends StatelessWidget {
     final signer = controller.signer;
     final capability = signer.capability;
     return Scaffold(
-      appBar: AppBar(
+      appBar: hazeAppBar(
+        context,
         leading: IconButton(
           tooltip: 'Back',
           onPressed: controller.goBack,
@@ -494,7 +496,8 @@ class MainShell extends StatelessWidget {
     return Scaffold(
       appBar: controller.section == AppSection.home
           ? null
-          : AppBar(
+          : hazeAppBar(
+              context,
               leading: IconButton(
                 tooltip: 'Back',
                 onPressed: controller.busy

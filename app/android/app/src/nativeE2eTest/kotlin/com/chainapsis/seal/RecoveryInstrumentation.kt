@@ -320,11 +320,7 @@ class RecoveryInstrumentation : Instrumentation() {
         publish("review_ready")
 
         stage = "two-app protected signing"
-        if (profile == TwoAppSigningProfile.MULTIPLE_RECIPIENT) {
-            clickFlutter("Approve and sign")
-        } else {
-            holdFlutterApproval()
-        }
+        holdFlutterApproval()
         allow(activity)
         awaitFlutter("Signed response")
         scrollFlutterToTop()
@@ -624,14 +620,14 @@ class RecoveryInstrumentation : Instrumentation() {
         }
 
         restore()
-        openFlutterSecurity(); awaitFlutter("Vault stored on this phone")
+        openFlutterSecurity(); awaitFlutter("Vault protected")
         stage = "Flutter healthy retirement cancellation"
         val original = paths.map { Files.readAllBytes(it) }
         openFinal(); click(activity, "Keep wallet")
         awaitFlutter("Removal cancelled. Your wallet has not been removed by this attempt.")
         paths.forEachIndexed { index, path -> check(Files.readAllBytes(path).contentEquals(original[index])) }
         original.forEach { it.fill(0) }
-        clickFlutter("Keep wallet"); awaitFlutter("Vault stored on this phone")
+        clickFlutter("Keep wallet"); awaitFlutter("Vault protected")
 
         stage = "Flutter corrupt-vault retirement and semantic-fault clearing"
         val ciphertext = Files.readAllBytes(paths[0])
@@ -646,7 +642,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
         stage = "Flutter fresh restoration after exact removed receipt and empty proof"
         restore()
-        openFlutterSecurity(); awaitFlutter("Vault stored on this phone")
+        openFlutterSecurity(); awaitFlutter("Vault protected")
         stage = "Flutter healthy-vault retirement and fresh empty proof"
         openFinal(); remove()
         check(protectedReadDelta == 0 && emptyInventories == 2)
@@ -867,11 +863,12 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Start scan")
         allow(activity)
         awaitFlutter("Review recipients")
+        clickFlutter("Shielded · Ironwood")
         for (label in listOf("Recipient total", "One transaction · 4 recipients", "Recipient outputs",
             "Recipient 1", "Recipient 2", "Recipient 3", "Recipient 4", "Fees and change",
             "Total debit", "Verified change")) revealFlutter(label)
         stage = "Flutter multiple-recipient deliberate approval"
-        clickFlutter("Approve and sign")
+        holdFlutterApproval()
         allow(activity)
         awaitFlutter("Signed response")
         captureExpandedResponseQr(activity, report)
@@ -895,12 +892,12 @@ class RecoveryInstrumentation : Instrumentation() {
         allow(activity)
         awaitFlutter("Review transactions")
         for (label in listOf(
-            "Batch total", "3 independent transactions", "Batch totals",
+            "Payments total", "3 independent transactions", "Batch totals",
             "Transaction 1", "Transaction 2", "Transaction 3", "Batch details",
             "Total debit"
         )) revealFlutter(label)
         stage = "Flutter independent-batch deliberate approval"
-        clickFlutter("Approve and sign")
+        holdFlutterApproval()
         allow(activity)
         awaitFlutter("Signed response")
         captureExpandedResponseQr(activity, report)
@@ -1061,7 +1058,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun verifyPhraseNavigation(activity: E2EMainActivity, report: Bundle) {
         stage = "Flutter phrase warning and denied authentication"
         openFlutterSecurity()
-        awaitFlutter("Vault stored on this phone")
+        awaitFlutter("Vault protected")
         clickFlutter("View recovery words")
         awaitFlutter("View in private")
         mainNow {
@@ -1140,7 +1137,7 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("Phrase viewing cancelled.")
         mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
         clickFlutter("Close phrase viewing")
-        awaitFlutter("Vault stored on this phone")
+        awaitFlutter("Vault protected")
 
         stage = "native phrase completion callback isolation"
         val callbacks = java.util.concurrent.CopyOnWriteArrayList<String>()
@@ -1167,7 +1164,7 @@ class RecoveryInstrumentation : Instrumentation() {
         // through the real public retry before starting this app-owned intent.
         if (flutterNode("Inspect storage again") != null) clickFlutter("Inspect storage again")
         openFlutterSecurity()
-        awaitFlutter("Vault stored on this phone")
+        awaitFlutter("Vault protected")
         val path = activity.testRoot.resolve("vault/vault.bin")
         val corrupted = Files.readAllBytes(path)
         corrupted[corrupted.lastIndex] = (corrupted.last().toInt() xor 1).toByte()

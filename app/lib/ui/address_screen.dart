@@ -6,6 +6,7 @@ import 'app_theme.dart';
 import 'design_tokens.dart';
 import 'qr_camera.dart';
 import 'scroll_affordance.dart';
+import 'haze_components.dart';
 
 class AddressScreen extends StatelessWidget {
   const AddressScreen({
@@ -28,7 +29,8 @@ class AddressScreen extends StatelessWidget {
           handle = controller.scanHandle,
           id = controller.operationId;
       return Scaffold(
-        appBar: AppBar(
+        appBar: hazeAppBar(
+          context,
           leading: IconButton(
             tooltip: 'Close address check',
             onPressed: onExit,
@@ -43,6 +45,7 @@ class AddressScreen extends StatelessWidget {
                 maxWidth: HazeSizing.contentWidth,
               ),
               child: ScrollAffordance(
+                fadeEnabled: handle == null,
                 builder: (scroll) => ListView(
                   controller: scroll,
                   key: ValueKey('address-${controller.phase.name}'),

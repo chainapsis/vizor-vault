@@ -2,6 +2,26 @@ import 'package:flutter/material.dart';
 
 import 'design_tokens.dart';
 
+AppBar hazeAppBar(
+  BuildContext context, {
+  required Widget title,
+  Widget? leading,
+}) => AppBar(
+  title: DefaultTextStyle.merge(
+    softWrap: true,
+    maxLines: 2,
+    overflow: TextOverflow.visible,
+    child: title,
+  ),
+  leading: leading,
+  toolbarHeight:
+      56 *
+      (MediaQuery.textScalerOf(context).scale(18) / 18).clamp(
+        1.0,
+        double.infinity,
+      ),
+);
+
 /// Public page structure; private callers retain their own concealment owner.
 class HazePage extends StatelessWidget {
   const HazePage({required this.child, super.key});

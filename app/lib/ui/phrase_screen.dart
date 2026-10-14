@@ -4,6 +4,7 @@ import 'app_controller.dart';
 import 'design_tokens.dart';
 import 'app_theme.dart';
 import 'scroll_affordance.dart';
+import 'haze_components.dart';
 import 'task_heading.dart';
 
 class PhraseScreen extends StatelessWidget {
@@ -12,7 +13,8 @@ class PhraseScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
+    appBar: hazeAppBar(
+      context,
       leading: IconButton(
         tooltip: 'Close phrase viewing',
         onPressed: controller.closePhraseView,

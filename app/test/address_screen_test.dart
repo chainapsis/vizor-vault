@@ -114,10 +114,11 @@ void main() {
             image.dispose();
           });
           await tester.scrollUntilVisible(
-            find.text('Hide and return home'),
+            find.text('Hide and return home').hitTestable(),
             250,
             scrollable: find.byType(Scrollable).first,
           );
+          await tester.pumpAndSettle();
           await tester.tap(find.text('Hide and return home'));
           await tester.pumpAndSettle();
           expect(controller.verification, isNull);
@@ -189,6 +190,7 @@ void main() {
         250,
         scrollable: find.byType(Scrollable).first,
       );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Hide and return home'));
       await tester.pumpAndSettle();
       expect(app.stage, AppStage.shell);

@@ -3,6 +3,34 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/ui/scroll_affordance.dart';
 
 void main() {
+  testWidgets('scan surfaces keep the fade disabled through scrolling', (
+    tester,
+  ) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ScrollAffordance(
+            controller: controller,
+            fadeEnabled: false,
+            builder: (scroll) => ListView(
+              controller: scroll,
+              children: const [SizedBox(height: 1600)],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(controller.position.maxScrollExtent, greaterThan(0));
+    expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsNothing);
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(controller.offset, greaterThan(0));
+    expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsNothing);
+  });
+
   testWidgets(
     'content fade disappears at the end and leaves scrolling usable',
     (tester) async {
