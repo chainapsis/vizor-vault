@@ -75,7 +75,17 @@ void main() {
     final gesture = await tester.startGesture(
       tester.getCenter(find.byType(HoldToApprove)),
     );
-    await tester.pump(const Duration(milliseconds: 1199));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    final controlSize = tester.getSize(
+      find.byKey(const ValueKey('hold-to-approve-control')),
+    );
+    final progressSize = tester.getSize(
+      find.byKey(const ValueKey('hold-to-approve-progress')),
+    );
+    expect(progressSize.width, closeTo((controlSize.width - 8) / 2, 1));
+    expect(progressSize.height, closeTo(controlSize.height - 8, 0.1));
+    await tester.pump(const Duration(milliseconds: 599));
     expect(approvals, 0);
     await tester.pump(const Duration(milliseconds: 1));
     expect(approvals, 1);
