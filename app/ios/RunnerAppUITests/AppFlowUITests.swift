@@ -74,7 +74,7 @@ final class AppFlowUITests: XCTestCase {
     allowCameraIfPrompted()
     authenticate("Allow")
     wait("Review payment")
-    for label in ["Payment amount", "Recipient", "Fee", "Total debit", "Verified change",
+    for label in ["Payment amount", "Recipient address", "Fee", "Total debit", "Verified change",
                   "Memo", "Network / pool", "Expiry height", "Account 0 on this signer"] { reveal(label) }
     let reviewScreenshot = XCTAttachment(screenshot: app.screenshot())
     reviewScreenshot.name = "two-app-dynamic-review.png"
@@ -187,7 +187,7 @@ final class AppFlowUITests: XCTestCase {
       allowCameraIfPrompted()
       authenticate("Allow")
       wait("Review payment")
-      for label in ["Payment amount", amount(payment), "Recipient", external["address"] as! String,
+      for label in ["Payment amount", amount(payment), "Recipient address", external["address"] as! String,
                     "Fee", amount(fee), "Total debit", amount(payment + fee), "Verified change",
                     amount((change["amount_zat"] as! NSNumber).int64Value)] { reveal(label) }
       tap("Change address")

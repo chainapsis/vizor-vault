@@ -791,7 +791,7 @@ class RecoveryInstrumentation : Instrumentation() {
             await { activity.requestCaptures.snapshot().length() == index + 1 &&
                 activity.requestCaptures.snapshot().getJSONObject(index).has("final") }
             for (label in listOf("Payment amount", amount(external.getLong("amount_zat")),
-                "Recipient", external.getString("address"), "Fee", amount(expected.getLong("fee_zat")),
+                "Recipient address", external.getString("address"), "Fee", amount(expected.getLong("fee_zat")),
                 "Total debit", amount(external.getLong("amount_zat") + expected.getLong("fee_zat")),
                 "Verified change", amount(change.getLong("amount_zat")))) {
                 revealFlutter(label)
