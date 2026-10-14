@@ -1,0 +1,93 @@
+{
+  "activation": {
+    "companion_mobile": "closed",
+    "signer_mobile": "closed"
+  },
+  "artifacts": {
+    "account-export.cbor": {
+      "bytes": 591,
+      "sha256": "2f2b8969ccd1207e6a4499541b22e36566d29964ccb54f8b919bc0f1b1c32a3f"
+    },
+    "addresses.json": {
+      "bytes": 622,
+      "sha256": "13bd4458bdd11d5aad541b02ca38d73100e0bedab588e45bbaca30622eafc67b"
+    },
+    "base.pczt": {
+      "bytes": 11951,
+      "sha256": "446f2b4e7f5996a3df049758ff4c8791f23465687ee5b03f61c4bb162539ff13"
+    },
+    "final.tx": {
+      "bytes": 18634,
+      "sha256": "f834a477b0bb5a325280988f38b03cecf7ca7d1e1a07a679167b01e23baa88b4"
+    },
+    "proven.pczt": {
+      "bytes": 26033,
+      "sha256": "9d08c28336939c12edd102b9ca4f7c28460aff12a2a7781d7c37d46fedf6797c"
+    },
+    "request.cbor": {
+      "bytes": 3645,
+      "sha256": "761f499429ac89883bb08005ae901656db153a18b1c4ef5be27e83e564b659b9"
+    },
+    "response.cbor": {
+      "bytes": 209,
+      "sha256": "557f2c42a49fa4f161c792dc1738e0811416f1da79e5d6a363cb6d606a12fad9"
+    },
+    "review.json": {
+      "bytes": 32751,
+      "sha256": "b2dd1c27ad586932d5faf01db7ec07e6b5e928df228fd5d136df9168b3395583"
+    },
+    "signer-view.pczt": {
+      "bytes": 3536,
+      "sha256": "28b5cb79a9d60b1dbd0dec0a2548b7b942ef92662859821abbfc6e9e9c45cb15"
+    }
+  },
+  "bindings": {
+    "account_commitment": "1ac711e8b18a07918b957676baa0c5c8b6eeb43f617fdd9d7233d556fffa8dc7",
+    "effect_hash": "bd20d62d948bde8e39eb8200458a1f55a41ce657f101f467c8b16df0bc53d8f3",
+    "final_txid": "bd20d62d948bde8e39eb8200458a1f55a41ce657f101f467c8b16df0bc53d8f3",
+    "request_digest": "139694142c262b7fd491baa14cf628449f4f38896be10e5922753e1bfe3032ed",
+    "review_hash": "96ee171eafdd1357763649a9b1b4984b1837a5f3e414bddcb9edb551b4fc8b12"
+  },
+  "fixture": {
+    "action_count": 5,
+    "change_value_zat": 515000,
+    "expiry_height": 10000040,
+    "fee_zat": 25000,
+    "recipient_total_zat": 460000,
+    "recipient_values_zat": [
+      100000,
+      110000,
+      120000,
+      130000
+    ],
+    "required_signatures": 1,
+    "total_debit_zat": 485000
+  },
+  "profile": {
+    "account_index": 0,
+    "cap_basis": "maximum-capacity public software fixture within the existing 64 KiB PCZT serialization bound",
+    "consensus_branch_id": 933566043,
+    "maximum_actions": 5,
+    "maximum_pczt_bytes": 65536,
+    "maximum_recipients": 4,
+    "minimum_recipients": 2,
+    "network": "testnet",
+    "physical_qr_measurement": "pending",
+    "pool": "ironwood",
+    "software_cap_evidence": {
+      "fixture_actions": 5,
+      "fixture_recipients": 4,
+      "serialization_headroom_bytes": 62000,
+      "signer_pczt_bytes": 3536
+    },
+    "transaction_version": 6
+  },
+  "schema": "seal-multiple-recipient-host-vector-v1",
+  "synthetic_only": true,
+  "synthetic_seed_public": true,
+  "synthetic_sender_seed_hex": "5353535353535353535353535353535353535353535353535353535353535353",
+  "verification": {
+    "host": "applies the detached response only after exact binding and signature-set checks against proven.pczt",
+    "signer": "reparses and revalidates the exact immutable signer-view PCZT after authorization"
+  }
+}
