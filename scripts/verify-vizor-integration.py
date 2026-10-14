@@ -64,6 +64,7 @@ REQUIRED_OWNER_TESTS = {
     "generic_consumers_and_mismatched_claims_cannot_take_offline_provenance",
     "claim_and_generic_discard_have_one_atomic_unlock_winner",
     "preparing_cancel_drains_before_unlock_and_old_token_cannot_close_replacement",
+    "profile_close_is_idempotent_and_cannot_close_a_foreign_owner",
     "response_replay_is_busy_and_cancelled_verification_cannot_publish",
     "invalid_response_and_wrong_message_kind_are_terminal_for_only_the_exact_owner",
     "original_deadline_and_clock_rollback_reject_before_first_response_frame",

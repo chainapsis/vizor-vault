@@ -227,7 +227,7 @@ class VerifierTest(unittest.TestCase):
         command = next(value for value in RUNNER["VIZOR_CHECKS"] if value[-1] == selector)
         names = sorted(selector + name for name in RUNNER["REQUIRED_OWNER_TESTS"])
         output = "\n".join("test " + name + " ... ok" for name in names)
-        self.assertEqual(validate(command, output)["passed"], 45)
+        self.assertEqual(validate(command, output)["passed"], 46)
         for altered in [
             "\n".join(output.splitlines()[1:]),
             output + "\ntest " + names[0] + " ... ok",
