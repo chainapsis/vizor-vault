@@ -4,13 +4,18 @@
 //! never be serialized through Dart, logged, or stored without authentication.
 
 use bip39::{Language, Mnemonic};
-use seal_protocol::{AccountCapabilities, AccountExport, SeedFingerprint, SigningResponse};
+use seal_protocol::{
+    AccountCapabilities, AccountExport, IndependentBatchResponse, SeedFingerprint, SigningResponse,
+};
 use sha2::{Digest as _, Sha256};
 use zcash_address::unified::{Encoding, Fvk, Ufvk};
 use zcash_protocol::consensus::Parameters as _;
 use zeroize::Zeroizing;
 
-use crate::{FullViewingKey, NetworkId, native_operation::NativeOperation};
+use crate::{
+    FullViewingKey, NetworkId,
+    native_operation::{NativeIndependentBatchOperation, NativeOperation},
+};
 
 pub const WORD_COUNT: usize = 24;
 pub const CONFIRMATION_COUNT: usize = 3;
@@ -256,6 +261,22 @@ impl VaultMaterial {
         operation: NativeOperation,
         lease: &[u8; 32],
     ) -> Result<SigningResponse, VaultError> {
+        if operation.account_commitment() != self.account_export()?.account_commitment {
+            return Err(VaultError::SigningFailed);
+        }
+        let seed = self.seed()?;
+        operation
+            .finish(lease, seed.as_slice())
+            .map_err(|_| VaultError::SigningFailed)
+    }
+
+    /// Consumes one complete independent batch after one protected retrieval.
+    /// No item response is returned unless every item signs successfully.
+    pub fn finish_independent_batch(
+        &self,
+        operation: NativeIndependentBatchOperation,
+        lease: &[u8; 32],
+    ) -> Result<IndependentBatchResponse, VaultError> {
         if operation.account_commitment() != self.account_export()?.account_commitment {
             return Err(VaultError::SigningFailed);
         }

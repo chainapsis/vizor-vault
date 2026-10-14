@@ -8,6 +8,9 @@
 use seal_protocol::SigningResponse;
 use zeroize::Zeroize;
 
+use crate::independent_batch::{
+    ValidatedIndependentBatchRequest, sign_independent_batch_authorized,
+};
 use crate::multiple_recipient::{
     ValidatedMultipleRecipientRequest, sign_multiple_recipient_authorized,
 };
@@ -46,6 +49,26 @@ impl ReviewBinding {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct IndependentBatchReviewBinding {
+    batch_digest: [u8; 32],
+    review_hash: [u8; 32],
+}
+
+impl IndependentBatchReviewBinding {
+    pub const fn from_bytes(batch_digest: [u8; 32], review_hash: [u8; 32]) -> Self {
+        Self {
+            batch_digest,
+            review_hash,
+        }
+    }
+
+    fn matches(&self, validated: &ValidatedIndependentBatchRequest) -> bool {
+        self.batch_digest == *validated.batch_digest().as_bytes()
+            && self.review_hash == *validated.review_hash()
+    }
+}
+
 struct NativeLease([u8; 32]);
 
 impl Drop for NativeLease {
@@ -65,6 +88,24 @@ impl Drop for NativeLease {
 /// ```
 pub struct NativeOperation {
     request: NativeRequest,
+    lease: NativeLease,
+}
+
+/// A separate one-use owner for the complete independent-transaction batch.
+/// It cannot be routed through the ordinary or multiple-recipient finish API.
+///
+/// ```compile_fail
+/// fn cannot_reuse(
+///     vault: &seal_core::native_vault::VaultMaterial,
+///     operation: seal_core::native_operation::NativeIndependentBatchOperation,
+///     lease: &[u8; 32],
+/// ) {
+///     let _first = vault.finish_independent_batch(operation, lease);
+///     let _second = vault.finish_independent_batch(operation, lease);
+/// }
+/// ```
+pub struct NativeIndependentBatchOperation {
+    request: ValidatedIndependentBatchRequest,
     lease: NativeLease,
 }
 
@@ -156,9 +197,59 @@ impl NativeOperation {
     }
 }
 
+impl NativeIndependentBatchOperation {
+    /// Consumes the exact validated batch, including on a binding failure.
+    pub fn begin(
+        validated: ValidatedIndependentBatchRequest,
+        observed: IndependentBatchReviewBinding,
+    ) -> Result<Self, BeginError> {
+        if !observed.matches(&validated) {
+            return Err(BeginError::BindingMismatch);
+        }
+        let mut lease = NativeLease([0; 32]);
+        for _ in 0..3 {
+            getrandom::fill(&mut lease.0).map_err(|_| BeginError::EntropyUnavailable)?;
+            if lease.0 != [0; 32] {
+                return Ok(Self {
+                    request: validated,
+                    lease,
+                });
+            }
+        }
+        Err(BeginError::EntropyUnavailable)
+    }
+
+    pub fn lease_bytes(&self) -> &[u8; 32] {
+        &self.lease.0
+    }
+
+    pub fn matches_lease(&self, candidate: &[u8; 32]) -> bool {
+        self.lease.0 == *candidate
+    }
+
+    #[cfg(feature = "native-vault")]
+    pub(crate) fn account_commitment(&self) -> seal_protocol::AccountCommitment {
+        self.request.account_commitment()
+    }
+
+    /// Consumes the whole operation on success, wrong bytes, or signing error.
+    pub(crate) fn finish(
+        self,
+        candidate: &[u8; 32],
+        authenticated_bytes: &[u8],
+    ) -> Result<seal_protocol::IndependentBatchResponse, FinishError> {
+        if !self.matches_lease(candidate) {
+            return Err(FinishError::LeaseMismatch);
+        }
+        sign_independent_batch_authorized(self.request.authorize_native(), authenticated_bytes)
+            .map_err(|_| FinishError::SigningFailed)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::independent_batch::{IndependentBatchPolicy, validate_independent_batch_request};
     use crate::multiple_recipient::{
         MultipleRecipientPolicy, validate_multiple_recipient_signing_request,
     };
@@ -227,6 +318,42 @@ mod tests {
             *request.request_digest().as_bytes(),
             *request.review_hash().as_bytes(),
             *request.effect_hash(),
+        )
+    }
+
+    fn reviewed_independent_batch() -> ValidatedIndependentBatchRequest {
+        let Message::AccountExport(account) = Message::decode(include_bytes!(
+            "../../../fixtures/independent-batch/account-export.cbor"
+        ))
+        .unwrap() else {
+            panic!("batch account fixture");
+        };
+        let Message::IndependentBatchRequest(request) = Message::decode(include_bytes!(
+            "../../../fixtures/independent-batch/request.cbor"
+        ))
+        .unwrap() else {
+            panic!("batch request fixture");
+        };
+        let context = AccountContext::from_ufvk(
+            account.network,
+            &account.canonical_ufvk,
+            account.account_commitment,
+        )
+        .unwrap();
+        validate_independent_batch_request(
+            IndependentBatchPolicy::bounded_testnet(),
+            &request,
+            &context,
+        )
+        .unwrap()
+    }
+
+    fn independent_batch_binding(
+        request: &ValidatedIndependentBatchRequest,
+    ) -> IndependentBatchReviewBinding {
+        IndependentBatchReviewBinding::from_bytes(
+            *request.batch_digest().as_bytes(),
+            *request.review_hash(),
         )
     }
 
@@ -309,5 +436,53 @@ mod tests {
                 Err(BeginError::BindingMismatch)
             ));
         }
+    }
+
+    #[test]
+    fn independent_batch_authority_is_bound_and_returns_only_the_complete_set() {
+        let request = reviewed_independent_batch();
+        let expected_digest = *request.batch_digest();
+        let expected_count = request.request().items.len();
+        let observed = independent_batch_binding(&request);
+        let operation = NativeIndependentBatchOperation::begin(request, observed).unwrap();
+        let lease = *operation.lease_bytes();
+        let response = operation.finish(&lease, &[0x53; 32]).unwrap();
+        assert_eq!(response.batch_digest, expected_digest);
+        assert_eq!(response.items.len(), expected_count);
+
+        for field in 0..2 {
+            let request = reviewed_independent_batch();
+            let mut observed = independent_batch_binding(&request);
+            match field {
+                0 => observed.batch_digest[0] ^= 1,
+                _ => observed.review_hash[0] ^= 1,
+            }
+            assert!(matches!(
+                NativeIndependentBatchOperation::begin(request, observed),
+                Err(BeginError::BindingMismatch)
+            ));
+        }
+    }
+
+    #[test]
+    fn independent_batch_wrong_lease_and_foreign_seed_fail_terminally() {
+        let request = reviewed_independent_batch();
+        let observed = independent_batch_binding(&request);
+        let operation = NativeIndependentBatchOperation::begin(request, observed).unwrap();
+        let mut lease = *operation.lease_bytes();
+        lease[0] ^= 1;
+        assert!(matches!(
+            operation.finish(&lease, &[0x53; 32]),
+            Err(FinishError::LeaseMismatch)
+        ));
+
+        let request = reviewed_independent_batch();
+        let observed = independent_batch_binding(&request);
+        let operation = NativeIndependentBatchOperation::begin(request, observed).unwrap();
+        let lease = *operation.lease_bytes();
+        assert!(matches!(
+            operation.finish(&lease, &[0x54; 32]),
+            Err(FinishError::SigningFailed)
+        ));
     }
 }
