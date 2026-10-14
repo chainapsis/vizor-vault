@@ -113,6 +113,8 @@ class AppController extends ChangeNotifier {
   static const _accountLifetime = Duration(seconds: 120);
   static const _accountExpiredMessage =
       'Account reveal expired. Authenticate again to show a new QR.';
+  static const _setupCompletedMessage =
+      'Vault setup completed. Keep your recovery backup safe.';
   StreamSubscription<String>? _privacySubscription;
   AppStage stage;
   AppSection section = AppSection.home;
@@ -379,8 +381,7 @@ class AppController extends ChangeNotifier {
         ++_setupCompletionSerial;
         section = AppSection.home;
         stage = AppStage.shell;
-        recoveryMessage =
-            'Vault setup completed. Keep your recovery backup safe.';
+        recoveryMessage = _setupCompletedMessage;
       } else {
         stage = AppStage.storageBlocked;
         recoveryMessage = 'Vault setup could not be verified. Keep your recovery backup. Inspect storage again before continuing.';
@@ -522,6 +523,7 @@ class AppController extends ChangeNotifier {
     phraseBusy = true;
     phraseAcknowledged = false;
     phraseMessage = null;
+    _consumeSetupCompletedMessage();
     notifyListeners();
     try {
       await signer.cancel();
@@ -739,6 +741,7 @@ class AppController extends ChangeNotifier {
     _accountId = id;
     accountBusy = true;
     accountMessage = null;
+    _consumeSetupCompletedMessage();
     _accountTimeout = Timer(
       _accountLifetime,
       () => unawaited(
@@ -1285,8 +1288,15 @@ class AppController extends ChangeNotifier {
 
   void _forwardSignerChange() {
     if (_disposed) return;
+    if (requests.hasOwner || addresses.hasOwner) {
+      _consumeSetupCompletedMessage();
+    }
     _blockAfterCleanup();
     notifyListeners();
+  }
+
+  void _consumeSetupCompletedMessage() {
+    if (recoveryMessage == _setupCompletedMessage) recoveryMessage = null;
   }
 
   @override

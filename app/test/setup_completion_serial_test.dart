@@ -8,6 +8,7 @@ import 'package:seal/ui/seal_controller.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
+import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 
 void main() {
@@ -15,6 +16,12 @@ void main() {
   late SealController signer;
   late MemoryVaultService vault;
   late RecordingRecoveryService recovery;
+  late RecordingAccountService account;
+  late RecordingPhraseService phrase;
+  late RecordingReviewScanService requests;
+  late RecordingAddressService addresses;
+  late RequestCamera requestCamera;
+  late RequestCamera addressCamera;
   late AppController app;
 
   setUp(() {
@@ -22,13 +29,22 @@ void main() {
     signer = SealController(native);
     vault = MemoryVaultService();
     recovery = RecordingRecoveryService();
+    account = RecordingAccountService();
+    phrase = RecordingPhraseService();
+    requests = RecordingReviewScanService();
+    addresses = RecordingAddressService();
+    requestCamera = RequestCamera();
+    addressCamera = RequestCamera();
     app = AppController(
       signer,
-      addressService: RecordingAddressService(),
+      addressService: addresses,
+      addressCameraService: addressCamera,
       vaultService: vault,
       recoveryService: recovery,
-      accountService: RecordingAccountService(),
-      reviewScanService: RecordingReviewScanService(),
+      accountService: account,
+      phraseService: phrase,
+      reviewScanService: requests,
+      requestCameraService: requestCamera,
     );
   });
 
@@ -43,6 +59,21 @@ void main() {
     await app.runCapabilityProbe();
     expect(app.selectedProfile, RecoveryProfile.androidStrongBox);
     expect(app.canAttemptRecovery, isTrue);
+  }
+
+  Future<void> completeSetup() async {
+    await prepareSetup();
+    recovery.onLaunch = () async {
+      vault
+        ..state = VaultState.locked
+        ..profile = RecoveryProfile.androidStrongBox.wireId;
+      return RecoveryOutcome.completed;
+    };
+    await app.launchRecovery(RecoveryMode.create);
+    expect(
+      app.recoveryMessage,
+      'Vault setup completed. Keep your recovery backup safe.',
+    );
   }
 
   test('bootstrap and limited shell do not emit completion', () async {
@@ -152,4 +183,72 @@ void main() {
       expect(app.setupCompletionSerial, 1);
     },
   );
+
+  for (final task in ['account', 'phrase', 'signing', 'address']) {
+    test('$task consumes setup notice only after task admission', () async {
+      await completeSetup();
+
+      switch (task) {
+        case 'account':
+          app.openAccountReveal();
+          await app.revealAccount();
+          expect(account.reveals, isEmpty);
+          expect(app.recoveryMessage, isNotNull);
+          app.acknowledgeAccount(true);
+          await app.revealAccount();
+          expect(account.reveals, hasLength(1));
+        case 'phrase':
+          app.openPhraseView();
+          await app.launchPhraseView();
+          expect(phrase.launches, isEmpty);
+          expect(app.recoveryMessage, isNotNull);
+          app.acknowledgePhrase(true);
+          await app.launchPhraseView();
+          expect(phrase.launches, hasLength(1));
+        case 'signing':
+          app.openRequestReview();
+          requestCamera.onPermission = () async => false;
+          await app.requests.start();
+          expect(requests.starts, isEmpty);
+          expect(app.recoveryMessage, isNotNull);
+          requestCamera.onPermission = () async => true;
+          await app.requests.start();
+          expect(requests.starts, hasLength(1));
+        case 'address':
+          app.openAddressCheck();
+          addressCamera.onPermission = () async => false;
+          await app.addresses.start();
+          expect(addresses.starts, isEmpty);
+          expect(app.recoveryMessage, isNotNull);
+          addressCamera.onPermission = () async => true;
+          await app.addresses.start();
+          expect(addresses.starts, hasLength(1));
+      }
+
+      expect(app.recoveryMessage, isNull);
+      expect(app.setupCompletionSerial, 1);
+      if (task == 'phrase') await app.closePhraseView();
+    });
+  }
+
+  for (final message in [
+    'Vault setup cancelled.',
+    'Custody cleanup could not be confirmed.',
+    'The protected vault could not be observed.',
+  ]) {
+    test('admitted work preserves non-success status: $message', () async {
+      vault
+        ..state = VaultState.locked
+        ..profile = RecoveryProfile.androidStrongBox.wireId;
+      await app.refreshInventory();
+      app.recoveryMessage = message;
+
+      app.openRequestReview();
+      await app.requests.start();
+
+      expect(requests.starts, hasLength(1));
+      expect(app.recoveryMessage, message);
+      expect(app.setupCompletionSerial, 0);
+    });
+  }
 }
