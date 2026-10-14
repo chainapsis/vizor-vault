@@ -9,6 +9,7 @@ use pczt::roles::{
     signer::Signer, signer::SpendAuthSignature, updater::Updater, verifier::Verifier,
 };
 use rand::{SeedableRng, rngs::StdRng};
+use seal_core::multiple_recipient::{MAX_RECIPIENTS, MIN_RECIPIENTS};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shardtree::{ShardTree, store::memory::MemoryShardStore};
@@ -43,6 +44,10 @@ pub const EXTERNAL_VALUE: u64 = 200_000;
 pub const CHANGE_VALUE: u64 = 790_000;
 pub const FEE_VALUE: u64 = 10_000;
 pub const EXTERNAL_MEMO_TEXT: &str = "Seal G1 synthetic external memo";
+pub const MULTIPLE_RECIPIENT_VALUES: [u64; 4] = [100_000, 110_000, 120_000, 130_000];
+pub const MULTIPLE_RECIPIENT_CHANGE_VALUE: u64 = 515_000;
+pub const MULTIPLE_RECIPIENT_FEE_VALUE: u64 = 25_000;
+const MULTIPLE_RECIPIENT_MARGINAL_FEE: u64 = 5_000;
 
 #[derive(Clone, Debug)]
 pub struct FixtureBuild {
@@ -57,6 +62,18 @@ pub struct FixtureBuild {
     pub change_address: String,
     pub account_ufvk: String,
     pub dummy_spending_key: [u8; 32],
+}
+
+#[derive(Clone, Debug)]
+pub struct MultipleRecipientFixtureBuild {
+    pub base_pczt: Vec<u8>,
+    pub signer_pczt: Vec<u8>,
+    pub proven_pczt: Vec<u8>,
+    pub expected_signing_actions: Vec<ActionLocation>,
+    pub effect_hash: [u8; 32],
+    pub recipient_addresses: Vec<String>,
+    pub change_address: String,
+    pub account_ufvk: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -462,6 +479,248 @@ fn build_fixture_variant(variant: FixtureVariant, create_proof: bool) -> Result<
 
 pub fn build_vault_fixture() -> Result<FixtureBuild> {
     build_for_seed(FixtureVariant::Normal, true, &SYNTHETIC_VAULT_SEED, true)
+}
+
+/// Builds the public maximum-cap software vector for the separate bounded
+/// multiple-recipient profile. It does not alter the frozen ordinary fixture.
+pub fn build_multiple_recipient_fixture() -> Result<MultipleRecipientFixtureBuild> {
+    build_multiple_recipient_fixture_for_count(MAX_RECIPIENTS)
+}
+
+/// Builds a fresh synthetic PCZT for one supported recipient count.
+pub fn build_multiple_recipient_fixture_for_count(
+    recipient_count: usize,
+) -> Result<MultipleRecipientFixtureBuild> {
+    ensure!(
+        (MIN_RECIPIENTS..=MAX_RECIPIENTS).contains(&recipient_count),
+        "multiple-recipient fixture count is outside the supported range"
+    );
+    let params = TEST_NETWORK;
+    let coin_type = params.network_type().coin_type();
+    ensure!(coin_type == 1, "synthetic test-network coin type changed");
+    let account = zip32::AccountId::ZERO;
+    let account_ufvk =
+        zcash_keys::keys::UnifiedSpendingKey::from_seed(&params, &SYNTHETIC_SENDER_SEED, account)
+            .map_err(|error| anyhow::anyhow!("derive synthetic sender key: {error:?}"))?
+            .to_unified_full_viewing_key()
+            .encode(&params);
+    let sender_sk =
+        orchard::keys::SpendingKey::from_zip32_seed(&SYNTHETIC_SENDER_SEED, coin_type, account)
+            .map_err(|_| anyhow::anyhow!("derive synthetic sender key"))?;
+    let sender_fvk = orchard::keys::FullViewingKey::from(&sender_sk);
+    let spending_ivk = sender_fvk.to_ivk(orchard::keys::Scope::External);
+    let spending_address = sender_fvk.address_at(0u32, orchard::keys::Scope::External);
+    let recipient_sk =
+        orchard::keys::SpendingKey::from_zip32_seed(&SYNTHETIC_RECIPIENT_SEED, coin_type, account)
+            .map_err(|_| anyhow::anyhow!("derive synthetic recipient key"))?;
+    let recipient_fvk = orchard::keys::FullViewingKey::from(&recipient_sk);
+    let recipient_count_u32 = u32::try_from(recipient_count).context("recipient count")?;
+    let recipients = (0..recipient_count_u32)
+        .map(|offset| {
+            let receiver = recipient_fvk.address_at(7u32 + offset, orchard::keys::Scope::External);
+            let encoded =
+                zcash_keys::address::UnifiedAddress::from_receivers(Some(receiver), None, None)
+                    .expect("an Orchard receiver forms a unified address")
+                    .encode(&params);
+            (receiver, encoded)
+        })
+        .collect::<Vec<_>>();
+    let change_recipient = sender_fvk.address_at(1u32, orchard::keys::Scope::Internal);
+    let change_address =
+        zcash_keys::address::UnifiedAddress::from_receivers(Some(change_recipient), None, None)
+            .expect("an Orchard receiver forms a unified address")
+            .encode(&params);
+
+    let mut note_rng = StdRng::from_seed([0x6d; 32]);
+    let note = {
+        let version = orchard::bundle::BundleVersion::ironwood_v3();
+        let mut builder = orchard::builder::Builder::new(
+            orchard::builder::BundleType::DEFAULT,
+            version,
+            version.default_flags(),
+            orchard::Anchor::empty_tree(),
+        )
+        .expect("the pinned Ironwood bundle configuration is valid");
+        builder
+            .add_output(
+                None,
+                spending_address,
+                orchard::value::NoteValue::from_raw(INPUT_VALUE),
+                Memo::Empty.encode().into_bytes(),
+            )
+            .context("build synthetic multiple-recipient funding note")?;
+        let (bundle, metadata) = builder
+            .build::<i64>(&mut note_rng)?
+            .context("synthetic funding bundle is non-empty")?;
+        let action = &bundle.actions()[metadata.output_action_index(0).unwrap()];
+        let domain = orchard::note_encryption::IronwoodDomain::for_action(action);
+        let (note, _, _) = try_note_decryption(&domain, &spending_ivk.prepare(), action)
+            .context("decrypt synthetic funding note")?;
+        note
+    };
+    let (anchor, merkle_path) = {
+        let cmx: orchard::note::ExtractedNoteCommitment = note.commitment().into();
+        let leaf = MerkleHashOrchard::from_cmx(&cmx);
+        let mut tree =
+            ShardTree::<_, 32, 16>::new(MemoryShardStore::<MerkleHashOrchard, u32>::empty(), 100);
+        tree.append(leaf, Retention::Marked)?;
+        tree.checkpoint(TARGET_HEIGHT - 1)?;
+        let path = tree
+            .witness_at_checkpoint_depth(0.into(), 0)?
+            .context("synthetic witness exists")?;
+        (path.root(leaf).into(), path.into())
+    };
+    let mut builder = Builder::new(
+        params,
+        TARGET_HEIGHT.into(),
+        BuildConfig::Standard {
+            sapling_anchor: None,
+            orchard_anchor: None,
+            ironwood_anchor: Some(anchor),
+            orchard_padding: BundlePadding::DEFAULT,
+            ironwood_padding: BundlePadding::DEFAULT,
+        },
+    );
+    builder
+        .add_ironwood_spend::<zip317::FeeError>(sender_fvk.clone(), note, merkle_path)
+        .map_err(|error| anyhow::anyhow!("add synthetic Ironwood spend: {error:?}"))?;
+    let memo_payloads = [
+        MemoBytes::from_bytes(b"Multiple recipient one")?,
+        MemoBytes::empty(),
+        MemoBytes::from_bytes(b"Multiple recipient three")?,
+        MemoBytes::from_bytes(&[0xff, 0x01, 0x02, 0x03])?,
+    ];
+    let recipient_values = &MULTIPLE_RECIPIENT_VALUES[..recipient_count];
+    for (((receiver, _), value), memo) in recipients.iter().zip(recipient_values).zip(memo_payloads)
+    {
+        builder
+            .add_ironwood_output::<zip317::FeeError>(
+                Some(sender_fvk.to_ovk(orchard::keys::Scope::External)),
+                *receiver,
+                Zatoshis::const_from_u64(*value),
+                memo,
+            )
+            .map_err(|error| anyhow::anyhow!("add multiple-recipient output: {error:?}"))?;
+    }
+    let recipient_total = recipient_values.iter().try_fold(0u64, |total, value| {
+        total
+            .checked_add(*value)
+            .context("recipient total overflow")
+    })?;
+    let expected_fee = u64::try_from(recipient_count + 1)
+        .context("recipient action count")?
+        .checked_mul(MULTIPLE_RECIPIENT_MARGINAL_FEE)
+        .context("multiple-recipient fee overflow")?;
+    let change_value = INPUT_VALUE
+        .checked_sub(recipient_total)
+        .and_then(|remainder| remainder.checked_sub(expected_fee))
+        .context("multiple-recipient fixture exceeds its input")?;
+    builder
+        .add_ironwood_output::<zip317::FeeError>(
+            Some(sender_fvk.to_ovk(orchard::keys::Scope::Internal)),
+            change_recipient,
+            Zatoshis::const_from_u64(change_value),
+            MemoBytes::empty(),
+        )
+        .map_err(|error| anyhow::anyhow!("add multiple-recipient change: {error:?}"))?;
+    let mut tx_rng = StdRng::from_seed([0x6e; 32]);
+    let PcztResult {
+        pczt_parts,
+        ironwood_meta,
+        ..
+    } = builder
+        .build_for_pczt(&mut tx_rng, &zip317::FeeRule::standard())
+        .map_err(|error| anyhow::anyhow!("build multiple-recipient PCZT: {error:?}"))?;
+    let spend_index = ironwood_meta
+        .spend_action_index(0)
+        .context("real spend action index")?;
+    let output_indices = (0..recipients.len())
+        .map(|index| {
+            ironwood_meta
+                .output_action_index(index)
+                .context("recipient output action index")
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let change_index = ironwood_meta
+        .output_action_index(recipients.len())
+        .context("change action index")?;
+    let created =
+        Creator::build_from_parts(pczt_parts).context("create multiple-recipient PCZT")?;
+    let pczt = IoFinalizer::new(created)
+        .finalize_io()
+        .map_err(|error| anyhow::anyhow!("finalize multiple-recipient IO: {error:?}"))?;
+    let pczt = Updater::new(pczt)
+        .update_ironwood_with(|mut updater| {
+            for (index, (_, address)) in output_indices.iter().zip(&recipients) {
+                updater.update_action_with(*index, |mut action| {
+                    action.set_output_user_address(address.clone());
+                    Ok(())
+                })?;
+            }
+            Ok(())
+        })
+        .map_err(|error| anyhow::anyhow!("attach recipient addresses: {error:?}"))?
+        .finish();
+    ensure!(
+        pczt.ironwood().actions().len() == recipient_count + 1,
+        "fixture action count must equal recipients plus change"
+    );
+    ensure!(
+        *pczt.ironwood().value_sum() == (expected_fee, false),
+        "multiple-recipient ZIP 317 fee changed"
+    );
+    let unsigned = pczt
+        .ironwood()
+        .actions()
+        .iter()
+        .enumerate()
+        .filter(|(_, action)| action.spend().spend_auth_sig().is_none())
+        .map(|(action_index, _)| ActionLocation {
+            pool: Pool::Ironwood,
+            action_index: action_index as u32,
+        })
+        .collect::<Vec<_>>();
+    ensure!(
+        unsigned
+            == vec![ActionLocation {
+                pool: Pool::Ironwood,
+                action_index: spend_index as u32,
+            }],
+        "only the real spend may remain unsigned"
+    );
+    let base_pczt = pczt
+        .clone()
+        .serialize()
+        .map_err(|error| anyhow::anyhow!("serialize multiple-recipient base PCZT: {error:?}"))?;
+    let signer_pczt = zcash_client_backend::data_api::wallet::redact_pczt_for_signer(
+        &pczt,
+        zcash_client_backend::data_api::wallet::SignerView::Compact,
+    )
+    .serialize()
+    .map_err(|error| anyhow::anyhow!("serialize multiple-recipient signer PCZT: {error:?}"))?;
+    let effect_hash = txid_from_io_finalized_pczt(pczt)?;
+    let proven_pczt = prove_pczt(&base_pczt)?;
+    ensure!(
+        change_index < recipient_count + 1,
+        "change output must remain in the bounded bundle"
+    );
+    if recipient_count == MAX_RECIPIENTS {
+        ensure!(
+            change_value == MULTIPLE_RECIPIENT_CHANGE_VALUE
+                && expected_fee == MULTIPLE_RECIPIENT_FEE_VALUE,
+            "maximum-cap public vector values changed"
+        );
+    }
+    Ok(MultipleRecipientFixtureBuild {
+        base_pczt,
+        signer_pczt,
+        proven_pczt,
+        expected_signing_actions: unsigned,
+        effect_hash: *effect_hash.as_ref(),
+        recipient_addresses: recipients.into_iter().map(|(_, address)| address).collect(),
+        change_address,
+        account_ufvk,
+    })
 }
 
 fn build_for_seed(
