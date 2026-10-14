@@ -1172,8 +1172,8 @@ class RecoveryInstrumentation : Instrumentation() {
         // state and can leave a public unavailable observation. Resolve it
         // through the real public retry before starting this app-owned intent.
         if (flutterNode("Inspect storage again") != null) clickFlutter("Inspect storage again")
-        openFlutterSecurity()
         awaitFlutter("Vault protected")
+        awaitFlutter("View recovery words")
         val path = activity.testRoot.resolve("vault/vault.bin")
         val corrupted = Files.readAllBytes(path)
         corrupted[corrupted.lastIndex] = (corrupted.last().toInt() xor 1).toByte()
