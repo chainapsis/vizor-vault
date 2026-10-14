@@ -22,6 +22,29 @@ void main() {
     }
   });
 
+  test('accepts display order independent of PCZT action order', () {
+    final value = multipleRecipientReview(count: 4);
+    final fields = value['review'] as Map<String, dynamic>;
+    final recipients = fields['recipients'] as List<dynamic>;
+    for (var index = 0; index < recipients.length; index++) {
+      (recipients[index] as Map<String, dynamic>)['action_index'] = index + 1;
+    }
+    (fields['change'] as Map<String, dynamic>)['action_index'] = 0;
+    ((fields['inputs'] as List<dynamic>).single
+            as Map<String, dynamic>)['action_index'] =
+        1;
+
+    final review = TransactionReview.fromNative(value);
+
+    expect(review.recipients.map((recipient) => recipient['action_index']), [
+      1,
+      2,
+      3,
+      4,
+    ]);
+    expect(review.change['action_index'], 0);
+  });
+
   test('rejects malformed multiple-recipient envelopes and profiles', () {
     final mutations = <void Function(Map<String, dynamic>)>[
       (value) => value.remove('profile'),
@@ -60,6 +83,10 @@ void main() {
       (review) =>
           ((review['recipients'] as List)[1] as Map)['action_index'] = 0,
       (review) => (review['change'] as Map)['action_index'] = 1,
+      (review) =>
+          ((review['recipients'] as List).first as Map)['action_index'] =
+              review['action_count'],
+      (review) => (review['change'] as Map)['action_index'] = -1,
       (review) {
         final change = review['change'] as Map;
         change['memo'] = [82, ...List<int>.filled(511, 0)];

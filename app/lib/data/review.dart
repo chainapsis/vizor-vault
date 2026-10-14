@@ -197,17 +197,18 @@ class TransactionReview implements ReviewedOperation {
         throw const FormatException('Invalid native output');
       }
       _validateOutput(recipient, maximumActionIndex: actionCount - 1);
-      if (recipient['action_index'] != index ||
-          !outputActions.add(recipient['action_index'] as int)) {
+      if (!outputActions.add(recipient['action_index'] as int)) {
         throw const FormatException('Invalid native output topology');
       }
       computedRecipientTotal += recipient['amount_zat'] as int;
       _memoText(recipient);
     }
     _validateOutput(change, maximumActionIndex: actionCount - 1);
-    if (change['action_index'] != rawRecipients.length ||
-        !outputActions.add(change['action_index'] as int) ||
+    if (!outputActions.add(change['action_index'] as int) ||
         change['memo_kind'] != 'empty') {
+      throw const FormatException('Invalid native output topology');
+    }
+    if (outputActions.length != actionCount) {
       throw const FormatException('Invalid native output topology');
     }
     final inputTotal = _validateInputs(
