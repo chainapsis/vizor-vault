@@ -1,3 +1,10 @@
+use pczt::{
+    Pczt,
+    roles::{
+        signer::Signer, spend_finalizer::SpendFinalizer, tx_extractor::TransactionExtractor,
+        updater::Updater,
+    },
+};
 use seal_core::{
     AccountContext, Policy,
     linked_tex::{
@@ -9,6 +16,7 @@ use seal_protocol::{
     AccountCommitment, EffectHash, LinkedTexFundingRequest, LinkedTexPaymentRequest,
     LinkedTexRequest, NetworkId, RequestId, ReviewHash, TexAccountExtension, TexCapabilities,
 };
+use seal_test_host::{finalization::verify_and_finalize, fixture::prove_pczt};
 use seal_test_host::{fixture::effect_hash, linked_tex_fixture::build_linked_tex_fixture};
 use transparent::keys::AccountPrivKey;
 use zcash_keys::address::Address;
@@ -256,4 +264,66 @@ fn native_owner_binds_the_complete_review_and_issues_a_fresh_lease() {
         seal_core::native_operation::NativeLinkedTexOperation::begin(validated, wrong),
         Err(seal_core::native_operation::BeginError::BindingMismatch)
     ));
+}
+
+#[test]
+fn detached_pair_signatures_finalize_both_original_pczts() {
+    let (seed, account, extension, request) = request_fixture();
+    let validated = validate_linked_tex_request(
+        Policy::nu6_3(NetworkId::Testnet),
+        &request,
+        &extension,
+        &account,
+    )
+    .unwrap();
+    let response = sign_linked_tex_authorized(validated.authorize_for_test(), &seed).unwrap();
+
+    let proven_funding = prove_pczt(request.funding.pczt()).unwrap();
+    let funding_request = seal_protocol::SigningRequest::new(
+        request.funding.request_id,
+        request.network,
+        request.account_commitment,
+        request.funding.pczt().to_vec(),
+    )
+    .unwrap();
+    let funding = verify_and_finalize(
+        &proven_funding,
+        &funding_request,
+        request.funding.review_hash,
+        &response.funding,
+    )
+    .unwrap();
+    assert_eq!(funding.txid, *request.funding.effect_hash.as_bytes());
+
+    response.verify_binding(&request).unwrap();
+    let payment_pczt = Updater::new(Pczt::parse(request.payment.pczt()).unwrap())
+        .update_transparent_with(|mut bundle| {
+            bundle.update_input_with(0, |mut input| {
+                input.set_hash160_preimage(request.funding.ephemeral_pubkey.to_vec());
+                Ok(())
+            })
+        })
+        .unwrap()
+        .finish();
+    assert_eq!(
+        effect_hash(&payment_pczt.clone().serialize().unwrap()).unwrap(),
+        *request.payment.effect_hash.as_bytes()
+    );
+    let mut payment_signer = Signer::new(payment_pczt).unwrap();
+    let signature =
+        secp256k1::ecdsa::Signature::from_der(response.payment.signature.as_bytes()).unwrap();
+    payment_signer
+        .append_transparent_signature(response.payment.input_index as usize, signature)
+        .unwrap();
+    let payment = SpendFinalizer::new(payment_signer.finish())
+        .finalize_spends()
+        .unwrap();
+    let payment = TransactionExtractor::new(payment).extract().unwrap();
+    assert_eq!(
+        *payment.txid().as_ref(),
+        *request.payment.effect_hash.as_bytes()
+    );
+    let mut payment_bytes = Vec::new();
+    payment.write(&mut payment_bytes).unwrap();
+    assert!(!payment_bytes.is_empty());
 }
