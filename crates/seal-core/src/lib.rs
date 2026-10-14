@@ -23,10 +23,7 @@ use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use thiserror::Error;
 use zcash_address::unified::{Address as RawUnifiedAddress, Encoding, Receiver};
-use zcash_keys::{
-    address::Address as ZcashAddress,
-    keys::{UnifiedAddressRequest, UnifiedFullViewingKey, UnifiedSpendingKey},
-};
+use zcash_keys::{address::Address as ZcashAddress, keys::UnifiedFullViewingKey};
 use zcash_primitives::transaction::txid::{TxIdDigester, to_txid};
 use zcash_protocol::{
     PoolType,
@@ -293,10 +290,12 @@ impl AccountContext {
     #[cfg(any(test, feature = "test-authorization"))]
     pub fn from_synthetic_seed(network: NetworkId, seed: &[u8]) -> Result<Self, Error> {
         validate_seed(seed)?;
-        let usk = UnifiedSpendingKey::from_seed(&network_params(network), seed, AccountId::ZERO)
-            .map_err(|e| Error::KeyDerivation(format!("{e:?}")))?;
-        let ufvk = usk.to_unified_full_viewing_key();
-        let canonical = ufvk.encode(&network_params(network));
+        use zcash_address::unified::{Fvk, Ufvk};
+        let sk = derive_spending_key(network, seed)?;
+        let canonical =
+            Ufvk::try_from_items(vec![Fvk::Orchard(FullViewingKey::from(&sk).to_bytes())])
+                .map_err(|e| Error::KeyDerivation(format!("{e:?}")))?
+                .encode(&network_params(network).network_type());
         let commitment =
             seal_protocol::compute_account_commitment(network, ACCOUNT_INDEX, &canonical)
                 .map_err(|e| Error::Protocol(format!("{e}")))?;
@@ -857,14 +856,12 @@ pub fn derive_orchard_only_address(
     diversifier_index: [u8; 11],
 ) -> Result<String, Error> {
     validate_seed(seed)?;
-    let usk = UnifiedSpendingKey::from_seed(&network_params(network), seed, AccountId::ZERO)
-        .map_err(|e| Error::KeyDerivation(format!("{e:?}")))?;
-    let ufvk = usk.to_unified_full_viewing_key();
-    let j = zip32::DiversifierIndex::from(diversifier_index);
-    let ua = ufvk
-        .address(j, UnifiedAddressRequest::ORCHARD)
-        .map_err(|e| Error::KeyDerivation(format!("{e}")))?;
-    Ok(ua.encode(&network_params(network)))
+    let sk = derive_spending_key(network, seed)?;
+    let receiver = FullViewingKey::from(&sk).address_at(
+        zip32::DiversifierIndex::from(diversifier_index),
+        Scope::External,
+    );
+    Ok(orchard_only_address(network, &receiver))
 }
 
 fn validate_seed(seed: &[u8]) -> Result<(), Error> {
