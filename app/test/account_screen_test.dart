@@ -139,6 +139,19 @@ void main() {
           findsOneWidget,
         );
         await tester.scrollUntilVisible(find.text('Reveal account QR'), 150);
+        if (narrow &&
+            find
+                .byKey(const ValueKey('scroll-bottom-fade'))
+                .evaluate()
+                .isNotEmpty) {
+          final acknowledgement = tester.getRect(
+            find.text('I understand this shares viewing access'),
+          );
+          final fade = tester.getRect(
+            find.byKey(const ValueKey('scroll-bottom-fade')),
+          );
+          expect(acknowledgement.bottom, lessThanOrEqualTo(fade.top));
+        }
         expect(
           tester
               .widget<FilledButton>(
@@ -175,7 +188,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(display.isClosed, isTrue);
         expect(account.cancellations, account.reveals);
-        expect(find.text('Ready to sign.'), findsOneWidget);
+        expect(find.text('Review before\nyou sign.'), findsOneWidget);
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
         await account.privacy.close();

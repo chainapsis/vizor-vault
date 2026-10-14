@@ -14,6 +14,7 @@ import 'phrase_screen.dart';
 import 'seal_screen.dart';
 import 'recovery_guide.dart';
 import 'retirement_screen.dart';
+import 'scroll_affordance.dart';
 import 'vault_problem.dart';
 
 class ProductShell extends StatelessWidget {
@@ -509,8 +510,10 @@ class HomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => _Page(
-    child: ListView(
-      children: [
+    child: ScrollAffordance(
+      builder: (scroll) => ListView(
+        controller: scroll,
+        children: [
         const SizedBox(height: 12),
         Text('Vizor Offline', style: Theme.of(context).textTheme.headlineSmall),
         const SizedBox(height: 20),
@@ -570,7 +573,8 @@ class HomeScreen extends StatelessWidget {
             child: const Text('Set up a vault'),
         ),
       ],
-      ],
+        ],
+      ),
     ),
   );
 }
@@ -707,8 +711,10 @@ class SecurityScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final assessment = controller.signer.capability;
     return _Page(
-      child: ListView(
-        children: [
+      child: ScrollAffordance(
+        builder: (scroll) => ListView(
+          controller: scroll,
+          children: [
           const SizedBox(height: 12),
           Text('Security', style: Theme.of(context).textTheme.headlineSmall),
           const SizedBox(height: 24),
@@ -807,7 +813,8 @@ class SecurityScreen extends StatelessWidget {
               ),
             ),
           ],
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -885,8 +892,10 @@ class SettingsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => _Page(
-    child: ListView(
-      children: [
+    child: ScrollAffordance(
+      builder: (scroll) => ListView(
+        controller: scroll,
+        children: [
         const SizedBox(height: 12),
         Text('Settings', style: Theme.of(context).textTheme.headlineSmall),
         const SizedBox(height: 28),
@@ -936,7 +945,8 @@ class SettingsScreen extends StatelessWidget {
           body:
               'Installation identity, update continuity, and rollback protection still require separate Android and iOS acceptance.',
         ),
-      ],
+        ],
+      ),
     ),
   );
 }
