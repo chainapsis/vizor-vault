@@ -1091,18 +1091,19 @@ class Run:
         if digest(self.profile_verifier) != self.report["profileVerifierSha256"]:
             raise RuntimeError("Profile verifier identity changed")
         self.run(
-            "original-pczt-response-verify",
+            "immutable-request-checkpoint-verify",
             [
                 self.profile_verifier,
                 fixture_root / "account-export.cbor",
                 exchange / "request.json",
                 self.output / "proof-pczt-batch.bin",
+                self.output / "signature-pczt-batch.bin",
                 self.output / "response.cbor",
             ],
             timeout=max(0.1, handoff_deadline - time.monotonic()),
         )
         verification = json.loads(
-            (self.output / "original-pczt-response-verify.log").read_text()
+            (self.output / "immutable-request-checkpoint-verify.log").read_text()
         )
         if (
             verification.get("profile") != PROFILE
@@ -1111,7 +1112,9 @@ class Run:
             or verification.get("feeZat") != fee
             or verification.get("totalDebitZat") != recipient_total + fee
         ):
-            raise RuntimeError("Original-PCZT verification differs from fixture economics")
+            raise RuntimeError(
+                "Immutable-request checkpoint verification differs from fixture economics"
+            )
         atomic_json(
             exchange / "checkpoint-captured.json",
             {
@@ -1247,7 +1250,7 @@ class Run:
             signerReceipt=completed,
             fixtureRpc=rpc_report,
             responseSha256=response_hash,
-            originalPcztVerification=verification,
+            immutableRequestCheckpointVerification=verification,
             signerScreenshotSha256=digest(self.output / "signer-response.png"),
             companionRequestCycleSha256=digest(
                 self.output / "request-pixel-cycle.json"
