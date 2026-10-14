@@ -32,13 +32,13 @@ Reviewer controls, capability labels and simulated native events sit outside the
 | Vault faults | Invalidated, unreadable, missing key; possible phrase exposure | Typed protected missing/corrupt faults block custody after exact cleanup; public observation retry and separate device-fault/exposure guidance are connected. Deliberate native deletion and exact-receipt/fresh-empty state clearing are connected on both platforms; full invalidation and physical recovery acceptance remain outstanding | VLT-04 |
 | App lock | Native access protection and lifecycle concealment | MVP default uses fresh native protection per key access, without a separate custom PIN. The wireframe unlock cover is not an implemented reusable authorization | LCK-01 |
 | Home, Security | Account summary, operating status, recovery entry | Locked/empty storage shells, account-reveal entry and deliberate phrase-viewing warning implemented. Native viewing connected on both platforms | HOME-01, SEC-01 |
-| Account export | UFVK reveal warning and account QR | Connected protected native export and bounded Flutter QR; Android synthetic-custody app lane and independent pixel decoding. Companion import and physical camera acceptance pending | ACC-01, ACC-02 |
+| Account export | UFVK reveal warning and account QR | Connected protected native export and bounded Flutter QR; Android synthetic-custody app lane and independent pixel decoding. Private companion iOS native import and locked restart verified with public synthetic input; physical camera acceptance pending | ACC-01, ACC-02 |
 | Birthday handoff | Start height for Vizor scanning | Unresolved (D3) | ACC-02 |
 | Receive check | Local ownership of a scanned address | Keyless native scan, stopped-camera/fresh protected verification and full-address result connected on both platforms; external, internal/change and not-owned are distinct. Synthetic-custody app evidence; physical camera/authentication pending | RCV-01 |
 | Camera and scan | Permission, bounded multi-part scan, scan errors | Implemented (software; no physical acceptance) | SCN-01, SCN-02 |
 | Ordinary review | Immutable review, memo inspection, discard | Native-derived ordinary review connected to Flutter with complete values, safe memo text/bytes and exact discard; synthetic-custody app lanes on both platforms | REV-01, REV-03 |
-| Fee detail | Recomputed per-transaction fee | Proposed | REV-02 |
-| Multiple recipients | One transaction with several full recipient disclosures | Unresolved (core external output is singular) | MUL-01 |
+| Fee detail | Recomputed per-transaction fee | Native ordinary review recomputes value balance; Flutter displays exact amount, fee, debit and owned change. This does not establish a live market quote or current chain validity | REV-02 |
+| Multiple recipients | One transaction with several full recipient disclosures | Separate bounded core and independent-host pipeline covers 2..4 recipients, including original-PCZT signatures, real proofs and final effects. Mobile/native and companion application admission remain closed | MUL-01 |
 | Independent payment batch | Ordered review, per-item details and memo, aggregate fees, one proposed approval | Unresolved (no batch envelope or mobile signing) | BAT-01, BAT-02, BAT-03, BAT-04, BAT-05 |
 | TEX review | Linked overview and per-step detail | Unresolved (no transparent/TEX support) | TEX-01, TEX-02 |
 | TEX approval | Batch versus per-round approval | Unresolved (D1) | TEX-03 |
@@ -46,7 +46,7 @@ Reviewer controls, capability labels and simulated native events sit outside the
 | Response | Response QR and signed handoff | Transient Flutter QR and acknowledged handoff connected; actual app screenshots independently decode to fresh native signatures/effects on both platforms | SGN-03, SGN-04 |
 | Rejections | Session, account, network, pool, plan, parse, post-unlock check | Partly implemented (synthetic parse/policy only) | ERR-01 |
 | Authorization ended | Denied, cancelled, background, timeout, lockout | Proposed | ERR-02 |
-| Settings | Fixed network/account, update guide, lock | Proposed; distribution lane unresolved (D9) | SET-01, SET-02 |
+| Settings | Fixed network/account, update guide, lock | Flutter settings and maintenance guidance connected; platform distribution and update acceptance unresolved (D9) | SET-01, SET-02 |
 | Erase, retire | Confirmed removal of app custody | Native final warning/acknowledgement and one-use deletion on both platforms; exact receipt plus fresh empty observation clears Flutter state. Both app lanes use synthetic custody; physical deletion remains unverified | SET-03 |
 | Out of scope | Mainnet, more accounts, Sapling/transparent spends, blind/hash signing, balance/history, any network, share or clipboard export | Unsupported | None |
 
