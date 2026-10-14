@@ -33,6 +33,12 @@ const captureViewports = <CaptureViewport>[
     textScale: 2,
     brightness: Brightness.light,
   ),
+  (
+    name: '320-200-dark',
+    size: Size(320, 740),
+    textScale: 2,
+    brightness: Brightness.dark,
+  ),
 ];
 
 Future<void> loadCaptureFonts() async {

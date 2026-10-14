@@ -36,6 +36,8 @@ The offline signer is a quiet signing instrument for reviewing and authorizing e
 
 This contract governs the Android and iOS product UI. The ordinary review and Home, Security and Settings shells use this direction in Flutter. The HTML study supplies additional proposed flows; its browser checks do not establish Flutter parity, native behavior or product readiness. The signet-ring motif is confirmed as a concept, while the product name and final logo remain undecided. The interface does not depend on medieval ornament or a serif wordmark.
 
+The accepted basic reconstruction uses the **Statement** hierarchy: one task, exact numerical ledgers, thin rules and one quiet address well. Ordinary single-transaction signing, creation/restoration, account reveal, receive checking, recovery and security/settings are the primary experience. Multiple-recipient, independent-batch and linked TEX designs remain separate support profiles; TEX does not delay basic delivery. Applying a layout never grants a native capability.
+
 ## Colors
 
 Use the semantic roles in the frontmatter rather than raw colors in product components. Ground is the screen field, base separates grouped content, and raised marks controls or nested emphasis. Heading, body, and secondary text preserve an explicit reading hierarchy.
@@ -75,7 +77,7 @@ Use Geist Mono at 13px for full addresses and technical values. Young Serif rema
 
 Build the phone surface around a scrollable content column and an action area that remains in normal document flow when type grows. Content wraps and scrolls without reducing type, clipping disclosures, or hiding actions. Reviewer controls, design-status badges, simulated events, and companion annotations live outside the product surface. Measured device-protection information belongs in the product's security and setup screens.
 
-Use 20px horizontal screen insets, 16px content insets and 8, 12, 16, 24, 28 or 32px gaps according to grouping. Actions have at least 52px height and 12px radius; general grouped surfaces use 16px radius. Height remains a minimum, not a fixed text container. At 200% text, labels and exact ledger values stack and the whole screen remains scrollable. The body-size ledger repeats the exact display amount so wrapping a large headline never hides precision.
+Use 24px horizontal content insets, reducing to 20px at narrow widths, and 8, 12, 16, 24, 28 or 32px gaps according to grouping. Actions have at least 52px height and 12px radius; protected handoff wells use 16px radius. Height remains a minimum, not a fixed text container. At 200% text, labels and exact ledger values stack and the whole screen, including actions, remains scrollable. The body-size ledger repeats the exact display amount so wrapping a large headline never hides precision. The existing Home/Security/Settings bottom navigation is an accepted shell; the prototype's top-right settings entry is not a requirement to replace it.
 
 Make amount and destination the first reading anchors of every payment review. Follow them with the fee, total debit, change, source, expiry, and technical disclosures. Keep full addresses in dedicated monospace wells, and keep expiry and offline limitations visually separate from the main value summary.
 
@@ -89,7 +91,7 @@ Create hierarchy with tonal layers, dividers, recessed address wells, and type b
 
 ## Shapes
 
-Use the signet ring as the single recurring identity motif for scan, lock, signing, and signed states. Its engraved edge, flat face, and short crimson arc may change state, but the signed impression must mean only that local signing finished. The motif remains provisional artwork and must not be treated as the final logo.
+The signet-ring concept remains provisional identity artwork. The basic interface uses quiet outlined geometric task markers and does not depend on that artwork. Any future signed impression must mean only that local signing finished, and must not be treated as the final logo or proof of submission.
 
 Keep status and step markers geometric and legible without color. Shape changes, icons, text labels, and ordering must preserve meaning in monochrome and forced-color modes.
 
@@ -97,13 +99,15 @@ Keep status and step markers geometric and legible without color. Shape changes,
 
 **Payment review.** Lead with the exact amount and recipient. Group fee, aggregate debit, and verified change as one value summary. Open memo and fee explanations from content rows so the approval area stays focused.
 
-**Reading position.** The ordinary review names remaining sections beside a **More below** action. Advance by one viewport with 64px overlap, then expose **End of payment details** and move focus when appropriate. Use immediate scrolling for system reduced motion. This cue describes position only: it never records comprehension, changes approval authority, or triggers signing, cancellation or acknowledgement.
+**Reading position.** The ordinary review names the next remaining section completely beside a **More below** action. Approval context already visible in the normal-text decision area is not described as hidden below. Advance by one viewport with 64px overlap, then expose **End of payment details** and move focus when appropriate. Use immediate scrolling for system reduced motion. Keep focused rows and full choice labels visible. This cue describes position only: it never records comprehension, changes approval authority, or triggers signing, cancellation or acknowledgement.
 
 **Pool disclosure.** Show the validated privacy type and pool in words. The detail separates input funds, recipient outputs and change. The ordinary executable profile is shielded Ironwood on testnet. Derive disclosure from the locally validated review, never from a unified-address prefix, a guessed wallet-wide pool or a future prototype example.
 
 **Batch review.** State whether the items are independent or linked. Show the exact batch scope before approval and make every constituent transaction reachable for full review. For independent batches, use an ordered transaction list and per-item disclosure. For TEX, use the dependency rail and step language; payment steps, QR rounds, and camera frames are distinct concepts.
 
 **Approval actions.** Give each screen one filled primary action. Use quiet buttons or rows for secondary navigation, discard, and supporting detail. Approval applies to the immutable review already shown; the following OS authentication surface controls key access and does not approve transaction content.
+
+The ordinary decision area retains **Single payment · 1 transaction**, the exact total leaving Account 0 and its included network fee. Keep the same scope and values visible while native signing authentication is pending. At normal text, a compact bottom decision area may remain visible without covering the review. At large text, the same values and actions move into the scrollable flow. Neither layout changes the approved snapshot or original native deadline.
 
 **Addresses and technical data.** Show complete values in monospace with wrapping. Mark locally verified ownership with text and an icon. Render memo controls visibly and isolate bidirectional text.
 
@@ -113,7 +117,23 @@ Keep status and step markers geometric and legible without color. Shape changes,
 
 **QR and native handoffs.** QR surfaces identify their direction and payload role without implying network activity. Camera permission, key authentication, and recovery-word entry are native handoffs; the app UI must not imitate credential collection.
 
-**Signed response.** Give the QR a white four-module quiet zone and square black modules in every theme. Keep the exact signed payment details available. Use **Vizor scanned it** for the user's handoff acknowledgement and a separate **Discard response** action. Clear the QR and finish exact native cleanup before showing **Signed locally** and **Back to home**. The acknowledgement cannot prove that Vizor received, submitted or confirmed a payment.
+**Signed response.** Put the real QR first, with a white four-module quiet zone and square black modules in every theme. Preserve its scan geometry instead of reproducing the prototype placeholder. Follow it with compact transaction/account/network context and scan guidance; full immutable signed payment details remain expandable. Use **Vizor scanned it** for the user's handoff acknowledgement and a separate **Discard response** action. Keep completion reachable in the first normal-text viewport; large-text actions remain in the scrollable flow. Clear the QR and finish exact native cleanup before showing **Signed locally** and **Back to home**. The acknowledgement cannot prove that Vizor received, submitted or confirmed a payment, and hiding the QR cannot revoke an already copied response.
+
+## Basic screen contracts
+
+| Surface | Hierarchy and state meaning |
+| --- | --- |
+| Home | One primary signing-request scan action; account reveal and receive verification are secondary. Display observed local custody, never a radio, pairing, balance or chain-success claim |
+| Preparation/protection | Radio preparation is a user checklist. Distinguish disposable assessment, explicit selection and the stored native profile; no preselected profile or silent weaker fallback |
+| Create/restore | Explain the native word/backup handoff. Completion requires fresh matching stored inventory before entering Home; Flutter never draws recovery words or OS credentials |
+| Account reveal | Warning and acknowledgement precede fresh protected access. Put the actual account QR first, show its exact scope, and provide deliberate Hide; export does not prove pairing |
+| Receive check | Stop and freeze capture before fresh native verification. External receive, internal change, not-owned and rejected input have distinct full-address results and next actions |
+| Recovery words | One private-viewing task heading, clear exposure warning and acknowledgement, then native access. Keep the protected words, paging and concealment in native controls |
+| Recovery guidance | Device failure and possible word exposure remain distinct. Connect and verify the fresh account/address before transferring to it; confirm the transfer before retiring old custody |
+| Removal | Explain loss of this phone's signing access before native final intent. During pending or unconfirmed removal use neutral Close removal, preserving exact drain/reconciliation; do not imply that closing reverses committed deletion |
+| Security/settings | Use actual stored inventory/profile and readable neutral context. Keep protection, key access, QR exchange and user radio preparation distinct; no unsupported maintenance or debug controls |
+
+Native privacy, one-use authorization, the original 120-second lifetime and exact concealed-frame acknowledgement/drain remain authoritative on every screen. A visual comparison records theme, viewport, text scale, fixture and source revision separately; widget captures do not replace actual simulator or physical acceptance.
 
 ## Do's and Don'ts
 
