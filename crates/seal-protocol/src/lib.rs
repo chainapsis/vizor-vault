@@ -8,6 +8,14 @@ use sha2::{Digest as _, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+mod linked_tex;
+
+pub use linked_tex::{
+    LINKED_TEX_SIGHASH_ALL, LinkedTexDigest, LinkedTexFundingRequest, LinkedTexPaymentRequest,
+    LinkedTexPaymentResponse, LinkedTexRequest, LinkedTexResponse, TexAccountExtension,
+    TexCapabilities, TexContextCommitment, TransparentDerSignature,
+};
+
 pub const PROTOCOL_VERSION: u8 = 1;
 pub const UR_TYPE: &str = "bytes";
 
@@ -29,6 +37,8 @@ pub const MAX_UFVK_BYTES: usize = 1024;
 pub const MIN_INDEPENDENT_BATCH_ITEMS: usize = 2;
 pub const MAX_INDEPENDENT_BATCH_ITEMS: usize = 4;
 pub const MAX_INDEPENDENT_BATCH_PCZT_BYTES: usize = MAX_PCZT_BYTES;
+pub const MAX_LINKED_TEX_TOTAL_PCZT_BYTES: usize = MAX_PCZT_BYTES;
+pub const MAX_TEX_ADDRESS_BYTES: usize = 128;
 pub const MAX_MONEY_ZAT: u64 = 2_100_000_000_000_000;
 
 const ACCOUNT_DOMAIN: &[u8] = b"zcash-offline-signer/account/v1";
@@ -431,6 +441,9 @@ pub enum Message {
     SigningResponse(SigningResponse),
     IndependentBatchRequest(IndependentBatchRequest),
     IndependentBatchResponse(IndependentBatchResponse),
+    TexAccountExtension(TexAccountExtension),
+    LinkedTexRequest(Box<LinkedTexRequest>),
+    LinkedTexResponse(Box<LinkedTexResponse>),
 }
 
 impl Message {
@@ -557,6 +570,11 @@ impl Message {
                     encode_batch_response_item(&mut encoder, item)?;
                 }
             }
+            Self::TexAccountExtension(value) => {
+                linked_tex::encode_account_extension(&mut encoder, value)?
+            }
+            Self::LinkedTexRequest(value) => linked_tex::encode_request(&mut encoder, value)?,
+            Self::LinkedTexResponse(value) => linked_tex::encode_response(&mut encoder, value)?,
         }
         let bytes = encoder.into_writer();
         if bytes.len() > MAX_ENVELOPE_BYTES {
@@ -698,7 +716,16 @@ impl Message {
                     items,
                 )?)
             }
-            1..=5 => return Err(Error::CborShape),
+            6 if length == 8 => {
+                Self::TexAccountExtension(linked_tex::decode_account_extension(&mut decoder)?)
+            }
+            7 if length == 14 => {
+                Self::LinkedTexRequest(Box::new(linked_tex::decode_request(&mut decoder)?))
+            }
+            8 if length == 8 => {
+                Self::LinkedTexResponse(Box::new(linked_tex::decode_response(&mut decoder)?))
+            }
+            1..=8 => return Err(Error::CborShape),
             _ => return Err(Error::UnsupportedMessageKind(kind)),
         };
         if decoder.position() != bytes.len() {
@@ -774,6 +801,9 @@ impl Message {
             Self::IndependentBatchResponse(value) => {
                 validate_batch_response_structure(value)?;
             }
+            Self::TexAccountExtension(value) => value.validate()?,
+            Self::LinkedTexRequest(value) => value.validate()?,
+            Self::LinkedTexResponse(value) => value.validate()?,
         }
         Ok(())
     }
@@ -1586,6 +1616,16 @@ pub enum Error {
     BatchBindingMismatch,
     BatchItemBindingMismatch(usize),
     BatchResponseItemCount { expected: usize, actual: usize },
+    UnsupportedTexCapabilities(u32),
+    InvalidTexAccountIndex(u32),
+    InvalidTexAccountPubKey,
+    TexContextCommitmentMismatch,
+    InvalidTexAddress,
+    LinkedTexPcztBytes(usize),
+    LinkedTexAmountMismatch,
+    LinkedTexDigestMismatch,
+    LinkedTexBindingMismatch,
+    InvalidTransparentSignature,
     UrEncode,
     EncoderExhausted,
     InvalidUrType,

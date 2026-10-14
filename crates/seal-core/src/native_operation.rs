@@ -5,12 +5,13 @@
 //! obtain the borrowed bytes through the approved protected key-access operation.
 //! Neither this surface nor its lease is exposed through the Dart JSON bridge.
 
-use seal_protocol::SigningResponse;
+use seal_protocol::{LinkedTexResponse, SigningResponse};
 use zeroize::Zeroize;
 
 use crate::independent_batch::{
     ValidatedIndependentBatchRequest, sign_independent_batch_authorized,
 };
+use crate::linked_tex::{ValidatedLinkedTexRequest, sign_linked_tex_authorized};
 use crate::multiple_recipient::{
     ValidatedMultipleRecipientRequest, sign_multiple_recipient_authorized,
 };
@@ -69,6 +70,26 @@ impl IndependentBatchReviewBinding {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct LinkedTexReviewBinding {
+    linked_digest: [u8; 32],
+    review_hash: [u8; 32],
+}
+
+impl LinkedTexReviewBinding {
+    pub const fn from_bytes(linked_digest: [u8; 32], review_hash: [u8; 32]) -> Self {
+        Self {
+            linked_digest,
+            review_hash,
+        }
+    }
+
+    fn matches(&self, validated: &ValidatedLinkedTexRequest) -> bool {
+        self.linked_digest == *validated.linked_digest().as_bytes()
+            && self.review_hash == *validated.review_hash()
+    }
+}
+
 struct NativeLease([u8; 32]);
 
 impl Drop for NativeLease {
@@ -106,6 +127,12 @@ pub struct NativeOperation {
 /// ```
 pub struct NativeIndependentBatchOperation {
     request: ValidatedIndependentBatchRequest,
+    lease: NativeLease,
+}
+
+/// A separate one-use owner for the complete linked TEX pair.
+pub struct NativeLinkedTexOperation {
+    request: ValidatedLinkedTexRequest,
     lease: NativeLease,
 }
 
@@ -242,6 +269,55 @@ impl NativeIndependentBatchOperation {
             return Err(FinishError::LeaseMismatch);
         }
         sign_independent_batch_authorized(self.request.authorize_native(), authenticated_bytes)
+            .map_err(|_| FinishError::SigningFailed)
+    }
+}
+
+impl NativeLinkedTexOperation {
+    /// Consumes the exact validated pair, including on a binding failure.
+    pub fn begin(
+        validated: ValidatedLinkedTexRequest,
+        observed: LinkedTexReviewBinding,
+    ) -> Result<Self, BeginError> {
+        if !observed.matches(&validated) {
+            return Err(BeginError::BindingMismatch);
+        }
+        let mut lease = NativeLease([0; 32]);
+        for _ in 0..3 {
+            getrandom::fill(&mut lease.0).map_err(|_| BeginError::EntropyUnavailable)?;
+            if lease.0 != [0; 32] {
+                return Ok(Self {
+                    request: validated,
+                    lease,
+                });
+            }
+        }
+        Err(BeginError::EntropyUnavailable)
+    }
+
+    pub fn lease_bytes(&self) -> &[u8; 32] {
+        &self.lease.0
+    }
+
+    pub fn matches_lease(&self, candidate: &[u8; 32]) -> bool {
+        self.lease.0 == *candidate
+    }
+
+    #[cfg(feature = "native-vault")]
+    pub(crate) fn account_commitment(&self) -> seal_protocol::AccountCommitment {
+        self.request.account_commitment()
+    }
+
+    /// Consumes the complete pair on success, wrong bytes, or signing error.
+    pub(crate) fn finish(
+        self,
+        candidate: &[u8; 32],
+        authenticated_bytes: &[u8],
+    ) -> Result<LinkedTexResponse, FinishError> {
+        if !self.matches_lease(candidate) {
+            return Err(FinishError::LeaseMismatch);
+        }
+        sign_linked_tex_authorized(self.request.authorize_native(), authenticated_bytes)
             .map_err(|_| FinishError::SigningFailed)
     }
 }

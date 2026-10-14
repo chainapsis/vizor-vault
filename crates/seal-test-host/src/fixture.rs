@@ -50,6 +50,25 @@ pub const MULTIPLE_RECIPIENT_CHANGE_VALUE: u64 = 515_000;
 pub const MULTIPLE_RECIPIENT_FEE_VALUE: u64 = 25_000;
 const MULTIPLE_RECIPIENT_MARGINAL_FEE: u64 = 5_000;
 
+fn orchard_only_ufvk(
+    params: &impl Parameters,
+    seed: &[u8],
+    account: zip32::AccountId,
+) -> Result<String> {
+    use zcash_address::unified::{Encoding, Fvk, Ufvk};
+
+    let key = orchard::keys::SpendingKey::from_zip32_seed(
+        seed,
+        params.network_type().coin_type(),
+        account,
+    )
+    .map_err(|_| anyhow::anyhow!("derive synthetic Orchard key"))?;
+    Ok(Ufvk::try_from_items(vec![Fvk::Orchard(
+        orchard::keys::FullViewingKey::from(&key).to_bytes(),
+    )])?
+    .encode(&params.network_type()))
+}
+
 #[derive(Clone, Debug)]
 pub struct FixtureBuild {
     pub base_pczt: Vec<u8>,
@@ -486,7 +505,6 @@ fn build_fixture_variant(variant: FixtureVariant, create_proof: bool) -> Result<
         variant,
         create_proof,
         &SYNTHETIC_SENDER_SEED,
-        false,
         OrdinaryFixtureValues {
             ordinal: 0,
             external_value: EXTERNAL_VALUE,
@@ -501,7 +519,6 @@ pub fn build_vault_fixture() -> Result<FixtureBuild> {
         FixtureVariant::Normal,
         true,
         &SYNTHETIC_VAULT_SEED,
-        true,
         OrdinaryFixtureValues {
             ordinal: 0,
             external_value: EXTERNAL_VALUE,
@@ -564,7 +581,7 @@ pub fn build_multiple_recipient_fixture_for_seed(
     seed: &[u8],
     recipient_count: usize,
 ) -> Result<MultipleRecipientFixtureBuild> {
-    build_multiple_recipient_fixture_for_seed_inner(seed, recipient_count, false)
+    build_multiple_recipient_fixture_for_seed_inner(seed, recipient_count)
 }
 
 /// Builds the Orchard-only account shape used by the public native vault.
@@ -572,13 +589,12 @@ pub fn build_multiple_recipient_vault_fixture_for_seed(
     seed: &[u8],
     recipient_count: usize,
 ) -> Result<MultipleRecipientFixtureBuild> {
-    build_multiple_recipient_fixture_for_seed_inner(seed, recipient_count, true)
+    build_multiple_recipient_fixture_for_seed_inner(seed, recipient_count)
 }
 
 fn build_multiple_recipient_fixture_for_seed_inner(
     seed: &[u8],
     recipient_count: usize,
-    orchard_only: bool,
 ) -> Result<MultipleRecipientFixtureBuild> {
     ensure!(
         (MIN_RECIPIENTS..=MAX_RECIPIENTS).contains(&recipient_count),
@@ -588,20 +604,7 @@ fn build_multiple_recipient_fixture_for_seed_inner(
     let coin_type = params.network_type().coin_type();
     ensure!(coin_type == 1, "synthetic test-network coin type changed");
     let account = zip32::AccountId::ZERO;
-    let account_ufvk = if orchard_only {
-        use zcash_address::unified::{Encoding, Fvk, Ufvk};
-        let key = orchard::keys::SpendingKey::from_zip32_seed(seed, coin_type, account)
-            .map_err(|_| anyhow::anyhow!("derive synthetic Orchard key"))?;
-        Ufvk::try_from_items(vec![Fvk::Orchard(
-            orchard::keys::FullViewingKey::from(&key).to_bytes(),
-        )])?
-        .encode(&params.network_type())
-    } else {
-        zcash_keys::keys::UnifiedSpendingKey::from_seed(&params, seed, account)
-            .map_err(|error| anyhow::anyhow!("derive synthetic sender key: {error:?}"))?
-            .to_unified_full_viewing_key()
-            .encode(&params)
-    };
+    let account_ufvk = orchard_only_ufvk(&params, seed, account)?;
     let sender_sk = orchard::keys::SpendingKey::from_zip32_seed(seed, coin_type, account)
         .map_err(|_| anyhow::anyhow!("derive synthetic sender key"))?;
     let sender_fvk = orchard::keys::FullViewingKey::from(&sender_sk);
@@ -824,7 +827,6 @@ fn build_for_seed(
     variant: FixtureVariant,
     create_proof: bool,
     seed: &[u8],
-    orchard_only: bool,
     values: OrdinaryFixtureValues<'_>,
 ) -> Result<FixtureBuild> {
     let OrdinaryFixtureValues {
@@ -837,20 +839,7 @@ fn build_for_seed(
     let coin_type = params.network_type().coin_type();
     ensure!(coin_type == 1, "synthetic test-network coin type changed");
     let account = zip32::AccountId::ZERO;
-    let account_ufvk = if orchard_only {
-        use zcash_address::unified::{Encoding, Fvk, Ufvk};
-        let sk = orchard::keys::SpendingKey::from_zip32_seed(seed, coin_type, account)
-            .map_err(|_| anyhow::anyhow!("derive synthetic Orchard key"))?;
-        Ufvk::try_from_items(vec![Fvk::Orchard(
-            orchard::keys::FullViewingKey::from(&sk).to_bytes(),
-        )])?
-        .encode(&params.network_type())
-    } else {
-        zcash_keys::keys::UnifiedSpendingKey::from_seed(&params, seed, account)
-            .map_err(|e| anyhow::anyhow!("derive synthetic unified spending key: {e:?}"))?
-            .to_unified_full_viewing_key()
-            .encode(&params)
-    };
+    let account_ufvk = orchard_only_ufvk(&params, seed, account)?;
 
     let sender_sk = orchard::keys::SpendingKey::from_zip32_seed(seed, coin_type, account)
         .map_err(|e| anyhow::anyhow!("derive synthetic sender key: {e:?}"))?;

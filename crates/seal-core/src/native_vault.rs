@@ -5,7 +5,8 @@
 
 use bip39::{Language, Mnemonic};
 use seal_protocol::{
-    AccountCapabilities, AccountExport, IndependentBatchResponse, SeedFingerprint, SigningResponse,
+    AccountCapabilities, AccountExport, IndependentBatchResponse, LinkedTexResponse,
+    SeedFingerprint, SigningResponse,
 };
 use sha2::{Digest as _, Sha256};
 use zcash_address::unified::{Encoding, Fvk, Ufvk};
@@ -14,7 +15,9 @@ use zeroize::Zeroizing;
 
 use crate::{
     FullViewingKey, NetworkId,
-    native_operation::{NativeIndependentBatchOperation, NativeOperation},
+    native_operation::{
+        NativeIndependentBatchOperation, NativeLinkedTexOperation, NativeOperation,
+    },
 };
 
 pub const WORD_COUNT: usize = 24;
@@ -277,6 +280,22 @@ impl VaultMaterial {
         operation: NativeIndependentBatchOperation,
         lease: &[u8; 32],
     ) -> Result<IndependentBatchResponse, VaultError> {
+        if operation.account_commitment() != self.account_export()?.account_commitment {
+            return Err(VaultError::SigningFailed);
+        }
+        let seed = self.seed()?;
+        operation
+            .finish(lease, seed.as_slice())
+            .map_err(|_| VaultError::SigningFailed)
+    }
+
+    /// Consumes one exact linked TEX pair after one protected retrieval. No
+    /// step response is returned unless both signatures are produced.
+    pub fn finish_linked_tex(
+        &self,
+        operation: NativeLinkedTexOperation,
+        lease: &[u8; 32],
+    ) -> Result<LinkedTexResponse, VaultError> {
         if operation.account_commitment() != self.account_export()?.account_commitment {
             return Err(VaultError::SigningFailed);
         }

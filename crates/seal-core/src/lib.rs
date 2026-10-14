@@ -1,11 +1,12 @@
 //! Seal's database-free transaction validation and signing boundary.
 //!
-//! This crate deliberately supports only the frozen compatibility profile:
-//! account 0, V6 / NU6.3, and a single Ironwood-v3 bundle. It has no database, network,
-//! proving, finalization, or broadcast dependency.
+//! Ordinary admission remains the frozen account-zero V6 / NU6.3 single-Ironwood profile.
+//! Explicit closed modules add separately authorized profiles without widening that default.
+//! The crate has no database, network, proving, finalization, or broadcast dependency.
 
 mod bounded;
 pub mod independent_batch;
+pub mod linked_tex;
 pub mod multiple_recipient;
 
 use orchard::{
@@ -23,10 +24,7 @@ use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use thiserror::Error;
 use zcash_address::unified::{Address as RawUnifiedAddress, Encoding, Receiver};
-use zcash_keys::{
-    address::Address as ZcashAddress,
-    keys::{UnifiedAddressRequest, UnifiedFullViewingKey, UnifiedSpendingKey},
-};
+use zcash_keys::{address::Address as ZcashAddress, keys::UnifiedFullViewingKey};
 use zcash_primitives::transaction::txid::{TxIdDigester, to_txid};
 use zcash_protocol::{
     PoolType,
@@ -258,6 +256,10 @@ pub struct AccountContext {
 }
 
 impl AccountContext {
+    pub fn account_commitment(&self) -> AccountCommitment {
+        self.account_commitment
+    }
+
     /// Builds a non-secret validation context from the paired account's canonical UFVK.
     pub fn from_ufvk(
         network: NetworkId,
@@ -293,10 +295,12 @@ impl AccountContext {
     #[cfg(any(test, feature = "test-authorization"))]
     pub fn from_synthetic_seed(network: NetworkId, seed: &[u8]) -> Result<Self, Error> {
         validate_seed(seed)?;
-        let usk = UnifiedSpendingKey::from_seed(&network_params(network), seed, AccountId::ZERO)
-            .map_err(|e| Error::KeyDerivation(format!("{e:?}")))?;
-        let ufvk = usk.to_unified_full_viewing_key();
-        let canonical = ufvk.encode(&network_params(network));
+        use zcash_address::unified::{Fvk, Ufvk};
+        let sk = derive_spending_key(network, seed)?;
+        let canonical =
+            Ufvk::try_from_items(vec![Fvk::Orchard(FullViewingKey::from(&sk).to_bytes())])
+                .map_err(|e| Error::KeyDerivation(format!("{e:?}")))?
+                .encode(&network_params(network).network_type());
         let commitment =
             seal_protocol::compute_account_commitment(network, ACCOUNT_INDEX, &canonical)
                 .map_err(|e| Error::Protocol(format!("{e}")))?;
@@ -741,6 +745,18 @@ fn verify_bundle_shape(
 }
 
 fn validate_global(policy: Policy, pczt: &Pczt) -> Result<(), Error> {
+    validate_global_fields(policy, pczt)?;
+    if pczt.has_data_in_pool(PoolType::TRANSPARENT)
+        || pczt.has_data_in_pool(PoolType::SAPLING)
+        || pczt.has_data_in_pool(PoolType::ORCHARD)
+        || !pczt.has_data_in_pool(PoolType::IRONWOOD)
+    {
+        return Err(Error::UnsupportedPools);
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_global_fields(policy: Policy, pczt: &Pczt) -> Result<(), Error> {
     let global = pczt.global();
     if *global.tx_version() != V6_TX_VERSION || *global.version_group_id() != V6_VERSION_GROUP_ID {
         return Err(Error::UnsupportedTransactionVersion);
@@ -769,13 +785,6 @@ fn validate_global(policy: Policy, pczt: &Pczt) -> Result<(), Error> {
     }
     // Opaque proprietary metadata is bounded by the structural preflight and
     // ignored: it is never part of policy, ownership, balance, or review.
-    if pczt.has_data_in_pool(PoolType::TRANSPARENT)
-        || pczt.has_data_in_pool(PoolType::SAPLING)
-        || pczt.has_data_in_pool(PoolType::ORCHARD)
-        || !pczt.has_data_in_pool(PoolType::IRONWOOD)
-    {
-        return Err(Error::UnsupportedPools);
-    }
     Ok(())
 }
 
@@ -857,14 +866,12 @@ pub fn derive_orchard_only_address(
     diversifier_index: [u8; 11],
 ) -> Result<String, Error> {
     validate_seed(seed)?;
-    let usk = UnifiedSpendingKey::from_seed(&network_params(network), seed, AccountId::ZERO)
-        .map_err(|e| Error::KeyDerivation(format!("{e:?}")))?;
-    let ufvk = usk.to_unified_full_viewing_key();
-    let j = zip32::DiversifierIndex::from(diversifier_index);
-    let ua = ufvk
-        .address(j, UnifiedAddressRequest::ORCHARD)
-        .map_err(|e| Error::KeyDerivation(format!("{e}")))?;
-    Ok(ua.encode(&network_params(network)))
+    let sk = derive_spending_key(network, seed)?;
+    let receiver = FullViewingKey::from(&sk).address_at(
+        zip32::DiversifierIndex::from(diversifier_index),
+        Scope::External,
+    );
+    Ok(orchard_only_address(network, &receiver))
 }
 
 fn validate_seed(seed: &[u8]) -> Result<(), Error> {
