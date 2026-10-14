@@ -178,21 +178,7 @@ void main() {
         find.text('Share viewing access with your intended companion'),
         findsOneWidget,
       );
-      await tester.scrollUntilVisible(find.text('Open synthetic review'), 200);
-      await tester.tap(find.text('Open synthetic review'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Test fixture only.'), findsOneWidget);
-      expect(find.text('Load synthetic signing request'), findsOneWidget);
-      await tester.tap(find.text('Load synthetic signing request'));
-      await tester.pumpAndSettle();
-      await tester.dragUntilVisible(
-        find.text('Signing unavailable'),
-        find.byType(ListView),
-        const Offset(0, -200),
-      );
-      expect(find.text('Signing unavailable'), findsOneWidget);
-      await tester.tap(find.byTooltip('Back to preview'));
-      await tester.pumpAndSettle();
+      expect(find.text('Open synthetic review'), findsNothing);
       expect(find.text('Set up your offline vault'), findsOneWidget);
       expect(controller.review, isNull);
       await controller.cancel();

@@ -549,18 +549,6 @@ class HomeScreen extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 32),
-        Text(
-          'Development evidence',
-          style: Theme.of(context).textTheme.labelMedium,
-        ),
-        const SizedBox(height: 8),
-        _ActionRow(
-          icon: Icons.science_outlined,
-          title: 'Open synthetic review',
-          detail: 'Exercise the bounded QR and immutable review path',
-          onTap: controller.openSyntheticReview,
-        ),
       ],
     ),
   );

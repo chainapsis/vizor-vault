@@ -140,7 +140,7 @@ Future<void> _capture(
     final terminal = switch (surface) {
       'welcome' => find.text('Get started'),
       'protection' => find.text('Open limited preview'),
-      'home' || 'locked' => find.text('Open synthetic review'),
+      'home' || 'locked' => find.text('Check receive address'),
       'security' => find.text('Inspect again'),
       'settings' => find.text('Offline updates are not configured'),
       'review' => find.text('Signing unavailable'),
