@@ -134,6 +134,14 @@ final class AppFlowUITests: XCTestCase {
     tap("Security")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     recordDesignScreen("basic-security.png")
+    tap("Back")
+    wait("Settings")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    recordDesignScreen("basic-settings-after-back.png")
+    tap("Back")
+    waitForLockedHome()
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    recordDesignScreen("basic-home-after-back.png")
   }
 
   func testNativeRecoveryAccountSigningAndReceiveAddressOwnership() throws {
