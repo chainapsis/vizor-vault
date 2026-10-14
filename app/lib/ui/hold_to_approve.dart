@@ -70,7 +70,7 @@ class _HoldToApproveState extends State<HoldToApprove>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _completionTimer?.cancel();
-    _progress..dispose();
+    _progress.dispose();
     _focusNode.dispose();
     super.dispose();
   }

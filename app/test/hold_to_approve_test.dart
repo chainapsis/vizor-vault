@@ -37,14 +37,31 @@ void main() {
     final gesture = await tester.startGesture(
       tester.getCenter(find.byType(HoldToApprove)),
     );
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 1199));
     expect(approvals, 0);
     expect(find.text('Release to cancel'), findsOneWidget);
+    expect(
+      tester
+          .widget<FractionallySizedBox>(
+            find.byKey(const ValueKey('hold-to-approve-progress')),
+          )
+          .widthFactor,
+      greaterThan(0.9),
+    );
     await gesture.up();
     await tester.pump();
 
     expect(approvals, 0);
     expect(find.text('Hold to approve'), findsOneWidget);
+    expect(
+      tester
+          .widget<FractionallySizedBox>(
+            find.byKey(const ValueKey('hold-to-approve-progress')),
+          )
+          .widthFactor,
+      0,
+    );
   });
 
   testWidgets('continuous hold completes exactly once after 1200 ms', (
