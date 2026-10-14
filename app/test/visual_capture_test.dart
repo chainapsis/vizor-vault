@@ -283,7 +283,7 @@ void main() {
           );
           final decision = find.byKey(decisionKey);
           expect(decision, findsOneWidget);
-          await tester.ensureVisible(decision);
+          if (viewport.textScale == 2) await tester.ensureVisible(decision);
           await _renderStableFrame(tester);
           expect(find.text('Total leaving Account 0'), findsOneWidget);
           expect(
