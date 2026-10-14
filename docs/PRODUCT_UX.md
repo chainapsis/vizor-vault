@@ -2,6 +2,8 @@
 
 This specification defines the proposed product experience of the Android/iOS offline signer and its QR relationship with Vizor. It is design-approval material. It does not authorize implementation, define a TEX authorization protocol or establish support for real funds. The clickable wireframe is [design/wireframes/index.html](../design/wireframes/index.html); every screen ID below is one of its routes. "Offline signer" is a working label. The signet-ring concept is confirmed; final naming and branding are not. [PRODUCT_ACCEPTANCE.md](PRODUCT_ACCEPTANCE.md) owns acceptance and [SECURITY.md](SECURITY.md) owns threat assumptions.
 
+Ordinary single-transaction signing and basic wallet tasks are the primary implementation scope. Apply their shared hierarchy and components first; multiple-recipient, independent-batch and linked TEX examples remain separate support profiles, with TEX lower priority. Prototype routes never grant native capabilities or establish app acceptance.
+
 ## Experience principles
 
 - The signer shows only what it derives locally: parsed requests, vault-derived ownership and its own state. It never shows a balance, fiat price, history, chain tip, confirmation, sync state or "latest" claim.
