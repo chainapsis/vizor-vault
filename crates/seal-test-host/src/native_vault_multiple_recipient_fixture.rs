@@ -338,7 +338,7 @@ pub fn verify_dynamic_captured_response(
     }))
 }
 
-fn verify_dynamic_checkpoint(
+pub(crate) fn verify_dynamic_checkpoint(
     request: &SigningRequest,
     response: &SigningResponse,
     required_signatures: &[seal_core::SignatureLocation],

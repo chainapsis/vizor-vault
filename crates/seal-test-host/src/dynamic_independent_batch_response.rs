@@ -5,15 +5,16 @@ use std::{collections::BTreeSet, fs::File, io::Read, path::Path, time::Duration}
 use anyhow::{Context, Result, ensure};
 use pczt::{Pczt, roles::redactor::Redactor};
 use seal_core::{
-    AccountContext,
+    AccountContext, Policy,
     independent_batch::{IndependentBatchPolicy, validate_independent_batch_request},
+    validate_signing_request,
 };
-use seal_protocol::{Message, ReceiveStatus, UrReassembler};
+use seal_protocol::{Message, ReceiveStatus, SigningRequest, UrReassembler};
 use serde_json::json;
 
 use crate::{
     fixture::txid_from_io_finalized_pczt,
-    independent_batch_fixture::verify_and_finalize_independent_batch, read_captured_response,
+    native_vault_multiple_recipient_fixture::verify_dynamic_checkpoint, read_captured_response,
 };
 
 const PROFILE: &str = "independent_transaction_batch_v1";
@@ -28,6 +29,7 @@ pub fn verify_dynamic_captured_independent_batch_response(
     request_frames_path: &Path,
     original_pczt_batch_path: &Path,
     proof_pczt_batch_path: &Path,
+    signature_pczt_batch_path: &Path,
     response_path: &Path,
 ) -> Result<serde_json::Value> {
     let account_bytes = read_bounded(account_path, MAX_ACCOUNT_EXPORT_BYTES, "account export")?;
@@ -98,6 +100,7 @@ pub fn verify_dynamic_captured_independent_batch_response(
     let Message::IndependentBatchResponse(response) = Message::decode(&response_bytes)? else {
         anyhow::bail!("captured message is not an independent batch response")
     };
+    response.verify_binding(&request)?;
     let context = AccountContext::from_ufvk(
         account.network,
         &account.canonical_ufvk,
@@ -114,7 +117,7 @@ pub fn verify_dynamic_captured_independent_batch_response(
         MAX_PCZT_BATCH_BYTES,
         "original batch",
     )?;
-    let originals = decode_pczt_batch(&original_batch, ITEM_COUNT)?;
+    let originals = decode_pczt_batch(&original_batch, ITEM_COUNT, "original")?;
     for (index, (original, item)) in originals.iter().zip(&request.items).enumerate() {
         let pczt = Pczt::parse(original).map_err(|error| {
             anyhow::anyhow!("durable original item {index} is invalid: {error:?}")
@@ -133,16 +136,56 @@ pub fn verify_dynamic_captured_independent_batch_response(
             "durable original item {index} does not reproduce the immutable request"
         );
     }
-    let batch = read_bounded(proof_pczt_batch_path, MAX_PCZT_BATCH_BYTES, "proof batch")?;
-    let proofs = decode_pczt_batch(&batch, ITEM_COUNT)?;
-    let proof_refs = proofs.iter().map(Vec::as_slice).collect::<Vec<_>>();
-    let finalized = verify_and_finalize_independent_batch(
-        &proof_refs,
-        &request,
-        &response,
-        &account.canonical_ufvk,
-    )
-    .map_err(|error| anyhow::anyhow!("verify captured independent batch: {error}"))?;
+    let proof_batch = read_bounded(
+        proof_pczt_batch_path,
+        MAX_PCZT_BATCH_BYTES,
+        "proof PCZT batch",
+    )?;
+    let signature_batch = read_bounded(
+        signature_pczt_batch_path,
+        MAX_PCZT_BATCH_BYTES,
+        "signature PCZT batch",
+    )?;
+    let proofs = decode_pczt_batch(&proof_batch, ITEM_COUNT, "proof")?;
+    let signatures = decode_pczt_batch(&signature_batch, ITEM_COUNT, "signature")?;
+    let mut finalized = Vec::with_capacity(ITEM_COUNT);
+    for (index, (((item, response_item), proof), signature)) in request
+        .items
+        .iter()
+        .zip(&response.items)
+        .zip(&proofs)
+        .zip(&signatures)
+        .enumerate()
+    {
+        let ordinary = SigningRequest::new(
+            item.request_id,
+            request.network,
+            request.account_commitment,
+            item.pczt().to_vec(),
+        )
+        .with_context(|| format!("rebuild immutable batch item {index}"))?;
+        let ordinary_validated =
+            validate_signing_request(Policy::nu6_3(request.network), &ordinary, &context)
+                .with_context(|| format!("validate immutable batch item {index}"))?;
+        ensure!(
+            ordinary.request_digest == item.request_digest
+                && ordinary_validated.review_hash() == &item.review_hash
+                && ordinary_validated.effect_hash() == item.effect_hash.as_bytes(),
+            "immutable batch item {index} differs from its validated binding"
+        );
+        finalized.push(
+            verify_dynamic_checkpoint(
+                &ordinary,
+                &response_item.response,
+                ordinary_validated.required_signatures(),
+                *item.effect_hash.as_bytes(),
+                item.review_hash,
+                proof,
+                signature,
+            )
+            .with_context(|| format!("verify runtime checkpoint item {index}"))?,
+        );
+    }
 
     let items = request
         .items
@@ -157,6 +200,9 @@ pub fn verify_dynamic_captured_independent_batch_response(
                 "reviewHash": hex::encode(item.review_hash.as_bytes()),
                 "effectHash": hex::encode(item.effect_hash.as_bytes()),
                 "originalBoundToRequest": true,
+                "immutableRequestBound": true,
+                "signedCheckpointBound": true,
+                "provenCheckpointBound": true,
                 "txid": hex::encode(transaction.txid.iter().rev().copied().collect::<Vec<_>>()),
                 "nativeTxid": hex::encode(transaction.txid),
                 "signatureCount": response_item.response.signatures.len(),
@@ -232,44 +278,47 @@ fn read_bounded(path: &Path, maximum: usize, label: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn decode_pczt_batch(bytes: &[u8], expected_count: usize) -> Result<Vec<Vec<u8>>> {
+fn decode_pczt_batch(bytes: &[u8], expected_count: usize, label: &str) -> Result<Vec<Vec<u8>>> {
     ensure!(
         bytes.len() <= MAX_PCZT_BATCH_BYTES,
-        "captured proof batch is oversized"
+        "captured {label} batch is oversized"
     );
     ensure!(
         bytes.get(..4) == Some(b"VLB1"),
-        "captured proof batch is invalid"
+        "captured {label} batch is invalid"
     );
-    ensure!(bytes.len() >= 8, "captured proof batch is truncated");
+    ensure!(bytes.len() >= 8, "captured {label} batch is truncated");
     let count = u32::from_le_bytes(bytes[4..8].try_into().expect("four bytes")) as usize;
-    ensure!(count == expected_count, "proof batch item count is invalid");
+    ensure!(
+        count == expected_count,
+        "{label} batch item count is invalid"
+    );
     let mut cursor = 8usize;
     let mut pczts = Vec::with_capacity(count);
     for _ in 0..count {
         let length_end = cursor
             .checked_add(4)
-            .context("captured proof batch length overflow")?;
+            .with_context(|| format!("captured {label} batch length overflow"))?;
         ensure!(
             length_end <= bytes.len(),
-            "captured proof batch is truncated"
+            "captured {label} batch is truncated"
         );
         let length =
             u32::from_le_bytes(bytes[cursor..length_end].try_into().expect("four bytes")) as usize;
         ensure!(
             (1..=seal_protocol::MAX_PCZT_BYTES).contains(&length),
-            "proof PCZT length is invalid"
+            "{label} PCZT length is invalid"
         );
         let end = length_end
             .checked_add(length)
-            .context("captured proof batch length overflow")?;
-        ensure!(end <= bytes.len(), "captured proof batch is truncated");
+            .with_context(|| format!("captured {label} batch length overflow"))?;
+        ensure!(end <= bytes.len(), "captured {label} batch is truncated");
         pczts.push(bytes[length_end..end].to_vec());
         cursor = end;
     }
     ensure!(
         cursor == bytes.len(),
-        "captured proof batch has trailing bytes"
+        "captured {label} batch has trailing bytes"
     );
     Ok(pczts)
 }

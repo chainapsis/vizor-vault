@@ -1343,6 +1343,7 @@ class Run:
                 exchange / "request.json",
                 self.output / "substituted-original-pczt-batch.bin",
                 self.output / "proof-pczt-batch.bin",
+                self.output / "signature-pczt-batch.bin",
                 self.output / "response.cbor",
             ],
             timeout=max(0.1, handoff_deadline - time.monotonic()),
@@ -1355,6 +1356,7 @@ class Run:
                 exchange / "request.json",
                 self.output / "original-pczt-batch.bin",
                 self.output / "proof-pczt-batch.bin",
+                self.output / "signature-pczt-batch.bin",
                 self.output / "response.cbor",
             ],
             timeout=max(0.1, handoff_deadline - time.monotonic()),
@@ -1380,6 +1382,9 @@ class Run:
                 or checked.get("reviewHash") != checkpoint_items[index]["itemReviewHash"]
                 or checked.get("effectHash") != checkpoint_items[index]["effectHash"]
                 or checked.get("originalBoundToRequest") is not True
+                or checked.get("immutableRequestBound") is not True
+                or checked.get("signedCheckpointBound") is not True
+                or checked.get("provenCheckpointBound") is not True
                 or type(checked.get("signatureCount")) is not int
                 or checked["signatureCount"] <= 0
                 for index, checked in enumerate(verification.get("items", []))
