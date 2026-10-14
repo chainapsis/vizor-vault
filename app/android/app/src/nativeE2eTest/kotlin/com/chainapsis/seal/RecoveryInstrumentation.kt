@@ -276,15 +276,20 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("Signed response")
         scrollFlutterToTop()
         awaitFlutter("Signed response QR frame 1 of 1. Scan with Vizor.")
+        check(E2EVaultKeys.protectedReads.get() == 2)
         val nativeResponse = activity.signedFixtureResponse?.copyOf()
             ?: error("No fresh two-app native response")
         check(nativeResponse.size in 1..1536)
         val responseSize = nativeResponse.size
         val responseSha256 = TwoAppSigningContract.sha256(nativeResponse)
-        val nativeResponseSeconds = publish("native_response", responseSize, responseSha256)
-        nativeResponse.fill(0)
-        activity.signedFixtureResponse?.fill(0)
-        activity.signedFixtureResponse = null
+        val nativeResponseSeconds = try {
+            contract.publishNativeResponse(nativeResponse)
+            publish("native_response", responseSize, responseSha256)
+        } finally {
+            nativeResponse.fill(0)
+            activity.signedFixtureResponse?.fill(0)
+            activity.signedFixtureResponse = null
+        }
 
         stage = "two-app handoff acknowledgement"
         // Only this excluded synthetic lane permits the host orchestrator to
@@ -301,6 +306,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
         } finally {
             mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+            contract.retireNativeResponse(responseSha256)
         }
         publish("handoff_accepted", responseBytes = responseSize, responseSha256 = responseSha256)
         clickFlutter("Vizor scanned it")

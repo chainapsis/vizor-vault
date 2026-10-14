@@ -44,6 +44,7 @@ android {
             initWith(getByName("release"))
             // Cross-APK instrumentation calls native controls directly. Keep
             // those test-only entry points stable without changing Release.
+            isDebuggable = true
             isMinifyEnabled = false
             isShrinkResources = false
             applicationIdSuffix = ".e2e"

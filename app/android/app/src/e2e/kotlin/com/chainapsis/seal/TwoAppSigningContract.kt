@@ -150,7 +150,13 @@ internal class TwoAppSigningContract private constructor(
     }
 
     fun reset() {
-        listOf("request.json", "signer-ready.json", "result.json", "handoff-complete.json").forEach {
+        listOf(
+            "request.json",
+            "signer-ready.json",
+            "result.json",
+            "handoff-complete.json",
+            "native-response.cbor",
+        ).forEach {
             Files.deleteIfExists(root.resolve(it))
         }
     }
@@ -200,6 +206,23 @@ internal class TwoAppSigningContract private constructor(
             expectedSha256,
             value.opt("responseSha256"),
         )
+    }
+
+    fun publishNativeResponse(bytes: ByteArray) {
+        require(bytes.size in 1..1536) { "invalid_native_response" }
+        atomicBytes("native-response.cbor", bytes, replace = false)
+    }
+
+    fun retireNativeResponse(expectedSha256: String) {
+        val bytes = stableRead("native-response.cbor", 1536, 0)
+        try {
+            require(shaPattern.matches(expectedSha256) && sha256(bytes) == expectedSha256) {
+                "wrong_native_response"
+            }
+        } finally {
+            bytes.fill(0)
+        }
+        Files.delete(root.resolve("native-response.cbor"))
     }
 
     fun publishResult(
@@ -293,28 +316,35 @@ internal class TwoAppSigningContract private constructor(
     }
 
     private fun atomicJson(name: String, value: JSONObject): Long {
+        val bytes = (value.toString() + "\n").encodeToByteArray()
+        try {
+            return atomicBytes(name, bytes, replace = true)
+        } finally {
+            bytes.fill(0)
+        }
+    }
+
+    private fun atomicBytes(name: String, bytes: ByteArray, replace: Boolean): Long {
         val target = root.resolve(name)
         val temporary = root.resolve(".$name.${UUID.randomUUID()}.tmp")
-        val bytes = (value.toString() + "\n").encodeToByteArray()
         try {
             FileChannel.open(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { channel ->
                 val buffer = ByteBuffer.wrap(bytes)
                 while (buffer.hasRemaining()) channel.write(buffer)
                 channel.force(true)
             }
+            val options = if (replace) {
+                arrayOf(StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } else {
+                arrayOf(StandardCopyOption.ATOMIC_MOVE)
+            }
             try {
-                Files.move(
-                    temporary,
-                    target,
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
+                Files.move(temporary, target, *options)
             } catch (_: AtomicMoveNotSupportedException) {
                 error("atomic_move_unavailable")
             }
             return snapshot(target).modifiedSeconds
         } finally {
-            bytes.fill(0)
             Files.deleteIfExists(temporary)
         }
     }
