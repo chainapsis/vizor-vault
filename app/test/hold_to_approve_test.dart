@@ -1,0 +1,205 @@
+import 'dart:ui';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/ui/hold_to_approve.dart';
+
+void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+
+  Widget subject({
+    required String reviewBinding,
+    required VoidCallback onCompleted,
+    FocusNode? otherFocus,
+  }) => MaterialApp(
+    home: Scaffold(
+      body: Column(
+        children: [
+          HoldToApprove(binding: reviewBinding, onCompleted: onCompleted),
+          if (otherFocus != null)
+            TextButton(
+              focusNode: otherFocus,
+              onPressed: () {},
+              child: const Text('Other action'),
+            ),
+        ],
+      ),
+    ),
+  );
+
+  testWidgets('short pointer intent cancels without approval', (tester) async {
+    var approvals = 0;
+    await tester.pumpWidget(
+      subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
+    );
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(HoldToApprove)),
+    );
+    await tester.pump(const Duration(milliseconds: 1199));
+    expect(approvals, 0);
+    expect(find.text('Release to cancel'), findsOneWidget);
+    await gesture.up();
+    await tester.pump();
+
+    expect(approvals, 0);
+    expect(find.text('Hold to approve'), findsOneWidget);
+  });
+
+  testWidgets('continuous hold completes exactly once after 1200 ms', (
+    tester,
+  ) async {
+    var approvals = 0;
+    await tester.pumpWidget(
+      subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
+    );
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(HoldToApprove)),
+    );
+    await tester.pump(const Duration(milliseconds: 1199));
+    expect(approvals, 0);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(approvals, 1);
+    await tester.pump(const Duration(seconds: 2));
+    await gesture.up();
+    await tester.pump();
+    expect(approvals, 1);
+  });
+
+  testWidgets('pointer interruption and binding replacement cancel intent', (
+    tester,
+  ) async {
+    var approvals = 0;
+    await tester.pumpWidget(
+      subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
+    );
+
+    var gesture = await tester.startGesture(
+      tester.getCenter(find.byType(HoldToApprove)),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    await gesture.moveTo(const Offset(-10, -10));
+    await tester.pump(const Duration(seconds: 1));
+    expect(approvals, 0);
+    await gesture.cancel();
+
+    gesture = await tester.startGesture(
+      tester.getCenter(find.byType(HoldToApprove)),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpWidget(
+      subject(reviewBinding: 'review-b', onCompleted: () => approvals++),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    expect(approvals, 0);
+    await gesture.cancel();
+  });
+
+  testWidgets('focus, lifecycle and route loss cancel incomplete intent', (
+    tester,
+  ) async {
+    var approvals = 0;
+    final otherFocus = FocusNode();
+    addTearDown(otherFocus.dispose);
+    await tester.pumpWidget(
+      subject(
+        reviewBinding: 'review-a',
+        onCompleted: () => approvals++,
+        otherFocus: otherFocus,
+      ),
+    );
+
+    var gesture = await tester.startGesture(
+      tester.getCenter(find.byType(HoldToApprove)),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    otherFocus.requestFocus();
+    await tester.pump(const Duration(seconds: 1));
+    expect(approvals, 0);
+    await gesture.cancel();
+
+    gesture = await tester.startGesture(
+      tester.getCenter(find.byType(HoldToApprove)),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(seconds: 1));
+    expect(approvals, 0);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await gesture.cancel();
+
+    gesture = await tester.startGesture(
+      tester.getCenter(find.byType(HoldToApprove)),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+    expect(approvals, 0);
+    await gesture.cancel();
+  });
+
+  testWidgets('keyboard requires the same held activation key', (tester) async {
+    var approvals = 0;
+    await tester.pumpWidget(
+      subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
+    );
+    await tester.tap(find.byType(HoldToApprove));
+    await tester.pump();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    await tester.pump(const Duration(seconds: 1));
+    expect(approvals, 0);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    await tester.pump(const Duration(milliseconds: 1200));
+    expect(approvals, 1);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(approvals, 1);
+  });
+
+  testWidgets('assistive activation is explicit and one use', (tester) async {
+    var approvals = 0;
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(
+      subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
+    );
+
+    final node = tester.getSemantics(find.bySemanticsLabel('Hold to approve'));
+    expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+    tester.semantics.tap(find.semantics.byLabel('Hold to approve'));
+    await tester.pump();
+    expect(approvals, 1);
+    tester.semantics.tap(find.semantics.byLabel('Hold to approve'));
+    await tester.pump();
+    expect(approvals, 1);
+    semantics.dispose();
+  });
+
+  testWidgets('reduced motion keeps the security hold duration', (
+    tester,
+  ) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    var approvals = 0;
+    await tester.pumpWidget(
+      subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
+    );
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(HoldToApprove)),
+    );
+    await tester.pump(const Duration(milliseconds: 1199));
+    expect(approvals, 0);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(approvals, 1);
+    await gesture.up();
+  });
+}
