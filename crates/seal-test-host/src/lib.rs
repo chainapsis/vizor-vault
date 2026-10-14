@@ -5,6 +5,7 @@
 
 pub mod finalization;
 pub mod fixture;
+pub mod multiple_recipient_fixture;
 pub mod signed_fixture;
 
 pub mod qr_fixture;

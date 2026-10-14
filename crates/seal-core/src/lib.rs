@@ -5,6 +5,7 @@
 //! proving, finalization, or broadcast dependency.
 
 mod bounded;
+pub mod multiple_recipient;
 
 use orchard::{
     keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey},
@@ -539,7 +540,11 @@ fn analyze_ironwood(
     let mut declared_value_sum = None;
 
     let verifier = Verifier::new(pczt).with_ironwood::<String, _>(|bundle| {
-        verify_bundle_shape(policy, bundle)?;
+        verify_bundle_shape(
+            policy,
+            bundle,
+            Some((G1_ACTIONS, "G1 requires exactly two Ironwood actions")),
+        )?;
         for (index, action) in bundle.actions().iter().enumerate() {
             if action.spend().dummy_sk().is_some() {
                 return Err(custom(format!(
@@ -717,12 +722,15 @@ fn analyze_ironwood(
 fn verify_bundle_shape(
     policy: Policy,
     bundle: &OrchardBundle,
+    expected_actions: Option<(usize, &'static str)>,
 ) -> Result<(), pczt::roles::verifier::OrchardError<String>> {
     if bundle.actions().len() > policy.max_actions {
         return Err(custom("action limit exceeded"));
     }
-    if bundle.actions().len() != G1_ACTIONS {
-        return Err(custom("G1 requires exactly two Ironwood actions"));
+    if let Some((expected, error)) = expected_actions
+        && bundle.actions().len() != expected
+    {
+        return Err(custom(error));
     }
     if bundle.flag_byte() != 0b0000_0111 {
         return Err(custom("non-canonical Ironwood flags"));
