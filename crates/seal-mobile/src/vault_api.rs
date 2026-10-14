@@ -433,6 +433,7 @@ pub unsafe extern "C" fn seal_vault_export(input: *const u8, len: usize) -> Seal
 fn begin_review_scan(
     owner: &mut SessionOwner,
     payload: &[u8],
+    profile: SigningProfile,
     now: Instant,
 ) -> Result<SealNativeToken, SealNativeStatus> {
     owner.clear_expired(now);
@@ -444,7 +445,7 @@ fn begin_review_scan(
         .into_review_context()
         .map_err(|_| SealNativeStatus::Internal)?;
     owner
-        .scan_begin_account(context, now)
+        .scan_begin_account(context, profile, now)
         .map(|bytes| SealNativeToken { bytes })
         .map_err(|error| match error {
             StableError::SessionPending => SealNativeStatus::Pending,
@@ -468,7 +469,43 @@ pub unsafe extern "C" fn seal_vault_begin_review_scan(
         }
         // SAFETY: The native caller borrows this fixed payload for the call.
         let payload = unsafe { std::slice::from_raw_parts(input, len) };
-        native_api::with_owner(|owner| begin_review_scan(owner, payload, Instant::now()))?
+        native_api::with_owner(|owner| {
+            begin_review_scan(owner, payload, SigningProfile::Ordinary, Instant::now())
+        })?
+    }))
+    .unwrap_or(Err(SealNativeStatus::Internal));
+    match result {
+        Ok(handle) => SealVaultScanResult {
+            status: SealNativeStatus::Ok,
+            handle,
+        },
+        Err(status) => SealVaultScanResult::failure(status),
+    }
+}
+
+/// Adopts a vault-derived context for the exact bounded two-to-four recipient
+/// profile. This entry point is native-only and is not dispatched by Flutter.
+/// # Safety
+/// `input` must be readable for `len` bytes and cleared by the native caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seal_vault_begin_multiple_recipient_review_scan(
+    input: *const u8,
+    len: usize,
+) -> SealVaultScanResult {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if input.is_null() || len != PAYLOAD_BYTES {
+            return Err(SealNativeStatus::InvalidInput);
+        }
+        // SAFETY: The native caller borrows this fixed payload for the call.
+        let payload = unsafe { std::slice::from_raw_parts(input, len) };
+        native_api::with_owner(|owner| {
+            begin_review_scan(
+                owner,
+                payload,
+                SigningProfile::MultipleRecipientV1,
+                Instant::now(),
+            )
+        })?
     }))
     .unwrap_or(Err(SealNativeStatus::Internal));
     match result {
@@ -543,7 +580,13 @@ mod tests {
         let now = Instant::now();
         let payload = review_payload();
         let mut owner = SessionOwner::default();
-        let token = begin_review_scan(&mut owner, payload.as_slice(), now).unwrap();
+        let token = begin_review_scan(
+            &mut owner,
+            payload.as_slice(),
+            SigningProfile::Ordinary,
+            now,
+        )
+        .unwrap();
         assert_ne!(token.bytes, [0; HANDLE_BYTES]);
         assert!(matches!(owner.state, SessionState::Scanning(_)));
         let request = Message::decode(include_bytes!(
@@ -571,6 +614,38 @@ mod tests {
     }
 
     #[test]
+    fn protected_multiple_recipient_scan_retains_its_explicit_profile() {
+        let now = Instant::now();
+        let payload = review_payload();
+        let mut owner = SessionOwner::default();
+        let token = begin_review_scan(
+            &mut owner,
+            payload.as_slice(),
+            SigningProfile::MultipleRecipientV1,
+            now,
+        )
+        .unwrap();
+        let request = Message::decode(include_bytes!(
+            "../test-fixtures/multiple-recipient-native-vault/request.cbor"
+        ))
+        .unwrap();
+        for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
+            owner
+                .scan_frame(&hex::encode(token.bytes), &fragment, now)
+                .unwrap();
+        }
+        let review: serde_json::Value =
+            serde_json::from_slice(&owner.review(&hex::encode(token.bytes), now).unwrap()).unwrap();
+        let expected: serde_json::Value = serde_json::from_slice(include_bytes!(
+            "../test-fixtures/multiple-recipient-native-vault/review.json"
+        ))
+        .unwrap();
+        assert_eq!(review["profile"], "multiple_recipient_v1");
+        assert_eq!(review["review"], expected);
+        assert!(owner.cancel_handle(token.bytes, now).is_ok());
+    }
+
+    #[test]
     fn rejected_payload_never_opens_a_scan_or_replaces_an_occupied_owner() {
         let now = Instant::now();
         let payload = review_payload();
@@ -580,7 +655,7 @@ mod tests {
             let count = length.min(payload.len());
             invalid[..count].copy_from_slice(&payload[..count]);
             assert!(matches!(
-                begin_review_scan(&mut owner, &invalid, now),
+                begin_review_scan(&mut owner, &invalid, SigningProfile::Ordinary, now),
                 Err(SealNativeStatus::InvalidInput)
             ));
             assert!(matches!(owner.state, SessionState::Idle));
@@ -589,18 +664,40 @@ mod tests {
             let mut corrupt = Zeroizing::new(*payload);
             corrupt[index] ^= 1;
             assert!(matches!(
-                begin_review_scan(&mut owner, corrupt.as_slice(), now),
+                begin_review_scan(
+                    &mut owner,
+                    corrupt.as_slice(),
+                    SigningProfile::Ordinary,
+                    now
+                ),
                 Err(SealNativeStatus::InvalidInput)
             ));
             assert!(matches!(owner.state, SessionState::Idle));
         }
-        let first = begin_review_scan(&mut owner, payload.as_slice(), now).unwrap();
+        let first = begin_review_scan(
+            &mut owner,
+            payload.as_slice(),
+            SigningProfile::Ordinary,
+            now,
+        )
+        .unwrap();
         assert!(matches!(
-            begin_review_scan(&mut owner, payload.as_slice(), now),
+            begin_review_scan(
+                &mut owner,
+                payload.as_slice(),
+                SigningProfile::Ordinary,
+                now
+            ),
             Err(SealNativeStatus::Pending)
         ));
         owner.cancel(&hex::encode(first.bytes), now).unwrap();
-        let second = begin_review_scan(&mut owner, payload.as_slice(), now).unwrap();
+        let second = begin_review_scan(
+            &mut owner,
+            payload.as_slice(),
+            SigningProfile::Ordinary,
+            now,
+        )
+        .unwrap();
         assert_ne!(first.bytes, second.bytes);
         assert!(owner.cancel(&hex::encode(first.bytes), now).is_err());
         assert!(
@@ -613,7 +710,13 @@ mod tests {
         let now = Instant::now();
         let payload = review_payload();
         let mut owner = SessionOwner::default();
-        let handle = begin_review_scan(&mut owner, payload.as_slice(), now).unwrap();
+        let handle = begin_review_scan(
+            &mut owner,
+            payload.as_slice(),
+            SigningProfile::Ordinary,
+            now,
+        )
+        .unwrap();
         let request = Message::decode(include_bytes!(
             "../../../fixtures/native-vault/request.cbor"
         ))
@@ -663,7 +766,13 @@ mod tests {
         let now = Instant::now();
         for panic_delivery in [false, true] {
             let mut owner = SessionOwner::default();
-            let handle = begin_review_scan(&mut owner, payload.as_slice(), now).unwrap();
+            let handle = begin_review_scan(
+                &mut owner,
+                payload.as_slice(),
+                SigningProfile::Ordinary,
+                now,
+            )
+            .unwrap();
             let result: Result<(), SealNativeStatus> = deliver_scan_handle(
                 SealVaultScanResult {
                     status: SealNativeStatus::Ok,
@@ -684,9 +793,21 @@ mod tests {
             assert!(matches!(owner.state, SessionState::Idle));
         }
         let mut owner = SessionOwner::default();
-        let first = begin_review_scan(&mut owner, payload.as_slice(), now).unwrap();
+        let first = begin_review_scan(
+            &mut owner,
+            payload.as_slice(),
+            SigningProfile::Ordinary,
+            now,
+        )
+        .unwrap();
         owner.cancel_handle(first.bytes, now).unwrap();
-        let newer = begin_review_scan(&mut owner, payload.as_slice(), now).unwrap();
+        let newer = begin_review_scan(
+            &mut owner,
+            payload.as_slice(),
+            SigningProfile::Ordinary,
+            now,
+        )
+        .unwrap();
         let result: Result<(), SealNativeStatus> = deliver_scan_handle(
             SealVaultScanResult {
                 status: SealNativeStatus::Ok,

@@ -116,6 +116,10 @@ typedef struct SealVaultScanResult {
   SealNativeToken handle;
 } SealVaultScanResult;
 SealVaultScanResult seal_vault_begin_review_scan(const uint8_t *input, size_t len);
+/* Separate bounded 2..4-recipient authority. It shares the immutable owner and
+ * v1 wire binding, but is not reachable through the ordinary Flutter route. */
+SealVaultScanResult seal_vault_begin_multiple_recipient_review_scan(
+    const uint8_t *input, size_t len);
 
 /* Plain canonical Testnet Orchard-only UA, 1..128 bytes; no URI/normalization.
  * Begin reserves camera ownership without key access. Candidate validation is

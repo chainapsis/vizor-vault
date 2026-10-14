@@ -1,6 +1,9 @@
 //! Bounded QR presentation, with no spending authorization or key access.
 
-use crate::{SealNativeBinding, StableError, decode_hex, serialize_json};
+use crate::{
+    SealNativeBinding, SigningProfile, StableError, decode_hex, native_api::ResponseAuthority,
+    serialize_json,
+};
 use qrcode::{Color, EcLevel, QrCode};
 use seal_core::AccountContext;
 use seal_protocol::{
@@ -127,16 +130,24 @@ fn qr_frames(message: &Message) -> Result<Vec<QrFrame>, StableError> {
 pub(super) fn signing_response_display(
     bytes: &[u8],
     binding: &SealNativeBinding,
+    authority: ResponseAuthority,
 ) -> Result<Vec<u8>, StableError> {
     let message = Message::decode(bytes).map_err(|_| StableError::InvalidInput)?;
     let Message::SigningResponse(response) = &message else {
         return Err(StableError::InvalidInput);
     };
+    let signature_matches_profile = response.signatures.len() == 1
+        && response.signatures[0].pool == PoolId::Ironwood
+        && match authority.profile {
+            SigningProfile::Ordinary => response.signatures[0].action_index <= 1,
+            SigningProfile::MultipleRecipientV1 => {
+                (3..=5).contains(&authority.action_count)
+                    && response.signatures[0].action_index < authority.action_count
+            }
+        };
     if response.request_digest.as_bytes() != &binding.request_digest
         || response.review_hash.as_bytes() != &binding.review_hash
-        || response.signatures.len() != 1
-        || response.signatures[0].pool != PoolId::Ironwood
-        || response.signatures[0].action_index > 1
+        || !signature_matches_profile
         || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidInput)?).as_slice()
             != bytes
     {

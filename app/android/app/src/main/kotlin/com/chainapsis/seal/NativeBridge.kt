@@ -22,6 +22,7 @@ internal object NativeBridge {
     external fun vaultAbort(token: ByteArray): Int
     external fun vaultExport(authenticated: ByteArray): ByteArray
     external fun vaultBeginReviewScan(authenticated: ByteArray): ByteArray
+    external fun vaultBeginMultipleRecipientReviewScan(authenticated: ByteArray): ByteArray
     external fun beginPhraseReveal(): ByteArray
     // Fixed status + 48 secret bytes, native-only; the caller must clear it.
     external fun revealVaultPhrase(handle: ByteArray, authenticated: ByteArray): ByteArray
