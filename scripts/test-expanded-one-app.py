@@ -3,6 +3,7 @@
 import base64
 import json
 from pathlib import Path
+import plistlib
 import runpy
 import subprocess
 import sys
@@ -15,6 +16,31 @@ RUNNER = runpy.run_path(str(ROOT / "scripts/verify-expanded-one-app.py"))
 
 
 class ExpandedOneAppRunnerTests(unittest.TestCase):
+    def test_profile_manifest_keeps_the_native_test_product_root(self):
+        with tempfile.TemporaryDirectory(prefix="seal-xctestrun-root-") as temporary:
+            products = Path(temporary) / "build/Build/Products"
+            bundle = products / "Debug-iphonesimulator/RunnerAppUITests.xctest"
+            bundle.mkdir(parents=True)
+            source = products / "RunnerAppE2E_iphonesimulator.xctestrun"
+            source.write_bytes(plistlib.dumps({
+                "RunnerAppUITests": {
+                    "TestBundlePath": "__TESTROOT__/Debug-iphonesimulator/RunnerAppUITests.xctest",
+                    "EnvironmentVariables": {"SEAL_TWO_APP_NAMESPACE": "0123456789abcdef"},
+                },
+                "__xctestrun_metadata__": {"FormatVersion": 1},
+            }))
+            original = source.read_bytes()
+            profile = "multiple_recipient_v1"
+            selected = RUNNER["write_profile_test_manifest"](source, profile)
+            target = plistlib.loads(selected.read_bytes())["RunnerAppUITests"]
+            resolved = Path(target["TestBundlePath"].replace("__TESTROOT__", str(selected.parent)))
+            self.assertEqual(resolved, bundle)
+            self.assertTrue(resolved.is_dir())
+            self.assertEqual(target["EnvironmentVariables"], {"SEAL_SIGNING_PROFILE": profile})
+            self.assertEqual(source.read_bytes(), original)
+            with self.assertRaises(FileExistsError):
+                RUNNER["write_profile_test_manifest"](source, profile)
+
     def test_profiles_are_fixed_to_public_expanded_fixtures(self):
         profiles = RUNNER["PROFILES"]
         self.assertEqual(set(profiles), {

@@ -78,6 +78,22 @@ def bounded_json(path: Path, maximum=96 * 1024):
     return json.loads(path.read_bytes())
 
 
+def write_profile_test_manifest(base_test_run: Path, profile: str) -> Path:
+    if profile not in PROFILES:
+        raise RuntimeError("Unsupported expanded iOS test profile")
+    manifest = plistlib.loads(base_test_run.read_bytes())
+    if set(manifest) - {"__xctestrun_metadata__"} != {"RunnerAppUITests"}:
+        raise RuntimeError("Unexpected iOS test-run target set")
+    environment = manifest["RunnerAppUITests"].setdefault("EnvironmentVariables", {})
+    environment.pop("SEAL_TWO_APP_NAMESPACE", None)
+    environment["SEAL_SIGNING_PROFILE"] = profile
+    # __TESTROOT__ resolves relative to the xctestrun's parent directory.
+    selected = base_test_run.with_name(f"ExpandedApp-{profile}.xctestrun")
+    with selected.open("xb") as stream:
+        plistlib.dump(manifest, stream)
+    return selected
+
+
 def source_identity():
     names = command([
         "git", "ls-files", "-z", "-c", "-o", "--exclude-standard", "--",
@@ -399,14 +415,7 @@ class ExpandedOneAppRun:
         if len(manifests) != 1:
             raise RuntimeError("Expected one exact iOS app test manifest")
         base_test_run = manifests[0]
-        test_manifest = plistlib.loads(base_test_run.read_bytes())
-        if set(test_manifest) - {"__xctestrun_metadata__"} != {"RunnerAppUITests"}:
-            raise RuntimeError("Unexpected iOS test-run target set")
-        test_target = test_manifest["RunnerAppUITests"]
-        test_target.setdefault("EnvironmentVariables", {})["SEAL_SIGNING_PROFILE"] = self.profile
-        test_run = self.output / "ExpandedApp.xctestrun"
-        with test_run.open("xb") as stream:
-            plistlib.dump(test_manifest, stream)
+        test_run = write_profile_test_manifest(base_test_run, self.profile)
         runner = build / "Build/Products/Debug-iphonesimulator/RunnerAppUITests-Runner.app"
         app = build / "Build/Products/Debug-iphonesimulator/Runner.app"
         info = plistlib.loads((app / "Info.plist").read_bytes())
@@ -431,6 +440,7 @@ class ExpandedOneAppRun:
             subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(test_run),
                             "-destination", f"platform=iOS Simulator,id={simulator}",
                             "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never",
+                            "-only-testing:RunnerAppUITests/" + TEST_ID.removesuffix("()"),
                             "-resultBundlePath", str(result)], cwd=ROOT,
                            stdout=log, stderr=subprocess.STDOUT, check=True, timeout=900)
         summary = json.loads(command(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", result]))
