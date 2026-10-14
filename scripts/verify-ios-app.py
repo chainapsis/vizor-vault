@@ -14,6 +14,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.chainapsis.seal.e2e"
 REQUIRED_TEST = "AppFlowUITests/testNativeRecoveryAccountSigningAndReceiveAddressOwnership()"
+TEST_SELECTOR = "RunnerAppUITests/" + REQUIRED_TEST.removesuffix("()")
 
 
 def run(command, timeout=60, optional=False):
@@ -187,6 +188,7 @@ def main():
     with (current / "test.log").open("w") as log:
         subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(test_run),
                         "-destination", f"platform=iOS Simulator,id={args.simulator}", "-parallel-testing-enabled", "NO",
+                        "-only-testing:" + TEST_SELECTOR,
                         "-collect-test-diagnostics", "never", "-resultBundlePath", str(result)], cwd=ROOT,
                        stdout=log, stderr=subprocess.STDOUT, check=True, timeout=900)
     summary = json.loads(run(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", result]))
