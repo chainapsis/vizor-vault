@@ -3,8 +3,9 @@
 
 The source lane verifies account admission, unsupported-operation gates and native
 ordinary proposal ownership, QR/deadline/cancellation, original-PCZT signatures,
-proofs, extraction, atomic durable checkpoint and process restart recovery.
-Application lifecycle wiring, durable submission and physical acceptance remain
+proofs, extraction, atomic checkpoint, owned submission, observation-only restart
+recovery and transactional result acknowledgement.
+Application lifecycle wiring, app E2E and physical acceptance remain
 separate from this bounded native lane.
 """
 
@@ -31,7 +32,7 @@ GIT = SOURCE["run_git"]
 SOURCE["GIT_ENV"]["GIT_OPTIONAL_LOCKS"] = "0"
 VECTOR_PATH = "fixtures/companion-account/vectors.json"
 VIZOR_VECTOR_PATH = "rust/src/wallet/offline/fixtures/account-vectors.json"
-SCOPE = "native-ordinary-durable-checkpoint-and-original-pczt-verification"
+SCOPE = "native-ordinary-durable-submission-and-original-pczt-verification"
 POC_CHECKS = [
     ["cargo", "test", "--locked", "--offline", "-p", "seal-protocol"],
     ["cargo", "test", "--locked", "--offline", "-p", "seal-test-host"],
@@ -76,6 +77,25 @@ REQUIRED_OWNER_TESTS = {
     "checkpoint_recovery_is_read_only_and_rejects_account_binding_drift",
     "checkpoint_rejects_unverified_and_stale_tokens_without_consuming_current_owner",
     "checkpoint_shutdown_at_final_admission_rolls_back_and_retires_session_inputs",
+    "submission::native_submit_stores_clean_result_until_idempotent_ack_and_replays_without_rpc",
+    "submission::dropped_listener_and_duplicate_submit_share_one_owned_network_attempt",
+    "submission::unknown_and_storage_failed_submission_remain_unacknowledgeable_until_mined",
+    "submission::retryable_route_failure_and_definite_rejection_preserve_distinct_native_results",
+    "submission::foreign_and_missing_database_cutpoints_never_write_or_send_from_replacement",
+    "submission::outcome_write_fault_and_worker_panic_preserve_intent_for_observation_only_recovery",
+    "submission::ack_insert_unlock_and_commit_failures_roll_back_exact_final_owner",
+    "submission::accepted_submission_finishes_through_shutdown_while_new_admission_is_closed",
+    "submission::admission_and_cached_final_corruption_never_install_worker_or_dispatch",
+    "submission::ack_reservation_mismatches_and_silent_delete_roll_back_both_owners",
+    "submission::pre_intent_faults_remain_retryable_and_final_reply_fault_replays_without_rpc",
+    "submission::copied_database_and_path_aliases_keep_independent_exact_native_leases",
+    "submission::prior_outbox_schema_survives_native_submission_without_rebuild",
+    "submission::submission_restart_child",
+    "submission::interrupted_submission_restart_observes_only_and_cached_final_replays",
+    "submission::expiry_requires_fully_scanned_evidence_and_allows_exact_recovered_ack",
+    "submission::mined_payload_and_historical_recovery_errors_never_dispatch_expire_or_ack",
+    "submission::admission_without_runtime_never_mutates_or_leaks_a_lease",
+    "submission::database_replacement_before_ack_never_opens_or_changes_foreign_storage",
 }
 OUTBOX_SELECTOR = "wallet::ledger::operations::tests::"
 REQUIRED_OUTBOX_TESTS = {
@@ -383,7 +403,7 @@ def verify(arguments: argparse.Namespace) -> dict:
         "companion_revision": manifest["companion_revision"], "companion": companion,
         "expected_tree": manifest["expected_tree"], "checks": [],
         "cache_reused": arguments.reuse_cache,
-        "limitations": ["Flutter and app checks run separately", "No physical camera acceptance", "Native proposal owner, atomic durable checkpoint and synthetic SQLite/QR/proof/restart checks; no application lifecycle wiring, durable broadcast/result acknowledgement or complete transaction app E2E", "Temporary ordinary-heap copies of non-secret request/QR metadata remain", "No physical device acceptance", "Cargo offline dependency mode; no process network sandbox", "Existing online PCZT features are unified; validation crates have no privileged features"],
+        "limitations": ["Flutter and app checks run separately", "No physical camera acceptance", "Native proposal owner, atomic checkpoint, owned submission/reconciliation/ACK and synthetic SQLite/QR/proof/restart checks; no application lifecycle wiring or complete transaction app E2E", "Synthetic RPC and stored scan observations do not establish named-chain submission or confirmation", "Temporary ordinary-heap copies of non-secret request/QR metadata remain", "No physical device acceptance", "Cargo offline dependency mode; no process network sandbox", "Existing online PCZT features are unified; validation crates have no privileged features"],
     }
     poc_target = ROOT / "target" if arguments.reuse_cache else output / "poc-target"
     vizor_target = ROOT / "artifacts/vizor-integration-target" if arguments.reuse_cache else output / "vizor-target"
