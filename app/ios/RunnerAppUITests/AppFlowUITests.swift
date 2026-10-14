@@ -1,16 +1,108 @@
 import XCTest
 
+private final class DarwinSignal {
+  let expectation: XCTestExpectation
+  private let name: CFString
+
+  init(test: XCTestCase, name: String) {
+    expectation = test.expectation(description: name)
+    self.name = name as CFString
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+      Unmanaged.passUnretained(self).toOpaque(), { _, observer, _, _, _ in
+        guard let observer else { return }
+        Unmanaged<DarwinSignal>.fromOpaque(observer).takeUnretainedValue().expectation.fulfill()
+      }, self.name, nil, .deliverImmediately)
+  }
+
+  deinit {
+    CFNotificationCenterRemoveObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+      Unmanaged.passUnretained(self).toOpaque(), CFNotificationName(name), nil)
+  }
+
+  static func post(_ name: String) {
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+      CFNotificationName(name as CFString), nil, nil, true)
+  }
+}
+
 final class AppFlowUITests: XCTestCase {
   private var app: XCUIApplication!
+  private var twoAppNamespace: String? {
+    guard let value = ProcessInfo.processInfo.environment["SEAL_TWO_APP_NAMESPACE"] else { return nil }
+    precondition(value.count == 16 &&
+      value.allSatisfy({ ("0"..."9").contains(String($0)) || ("a"..."f").contains(String($0)) }),
+      "Invalid SEAL_TWO_APP_NAMESPACE")
+    return value
+  }
   override func setUpWithError() throws {
     continueAfterFailure = false
     app = XCUIApplication(bundleIdentifier: "com.chainapsis.seal.e2e")
     app.launchArguments = ["--seal-app-e2e"]
+    if let twoAppNamespace {
+      app.launchArguments += ["--seal-two-app-e2e", twoAppNamespace]
+    }
     allowOwnedCameraPromptIfPresent()
     app.launch()
   }
 
+  private func runTwoAppDynamicOrdinarySigningRoundTrip(namespace: String) throws {
+    let signalPrefix = "com.chainapsis.seal.two-app.\(namespace)."
+    tap("Get started")
+    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
+    tap("Check device protection")
+    tap("Inspect protection")
+    restoreFixture()
+
+    let ready = DarwinSignal(test: self, name: signalPrefix + "ready-written")
+    DarwinSignal.post(signalPrefix + "ready")
+    wait(for: [ready.expectation], timeout: 10)
+
+    for _ in 0..<6 { app.swipeDown() }
+    tap("Scan signing request")
+    wait("Review before you sign")
+    tap("Start scan")
+    allowCameraIfPrompted()
+    authenticate("Allow")
+    wait("Review payment")
+    for label in ["Payment amount", "Recipient", "Fee", "Total debit", "Verified change",
+                  "Memo", "Network / pool", "Expiry height", "Account 0 on this signer"] { reveal(label) }
+    let reviewScreenshot = XCTAttachment(screenshot: app.screenshot())
+    reviewScreenshot.name = "two-app-dynamic-review.png"
+    reviewScreenshot.lifetime = .keepAlways
+    add(reviewScreenshot)
+
+    let handoff = DarwinSignal(test: self, name: signalPrefix + "handoff-accepted")
+    tap("Approve and sign")
+    authenticate("Allow")
+    wait("Signed response")
+    let qr = "Signed response QR frame 1 of 1. Scan with Vizor."
+    reveal(qr)
+    let screenshot = XCTAttachment(screenshot: app.screenshot())
+    screenshot.name = "two-app-signed-response.png"
+    screenshot.lifetime = .keepAlways
+    add(screenshot)
+
+    let visible = DarwinSignal(test: self, name: signalPrefix + "response-visible-written")
+    DarwinSignal.post(signalPrefix + "response-visible")
+    wait(for: [visible.expectation], timeout: 10)
+    wait(for: [handoff.expectation], timeout: 118)
+
+    tap("Vizor scanned it")
+    wait("Signed locally")
+    XCTAssertFalse(element(qr).exists)
+    tap("Back to home")
+    wait("Vault locked")
+
+    let completed = DarwinSignal(test: self, name: signalPrefix + "complete-written")
+    DarwinSignal.post(signalPrefix + "complete")
+    wait(for: [completed.expectation], timeout: 10)
+  }
+
   func testNativeRecoveryAccountSigningAndReceiveAddressOwnership() throws {
+    if let twoAppNamespace {
+      try runTwoAppDynamicOrdinarySigningRoundTrip(namespace: twoAppNamespace)
+      return
+    }
     tap("Get started")
     for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
     tap("Check device protection")

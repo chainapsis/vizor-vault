@@ -1,11 +1,16 @@
 #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
 import AVFoundation
+import CryptoKit
 import Darwin
 import Flutter
 import Foundation
 import LocalAuthentication
 import Security
 import UIKit
+
+private let iosAppE2ENotificationCallback: CFNotificationCallback = { _, _, name, _, _ in
+  IOSAppE2E.handleTwoAppNotification(name)
+}
 
 // Compiled only for the isolated Simulator app. No system Keychain operation
 // is performed; the only stored phrase comes from public test UI input.
@@ -30,6 +35,40 @@ private final class IOSAppE2EFileProtection: IOSVaultExpectationTestProtection {
 }
 
 enum IOSAppE2E {
+  // The two-app lane is enabled only by the explicit simulator launch flag.
+  // Its namespace directory accepts one fresh atomic request, publishes the
+  // actual native response hash, and requires the companion receipt-bound
+  // handoff file before the UI test acknowledges the response as scanned.
+  private final class TwoAppContext {
+    let namespace: String
+    let directory: URL
+    var readyAt: Date?
+    var state = "awaiting_home"
+    var failure: String?
+    var nativeResponseBytes: Int?
+    var nativeResponseSha256: String?
+    var handoffPolling = false
+
+    init?() {
+      let arguments = ProcessInfo.processInfo.arguments
+      guard let index = arguments.firstIndex(of: "--seal-two-app-e2e") else { return nil }
+      guard index + 1 < arguments.count else { preconditionFailure("Missing two-app namespace") }
+      let value = arguments[index + 1]
+      guard value.count == 16,
+            value.allSatisfy({ ("0"..."9").contains(String($0)) || ("a"..."f").contains(String($0)) }) else {
+        preconditionFailure("Invalid two-app namespace")
+      }
+      namespace = value
+      directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("seal-two-app", isDirectory: true)
+        .appendingPathComponent(value, isDirectory: true)
+    }
+
+    func notification(_ action: String) -> CFString {
+      "com.chainapsis.seal.two-app.\(namespace).\(action)" as CFString
+    }
+  }
+
   static let keychain = IOSAppE2EKeychain()
   private static var captures: [[String: Any]] = []
   private static var addressCaptures: [[String: Any]] = []
@@ -45,6 +84,8 @@ enum IOSAppE2E {
     .appendingPathComponent("seal-app-e2e-evidence.json")
   private static let signedResponse = evidence.deletingLastPathComponent()
     .appendingPathComponent("seal-app-e2e-signed-response.cbor")
+  private static let twoApp = TwoAppContext()
+  private static var twoAppObserversInstalled = false
 
   static func makeBridge() -> NativeBridge {
     precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
@@ -66,6 +107,12 @@ enum IOSAppE2E {
     postFaultCustody = [:]
     retirementSnapshots = [:]; retirementTerminals = [:]
     retirementReceipts = []; retirementEmptyObservations = []
+    if let twoApp {
+      precondition(!FileManager.default.fileExists(atPath: twoApp.directory.path))
+      try! FileManager.default.createDirectory(at: twoApp.directory, withIntermediateDirectories: true)
+      installTwoAppObservers(twoApp)
+      writeTwoAppResult()
+    }
     if let activityObserver { NotificationCenter.default.removeObserver(activityObserver) }
     activityObserver = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
       object: nil, queue: .main) { _ in
@@ -109,6 +156,83 @@ enum IOSAppE2E {
     precondition(Thread.isMainThread && captures.count < 4)
     captures.append(["handle": handle, "responses": [[String: Any]]()])
     return captures.count - 1
+  }
+
+  private static func installTwoAppObservers(_ context: TwoAppContext) {
+    precondition(!twoAppObserversInstalled)
+    twoAppObserversInstalled = true
+    let center = CFNotificationCenterGetDarwinNotifyCenter()
+    CFNotificationCenterAddObserver(center, nil, iosAppE2ENotificationCallback,
+      context.notification("ready"), nil, .deliverImmediately)
+    CFNotificationCenterAddObserver(center, nil, iosAppE2ENotificationCallback,
+      context.notification("response-visible"), nil, .deliverImmediately)
+    CFNotificationCenterAddObserver(center, nil, iosAppE2ENotificationCallback,
+      context.notification("complete"), nil, .deliverImmediately)
+  }
+
+  fileprivate static func handleTwoAppNotification(_ name: CFNotificationName?) {
+    guard let twoApp, let name else { return }
+    let raw = name.rawValue as String
+    DispatchQueue.main.async {
+      if raw == twoApp.notification("ready") as String { publishTwoAppReady() }
+      else if raw == twoApp.notification("response-visible") as String { markTwoAppResponseVisible() }
+      else if raw == twoApp.notification("complete") as String { completeTwoAppFlow() }
+    }
+  }
+
+  private static func postTwoApp(_ action: String) {
+    guard let twoApp else { return }
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+      CFNotificationName(twoApp.notification(action)), nil, nil, true)
+  }
+
+  private static func publishTwoAppReady() {
+    guard let twoApp, twoApp.state == "awaiting_home", keychain.fixtureSnapshot() != nil else {
+      preconditionFailure("Two-app ready was requested before protected fixture storage")
+    }
+    twoApp.readyAt = Date()
+    writeAtomicJSON(["schema": "vizor.offline-ordinary-signer-ready.v1", "syntheticOnly": true,
+      "namespace": twoApp.namespace], to: twoApp.directory.appendingPathComponent("signer-ready.json"))
+    twoApp.state = "ready"
+    writeTwoAppResult()
+    postTwoApp("ready-written")
+  }
+
+  fileprivate static func loadTwoAppRequest(completion: @escaping (Result<[String], TwoAppInputError>) -> Void) {
+    guard let twoApp else { completion(.failure(.code("not_two_app"))); return }
+    DispatchQueue.global(qos: .userInitiated).async {
+      let request = twoApp.directory.appendingPathComponent("request.json")
+      let deadline = Date().addingTimeInterval(45)
+      while !FileManager.default.fileExists(atPath: request.path) && Date() < deadline {
+        Thread.sleep(forTimeInterval: 0.05)
+      }
+      let outcome: Result<[String], TwoAppInputError>
+      do {
+        guard let readyAt = twoApp.readyAt else { throw TwoAppInputError.code("not_ready") }
+        let data = try readBoundedRegularFile(request, maximum: 96 * 1024, newerThan: readyAt)
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        guard let object,
+              Set(object.keys) == ["schema", "syntheticOnly", "namespace", "frames"],
+              object["schema"] as? String == "vizor.offline-ordinary-request.v1",
+              object["syntheticOnly"] as? Bool == true,
+              object["namespace"] as? String == twoApp.namespace,
+              let frames = object["frames"] as? [String],
+              (1...128).contains(frames.count), frames.allSatisfy(IOSQrFrameValidator.isValidFragment) else {
+          throw TwoAppInputError.code("invalid_request")
+        }
+        outcome = .success(frames)
+      } catch let error as TwoAppInputError { outcome = .failure(error) }
+      catch { outcome = .failure(.code("invalid_request")) }
+      DispatchQueue.main.async {
+        switch outcome {
+        case .success:
+          twoApp.state = "request_accepted"; twoApp.failure = nil; writeTwoAppResult()
+        case .failure(let failure):
+          twoApp.state = "request_rejected"; twoApp.failure = failure.value; writeTwoAppResult(); postTwoApp("request-rejected")
+        }
+        completion(outcome)
+      }
+    }
   }
 
   static func beginAddress(_ handle: String) -> (Int, String) {
@@ -174,6 +298,10 @@ enum IOSAppE2E {
     captures[index]["responses"] = responses
     if response["review"] != nil { captures[index]["final"] = response }
     writeEvidence()
+    if let twoApp, response["review"] != nil {
+      twoApp.state = "review_ready"
+      writeTwoAppResult()
+    }
   }
 
   static func recordSigningResponse(_ response: UnsafeBufferPointer<UInt8>) {
@@ -181,7 +309,116 @@ enum IOSAppE2E {
     // This public-fixture response is evidence from the real C signer. The
     // production coordinator still exclusively owns and clears its raw buffer.
     try! Data(buffer: response).write(to: signedResponse, options: [.atomic])
-    DispatchQueue.main.async { writeEvidence() }
+    let responseCount = response.count
+    let digest = SHA256.hash(data: Data(buffer: response)).map { String(format: "%02x", $0) }.joined()
+    DispatchQueue.main.async {
+      writeEvidence()
+      if let twoApp {
+        twoApp.nativeResponseBytes = responseCount
+        twoApp.nativeResponseSha256 = digest
+        twoApp.state = "native_response"
+        writeTwoAppResult()
+        beginTwoAppHandoffPolling()
+      }
+    }
+  }
+
+  private static func markTwoAppResponseVisible() {
+    guard let twoApp, twoApp.state == "native_response", twoApp.nativeResponseSha256 != nil else {
+      preconditionFailure("Two-app response visibility was signalled before native output")
+    }
+    twoApp.state = "signed_response"
+    writeTwoAppResult()
+    postTwoApp("response-visible-written")
+  }
+
+  private static func beginTwoAppHandoffPolling() {
+    guard let twoApp, !twoApp.handoffPolling, let expectedHash = twoApp.nativeResponseSha256 else { return }
+    twoApp.handoffPolling = true
+    let responseDate = Date()
+    DispatchQueue.global(qos: .userInitiated).async {
+      let handoff = twoApp.directory.appendingPathComponent("handoff-complete.json")
+      let deadline = Date().addingTimeInterval(115)
+      while !FileManager.default.fileExists(atPath: handoff.path) && Date() < deadline {
+        Thread.sleep(forTimeInterval: 0.05)
+      }
+      var failure: String?
+      do {
+        let data = try readBoundedRegularFile(handoff, maximum: 4096, newerThan: responseDate)
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        guard let object,
+              Set(object.keys) == ["schema", "syntheticOnly", "namespace", "responseSha256"],
+              object["schema"] as? String == "vizor.offline-ordinary-handoff-complete.v1",
+              object["syntheticOnly"] as? Bool == true,
+              object["namespace"] as? String == twoApp.namespace,
+              object["responseSha256"] as? String == expectedHash else {
+          throw TwoAppInputError.code("invalid_handoff")
+        }
+      } catch let error as TwoAppInputError { failure = error.value }
+      catch { failure = "invalid_handoff" }
+      DispatchQueue.main.async {
+        if let failure {
+          twoApp.state = "handoff_rejected"; twoApp.failure = failure; writeTwoAppResult(); postTwoApp("handoff-rejected")
+        } else {
+          twoApp.state = "handoff_accepted"; twoApp.failure = nil; writeTwoAppResult(); postTwoApp("handoff-accepted")
+        }
+      }
+    }
+  }
+
+  private static func completeTwoAppFlow() {
+    guard let twoApp, twoApp.state == "handoff_accepted" else {
+      preconditionFailure("Two-app completion was requested before bound handoff")
+    }
+    twoApp.state = "complete"
+    writeTwoAppResult()
+    postTwoApp("complete-written")
+  }
+
+  fileprivate enum TwoAppInputError: Error {
+    case code(String)
+    var value: String {
+      switch self { case .code(let value): return value }
+    }
+  }
+
+  private static func readBoundedRegularFile(_ url: URL, maximum: Int, newerThan minimumDate: Date) throws -> Data {
+    let descriptor = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+    guard descriptor >= 0 else { throw TwoAppInputError.code("missing_or_unsafe_file") }
+    defer { close(descriptor) }
+    var before = stat(), after = stat()
+    guard fstat(descriptor, &before) == 0, before.st_mode & S_IFMT == S_IFREG, before.st_nlink == 1,
+          before.st_size > 0, before.st_size <= maximum else { throw TwoAppInputError.code("invalid_file") }
+    let modified = Date(timeIntervalSince1970: TimeInterval(before.st_mtimespec.tv_sec)
+      + TimeInterval(before.st_mtimespec.tv_nsec) / 1_000_000_000)
+    guard modified >= minimumDate else { throw TwoAppInputError.code("stale_file") }
+    let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
+    let data = try handle.readToEnd() ?? Data()
+    guard data.count == Int(before.st_size), data.count <= maximum, fstat(descriptor, &after) == 0,
+          before.st_dev == after.st_dev, before.st_ino == after.st_ino, before.st_size == after.st_size,
+          before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec,
+          before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec else {
+      throw TwoAppInputError.code("changed_file")
+    }
+    return data
+  }
+
+  private static func writeTwoAppResult() {
+    guard let twoApp else { return }
+    var result: [String: Any] = ["schema": "seal.two-app.signer-result.v1", "syntheticOnly": true,
+      "namespace": twoApp.namespace, "state": twoApp.state, "captures": captures,
+      "protectedReads": keychain.reads, "nativeCreations": keychain.creations]
+    if let failure = twoApp.failure { result["failure"] = failure }
+    if let bytes = twoApp.nativeResponseBytes, let digest = twoApp.nativeResponseSha256 {
+      result["nativeResponse"] = ["bytes": bytes, "sha256": digest]
+    }
+    writeAtomicJSON(result, to: twoApp.directory.appendingPathComponent("result.json"))
+  }
+
+  private static func writeAtomicJSON(_ value: [String: Any], to url: URL) {
+    let data = try! JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
+    precondition(data.count <= 512 * 1024)
+    try! data.write(to: url, options: [.atomic])
   }
 
   private static func writeEvidence() {
@@ -358,7 +595,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   private let admission: IOSCameraAdmission
   private let capture: Int
   private let addressCapture: Int?
-  private let frames: [String]
+  private var frames: [String] = []
   private var closed = false
   private var started = false
   private lazy var coordinator: IOSQrFrameCoordinator = IOSQrFrameCoordinator(submit: { [weak self] frame, completion in
@@ -391,10 +628,12 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     } else {
       addressCapture = nil
       capture = IOSAppE2E.begin(handle)
-      let data = try! Data(contentsOf: Bundle.main.url(forResource: "request-frames", withExtension: "json", subdirectory: "seal-app-e2e")!)
-      precondition(data.count <= 96 * 1024)
-      frames = (try! JSONSerialization.jsonObject(with: data) as! [String: Any])["frames"] as! [String]
-      precondition((1...128).contains(frames.count) && frames.allSatisfy(IOSQrFrameValidator.isValidFragment))
+      if !ProcessInfo.processInfo.arguments.contains("--seal-two-app-e2e") {
+        let data = try! Data(contentsOf: Bundle.main.url(forResource: "request-frames", withExtension: "json", subdirectory: "seal-app-e2e")!)
+        precondition(data.count <= 96 * 1024)
+        frames = (try! JSONSerialization.jsonObject(with: data) as! [String: Any])["frames"] as! [String]
+        precondition((1...128).contains(frames.count) && frames.allSatisfy(IOSQrFrameValidator.isValidFragment))
+      }
     }
     channel = FlutterMethodChannel(name: "com.chainapsis.seal/qr-camera/\(viewId)", binaryMessenger: messenger)
     surface = UILabel(frame: frame)
@@ -408,7 +647,18 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       switch call.method {
       case "start":
         result(nil)
-        if !self.started && !self.closed { self.started = true; self.submit(0) }
+        if !self.started && !self.closed {
+          self.started = true
+          if ProcessInfo.processInfo.arguments.contains("--seal-two-app-e2e") {
+            IOSAppE2E.loadTwoAppRequest { [weak self] outcome in
+              guard let self, !self.closed else { return }
+              switch outcome {
+              case .success(let frames): self.frames = frames; self.submit(0)
+              case .failure: self.surface.text = "Dynamic request rejected. No frame was submitted."
+              }
+            }
+          } else { self.submit(0) }
+        }
       case "stop": self.stop(); result(nil)
       default: result(FlutterMethodNotImplemented)
       }
