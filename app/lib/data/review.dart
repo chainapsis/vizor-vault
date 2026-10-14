@@ -1,12 +1,65 @@
 import 'dart:convert';
 
 class TransactionReview {
-  TransactionReview.fromNative(Map<String, dynamic> response)
-    : handle = response['handle'] as String,
-      reviewHash = response['reviewHash'] as String,
-      requestDigest = response['requestDigest'] as String,
-      effectHash = response['effectHash'] as String,
-      fields = _freezeJson(response['review']) as Map<String, dynamic> {
+  factory TransactionReview.fromNative(Map<String, dynamic> response) {
+    try {
+      final multiple = response['profile'] == 'multiple_recipient_v1';
+      final expectedKeys = multiple
+          ? const {
+              'ok',
+              'profile',
+              'handle',
+              'review',
+              'reviewHash',
+              'requestDigest',
+              'effectHash',
+            }
+          : const {
+              'ok',
+              'handle',
+              'review',
+              'reviewHash',
+              'requestDigest',
+              'effectHash',
+            };
+      final handle = response['handle'];
+      final reviewHash = response['reviewHash'];
+      final requestDigest = response['requestDigest'];
+      final effectHash = response['effectHash'];
+      final fields = _freezeJson(response['review']);
+      if (response.length != expectedKeys.length ||
+          !response.keys.every(expectedKeys.contains) ||
+          response['ok'] != true ||
+          handle is! String ||
+          reviewHash is! String ||
+          requestDigest is! String ||
+          effectHash is! String ||
+          fields is! Map<String, dynamic>) {
+        throw const FormatException('Invalid native review envelope');
+      }
+      return TransactionReview._(
+        handle: handle,
+        reviewHash: reviewHash,
+        requestDigest: requestDigest,
+        effectHash: effectHash,
+        fields: fields,
+        isMultipleRecipient: multiple,
+      );
+    } on FormatException {
+      rethrow;
+    } catch (_) {
+      throw const FormatException('Invalid native review');
+    }
+  }
+
+  TransactionReview._({
+    required this.handle,
+    required this.reviewHash,
+    required this.requestDigest,
+    required this.effectHash,
+    required this.fields,
+    required this.isMultipleRecipient,
+  }) {
     if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(handle)) {
       throw const FormatException('Invalid native handle');
     }
@@ -15,87 +68,127 @@ class TransactionReview {
         throw const FormatException('Invalid native binding');
       }
     }
-    if (memo.length != 512 || memo.any((byte) => byte < 0 || byte > 255)) {
-      throw const FormatException('Invalid native memo');
-    }
     _validatePresentation();
   }
 
+  static const _ordinaryKeys = {
+    'network',
+    'account_commitment',
+    'transaction_version',
+    'consensus_branch_id',
+    'pool',
+    'inputs',
+    'external',
+    'change',
+    'fee_zat',
+    'expiry_height',
+    'action_count',
+  };
+  static const _multipleRecipientKeys = {
+    'network',
+    'account_commitment',
+    'transaction_version',
+    'consensus_branch_id',
+    'pool',
+    'inputs',
+    'recipients',
+    'change',
+    'fee_zat',
+    'recipient_total_zat',
+    'total_debit_zat',
+    'expiry_height',
+    'action_count',
+  };
+  static const maximumMoney = 2100000000000000;
+
   void _validatePresentation() {
-    const maximumMoney = 2100000000000000;
-    bool integer(Object? value, int maximum) =>
-        value is int && value >= 0 && value <= maximum;
-    bool bytes(Object? value, int length) =>
-        value is List &&
-        value.length == length &&
-        value.every((byte) => integer(byte, 255));
-    const keys = {
-      'network',
-      'account_commitment',
-      'transaction_version',
-      'consensus_branch_id',
-      'pool',
-      'inputs',
-      'external',
-      'change',
-      'fee_zat',
-      'expiry_height',
-      'action_count',
-    };
-    if (fields.length != keys.length ||
-        !fields.keys.every(keys.contains) ||
+    final expectedKeys = isMultipleRecipient
+        ? _multipleRecipientKeys
+        : _ordinaryKeys;
+    if (fields.length != expectedKeys.length ||
+        !fields.keys.every(expectedKeys.contains) ||
         fields['network'] != 'testnet' ||
         fields['pool'] != 'ironwood' ||
-        !bytes(fields['account_commitment'], 32) ||
-        fields['transaction_version'] is! int ||
+        !_bytes(fields['account_commitment'], 32) ||
         fields['transaction_version'] != 6 ||
-        fields['consensus_branch_id'] is! int ||
         fields['consensus_branch_id'] != 0x37a5165b ||
-        !integer(fields['expiry_height'], 0xffffffff) ||
-        !integer(fields['fee_zat'], maximumMoney) ||
-        fields['action_count'] is! int ||
-        fields['action_count'] != 2) {
+        !_integer(fields['expiry_height'], 0xffffffff) ||
+        !_integer(fields['fee_zat'], maximumMoney)) {
       throw const FormatException('Invalid native review');
     }
-    for (final output in [external, change]) {
-      final address = output['address'];
-      if (output.length != 6 ||
-          !output.keys.every(
-            const {
-              'action_index',
-              'address',
-              'receiver',
-              'amount_zat',
-              'memo',
-              'memo_kind',
-            }.contains,
-          ) ||
-          !integer(output['action_index'], 1) ||
-          !integer(output['amount_zat'], maximumMoney) ||
-          !bytes(output['receiver'], 43) ||
-          !bytes(output['memo'], 512) ||
-          !const {'empty', 'text', 'arbitrary'}.contains(output['memo_kind']) ||
-          address is! String ||
-          address.isEmpty ||
-          address.length > 512 ||
-          address.codeUnits.any((c) => c < 33 || c > 126)) {
-        throw const FormatException('Invalid native output');
-      }
-      final memo = (output['memo'] as List).cast<int>();
-      final empty = memo.first == 0xf6 && memo.skip(1).every((b) => b == 0);
-      final kind = empty
-          ? 'empty'
-          : memo.first <= 0xf4
-          ? 'text'
-          : 'arbitrary';
-      if (output['memo_kind'] != kind) {
-        throw const FormatException('Invalid native memo kind');
-      }
+    if (isMultipleRecipient) {
+      _validateMultipleRecipient();
+    } else {
+      _validateOrdinary();
     }
+  }
+
+  void _validateOrdinary() {
+    if (fields['action_count'] != 2) {
+      throw const FormatException('Invalid native review');
+    }
+    _validateOutput(external, maximumActionIndex: 1);
+    _validateOutput(change, maximumActionIndex: 1);
     if (external['action_index'] == change['action_index'] ||
         change['memo_kind'] != 'empty') {
       throw const FormatException('Invalid native output topology');
     }
+    final inputTotal = _validateInputs(maximumActionIndex: 1);
+    final debit = (external['amount_zat'] as int) + feeZat;
+    if (debit > maximumMoney ||
+        inputTotal > maximumMoney ||
+        inputTotal != debit + (change['amount_zat'] as int)) {
+      throw const FormatException('Invalid native value summary');
+    }
+    memoText;
+  }
+
+  void _validateMultipleRecipient() {
+    final rawRecipients = fields['recipients'];
+    if (rawRecipients is! List ||
+        rawRecipients.length < 2 ||
+        rawRecipients.length > 4 ||
+        fields['action_count'] != rawRecipients.length + 1 ||
+        !_integer(fields['recipient_total_zat'], maximumMoney) ||
+        !_integer(fields['total_debit_zat'], maximumMoney)) {
+      throw const FormatException('Invalid multiple-recipient review');
+    }
+    final actionCount = fields['action_count'] as int;
+    var computedRecipientTotal = 0;
+    final outputActions = <int>{};
+    for (var index = 0; index < rawRecipients.length; index++) {
+      final recipient = rawRecipients[index];
+      if (recipient is! Map<String, dynamic>) {
+        throw const FormatException('Invalid native output');
+      }
+      _validateOutput(recipient, maximumActionIndex: actionCount - 1);
+      if (recipient['action_index'] != index ||
+          !outputActions.add(recipient['action_index'] as int)) {
+        throw const FormatException('Invalid native output topology');
+      }
+      computedRecipientTotal += recipient['amount_zat'] as int;
+      _memoText(recipient);
+    }
+    _validateOutput(change, maximumActionIndex: actionCount - 1);
+    if (change['action_index'] != rawRecipients.length ||
+        !outputActions.add(change['action_index'] as int) ||
+        change['memo_kind'] != 'empty') {
+      throw const FormatException('Invalid native output topology');
+    }
+    final inputTotal = _validateInputs(maximumActionIndex: actionCount - 1);
+    final recipientTotal = fields['recipient_total_zat'] as int;
+    final totalDebit = fields['total_debit_zat'] as int;
+    if (computedRecipientTotal > maximumMoney ||
+        computedRecipientTotal != recipientTotal ||
+        totalDebit != recipientTotal + feeZat ||
+        totalDebit > maximumMoney ||
+        inputTotal > maximumMoney ||
+        inputTotal != totalDebit + (change['amount_zat'] as int)) {
+      throw const FormatException('Invalid native value summary');
+    }
+  }
+
+  int _validateInputs({required int maximumActionIndex}) {
     final inputs = fields['inputs'];
     if (inputs is! List || inputs.length != 1) {
       throw const FormatException('Invalid native inputs');
@@ -112,46 +205,98 @@ class TransactionReview {
               'randomized_key',
             }.contains,
           ) ||
-          !integer(input['action_index'], 1) ||
-          !integer(input['value_zat'], maximumMoney) ||
-          !bytes(input['nullifier'], 32) ||
-          !bytes(input['randomized_key'], 32)) {
-        throw const FormatException('Invalid native input');
+          !_integer(input['action_index'], maximumActionIndex) ||
+          !_integer(input['value_zat'], maximumMoney) ||
+          !_bytes(input['nullifier'], 32) ||
+          !_bytes(input['randomized_key'], 32)) {
+        throw const FormatException('Invalid native inputs');
       }
       total += input['value_zat'] as int;
     }
-    final debit = (external['amount_zat'] as int) + (fields['fee_zat'] as int);
-    if (debit > maximumMoney ||
-        total > maximumMoney ||
-        total != debit + (change['amount_zat'] as int)) {
-      throw const FormatException('Invalid native value summary');
-    }
-    // Reject malformed text before a widget tries to render the memo.
-    memoText;
+    return total;
   }
+
+  static void _validateOutput(
+    Map<String, dynamic> output, {
+    required int maximumActionIndex,
+  }) {
+    final address = output['address'];
+    if (output.length != 6 ||
+        !output.keys.every(
+          const {
+            'action_index',
+            'address',
+            'receiver',
+            'amount_zat',
+            'memo',
+            'memo_kind',
+          }.contains,
+        ) ||
+        !_integer(output['action_index'], maximumActionIndex) ||
+        !_integer(output['amount_zat'], maximumMoney) ||
+        !_bytes(output['receiver'], 43) ||
+        !_bytes(output['memo'], 512) ||
+        !const {'empty', 'text', 'arbitrary'}.contains(output['memo_kind']) ||
+        address is! String ||
+        address.isEmpty ||
+        address.length > 512 ||
+        address.codeUnits.any((codeUnit) => codeUnit < 33 || codeUnit > 126)) {
+      throw const FormatException('Invalid native output');
+    }
+    final memo = (output['memo'] as List).cast<int>();
+    final empty = memo.first == 0xf6 && memo.skip(1).every((byte) => byte == 0);
+    final kind = empty
+        ? 'empty'
+        : memo.first <= 0xf4
+        ? 'text'
+        : 'arbitrary';
+    if (output['memo_kind'] != kind) {
+      throw const FormatException('Invalid native memo kind');
+    }
+  }
+
+  static bool _integer(Object? value, int maximum) =>
+      value is int && value >= 0 && value <= maximum;
+  static bool _bytes(Object? value, int length) =>
+      value is List &&
+      value.length == length &&
+      value.every((byte) => _integer(byte, 255));
 
   final String handle;
   final String reviewHash;
   final String requestDigest;
   final String effectHash;
   final Map<String, dynamic> fields;
+  final bool isMultipleRecipient;
 
+  int get feeZat => fields['fee_zat'] as int;
   Map<String, dynamic> get external =>
       fields['external'] as Map<String, dynamic>;
+  List<Map<String, dynamic>> get recipients => List.unmodifiable(
+    (fields['recipients'] as List).cast<Map<String, dynamic>>(),
+  );
   Map<String, dynamic> get change => fields['change'] as Map<String, dynamic>;
-  List<int> get memo =>
-      List<int>.unmodifiable((external['memo'] as List<dynamic>).cast<int>());
-  String get memoHex =>
-      memo.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
-  String get memoText {
-    if (external['memo_kind'] == 'empty') return 'Empty memo';
-    if (external['memo_kind'] != 'text') return 'Binary memo';
-    final bytes = memo.toList();
-    while (bytes.isNotEmpty && bytes.last == 0) {
-      bytes.removeLast();
-    }
-    return escapeControls(utf8.decode(bytes));
+  int get recipientTotalZat => fields['recipient_total_zat'] as int;
+  int get totalDebitZat => fields['total_debit_zat'] as int;
+  List<int> get memo => _memo(external);
+  String get memoHex => _memoHex(external);
+  String get memoText => _memoText(external);
+  String recipientMemoHex(int index) => _memoHex(recipients[index]);
+  String recipientMemoText(int index) => _memoText(recipients[index]);
+}
+
+List<int> _memo(Map<String, dynamic> output) =>
+    List<int>.unmodifiable((output['memo'] as List<dynamic>).cast<int>());
+String _memoHex(Map<String, dynamic> output) =>
+    _memo(output).map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+String _memoText(Map<String, dynamic> output) {
+  if (output['memo_kind'] == 'empty') return 'Empty memo';
+  if (output['memo_kind'] != 'text') return 'Binary memo';
+  final bytes = _memo(output).toList();
+  while (bytes.isNotEmpty && bytes.last == 0) {
+    bytes.removeLast();
   }
+  return escapeControls(utf8.decode(bytes));
 }
 
 Object? _freezeJson(Object? value) {
