@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +17,50 @@ RUNNER = runpy.run_path(str(ROOT / "scripts/verify-expanded-one-app.py"))
 
 
 class ExpandedOneAppRunnerTests(unittest.TestCase):
+    def test_response_capture_resolves_the_current_container_after_deployment(self):
+        capture = RUNNER["capture_current_ios_response"]
+        with tempfile.TemporaryDirectory(prefix="seal-response-container-") as temporary:
+            root = Path(temporary)
+            old = root / "old/Documents"
+            current = root / "current/Documents"
+            old.mkdir(parents=True)
+            current.mkdir(parents=True)
+            name = "seal-app-e2e-signed-response.cbor"
+            (old / name).write_bytes(b"stale response")
+            (current / name).write_bytes(b"fresh synthetic response")
+            calls = []
+            def resolve(arguments):
+                calls.append(arguments)
+                return str(current.parent)
+            with patch.dict(capture.__globals__, command=resolve):
+                receipt = capture("owned-simulator", root / "captured.cbor")
+            self.assertEqual((root / "captured.cbor").read_bytes(), b"fresh synthetic response")
+            self.assertEqual(receipt["dataContainer"], str(current.parent))
+            self.assertEqual(calls, [["xcrun", "simctl", "get_app_container", "owned-simulator",
+                                      RUNNER["PACKAGE"], "data"]])
+            self.assertEqual((old / name).read_bytes(), b"stale response")
+
+    def test_response_capture_rejects_oversized_or_symlink_input(self):
+        capture = RUNNER["capture_current_ios_response"]
+        with tempfile.TemporaryDirectory(prefix="seal-response-bound-") as temporary:
+            root = Path(temporary)
+            documents = root / "Documents"
+            documents.mkdir()
+            source = documents / "seal-app-e2e-signed-response.cbor"
+            destination = root / "captured.cbor"
+            with patch.dict(capture.__globals__, command=lambda _: str(root)):
+                source.write_bytes(b"x" * 1537)
+                with self.assertRaisesRegex(RuntimeError, "bounded expanded"):
+                    capture("owned-simulator", destination)
+                self.assertFalse(destination.exists())
+                source.unlink()
+                target = root / "borrowed.cbor"
+                target.write_bytes(b"synthetic response")
+                source.symlink_to(target)
+                with self.assertRaises(OSError):
+                    capture("owned-simulator", destination)
+                self.assertFalse(destination.exists())
+
     def test_profile_manifest_keeps_the_native_test_product_root(self):
         with tempfile.TemporaryDirectory(prefix="seal-xctestrun-root-") as temporary:
             products = Path(temporary) / "build/Build/Products"

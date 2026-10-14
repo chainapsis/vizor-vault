@@ -94,6 +94,21 @@ def write_profile_test_manifest(base_test_run: Path, profile: str) -> Path:
     return selected
 
 
+def capture_current_ios_response(simulator: str, destination: Path):
+    data = Path(command(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "data"]))
+    source = data / "Documents/seal-app-e2e-signed-response.cbor"
+    descriptor = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not 1 <= info.st_size <= 1536:
+            raise RuntimeError("Missing bounded expanded iOS response")
+        payload = stream.read(1537)
+    if not 1 <= len(payload) <= 1536:
+        raise RuntimeError("Missing bounded expanded iOS response")
+    destination.write_bytes(payload)
+    return {"dataContainer": str(data), "bytes": len(payload), "sha256": digest(destination)}
+
+
 def source_identity():
     names = command([
         "git", "ls-files", "-z", "-c", "-o", "--exclude-standard", "--",
@@ -446,15 +461,14 @@ class ExpandedOneAppRun:
         tests = json.loads(command(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", result]))
         test_identifier_url = verify_ios_test_result(summary, tests, simulator)
         response = self.output / "response.cbor"
-        if not response_source.is_file() or not 1 <= response_source.stat().st_size <= 1536:
-            raise RuntimeError("Missing bounded expanded iOS response")
-        shutil.copyfile(response_source, response)
+        response_capture = capture_current_ios_response(simulator, response)
         attachments = self.output / "attachments"
+        prefix = self.definition["attachment_prefix"] + "-signed-response-frame-"
         command(["xcrun", "xcresulttool", "export", "attachments", "--path", result,
-                 "--test-id", test_identifier_url, "--output-path", attachments], timeout=180)
+                 "--test-id", test_identifier_url, "--filter", prefix + "*",
+                 "--output-path", attachments], timeout=180)
         manifest = bounded_json(attachments / "manifest.json", 256 * 1024)
         records = [entry for group in manifest for entry in group.get("attachments", [])]
-        prefix = self.definition["attachment_prefix"] + "-signed-response-frame-"
         selected = select_ios_screenshot_attachments(records, prefix)
         screenshots = []
         for index, entry in selected:
@@ -472,6 +486,7 @@ class ExpandedOneAppRun:
         return {"device": {"simulator": simulator}, "artifacts": {"appHashes": expected_app,
                 "testRunnerHashes": expected_runner, "testRunSha256": test_run_hash},
                 "xcresult": str(result.relative_to(ROOT)), "responseSha256": digest(response),
+                "responseCapture": response_capture,
                 "responseScreenshots": [digest(path) for path in screenshots],
                 "decodedFrames": str(merged.relative_to(ROOT)), "hostVerification": verification,
                 "result": {"passedTests": 1, "failedTests": 0, "lockedHomeAfterAck": True}}
