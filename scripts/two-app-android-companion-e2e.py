@@ -24,6 +24,7 @@ COMPANION_BUNDLE = "com.keplr.vizor"
 TEST = "RunnerAppUITests/AppFlowUITests/testNativeRecoveryAccountSigningAndReceiveAddressOwnership"
 FIXTURE_TEST = "wallet::sync::offline_app_fixture::export_public_wallet_and_serve_loopback_lightwalletd"
 OWNER = "01a12dcd-51a3-7272-ae10-76b0e3f9cfe6"
+CLI_DIAGNOSTIC_LIMIT = 4096
 
 
 def companion_build_command(defines: list[str]) -> list[str]:
@@ -197,6 +198,32 @@ def validate_marker_pid(value: dict, pidof_output: str) -> int:
     return pid
 
 
+def bounded_cli_stream(value: str | bytes | None) -> dict:
+    if value is None:
+        data = b""
+    elif isinstance(value, bytes):
+        data = value
+    else:
+        data = value.encode("utf-8")
+    bounded = data[:CLI_DIAGNOSTIC_LIMIT]
+    return {
+        "bytes": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "truncated": len(data) > len(bounded),
+        "text": bounded.decode("utf-8", errors="replace"),
+    }
+
+
+def cli_failure_evidence(
+    return_code: int, stdout: str | bytes | None, stderr: str | bytes | None
+) -> dict:
+    return {
+        "returnCode": return_code,
+        "stdout": bounded_cli_stream(stdout),
+        "stderr": bounded_cli_stream(stderr),
+    }
+
+
 def android_private_read_is_pending(
     stderr: bytes, package: str, remote: str
 ) -> bool:
@@ -360,13 +387,101 @@ class Run:
         try:
             stdout, stderr = child.communicate(timeout=timeout)
         except subprocess.TimeoutExpired as error:
-            terminate_owned_process_group(child, pgid)
+            cleanup = terminate_owned_process_group(child, pgid)
+            if Path(str(command[0])).name == "adb":
+                self.report.setdefault("adbCaptureFailures", []).append(
+                    {
+                        "command": [str(item) for item in command],
+                        "timedOut": True,
+                        "timeoutSeconds": timeout,
+                        **cli_failure_evidence(
+                            cleanup["exitCode"]
+                            if cleanup["exitCode"] is not None
+                            else -1,
+                            error.stdout,
+                            error.stderr,
+                        ),
+                    }
+                )
+                self.save()
             raise RuntimeError(f"{Path(str(command[0])).name} capture timed out") from error
         if child.returncode:
-            raise subprocess.CalledProcessError(
+            error = subprocess.CalledProcessError(
                 child.returncode, command, output=stdout, stderr=stderr
             )
+            if Path(str(command[0])).name == "adb":
+                self.report.setdefault("adbCaptureFailures", []).append(
+                    {
+                        "command": [str(item) for item in command],
+                        **cli_failure_evidence(child.returncode, stdout, stderr),
+                    }
+                )
+                self.save()
+            raise error
         return stdout.strip()
+
+    def run_cli(self, name, command, cwd=ROOT, environment=None, timeout=900):
+        print(name, flush=True)
+        child, pgid = self.spawn_owned(
+            command,
+            cwd=cwd,
+            environment=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            stdout, stderr = child.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            cleanup = terminate_owned_process_group(child, pgid)
+            evidence = cli_failure_evidence(
+                cleanup["exitCode"] if cleanup["exitCode"] is not None else -1,
+                error.stdout,
+                error.stderr,
+            )
+            entry = {
+                "name": name,
+                "command": [str(item) for item in command],
+                "exitCode": cleanup["exitCode"],
+                "timedOut": True,
+                "timeoutSeconds": timeout,
+                "ownedGroupCleanup": cleanup,
+                **evidence,
+            }
+            self.report["commands"].append(entry)
+            message = f"{name} timed out after {timeout} seconds; owned process group drained"
+            self.report.update(status="fail", error=message)
+            self.save()
+            raise RuntimeError(message) from error
+        residual_cleanup = None
+        if owned_group_alive(pgid):
+            residual_cleanup = terminate_owned_process_group(child, pgid)
+        entry = {
+            "name": name,
+            "command": [str(item) for item in command],
+            "exitCode": child.returncode,
+            "timedOut": False,
+            "ownedGroupCleanup": residual_cleanup,
+        }
+        if child.returncode or residual_cleanup is not None:
+            entry.update(cli_failure_evidence(child.returncode, stdout, stderr))
+        self.report["commands"].append(entry)
+        self.save()
+        if child.returncode:
+            raise RuntimeError(f"{name} failed with separated CLI diagnostics")
+        if residual_cleanup is not None:
+            raise RuntimeError(f"{name} exited while its owned descendants were still running")
+
+    def persist_companion_acquisition(self, ownership, pid, selected_app):
+        evidence = {
+            **ownership,
+            "pid": pid,
+            "selectedPath": str(selected_app),
+            "selectedSha256": digest(selected_app),
+        }
+        self.report["companionAcquisition"] = evidence
+        self.save()
+        return evidence
 
     def run(self, name, command, cwd=ROOT, environment=None, timeout=900):
         print(name, flush=True)
@@ -733,18 +848,20 @@ class Run:
             raise RuntimeError("Selected Android APK package differs from its owned identity")
         ownership = self.current_companion_ownership()
         self.owned_companion = ownership
+        acquisition = self.persist_companion_acquisition(
+            ownership, companion_pid, selected_app
+        )
         installed_app = self.output / "installed-companion.apk"
-        self.run(
+        self.run_cli(
             "pull-installed-companion",
             self.adb_target + ["pull", ownership["appRemotePath"], installed_app],
         )
         app_hash = validate_artifact_bytes(selected_app, installed_app)
-        if ownership["appSha256"] != app_hash:
+        if ownership["appSha256"] != app_hash or acquisition["selectedSha256"] != app_hash:
             raise RuntimeError("Selected Android APK identity differs on the device")
         self.report["companionArtifact"] = {
-            **ownership,
-            "pid": companion_pid,
-            "selectedPath": str(selected_app),
+            **acquisition,
+            "installedSha256": app_hash,
         }
         self.write_android("wallet.db", (fixture_root / "wallet.db").read_bytes())
         self.write_android("fixture-manifest.json", fixture_manifest.read_bytes())
@@ -947,6 +1064,9 @@ class Run:
                         "forceStopExitCode": stopped.returncode,
                     }
                     if stopped.returncode:
+                        self.report["companionCleanup"]["failure"] = cli_failure_evidence(
+                            stopped.returncode, stopped.stdout, stopped.stderr
+                        )
                         cleanup_errors.append("owned companion force-stop failed")
                 else:
                     self.report["companionCleanup"] = {
@@ -955,6 +1075,17 @@ class Run:
                         "forceStopExitCode": None,
                     }
                     cleanup_errors.append("owned companion identity changed before cleanup")
+            except subprocess.CalledProcessError as error:
+                self.report["companionCleanup"] = {
+                    "package": self.companion_package,
+                    "ownershipRechecked": False,
+                    "forceStopExitCode": None,
+                    "error": str(error),
+                    "failure": cli_failure_evidence(
+                        error.returncode, error.output, error.stderr
+                    ),
+                }
+                cleanup_errors.append("owned companion cleanup could not be verified")
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                 self.report["companionCleanup"] = {
                     "package": self.companion_package,
@@ -972,8 +1103,8 @@ class Run:
                 removed = subprocess.run(
                     [str(item) for item in self.adb_target]
                     + ["reverse", "--remove", f"tcp:{verified['port']}"],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
                     timeout=10,
                 )
                 self.report["reverseCleanup"] = {
@@ -982,7 +1113,21 @@ class Run:
                     "retained": removed.returncode != 0,
                 }
                 if removed.returncode:
+                    self.report["reverseCleanup"]["failure"] = cli_failure_evidence(
+                        removed.returncode, removed.stdout, removed.stderr
+                    )
                     cleanup_errors.append("owned reverse removal failed")
+            except subprocess.CalledProcessError as error:
+                self.report["reverseCleanup"] = {
+                    **self.reverse_owner,
+                    "removed": False,
+                    "retained": True,
+                    "error": str(error),
+                    "failure": cli_failure_evidence(
+                        error.returncode, error.output, error.stderr
+                    ),
+                }
+                cleanup_errors.append("owned reverse cleanup could not be verified")
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                 self.report["reverseCleanup"] = {
                     **self.reverse_owner,

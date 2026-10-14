@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import time
@@ -207,6 +209,59 @@ class AndroidCompanionContractTest(unittest.TestCase):
             with self.subTest(value=value, pidof=pidof), self.assertRaises(RuntimeError):
                 MODULE.validate_marker_pid(value, pidof)
 
+    def test_pull_failure_preserves_diagnostics_after_acquisition_proof(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            selected = root / "selected.apk"
+            selected.write_bytes(b"selected synthetic apk")
+            fake_adb = root / "adb"
+            fake_adb.write_text(
+                f"#!{sys.executable}\n"
+                "import os,sys\n"
+                "os.write(1,b'pull stdout')\n"
+                "os.write(2,b'pull stderr')\n"
+                "raise SystemExit(7)\n"
+            )
+            fake_adb.chmod(0o755)
+
+            active = object.__new__(MODULE.Run)
+            active.environment = dict(os.environ)
+            active.report = {"status": "incomplete", "commands": []}
+            snapshots = []
+            active.save = lambda: snapshots.append(
+                json.loads(json.dumps(active.report))
+            )
+            ownership = {
+                "serial": self.emulator,
+                "package": self.package,
+                "appRemotePath": "/data/app/owned/base.apk",
+                "appSha256": "ab" * 32,
+            }
+            acquisition = active.persist_companion_acquisition(
+                ownership, 4172, selected
+            )
+            self.assertEqual(snapshots[0]["companionAcquisition"], acquisition)
+            self.assertEqual(acquisition["selectedSha256"], MODULE.digest(selected))
+            self.assertEqual(acquisition["pid"], 4172)
+
+            with self.assertRaisesRegex(RuntimeError, "separated CLI diagnostics"):
+                active.run_cli(
+                    "pull-installed-companion",
+                    [fake_adb, "-s", self.emulator, "pull", "/remote.apk", root / "copy.apk"],
+                )
+            failure = active.report["commands"][-1]
+            self.assertEqual(failure["returnCode"], 7)
+            self.assertEqual(failure["stdout"]["text"], "pull stdout")
+            self.assertEqual(failure["stderr"]["text"], "pull stderr")
+            self.assertEqual(snapshots[0]["commands"], [])
+
+            with self.assertRaises(subprocess.CalledProcessError):
+                active.capture([fake_adb, "get-serialno"])
+            capture = active.report["adbCaptureFailures"][-1]
+            self.assertEqual(capture["returnCode"], 7)
+            self.assertEqual(capture["stdout"]["text"], "pull stdout")
+            self.assertEqual(capture["stderr"]["text"], "pull stderr")
+
     def test_android_private_read_uses_binary_no_pty_shell_contract(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -301,6 +356,36 @@ class AndroidCompanionContractTest(unittest.TestCase):
             changed[key] = value
             with self.subTest(key=key):
                 self.assertFalse(MODULE.cleanup_ownership_matches(expected, changed))
+
+    def test_cleanup_preserves_separated_capture_failure(self):
+        active = object.__new__(MODULE.Run)
+        active.fixture_stop = None
+        active.children = []
+        active.owned_companion = {
+            "serial": self.emulator,
+            "package": self.package,
+            "appRemotePath": "/data/app/owned/base.apk",
+            "appSha256": "ab" * 32,
+        }
+        active.reverse_owner = None
+        active.companion_package = self.package
+        active.report = {"status": "pass"}
+        active.current_companion_ownership = lambda: (_ for _ in ()).throw(
+            subprocess.CalledProcessError(
+                9,
+                ["adb", "shell", "pm", "path", self.package],
+                output="pm stdout",
+                stderr="pm stderr",
+            )
+        )
+        active.save = lambda: None
+
+        with self.assertRaises(RuntimeError):
+            active.close()
+        failure = active.report["companionCleanup"]["failure"]
+        self.assertEqual(failure["returnCode"], 9)
+        self.assertEqual(failure["stdout"]["text"], "pm stdout")
+        self.assertEqual(failure["stderr"]["text"], "pm stderr")
 
     def test_flutter_result_and_cleanup_failure_are_bound_to_report_status(self):
         MODULE.validate_flutter_test_log(
