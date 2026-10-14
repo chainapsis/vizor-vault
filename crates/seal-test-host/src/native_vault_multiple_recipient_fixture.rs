@@ -19,6 +19,7 @@ use serde_json::json;
 use crate::{
     finalization::verify_and_finalize,
     fixture::{SYNTHETIC_VAULT_SEED, build_multiple_recipient_vault_fixture_for_seed, sha256},
+    read_captured_response,
 };
 
 const REQUEST_ID: [u8; 32] = [0x71; 32];
@@ -157,11 +158,7 @@ pub fn verify_captured_response(fixture_directory: &Path, response_path: &Path) 
     else {
         anyhow::bail!("fixture request is invalid")
     };
-    let response_bytes = fs::read(response_path)?;
-    ensure!(
-        response_bytes.len() <= 1536,
-        "response exceeds mobile display bound"
-    );
+    let response_bytes = read_captured_response(response_path)?;
     let Message::SigningResponse(response) = Message::decode(&response_bytes)? else {
         anyhow::bail!("captured message is not a signing response")
     };
@@ -233,11 +230,7 @@ pub fn verify_dynamic_captured_response(
     let Some(Message::SigningRequest(request)) = request_message else {
         anyhow::bail!("captured request is incomplete or has the wrong message kind")
     };
-    let response_bytes = fs::read(response_path)?;
-    ensure!(
-        response_bytes.len() <= 1536,
-        "response exceeds mobile display bound"
-    );
+    let response_bytes = read_captured_response(response_path)?;
     let Message::SigningResponse(response) = Message::decode(&response_bytes)? else {
         anyhow::bail!("captured message is not a signing response")
     };

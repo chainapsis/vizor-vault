@@ -1,4 +1,4 @@
-use std::{fs, time::Duration};
+use std::{fs, path::Path, time::Duration};
 
 use seal_protocol::{Message, ReceiveStatus, UrReassembler};
 use seal_test_host::{
@@ -92,4 +92,15 @@ fn public_native_vault_batch_finalizes_every_original_pczt_as_one_complete_set()
     )
     .unwrap();
     assert!(verify_captured_response(&destination, &incomplete_path).is_err());
+}
+
+#[test]
+fn captured_batch_verifier_rejects_files_over_the_mobile_display_bound() {
+    let fixture = Path::new("../seal-mobile/test-fixtures/independent-batch-native-vault");
+    let temporary = tempfile::tempdir().unwrap();
+    let response = temporary.path().join("oversized-response.cbor");
+    fs::write(&response, vec![0; 1_537]).unwrap();
+
+    let error = verify_captured_response(fixture, &response).unwrap_err();
+    assert_eq!(error.to_string(), "response exceeds mobile display bound");
 }

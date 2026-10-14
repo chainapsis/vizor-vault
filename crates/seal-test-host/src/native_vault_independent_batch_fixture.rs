@@ -12,6 +12,7 @@ use crate::{
     independent_batch_fixture::{
         sign_independent_batch_fixture_for_seed, verify_and_finalize_independent_batch,
     },
+    read_captured_response,
 };
 
 const FRAGMENT_DATA_BYTES: usize = 250;
@@ -139,11 +140,7 @@ pub fn verify_captured_response(fixture_directory: &Path, response_path: &Path) 
     else {
         anyhow::bail!("fixture request is invalid")
     };
-    let response_bytes = fs::read(response_path)?;
-    ensure!(
-        response_bytes.len() <= 1536,
-        "response exceeds mobile display bound"
-    );
+    let response_bytes = read_captured_response(response_path)?;
     let Message::IndependentBatchResponse(response) = Message::decode(&response_bytes)? else {
         anyhow::bail!("captured message is not an independent batch response")
     };

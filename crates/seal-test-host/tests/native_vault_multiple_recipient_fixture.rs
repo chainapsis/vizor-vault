@@ -1,4 +1,4 @@
-use std::fs;
+use std::{fs, path::Path};
 
 use seal_core::{
     AccountContext,
@@ -8,7 +8,8 @@ use seal_protocol::{Message, UrReassembler};
 use seal_test_host::{
     finalization::verify_and_finalize,
     native_vault_multiple_recipient_fixture::{
-        verify_dynamic_captured_response, write_public_native_vault_fixture,
+        verify_captured_response, verify_dynamic_captured_response,
+        write_public_native_vault_fixture,
     },
 };
 use zcash_primitives::transaction::Transaction;
@@ -125,4 +126,32 @@ fn public_native_vault_fixture_matches_account_and_finalizes_its_original_pczt()
         decoded.unwrap().encode().unwrap(),
         Message::SigningRequest(request).encode().unwrap()
     );
+}
+
+#[test]
+fn captured_response_verifiers_reject_files_over_the_mobile_display_bound() {
+    let fixture = Path::new("../seal-mobile/test-fixtures/multiple-recipient-native-vault");
+    let temporary = tempfile::tempdir().unwrap();
+    let response = temporary.path().join("oversized-response.cbor");
+    fs::write(&response, vec![0; 1_537]).unwrap();
+
+    let error = verify_captured_response(fixture, &response).unwrap_err();
+    assert_eq!(error.to_string(), "response exceeds mobile display bound");
+
+    let proof = fs::read(fixture.join("proven.pczt")).unwrap();
+    let mut proof_batch = b"VLB1".to_vec();
+    proof_batch.extend_from_slice(&1u32.to_le_bytes());
+    proof_batch.extend_from_slice(&(proof.len() as u32).to_le_bytes());
+    proof_batch.extend_from_slice(&proof);
+    let proof_batch_path = temporary.path().join("proof-pczt-batch.bin");
+    fs::write(&proof_batch_path, proof_batch).unwrap();
+
+    let error = verify_dynamic_captured_response(
+        &fixture.join("account-export.cbor"),
+        &fixture.join("request-frames.json"),
+        &proof_batch_path,
+        &response,
+    )
+    .unwrap_err();
+    assert_eq!(error.to_string(), "response exceeds mobile display bound");
 }
