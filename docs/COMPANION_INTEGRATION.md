@@ -2,7 +2,7 @@
 
 Vizor companion implementation lives in the complete private repository [chainapsis/vizor-wallet-offline-companion](https://github.com/chainapsis/vizor-wallet-offline-companion). It retains the original source history and all companion changes. Work directly in this repository and commit normal verifiable units. Patch injection is no longer a source delivery or reproduction step.
 
-The companion implements independent account admission, owned UR sessions, atomic account/binding storage, Flutter onboarding/bootstrap recovery, an isolated iOS import/restart lane and native ordinary signing ownership. The native verification scope is `native-ordinary-proposal-ownership-and-original-pczt-verification`. Application transaction routing, durable submission/reconciliation, complete app E2E and physical acceptance remain incomplete.
+The companion implements independent account admission, owned UR sessions, atomic account/binding storage, Flutter onboarding/bootstrap recovery, an isolated iOS import/restart lane and native ordinary signing ownership with atomic signed checkpoint and read-only process restart recovery. The native verification scope is `native-ordinary-durable-checkpoint-and-original-pczt-verification`. Application transaction routing, durable submission/reconciliation, complete app E2E and physical acceptance remain incomplete.
 
 ## Source storage and confidentiality
 
@@ -24,13 +24,51 @@ The strict schema-2 `pairing.toml` pins the private repository and branch, exact
 
 The verifier runs directly against the clean, committed private companion checkout. It never applies patches, changes its refs or source, or reads/writes the original public checkout. Before and after testing it verifies the exact commit/tree, preserved source-history ancestry, sole private fetch/push URL, development branch, owned Git objects and installed guard. Dirty source, unexpected remotes, shared objects, symlinks or guard tampering fail. A separate remote-free assembly pins the canonical PoC; only this independent PoC source is copied for testing.
 
-The required bounded lane executes 480 unit/integration tests: 20 canonical protocol, 22 host, 14 canonical core, 42 named account/ordinary validation, 16 named native ordinary owner, 26 Keystone, 46 account-key, 54 voting API, 8 voting-session, 22 Gift Card input, 13 shared sync, 15 proposal-lock recovery, 29 PCZT, 106 send, 13 mined recovery, 14 vendored core and 20 vendored protocol cases. Both core copies additionally require their one-use compile-failure doc test. The send lane explicitly includes its ordinarily ignored construction regression; no required case may fail or be skipped. Zero tests cannot pass. Both public account vectors must regenerate byte for byte against the canonical envelopes and private companion copy.
+The required bounded lane executes 508 unit/integration tests: 20 canonical protocol, 22 host, 14 canonical core, 42 named account/ordinary validation, 25 named native ordinary owner/checkpoint, 26 Keystone, 46 account-key, 54 voting API, 8 voting-session, 22 Gift Card input, 13 shared sync, 15 proposal-lock recovery, 29 PCZT, 106 send, 19 signed-outbox family/checkpoint, 13 mined recovery, 14 vendored core and 20 vendored protocol cases. Both core copies additionally require their one-use compile-failure doc test. The send lane explicitly includes its ordinarily ignored construction regression; no required case may fail or be skipped. Zero tests cannot pass. Both public account vectors must regenerate byte for byte against the canonical envelopes and private companion copy.
 
 The companion vendors canonical validation/protocol sources and ordinary public vectors at the paired PoC revision. `PROVENANCE.json` records every original/output hash and the only permitted transform: expanding five workspace package fields in two manifests. Immutable Git objects, exact inventory/bytes, regular filesystem entries and the actual production Cargo graph are checked before and after execution. The graph retains the wallet root/workspace/resolver, root-only default member, unconditional local validation dependencies, no privileged active/dormant features and one pinned PCZT Git source. Production cannot enable `native-vault` or `test-authorization` or include the fixture-only host/mobile packages. Existing online proof/finalization features remain separate from the validation boundary; release attribution and distribution acceptance remain outstanding.
 
 Atomic receipts record the full-source model, exact companion/PoC revisions and trees, manifest/verifier/compiler hashes, commands, actual required test names and hashed logs, independently regenerated vectors, source preservation and guards. Cargo metadata stdout and diagnostic stderr have separate files and hashes. Compiler/configuration drift and source or manifest mutation fail the run. Records remain in ignored `artifacts/`; ignored goal/review notes are never verification inputs.
 
-Default runs use new build targets. Explicit `--reuse-cache` records use of private ignored caches and is not a source-only rebuild claim. Cargo offline dependency resolution is not an OS process network sandbox. Flutter/app lanes run separately. A native pass establishes the bounded owner/review/QR/proof behavior, not application lifecycle wiring, durable submission, a completed audit or physical acceptance.
+Default runs use new build targets. Explicit `--reuse-cache` records use of private ignored caches and is not a source-only rebuild claim. Cargo offline dependency resolution is not an OS process network sandbox. Flutter/app lanes run separately. A native pass establishes the bounded owner/review/QR/proof/checkpoint/restart behavior, not application lifecycle wiring, durable submission, a completed audit or physical acceptance.
+
+## Durable ordinary checkpoint
+
+Only the native ordinary operation UUID enters checkpoint admission. The native
+owner supplies the original verified PCZT, matching signatures, proposal input
+owner, network, account and verified account commitment. No app-facing family,
+payload or account selector grants signing or submission authority.
+
+The wallet writer serializes checkpoint against cancellation and account
+mutation. The exact proposal-time database identity is checked before raw
+existing-only SQLite open, again before WAL/configuration, and at final native
+admission. One transaction inserts the signed operation and transfers the input
+reservation from session to durable signed ownership. SQL insertion, ownership
+transfer and COMMIT failures roll back together and retain the same verified
+material for retry within its original monotonic deadline. Expiry, clock
+rollback, revocation or shutdown at final admission prevents commit.
+
+The shared signed-operation table distinguishes fixed Ledger and Offline signer
+families. Existing Ledger queries, broadcast, ACK and outcome/failure mutations
+cannot adopt Offline rows. Both deployed fourteen-column Ledger schemas migrate
+by explicit column copy with Ledger defaults and unchanged payload/result bytes.
+An Offline row requires ordinary send semantics, no external reference, and
+32-byte native account/transaction bindings. Operation IDs remain unique across
+families within each network.
+
+After commit, transient close never unlocks durable inputs. Repeating a live
+token resolves the current durable metadata, including after the original signing
+deadline. Read-only restart recovery re-derives the authoritative account binding;
+it does not require the lost process owner or create a new signing authorization.
+Account deletion independently refuses both signed-pending and result-pending
+Offline rows before library deletion within the same transaction.
+
+This checkpoint does not enable Offline broadcast, result acknowledgement,
+application routes or reset/account-switch/navigation/background drains. Those
+must own accepted submission through durable result adoption and ACK before the
+ordinary transaction capability can open. Existing Ledger clean-send behavior is
+preserved; the future Offline submission path must retain successful results
+until acknowledged.
 
 ## Account and protocol boundary
 
@@ -109,7 +147,7 @@ Sixteen native owner regressions use real SQLite and scanned public synthetic no
 
 Stored request/response/proven buffers and cached primary QR strings are zeroizing. QR encoding, decoded protocol objects and returned frames still create temporary ordinary-heap copies of recipient/amount/memo metadata; no spending secret is present. This residual belongs in the full privacy audit, and these tests do not claim complete allocator/caller erasure.
 
-The native owner grants no application availability or durable submission capability. Global Offline operation gates remain closed. A dedicated application path must wire exact lifecycle drains and atomically hand verified PCZT material into durable checkpoint/submission/result reconciliation before transaction execution is accepted. Expanded profiles remain unavailable.
+The native owner grants no application availability or durable submission capability. Global Offline operation gates remain closed. A dedicated application path must wire exact lifecycle drains, use the native atomic checkpoint and complete durable submission/result reconciliation before transaction execution is accepted. Expanded profiles remain unavailable.
 
 The separate Flutter lane requires the pinned Flutter SDK and cached locked dependencies. Run `fvm flutter pub get --offline` and `fvm flutter analyze --no-pub`, then the account model/bootstrap/recovery, send, payment-link, migration, swap and voting regressions. Every mobile-targeted test invocation uses `--tags mobile --run-skipped --dart-define=VIZOR_FORM_FACTOR=mobile`. Source checks and widget tests do not establish camera, simulator app flows or physical acceptance.
 
