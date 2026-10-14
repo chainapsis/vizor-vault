@@ -15,6 +15,26 @@ import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.UUID
 
+internal enum class TwoAppSigningProfile(
+    val wireId: String?,
+    val requestSchema: String,
+    val readySchema: String,
+    val handoffSchema: String,
+) {
+    ORDINARY(
+        null,
+        "vizor.offline-ordinary-request.v1",
+        "vizor.offline-ordinary-signer-ready.v1",
+        "vizor.offline-ordinary-handoff-complete.v1",
+    ),
+    MULTIPLE_RECIPIENT(
+        "multiple_recipient_v1",
+        "vizor.offline-multiple-recipient-request.v1",
+        "vizor.offline-multiple-recipient-signer-ready.v1",
+        "vizor.offline-multiple-recipient-handoff-complete.v1",
+    ),
+}
+
 internal data class TwoAppRequest(val frames: List<String>)
 
 internal class TwoAppResultLifecycle {
@@ -43,6 +63,7 @@ internal class TwoAppResultLifecycle {
 /** Test-only file handoff for the excluded Android E2E application ID. */
 internal class TwoAppSigningContract private constructor(
     internal val namespace: String,
+    internal val profile: TwoAppSigningProfile,
     private val root: Path,
 ) {
     private val resultLifecycle = TwoAppResultLifecycle()
@@ -61,14 +82,18 @@ internal class TwoAppSigningContract private constructor(
         private const val MAX_REQUEST_BYTES = 96 * 1024L
         private const val MAX_HANDOFF_BYTES = 4 * 1024L
 
-        fun open(filesDirectory: Path, namespace: String): TwoAppSigningContract {
+        fun open(
+            filesDirectory: Path,
+            namespace: String,
+            profile: TwoAppSigningProfile = TwoAppSigningProfile.ORDINARY,
+        ): TwoAppSigningContract {
             require(namespacePattern.matches(namespace)) { "invalid_namespace" }
             requirePrivateDirectory(filesDirectory)
             val parent = filesDirectory.resolve("seal-two-app")
             createPrivateDirectory(parent)
             val root = parent.resolve(namespace)
             createPrivateDirectory(root)
-            return TwoAppSigningContract(namespace, root)
+            return TwoAppSigningContract(namespace, profile, root)
         }
 
         internal fun validateFrames(frames: List<String>): List<String> {
@@ -87,13 +112,18 @@ internal class TwoAppSigningContract private constructor(
             expectedNamespace: String,
             actualNamespace: Any?,
             frames: List<String>,
+            actualProfile: Any? = null,
+            profile: TwoAppSigningProfile = TwoAppSigningProfile.ORDINARY,
         ): TwoAppRequest {
-            require(keys == setOf("schema", "syntheticOnly", "namespace", "frames")) {
+            val expectedKeys = setOf("schema", "syntheticOnly", "namespace", "frames") +
+                listOfNotNull(profile.wireId?.let { "profile" })
+            require(keys == expectedKeys) {
                 "invalid_request_fields"
             }
-            require(schema == "vizor.offline-ordinary-request.v1") { "invalid_request_schema" }
+            require(schema == profile.requestSchema) { "invalid_request_schema" }
             require(syntheticOnly == true) { "invalid_synthetic_scope" }
             require(actualNamespace == expectedNamespace) { "wrong_namespace" }
+            require(actualProfile == profile.wireId) { "wrong_profile" }
             return TwoAppRequest(validateFrames(frames))
         }
 
@@ -117,13 +147,18 @@ internal class TwoAppSigningContract private constructor(
             actualNamespace: Any?,
             expectedSha256: String,
             actualSha256: Any?,
+            actualProfile: Any? = null,
+            profile: TwoAppSigningProfile = TwoAppSigningProfile.ORDINARY,
         ) {
-            require(keys == setOf("schema", "syntheticOnly", "namespace", "responseSha256")) {
+            val expectedKeys = setOf("schema", "syntheticOnly", "namespace", "responseSha256") +
+                listOfNotNull(profile.wireId?.let { "profile" })
+            require(keys == expectedKeys) {
                 "invalid_handoff_fields"
             }
-            require(schema == "vizor.offline-ordinary-handoff-complete.v1") {
+            require(schema == profile.handoffSchema) {
                 "invalid_handoff_schema"
             }
+            require(actualProfile == profile.wireId) { "wrong_profile" }
             require(syntheticOnly == true) { "invalid_synthetic_scope" }
             validateHandoffNamespaceAndHash(
                 expectedNamespace,
@@ -164,9 +199,10 @@ internal class TwoAppSigningContract private constructor(
     fun publishReady(): Long = atomicJson(
         "signer-ready.json",
         JSONObject()
-            .put("schema", "vizor.offline-ordinary-signer-ready.v1")
+            .put("schema", profile.readySchema)
             .put("syntheticOnly", true)
-            .put("namespace", namespace),
+            .put("namespace", namespace)
+            .also { value -> profile.wireId?.let { value.put("profile", it) } },
     )
 
     fun readRequest(notBeforeSeconds: Long): TwoAppRequest {
@@ -187,6 +223,8 @@ internal class TwoAppSigningContract private constructor(
             namespace,
             value.opt("namespace"),
             frames,
+            value.opt("profile").takeUnless { it == JSONObject.NULL },
+            profile,
         )
     }
 
@@ -205,6 +243,8 @@ internal class TwoAppSigningContract private constructor(
             value.opt("namespace"),
             expectedSha256,
             value.opt("responseSha256"),
+            value.opt("profile").takeUnless { it == JSONObject.NULL },
+            profile,
         )
     }
 
@@ -257,6 +297,7 @@ internal class TwoAppSigningContract private constructor(
             .put("captures", JSONArray(captures.toString()))
             .put("protectedReads", protectedReads)
             .put("nativeCreations", nativeCreations)
+        profile.wireId?.let { value.put("profile", it) }
         if (nativeResponseBytes != null) {
             require(nativeResponseBytes in 1..1536 && shaPattern.matches(nativeResponseSha256!!)) {
                 "invalid_native_response"

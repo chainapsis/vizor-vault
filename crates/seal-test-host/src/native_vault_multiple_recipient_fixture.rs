@@ -1,6 +1,6 @@
 //! Reproducible host evidence for the public entropy-zero native vault.
 
-use std::{fs, path::Path};
+use std::{fs, path::Path, time::Duration};
 
 use anyhow::{Context, Result, ensure};
 use seal_core::{
@@ -11,8 +11,8 @@ use seal_core::{
     },
 };
 use seal_protocol::{
-    AccountCapabilities, AccountExport, Message, NetworkId, RequestId, SeedFingerprint,
-    SigningRequest, UrFragmentEncoder,
+    AccountCapabilities, AccountExport, Message, NetworkId, ReceiveStatus, RequestId,
+    SeedFingerprint, SigningRequest, UrFragmentEncoder, UrReassembler,
 };
 use serde_json::json;
 
@@ -192,4 +192,88 @@ pub fn verify_captured_response(fixture_directory: &Path, response_path: &Path) 
         hex::encode(finalized.txid)
     );
     Ok(())
+}
+
+/// Verifies a captured response against the request QR cycle and the exact
+/// proof PCZT persisted by the synthetic companion checkpoint. No review
+/// claim or replacement PCZT is accepted; the review is derived again from
+/// the public account export and canonical request.
+pub fn verify_dynamic_captured_response(
+    account_path: &Path,
+    request_frames_path: &Path,
+    proof_pczt_batch_path: &Path,
+    response_path: &Path,
+) -> Result<serde_json::Value> {
+    let Message::AccountExport(account) = Message::decode(&fs::read(account_path)?)? else {
+        anyhow::bail!("captured account export is invalid")
+    };
+    let frame_report: serde_json::Value = serde_json::from_slice(&fs::read(request_frames_path)?)?;
+    let frames = frame_report["frames"]
+        .as_array()
+        .context("captured request frames are missing")?;
+    ensure!(
+        (1..=128).contains(&frames.len()),
+        "captured request frame count is invalid"
+    );
+    let mut reassembler = UrReassembler::new();
+    let mut request_message = None;
+    for (index, frame) in frames.iter().enumerate() {
+        let frame = frame
+            .as_str()
+            .context("captured request frame is invalid")?;
+        ensure!(frame.len() <= 4096, "captured request frame is oversized");
+        if let ReceiveStatus::Complete(message) = reassembler.receive(frame, Duration::ZERO)? {
+            ensure!(
+                index + 1 == frames.len(),
+                "captured request has trailing frames"
+            );
+            request_message = Some(message);
+        }
+    }
+    let Some(Message::SigningRequest(request)) = request_message else {
+        anyhow::bail!("captured request is incomplete or has the wrong message kind")
+    };
+    let response_bytes = fs::read(response_path)?;
+    ensure!(
+        response_bytes.len() <= 1536,
+        "response exceeds mobile display bound"
+    );
+    let Message::SigningResponse(response) = Message::decode(&response_bytes)? else {
+        anyhow::bail!("captured message is not a signing response")
+    };
+    let context = AccountContext::from_ufvk(
+        account.network,
+        &account.canonical_ufvk,
+        account.account_commitment,
+    )?;
+    let validated = validate_multiple_recipient_signing_request(
+        MultipleRecipientPolicy::bounded_testnet(),
+        &request,
+        &context,
+    )?;
+    let review = validated.review().clone();
+    let batch = fs::read(proof_pczt_batch_path)?;
+    ensure!(
+        batch.get(..4) == Some(b"VLB1"),
+        "captured proof batch is invalid"
+    );
+    ensure!(batch.len() >= 12, "captured proof batch is truncated");
+    let count = u32::from_le_bytes(batch[4..8].try_into().expect("four bytes"));
+    let length = u32::from_le_bytes(batch[8..12].try_into().expect("four bytes")) as usize;
+    ensure!(
+        count == 1 && 12usize.checked_add(length) == Some(batch.len()),
+        "multiple-recipient proof batch must contain exactly one PCZT"
+    );
+    let finalized =
+        verify_and_finalize(&batch[12..], &request, *validated.review_hash(), &response)?;
+    Ok(json!({
+        "schema": "seal.multiple-recipient-captured-response-verification.v1",
+        "profile": "multiple_recipient_v1",
+        "recipientCount": review.recipients.len(),
+        "recipientTotalZat": review.recipient_total_zat,
+        "feeZat": review.fee_zat,
+        "totalDebitZat": review.total_debit_zat,
+        "txid": hex::encode(finalized.txid.iter().rev().copied().collect::<Vec<_>>()),
+        "nativeTxid": hex::encode(finalized.txid),
+    }))
 }

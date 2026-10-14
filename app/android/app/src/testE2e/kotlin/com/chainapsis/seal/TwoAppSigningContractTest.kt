@@ -63,6 +63,64 @@ class TwoAppSigningContractTest {
     }
 
     @Test
+    fun `multiple recipient handoff requires its disjoint profile and schema`() {
+        val namespace = "0123456789abcdef"
+        val responseHash = "a5".repeat(32)
+        val profile = TwoAppSigningProfile.MULTIPLE_RECIPIENT
+        val frames = listOf("ur:bytes/lpadamcs")
+
+        assertEquals(
+            frames,
+            TwoAppSigningContract.validateRequestEnvelope(
+                setOf("schema", "syntheticOnly", "namespace", "profile", "frames"),
+                profile.requestSchema,
+                true,
+                namespace,
+                namespace,
+                frames,
+                profile.wireId,
+                profile,
+            ).frames,
+        )
+        TwoAppSigningContract.validateHandoffEnvelope(
+            setOf("schema", "syntheticOnly", "namespace", "profile", "responseSha256"),
+            profile.handoffSchema,
+            true,
+            namespace,
+            namespace,
+            responseHash,
+            responseHash,
+            profile.wireId,
+            profile,
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateRequestEnvelope(
+                setOf("schema", "syntheticOnly", "namespace", "profile", "frames"),
+                "vizor.offline-ordinary-request.v1",
+                true,
+                namespace,
+                namespace,
+                frames,
+                profile.wireId,
+                profile,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateHandoffEnvelope(
+                setOf("schema", "syntheticOnly", "namespace", "profile", "responseSha256"),
+                profile.handoffSchema,
+                true,
+                namespace,
+                namespace,
+                responseHash,
+                responseHash,
+                "independent_transaction_batch_v1",
+                profile,
+            )
+        }
+    }
+
+    @Test
     fun `handoff binds exact namespace and response hash`() {
         val namespace = "0123456789abcdef"
         val responseHash = "a5".repeat(32)
