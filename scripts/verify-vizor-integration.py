@@ -5,8 +5,8 @@ The source lane verifies account admission, unsupported-operation gates and nati
 ordinary proposal ownership, QR/deadline/cancellation, original-PCZT signatures,
 proofs, extraction, atomic checkpoint, owned submission, observation-only restart
 recovery and transactional result acknowledgement.
-Application lifecycle wiring, app E2E and physical acceptance remain
-separate from this bounded native lane.
+The typed ordinary bridge is included. Application lifecycle/UI evidence, app
+E2E and physical acceptance remain separate from this bounded native lane.
 """
 
 from __future__ import annotations
@@ -51,6 +51,12 @@ VIZOR_REGRESSION_COUNTS = {
     "wallet::ledger::operations::mined_recovery_tests::": 13,
 }
 OWNER_SELECTOR = "wallet::sync::offline_signing::tests::"
+API_SELECTOR = "api::offline_signing::tests::"
+REQUIRED_API_TESTS = {
+    "bridge_errors_are_fixed_and_do_not_forward_native_diagnostics",
+    "only_final_results_can_be_acknowledged_by_the_app",
+    "malformed_operation_ids_fail_before_native_lookup",
+}
 REQUIRED_OWNER_TESTS = {
     "real_sqlite_proposal_claim_qr_signature_and_proof_keep_exact_owner",
     "generic_consumers_and_mismatched_claims_cannot_take_offline_provenance",
@@ -120,7 +126,7 @@ REQUIRED_OUTBOX_TESTS = {
     "restart_recovers_after_wallet_commit_and_before_outbox_commit",
 }
 
-VIZOR_CHECKS = [["cargo", "test", "--locked", "--offline", "--manifest-path", "rust/Cargo.toml", "--lib", selector] for selector in ("wallet::offline::", OWNER_SELECTOR, OUTBOX_SELECTOR, *VIZOR_REGRESSION_COUNTS)]
+VIZOR_CHECKS = [["cargo", "test", "--locked", "--offline", "--manifest-path", "rust/Cargo.toml", "--lib", selector] for selector in ("wallet::offline::", OWNER_SELECTOR, API_SELECTOR, OUTBOX_SELECTOR, *VIZOR_REGRESSION_COUNTS)]
 for command in VIZOR_CHECKS:
     if "wallet::sync::send::tests::" in command:
         command.extend(["--", "--include-ignored"])
@@ -228,6 +234,10 @@ def verify_test_output(arguments: list[str], output: str) -> dict:
         expected = {OWNER_SELECTOR + name for name in REQUIRED_OWNER_TESTS}
         if set(passed) != expected or len(passed) != len(expected):
             raise VerificationError("The actual native ordinary owner test set is incomplete")
+    elif API_SELECTOR in arguments:
+        expected = {API_SELECTOR + name for name in REQUIRED_API_TESTS}
+        if set(passed) != expected or len(passed) != len(expected):
+            raise VerificationError("The typed ordinary bridge test set is incomplete")
     elif OUTBOX_SELECTOR in arguments:
         expected = {OUTBOX_SELECTOR + name for name in REQUIRED_OUTBOX_TESTS}
         if set(passed) != expected or len(passed) != len(expected):
