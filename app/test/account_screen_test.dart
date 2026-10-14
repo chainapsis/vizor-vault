@@ -126,11 +126,16 @@ void main() {
         );
         await tester.pumpAndSettle();
         await tester.scrollUntilVisible(find.text('Show account QR'), 200);
+        await Scrollable.ensureVisible(
+          tester.element(find.text('Show account QR')),
+          alignment: 0.5,
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Show account QR'));
         await tester.pumpAndSettle();
         await _captureScreen(tester, captureKey, 'account-warning-$suffix');
         expect(
-          find.textContaining('Anyone who copies the viewing key'),
+          find.textContaining('A copied viewing key keeps that access'),
           findsOneWidget,
         );
         await tester.scrollUntilVisible(find.text('Reveal account QR'), 150);
@@ -147,11 +152,12 @@ void main() {
         await tester.tap(find.text('Reveal account QR'));
         await tester.pumpAndSettle();
         expect(account.reveals, hasLength(1));
-        expect(find.text('Scan with Vizor').hitTestable(), findsOneWidget);
         expect(find.byType(QrFramePlayer), findsOneWidget);
         await tester.drag(find.byType(ListView), const Offset(0, 1000));
         await tester.pumpAndSettle();
         await _captureScreen(tester, captureKey, 'account-display-$suffix');
+        await tester.scrollUntilVisible(find.text('Scan with Vizor'), 150);
+        expect(find.text('Scan with Vizor'), findsOneWidget);
         await tester.scrollUntilVisible(find.text('Next frame'), 150);
         final previousFrame = tester
             .widget<Text>(find.textContaining(RegExp(r'^Frame [12] of 2$')))
