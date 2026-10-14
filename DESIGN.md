@@ -99,15 +99,17 @@ Keep status and step markers geometric and legible without color. Shape changes,
 
 **Payment review.** Lead with the exact amount and recipient. Group fee, aggregate debit, and verified change as one value summary. Open memo and fee explanations from content rows so the approval area stays focused.
 
-**Reading position.** The ordinary review names the next remaining section completely beside a **More below** action. Approval context already visible in the normal-text decision area is not described as hidden below. Advance by one viewport with 64px overlap, then expose **End of payment details** and move focus when appropriate. Use immediate scrolling for system reduced motion. Keep focused rows and full choice labels visible. This cue describes position only: it never records comprehension, changes approval authority, or triggers signing, cancellation or acknowledgement.
+**Scrollable content.** Use a subtle 32px bottom fade inside the content viewport and a thin scrollbar. The fade ignores pointer events, disappears at the content end, and yields to focused controls and their full choice labels. Keep navigation and decision areas outside it. Do not add reading-position text or a section-progress strip. At large text, actions remain in the scrollable flow. A scroll indication never records comprehension or changes signing authority.
 
-**Pool disclosure.** Show the validated privacy type and pool in words. The detail separates input funds, recipient outputs and change. The ordinary executable profile is shielded Ironwood on testnet. Derive disclosure from the locally validated review, never from a unified-address prefix, a guessed wallet-wide pool or a future prototype example.
+**Pool disclosure.** Show the validated privacy type and pool in a compact information control with a minimum 44px target. Its expanded detail separates input funds, recipient outputs and change; avoid repeating a full pool card in the first ordinary viewport. The ordinary executable profile is shielded Ironwood on testnet. Derive disclosure from the locally validated review, never from a unified-address prefix, a guessed wallet-wide pool or a future prototype example. Keep the exact amount prominent and its currency unit smaller and quieter.
 
 **Batch review.** State whether the items are independent or linked. Show the exact batch scope before approval and make every constituent transaction reachable for full review. For independent batches, use an ordered transaction list and per-item disclosure. For TEX, use the dependency rail and step language; payment steps, QR rounds, and camera frames are distinct concepts.
 
 **Approval actions.** Give each screen one filled primary action. Use quiet buttons or rows for secondary navigation, discard, and supporting detail. Approval applies to the immutable review already shown; the following OS authentication surface controls key access and does not approve transaction content.
 
-The ordinary decision area retains **Single payment · 1 transaction**, the exact total leaving Account 0 and its included network fee. Keep the same scope and values visible while native signing authentication is pending. At normal text, a compact bottom decision area may remain visible without covering the review. At large text, the same values and actions move into the scrollable flow. Neither layout changes the approved snapshot or original native deadline.
+For an unsigned ordinary payment, use the top **X** as the cancellation action and a full-width **Hold to approve** control. Require 1200ms of continuous primary-pointer or Space/Enter input; show inset progress and **Release to cancel** while held. Release, leaving the control, interrupted input, lost focus, backgrounding, route changes or a changed request/account owner cancels pending intent. Bind completion to the exact immutable review and active owner, and invoke approval at most once. Standard assistive-technology activation is an intentional equivalent through the same bound approval and native-authentication path, without a separate confirmation surface.
+
+The ordinary decision area retains the exact total leaving Account 0 and its included network fee without repeating the single-transaction scope. Show the full **Single payment · 1 transaction** scope and the same exact values during native signing authentication. At normal text, a compact bottom decision area may remain visible without covering the review. At large text, the same values and actions move into the scrollable flow. Neither layout changes the approved snapshot or original native deadline.
 
 **Addresses and technical data.** Show complete values in monospace with wrapping. Mark locally verified ownership with text and an icon. Render memo controls visibly and isolate bidirectional text.
 
@@ -123,7 +125,7 @@ The ordinary decision area retains **Single payment · 1 transaction**, the exac
 
 | Surface | Hierarchy and state meaning |
 | --- | --- |
-| Home | One primary signing-request scan action; account reveal and receive verification are secondary. Display observed local custody, never a radio, pairing, balance or chain-success claim |
+| Home | A 112px scan aperture, **Review before you sign.**, supporting **Scan a payment request from Vizor.**, and primary **Scan request**. Account 0 and Testnet provide quiet context; omit the technical pool and repeated custody slogans. Account reveal and receive verification are secondary. Never imply radio, pairing, balance or chain success |
 | Preparation/protection | Radio preparation is a user checklist. Distinguish disposable assessment, explicit selection and the stored native profile; no preselected profile or silent weaker fallback |
 | Create/restore | Explain the native word/backup handoff. Completion requires fresh matching stored inventory before entering Home; Flutter never draws recovery words or OS credentials |
 | Account reveal | Warning and acknowledgement precede fresh protected access. Put the actual account QR first, show its exact scope, and provide deliberate Hide; export does not prove pairing |
@@ -131,7 +133,7 @@ The ordinary decision area retains **Single payment · 1 transaction**, the exac
 | Recovery words | One private-viewing task heading, clear exposure warning and acknowledgement, then native access. Keep the protected words, paging and concealment in native controls |
 | Recovery guidance | Device failure and possible word exposure remain distinct. Connect and verify the fresh account/address before transferring to it; confirm the transfer before retiring old custody |
 | Removal | Explain loss of this phone's signing access before native final intent. During pending or unconfirmed removal use neutral Close removal, preserving exact drain/reconciliation; do not imply that closing reverses committed deletion |
-| Security/settings | Use actual stored inventory/profile and readable neutral context. Keep protection, key access, QR exchange and user radio preparation distinct; no unsupported maintenance or debug controls |
+| Security/settings | Show actual stored protection and its limits, recovery actions and observable inventory. An unobserved backup state is **Not tracked by this app**. Remove static QR, radio and authentication repetition; no unsupported maintenance or debug controls |
 
 Native privacy, one-use authorization, the original 120-second lifetime and exact concealed-frame acknowledgement/drain remain authoritative on every screen. A visual comparison records theme, viewport, text scale, fixture and source revision separately; widget captures do not replace actual simulator or physical acceptance.
 

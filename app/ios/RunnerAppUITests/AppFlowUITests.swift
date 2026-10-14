@@ -69,7 +69,7 @@ final class AppFlowUITests: XCTestCase {
 
     for _ in 0..<6 { app.swipeDown() }
     recordDesignScreen("two-app-home-before-signing.png")
-    tap("Scan signing request")
+    tap("Scan request")
     wait("Review before you sign")
     recordDesignScreen("two-app-scan-handoff.png")
     tap("Start scan")
@@ -85,7 +85,7 @@ final class AppFlowUITests: XCTestCase {
     add(reviewScreenshot)
 
     let handoff = DarwinSignal(test: self, name: signalPrefix + "handoff-accepted")
-    tap("Approve and sign")
+    holdApproval()
     authenticate("Allow")
     wait("Signed response")
     let qr = "Signed response QR frame 1 of 1. Scan with Vizor."
@@ -145,7 +145,7 @@ final class AppFlowUITests: XCTestCase {
     tap("Hide account QR")
     wait("Vault locked")
     for _ in 0..<6 { app.swipeDown() }
-    tap("Scan signing request")
+    tap("Scan request")
     wait("Review before you sign")
     if independentBatch {
       tap("Multiple transactions")
@@ -207,11 +207,13 @@ final class AppFlowUITests: XCTestCase {
       for label in ["Memo", memo, "Network / pool", "testnet / ironwood", "Expiry height",
                     String((review["expiry_height"] as! NSNumber).int64Value), "Account 0 on this signer"] { reveal(label) }
       if request == 0 {
-        tap("Discard request")
-        wait("Start scan")
+        tap("Close request")
+        wait("Vault locked")
         XCTAssertFalse(element("Payment amount").exists)
+        tap("Scan request")
+        wait("Review before you sign")
       } else {
-        tap("Approve and sign")
+        holdApproval()
         authenticate("Allow")
         wait("Signed response")
         let qr = "Signed response QR frame 1 of 1. Scan with Vizor."
@@ -464,6 +466,13 @@ final class AppFlowUITests: XCTestCase {
     add(state)
     XCTFail("Public UI field is not visible: \(label)")
   }
+  private func holdApproval() {
+    let label = "Hold to approve"
+    reveal(label)
+    XCTAssertTrue(element(label).isEnabled && waitForStableAction(label))
+    element(label).press(forDuration: 1.3)
+  }
+
   private func tap(_ label: String) {
     var scrolled = false
     for _ in 0..<16 {

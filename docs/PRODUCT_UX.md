@@ -44,7 +44,7 @@ Reviewer controls, capability labels and simulated native events sit outside the
 | Independent payment batch | Ordered review, per-item details and memo, aggregate fees, one proposed approval | Unresolved (no batch envelope or mobile signing) | BAT-01, BAT-02, BAT-03, BAT-04, BAT-05 |
 | TEX review | Linked overview and per-step detail | Unresolved (no transparent/TEX support) | TEX-01, TEX-02 |
 | TEX approval | Batch versus per-round approval | Unresolved (D1) | TEX-03 |
-| Approve and sign | Approval, OS key unlock, native signing | Deliberate Flutter approval and fresh native protected retrieval/signing connected; actual Android/iOS app lanes use synthetic authentication. OS enforcement remains unverified | SGN-01, SGN-02 |
+| Approve a request | Approval, OS key unlock, native signing | Ordinary approval requires a continuous 1200ms hold, or deliberate assistive-technology activation, bound to the immutable review. Fresh native protected retrieval/signing follows; actual Android/iOS app lanes use synthetic authentication. OS enforcement remains unverified | SGN-01, SGN-02 |
 | Response | Response QR and signed handoff | Transient Flutter QR and acknowledged handoff connected; actual app screenshots independently decode to fresh native signatures/effects on both platforms | SGN-03, SGN-04 |
 | Rejections | Session, account, network, pool, plan, parse, post-unlock check | Partly implemented (synthetic parse/policy only) | ERR-01 |
 | Authorization ended | Denied, cancelled, background, timeout, lockout | Proposed | ERR-02 |
@@ -80,7 +80,7 @@ The current reference core accepts one bounded Ironwood-only testnet transaction
 | RCV-01 | Scanned address ownership | Scan another, Done | HOME-01 | Owned, not owned, wrong network |
 | SCN-01 | Camera rationale | Allow / Open settings | HOME-01 | Ask, denied |
 | SCN-02 | Multi-part scan progress | Cancel scan / Scan again | HOME-01 | Scanning, wrong type, too large, camera error |
-| REV-01 | Full ordinary review; fee and memo rows in content | Approve and sign, Discard | Back discards | Standard, memo warning |
+| REV-01 | Full ordinary review; exact amount, compact validated-pool detail, fee and memo rows in content | Hold to approve; top X cancels | Back discards | Standard, memo warning; quiet content fade; interrupted hold cancels |
 | REV-02 | Fee basis and offline limit | Back to review | Origin review | Ordinary, TEX |
 | REV-03 | Memo with visible control marks | Back to review | REV-01 | Text, direction marks, binary |
 | MUL-01 | One transaction, three recipients; one fee and change set | Inspect recipients; proposed approval | Back discards | One |

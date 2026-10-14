@@ -91,13 +91,13 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(vault.inspections, 1);
-        await tester.scrollUntilVisible(find.text('Scan signing request'), 180);
+        await tester.scrollUntilVisible(find.text('Scan request'), 180);
         await Scrollable.ensureVisible(
-          tester.element(find.text('Scan signing request')),
+          tester.element(find.text('Scan request')),
           alignment: .3,
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Scan signing request'));
+        await tester.tap(find.text('Scan request'));
         await tester.pumpAndSettle();
         expect(find.text('Review before you sign'), findsOneWidget);
         await tester.ensureVisible(find.text('Start scan'));
@@ -208,13 +208,13 @@ void main() {
         await tester.pumpAndSettle();
         expect(service.cancellations, [id]);
         expect(service.acknowledgements, [id]);
-        await tester.scrollUntilVisible(find.text('Scan signing request'), 180);
-        expect(find.text('Scan signing request'), findsOneWidget);
+        await tester.scrollUntilVisible(find.text('Scan request'), 180);
+        expect(find.text('Scan request'), findsOneWidget);
         expect(vault.inspections, 2);
         expect(tester.takeException(), isNull);
-        await tester.ensureVisible(find.text('Scan signing request'));
+        await tester.ensureVisible(find.text('Scan request'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Scan signing request'));
+        await tester.tap(find.text('Scan request'));
         await tester.pumpAndSettle();
         await tester.ensureVisible(find.text('Start scan'));
         await tester.pumpAndSettle();
@@ -325,8 +325,8 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('Back to home'));
         await tester.pumpAndSettle();
-        await tester.scrollUntilVisible(find.text('Scan signing request'), 180);
-        expect(find.text('Scan signing request'), findsOneWidget);
+        await tester.scrollUntilVisible(find.text('Scan request'), 180);
+        expect(find.text('Scan request'), findsOneWidget);
         expect(find.byType(QrFramePlayer), findsNothing);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());

@@ -86,8 +86,8 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await tester.scrollUntilVisible(find.text('Scan signing request'), 180);
-        await tester.tap(find.text('Scan signing request'));
+        await tester.scrollUntilVisible(find.text('Scan request'), 180);
+        await tester.tap(find.text('Scan request'));
         await tester.pumpAndSettle();
         tester
             .widget<SegmentedButton<ReviewScanProfile>>(

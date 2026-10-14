@@ -298,7 +298,7 @@ class RecoveryInstrumentation : Instrumentation() {
         publish("request_accepted")
 
         scrollFlutterToTop()
-        clickFlutter("Scan signing request")
+        clickFlutter("Scan request")
         awaitFlutter("Review before you sign")
         if (profile == TwoAppSigningProfile.MULTIPLE_RECIPIENT) {
             clickFlutter("Multiple recipients")
@@ -320,7 +320,11 @@ class RecoveryInstrumentation : Instrumentation() {
         publish("review_ready")
 
         stage = "two-app protected signing"
-        clickFlutter("Approve and sign")
+        if (profile == TwoAppSigningProfile.MULTIPLE_RECIPIENT) {
+            clickFlutter("Approve and sign")
+        } else {
+            holdFlutterApproval()
+        }
         allow(activity)
         awaitFlutter("Signed response")
         scrollFlutterToTop()
@@ -781,7 +785,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val memoText = ByteArray(memo.length()) { memo.getInt(it).toByte() }
             .toString(Charsets.UTF_8).trimEnd('\u0000')
         scrollFlutterToTop()
-        clickFlutter("Scan signing request")
+        clickFlutter("Scan request")
         awaitFlutter("Review before you sign")
         repeat(2) { index ->
             stage = "Flutter protected request ${index + 1}"
@@ -804,12 +808,15 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             check(flutterNode("Signed") == null)
             if (index == 0) {
-                clickFlutter("Discard request")
-                awaitFlutter("Start scan")
+                clickFlutter("Close request")
+                awaitFlutter("Vault locked")
                 check(flutterNode("Review payment") == null && flutterNode("Payment amount") == null)
+                scrollFlutterToTop()
+                clickFlutter("Scan request")
+                awaitFlutter("Review before you sign")
             } else {
                 stage = "Flutter deliberate approval and fresh native authentication"
-                clickFlutter("Approve and sign")
+                holdFlutterApproval()
                 allow(activity)
                 awaitFlutter("Signed response")
                 scrollFlutterToTop()
@@ -854,7 +861,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun verifyMultipleRecipientRequestNavigation(activity: E2EMainActivity, report: Bundle) {
         scrollFlutterToTop()
-        clickFlutter("Scan signing request")
+        clickFlutter("Scan request")
         awaitFlutter("Review before you sign")
         clickFlutter("Multiple recipients")
         clickFlutter("Start scan")
@@ -881,7 +888,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun verifyIndependentBatchRequestNavigation(activity: E2EMainActivity, report: Bundle) {
         scrollFlutterToTop()
-        clickFlutter("Scan signing request")
+        clickFlutter("Scan request")
         awaitFlutter("Review before you sign")
         clickFlutter("Multiple transactions")
         clickFlutter("Start scan")
@@ -1268,6 +1275,27 @@ class RecoveryInstrumentation : Instrumentation() {
         val activity = currentActivity
         stage = "$stage / expected=$label visible=$visible inventory=${activity?.lastInventoryState} reads=${activity?.inventoryReads?.get()} busy=${activity?.nativeVault?.isBusy} fault=${activity?.nativeVault?.hasCleanupFault}"
         error("Flutter screen deadline exceeded")
+    }
+
+    private fun holdFlutterApproval() {
+        val label = "Hold to approve"
+        revealFlutter(label)
+        val node = flutterNode(label, action = true) ?: error("Missing hold approval")
+        check(node.isVisibleToUser && node.isEnabled)
+        val bounds = android.graphics.Rect()
+        node.getBoundsInScreen(bounds)
+        check(!bounds.isEmpty)
+        val downTime = SystemClock.uptimeMillis()
+        fun inject(action: Int) {
+            val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action,
+                bounds.exactCenterX(), bounds.exactCenterY(), 0)
+            event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+            try { check(uiAutomation.injectInputEvent(event, true)) }
+            finally { event.recycle() }
+        }
+        inject(MotionEvent.ACTION_DOWN)
+        try { Thread.sleep(1300) }
+        finally { inject(MotionEvent.ACTION_UP) }
     }
 
     private fun clickFlutter(label: String) = clickFlutter(listOf(label))
