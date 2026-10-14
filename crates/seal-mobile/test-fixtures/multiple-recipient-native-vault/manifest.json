@@ -1,13 +1,63 @@
 {
-  "schema": "seal-mobile-multiple-recipient-native-vault-fixture-v1",
-  "synthetic_only": true,
+  "artifacts": {
+    "account-export.cbor": {
+      "bytes": 275,
+      "sha256": "dc0f7301851bd3c0f6a8416d182afb0551337d15b578bda45f023f6a2c751292"
+    },
+    "base.pczt": {
+      "bytes": 11951,
+      "sha256": "3dd2715ddc2f86b2f6e4ff79aab97de0d5a561ac9f778857b966557e21731f66"
+    },
+    "final.tx": {
+      "bytes": 18634,
+      "sha256": "84492c7afcf5a7d7225de744042053162eaba86e69f8ef681496f096f9947801"
+    },
+    "proven.pczt": {
+      "bytes": 26033,
+      "sha256": "aabd52213d6b09fbb807186336bc355d425029c0d60a3aad8690b60b9649d332"
+    },
+    "request-frames.json": {
+      "bytes": 8334,
+      "sha256": "e5990ac82fed980009eb37c5739d4b36b1c85b2f38c7d9814e326095c8828f15"
+    },
+    "request.cbor": {
+      "bytes": 3645,
+      "sha256": "eb7d97e4e3da83a146834509f1f6cb1b117a5fddfb722e5cc873caf39eb285cc"
+    },
+    "response.cbor": {
+      "bytes": 209,
+      "sha256": "ba137b02698c5de13388bc135b3f97ca7ebe6ab780eacee688e7fdd96ff2100e"
+    },
+    "review.json": {
+      "bytes": 32736,
+      "sha256": "1fc016dd8749d4a2a8e08a674279e0972c62e84112c7943734e7e1d2d458cd4f"
+    },
+    "signer-view.pczt": {
+      "bytes": 3536,
+      "sha256": "8963a97165e5ef76776e2fff456dd4dd93d9f9e9e546c9e40fa0857ec9779c1e"
+    },
+    "multiple-recipient-request-frames.json": {
+      "bytes": 8334,
+      "sha256": "e5990ac82fed980009eb37c5739d4b36b1c85b2f38c7d9814e326095c8828f15"
+    }
+  },
+  "bindings": {
+    "account_commitment": "275e8f875703f3e575376f44233cff14d7feb0e4f9ec18838b0587a2c4129d44",
+    "effect_hash": "0713e6041452d41711bc228145ebc6ea99ca5dffd93d1eb54db2fea9dfa06ca2",
+    "final_txid": "0713e6041452d41711bc228145ebc6ea99ca5dffd93d1eb54db2fea9dfa06ca2",
+    "request_digest": "46f716af9e5b5634f1c837b69d2a5700c90f2c48eebdef9bb2ba5223d4dbbbf9",
+    "review_hash": "616bdc53a18bf9c94cf85610341a89a74b19019e37455b5485d6e256fecd7801"
+  },
+  "physical_acceptance": "pending",
   "profile": "multiple_recipient_v1",
   "recipient_count": 4,
+  "request_id": "7171717171717171717171717171717171717171717171717171717171717171",
+  "schema": "seal-mobile-multiple-recipient-native-vault-fixture-v2",
   "source": "public BIP39 entropy-zero native vault account",
-  "artifacts": {
-    "account-export.cbor": "dc0f7301851bd3c0f6a8416d182afb0551337d15b578bda45f023f6a2c751292",
-    "request.cbor": "f052d9b538fd6f133906037ad7b44e8bb4191f5541afcf356f9545f217d79b20",
-    "review.json": "1fc016dd8749d4a2a8e08a674279e0972c62e84112c7943734e7e1d2d458cd4f"
-  },
-  "production_admission": "closed"
+  "synthetic_only": true,
+  "synthetic_seed_public": true,
+  "verification": {
+    "host": "applies the detached signature set to the exact original proven.pczt and extracts final.tx",
+    "signer": "revalidates the exact immutable signer-view PCZT after authorization"
+  }
 }

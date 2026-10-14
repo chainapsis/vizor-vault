@@ -976,6 +976,26 @@ class VaultCoordinatorTest {
         "requestDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32), "effectHash" to "03".repeat(32),
     ), handle)!!
 
+    @Test fun reviewScanStartIdentityRemainsExactAndCarriesNoAuthority() {
+        val id = "ab".repeat(32)
+        assertEquals(id, VaultReviewScanRequest.parse(mapOf("version" to 1, "id" to id)))
+        for (candidate in listOf(
+            mapOf("version" to 1, "id" to id, "profile" to "multiple_recipient_v1"),
+            mapOf("version" to 1, "id" to id, "profile" to "multiple_recipient_v1", "pczt" to "forbidden"),
+        )) assertNull(VaultReviewScanRequest.parse(candidate))
+    }
+
+    @Test fun completedReviewBindingRequiresTheOwnedProfileShape() {
+        val handle = "ab".repeat(32)
+        val ordinary = mapOf<String, Any>("ok" to true, "handle" to handle, "review" to emptyMap<String, Any>(),
+            "requestDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32), "effectHash" to "03".repeat(32))
+        val multiple = ordinary + ("profile" to "multiple_recipient_v1")
+        assertNotNull(VaultReviewBinding.fromCompleted(ordinary, handle, VaultReviewProfile.ORDINARY))
+        assertNull(VaultReviewBinding.fromCompleted(multiple, handle, VaultReviewProfile.ORDINARY))
+        assertNotNull(VaultReviewBinding.fromCompleted(multiple, handle, VaultReviewProfile.MULTIPLE_RECIPIENT_V1))
+        assertNull(VaultReviewBinding.fromCompleted(ordinary, handle, VaultReviewProfile.MULTIPLE_RECIPIENT_V1))
+    }
+
     @Test fun completedReviewBindingIsExactImmutableAndErasedOnClose() {
         val handle = "ab".repeat(32)
         val fields = mutableMapOf<String, Any>("ok" to true, "handle" to handle, "review" to emptyMap<String, Any>(),

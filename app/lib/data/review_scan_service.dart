@@ -6,29 +6,56 @@ import 'privacy_events.dart';
 import 'review.dart';
 import 'signing_response_display.dart';
 
+enum ReviewScanProfile {
+  ordinary('ordinary_v1'),
+  multipleRecipientV1('multiple_recipient_v1');
+
+  const ReviewScanProfile(this.wireName);
+  final String wireName;
+
+  static ReviewScanProfile? fromWire(Object? value) => switch (value) {
+    'ordinary_v1' => ordinary,
+    'multiple_recipient_v1' => multipleRecipientV1,
+    _ => null,
+  };
+}
+
 class ReviewScanSession {
-  const ReviewScanSession._(this.id, this.handle);
+  const ReviewScanSession._(this.id, this.handle, this.profile);
   final String id;
   final String handle;
+  final ReviewScanProfile profile;
 
-  factory ReviewScanSession.fromReply(Map<String, dynamic>? value, String id) {
+  factory ReviewScanSession.fromReply(
+    Map<String, dynamic>? value,
+    String id,
+    ReviewScanProfile profile,
+  ) {
+    final expectedKeys = profile == ReviewScanProfile.ordinary
+        ? const {'version', 'id', 'handle'}
+        : const {'version', 'id', 'handle', 'profile'};
     if (!isPrivateOperationId(id) ||
         value == null ||
-        value.length != 3 ||
-        !value.keys.every(const {'version', 'id', 'handle'}.contains) ||
+        value.length != expectedKeys.length ||
+        !value.keys.every(expectedKeys.contains) ||
         value['version'] is! int ||
         value['version'] != 1 ||
         value['id'] != id ||
+        (profile == ReviewScanProfile.multipleRecipientV1 &&
+            ReviewScanProfile.fromWire(value['profile']) != profile) ||
         !isPrivateOperationId(value['handle'])) {
       throw const NativeFailure('invalid_scan_session');
     }
-    return ReviewScanSession._(id, value['handle'] as String);
+    return ReviewScanSession._(id, value['handle'] as String, profile);
   }
 }
 
 abstract interface class ReviewScanService {
   Stream<String> get privacyRevocations;
-  Future<ReviewScanSession> start(String id);
+  Future<ReviewScanSession> start(
+    String id, [
+    ReviewScanProfile profile = ReviewScanProfile.ordinary,
+  ]);
   Future<SigningResponseDisplay> approve(String id, TransactionReview review);
   Future<void> cancel(String id);
   Future<void> acknowledgeHidden(String id);
@@ -44,16 +71,23 @@ class PlatformReviewScanService implements ReviewScanService {
       _privacy.forOperation(PrivateOperation.reviewScan);
 
   @override
-  Future<ReviewScanSession> start(String id) async {
+  Future<ReviewScanSession> start(
+    String id, [
+    ReviewScanProfile profile = ReviewScanProfile.ordinary,
+  ]) async {
     try {
       if (!isPrivateOperationId(id)) {
         throw const NativeFailure('invalid_scan_session');
       }
       final value = await _channel.invokeMapMethod<String, dynamic>(
-        'startVaultReviewScan',
+        switch (profile) {
+          ReviewScanProfile.ordinary => 'startVaultReviewScan',
+          ReviewScanProfile.multipleRecipientV1 =>
+            'startVaultMultipleRecipientReviewScan',
+        },
         {'version': 1, 'id': id},
       );
-      return ReviewScanSession.fromReply(value, id);
+      return ReviewScanSession.fromReply(value, id, profile);
     } on NativeFailure {
       rethrow;
     } on PlatformException catch (failure) {

@@ -90,7 +90,11 @@ internal class E2EReviewQrView(
     private val addressInput = if (admission.purpose == CameraPurpose.RECEIVE_ADDRESS)
         activity.addressCaptures.begin(activity, admission.handle) else null
     private val frames: List<String> = if (addressInput != null) emptyList() else
-        activity.twoAppRequestFrames?.toList() ?: activity.assets.open("native-vault/request-frames.json").use {
+        activity.twoAppRequestFrames?.toList() ?: activity.assets.open(
+            if (activity.intent.getBooleanExtra("sealMultipleRecipient", false))
+                "multiple-recipient-native-vault/request-frames.json"
+            else "native-vault/request-frames.json"
+        ).use {
             val bytes = it.readBytes()
             check(bytes.size in 1..96 * 1024)
             val array = JSONObject(bytes.toString(Charsets.UTF_8)).getJSONArray("frames")

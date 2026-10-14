@@ -9,6 +9,11 @@ internal object VaultReviewScanRequest {
     }
 }
 
+internal enum class VaultReviewProfile(val wireName: String) {
+    ORDINARY("ordinary_v1"),
+    MULTIPLE_RECIPIENT_V1("multiple_recipient_v1");
+}
+
 internal class VaultReviewBinding private constructor(
     private val handle: String,
     private val bytes: ByteArray,
@@ -21,8 +26,14 @@ internal class VaultReviewBinding private constructor(
 
     companion object {
         private val fields = listOf("handle", "requestDigest", "reviewHash", "effectHash")
-        fun fromCompleted(source: Map<*, *>, handle: String): VaultReviewBinding? {
-            if (source.keys != (fields + listOf("ok", "review")).toSet() || source["ok"] != true ||
+        fun fromCompleted(
+            source: Map<*, *>,
+            handle: String,
+            profile: VaultReviewProfile = VaultReviewProfile.ORDINARY,
+        ): VaultReviewBinding? {
+            val profileKeys = if (profile == VaultReviewProfile.ORDINARY) emptyList() else listOf("profile")
+            if (source.keys != (fields + listOf("ok", "review") + profileKeys).toSet() || source["ok"] != true ||
+                (profile == VaultReviewProfile.MULTIPLE_RECIPIENT_V1 && source["profile"] != profile.wireName) ||
                 source["review"] !is Map<*, *> || source["handle"] != handle) return null
             return fromFields(source, handle)
         }
@@ -69,7 +80,7 @@ internal class AndroidVaultReviewScan(
 ) {
     private enum class Phase { PREPARING, TRANSFERRING, SCANNING, COMPLETING, REVIEWING, AUTHORIZING, RENDERING, RESPONDED, RETIRING }
     private class Operation(
-        val id: String, val deadline: Long,
+        val id: String, val deadline: Long, val profile: VaultReviewProfile,
         var completion: ((Result<String>) -> Unit)?,
     ) {
         @Volatile var phase = Phase.PREPARING
@@ -87,7 +98,11 @@ internal class AndroidVaultReviewScan(
     val hasOwner: Boolean get() = operation != null
     val hasCleanupFault: Boolean get() = cleanupFault || coordinator.hasCleanupFault
 
-    fun start(id: String, completion: (Result<String>) -> Unit) {
+    fun start(
+        id: String,
+        profile: VaultReviewProfile = VaultReviewProfile.ORDINARY,
+        completion: (Result<String>) -> Unit,
+    ) {
         scheduler.requireMain()
         val failure = when {
             hasCleanupFault -> VaultFailureCode.STORAGE
@@ -96,30 +111,34 @@ internal class AndroidVaultReviewScan(
             else -> null
         }
         if (failure != null) { completion(Result.failure(VaultFailure(failure))); return }
-        val current = Operation(id, scheduler.now() + 120_000, completion)
+        val current = Operation(id, scheduler.now() + 120_000, profile, completion)
         operation = current
         current.timer = scheduler.timeout(120_000) {
             if (operation === current) retire(current, VaultFailureCode.EXPIRED)
         }
-        coordinator.beginReviewScan { result ->
+        val begin: (((Result<ByteArray?>) -> Unit) -> Unit) = when (profile) {
+            VaultReviewProfile.ORDINARY -> coordinator::beginReviewScan
+            VaultReviewProfile.MULTIPLE_RECIPIENT_V1 -> coordinator::beginMultipleRecipientReviewScan
+        }
+        begin { result ->
             scheduler.requireMain()
-            if (operation !== current || current.phase == Phase.RETIRING) return@beginReviewScan
+            if (operation !== current || current.phase == Phase.RETIRING) return@begin
             result.exceptionOrNull()?.let {
                 retire(current, (it as? VaultFailure)?.code ?: VaultFailureCode.NATIVE)
-                return@beginReviewScan
+                return@begin
             }
             val borrowed = result.getOrNull()
             if (borrowed == null || borrowed.size != 32 || borrowed.all { it == 0.toByte() }) {
                 retire(current, VaultFailureCode.NATIVE)
-                return@beginReviewScan
+                return@begin
             }
             current.handle = borrowed.copyOf()
             current.hex = borrowed.joinToString("") { byte -> "%02x".format(byte) }
-            activeFailure(current)?.let { retire(current, it); return@beginReviewScan }
+            activeFailure(current)?.let { retire(current, it); return@begin }
             val registered = runCatching { registerCamera(current.hex!!) }.getOrDefault(false)
-            if (!registered) { retire(current, VaultFailureCode.NATIVE); return@beginReviewScan }
-            if (operation !== current || current.phase != Phase.PREPARING) return@beginReviewScan
-            activeFailure(current)?.let { retire(current, it); return@beginReviewScan }
+            if (!registered) { retire(current, VaultFailureCode.NATIVE); return@begin }
+            if (operation !== current || current.phase != Phase.PREPARING) return@begin
+            activeFailure(current)?.let { retire(current, it); return@begin }
             current.phase = Phase.TRANSFERRING
             coordinator.transferReviewScan(current.handle!!) { cleanup ->
                 if (operation !== current || current.phase == Phase.RETIRING) return@transferReviewScan
@@ -164,6 +183,9 @@ internal class AndroidVaultReviewScan(
     }
 
     fun ownsHandle(handle: String): Boolean = operation?.hex == handle
+
+    fun profileForHandle(handle: String): VaultReviewProfile? =
+        operation?.takeIf { it.hex == handle }?.profile
 
     // Candidate fields select the exact displayed review; only the retained
     // native binding can enter custody. Every approval is consumed once.

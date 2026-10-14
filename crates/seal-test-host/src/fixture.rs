@@ -547,6 +547,31 @@ pub fn build_multiple_recipient_fixture() -> Result<MultipleRecipientFixtureBuil
 pub fn build_multiple_recipient_fixture_for_count(
     recipient_count: usize,
 ) -> Result<MultipleRecipientFixtureBuild> {
+    build_multiple_recipient_fixture_for_seed(&SYNTHETIC_SENDER_SEED, recipient_count)
+}
+
+/// Builds a fresh synthetic multiple-recipient PCZT for a supplied public
+/// fixture seed. Production code never links this host-only crate.
+pub fn build_multiple_recipient_fixture_for_seed(
+    seed: &[u8],
+    recipient_count: usize,
+) -> Result<MultipleRecipientFixtureBuild> {
+    build_multiple_recipient_fixture_for_seed_inner(seed, recipient_count, false)
+}
+
+/// Builds the Orchard-only account shape used by the public native vault.
+pub fn build_multiple_recipient_vault_fixture_for_seed(
+    seed: &[u8],
+    recipient_count: usize,
+) -> Result<MultipleRecipientFixtureBuild> {
+    build_multiple_recipient_fixture_for_seed_inner(seed, recipient_count, true)
+}
+
+fn build_multiple_recipient_fixture_for_seed_inner(
+    seed: &[u8],
+    recipient_count: usize,
+    orchard_only: bool,
+) -> Result<MultipleRecipientFixtureBuild> {
     ensure!(
         (MIN_RECIPIENTS..=MAX_RECIPIENTS).contains(&recipient_count),
         "multiple-recipient fixture count is outside the supported range"
@@ -555,14 +580,22 @@ pub fn build_multiple_recipient_fixture_for_count(
     let coin_type = params.network_type().coin_type();
     ensure!(coin_type == 1, "synthetic test-network coin type changed");
     let account = zip32::AccountId::ZERO;
-    let account_ufvk =
-        zcash_keys::keys::UnifiedSpendingKey::from_seed(&params, &SYNTHETIC_SENDER_SEED, account)
+    let account_ufvk = if orchard_only {
+        use zcash_address::unified::{Encoding, Fvk, Ufvk};
+        let key = orchard::keys::SpendingKey::from_zip32_seed(seed, coin_type, account)
+            .map_err(|_| anyhow::anyhow!("derive synthetic Orchard key"))?;
+        Ufvk::try_from_items(vec![Fvk::Orchard(
+            orchard::keys::FullViewingKey::from(&key).to_bytes(),
+        )])?
+        .encode(&params.network_type())
+    } else {
+        zcash_keys::keys::UnifiedSpendingKey::from_seed(&params, seed, account)
             .map_err(|error| anyhow::anyhow!("derive synthetic sender key: {error:?}"))?
             .to_unified_full_viewing_key()
-            .encode(&params);
-    let sender_sk =
-        orchard::keys::SpendingKey::from_zip32_seed(&SYNTHETIC_SENDER_SEED, coin_type, account)
-            .map_err(|_| anyhow::anyhow!("derive synthetic sender key"))?;
+            .encode(&params)
+    };
+    let sender_sk = orchard::keys::SpendingKey::from_zip32_seed(seed, coin_type, account)
+        .map_err(|_| anyhow::anyhow!("derive synthetic sender key"))?;
     let sender_fvk = orchard::keys::FullViewingKey::from(&sender_sk);
     let spending_ivk = sender_fvk.to_ivk(orchard::keys::Scope::External);
     let spending_address = sender_fvk.address_at(0u32, orchard::keys::Scope::External);
