@@ -1,0 +1,127 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+typedef CaptureViewport = ({
+  String name,
+  Size size,
+  double textScale,
+  Brightness brightness,
+});
+
+const captureViewports = <CaptureViewport>[
+  (
+    name: '390-dark',
+    size: Size(390, 844),
+    textScale: 1,
+    brightness: Brightness.dark,
+  ),
+  (
+    name: '390-light',
+    size: Size(390, 844),
+    textScale: 1,
+    brightness: Brightness.light,
+  ),
+  (
+    name: '320-200-light',
+    size: Size(320, 740),
+    textScale: 2,
+    brightness: Brightness.light,
+  ),
+];
+
+Future<void> loadCaptureFonts() async {
+  final geist = FontLoader('Geist')
+    ..addFont(rootBundle.load('assets/fonts/Geist-Regular.ttf'))
+    ..addFont(rootBundle.load('assets/fonts/Geist-Medium.ttf'))
+    ..addFont(rootBundle.load('assets/fonts/Geist-SemiBold.ttf'))
+    ..addFont(rootBundle.load('assets/fonts/Geist-Bold.ttf'));
+  final geistMono = FontLoader('Geist Mono')
+    ..addFont(rootBundle.load('assets/fonts/GeistMono-Regular.ttf'));
+  final youngSerif = FontLoader('Young Serif')
+    ..addFont(rootBundle.load('assets/fonts/YoungSerif-Regular.ttf'));
+  final materialIcons = FontLoader('MaterialIcons')
+    ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+  await Future.wait([
+    geist.load(),
+    geistMono.load(),
+    youngSerif.load(),
+    materialIcons.load(),
+  ]);
+}
+
+void configureCaptureViewport(WidgetTester tester, CaptureViewport viewport) {
+  tester.view
+    ..physicalSize = viewport.size
+    ..devicePixelRatio = 1;
+  tester.platformDispatcher
+    ..platformBrightnessTestValue = viewport.brightness
+    ..textScaleFactorTestValue = viewport.textScale
+    ..accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+      disableAnimations: true,
+    );
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+  addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+}
+
+Future<void> captureDesignSurface(
+  WidgetTester tester, {
+  required GlobalKey boundaryKey,
+  required String scenario,
+  required CaptureViewport viewport,
+  required List<String> primaryControls,
+  String? focusEvidence,
+  Map<String, Object?> evidence = const {},
+}) async {
+  expect(tester.takeException(), isNull);
+  final boundary =
+      boundaryKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+  await tester.runAsync(() async {
+    final image = await boundary.toImage();
+    final png = await image.toByteData(format: ui.ImageByteFormat.png);
+    final bytes = png!.buffer.asUint8List();
+    image.dispose();
+    final directory = Directory('../artifacts/flutter-captures/basic-design');
+    directory.createSync(recursive: true);
+    final stem = '$scenario-${viewport.name}';
+    File('${directory.path}/$stem.png').writeAsBytesSync(bytes);
+    final metadata = const JsonEncoder.withIndent('  ').convert({
+      'schema': 'seal.basic-design-capture.v1',
+      'syntheticOnly': true,
+      'scenario': scenario,
+      'sourceRevision': const String.fromEnvironment(
+        'SEAL_CAPTURE_SOURCE_REVISION',
+        defaultValue: 'working-tree',
+      ),
+      'viewport': {
+        'logicalWidth': viewport.size.width,
+        'logicalHeight': viewport.size.height,
+        'devicePixelRatio': 1,
+        'textScale': viewport.textScale,
+        'brightness': viewport.brightness.name,
+      },
+      'imageBytes': bytes.length,
+      'layoutExceptions': 0,
+      'primaryControls': primaryControls,
+      'focusEvidence': ?focusEvidence,
+      ...evidence,
+    });
+    File('${directory.path}/$stem.json').writeAsStringSync('$metadata\n');
+  });
+}
+
+bool isInScrollableFlow(WidgetTester tester, Finder finder) {
+  if (finder.evaluate().isEmpty) return false;
+  return find
+      .ancestor(of: finder, matching: find.byType(Scrollable))
+      .evaluate()
+      .isNotEmpty;
+}
