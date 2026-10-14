@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 from pathlib import Path
+import sys
 import tempfile
+import time
 import unittest
 
 SCRIPT = Path(__file__).with_name("two-app-android-companion-e2e.py")
@@ -43,6 +46,17 @@ class AndroidCompanionContractTest(unittest.TestCase):
             ),
             self.exchange,
         )
+
+    def test_manual_companion_build_is_arm64_only(self):
+        command = MODULE.companion_build_command(["EXAMPLE=true"])
+        self.assertEqual(command[:4], ["fvm", "flutter", "build", "apk"])
+        self.assertEqual(command.count("--target-platform=android-arm64"), 1)
+        self.assertNotIn("android-arm", command)
+        self.assertNotIn("android-x64", command)
+        self.assertIn(
+            "--target=integration_test/offline_ordinary_send_test.dart", command
+        )
+        self.assertIn("--dart-define=EXAMPLE=true", command)
 
     def test_rejects_foreign_package_and_escaped_destination(self):
         for key, value in (
@@ -216,6 +230,52 @@ class AndroidCompanionContractTest(unittest.TestCase):
         self.assertEqual(active.report["reverseCleanup"]["retained"], True)
         self.assertEqual(active.report["reverseCleanup"]["removed"], False)
         self.assertEqual(saves[-1]["status"], "fail")
+
+    def test_run_timeout_drains_only_its_synthetic_process_group(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            descendant_pid = root / "descendant.pid"
+            script = (
+                "import pathlib,signal,subprocess,sys,time\n"
+                "child=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'])\n"
+                "def stop(*_):\n"
+                "    child.poll() is not None or child.terminate()\n"
+                "    child.wait()\n"
+                "    raise SystemExit(0)\n"
+                "signal.signal(signal.SIGTERM,stop)\n"
+                f"pathlib.Path({str(descendant_pid)!r}).write_text(str(child.pid))\n"
+                "time.sleep(60)\n"
+            )
+            active = object.__new__(MODULE.Run)
+            active.output = root
+            active.environment = dict(os.environ)
+            active.report = {"status": "incomplete", "commands": []}
+            saves = []
+            active.save = lambda: saves.append(dict(active.report))
+
+            with self.assertRaisesRegex(RuntimeError, "owned process group drained"):
+                active.run(
+                    "synthetic-timeout",
+                    [sys.executable, "-c", script],
+                    timeout=0.5,
+                )
+            self.assertTrue(descendant_pid.is_file())
+            pid = int(descendant_pid.read_text())
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.05)
+            else:
+                self.fail("synthetic descendant survived its owned process-group timeout")
+            self.assertEqual(active.report["status"], "fail")
+            self.assertEqual(active.report["commands"][-1]["timedOut"], True)
+            cleanup = active.report["commands"][-1]["ownedGroupCleanup"]
+            self.assertEqual(cleanup["sentTerm"], True)
+            self.assertFalse(MODULE.owned_group_alive(cleanup["processGroup"]))
+            self.assertEqual(saves[-1]["status"], "fail")
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ import runpy
 import secrets
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import time
@@ -23,6 +24,62 @@ COMPANION_BUNDLE = "com.keplr.vizor"
 TEST = "RunnerAppUITests/AppFlowUITests/testNativeRecoveryAccountSigningAndReceiveAddressOwnership"
 FIXTURE_TEST = "wallet::sync::offline_app_fixture::export_public_wallet_and_serve_loopback_lightwalletd"
 OWNER = "01a12dcd-51a3-7272-ae10-76b0e3f9cfe6"
+
+
+def companion_build_command(defines: list[str]) -> list[str]:
+    return [
+        "fvm",
+        "flutter",
+        "build",
+        "apk",
+        "--debug",
+        "--no-pub",
+        "--target-platform=android-arm64",
+        "--target=integration_test/offline_ordinary_send_test.dart",
+        *["--dart-define=" + item for item in defines],
+    ]
+
+
+def owned_group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # A just-terminated orphaned group can briefly be visible but no
+        # longer signalable by this process. The initial group signal already
+        # covered every member while the owned leader was alive.
+        return False
+
+
+def terminate_owned_process_group(
+    child: subprocess.Popen, pgid: int, grace_seconds: float = 5
+) -> dict:
+    if pgid != child.pid:
+        raise RuntimeError("Refusing to terminate a process group not created by this run")
+    sent_term = False
+    sent_kill = False
+    if owned_group_alive(pgid):
+        os.killpg(pgid, signal.SIGTERM)
+        sent_term = True
+    deadline = time.monotonic() + grace_seconds
+    while owned_group_alive(pgid) and time.monotonic() < deadline:
+        child.poll()
+        time.sleep(0.05)
+    if owned_group_alive(pgid):
+        os.killpg(pgid, signal.SIGKILL)
+        sent_kill = True
+    try:
+        child.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+    return {
+        "processGroup": pgid,
+        "sentTerm": sent_term,
+        "sentKill": sent_kill,
+        "exitCode": child.returncode,
+    }
 
 
 def companion_package(namespace: str) -> str:
@@ -201,30 +258,102 @@ class Run:
         temporary.write_text(json.dumps(self.report, indent=2) + "\n")
         temporary.replace(path)
 
-    def capture(self, command, cwd=ROOT):
-        return subprocess.check_output([str(x) for x in command], cwd=cwd, text=True,
-                                       stderr=subprocess.PIPE).strip()
+    def spawn_owned(self, command, cwd=ROOT, environment=None, **kwargs):
+        child = subprocess.Popen(
+            [str(item) for item in command],
+            cwd=cwd,
+            env=environment or self.environment,
+            start_new_session=True,
+            **kwargs,
+        )
+        pgid = os.getpgid(child.pid)
+        if pgid != child.pid:
+            child.terminate()
+            child.wait(timeout=5)
+            raise RuntimeError("Command did not start in its dedicated process group")
+        return child, pgid
+
+    def capture(self, command, cwd=ROOT, timeout=60):
+        child, pgid = self.spawn_owned(
+            command,
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            stdout, stderr = child.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            terminate_owned_process_group(child, pgid)
+            raise RuntimeError(f"{Path(str(command[0])).name} capture timed out") from error
+        if child.returncode:
+            raise subprocess.CalledProcessError(
+                child.returncode, command, output=stdout, stderr=stderr
+            )
+        return stdout.strip()
 
     def run(self, name, command, cwd=ROOT, environment=None, timeout=900):
         print(name, flush=True)
         log = self.output / (name + ".log")
         with log.open("x") as stream:
-            result = subprocess.run([str(x) for x in command], cwd=cwd,
-                                    env=environment or self.environment, stdout=stream,
-                                    stderr=subprocess.STDOUT, timeout=timeout)
-        self.report["commands"].append({"name": name, "exitCode": result.returncode,
-                                       "logSha256": digest(log)})
+            child, pgid = self.spawn_owned(
+                command,
+                cwd=cwd,
+                environment=environment,
+                stdout=stream,
+                stderr=subprocess.STDOUT,
+            )
+            try:
+                exit_code = child.wait(timeout=timeout)
+            except subprocess.TimeoutExpired as error:
+                cleanup = terminate_owned_process_group(child, pgid)
+                stream.flush()
+                entry = {
+                    "name": name,
+                    "exitCode": cleanup["exitCode"],
+                    "timedOut": True,
+                    "timeoutSeconds": timeout,
+                    "ownedGroupCleanup": cleanup,
+                    "logSha256": digest(log),
+                }
+                self.report["commands"].append(entry)
+                message = f"{name} timed out after {timeout} seconds; owned process group drained"
+                self.report.update(status="fail", error=message)
+                self.save()
+                raise RuntimeError(message) from error
+            stream.flush()
+        residual_cleanup = None
+        if owned_group_alive(pgid):
+            residual_cleanup = terminate_owned_process_group(child, pgid)
+        self.report["commands"].append(
+            {
+                "name": name,
+                "exitCode": exit_code,
+                "timedOut": False,
+                "ownedGroupCleanup": residual_cleanup,
+                "logSha256": digest(log),
+            }
+        )
         self.save()
-        if result.returncode:
+        if exit_code:
             raise RuntimeError(f"{name} failed; see its local log")
+        if residual_cleanup is not None:
+            raise RuntimeError(f"{name} exited while its owned descendants were still running")
 
     def start(self, name, command, cwd=ROOT, environment=None):
         print(name, flush=True)
         stream = (self.output / (name + ".log")).open("x")
-        child = subprocess.Popen([str(x) for x in command], cwd=cwd,
-                                 env=environment or self.environment, stdout=stream, stderr=subprocess.STDOUT)
-        self.children.append((name, child, stream))
-        self.report["commands"].append({"name": name, "pid": child.pid, "state": "running"})
+        child, pgid = self.spawn_owned(
+            command,
+            cwd=cwd,
+            environment=environment,
+            stdout=stream,
+            stderr=subprocess.STDOUT,
+        )
+        self.children.append((name, child, stream, pgid))
+        self.report["commands"].append(
+            {"name": name, "pid": child.pid, "processGroup": pgid, "state": "running"}
+        )
         self.save()
         return child
 
@@ -416,10 +545,11 @@ class Run:
                         "VIZOR_OFFLINE_PAIRING_TEST_NAMESPACE=" + self.namespace,
                         "VIZOR_OFFLINE_PAIRING_BUNDLE=" + self.companion_package,
                         "VIZOR_OFFLINE_PAIRING_SIMULATOR=" + self.online]
-        self.run("companion-build", ["fvm", "flutter", "build", "apk", "--debug", "--no-pub",
-                                     "--target=integration_test/offline_ordinary_send_test.dart",
-                                     *["--dart-define=" + d for d in self.defines]],
-                 cwd=self.companion)
+        self.run(
+            "companion-build",
+            companion_build_command(self.defines),
+            cwd=self.companion,
+        )
         self.companion_apk = self.companion / "build/app/outputs/flutter-apk/app-debug.apk"
         badging = self.capture([self.aapt, "dump", "badging", self.companion_apk])
         if re.search(rf"^package: name='{re.escape(self.companion_package)}'", badging, re.MULTILINE) is None:
@@ -720,20 +850,22 @@ class Run:
         cleanup_errors = []
         if self.fixture_stop and not self.fixture_stop.exists():
             atomic_bytes(self.fixture_stop, b"stop\n")
-        for name, child, stream in self.children:
-            if child.poll() is None:
-                try:
-                    child.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    child.terminate()
-                    try:
-                        child.wait(timeout=10)
-                    except subprocess.TimeoutExpired:
-                        child.kill()
-                        child.wait(timeout=10)
+        for name, child, stream, pgid in self.children:
+            group_cleanup = None
+            if child.poll() is None or owned_group_alive(pgid):
+                group_cleanup = terminate_owned_process_group(child, pgid)
+            else:
+                child.wait()
             stream.close()
-            self.report.setdefault("processes", []).append({"name": name, "pid": child.pid,
-                                                            "exitCode": child.returncode})
+            self.report.setdefault("processes", []).append(
+                {
+                    "name": name,
+                    "pid": child.pid,
+                    "processGroup": pgid,
+                    "exitCode": child.returncode,
+                    "ownedGroupCleanup": group_cleanup,
+                }
+            )
         if self.owned_companion is not None:
             try:
                 current = self.current_companion_ownership()
