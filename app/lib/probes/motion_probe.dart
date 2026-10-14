@@ -42,12 +42,22 @@ class _MotionProbeState extends State<MotionProbe> with WidgetsBindingObserver {
   FrameWindow _window = FrameWindow();
   Timer? _drain;
   Timer? _watchdog;
+  Timer? _scheduledStart;
+  final _runClock = Stopwatch();
   int _serial = 0;
   int _generation = 0;
   bool _busy = false;
   bool _sawReveal = false;
   bool _reduce = false;
   Map<String, Object?>? _report;
+  Map<String, Object?>? _schedule;
+  Map<String, Object?>? _activeSchedule;
+  Map<String, Object?>? _interruption;
+  bool? _revealOnResume;
+  String? _publicationAfterResume;
+  int? _actualStartEpochMs;
+
+  bool get _controlsBusy => _busy || _scheduledStart != null;
 
   @override
   void initState() {
@@ -69,8 +79,34 @@ class _MotionProbeState extends State<MotionProbe> with WidgetsBindingObserver {
     return found;
   }
 
-  void _run() {
-    if (_busy) return;
+  void _scheduleInterruption() {
+    if (_controlsBusy) return;
+    const delay = Duration(seconds: 4);
+    final generation = ++_generation;
+    setState(() {
+      _report = null;
+      _schedule = {
+        'schema': 'haze.motion-schedule.v1',
+        'state': 'pending',
+        'runSerial': _serial + 1,
+        'scheduledStartEpochMs':
+            DateTime.now().millisecondsSinceEpoch + delay.inMilliseconds,
+        'delayMs': delay.inMilliseconds,
+      };
+    });
+    _scheduledStart = Timer(delay, () {
+      _scheduledStart = null;
+      if (!mounted ||
+          generation != _generation ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        return;
+      }
+      _run(fromSchedule: true);
+    });
+  }
+
+  void _run({bool fromSchedule = false}) {
+    if (_controlsBusy) return;
     setState(() {
       _busy = true;
       _sawReveal = false;
@@ -78,7 +114,16 @@ class _MotionProbeState extends State<MotionProbe> with WidgetsBindingObserver {
       _report = null;
       _serial++;
       _generation++;
+      _activeSchedule = fromSchedule ? _schedule : null;
+      _schedule = null;
+      _interruption = null;
+      _revealOnResume = null;
+      _publicationAfterResume = null;
+      _actualStartEpochMs = DateTime.now().millisecondsSinceEpoch;
     });
+    _runClock
+      ..reset()
+      ..start();
     final generation = _generation;
     SchedulerBinding.instance.addPostFrameCallback((_) => _observe(generation));
     _watchdog = Timer(const Duration(seconds: 5), () {
@@ -119,52 +164,113 @@ class _MotionProbeState extends State<MotionProbe> with WidgetsBindingObserver {
     // Allow batched engine timings to arrive; coverage remains explicit.
     _drain = Timer(const Duration(milliseconds: 1500), () {
       if (!mounted || generation != _generation) return;
-      final media = MediaQuery.of(context);
-      final result = <String, Object?>{
-        'schema': 'haze.motion-diagnostic.v1',
-        'syntheticOnly': true,
-        'realPersistedSetupExecuted': false,
-        'sourceRevision': const String.fromEnvironment(
-          'SEAL_CAPTURE_SOURCE_REVISION',
-          defaultValue: 'unspecified',
-        ),
-        'sourceRevisionProvided':
-            const String.fromEnvironment(
-              'SEAL_CAPTURE_SOURCE_REVISION',
-              defaultValue: 'unspecified',
-            ) !=
-            'unspecified',
-        'runSerial': _serial,
-        'platform': defaultTargetPlatform.name,
-        'rendererMode': kProfileMode ? 'profile' : 'debug',
-        'brightness': Theme.of(context).brightness.name,
-        'logicalWidth': media.size.width,
-        'logicalHeight': media.size.height,
-        'devicePixelRatio': media.devicePixelRatio,
-        'textScaleAt16': media.textScaler.scale(16) / 16,
-        'reducedMotion':
-            _reduce || media.disableAnimations || media.accessibleNavigation,
-        'targetDurationMs': HazeMotion.paperReveal.inMilliseconds,
-        'outcome': outcome,
-        'revealObserved': _sawReveal,
-        'naturalCompletionVerified': false,
-        'observer':
-            'post-frame element traversal; observer overhead is present',
-        ..._window.summary(refreshRate: View.of(context).display.refreshRate),
-      };
-      // Numeric public-fixture diagnostics only, in this separate entry point.
-      debugPrint('HAZE_MOTION_METRICS ${jsonEncode(result)}');
-      setState(() {
-        _busy = false;
-        _report = result;
-      });
+      if (_interruption != null &&
+          (_revealOnResume == null ||
+              WidgetsBinding.instance.lifecycleState !=
+                  AppLifecycleState.resumed)) {
+        _publicationAfterResume = outcome;
+        return;
+      }
+      _publish(outcome);
+    });
+  }
+
+  void _publish(String outcome) {
+    _runClock.stop();
+    final media = MediaQuery.of(context);
+    final result = <String, Object?>{
+      'schema': 'haze.motion-diagnostic.v1',
+      'syntheticOnly': true,
+      'realPersistedSetupExecuted': false,
+      'sourceRevision': const String.fromEnvironment(
+        'SEAL_CAPTURE_SOURCE_REVISION',
+        defaultValue: 'unspecified',
+      ),
+      'sourceRevisionProvided':
+          const String.fromEnvironment(
+            'SEAL_CAPTURE_SOURCE_REVISION',
+            defaultValue: 'unspecified',
+          ) !=
+          'unspecified',
+      'runSerial': _serial,
+      'platform': defaultTargetPlatform.name,
+      'rendererMode': kProfileMode ? 'profile' : 'debug',
+      'brightness': Theme.of(context).brightness.name,
+      'logicalWidth': media.size.width,
+      'logicalHeight': media.size.height,
+      'devicePixelRatio': media.devicePixelRatio,
+      'textScaleAt16': media.textScaler.scale(16) / 16,
+      'reducedMotion':
+          _reduce || media.disableAnimations || media.accessibleNavigation,
+      'targetDurationMs': HazeMotion.paperReveal.inMilliseconds,
+      'outcome': outcome,
+      'revealObserved': _sawReveal,
+      'naturalCompletionVerified': false,
+      'schedule': _activeSchedule,
+      'interruption': _interruption == null
+          ? null
+          : {
+              ..._interruption!,
+              'revealPresentOnFirstResumeFrame': _revealOnResume,
+              'lifecycleAtPublication':
+                  WidgetsBinding.instance.lifecycleState?.name,
+            },
+      'observer': 'post-frame element traversal; observer overhead is present',
+      ..._window.summary(refreshRate: View.of(context).display.refreshRate),
+    };
+    // Numeric public-fixture diagnostics only, in this separate entry point.
+    debugPrint('HAZE_MOTION_METRICS ${jsonEncode(result)}');
+    setState(() {
+      _busy = false;
+      _report = result;
     });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_scheduledStart != null && state != AppLifecycleState.resumed) {
+      _scheduledStart!.cancel();
+      _scheduledStart = null;
+      _generation++;
+      setState(
+        () => _schedule = {...?_schedule, 'state': 'cancelled-before-start'},
+      );
+    }
     if (_busy && state != AppLifecycleState.resumed) {
+      final root = _transition.currentContext;
+      _interruption ??= {
+        'runSerial': _serial,
+        'state': state.name,
+        'revealPresentAtLifecycle': root is Element && _hasReveal(root),
+        'revealObservedBeforeLifecycle': _sawReveal,
+        'observedFrameCount': _window.summary(
+          refreshRate: View.of(context).display.refreshRate,
+        )['observedFrameCount'],
+        'actualStartEpochMs': _actualStartEpochMs,
+        'eventEpochMs': DateTime.now().millisecondsSinceEpoch,
+        'elapsedSinceStartUs': _runClock.elapsedMicroseconds,
+      };
       _closeWindow('interrupted');
+    } else if (_busy &&
+        state == AppLifecycleState.resumed &&
+        _interruption != null &&
+        (_revealOnResume == null || _publicationAfterResume != null)) {
+      final generation = _generation;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            generation != _generation ||
+            WidgetsBinding.instance.lifecycleState !=
+                AppLifecycleState.resumed) {
+          return;
+        }
+        final root = _transition.currentContext;
+        _revealOnResume ??= root is Element && _hasReveal(root);
+        if (_publicationAfterResume case final outcome?) {
+          _publicationAfterResume = null;
+          _publish(outcome);
+        }
+      });
+      SchedulerBinding.instance.scheduleFrame();
     }
   }
 
@@ -173,6 +279,8 @@ class _MotionProbeState extends State<MotionProbe> with WidgetsBindingObserver {
     _generation++;
     _drain?.cancel();
     _watchdog?.cancel();
+    _scheduledStart?.cancel();
+    _runClock.stop();
     SchedulerBinding.instance.removeTimingsCallback(_timings);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -231,15 +339,24 @@ class _MotionProbeState extends State<MotionProbe> with WidgetsBindingObserver {
                 const SizedBox(height: 24),
                 CheckboxListTile(
                   value: _reduce,
-                  onChanged: _busy
+                  onChanged: _controlsBusy
                       ? null
                       : (value) => setState(() => _reduce = value!),
                   title: const Text('Reduce motion for diagnostic'),
                 ),
                 FilledButton(
-                  onPressed: _busy ? null : _run,
+                  onPressed: _controlsBusy ? null : _run,
                   child: Text(
                     _busy ? 'Collecting frame timings…' : 'Run paper reveal',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Semantics(
+                  identifier: 'motion-schedule',
+                  value: _schedule == null ? 'idle' : jsonEncode(_schedule),
+                  child: OutlinedButton(
+                    onPressed: _controlsBusy ? null : _scheduleInterruption,
+                    child: const Text('Schedule interruption run'),
                   ),
                 ),
                 if (_report case final report?) ...[

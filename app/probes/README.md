@@ -18,3 +18,48 @@ Use **Run paper reveal** once for warm-up and repeat without touching **Continue
 The console emits one `HAZE_MOTION_METRICS` JSON line after a 1,500ms drain for batched engine timings. Save this together with source and native capture provenance. The bounded collector correlates each post-frame observation's `PlatformDispatcher.frameData.frameNumber` with `FrameTiming.frameNumber`, the exact engine frame key shared by both APIs. The raw `currentSystemFrameTimeStamp` is the engine's presentation-target timestamp on iOS, while `FrameTiming.buildStart` records when UI-thread build work actually starts; neither timestamp is used as a correlation key. The raw timestamp is retained only to report the observed window duration, and `vsyncStart` is used separately for gap statistics. It reports sample count, median/p95/max build/raster/total-span durations, vsync gaps and build/raster budget overruns only when a measured display refresh rate exists. No timing samples means **missing-frame-evidence**; samples that do not cover every observed UI frame mean **partial-frame-evidence**. Missing frame numbers, retained-window overflow and late or incomplete batches must not become a zero-cost pass. The drain is a collection interval, not an engine acknowledgement. Inspect timing coverage and gaps before interpreting durations.
 
 The post-frame observer traverses the public transition element subtree; its overhead is present. The public scene is representative, not the entire application. The probe never proves key persistence or native signing. Pair it with the source-bound real-app persisted-setup/reduced-motion/interruption tests. A report describes measured rendering on that runtime; it does not claim all devices are smooth.
+
+## Scheduled native interruption
+
+The excluded probe also provides **Schedule interruption run**. It publishes a
+four-second start plan through the `motion-schedule` semantics value while the
+app is idle. The schedule disables other diagnostic inputs, cancels before a
+non-resumed lifecycle state, and cannot survive disposal or replace a newer run.
+It does not alter the production reveal duration or any wallet lifetime.
+
+The separate `MotionProbeUITests/testScheduledNativeInterruption` case uses the
+same isolated native target and exact source-revision inputs as the existing
+motion case. Root may select it at a native test boundary with:
+
+```sh
+-only-testing:RunnerAppUITests/MotionProbeUITests/testScheduledNativeInterruption
+```
+
+The case reads the plan before its deadline, performs no app query while the
+reveal is running, aims an actual device Home press 200ms after the planned
+start, waits for the owned app to background, and activates that same app.
+The deliberate short wait coordinates the experiment; it is not a product wait
+or an acknowledgement that the animation actually started on time.
+
+Actual evidence comes from the first engine lifecycle callback: exact run
+serial, non-resumed state, observed frames, the reveal element still present,
+and monotonic elapsed time since actual run start below 760ms. A late press or
+delayed start fails the case instead of being reported as an in-flight pass.
+The XCTest separately attaches the Home command's issue/return times and requires
+the first lifecycle event to follow issue within two seconds. An earlier
+unrelated inactive event cannot satisfy the commanded-background experiment.
+The first event is frozen; later hidden/paused events cannot overwrite it.
+Publication waits for an actual resumed frame and records whether the reveal
+is still present there. The case additionally requires complete engine-frame
+correlation, then exercises a second reduced-motion run to verify recovered
+public input. The ordinary measurement case still records partial/missing data
+as diagnostic data and does not become a performance acceptance gate.
+
+Host widget checks inject lifecycle states and do not establish native OS
+behavior. A successful selected native case would establish the recorded
+inert-probe interruption and input-recovery slice, not actual persisted setup,
+continuous no-replay observation, OS Reduce Motion propagation, assistive focus,
+physical release performance or the complete application's lifecycle. Keep the
+paired real-app and OS-setting evidence separate. The probe publishes only
+public synthetic run/timing/lifecycle metadata; normal `main.dart` still imports
+none of it.

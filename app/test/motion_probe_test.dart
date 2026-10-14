@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/probes/motion_probe.dart';
@@ -126,6 +128,185 @@ void main() {
     await tester.scrollUntilVisible(find.textContaining('interrupted'), 200);
     expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
     expect(find.textContaining('"outcome": "interrupted"'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  Future<void> scheduleInterruption(WidgetTester tester) async {
+    await tester.pumpWidget(const MaterialApp(home: MotionProbe()));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Schedule interruption run').hitTestable(),
+      150,
+    );
+    await tester.tap(find.text('Schedule interruption run'));
+    await tester.pump();
+  }
+
+  Map<String, dynamic> scheduledPlan(WidgetTester tester) {
+    final node = tester.widget<Semantics>(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.identifier == 'motion-schedule',
+      ),
+    );
+    return jsonDecode(node.properties.value!) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> readReport(WidgetTester tester) async {
+    final text = find.textContaining('"schema": "haze.motion-diagnostic.v1"');
+    await tester.scrollUntilVisible(text, 200);
+    return jsonDecode(tester.widget<Text>(text).data!) as Map<String, dynamic>;
+  }
+
+  testWidgets('scheduled run waits while idle and blocks duplicate input', (
+    tester,
+  ) async {
+    await scheduleInterruption(tester);
+    final plan = scheduledPlan(tester);
+    expect(plan['state'], 'pending');
+    expect(plan['runSerial'], 1);
+    expect(plan['delayMs'], 4000);
+    expect(
+      tester.widget<OutlinedButton>(find.byType(OutlinedButton)).onPressed,
+      isNull,
+    );
+    expect(
+      tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).onChanged,
+      isNull,
+    );
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byKey(const ValueKey('vault-entry-reveal')), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 800));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1600));
+    await tester.pump();
+    final report = await readReport(tester);
+    expect(report['runSerial'], 1);
+    expect(report['schedule'], plan);
+    expect(report['outcome'], 'reveal-hidden');
+    expect(report['interruption'], isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('background before scheduled start cancels without a reveal', (
+    tester,
+  ) async {
+    await scheduleInterruption(tester);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
+    expect(scheduledPlan(tester)['state'], 'cancelled-before-start');
+    expect(
+      tester.widget<OutlinedButton>(find.byType(OutlinedButton)).onPressed,
+      isNotNull,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('interruption latches first event and waits for resumed frame', (
+    tester,
+  ) async {
+    await scheduleInterruption(tester);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byKey(const ValueKey('vault-entry-reveal')), findsOneWidget);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(seconds: 2));
+    expect(
+      find.textContaining('"schema": "haze.motion-diagnostic.v1"'),
+      findsNothing,
+    );
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(
+      find.textContaining('"schema": "haze.motion-diagnostic.v1"'),
+      findsNothing,
+    );
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump();
+    final report = await readReport(tester);
+    final event = report['interruption'] as Map<String, dynamic>;
+    expect(report['outcome'], 'interrupted');
+    expect(event['state'], 'inactive');
+    expect(event['runSerial'], 1);
+    expect(event['revealPresentAtLifecycle'], isTrue);
+    expect(event['revealObservedBeforeLifecycle'], isTrue);
+    expect(event['observedFrameCount'], greaterThan(0));
+    expect(event['revealPresentOnFirstResumeFrame'], isFalse);
+    expect(event['lifecycleAtPublication'], 'resumed');
+    expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('late lifecycle event cannot claim an in-flight interruption', (
+    tester,
+  ) async {
+    await scheduleInterruption(tester);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(milliseconds: 800));
+    await tester.pump();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1600));
+    await tester.pump();
+    final report = await readReport(tester);
+    expect(report['outcome'], 'reveal-hidden');
+    expect(
+      (report['interruption'] as Map)['revealPresentAtLifecycle'],
+      isFalse,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a second background during drain defers publication again', (
+    tester,
+  ) async {
+    await scheduleInterruption(tester);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(milliseconds: 200));
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump(const Duration(seconds: 2));
+    expect(
+      find.textContaining('"schema": "haze.motion-diagnostic.v1"'),
+      findsNothing,
+    );
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump();
+    final report = await readReport(tester);
+    expect(
+      (report['interruption'] as Map)['lifecycleAtPublication'],
+      'resumed',
+    );
+    expect(
+      (report['interruption'] as Map)['revealPresentOnFirstResumeFrame'],
+      isFalse,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('disposing a pending schedule cancels its callback', (
+    tester,
+  ) async {
+    await scheduleInterruption(tester);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 6));
+    expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

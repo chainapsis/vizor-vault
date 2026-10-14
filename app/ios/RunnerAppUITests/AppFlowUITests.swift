@@ -672,10 +672,90 @@ final class MotionProbeUITests: XCTestCase {
     XCTAssertEqual(reports.count, 4)
   }
 
+  func testScheduledNativeInterruption() throws {
+    let schedule = app.descendants(matching: .any)
+      .matching(identifier: "motion-schedule").firstMatch
+    makeHittable(schedule, label: "Schedule interruption run")
+    schedule.tap()
+    let raw = try XCTUnwrap(schedule.value as? String)
+    let data = try XCTUnwrap(raw.data(using: .utf8))
+    let plan = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    XCTAssertEqual(plan["schema"] as? String, "haze.motion-schedule.v1")
+    XCTAssertEqual(plan["state"] as? String, "pending")
+    XCTAssertEqual(plan["runSerial"] as? Int, 1)
+    XCTAssertEqual(plan["delayMs"] as? Int, 4000)
+    addJSON(plan, name: "motion-interruption-schedule.json")
+    let start = try XCTUnwrap(plan["scheduledStartEpochMs"] as? NSNumber).doubleValue / 1000
+    let remaining = start - Date().timeIntervalSince1970
+    guard remaining > 0.3 && remaining <= 4 else {
+      XCTFail("The scheduled reveal is too close or already elapsed; no in-flight claim")
+      throw NSError(domain: "MotionProbeUITests", code: 100)
+    }
+    // No app query during the reveal: XCUI may wait for animation idleness.
+    // The wall-clock plan only aims the device action; engine evidence below
+    // decides whether an actual in-flight lifecycle interruption occurred.
+    Thread.sleep(forTimeInterval: remaining + 0.2)
+    let homeIssuedEpochMs = Int64((Date().timeIntervalSince1970 * 1000).rounded(.down))
+    XCUIDevice.shared.press(.home)
+    addJSON([
+      "schema": "haze.motion-home-command.v1",
+      "sourceRevision": expectedRevision,
+      "runSerial": 1,
+      "homeIssuedEpochMs": homeIssuedEpochMs,
+      "homeReturnedEpochMs": Int64((Date().timeIntervalSince1970 * 1000).rounded(.down)),
+    ], name: "motion-interruption-home-command.json")
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) ||
+                  app.state == .runningBackgroundSuspended)
+    app.activate()
+    let report = try awaitReport(serial: 1, name: "native-interruption")
+    XCTAssertEqual(report["outcome"] as? String, "interrupted")
+    XCTAssertEqual(report["revealObserved"] as? Bool, true)
+    XCTAssertEqual(report["reducedMotion"] as? Bool, false)
+    XCTAssertEqual(report["status"] as? String, "timings-recorded")
+    XCTAssertEqual(report["timingCoverage"] as? String, "complete-observed-window")
+    XCTAssertEqual(report["windowCorrelationKey"] as? String, "engineFrameNumber")
+    let measuredPlan = try XCTUnwrap(report["schedule"] as? [String: Any])
+    XCTAssertEqual(measuredPlan["runSerial"] as? Int, plan["runSerial"] as? Int)
+    XCTAssertEqual(measuredPlan["scheduledStartEpochMs"] as? NSNumber,
+                   plan["scheduledStartEpochMs"] as? NSNumber)
+    let observed = try XCTUnwrap(report["observedFrameCount"] as? Int)
+    XCTAssertGreaterThan(observed, 0)
+    XCTAssertEqual(report["matchedObservedFrameCount"] as? Int, observed)
+    XCTAssertEqual(report["sampleCount"] as? Int, observed)
+    let interruption = try XCTUnwrap(report["interruption"] as? [String: Any])
+    XCTAssertEqual(interruption["runSerial"] as? Int, 1)
+    XCTAssertTrue(["inactive", "hidden", "paused"].contains(interruption["state"] as? String ?? ""))
+    XCTAssertEqual(interruption["revealPresentAtLifecycle"] as? Bool, true)
+    XCTAssertEqual(interruption["revealObservedBeforeLifecycle"] as? Bool, true)
+    let eventEpochMs = try XCTUnwrap(interruption["eventEpochMs"] as? NSNumber).int64Value
+    XCTAssertGreaterThanOrEqual(eventEpochMs, homeIssuedEpochMs)
+    XCTAssertLessThanOrEqual(eventEpochMs, homeIssuedEpochMs + 2000)
+    XCTAssertGreaterThan(try XCTUnwrap(interruption["observedFrameCount"] as? Int), 0)
+    let elapsed = try XCTUnwrap(interruption["elapsedSinceStartUs"] as? Int)
+    XCTAssertGreaterThan(elapsed, 0)
+    XCTAssertLessThan(elapsed, 760_000)
+    XCTAssertEqual(interruption["revealPresentOnFirstResumeFrame"] as? Bool, false)
+    XCTAssertEqual(interruption["lifecycleAtPublication"] as? String, "resumed")
+    XCTAssertFalse(exactElement("Wallet ready").exists)
+    XCTAssertFalse(app.buttons["Continue"].exists)
+    makeHittable(app.buttons["Run paper reveal"], label: "Run paper reveal")
+    let reduceMotion = exactElement("Reduce motion for diagnostic")
+    makeHittable(reduceMotion, label: "Reduce motion for diagnostic")
+    reduceMotion.tap()
+    let reduced = try collect(serial: 2, name: "input-after-native-interruption")
+    XCTAssertEqual(reduced["reducedMotion"] as? Bool, true)
+    XCTAssertEqual(reduced["outcome"] as? String, "no-reveal")
+    XCTAssertEqual(reduced["revealObserved"] as? Bool, false)
+  }
+
   private func collect(serial: Int, name: String) throws -> [String: Any] {
     let run = app.buttons["Run paper reveal"]
     makeHittable(run, label: "Run paper reveal")
     run.tap()
+    return try awaitReport(serial: serial, name: name)
+  }
+
+  private func awaitReport(serial: Int, name: String) throws -> [String: Any] {
     let deadline = Date().addingTimeInterval(12)
     var report: [String: Any]?
     var reveals = 0
