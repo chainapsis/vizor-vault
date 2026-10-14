@@ -41,6 +41,12 @@ class SnapshotTests(unittest.TestCase):
         fixture = self.poc / "fixtures/ordinary-send/signer-view.pczt"
         fixture.parent.mkdir(parents=True)
         fixture.write_bytes(b"public synthetic bytes\x00\xff")
+        batch_fixture = self.poc / "fixtures/independent-batch/request.cbor"
+        batch_fixture.parent.mkdir(parents=True)
+        batch_fixture.write_bytes(b"public batch bytes\x00\xff")
+        multiple_fixture = self.poc / "fixtures/multiple-recipient/signer-view.pczt"
+        multiple_fixture.parent.mkdir(parents=True)
+        multiple_fixture.write_bytes(b"public multiple-recipient bytes\x00\xff")
         GIT(["add", "."], cwd=self.poc)
         GIT(["commit", "-qm", "test: create synthetic snapshot source"], cwd=self.poc)
         self.revision = GIT(["rev-parse", "HEAD"], cwd=self.poc).stdout.strip()
@@ -83,7 +89,15 @@ class SnapshotTests(unittest.TestCase):
 
     def test_exact_source_and_standalone_manifest_pass(self):
         result = self.verify()
-        self.assertEqual(result["file_count"], 5)
+        self.assertEqual(result["file_count"], 7)
+        self.assertEqual(
+            {
+                "fixtures/ordinary-send/signer-view.pczt",
+                "fixtures/independent-batch/request.cbor",
+                "fixtures/multiple-recipient/signer-view.pczt",
+            },
+            {name for name in result["source_files"] if name.startswith("fixtures/")},
+        )
         manifest = (self.snapshot / "crates/seal-core/Cargo.toml").read_text()
         self.assertIn('rust-version = "1.95"', manifest)
         self.assertNotIn(".workspace", manifest)
@@ -94,8 +108,23 @@ class SnapshotTests(unittest.TestCase):
         (self.poc / "crates/seal-core/src/lib.rs").write_text("uncommitted later edit\n")
         self.verify()
 
+    def test_each_required_public_fixture_family_must_exist_in_the_revision(self):
+        fixture = self.poc / "fixtures/independent-batch/request.cbor"
+        fixture.unlink()
+        GIT(["add", "."], cwd=self.poc)
+        GIT(["commit", "-qm", "test: remove required fixture family"], cwd=self.poc)
+        revision = GIT(["rev-parse", "HEAD"], cwd=self.poc).stdout.strip()
+        with self.assertRaises(ERROR):
+            API["expected_snapshot"](self.poc, revision)
+
     def test_modified_source_or_provenance_is_rejected(self):
-        for name in ["crates/seal-core/src/lib.rs", "PROVENANCE.json", "fixtures/ordinary-send/signer-view.pczt"]:
+        for name in [
+            "crates/seal-core/src/lib.rs",
+            "PROVENANCE.json",
+            "fixtures/ordinary-send/signer-view.pczt",
+            "fixtures/independent-batch/request.cbor",
+            "fixtures/multiple-recipient/signer-view.pczt",
+        ]:
             path = self.snapshot / name
             original = path.read_bytes()
             with self.subTest(name=name):

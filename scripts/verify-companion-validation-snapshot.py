@@ -14,7 +14,13 @@ import stat
 
 SOURCE = runpy.run_path(str(Path(__file__).with_name("private-companion-source.py")))
 GIT = SOURCE["run_git"]
-PREFIXES = ("crates/seal-core", "crates/seal-protocol", "fixtures/ordinary-send")
+PREFIXES = (
+    "crates/seal-core",
+    "crates/seal-protocol",
+    "fixtures/ordinary-send",
+    "fixtures/independent-batch",
+    "fixtures/multiple-recipient",
+)
 PACKAGE_FIELDS = {
     "version": "0.1.0", "edition": "2024", "rust-version": "1.95",
     "publish": False, "license": "MIT OR Apache-2.0",
@@ -62,7 +68,9 @@ def expected_snapshot(poc: Path, revision: str) -> tuple[dict, dict[str, bytes]]
         if not re.search(rf"(?m)^{re.escape(key)} = {re.escape(literal)}$", package_section.group(1)):
             raise SnapshotError("The canonical package fields have changed.")
     paths = GIT(["ls-tree", "-r", "--name-only", revision, "--", *PREFIXES], cwd=poc).stdout.splitlines()
-    if not paths or not all(prefix + "/Cargo.toml" in paths for prefix in PREFIXES[:2]):
+    if not paths or not all(prefix + "/Cargo.toml" in paths for prefix in PREFIXES[:2]) or not all(
+        any(name.startswith(prefix + "/") for name in paths) for prefix in PREFIXES[2:]
+    ):
         raise SnapshotError("The canonical validation crates are incomplete.")
     files = {}
     records = {}

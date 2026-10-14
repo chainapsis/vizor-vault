@@ -4,7 +4,9 @@
 The source lane verifies account admission, unsupported-operation gates and native
 ordinary proposal ownership, QR/deadline/cancellation, original-PCZT signatures,
 proofs, extraction, atomic checkpoint, owned submission, observation-only restart
-recovery and transactional result acknowledgement.
+recovery and transactional result acknowledgement. Multiple-recipient and
+independent-batch checks are adjacent native regressions; this lane does not
+claim expanded application or hardware acceptance.
 The typed ordinary bridge is included. Application lifecycle/UI evidence, app
 E2E and physical acceptance remain separate from this bounded native lane.
 """
@@ -47,7 +49,7 @@ VIZOR_REGRESSION_COUNTS = {
     "wallet::sync::tests::": 13,
     "wallet::sync::proposal_locks::tests::": 15,
     "wallet::sync::pczt::tests::": 29,
-    "wallet::sync::send::tests::": 106,
+    "wallet::sync::send::tests::": 107,
     "wallet::ledger::operations::mined_recovery_tests::": 13,
 }
 OWNER_SELECTOR = "wallet::sync::offline_signing::tests::"
@@ -81,6 +83,7 @@ REQUIRED_OWNER_TESTS = {
     "checkpoint_open_rejects_replacement_and_missing_database_before_writes",
     "checkpoint_commit_serializes_close_without_releasing_durable_inputs",
     "checkpoint_recovery_is_read_only_and_rejects_account_binding_drift",
+    "independent_batch_checkpoint_and_recovery_preserve_complete_profile",
     "checkpoint_rejects_unverified_and_stale_tokens_without_consuming_current_owner",
     "checkpoint_shutdown_at_final_admission_rolls_back_and_retires_session_inputs",
     "submission::native_submit_stores_clean_result_until_idempotent_ack_and_replays_without_rpc",
@@ -143,6 +146,13 @@ REQUIRED_VIZOR_TESTS = {
     "signing::tests::actual_builder_rejects_regtest_user_address_in_testnet_request",
     "signing::tests::unknown_online_metadata_never_leaves_in_signing_request",
     "signing::tests::public_prepare_uses_native_offline_source_and_verified_database_binding",
+    "signing::tests::canonical_batch_validation_rejects_conflicting_inputs",
+    "signing::tests::independent_batch_rejects_partial_foreign_and_reordered_response_sets",
+    "signing::tests::independent_batch_request_matches_canonical_review_and_wire",
+    "signing::tests::independent_batch_response_applies_every_item_to_its_retained_original",
+    "signing::tests::multiple_recipient_request_matches_canonical_review_and_wire",
+    "signing::tests::multiple_recipient_response_applies_only_to_retained_original",
+    "signing::tests::ordinary_and_multiple_recipient_validators_are_not_interchangeable",
     'session::tests::exact_owner_cancellation_cannot_close_a_replacement',
     'session::tests::deadline_includes_wait_before_first_frame_and_allows_new_owner',
     'session::tests::malformed_input_and_clock_rollback_are_terminal_only_for_the_owner',
@@ -174,6 +184,49 @@ REQUIRED_VIZOR_TESTS = {
     "tests::syntactic_account_compatibility_cannot_expand_the_local_pairing_profile",
     "tests::valid_mainnet_viewing_key_decodes_but_cannot_expand_pairing_policy",
     "tests::account_envelope_rejects_bounds_truncation_wrong_types_and_bad_commitments",
+}
+
+VIZOR_REGRESSION_REQUIRED = {
+    "wallet::sync::send::gift_card_input::": {
+        "tests::a_confirmed_card_never_bypasses_an_unavailable_source_signer",
+    },
+    "wallet::sync::send::tests::": {
+        "offline_multiple_recipient_request_is_bounded_and_preserves_memos",
+    },
+}
+
+POC_TEST_COUNTS = {
+    "seal-protocol": 24,
+    "seal-test-host": 34,
+    "seal-core": 17,
+}
+REQUIRED_POC_TESTS = {
+    "seal-protocol": {
+        "batch_request_rejects_amount_and_binding_tampering",
+        "batch_request_rejects_count_order_duplicates_and_aggregate_bytes",
+        "canonical_batch_messages_round_trip_with_frozen_bindings",
+        "response_requires_the_complete_ordered_exact_item_set",
+    },
+    "seal-test-host": {
+        "qr_fixture::tests::companion_account_vectors_reproduce_both_public_accounts",
+        "derived_nullifiers_reject_a_protocol_valid_conflicting_batch",
+        "frozen_public_batch_replays_through_transport_core_and_host",
+        "host_rejects_partial_reordered_and_foreign_response_sets",
+        "independent_batch_uses_distinct_owned_notes_and_round_trips",
+        "changed_recipient_metadata_is_rejected_before_review",
+        "frozen_single_recipient_contract_does_not_enter_the_new_authority",
+        "maximum_cap_vector_reviews_signs_and_finalizes_the_original_pczt",
+        "middle_three_recipient_pczt_runs_through_the_full_pipeline",
+        "minimum_two_recipient_pczt_runs_through_the_full_pipeline",
+        "original_pczt_substitution_is_rejected",
+        "public_maximum_cap_vector_replays_through_core_and_original_pczt_verification",
+        "response_binding_and_signature_are_checked_against_original_pczt",
+    },
+    "seal-core": {
+        "independent_batch::tests::rejects_foreign_account_conflicting_spend_and_foreign_seed_before_output",
+        "independent_batch::tests::rejects_manifest_tampering_and_derived_item_substitution",
+        "independent_batch::tests::validates_and_signs_the_complete_frozen_batch",
+    },
 }
 
 
@@ -246,20 +299,17 @@ def verify_test_output(arguments: list[str], output: str) -> dict:
         selector = next(selector for selector in VIZOR_REGRESSION_COUNTS if selector in arguments)
         if len(passed) != VIZOR_REGRESSION_COUNTS[selector] or any(not name.startswith(selector) for name in passed):
             raise VerificationError("The adjacent signer regression set is incomplete")
-        if selector == "wallet::sync::send::gift_card_input::" and selector + "tests::a_confirmed_card_never_bypasses_an_unavailable_source_signer" not in passed:
-            raise VerificationError("The actual Gift Card source denial regression is missing")
-    elif "seal-protocol" in arguments:
-        if len(passed) != 20:
-            raise VerificationError("The actual pinned protocol test set is incomplete")
-    elif "seal-test-host" in arguments:
-        required = "qr_fixture::tests::companion_account_vectors_reproduce_both_public_accounts"
-        if len(passed) != 22 or required not in passed:
-            raise VerificationError("The actual pinned host test set is incomplete")
-    elif "seal-core" in arguments:
-        if len(passed) != 14 or len(documents) != 1 or not documents[0].endswith(
-            "/src/lib.rs - AuthorizedRequest (line 222) - compile fail"
-        ):
-            raise VerificationError("The actual pinned validation core and one-use type checks are incomplete")
+        required = {selector + name for name in VIZOR_REGRESSION_REQUIRED.get(selector, set())}
+        if not required.issubset(passed):
+            raise VerificationError("A named adjacent signer regression is missing")
+    elif any(package in arguments for package in POC_TEST_COUNTS):
+        package = next(package for package in POC_TEST_COUNTS if package in arguments)
+        if len(passed) != POC_TEST_COUNTS[package] or not REQUIRED_POC_TESTS[package].issubset(passed):
+            raise VerificationError(f"The actual pinned {package} test set is incomplete")
+        if package == "seal-core" and (len(documents) != 1 or not documents[0].endswith(
+            "/src/lib.rs - AuthorizedRequest (line 224) - compile fail"
+        )):
+            raise VerificationError("The actual pinned validation core one-use type check is incomplete")
     else:
         raise VerificationError("Unexpected test-output scope")
     if documents and "seal-core" not in arguments:
