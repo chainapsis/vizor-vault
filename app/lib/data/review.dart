@@ -110,7 +110,9 @@ class TransactionReview {
         fields['network'] != 'testnet' ||
         fields['pool'] != 'ironwood' ||
         !_bytes(fields['account_commitment'], 32) ||
+        !_integer(fields['transaction_version'], 6) ||
         fields['transaction_version'] != 6 ||
+        !_integer(fields['consensus_branch_id'], 0xffffffff) ||
         fields['consensus_branch_id'] != 0x37a5165b ||
         !_integer(fields['expiry_height'], 0xffffffff) ||
         !_integer(fields['fee_zat'], maximumMoney)) {
@@ -124,7 +126,7 @@ class TransactionReview {
   }
 
   void _validateOrdinary() {
-    if (fields['action_count'] != 2) {
+    if (!_integer(fields['action_count'], 2) || fields['action_count'] != 2) {
       throw const FormatException('Invalid native review');
     }
     _validateOutput(external, maximumActionIndex: 1);
@@ -148,6 +150,7 @@ class TransactionReview {
     if (rawRecipients is! List ||
         rawRecipients.length < 2 ||
         rawRecipients.length > 4 ||
+        !_integer(fields['action_count'], 5) ||
         fields['action_count'] != rawRecipients.length + 1 ||
         !_integer(fields['recipient_total_zat'], maximumMoney) ||
         !_integer(fields['total_debit_zat'], maximumMoney)) {
@@ -256,7 +259,7 @@ class TransactionReview {
   }
 
   static bool _integer(Object? value, int maximum) =>
-      value is int && value >= 0 && value <= maximum;
+      value is int && value is! double && value >= 0 && value <= maximum;
   static bool _bytes(Object? value, int length) =>
       value is List &&
       value.length == length &&
