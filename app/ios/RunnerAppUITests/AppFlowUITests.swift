@@ -105,7 +105,7 @@ final class AppFlowUITests: XCTestCase {
     recordDesignScreen("two-app-signed-locally.png")
     XCTAssertFalse(element(qr).exists)
     tap("Back to home")
-    wait("Vault locked")
+    waitForLockedHome()
     recordDesignScreen("two-app-home-after-signing.png")
 
     let completed = DarwinSignal(test: self, name: signalPrefix + "complete-written")
@@ -143,7 +143,7 @@ final class AppFlowUITests: XCTestCase {
     authenticate("Allow")
     wait("Scan with Vizor")
     tap("Hide account QR")
-    wait("Vault locked")
+    waitForLockedHome()
     for _ in 0..<6 { app.swipeDown() }
     tap("Scan request")
     wait("Review before you sign")
@@ -164,7 +164,7 @@ final class AppFlowUITests: XCTestCase {
       tap("Vizor scanned it")
       wait("Signed locally")
       tap("Back to home")
-      wait("Vault locked")
+      waitForLockedHome()
       return
     }
     if multipleRecipient {
@@ -183,7 +183,7 @@ final class AppFlowUITests: XCTestCase {
       tap("Vizor scanned it")
       wait("Signed locally")
       tap("Back to home")
-      wait("Vault locked")
+      waitForLockedHome()
       return
     }
     let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "review", withExtension: "json"))
@@ -208,7 +208,7 @@ final class AppFlowUITests: XCTestCase {
                     String((review["expiry_height"] as! NSNumber).int64Value), "Account 0 on this signer"] { reveal(label) }
       if request == 0 {
         tap("Close request")
-        wait("Vault locked")
+        waitForLockedHome()
         XCTAssertFalse(element("Payment amount").exists)
         tap("Scan request")
         wait("Review before you sign")
@@ -226,7 +226,7 @@ final class AppFlowUITests: XCTestCase {
         wait("Signed locally")
         XCTAssertFalse(element(qr).exists)
         tap("Back to home")
-        wait("Vault locked")
+        waitForLockedHome()
       }
     }
     let addressesURL = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "receive-addresses", withExtension: "json"))
@@ -255,7 +255,7 @@ final class AppFlowUITests: XCTestCase {
         add(screenshot)
         tap("Hide and return home")
       }
-      wait("Vault locked")
+      waitForLockedHome()
       XCTAssertFalse(element("Full address").exists)
     }
     tap("Security")
@@ -365,7 +365,7 @@ final class AppFlowUITests: XCTestCase {
       let challenge = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "^Enter word [0-9]+$")).firstMatch
       XCTAssertTrue(challenge.waitForExistence(timeout: 10)); word(challenge.label == "Enter word 24")
     }
-    tap("Protect vault"); wait("Vault locked")
+    tap("Protect vault"); waitForLockedHome()
   }
   private func openRemoval() {
     tap("Remove wallet from this phone"); tap("Review removal on this phone")
@@ -466,6 +466,12 @@ final class AppFlowUITests: XCTestCase {
     add(state)
     XCTFail("Public UI field is not visible: \(label)")
   }
+  private func waitForLockedHome() {
+    wait("Scan request")
+    XCTAssertTrue(element("Account 0").exists)
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+  }
+
   private func holdApproval() {
     let label = "Hold to approve"
     reveal(label)

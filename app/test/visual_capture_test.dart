@@ -449,7 +449,7 @@ void main() {
     'locked-home': ['Scan request'],
     'account-reveal': ['Hide account QR'],
     'receive-verified': ['Hide and return home'],
-    'security': ['Inspect again'],
+    'security': ['View recovery words'],
     'settings': <String>[],
     'storage-fault': ['Review recovery steps'],
     'removal': ['Review removal on this phone', 'Keep wallet'],
@@ -473,7 +473,7 @@ void main() {
         if (entry.value.isNotEmpty) {
           await _makeVisible(tester, entry.value.first);
         } else if (entry.key == 'settings' && viewport.textScale == 2) {
-          await _makeVisible(tester, 'Offline updates are not configured');
+          await _makeVisible(tester, 'Privacy');
         }
         if (viewport.textScale == 2) {
           _expectControlsInFlow(tester, entry.value);

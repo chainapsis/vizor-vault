@@ -26,8 +26,7 @@ class ProductShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
-    builder:
-        (context, _) => PopScope(
+    builder: (context, _) => PopScope(
       canPop: controller.stage == AppStage.welcome,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(controller.goBack());
@@ -106,8 +105,7 @@ class StorageScreen extends StatelessWidget {
                   else ...[
                     if (problem.canInspect)
                       FilledButton(
-                        onPressed:
-                            controller.busy
+                        onPressed: controller.busy
                             ? null
                             : controller.refreshInventory,
                         child: const Text('Inspect storage again'),
@@ -115,16 +113,14 @@ class StorageScreen extends StatelessWidget {
                     const SizedBox(height: 12),
                     if (problem.canInspect)
                       OutlinedButton(
-                        onPressed:
-                            controller.canOpenRecoveryGuide
+                        onPressed: controller.canOpenRecoveryGuide
                             ? controller.openRecoveryGuide
                             : null,
                         child: const Text('Review recovery steps'),
                       )
                     else
                       FilledButton(
-                        onPressed:
-                            controller.canOpenRecoveryGuide
+                        onPressed: controller.canOpenRecoveryGuide
                             ? controller.openRecoveryGuide
                             : null,
                         child: const Text('Review recovery steps'),
@@ -158,8 +154,7 @@ class WelcomeScreen extends StatelessWidget {
     body: SafeArea(
       child: _Page(
         child: LayoutBuilder(
-          builder:
-              (context, constraints) => SingleChildScrollView(
+          builder: (context, constraints) => SingleChildScrollView(
             child: ConstrainedBox(
               constraints: BoxConstraints(minHeight: constraints.maxHeight),
               child: IntrinsicHeight(
@@ -195,8 +190,7 @@ class WelcomeScreen extends StatelessWidget {
                     const _InfoRow(
                       icon: Icons.key_outlined,
                       title: 'Sign on this phone',
-                          detail:
-                              'The key stays here. Only the response leaves.',
+                      detail: 'The key stays here. Only the response leaves.',
                     ),
                     const Spacer(),
                     FilledButton(
@@ -289,8 +283,7 @@ class _PreparationScreenState extends State<PreparationScreen> {
                 value: widget.controller.isPreparationChecked(index),
                 focusNode: _focusNodes[index],
                 showError: widget.controller.preparationErrorIndex == index,
-                onChanged:
-                    (value) => widget.controller.setPreparationItem(
+                onChanged: (value) => widget.controller.setPreparationItem(
                   index,
                   checked: value ?? false,
                 ),
@@ -330,17 +323,14 @@ class ProtectionScreen extends StatelessWidget {
           child: ListView(
             children: [
               _StatusLead(
-                icon:
-                    capability == null
+                icon: capability == null
                     ? Icons.shield_outlined
                     : Icons.gpp_maybe_outlined,
                 eyebrow: 'Protection status',
                 title:
                     capability?.observationTitle ??
                     'Check this phone before continuing',
-                body:
-                    capability?.custodyMessage ??
-                    'The check uses a temporary key. It does not create a wallet or read a recovery phrase.',
+                body: capability?.custodyMessage ?? 'The check uses a temporary key. It does not create a wallet or read a recovery phrase.',
               ),
               const SizedBox(height: 28),
               if (capability case final result?) ...[
@@ -349,18 +339,17 @@ class ProtectionScreen extends StatelessWidget {
                 if (controller.recoveryProfiles.isEmpty)
                   const _UnavailableNotice(
                     title: 'Required protection unavailable',
-                    body:
-                        'Vault setup needs an observed native protection profile on this phone.',
+                    body: 'Vault setup needs an observed native protection profile on this phone.',
                   )
                 else
                   _RecoveryControls(controller: controller),
                 const SizedBox(height: 20),
               ],
               FilledButton.icon(
-                onPressed:
-                    controller.busy ? null : controller.runCapabilityProbe,
-                icon:
-                    controller.busy
+                onPressed: controller.busy
+                    ? null
+                    : controller.runCapabilityProbe,
+                icon: controller.busy
                     ? const SizedBox.square(
                         dimension: 18,
                         child: CircularProgressIndicator(strokeWidth: 2),
@@ -373,17 +362,17 @@ class ProtectionScreen extends StatelessWidget {
               if (capability != null) ...[
                 const SizedBox(height: 12),
                 OutlinedButton(
-                  onPressed:
-                      controller.busy ? null : controller.openLimitedShell,
+                  onPressed: controller.busy
+                      ? null
+                      : controller.openLimitedShell,
                   child: const Text('Open limited preview'),
                 ),
                 const SizedBox(height: 10),
                 Text(
                   'The preview contains no active vault and cannot sign.',
                   textAlign: TextAlign.center,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodySmall?.copyWith(color: context.secondaryText),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: context.secondaryText),
                 ),
               ],
             ],
@@ -415,8 +404,7 @@ class _RecoveryControls extends StatelessWidget {
             ChoiceChip(
               label: Text(profile.label),
               selected: controller.selectedProfile == profile,
-              onSelected:
-                  controller.busy
+              onSelected: controller.busy
                   ? null
                   : (_) => controller.selectRecoveryProfile(profile),
             ),
@@ -427,22 +415,19 @@ class _RecoveryControls extends StatelessWidget {
         controller.selectedProfile == RecoveryProfile.androidTee
             ? 'You selected the trusted environment profile. It is evaluated separately from StrongBox. Native storage checks this exact profile again.'
             : 'Native storage checks the selected profile again before protecting your vault.',
-        style: Theme.of(
-          context,
-        ).textTheme.bodySmall?.copyWith(color: context.secondaryText),
+        style: Theme.of(context).textTheme.bodySmall
+            ?.copyWith(color: context.secondaryText),
       ),
       const SizedBox(height: 20),
       FilledButton(
-        onPressed:
-            controller.canAttemptRecovery
+        onPressed: controller.canAttemptRecovery
             ? () => controller.launchRecovery(RecoveryMode.create)
             : null,
         child: const Text('Create vault'),
       ),
       const SizedBox(height: 10),
       OutlinedButton(
-        onPressed:
-            controller.canAttemptRecovery
+        onPressed: controller.canAttemptRecovery
             ? () => controller.launchRecovery(RecoveryMode.restore)
             : null,
         child: const Text('Restore recovery phrase'),
@@ -477,8 +462,7 @@ class MainShell extends StatelessWidget {
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: controller.section.index,
-        onDestinationSelected:
-            controller.busy
+        onDestinationSelected: controller.busy
             ? null
             : (index) => controller.selectSection(AppSection.values[index]),
         destinations: const [
@@ -514,65 +498,68 @@ class HomeScreen extends StatelessWidget {
       builder: (scroll) => ListView(
         controller: scroll,
         children: [
-        const SizedBox(height: 12),
-        Text('Vizor Offline', style: Theme.of(context).textTheme.headlineSmall),
-        const SizedBox(height: 20),
-        _HomeAccountLine(hasVault: controller.hasLockedVault),
-        if (controller.recoveryMessage case final message?) ...[
-          const SizedBox(height: 24),
-          Text(message, style: Theme.of(context).textTheme.bodyMedium),
-        ],
-        const SizedBox(height: 48),
-        if (controller.hasLockedVault) ...[
-          const Center(child: _ScanAperture()),
-          const SizedBox(height: 32),
-          Text(
-            'Review before\nyou sign.',
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.displaySmall,
-          ),
           const SizedBox(height: 12),
           Text(
-            'Scan a payment request from Vizor.',
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodyLarge,
+            'Vizor Offline',
+            style: Theme.of(context).textTheme.headlineSmall,
           ),
-          const SizedBox(height: 24),
-          FilledButton.icon(
-            onPressed: controller.busy ? null : controller.openRequestReview,
-            icon: const Icon(Icons.qr_code_scanner),
-            label: const Text('Scan request'),
-          ),
-          const SizedBox(height: 40),
-          _ActionRow(
-            icon: Icons.qr_code_2,
-            title: 'Show account QR',
-            detail: 'Share viewing access with your intended companion',
-            onTap: controller.busy ? null : controller.openAccountReveal,
-          ),
-          const Divider(height: 1),
-          _ActionRow(
-            icon: Icons.shield_outlined,
-            title: 'Check receive address',
-            detail: 'Compare it with this vault',
-            onTap: controller.busy ? null : controller.openAddressCheck,
-          ),
-        ] else ...[
-          Text(
-            'Set up your signer.',
-            style: Theme.of(context).textTheme.displaySmall,
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'Create a new recovery phrase or restore your paper backup using protected native screens.',
-            style: Theme.of(context).textTheme.bodyLarge,
-          ),
-          const SizedBox(height: 24),
-          FilledButton(
-            onPressed: controller.busy ? null : controller.goBack,
-            child: const Text('Set up a vault'),
-        ),
-      ],
+          const SizedBox(height: 20),
+          _HomeAccountLine(hasVault: controller.hasLockedVault),
+          if (controller.recoveryMessage case final message?) ...[
+            const SizedBox(height: 24),
+            Text(message, style: Theme.of(context).textTheme.bodyMedium),
+          ],
+          const SizedBox(height: 48),
+          if (controller.hasLockedVault) ...[
+            const Center(child: _ScanAperture()),
+            const SizedBox(height: 32),
+            Text(
+              'Review before\nyou sign.',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.displaySmall,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Scan a payment request from Vizor.',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyLarge,
+            ),
+            const SizedBox(height: 24),
+            FilledButton.icon(
+              onPressed: controller.busy ? null : controller.openRequestReview,
+              icon: const Icon(Icons.qr_code_scanner),
+              label: const Text('Scan request'),
+            ),
+            const SizedBox(height: 40),
+            _ActionRow(
+              icon: Icons.qr_code_2,
+              title: 'Show account QR',
+              detail: 'Share viewing access with your intended companion',
+              onTap: controller.busy ? null : controller.openAccountReveal,
+            ),
+            const Divider(height: 1),
+            _ActionRow(
+              icon: Icons.shield_outlined,
+              title: 'Check receive address',
+              detail: 'Compare it with this vault',
+              onTap: controller.busy ? null : controller.openAddressCheck,
+            ),
+          ] else ...[
+            Text(
+              'Set up your signer.',
+              style: Theme.of(context).textTheme.displaySmall,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Create a new recovery phrase or restore your paper backup using protected native screens.',
+              style: Theme.of(context).textTheme.bodyLarge,
+            ),
+            const SizedBox(height: 24),
+            FilledButton(
+              onPressed: controller.busy ? null : controller.goBack,
+              child: const Text('Set up a vault'),
+            ),
+          ],
         ],
       ),
     ),
@@ -591,42 +578,41 @@ class _HomeAccountLine extends StatelessWidget {
       border: Border(bottom: BorderSide(color: Theme.of(context).dividerColor)),
     ),
     child: LayoutBuilder(
-          builder: (context, constraints) {
-            final compact =
-                MediaQuery.textScalerOf(context).scale(14) >= 21 ||
-                constraints.maxWidth < 280;
-            final account = Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
+      builder: (context, constraints) {
+        final compact =
+            MediaQuery.textScalerOf(context).scale(14) >= 21 ||
+            constraints.maxWidth < 280;
+        final account = Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
             const Icon(Icons.account_balance_wallet_outlined, size: 16),
             const SizedBox(width: 7),
-                Text(
+            Text(
               hasVault ? 'Account 0' : 'No vault',
-                  style: Theme.of(context).textTheme.labelLarge,
-                ),
-              ],
-            );
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
+          ],
+        );
         final contextLabel = Text(
           hasVault ? 'Zcash testnet' : 'Setup required',
-              textAlign: compact ? TextAlign.start : TextAlign.end,
-          style: Theme.of(
-            context,
-          ).textTheme.labelMedium?.copyWith(color: context.secondaryText),
-            );
+          textAlign: compact ? TextAlign.start : TextAlign.end,
+          style: Theme.of(context).textTheme.labelMedium
+              ?.copyWith(color: context.secondaryText),
+        );
         return compact
             ? Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
-              children: [account, const SizedBox(height: 8), contextLabel],
-            )
+                children: [account, const SizedBox(height: 8), contextLabel],
+              )
             : Row(
-              children: [
-                Expanded(child: account),
-                const SizedBox(width: 16),
-                Flexible(child: contextLabel),
-              ],
-            );
-          },
-        ),
+                children: [
+                  Expanded(child: account),
+                  const SizedBox(width: 16),
+                  Flexible(child: contextLabel),
+                ],
+              );
+      },
+    ),
   );
 }
 
@@ -650,11 +636,7 @@ class _ScanAperture extends StatelessWidget {
               ),
             ),
           ),
-          Icon(
-            Icons.qr_code_scanner,
-            size: 34,
-            color: context.secondaryText,
-          ),
+          Icon(Icons.qr_code_scanner, size: 34, color: context.secondaryText),
         ],
       ),
     ),
@@ -677,11 +659,17 @@ class _ScanAperturePainter extends CustomPainter {
     final right = size.width;
     final bottom = size.height;
     canvas.drawPath(
-      Path()..moveTo(0, arm)..lineTo(0, 0)..lineTo(arm, 0),
+      Path()
+        ..moveTo(0, arm)
+        ..lineTo(0, 0)
+        ..lineTo(arm, 0),
       paint,
     );
     canvas.drawPath(
-      Path()..moveTo(right - arm, 0)..lineTo(right, 0)..lineTo(right, arm),
+      Path()
+        ..moveTo(right - arm, 0)
+        ..lineTo(right, 0)
+        ..lineTo(right, arm),
       paint,
     );
     canvas.drawPath(
@@ -692,7 +680,10 @@ class _ScanAperturePainter extends CustomPainter {
       paint,
     );
     canvas.drawPath(
-      Path()..moveTo(arm, bottom)..lineTo(0, bottom)..lineTo(0, bottom - arm),
+      Path()
+        ..moveTo(arm, bottom)
+        ..lineTo(0, bottom)
+        ..lineTo(0, bottom - arm),
       paint,
     );
   }
@@ -715,103 +706,101 @@ class SecurityScreen extends StatelessWidget {
         builder: (scroll) => ListView(
           controller: scroll,
           children: [
-          const SizedBox(height: 12),
-          Text('Security', style: Theme.of(context).textTheme.headlineSmall),
-          const SizedBox(height: 24),
-          _SecurityLead(
-            hasVault: controller.hasLockedVault,
-            profile: controller.inventory?.profile,
-          ),
-          const SizedBox(height: 28),
-          const _UnavailableNotice(
-            title: 'Physical validation pending',
-            body:
-                'This phone has not passed physical-device validation. Use test accounts only.',
-          ),
-          const SizedBox(height: 28),
-          if (controller.hasLockedVault) ...[
+            const SizedBox(height: 12),
+            Text('Security', style: Theme.of(context).textTheme.headlineSmall),
+            const SizedBox(height: 24),
+            _SecurityLead(
+              hasVault: controller.hasLockedVault,
+              profile: controller.inventory?.profile,
+            ),
+            const SizedBox(height: 28),
+            const _UnavailableNotice(
+              title: 'Physical validation pending',
+              body: 'This phone has not passed physical-device validation. Use test accounts only.',
+            ),
+            const SizedBox(height: 28),
+            if (controller.hasLockedVault) ...[
+              Text(
+                'Recovery backup',
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+              const SizedBox(height: 10),
+              const _SettingRow(
+                label: 'Setup requirement',
+                value: 'Backup confirmation required at setup',
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Current paper backup status is not stored in public vault metadata. Review the protected words privately and compare every word with your backup.',
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: context.secondaryText),
+              ),
+              const SizedBox(height: 20),
+              _ActionRow(
+                icon: Icons.key_outlined,
+                title: 'View recovery words',
+                detail: 'Authenticate in the protected native view',
+                onTap: controller.busy ? null : controller.openPhraseView,
+              ),
+              const Divider(height: 1),
+              _ActionRow(
+                icon: Icons.warning_amber_outlined,
+                title: 'My recovery words may be exposed',
+                detail: 'Review the safe recovery path',
+                onTap: controller.canOpenRecoveryGuide
+                    ? () => controller.openRecoveryGuide(
+                        topic: RecoveryTopic.phraseExposure,
+                      )
+                    : null,
+              ),
+              const SizedBox(height: 28),
+            ],
             Text(
-              'Recovery backup',
+              'Device checklist',
               style: Theme.of(context).textTheme.labelMedium,
             ),
             const SizedBox(height: 10),
-            const _SettingRow(
-              label: 'Setup requirement',
-              value: 'Backup confirmation required at setup',
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Current paper backup status is not stored in public vault metadata. Review the protected words privately and compare every word with your backup.',
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: context.secondaryText),
-            ),
-            const SizedBox(height: 20),
-            _ActionRow(
-              icon: Icons.key_outlined,
-              title: 'View recovery words',
-              detail: 'Authenticate in the protected native view',
-              onTap: controller.busy ? null : controller.openPhraseView,
-            ),
-            const Divider(height: 1),
-            _ActionRow(
-              icon: Icons.warning_amber_outlined,
-              title: 'My recovery words may be exposed',
-              detail: 'Review the safe recovery path',
-              onTap:
-                  controller.canOpenRecoveryGuide
-                  ? () => controller.openRecoveryGuide(
-                      topic: RecoveryTopic.phraseExposure,
-                    )
-                  : null,
-            ),
+            const _DeviceChecklist(),
             const SizedBox(height: 28),
-          ],
-          Text(
-            'Device checklist',
-            style: Theme.of(context).textTheme.labelMedium,
-          ),
-          const SizedBox(height: 10),
-          const _DeviceChecklist(),
-          const SizedBox(height: 28),
-          ExpansionTile(
-            tilePadding: EdgeInsets.zero,
-            childrenPadding: const EdgeInsets.only(bottom: 12),
-            title: const Text('View latest device observation'),
-            children: [
-              if (assessment != null)
-                _CapabilityReport(assessment: assessment)
-              else
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 12),
+              title: const Text('View latest device observation'),
+              children: [
+                if (assessment != null)
+                  _CapabilityReport(assessment: assessment)
+                else
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'No device observation is available in this session.',
+                      style: Theme.of(context).textTheme.bodyMedium
+                          ?.copyWith(color: context.secondaryText),
+                    ),
+                  ),
+                const SizedBox(height: 8),
                 Align(
                   alignment: Alignment.centerLeft,
-                  child: Text(
-                    'No device observation is available in this session.',
-                    style: Theme.of(context).textTheme.bodyMedium
-                        ?.copyWith(color: context.secondaryText),
+                  child: TextButton.icon(
+                    onPressed: controller.busy
+                        ? null
+                        : controller.runCapabilityProbe,
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Inspect again'),
                   ),
                 ),
-              const SizedBox(height: 8),
+              ],
+            ),
+            if (controller.canOpenRetirement) ...[
+              const SizedBox(height: 28),
               Align(
                 alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: controller.busy
-                      ? null
-                      : controller.runCapabilityProbe,
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('Inspect again'),
+                child: TextButton(
+                  onPressed: controller.openRetirement,
+                  child: const Text('Remove wallet from this phone'),
                 ),
               ),
             ],
-          ),
-          if (controller.canOpenRetirement) ...[
-            const SizedBox(height: 28),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(
-                onPressed: controller.openRetirement,
-                child: const Text('Remove wallet from this phone'),
-              ),
-            ),
-          ],
           ],
         ),
       ),
@@ -895,30 +884,32 @@ class SettingsScreen extends StatelessWidget {
       builder: (scroll) => ListView(
         controller: scroll,
         children: [
-        const SizedBox(height: 12),
-        Text('Settings', style: Theme.of(context).textTheme.headlineSmall),
-        const SizedBox(height: 28),
-        Text('App information', style: Theme.of(context).textTheme.labelMedium),
-        const SizedBox(height: 10),
-        const _SettingRow(label: 'Network', value: 'Zcash testnet'),
-        const Divider(height: 1),
-        const _SettingRow(label: 'Account', value: 'Account 0'),
-        const SizedBox(height: 28),
-        Text('Signing', style: Theme.of(context).textTheme.labelMedium),
-        const SizedBox(height: 10),
-        const _SettingRow(label: 'Transport', value: 'QR only'),
-        const Divider(height: 1),
-        const _SettingRow(
-          label: 'Capability',
-          value: 'Ordinary testnet signing',
-        ),
-        const SizedBox(height: 28),
-        Text('Privacy', style: Theme.of(context).textTheme.labelMedium),
-        const SizedBox(height: 10),
-        const _PrivacyAside(
-          text:
-              'Use this phone’s screen lock to restrict access. Leaving the app clears private presentations, and every protected action still requires device authentication.',
-        ),
+          const SizedBox(height: 12),
+          Text('Settings', style: Theme.of(context).textTheme.headlineSmall),
+          const SizedBox(height: 28),
+          Text(
+            'App information',
+            style: Theme.of(context).textTheme.labelMedium,
+          ),
+          const SizedBox(height: 10),
+          const _SettingRow(label: 'Network', value: 'Zcash testnet'),
+          const Divider(height: 1),
+          const _SettingRow(label: 'Account', value: 'Account 0'),
+          const SizedBox(height: 28),
+          Text('Signing', style: Theme.of(context).textTheme.labelMedium),
+          const SizedBox(height: 10),
+          const _SettingRow(label: 'Transport', value: 'QR only'),
+          const Divider(height: 1),
+          const _SettingRow(
+            label: 'Capability',
+            value: 'Ordinary testnet signing',
+          ),
+          const SizedBox(height: 28),
+          Text('Privacy', style: Theme.of(context).textTheme.labelMedium),
+          const SizedBox(height: 10),
+          const _PrivacyAside(
+            text: 'Use this phone’s screen lock to restrict access. Leaving the app clears private presentations, and every protected action still requires device authentication.',
+          ),
         ],
       ),
     ),
@@ -1003,9 +994,8 @@ class _ChecklistRow extends StatelessWidget {
           padding: const EdgeInsets.only(left: 56, bottom: 8),
           child: Text(
             'Confirm this preparation step to continue.',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.error,
-            ),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: Theme.of(context).colorScheme.error),
           ),
         ),
     ],
@@ -1081,17 +1071,15 @@ class _CapabilityReport extends StatelessWidget {
             const SizedBox(height: 4),
             Text(
               profile.reason,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: context.secondaryText),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: context.secondaryText),
             ),
             if (profile.securityLevel case final level?) ...[
               const SizedBox(height: 4),
               Text(
                 'Reported level: ${level.replaceAll('_', ' ')} · hardware authentication: ${profile.hardwareAuthentication == true ? 'yes' : 'no'}',
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: context.secondaryText),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: context.secondaryText),
               ),
             ],
             const SizedBox(height: 14),
@@ -1221,8 +1209,7 @@ class _SettingRow extends StatelessWidget {
     );
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 14),
-      child:
-          largeText
+      child: largeText
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [Text(label), const SizedBox(height: 6), valueText],

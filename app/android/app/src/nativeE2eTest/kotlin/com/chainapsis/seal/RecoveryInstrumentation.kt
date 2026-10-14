@@ -124,7 +124,7 @@ class RecoveryInstrumentation : Instrumentation() {
             allow(activity)
             stage = "persist confirmed restoration"
             if (appFlow) {
-                awaitFlutter("Vault locked")
+                awaitLockedHome()
                 check(activity.inventoryReads.get() >= 5)
                 mainNow { check(!activity.nativeVault.isBusy && activity.recoveryResult == null) }
                 report.putBoolean("flutterRecoveryFlow", true)
@@ -280,7 +280,7 @@ class RecoveryInstrumentation : Instrumentation() {
         enterAndConfirm(activity)
         click(activity, "Protect vault")
         allow(activity)
-        awaitFlutter("Vault locked")
+        awaitLockedHome()
         mainNow { check(!activity.nativeVault.isBusy && activity.lastInventoryState == VaultInventoryState.LOCKED) }
         check(E2EVaultKeys.creations.get() == 1)
         publish("ready")
@@ -366,7 +366,7 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("Signed locally")
         check(flutterNode("Signed response QR frame 1 of 1. Scan with Vizor.") == null)
         clickFlutter("Back to home")
-        awaitFlutter("Vault locked")
+        awaitLockedHome()
         publish("complete", responseBytes = responseSize, responseSha256 = responseSha256)
         activity.twoAppRequestFrames = null
         report.putString("twoAppNamespace", namespace)
@@ -591,7 +591,7 @@ class RecoveryInstrumentation : Instrumentation() {
             verifyAppNavigation(activity)
             enterAndConfirm(activity)
             click(activity, "Protect vault"); allow(activity)
-            awaitFlutter("Vault locked")
+            awaitLockedHome()
             mainNow { check(activity.lastInventoryState == VaultInventoryState.LOCKED) }
         }
         fun openFinal() {
@@ -726,7 +726,7 @@ class RecoveryInstrumentation : Instrumentation() {
             mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
         }
         clickFlutter("Hide account QR")
-        awaitFlutter("Vault locked")
+        awaitLockedHome()
         // A second fresh protected reveal must succeed. A stale-id hide could
         // otherwise return absent while the first native display stays busy.
         clickFlutter("Show account QR")
@@ -735,7 +735,7 @@ class RecoveryInstrumentation : Instrumentation() {
         allow(activity)
         awaitFlutter("Scan with Vizor")
         clickFlutter("Hide account QR")
-        awaitFlutter("Vault locked")
+        awaitLockedHome()
         report.putBoolean("flutterAccountFlow", true)
     }
 
@@ -809,7 +809,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(flutterNode("Signed") == null)
             if (index == 0) {
                 clickFlutter("Close request")
-                awaitFlutter("Vault locked")
+                awaitLockedHome()
                 check(flutterNode("Review payment") == null && flutterNode("Payment amount") == null)
                 scrollFlutterToTop()
                 clickFlutter("Scan request")
@@ -848,7 +848,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 awaitFlutter("Signed locally")
                 check(flutterNode("Signed response QR frame 1 of 1. Scan with Vizor.") == null)
                 clickFlutter("Back to home")
-                awaitFlutter("Vault locked")
+                awaitLockedHome()
                 report.putBoolean("flutterSigningFlow", true)
             }
         }
@@ -883,7 +883,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Vizor scanned it")
         awaitFlutter("Signed locally")
         clickFlutter("Back to home")
-        awaitFlutter("Vault locked")
+        awaitLockedHome()
     }
 
     private fun verifyIndependentBatchRequestNavigation(activity: E2EMainActivity, report: Bundle) {
@@ -912,7 +912,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Vizor scanned it")
         awaitFlutter("Signed locally")
         clickFlutter("Back to home")
-        awaitFlutter("Vault locked")
+        awaitLockedHome()
     }
 
     private fun captureExpandedResponseQr(activity: E2EMainActivity, report: Bundle) {
@@ -1050,7 +1050,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 } finally { mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) } }
                 clickFlutter("Hide and return home")
             }
-            awaitFlutter("Vault locked")
+            awaitLockedHome()
             check(flutterNode("Full address") == null)
             mainNow { check(!activity.nativeVault.isBusy && !activity.nativeVault.hasCleanupFault) }
         }
@@ -1275,6 +1275,15 @@ class RecoveryInstrumentation : Instrumentation() {
         val activity = currentActivity
         stage = "$stage / expected=$label visible=$visible inventory=${activity?.lastInventoryState} reads=${activity?.inventoryReads?.get()} busy=${activity?.nativeVault?.isBusy} fault=${activity?.nativeVault?.hasCleanupFault}"
         error("Flutter screen deadline exceeded")
+    }
+
+    private fun awaitLockedHome() {
+        awaitFlutter("Scan request")
+        mainNow {
+            val activity = currentActivity ?: error("Missing owned app activity")
+            check(activity.lastInventoryState == VaultInventoryState.LOCKED)
+            check(!activity.nativeVault.isBusy)
+        }
     }
 
     private fun holdFlutterApproval() {

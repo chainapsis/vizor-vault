@@ -1065,6 +1065,10 @@ class PaymentReview extends StatelessWidget {
             const Text(
               'This offline signer cannot check the current chain height or whether inputs remain unspent.',
             ),
+            const SizedBox(height: 8),
+            const Text(
+              'The scan and signing session lasts up to 120 seconds. If it closes, scan a fresh request from Vizor.',
+            ),
             const SizedBox(height: 12),
             ExpansionTile(
               tilePadding: EdgeInsets.zero,
