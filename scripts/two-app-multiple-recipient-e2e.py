@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -90,6 +91,51 @@ def read_json(path: Path, maximum: int = 96 * 1024) -> dict:
     if not isinstance(value, dict):
         raise RuntimeError("Invalid handoff object")
     return value
+
+
+def read_owned_bytes(path: Path, maximum: int, exact_size: int | None = None) -> bytes:
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError as error:
+        raise RuntimeError(f"Owned handoff file is unavailable: {path.name}") from error
+    try:
+        info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_nlink != 1
+            or not 0 < info.st_size <= maximum
+            or (exact_size is not None and info.st_size != exact_size)
+        ):
+            raise RuntimeError("Owned handoff must be a bounded, unlinked regular file")
+        with os.fdopen(descriptor, "rb", closefd=False) as stream:
+            data = stream.read(maximum + 1)
+        if len(data) != info.st_size:
+            raise RuntimeError("Owned handoff changed while it was read")
+        return data
+    finally:
+        os.close(descriptor)
+
+
+SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def validate_request_pixel_started(value: dict, namespace: str) -> None:
+    if (
+        not isinstance(value, dict)
+        or set(value) != {"schema", "syntheticOnly", "namespace", "profile"}
+        or value.get("schema") != "vizor.offline-request-pixel-started.v1"
+        or value.get("syntheticOnly") is not True
+        or value.get("namespace") != namespace
+        or value.get("profile") != PROFILE
+    ):
+        raise RuntimeError("Companion request pixel start gate is not exact")
+
+
+def request_time_remaining(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise RuntimeError("The request pixel handoff exceeded 19 seconds")
+    return remaining
 
 
 class Run:
@@ -196,7 +242,7 @@ class Run:
     def run_before(self, name, command, deadline, cwd=ROOT):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise RuntimeError("The request screenshot handoff exceeded 20 seconds")
+            raise RuntimeError("The request pixel handoff exceeded 19 seconds")
         self.run(name, command, cwd=cwd, timeout=remaining)
 
     def wait_file(self, path, children=(), timeout=180):
@@ -207,6 +253,16 @@ class Run:
             self.require_running(children, path.name)
             time.sleep(0.1)
         raise RuntimeError(f"Timed out waiting for {path.name}; process output is retained")
+
+    def wait_request_file_before(self, path, children, deadline):
+        while True:
+            remaining = request_time_remaining(deadline)
+            if path.is_file():
+                value = read_json(path)
+                request_time_remaining(deadline)
+                return value
+            self.require_running(children, path.name)
+            time.sleep(min(0.1, remaining))
 
     @staticmethod
     def require_running(children, expected):
@@ -303,7 +359,7 @@ class Run:
 
     def write_android(self, name, data, deadline=None):
         if deadline is not None and time.monotonic() >= deadline:
-            raise RuntimeError("The request screenshot handoff exceeded 20 seconds")
+            raise RuntimeError("The request pixel handoff exceeded 19 seconds")
         remote = f"{self.android_exchange}/{name}"
         temporary = f"{remote}.pending"
         script = (
@@ -341,7 +397,9 @@ class Run:
             raise RuntimeError("Android response screenshot is outside bounds")
         atomic_bytes(destination, result.stdout)
 
-    def capture_companion_request_cycle(self, expected_frames, deadline):
+    def acquire_companion_request_cycle(
+        self, exchange, expected_frames, deadline, children=()
+    ):
         if (
             not isinstance(expected_frames, list)
             or not 1 <= len(expected_frames) <= 128
@@ -354,43 +412,137 @@ class Run:
             or len(set(expected_frames)) != len(expected_frames)
         ):
             raise RuntimeError("Companion request cycle is invalid")
-        observed = []
-        attempt = 0
-        while set(observed) != set(expected_frames):
+        request_time_remaining(deadline)
+        exchange = Path(exchange)
+        exchange_info = exchange.lstat()
+        if not stat.S_ISDIR(exchange_info.st_mode) or exchange.is_symlink():
+            raise RuntimeError("Owned exchange is not a real directory")
+        manifest_path = exchange / "request-pixel-cycle.json"
+        while not manifest_path.exists():
             if time.monotonic() >= deadline:
-                raise RuntimeError("Actual companion QR cycle was not fully observed")
-            attempt += 1
-            screenshot = self.output / f"companion-request-{attempt:03}.png"
-            decoded = self.output / f"request-decoded-{attempt:03}.json"
-            self.run_before(
-                f"request-screenshot-{attempt:03}",
-                ["xcrun", "simctl", "io", self.online, "screenshot", screenshot],
-                deadline,
+                raise RuntimeError("Actual companion QR cycle was not published")
+            self.require_running(children, manifest_path.name)
+            time.sleep(0.02)
+        request_time_remaining(deadline)
+        manifest_bytes = read_owned_bytes(manifest_path, 1024 * 1024)
+        try:
+            manifest = json.loads(manifest_bytes)
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise RuntimeError("Request pixel cycle is not valid JSON") from error
+        expected_keys = {
+            "schema",
+            "syntheticOnly",
+            "namespace",
+            "profile",
+            "source",
+            "pixelRatio",
+            "logicalWidth",
+            "logicalHeight",
+            "frameCount",
+            "frames",
+        }
+        frames = manifest.get("frames") if isinstance(manifest, dict) else None
+        dimensions = (
+            (manifest.get("logicalWidth"), manifest.get("logicalHeight"))
+            if isinstance(manifest, dict)
+            else (None, None)
+        )
+        if (
+            not isinstance(manifest, dict)
+            or set(manifest) != expected_keys
+            or manifest.get("schema") != "vizor.offline-request-pixel-cycle.v1"
+            or manifest.get("syntheticOnly") is not True
+            or manifest.get("namespace") != self.namespace
+            or manifest.get("profile") != PROFILE
+            or manifest.get("source")
+            != "actual-companion-rendered-repaint-boundary"
+            or type(manifest.get("pixelRatio")) is not float
+            or manifest.get("pixelRatio") != 2.0
+            or any(
+                type(value) not in (int, float)
+                or isinstance(value, bool)
+                or not math.isfinite(value)
+                or not 0 < value <= 4096
+                for value in dimensions
             )
+            or type(manifest.get("frameCount")) is not int
+            or manifest.get("frameCount") != len(expected_frames)
+            or not isinstance(frames, list)
+            or len(frames) != len(expected_frames)
+        ):
+            raise RuntimeError("Companion request pixel cycle metadata is not exact")
+
+        validated = []
+        seen_hashes = set()
+        exchange_real = exchange.resolve(strict=True)
+        for index, (entry, expected_frame) in enumerate(
+            zip(frames, expected_frames), 1
+        ):
+            filename = f"request-frame-{index:03}.png"
+            if (
+                not isinstance(entry, dict)
+                or set(entry) != {"index", "frame", "file", "sha256", "bytes"}
+                or type(entry.get("index")) is not int
+                or entry["index"] != index
+                or entry.get("frame") != expected_frame
+                or entry.get("file") != filename
+                or not isinstance(entry.get("sha256"), str)
+                or SHA256.fullmatch(entry["sha256"]) is None
+                or type(entry.get("bytes")) is not int
+                or not 0 < entry["bytes"] <= 8 * 1024 * 1024
+                or entry["sha256"] in seen_hashes
+            ):
+                raise RuntimeError("Companion request pixel frames are incomplete or reordered")
+            source = exchange / filename
+            if source.parent.resolve(strict=True) != exchange_real:
+                raise RuntimeError("Companion request PNG escaped its owned exchange")
+            png = read_owned_bytes(source, 8 * 1024 * 1024, entry["bytes"])
+            if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise RuntimeError("Companion request evidence is not a PNG")
+            if hashlib.sha256(png).hexdigest() != entry["sha256"]:
+                raise RuntimeError("Companion request PNG hash differs from its manifest")
+            seen_hashes.add(entry["sha256"])
+            validated.append((dict(entry), source))
+
+        request_time_remaining(deadline)
+        atomic_bytes(self.output / "request-pixel-cycle.json", manifest_bytes)
+        evidence_frames = []
+        for index, ((entry, source), expected_frame) in enumerate(
+            zip(validated, expected_frames), 1
+        ):
+            png = read_owned_bytes(source, 8 * 1024 * 1024, entry["bytes"])
+            if (
+                not png.startswith(b"\x89PNG\r\n\x1a\n")
+                or hashlib.sha256(png).hexdigest() != entry["sha256"]
+            ):
+                raise RuntimeError("Companion request PNG changed before evidence copy")
+            screenshot = self.output / entry["file"]
+            atomic_bytes(screenshot, png)
+            decoded = self.output / f"request-decoded-{index:03}.json"
             self.run_before(
-                f"request-pixel-decode-{attempt:03}",
+                f"request-pixel-decode-{index:03}",
                 [self.output / "qr-decoder", screenshot, decoded],
                 deadline,
             )
+            request_time_remaining(deadline)
             value = read_json(decoded)
-            frames = value.get("frames")
-            if not isinstance(frames, list) or len(frames) != 1:
-                raise RuntimeError("Actual companion screenshot did not contain one QR frame")
-            frame = frames[0]
-            if frame not in expected_frames:
-                raise RuntimeError("Actual companion QR differs from its native cycle")
-            if frame not in observed:
-                observed.append(frame)
-            time.sleep(0.08)
-        atomic_json(
-            self.output / "request-pixel-cycle.json",
-            {
-                "synthetic": True,
-                "source": "actual-companion-qr-pixels",
-                "frames": observed,
-            },
-        )
-        return observed
+            if set(value) != {"frames"} or value.get("frames") != [expected_frame]:
+                raise RuntimeError("Companion request PNG did not decode to its native frame")
+            evidence_frames.append(dict(entry))
+        request_time_remaining(deadline)
+        return {
+            "schema": manifest["schema"],
+            "syntheticOnly": manifest["syntheticOnly"],
+            "namespace": manifest["namespace"],
+            "profile": manifest["profile"],
+            "source": manifest["source"],
+            "manifestSha256": hashlib.sha256(manifest_bytes).hexdigest(),
+            "pixelRatio": manifest["pixelRatio"],
+            "logicalWidth": manifest["logicalWidth"],
+            "logicalHeight": manifest["logicalHeight"],
+            "frameCount": manifest["frameCount"],
+            "frames": evidence_frames,
+        }
 
     def source(self):
         support = runpy.run_path(
@@ -775,10 +927,21 @@ class Run:
         ready = self.wait_android("signer-ready.json", [signer, companion])
         self.envelope(ready, "vizor.offline-multiple-recipient-signer-ready.v1")
         atomic_json(exchange / "signer-ready.json", ready)
-        request = self.wait_file(exchange / "request.json", [signer, companion], timeout=90)
-        self.envelope(request, "vizor.offline-multiple-recipient-request.v1")
+        pixel_started = self.wait_file(
+            exchange / "request-pixel-started.json", [signer, companion], timeout=90
+        )
+        validate_request_pixel_started(pixel_started, self.namespace)
         request_deadline = time.monotonic() + 19
-        self.capture_companion_request_cycle(request.get("frames"), request_deadline)
+        request = self.wait_request_file_before(
+            exchange / "request.json", [signer, companion], request_deadline
+        )
+        self.envelope(request, "vizor.offline-multiple-recipient-request.v1")
+        self.report["requestPixelAcquisition"] = self.acquire_companion_request_cycle(
+            exchange, request.get("frames"), request_deadline, [signer, companion]
+        )
+        request_time_remaining(request_deadline)
+        self.save()
+        request_time_remaining(request_deadline)
         request_bytes = (exchange / "request.json").read_bytes()
         self.write_android("request.json", request_bytes, request_deadline)
         atomic_json(
@@ -792,7 +955,7 @@ class Run:
             },
         )
         if time.monotonic() >= request_deadline:
-            raise RuntimeError("The request screenshot handoff exceeded 20 seconds")
+            raise RuntimeError("The request pixel handoff exceeded 19 seconds")
         receipt_deadline = time.monotonic() + 113
 
         signed = self.wait_android(

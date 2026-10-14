@@ -9,6 +9,7 @@ import time
 import os
 import sys
 import unittest
+from unittest import mock
 
 
 SCRIPT = Path(__file__).with_name("two-app-independent-batch-e2e.py")
@@ -16,6 +17,14 @@ SPEC = importlib.util.spec_from_file_location("two_app_independent_batch_e2e", S
 assert SPEC is not None and SPEC.loader is not None
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
+MULTIPLE_SCRIPT = Path(__file__).with_name("two-app-multiple-recipient-e2e.py")
+MULTIPLE_SPEC = importlib.util.spec_from_file_location(
+    "two_app_multiple_recipient_e2e", MULTIPLE_SCRIPT
+)
+assert MULTIPLE_SPEC is not None and MULTIPLE_SPEC.loader is not None
+MULTIPLE_MODULE = importlib.util.module_from_spec(MULTIPLE_SPEC)
+MULTIPLE_SPEC.loader.exec_module(MULTIPLE_MODULE)
+ACQUISITION_MODULES = (MODULE, MULTIPLE_MODULE)
 
 
 class IndependentBatchContractTest(unittest.TestCase):
@@ -125,33 +134,261 @@ class IndependentBatchContractTest(unittest.TestCase):
             MODULE.fixture_memo_matches((prefix + b"\x00" * 19 + b"x").hex(), "Transaction 1")
         )
 
-    def test_request_cycle_helper_rejects_invalid_input_without_late_state(self):
-        active = object.__new__(MODULE.Run)
-        with self.assertRaisesRegex(RuntimeError, "request cycle"):
-            active.capture_companion_request_cycle([], 0)
-        with self.assertRaisesRegex(RuntimeError, "request cycle"):
-            active.capture_companion_request_cycle(["not-a-ur"], 0)
-
-    def test_request_cycle_helper_accepts_pixel_observation_without_late_state(self):
-        with tempfile.TemporaryDirectory() as directory:
-            active = object.__new__(MODULE.Run)
-            active.output = Path(directory)
-            active.online = "owned-simulator"
-            expected = ["ur:bytes/lpadamcs"]
-
-            def fake_run_before(name, command, deadline, cwd=MODULE.ROOT):
-                if name.startswith("request-pixel-decode"):
-                    Path(command[-1]).write_text(MODULE.json.dumps({"frames": expected}))
-
-            active.run_before = fake_run_before
-            self.assertEqual(
-                active.capture_companion_request_cycle(expected, time.monotonic() + 2),
-                expected,
+    def request_pixel_fixture(self, root: Path, module=MODULE):
+        exchange = root / "exchange"
+        output = root / "output"
+        exchange.mkdir()
+        output.mkdir()
+        frames = self.frames
+        entries = []
+        for index, frame in enumerate(frames, 1):
+            filename = f"request-frame-{index:03}.png"
+            png = b"\x89PNG\r\n\x1a\n" + bytes([index]) * 32
+            (exchange / filename).write_bytes(png)
+            entries.append(
+                {
+                    "index": index,
+                    "frame": frame,
+                    "file": filename,
+                    "sha256": module.hashlib.sha256(png).hexdigest(),
+                    "bytes": len(png),
+                }
             )
-            self.assertEqual(
-                MODULE.read_json(active.output / "request-pixel-cycle.json")["frames"],
-                expected,
-            )
+        manifest = {
+            "schema": "vizor.offline-request-pixel-cycle.v1",
+            "syntheticOnly": True,
+            "namespace": self.namespace,
+            "profile": module.PROFILE,
+            "source": "actual-companion-rendered-repaint-boundary",
+            "pixelRatio": 2.0,
+            "logicalWidth": 390.0,
+            "logicalHeight": 844.0,
+            "frameCount": len(frames),
+            "frames": entries,
+        }
+        (exchange / "request-pixel-cycle.json").write_text(
+            module.json.dumps(manifest)
+        )
+        active = object.__new__(module.Run)
+        active.namespace = self.namespace
+        active.output = output
+        active.require_running = lambda children, expected: None
+        return active, exchange, output, frames, manifest
+
+    def test_request_pixel_started_gate_and_deadline_are_exact(self):
+        for module in ACQUISITION_MODULES:
+            valid = {
+                "schema": "vizor.offline-request-pixel-started.v1",
+                "syntheticOnly": True,
+                "namespace": self.namespace,
+                "profile": module.PROFILE,
+            }
+            with self.subTest(profile=module.PROFILE, case="positive"):
+                module.validate_request_pixel_started(valid, self.namespace)
+                with mock.patch.object(module.time, "monotonic", return_value=100.0):
+                    self.assertEqual(module.request_time_remaining(119.0), 19.0)
+            invalid = []
+            for key, value in (
+                ("schema", "wrong.v1"),
+                ("syntheticOnly", False),
+                ("namespace", "fedcba9876543210"),
+                ("profile", "wrong_profile"),
+            ):
+                changed = dict(valid)
+                changed[key] = value
+                invalid.append(changed)
+            extra = dict(valid)
+            extra["startedAt"] = 100
+            invalid.append(extra)
+            for changed in invalid:
+                with self.subTest(profile=module.PROFILE, gate=changed):
+                    with self.assertRaises(RuntimeError):
+                        module.validate_request_pixel_started(changed, self.namespace)
+            for now in (119.0, 120.0):
+                with self.subTest(profile=module.PROFILE, expired=now):
+                    with mock.patch.object(module.time, "monotonic", return_value=now):
+                        with self.assertRaisesRegex(RuntimeError, "19 seconds"):
+                            module.request_time_remaining(119.0)
+
+    def test_request_file_wait_uses_one_absolute_deadline(self):
+        for module in ACQUISITION_MODULES:
+            with tempfile.TemporaryDirectory() as directory:
+                request = Path(directory) / "request.json"
+                request.write_text(module.json.dumps({"ready": True}))
+                active = object.__new__(module.Run)
+                active.require_running = lambda children, expected: None
+                with self.subTest(profile=module.PROFILE, case="positive"):
+                    with mock.patch.object(
+                        module.time, "monotonic", side_effect=[100.0, 100.0]
+                    ):
+                        self.assertEqual(
+                            active.wait_request_file_before(request, (), 119.0),
+                            {"ready": True},
+                        )
+                with self.subTest(profile=module.PROFILE, case="expired before read"):
+                    with mock.patch.object(
+                        module.time, "monotonic", return_value=119.0
+                    ):
+                        with self.assertRaisesRegex(RuntimeError, "19 seconds"):
+                            active.wait_request_file_before(request, (), 119.0)
+                with self.subTest(profile=module.PROFILE, case="expired after read"):
+                    with mock.patch.object(
+                        module.time, "monotonic", side_effect=[100.0, 119.0]
+                    ):
+                        with self.assertRaisesRegex(RuntimeError, "19 seconds"):
+                            active.wait_request_file_before(request, (), 119.0)
+
+    def test_request_cycle_helper_rejects_invalid_native_input(self):
+        for module in ACQUISITION_MODULES:
+            with self.subTest(profile=module.PROFILE):
+                active = object.__new__(module.Run)
+                with self.assertRaisesRegex(RuntimeError, "request cycle"):
+                    active.acquire_companion_request_cycle(Path("."), [], 0)
+                with self.assertRaisesRegex(RuntimeError, "request cycle"):
+                    active.acquire_companion_request_cycle(
+                        Path("."), ["not-a-ur"], 0
+                    )
+
+    def test_request_cycle_accepts_exact_app_rendered_pngs_and_decodes_each(self):
+        for module in ACQUISITION_MODULES:
+            with self.subTest(profile=module.PROFILE), tempfile.TemporaryDirectory() as directory:
+                active, exchange, output, frames, manifest = self.request_pixel_fixture(
+                    Path(directory), module
+                )
+                decoded_inputs = []
+
+                def fake_run_before(name, command, deadline, cwd=module.ROOT):
+                    index = int(name.rsplit("-", 1)[1])
+                    self.assertEqual(Path(command[0]), output / "qr-decoder")
+                    self.assertEqual(
+                        Path(command[1]), output / f"request-frame-{index:03}.png"
+                    )
+                    decoded_inputs.append(Path(command[1]))
+                    Path(command[-1]).write_text(
+                        module.json.dumps({"frames": [frames[index - 1]]})
+                    )
+
+                active.run_before = fake_run_before
+                evidence = active.acquire_companion_request_cycle(
+                    exchange, frames, time.monotonic() + 2
+                )
+                self.assertEqual(evidence["source"], manifest["source"])
+                self.assertEqual(evidence["frameCount"], len(frames))
+                self.assertEqual(evidence["frames"], manifest["frames"])
+                copied_manifest = output / "request-pixel-cycle.json"
+                self.assertTrue(copied_manifest.is_file())
+                self.assertEqual(
+                    module.hashlib.sha256(copied_manifest.read_bytes()).hexdigest(),
+                    evidence["manifestSha256"],
+                )
+                self.assertEqual(len(decoded_inputs), len(frames))
+                for entry in manifest["frames"]:
+                    self.assertEqual(
+                        (output / entry["file"]).read_bytes(),
+                        (exchange / entry["file"]).read_bytes(),
+                    )
+
+    def test_request_cycle_rejects_incomplete_reordered_or_unowned_evidence(self):
+        def replace_with_symlink(exchange, manifest):
+            frame = exchange / manifest["frames"][0]["file"]
+            outside = exchange.parent / "outside.png"
+            outside.write_bytes(frame.read_bytes())
+            frame.unlink()
+            frame.symlink_to(outside)
+
+        def replace_with_hardlink(exchange, manifest):
+            frame = exchange / manifest["frames"][0]["file"]
+            outside = exchange.parent / "outside.png"
+            outside.write_bytes(frame.read_bytes())
+            frame.unlink()
+            os.link(outside, frame)
+
+        mutations = {
+            "missing entry": lambda exchange, manifest: manifest["frames"].pop(),
+            "duplicate entry": lambda exchange, manifest: manifest["frames"].__setitem__(
+                1, dict(manifest["frames"][0])
+            ),
+            "reordered": lambda exchange, manifest: manifest["frames"].reverse(),
+            "hash": lambda exchange, manifest: manifest["frames"][0].__setitem__(
+                "sha256", "00" * 32
+            ),
+            "path escape": lambda exchange, manifest: manifest["frames"][0].__setitem__(
+                "file", "../request-frame-001.png"
+            ),
+            "source": lambda exchange, manifest: manifest.__setitem__(
+                "source", "host-rendered-qr"
+            ),
+            "namespace": lambda exchange, manifest: manifest.__setitem__(
+                "namespace", "fedcba9876543210"
+            ),
+            "profile": lambda exchange, manifest: manifest.__setitem__(
+                "profile", "wrong_profile"
+            ),
+            "count": lambda exchange, manifest: manifest.__setitem__(
+                "frameCount", len(manifest["frames"]) - 1
+            ),
+            "dimensions": lambda exchange, manifest: manifest.__setitem__(
+                "logicalWidth", 0.0
+            ),
+            "boolean index": lambda exchange, manifest: manifest["frames"][0].__setitem__(
+                "index", True
+            ),
+            "non-string hash": lambda exchange, manifest: manifest["frames"][0].__setitem__(
+                "sha256", 7
+            ),
+            "missing png": lambda exchange, manifest: (
+                exchange / manifest["frames"][0]["file"]
+            ).unlink(),
+            "symlink png": replace_with_symlink,
+            "hard-linked png": replace_with_hardlink,
+        }
+        for module in ACQUISITION_MODULES:
+            for label, mutate in mutations.items():
+                with (
+                    self.subTest(profile=module.PROFILE, label=label),
+                    tempfile.TemporaryDirectory() as directory,
+                ):
+                    active, exchange, _, frames, manifest = self.request_pixel_fixture(
+                        Path(directory), module
+                    )
+                    mutate(exchange, manifest)
+                    (exchange / "request-pixel-cycle.json").write_text(
+                        module.json.dumps(manifest)
+                    )
+                    active.run_before = lambda *args, **kwargs: self.fail(
+                        "decoder must not run for invalid acquisition evidence"
+                    )
+                    with self.assertRaises(RuntimeError):
+                        active.acquire_companion_request_cycle(
+                            exchange, frames, time.monotonic() + 2
+                        )
+
+    def test_request_cycle_rejects_decoder_failure_and_non_exact_decode(self):
+        for module in ACQUISITION_MODULES:
+            for mode in ("failure", "wrong frame", "multiple frames"):
+                with (
+                    self.subTest(profile=module.PROFILE, mode=mode),
+                    tempfile.TemporaryDirectory() as directory,
+                ):
+                    active, exchange, _, frames, _ = self.request_pixel_fixture(
+                        Path(directory), module
+                    )
+
+                    def fake_run_before(name, command, deadline, cwd=module.ROOT):
+                        if mode == "failure":
+                            raise RuntimeError("Vision decoder failed")
+                        decoded = ["ur:bytes/incorrect"]
+                        if mode == "multiple frames":
+                            decoded.append(frames[0])
+                        Path(command[-1]).write_text(
+                            module.json.dumps({"frames": decoded})
+                        )
+
+                    active.run_before = fake_run_before
+                    with self.assertRaises(RuntimeError):
+                        active.acquire_companion_request_cycle(
+                            exchange, frames, time.monotonic() + 2
+                        )
 
     def test_expected_failure_runner_requires_real_rejection(self):
         with tempfile.TemporaryDirectory() as directory:
