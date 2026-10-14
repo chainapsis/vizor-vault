@@ -21,6 +21,7 @@ class RequestCamera implements CameraService {
 class RecordingReviewScanService implements ReviewScanService {
   final privacy = StreamController<String>.broadcast(sync: true);
   final starts = <String>[];
+  final startProfiles = <ReviewScanProfile>[];
   final cancellations = <String>[];
   final acknowledgements = <String>[];
   final approvals = <String>[];
@@ -42,17 +43,32 @@ class RecordingReviewScanService implements ReviewScanService {
   }
 
   @override
-  Future<ReviewScanSession> start(String id) async {
+  Future<ReviewScanSession> start(
+    String id, [
+    ReviewScanProfile profile = ReviewScanProfile.ordinary,
+  ]) async {
     starts.add(id);
-    return onStart == null ? session(id, starts.length) : await onStart!(id);
+    startProfiles.add(profile);
+    return onStart == null
+        ? session(id, starts.length, profile: profile)
+        : await onStart!(id);
   }
 
-  static ReviewScanSession session(String id, int ordinal) =>
-      ReviewScanSession.fromReply({
-        'version': 1,
-        'id': id,
-        'handle': ordinal.toRadixString(16).padLeft(64, '0'),
-      }, id);
+  static ReviewScanSession session(
+    String id,
+    int ordinal, {
+    ReviewScanProfile profile = ReviewScanProfile.ordinary,
+  }) => ReviewScanSession.fromReply(
+    {
+      'version': 1,
+      'id': id,
+      'handle': ordinal.toRadixString(16).padLeft(64, '0'),
+      if (profile == ReviewScanProfile.multipleRecipientV1)
+        'profile': profile.wireName,
+    },
+    id,
+    profile,
+  );
   @override
   Future<void> cancel(String id) async {
     cancellations.add(id);

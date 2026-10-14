@@ -62,34 +62,80 @@ void main() {
     await second.cancel();
   });
 
-  test('scan start carries only version and id and requires a matching bounded reply', () async {
-    final service = PlatformReviewScanService();
-    var reply = <String, Object>{'version': 1, 'id': id, 'handle': other};
-    var calls = 0;
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      calls++;
-      expect(call.method, 'startVaultReviewScan');
-      expect(call.arguments, {'version': 1, 'id': id});
-      return reply;
-    });
-    final session = await service.start(id);
-    expect(session.id, id);
-    expect(session.handle, other);
-    for (final malformed in <Map<String, Object>>[
-      {'version': 1.0, 'id': id, 'handle': other},
-      {'version': 1, 'id': other, 'handle': other},
-      {'version': 1, 'id': id, 'handle': '$other\n'},
-      {'version': 1, 'id': id, 'handle': other.toUpperCase()},
-      {'version': 1, 'id': id, 'handle': other, 'account': 'forbidden'},
-      {'version': 1, 'id': id},
-    ]) {
-      reply = malformed;
-      await expectLater(service.start(id), throwsA(isA<NativeFailure>()));
-    }
-    final before = calls;
-    await expectLater(service.start('invalid'), throwsA(isA<NativeFailure>()));
-    expect(calls, before);
-  });
+  test(
+    'multiple scan uses its distinct method and requires an exact profile echo',
+    () async {
+      final service = PlatformReviewScanService();
+      var reply = <String, Object>{
+        'version': 1,
+        'id': id,
+        'handle': other,
+        'profile': 'multiple_recipient_v1',
+      };
+      var calls = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls++;
+        expect(call.method, 'startVaultMultipleRecipientReviewScan');
+        expect(call.arguments, {'version': 1, 'id': id});
+        return reply;
+      });
+      final session = await service.start(
+        id,
+        ReviewScanProfile.multipleRecipientV1,
+      );
+      expect(session.id, id);
+      expect(session.handle, other);
+      expect(session.profile, ReviewScanProfile.multipleRecipientV1);
+      for (final malformed in <Map<String, Object>>[
+        {
+          'version': 1.0,
+          'id': id,
+          'handle': other,
+          'profile': 'multiple_recipient_v1',
+        },
+        {
+          'version': 1,
+          'id': other,
+          'handle': other,
+          'profile': 'multiple_recipient_v1',
+        },
+        {
+          'version': 1,
+          'id': id,
+          'handle': '$other\n',
+          'profile': 'multiple_recipient_v1',
+        },
+        {
+          'version': 1,
+          'id': id,
+          'handle': other.toUpperCase(),
+          'profile': 'multiple_recipient_v1',
+        },
+        {'version': 1, 'id': id, 'handle': other, 'profile': 'unknown'},
+        {'version': 1, 'id': id, 'handle': other, 'profile': 'ordinary_v1'},
+        {
+          'version': 1,
+          'id': id,
+          'handle': other,
+          'profile': 'multiple_recipient_v1',
+          'account': 'forbidden',
+        },
+        {'version': 1, 'id': id},
+      ]) {
+        reply = malformed;
+        await expectLater(
+          service.start(id, ReviewScanProfile.multipleRecipientV1),
+          throwsA(isA<NativeFailure>()),
+        );
+      }
+      final before = calls;
+      await expectLater(
+        service.start('invalid'),
+        throwsA(isA<NativeFailure>()),
+      );
+      expect(calls, before);
+    },
+  );
 
   test('cancellation and hidden ACK remain separate and bypass an unresolved auth reply', () async {
     final service = PlatformReviewScanService();

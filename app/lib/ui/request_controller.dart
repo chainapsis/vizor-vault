@@ -29,9 +29,10 @@ Duration Function() _requestClock() {
 }
 
 class _RequestOperation {
-  _RequestOperation(this.id, this.deadline);
+  _RequestOperation(this.id, this.deadline, this.profile);
   final String id;
   final Duration deadline;
+  final ReviewScanProfile profile;
   ReviewScanSession? session;
   Future<void>? cleanup;
   int? cleanupGeneration;
@@ -89,6 +90,7 @@ class RequestController extends ChangeNotifier {
   String? message;
   int uniqueFragments = 0;
   int expectedFragments = 0;
+  ReviewScanProfile selectedProfile = ReviewScanProfile.ordinary;
 
   bool get hasOwner => _operation != null;
   bool get hasCleanupFault => _cleanupFault;
@@ -110,6 +112,7 @@ class RequestController extends ChangeNotifier {
       phase == RequestPhase.idle &&
       !hasOwner;
   String? get operationId => _operation?.id;
+  ReviewScanProfile? get operationProfile => _operation?.profile;
   bool get canApprove =>
       !_disposed &&
       _active &&
@@ -128,6 +131,13 @@ class RequestController extends ChangeNotifier {
   void _wake() {
     _resume?.complete();
     _resume = null;
+  }
+
+  void selectProfile(ReviewScanProfile profile) {
+    if (!canStart || selectedProfile == profile) return;
+    selectedProfile = profile;
+    message = null;
+    _notify();
   }
 
   Future<void> start() async {
@@ -160,13 +170,14 @@ class RequestController extends ChangeNotifier {
     final current = _RequestOperation(
       newPrivateOperationId(),
       _now() + lifetime,
+      selectedProfile,
     );
     _operation = current;
     phase = RequestPhase.authenticating;
     _timeout = Timer(lifetime, () => unawaited(close(message: expiredMessage)));
     _notify();
     try {
-      final session = await _service.start(current.id);
+      final session = await _service.start(current.id, current.profile);
       while (!_disposed &&
           identical(_operation, current) &&
           current.cleanup == null &&
@@ -185,7 +196,7 @@ class RequestController extends ChangeNotifier {
         await close(message: expiredMessage);
         return;
       }
-      if (session.id != current.id) {
+      if (session.id != current.id || session.profile != current.profile) {
         throw const NativeFailure('invalid_scan_session');
       }
       current.session = session;
@@ -236,7 +247,12 @@ class RequestController extends ChangeNotifier {
       }
       if (result.containsKey('review')) {
         final completed = TransactionReview.fromNative(result);
-        if (completed.handle != handle) {
+        final matchesProfile = switch (current.profile) {
+          ReviewScanProfile.ordinary => !completed.isMultipleRecipient,
+          ReviewScanProfile.multipleRecipientV1 =>
+            completed.isMultipleRecipient,
+        };
+        if (completed.handle != handle || !matchesProfile) {
           throw const NativeFailure('invalid_camera_result');
         }
         review = completed;

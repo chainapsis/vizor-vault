@@ -296,7 +296,10 @@ final class NativeBridge {
           if IOSQrCameraResponse.classify(response) == .terminal {
             let committed: Bool
             if self.reviewScans.ownsHandle(handle) {
-              guard let binding = IOSVaultReviewBinding.fromCompleted(value, handle: handle) else {
+              guard let profile = self.reviewScans.profile(for: handle),
+                    let binding = IOSVaultReviewBinding.fromCompleted(
+                      value, handle: handle, profile: profile
+                    ) else {
                 self.reviewScans.cancelHandle(handle)
                 completion(IOSQrCameraResponse.error("camera_native")); return
               }
@@ -599,6 +602,30 @@ final class NativeBridge {
       reviewScans.start(id: id) { completion in
         switch completion {
         case .success(let handle): result(["version": 1, "id": id, "handle": handle])
+        case .failure(let failure):
+          result(Self.flutterError(code: failure.channelCode, message: "Review scan did not complete."))
+        }
+      }
+    case "startVaultMultipleRecipientReviewScan":
+      guard let id = IOSAccountReveal.parse(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid multiple-recipient review scan.")); return
+      }
+      guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault, !recoveryAdmission.hasFault, !phraseAdmission.hasFault else {
+        result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
+      }
+      guard !custodyUnavailable, !cameraAdmissions.hasOwner else {
+        result(Self.flutterError(code: "vault_busy", message: "Review scan is unavailable now.")); return
+      }
+      guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe,
+            cameraAuthorized else {
+        result(Self.flutterError(code: "vault_unavailable", message: "Private camera is unavailable now.")); return
+      }
+      reviewScans.start(id: id, profile: .multipleRecipientV1) { completion in
+        switch completion {
+        case .success(let handle): result([
+          "version": 1, "id": id, "handle": handle,
+          "profile": IOSVaultReviewProfile.multipleRecipientV1.wireName,
+        ])
         case .failure(let failure):
           result(Self.flutterError(code: failure.channelCode, message: "Review scan did not complete."))
         }

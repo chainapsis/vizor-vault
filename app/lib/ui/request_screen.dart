@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/review.dart';
+import '../data/review_scan_service.dart';
 import 'app_theme.dart';
 import 'qr_camera.dart';
 import 'qr_frame_player.dart';
@@ -326,10 +327,37 @@ class _RequestScreenState extends State<RequestScreen> {
                       child: const Text('Back to home'),
                     )
                   else if (controller.canStart)
-                    FilledButton.icon(
-                      onPressed: controller.start,
-                      icon: const Icon(Icons.qr_code_scanner),
-                      label: const Text('Start scan'),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'Request type',
+                          style: Theme.of(context).textTheme.labelLarge,
+                        ),
+                        const SizedBox(height: 8),
+                        SegmentedButton<ReviewScanProfile>(
+                          key: const ValueKey('request-profile-choice'),
+                          segments: const [
+                            ButtonSegment(
+                              value: ReviewScanProfile.ordinary,
+                              label: Text('One recipient'),
+                            ),
+                            ButtonSegment(
+                              value: ReviewScanProfile.multipleRecipientV1,
+                              label: Text('Multiple recipients'),
+                            ),
+                          ],
+                          selected: {controller.selectedProfile},
+                          onSelectionChanged: (selection) =>
+                              controller.selectProfile(selection.single),
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: controller.start,
+                          icon: const Icon(Icons.qr_code_scanner),
+                          label: const Text('Start scan'),
+                        ),
+                      ],
                     )
                   else if (controller.canApprove) ...[
                     KeyedSubtree(

@@ -2039,6 +2039,24 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(binding.matchesHandle(handle))
   }
 
+  func testReviewScanProfilesHaveClosedWireIdentities() {
+    XCTAssertEqual(IOSVaultReviewProfile.ordinary.wireName, "ordinary_v1")
+    XCTAssertEqual(IOSVaultReviewProfile.multipleRecipientV1.wireName, "multiple_recipient_v1")
+  }
+
+  func testCompletedReviewBindingRequiresTheOwnedProfileShape() {
+    let handle = String(repeating: "ab", count: 32)
+    let ordinary: [String: Any] = ["ok": true, "handle": handle, "review": [String: Any](),
+      "requestDigest": String(repeating: "01", count: 32), "reviewHash": String(repeating: "02", count: 32),
+      "effectHash": String(repeating: "03", count: 32)]
+    var multiple = ordinary
+    multiple["profile"] = "multiple_recipient_v1"
+    XCTAssertNotNil(IOSVaultReviewBinding.fromCompleted(ordinary, handle: handle, profile: .ordinary))
+    XCTAssertNil(IOSVaultReviewBinding.fromCompleted(multiple, handle: handle, profile: .ordinary))
+    XCTAssertNotNil(IOSVaultReviewBinding.fromCompleted(multiple, handle: handle, profile: .multipleRecipientV1))
+    XCTAssertNil(IOSVaultReviewBinding.fromCompleted(ordinary, handle: handle, profile: .multipleRecipientV1))
+  }
+
   func testMalformedCompletedReviewBindingCannotReachReview() {
     let handle = String(repeating: "ab", count: 32)
     let source: [String: Any] = ["ok": true, "handle": handle, "review": [String: Any](),

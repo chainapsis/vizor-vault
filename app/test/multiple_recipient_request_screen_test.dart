@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/review.dart';
+import 'package:seal/data/review_scan_service.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/main.dart';
 import 'package:seal/ui/qr_camera.dart';
@@ -88,12 +89,26 @@ void main() {
         await tester.scrollUntilVisible(find.text('Scan signing request'), 180);
         await tester.tap(find.text('Scan signing request'));
         await tester.pumpAndSettle();
-        await tester.ensureVisible(find.text('Start scan'));
-        await tester.tap(find.text('Start scan'));
+        tester
+            .widget<SegmentedButton<ReviewScanProfile>>(
+              find.byKey(const ValueKey('request-profile-choice')),
+            )
+            .onSelectionChanged!({ReviewScanProfile.multipleRecipientV1});
+        await tester.pump();
+        tester
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Start scan'),
+            )
+            .onPressed!();
         await tester.pumpAndSettle();
 
         final id = service.starts.single;
-        final handle = RecordingReviewScanService.session(id, 1).handle;
+        expect(service.startProfiles, [ReviewScanProfile.multipleRecipientV1]);
+        final handle = RecordingReviewScanService.session(
+          id,
+          1,
+          profile: ReviewScanProfile.multipleRecipientV1,
+        ).handle;
         final nativeReview = multipleRecipientReview(handle: handle);
         cameraResult!(nativeReview);
         await tester.pumpAndSettle();
