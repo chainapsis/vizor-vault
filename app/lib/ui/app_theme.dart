@@ -140,6 +140,7 @@ ThemeData buildAppTheme(Brightness brightness) {
       ),
     ),
     dividerColor: border,
+    dividerTheme: DividerThemeData(color: border, thickness: 1, space: 1),
     cardTheme: CardThemeData(
       color: base,
       elevation: 0,
@@ -154,8 +155,8 @@ ThemeData buildAppTheme(Brightness brightness) {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(HazeRadii.control),
         ),
-        textStyle: textTheme.labelLarge,
-      ),
+        textStyle: HazeType.action,
+      ).copyWith(animationDuration: HazeMotion.feedback),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
@@ -165,7 +166,28 @@ ThemeData buildAppTheme(Brightness brightness) {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(HazeRadii.control),
         ),
-        textStyle: textTheme.labelLarge,
+        textStyle: HazeType.action,
+      ).copyWith(animationDuration: HazeMotion.feedback),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        minimumSize: const Size(48, 48),
+        foregroundColor: heading,
+        textStyle: HazeType.action,
+      ).copyWith(animationDuration: HazeMotion.feedback),
+    ),
+    iconButtonTheme: IconButtonThemeData(
+      style: IconButton.styleFrom(
+        minimumSize: const Size.square(HazeSizing.iconTarget),
+        foregroundColor: heading,
+      ),
+    ),
+    expansionTileTheme: const ExpansionTileThemeData(
+      expansionAnimationStyle: AnimationStyle(
+        duration: HazeMotion.disclosure,
+        reverseDuration: HazeMotion.feedback,
+        curve: HazeMotion.enter,
+        reverseCurve: HazeMotion.exit,
       ),
     ),
     navigationBarTheme: NavigationBarThemeData(

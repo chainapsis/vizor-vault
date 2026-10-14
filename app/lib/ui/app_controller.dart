@@ -149,6 +149,7 @@ class AppController extends ChangeNotifier {
   var _active = true;
   Completer<void>? _resume;
   RecoveryProfile? _expectedCreatedProfile;
+  int _setupCompletionSerial = 0;
   String? _establishedProfile;
   bool _establishedInventoryFault = false;
   bool _setupCleanupFault = false;
@@ -163,6 +164,7 @@ class AppController extends ChangeNotifier {
 
   CustodyFault? get custodyFault =>
       _ownCustodyFault ?? requests.custodyFault ?? addresses.custodyFault;
+  int get setupCompletionSerial => _setupCompletionSerial;
   bool get _privateWork =>
       recoveryBusy ||
       phraseBusy ||
@@ -374,6 +376,7 @@ class AppController extends ChangeNotifier {
       if (observed?.state == VaultState.locked &&
           observed?.profile == _expectedCreatedProfile!.wireId) {
         _expectedCreatedProfile = null;
+        ++_setupCompletionSerial;
         section = AppSection.home;
         stage = AppStage.shell;
         recoveryMessage =

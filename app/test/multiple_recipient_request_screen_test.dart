@@ -86,7 +86,10 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await tester.scrollUntilVisible(find.text('Scan request'), 180);
+        await tester.scrollUntilVisible(
+          find.text('Scan request').hitTestable(),
+          180,
+        );
         await tester.tap(find.text('Scan request'));
         await tester.pumpAndSettle();
         tester

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/address_service.dart';
 import 'address_controller.dart';
 import 'app_theme.dart';
+import 'design_tokens.dart';
 import 'qr_camera.dart';
 import 'scroll_affordance.dart';
 
@@ -38,130 +39,123 @@ class AddressScreen extends StatelessWidget {
         body: SafeArea(
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 680),
+              constraints: const BoxConstraints(
+                maxWidth: HazeSizing.contentWidth,
+              ),
               child: ScrollAffordance(
                 builder: (scroll) => ListView(
                   controller: scroll,
                   key: ValueKey('address-${controller.phase.name}'),
                   padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
                   children: [
-                  if (result != null) ...[
-                    _AddressStatus(
-                      ownership: result.ownership,
-                      title: switch (result.ownership) {
-                        AddressOwnership.external =>
-                          'This address belongs to Account 0',
-                        AddressOwnership.internal =>
-                          'This is a change address',
-                        AddressOwnership.notOwned =>
-                          'Not from this wallet',
-                      },
-                      message: switch (result.ownership) {
-                        AddressOwnership.external =>
-                          'The signer derived this external receiving address from the local vault.',
-                        AddressOwnership.internal =>
-                          'This address belongs to the vault’s internal change scope. Use an external receiving address shown by Vizor.',
-                        AddressOwnership.notOwned =>
-                          'Do not receive to this address for this vault. Check the account selected in Vizor.',
-                      },
-                    ),
-                    const SizedBox(height: 28),
-                    _AddressWell(address: result.address),
-                    if (result.ownership == AddressOwnership.external) ...[
+                    if (result != null) ...[
+                      _AddressStatus(
+                        ownership: result.ownership,
+                        title: switch (result.ownership) {
+                          AddressOwnership.external =>
+                            'This address belongs to Account 0',
+                          AddressOwnership.internal =>
+                            'This is a change address',
+                          AddressOwnership.notOwned => 'Not from this wallet',
+                        },
+                        message: switch (result.ownership) {
+                          AddressOwnership.external => 'The signer derived this external receiving address from the local vault.',
+                          AddressOwnership.internal => 'This address belongs to the vault’s internal change scope. Use an external receiving address shown by Vizor.',
+                          AddressOwnership.notOwned => 'Do not receive to this address for this vault. Check the account selected in Vizor.',
+                        },
+                      ),
+                      const SizedBox(height: 28),
+                      _AddressWell(address: result.address),
+                      if (result.ownership == AddressOwnership.external) ...[
+                        const SizedBox(height: 20),
+                        const _AddressAside(
+                          icon: Icons.compare_arrows_outlined,
+                          text: 'Compare every character with the address shown in Vizor before using it. This phone cannot inspect Vizor’s screen.',
+                        ),
+                      ],
+                      const SizedBox(height: 24),
+                      const _AddressFacts(
+                        rows: [
+                          ('Wallet account', 'Account 0'),
+                          ('Wallet network', 'Zcash testnet'),
+                          ('Shielded pool', 'Orchard'),
+                        ],
+                      ),
                       const SizedBox(height: 20),
                       const _AddressAside(
-                        icon: Icons.compare_arrows_outlined,
-                        text:
-                            'Compare every character with the address shown in Vizor before using it. This phone cannot inspect Vizor’s screen.',
+                        icon: Icons.info_outline,
+                        text: 'This check confirms local ownership only. It does not authenticate Vizor or check balances and confirmations.',
+                      ),
+                      const SizedBox(height: 28),
+                      FilledButton(
+                        onPressed: onExit,
+                        child: const Text('Hide and return home'),
+                      ),
+                    ] else if (handle != null && id != null) ...[
+                      Text(
+                        'Scan the address in Vizor',
+                        style: Theme.of(context).textTheme.headlineSmall,
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Use the plain address QR for this testnet account. The camera stops before native authentication checks ownership.',
+                      ),
+                      const SizedBox(height: 24),
+                      SizedBox(
+                        height: 300,
+                        child:
+                            cameraBuilder?.call(
+                              handle,
+                              (result) => controller.acceptCameraResult(
+                                id,
+                                handle,
+                                result,
+                              ),
+                            ) ??
+                            QrCamera(
+                              key: ValueKey('address-camera-$handle'),
+                              handle: handle,
+                              onResult: (result) => controller
+                                  .acceptCameraResult(id, handle, result),
+                            ),
+                      ),
+                    ] else ...[
+                      const Icon(Icons.shield_outlined, size: 48),
+                      const SizedBox(height: 28),
+                      Text(
+                        controller.phase == AddressPhase.authenticating
+                            ? 'Checking address ownership'
+                            : 'Check a receiving address',
+                        style: Theme.of(context).textTheme.headlineSmall,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        controller.phase == AddressPhase.authenticating
+                            ? 'The camera has stopped and the scanned address is fixed for this check. Confirm fresh device authentication to continue.'
+                            : 'Scan a receiving address shown by Vizor. This signer will use fresh device authentication to check it against the local vault.',
+                      ),
+                      const SizedBox(height: 28),
+                      if (controller.busy)
+                        const Center(child: CircularProgressIndicator())
+                      else
+                        FilledButton(
+                          onPressed: controller.canStart
+                              ? controller.start
+                              : null,
+                          child: const Text('Scan address'),
+                        ),
+                    ],
+                    if (controller.message case final message?) ...[
+                      const SizedBox(height: 24),
+                      Semantics(liveRegion: true, child: Text(message)),
+                    ],
+                    if (result == null && handle != null) ...[
+                      const SizedBox(height: 24),
+                      OutlinedButton(
+                        onPressed: controller.close,
+                        child: const Text('Cancel check'),
                       ),
                     ],
-                    const SizedBox(height: 24),
-                    const _AddressFacts(
-                      rows: [
-                        ('Wallet account', 'Account 0'),
-                        ('Wallet network', 'Zcash testnet'),
-                        ('Shielded pool', 'Orchard'),
-                      ],
-                    ),
-                    const SizedBox(height: 20),
-                    const _AddressAside(
-                      icon: Icons.info_outline,
-                      text:
-                          'This check confirms local ownership only. It does not authenticate Vizor or check balances and confirmations.',
-                    ),
-                    const SizedBox(height: 28),
-                    FilledButton(
-                      onPressed: onExit,
-                      child: const Text('Hide and return home'),
-                    ),
-                  ] else if (handle != null && id != null) ...[
-                    Text(
-                      'Scan the address in Vizor',
-                      style: Theme.of(context).textTheme.headlineSmall,
-                    ),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'Use the plain address QR for this testnet account. The camera stops before native authentication checks ownership.',
-                    ),
-                    const SizedBox(height: 24),
-                    SizedBox(
-                      height: 300,
-                      child:
-                          cameraBuilder?.call(
-                            handle,
-                            (result) => controller.acceptCameraResult(
-                              id,
-                              handle,
-                              result,
-                            ),
-                          ) ??
-                          QrCamera(
-                            key: ValueKey('address-camera-$handle'),
-                            handle: handle,
-                            onResult: (result) => controller.acceptCameraResult(
-                              id,
-                              handle,
-                              result,
-                            ),
-                          ),
-                    ),
-                  ] else ...[
-                    const Icon(Icons.shield_outlined, size: 48),
-                    const SizedBox(height: 28),
-                    Text(
-                      controller.phase == AddressPhase.authenticating
-                          ? 'Checking address ownership'
-                          : 'Check a receiving address',
-                      style: Theme.of(context).textTheme.headlineSmall,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      controller.phase == AddressPhase.authenticating
-                          ? 'The camera has stopped and the scanned address is fixed for this check. Confirm fresh device authentication to continue.'
-                          : 'Scan a receiving address shown by Vizor. This signer will use fresh device authentication to check it against the local vault.',
-                    ),
-                    const SizedBox(height: 28),
-                    if (controller.busy)
-                      const Center(child: CircularProgressIndicator())
-                    else
-                      FilledButton(
-                        onPressed: controller.canStart
-                            ? controller.start
-                            : null,
-                        child: const Text('Scan address'),
-                      ),
-                  ],
-                  if (controller.message case final message?) ...[
-                    const SizedBox(height: 24),
-                    Semantics(liveRegion: true, child: Text(message)),
-                  ],
-                  if (result == null && handle != null) ...[
-                    const SizedBox(height: 24),
-                    OutlinedButton(
-                      onPressed: controller.close,
-                      child: const Text('Cancel check'),
-                    ),
-                  ],
                   ],
                 ),
               ),
@@ -187,9 +181,9 @@ class _AddressStatus extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = switch (ownership) {
-      AddressOwnership.external => AppColors.positive,
-      AddressOwnership.internal => AppColors.warning,
-      AddressOwnership.notOwned => AppColors.destructive,
+      AddressOwnership.external => context.positiveMark,
+      AddressOwnership.internal => context.warningMark,
+      AddressOwnership.notOwned => Theme.of(context).colorScheme.error,
     };
     final icon = switch (ownership) {
       AddressOwnership.external => Icons.verified_outlined,
@@ -227,15 +221,12 @@ class _AddressWell extends StatelessWidget {
     padding: const EdgeInsets.all(16),
     decoration: BoxDecoration(
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(HazeRadii.surface),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          'Checked address',
-          style: Theme.of(context).textTheme.labelLarge,
-        ),
+        Text('Checked address', style: Theme.of(context).textTheme.labelLarge),
         const SizedBox(height: 4),
         Text(
           'Shielded · Orchard',

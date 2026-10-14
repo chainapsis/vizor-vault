@@ -166,7 +166,12 @@ void main() {
       expect(find.text('Hardware protection found'), findsOneWidget);
       await tester.scrollUntilVisible(find.text('Create wallet'), 200);
       expect(find.text('Create wallet'), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('Open limited preview'), 200);
+      await tester.scrollUntilVisible(
+        find.text('Open limited preview').hitTestable(),
+        200,
+      );
+      await tester.ensureVisible(find.text('Open limited preview'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Open limited preview'));
       await tester.pumpAndSettle();
 
@@ -239,7 +244,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Inspect protection'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Open limited preview'), 200);
+    await tester.scrollUntilVisible(
+      find.text('Open limited preview').hitTestable(),
+      200,
+    );
+    await tester.ensureVisible(find.text('Open limited preview'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Open limited preview'));
     await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
@@ -306,7 +316,7 @@ void main() {
       expect(recovery.calls, [
         (RecoveryMode.restore, RecoveryProfile.androidStrongBox),
       ]);
-      expect(find.text('Review before\nyou sign.'), findsOneWidget);
+      expect(find.text('Sign a payment'), findsOneWidget);
       expect(find.text('Zcash testnet'), findsOneWidget);
       expect(find.textContaining('Zcash testnet ·'), findsNothing);
       expect(find.text('Create a wallet'), findsNothing);
@@ -330,7 +340,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Review before\nyou sign.'), findsOneWidget);
+    expect(find.text('Sign a payment'), findsOneWidget);
     expect(find.text('Scan a payment request from Vizor.'), findsOneWidget);
     expect(find.text('Scan request'), findsOneWidget);
     expect(find.text('Keys stay on this phone'), findsNothing);
@@ -350,7 +360,7 @@ void main() {
     expect(find.text('Fresh device authentication'), findsNothing);
     expect(find.text('QR only'), findsNothing);
     await tester.scrollUntilVisible(
-      find.text('View latest device observation'),
+      find.text('View latest device observation').hitTestable(),
       180,
     );
     expect(find.text('Inspect again').hitTestable(), findsNothing);
@@ -416,9 +426,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('Scan payment request'), findsOneWidget);
-    expect(find.text('Review before\nyou sign.'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Scan request'), 160);
+    expect(find.bySemanticsLabel(RegExp('Scan request')), findsOneWidget);
+    expect(find.text('Sign a payment'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Scan request').hitTestable(), 160);
+    await tester.pumpAndSettle();
     expect(find.text('Scan request').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('Security'));

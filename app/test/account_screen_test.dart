@@ -188,7 +188,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(display.isClosed, isTrue);
         expect(account.cancellations, account.reveals);
-        expect(find.text('Review before\nyou sign.'), findsOneWidget);
+        expect(find.text('Sign a payment'), findsOneWidget);
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
         await account.privacy.close();

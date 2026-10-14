@@ -93,7 +93,7 @@ Routine motion uses short, purposeful opacity/position feedback. Starting values
 
 The exceptional paper reveal occurs once after creation/restoration reports completion AND a fresh inventory confirms locked storage with the exact expected profile. A native completed reply alone cannot start it. Existing-vault bootstrap, limited preview, failed/pending/mismatched inventory, ordinary navigation and signing never trigger it.
 
-Use the historical asymmetric three-patch paper reveal as a visual reference only. The Home underneath stays stationary; a bounded paper layer is erased by offset radial gradients. A starting760ms duration is provisional until runtime review and FrameTiming measurement. Interruption, background, route change or user skip reveals the current valid target immediately and releases input. Reduced motion/accessibility navigation uses an immediate or brief opacity-only equivalent with no mandatory wait. Focus and semantics must not reach an invisible action beneath the paper. No old Samurai artwork is reused.
+Use the historical asymmetric three-patch paper reveal as a visual reference only. The Home underneath stays stationary; a bounded paper layer is erased by offset radial gradients. A starting760ms duration is provisional until runtime review and FrameTiming measurement. Interruption, background, route change or user skip reveals the current valid target immediately and releases input. Reduced motion/accessibility navigation uses an immediate or brief opacity-only equivalent with no mandatory wait. Focus and semantics must not reach an invisible action beneath the paper. Completion re-enables traversal without forcing focus onto an action. The bounded gradient layer requires runtime frame-time measurement before smoothness claims. No old Samurai artwork is reused.
 
 ## Screen and validation scope
 
@@ -131,8 +131,8 @@ The ordinary decision area retains the exact total leaving Account 0 and its inc
 
 | Surface | Hierarchy and state meaning |
 | --- | --- |
-| Home | A 112px scan aperture, **Review before you sign.**, supporting **Scan a payment request from Vizor.**, and primary **Scan request**. Account 0 and Testnet provide quiet context; omit the technical pool and repeated custody slogans. Account reveal and receive verification are secondary. Never imply radio, pairing, balance or chain success |
-| Preparation/protection | Radio preparation is a user checklist. Distinguish disposable assessment, explicit selection and the stored native profile; no preselected profile or silent weaker fallback |
+| Home | A compact Haze lockup and account context, then a grouped **Sign a payment** task with a 56px scan aperture, supporting **Scan a payment request from Vizor.**, and primary **Scan request**. Account 0 and Testnet provide quiet context; omit the technical pool and repeated custody slogans. Account reveal and receive verification are secondary. Never imply radio, pairing, balance or chain success |
+| Preparation/protection | Radio preparation is a user checklist. Distinguish disposable assessment, selected measured profile and the stored native profile; display the exact profile and require deliberate TEE selection rather than a silent weaker fallback |
 | Create/restore | Explain the native word/backup handoff. Completion requires fresh matching stored inventory before entering Home; Flutter never draws recovery words or OS credentials |
 | Account reveal | Warning and acknowledgement precede fresh protected access. Put the actual account QR first, show its exact scope, and provide deliberate Hide; export does not prove pairing |
 | Receive check | Stop and freeze capture before fresh native verification. External receive, internal change, not-owned and rejected input have distinct full-address results and next actions |

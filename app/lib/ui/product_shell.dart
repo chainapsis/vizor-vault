@@ -17,6 +17,10 @@ import 'retirement_screen.dart';
 import 'scroll_affordance.dart';
 import 'vault_problem.dart';
 import 'welcome_screen.dart';
+import 'design_tokens.dart';
+import 'haze_components.dart';
+import 'task_heading.dart';
+import 'vault_entry_transition.dart';
 
 class ProductShell extends StatefulWidget {
   const ProductShell({super.key, required this.controller, this.cameraBuilder});
@@ -30,7 +34,45 @@ class ProductShell extends StatefulWidget {
 
 class _ProductShellState extends State<ProductShell> {
   RecoveryMode _setupMode = RecoveryMode.create;
+  late int _seenSetupSerial;
+  int _entrySerial = 0;
   AppController get controller => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _seenSetupSerial = controller.setupCompletionSerial;
+    controller.addListener(_observeSetup);
+  }
+
+  @override
+  void didUpdateWidget(covariant ProductShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, controller)) {
+      oldWidget.controller.removeListener(_observeSetup);
+      _seenSetupSerial = controller.setupCompletionSerial;
+      _entrySerial = 0;
+      controller.addListener(_observeSetup);
+    }
+  }
+
+  void _observeSetup() {
+    if (controller.stage != AppStage.shell && _entrySerial != 0) {
+      setState(() => _entrySerial = 0);
+    }
+    if (controller.setupCompletionSerial != _seenSetupSerial) {
+      _seenSetupSerial = controller.setupCompletionSerial;
+      if (controller.stage == AppStage.shell) {
+        setState(() => _entrySerial = _seenSetupSerial);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    controller.removeListener(_observeSetup);
+    super.dispose();
+  }
 
   void _begin(RecoveryMode mode) {
     setState(() => _setupMode = mode);
@@ -62,7 +104,10 @@ class _ProductShellState extends State<ProductShell> {
         AppStage.phraseView => PhraseScreen(controller: controller),
         AppStage.recoveryGuide => RecoveryGuide(controller: controller),
         AppStage.retirement => RetirementScreen(controller: controller),
-        AppStage.shell => MainShell(controller: controller),
+        AppStage.shell => VaultEntryTransition(
+          completionSerial: _entrySerial,
+          child: MainShell(controller: controller),
+        ),
         AppStage.requestReview => RequestScreen(
           controller: controller.requests,
           cameraBuilder: widget.cameraBuilder,
@@ -94,7 +139,7 @@ class StorageScreen extends StatelessWidget {
     final problem = controller.storageProblem;
     return Scaffold(
       body: SafeArea(
-        child: _Page(
+        child: HazePage(
           child: Center(
             child: SingleChildScrollView(
               child: Column(
@@ -221,7 +266,7 @@ class _PreparationScreenState extends State<PreparationScreen> {
       title: const Text('Prepare this phone'),
     ),
     body: SafeArea(
-      child: _Page(
+      child: HazePage(
         child: ListView(
           children: [
             Text(
@@ -277,7 +322,7 @@ class ProtectionScreen extends StatelessWidget {
         title: const Text('Device protection'),
       ),
       body: SafeArea(
-        child: _Page(
+        child: HazePage(
           child: ListView(
             children: [
               _StatusLead(
@@ -292,8 +337,6 @@ class ProtectionScreen extends StatelessWidget {
               ),
               const SizedBox(height: 28),
               if (capability case final result?) ...[
-                _CapabilityReport(assessment: result),
-                const SizedBox(height: 20),
                 if (controller.recoveryProfiles.isEmpty)
                   const _UnavailableNotice(
                     title: 'Required protection unavailable',
@@ -305,22 +348,34 @@ class ProtectionScreen extends StatelessWidget {
                     setupMode: setupMode,
                   ),
                 const SizedBox(height: 20),
-              ],
-              FilledButton.icon(
-                onPressed: controller.busy
-                    ? null
-                    : controller.runCapabilityProbe,
-                icon: controller.busy
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.security_outlined),
-                label: Text(
-                  capability == null ? 'Inspect protection' : 'Check again',
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: const Text('Device observation'),
+                  children: [_CapabilityReport(assessment: result)],
                 ),
-              ),
+                const SizedBox(height: 12),
+              ],
+              if (capability == null)
+                FilledButton.icon(
+                  onPressed: controller.busy
+                      ? null
+                      : controller.runCapabilityProbe,
+                  icon: controller.busy
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.security_outlined),
+                  label: Text('Inspect protection'),
+                ),
               if (capability != null) ...[
+                TextButton.icon(
+                  onPressed: controller.busy
+                      ? null
+                      : controller.runCapabilityProbe,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Check again'),
+                ),
                 const SizedBox(height: 12),
                 OutlinedButton(
                   onPressed: controller.busy
@@ -461,70 +516,89 @@ class MainShell extends StatelessWidget {
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key, required this.controller});
-
   final AppController controller;
 
   @override
-  Widget build(BuildContext context) => _Page(
+  Widget build(BuildContext context) => HazePage(
     child: ScrollAffordance(
       builder: (scroll) => ListView(
         controller: scroll,
         children: [
-          const SizedBox(height: 12),
-          Text(
-            'Vizor Offline',
-            style: Theme.of(context).textTheme.headlineSmall,
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              const HazeRoninMark(size: 28),
+              const SizedBox(width: 8),
+              Text('Haze', style: Theme.of(context).textTheme.headlineSmall),
+            ],
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 24),
           _HomeAccountLine(hasVault: controller.hasLockedVault),
+          const SizedBox(height: 24),
           if (controller.recoveryMessage case final message?) ...[
+            Semantics(liveRegion: true, child: Text(message)),
             const SizedBox(height: 24),
-            Text(message, style: Theme.of(context).textTheme.bodyMedium),
           ],
-          const SizedBox(height: 48),
           if (controller.hasLockedVault) ...[
-            const Center(child: _ScanAperture()),
-            const SizedBox(height: 32),
-            Text(
-              'Review before\nyou sign.',
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.displaySmall,
+            HazeSurface(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const _ScanAperture(),
+                  const SizedBox(height: 24),
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      'Sign a payment',
+                      style: HazeType.task.copyWith(
+                        color: Theme.of(context).colorScheme.onSurface,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Scan a payment request from Vizor.',
+                    style: Theme.of(context).textTheme.bodyLarge,
+                  ),
+                  const SizedBox(height: 24),
+                  FilledButton.icon(
+                    onPressed: controller.busy
+                        ? null
+                        : controller.openRequestReview,
+                    icon: const Icon(Icons.qr_code_scanner),
+                    label: const Text('Scan request'),
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(height: 12),
-            Text(
-              'Scan a payment request from Vizor.',
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyLarge,
-            ),
-            const SizedBox(height: 24),
-            FilledButton.icon(
-              onPressed: controller.busy ? null : controller.openRequestReview,
-              icon: const Icon(Icons.qr_code_scanner),
-              label: const Text('Scan request'),
-            ),
-            const SizedBox(height: 40),
-            _ActionRow(
-              icon: Icons.qr_code_2,
-              title: 'Show account QR',
-              detail: 'Share viewing access with your intended companion',
-              onTap: controller.busy ? null : controller.openAccountReveal,
-            ),
-            const Divider(height: 1),
-            _ActionRow(
-              icon: Icons.shield_outlined,
-              title: 'Check receive address',
-              detail: 'Compare it with this vault',
-              onTap: controller.busy ? null : controller.openAddressCheck,
+            const SizedBox(height: 16),
+            HazeSurface(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Column(
+                children: [
+                  _ActionRow(
+                    icon: Icons.qr_code_2,
+                    title: 'Show account QR',
+                    detail: 'Connect this account to Vizor',
+                    onTap: controller.busy
+                        ? null
+                        : controller.openAccountReveal,
+                  ),
+                  const Divider(height: 1),
+                  _ActionRow(
+                    icon: Icons.shield_outlined,
+                    title: 'Check receive address',
+                    detail: 'Verify it belongs to this wallet',
+                    onTap: controller.busy ? null : controller.openAddressCheck,
+                  ),
+                ],
+              ),
             ),
           ] else ...[
-            Text(
-              'Set up your signer.',
-              style: Theme.of(context).textTheme.displaySmall,
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'Create a new recovery phrase or restore your paper backup using protected native screens.',
-              style: Theme.of(context).textTheme.bodyLarge,
+            const TaskHeading(
+              icon: Icons.key_outlined,
+              title: 'Set up your signer.',
+              description: 'Create a new recovery phrase or restore your paper backup using protected native screens.',
             ),
             const SizedBox(height: 24),
             FilledButton(
@@ -592,12 +666,9 @@ class _ScanAperture extends StatelessWidget {
   const _ScanAperture();
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    label: 'Scan payment request',
-    image: true,
-    excludeSemantics: true,
+  Widget build(BuildContext context) => ExcludeSemantics(
     child: SizedBox.square(
-      dimension: 112,
+      dimension: 56,
       child: Stack(
         alignment: Alignment.center,
         children: [
@@ -608,7 +679,7 @@ class _ScanAperture extends StatelessWidget {
               ),
             ),
           ),
-          Icon(Icons.qr_code_scanner, size: 34, color: context.secondaryText),
+          Icon(Icons.qr_code_scanner, size: 22, color: context.secondaryText),
         ],
       ),
     ),
@@ -627,7 +698,7 @@ class _ScanAperturePainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2
       ..strokeCap = StrokeCap.square;
-    const arm = 25.0;
+    final arm = size.width * .22;
     final right = size.width;
     final bottom = size.height;
     canvas.drawPath(
@@ -673,7 +744,7 @@ class SecurityScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final assessment = controller.signer.capability;
-    return _Page(
+    return HazePage(
       child: ScrollAffordance(
         builder: (scroll) => ListView(
           controller: scroll,
@@ -681,9 +752,11 @@ class SecurityScreen extends StatelessWidget {
             const SizedBox(height: 12),
             Text('Security', style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 24),
-            _SecurityLead(
-              hasVault: controller.hasLockedVault,
-              profile: controller.inventory?.profile,
+            HazeSurface(
+              child: _SecurityLead(
+                hasVault: controller.hasLockedVault,
+                profile: controller.inventory?.profile,
+              ),
             ),
             const SizedBox(height: 28),
             const _UnavailableNotice(
@@ -697,22 +770,29 @@ class SecurityScreen extends StatelessWidget {
                 style: Theme.of(context).textTheme.labelMedium,
               ),
               const SizedBox(height: 10),
-              _ActionRow(
-                icon: Icons.key_outlined,
-                title: 'View recovery words',
-                detail: 'Compare with your paper backup',
-                onTap: controller.busy ? null : controller.openPhraseView,
-              ),
-              const Divider(height: 1),
-              _ActionRow(
-                icon: Icons.warning_amber_outlined,
-                title: 'My recovery words may be exposed',
-                detail: 'Review the safe recovery path',
-                onTap: controller.canOpenRecoveryGuide
-                    ? () => controller.openRecoveryGuide(
-                        topic: RecoveryTopic.phraseExposure,
-                      )
-                    : null,
+              HazeSurface(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Column(
+                  children: [
+                    _ActionRow(
+                      icon: Icons.key_outlined,
+                      title: 'View recovery words',
+                      detail: 'Compare with your paper backup',
+                      onTap: controller.busy ? null : controller.openPhraseView,
+                    ),
+                    const Divider(height: 1),
+                    _ActionRow(
+                      icon: Icons.warning_amber_outlined,
+                      title: 'My recovery words may be exposed',
+                      detail: 'Review the safe recovery path',
+                      onTap: controller.canOpenRecoveryGuide
+                          ? () => controller.openRecoveryGuide(
+                              topic: RecoveryTopic.phraseExposure,
+                            )
+                          : null,
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(height: 28),
             ],
@@ -840,7 +920,7 @@ class SettingsScreen extends StatelessWidget {
   final AppController controller;
 
   @override
-  Widget build(BuildContext context) => _Page(
+  Widget build(BuildContext context) => HazePage(
     child: ScrollAffordance(
       builder: (scroll) => ListView(
         controller: scroll,
@@ -855,7 +935,7 @@ class SettingsScreen extends StatelessWidget {
           const SizedBox(height: 10),
           const _SettingRow(label: 'Network', value: 'Zcash testnet'),
           const Divider(height: 1),
-          const _SettingRow(label: 'Account', value: 'Account 0'),
+          const _SettingRow(label: 'Companion', value: 'Vizor'),
           const SizedBox(height: 28),
           Text('Signing', style: Theme.of(context).textTheme.labelMedium),
           const SizedBox(height: 10),
@@ -896,23 +976,6 @@ class _PrivacyAside extends StatelessWidget {
         ),
       ),
     ],
-  );
-}
-
-class _Page extends StatelessWidget {
-  const _Page({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Center(
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 640),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-        child: child,
-      ),
-    ),
   );
 }
 
@@ -997,7 +1060,7 @@ class _CapabilityReport extends StatelessWidget {
   final CapabilityAssessment assessment;
 
   @override
-  Widget build(BuildContext context) => _SurfacePanel(
+  Widget build(BuildContext context) => HazeSurface(
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1055,20 +1118,6 @@ class _CapabilityReport extends StatelessWidget {
   );
 }
 
-class _SurfacePanel extends StatelessWidget {
-  const _SurfacePanel({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Material(
-    color: context.groupedSurface,
-    borderRadius: BorderRadius.circular(12),
-    clipBehavior: Clip.antiAlias,
-    child: Padding(padding: const EdgeInsets.all(16), child: child),
-  );
-}
-
 class _UnavailableNotice extends StatelessWidget {
   const _UnavailableNotice({required this.title, required this.body});
 
@@ -1078,7 +1127,7 @@ class _UnavailableNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
-      border: Border(left: BorderSide(color: AppColors.warning, width: 3)),
+      border: Border(left: BorderSide(color: context.warningMark, width: 3)),
     ),
     child: Padding(
       padding: const EdgeInsets.fromLTRB(14, 3, 0, 3),
@@ -1109,7 +1158,7 @@ class _ActionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListTile(
-    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+    contentPadding: const EdgeInsets.symmetric(vertical: 12),
     minTileHeight: 72,
     leading: Icon(icon),
     title: Text(title, style: Theme.of(context).textTheme.titleMedium),

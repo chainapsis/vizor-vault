@@ -65,6 +65,22 @@ void main() {
           lessThanOrEqualTo(viewport.size.height - 34),
         );
       } else {
+        expect(
+          find.byKey(const ValueKey('scroll-bottom-fade')),
+          findsOneWidget,
+        );
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'haze-welcome-initial',
+          viewport: viewport,
+          primaryControls: const ['Create a wallet', 'Restore a wallet'],
+          evidence: const {
+            'scrollOffset': 0,
+            'safeAreaTop': 47,
+            'safeAreaBottom': 34,
+          },
+        );
         await tester.ensureVisible(create);
         await tester.pumpAndSettle();
       }

@@ -4,6 +4,7 @@ import '../data/review.dart';
 import '../data/review_scan_service.dart';
 import '../data/signing_response_display.dart';
 import 'app_theme.dart';
+import 'design_tokens.dart';
 import 'hold_to_approve.dart';
 import 'qr_camera.dart';
 import 'qr_frame_player.dart';
@@ -288,7 +289,9 @@ class _RequestScreenState extends State<RequestScreen> {
         body: SafeArea(
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 680),
+              constraints: const BoxConstraints(
+                maxWidth: HazeSizing.contentWidth,
+              ),
               child: Builder(
                 builder: (context) {
                   Widget content(ScrollController scrollController) => ListView(
@@ -1555,7 +1558,7 @@ class _PoolDisclosure extends StatelessWidget {
     if (compact) {
       return Material(
         color: context.groupedSurface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(HazeRadii.surface),
         clipBehavior: Clip.antiAlias,
         child: ExpansionTile(
           key: const ValueKey('ordinary-pool-details'),
@@ -1582,7 +1585,7 @@ class _PoolDisclosure extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         color: context.groupedSurface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(HazeRadii.surface),
       ),
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -1702,7 +1705,7 @@ class _AddressWell extends StatelessWidget {
   Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
       color: context.groupedSurface,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(HazeRadii.surface),
     ),
     child: Padding(
       padding: const EdgeInsets.all(16),

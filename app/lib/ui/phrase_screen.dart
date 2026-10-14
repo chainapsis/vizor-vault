@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'app_controller.dart';
+import 'design_tokens.dart';
 import 'app_theme.dart';
 import 'scroll_affordance.dart';
 import 'task_heading.dart';
@@ -22,7 +23,7 @@ class PhraseScreen extends StatelessWidget {
     body: SafeArea(
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 640),
+          constraints: const BoxConstraints(maxWidth: HazeSizing.contentWidth),
           child: ScrollAffordance(
             builder: (scroll) => ListView(
               controller: scroll,

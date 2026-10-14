@@ -27,14 +27,19 @@ class HazePage extends StatelessWidget {
 }
 
 class HazeSurface extends StatelessWidget {
-  const HazeSurface({required this.child, super.key});
+  const HazeSurface({
+    required this.child,
+    this.padding = const EdgeInsets.all(HazeSpacing.lg),
+    super.key,
+  });
   final Widget child;
+  final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) => Material(
     color: Theme.of(context).colorScheme.surface,
     borderRadius: BorderRadius.circular(HazeRadii.surface),
-    child: Padding(padding: const EdgeInsets.all(HazeSpacing.lg), child: child),
+    child: Padding(padding: padding, child: child),
   );
 }
 

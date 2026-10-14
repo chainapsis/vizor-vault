@@ -1,0 +1,110 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/design_tokens.dart';
+import 'package:seal/ui/vault_entry_transition.dart';
+
+void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(
+    () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+  );
+  Widget page({int serial = 1, bool reduced = false, VoidCallback? onScan}) =>
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: MediaQuery(
+          data: MediaQueryData(disableAnimations: reduced),
+          child: VaultEntryTransition(
+            completionSerial: serial,
+            child: Scaffold(
+              body: Center(
+                child: FilledButton(
+                  onPressed: onScan ?? () {},
+                  child: const Text('Scan request'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+  testWidgets('existing vault and reduced motion are immediately usable', (
+    tester,
+  ) async {
+    for (final config in [(0, false), (1, true)]) {
+      await tester.pumpWidget(page(serial: config.$1, reduced: config.$2));
+      expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
+      expect(find.bySemanticsLabel('Scan request'), findsOneWidget);
+    }
+  });
+
+  testWidgets('a confirmed setup blocks Home until reveal or skip completes', (
+    tester,
+  ) async {
+    var scans = 0;
+    await tester.pumpWidget(page(onScan: () => ++scans));
+    expect(find.byKey(const ValueKey('vault-entry-reveal')), findsOneWidget);
+    expect(find.bySemanticsLabel('Scan request'), findsNothing);
+    await tester.tap(find.text('Continue'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
+    expect(find.bySemanticsLabel('Scan request'), findsOneWidget);
+    await tester.tap(find.text('Scan request'));
+    expect(scans, 1);
+    await tester.pumpWidget(page(onScan: () => ++scans));
+    expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'reveal finishes once without taking focus and permits keyboard traversal',
+    (tester) async {
+      await tester.pumpWidget(page());
+      await tester.pump();
+      await tester.pump(HazeMotion.paperReveal);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
+      expect(
+        Focus.of(tester.element(find.text('Scan request'))).hasFocus,
+        isFalse,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(
+        Focus.of(tester.element(find.text('Scan request'))).hasFocus,
+        isTrue,
+      );
+      await tester.pumpWidget(page());
+      expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
+    },
+  );
+
+  testWidgets('background and route removal interrupt without replay', (
+    tester,
+  ) async {
+    await tester.pumpWidget(page());
+    await tester.pump(const Duration(milliseconds: 250));
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(page());
+    expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
+    await tester.pumpWidget(page(serial: 2));
+    expect(find.byKey(const ValueKey('vault-entry-reveal')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(HazeMotion.paperReveal);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('enabling reduced motion interrupts the current reveal', (
+    tester,
+  ) async {
+    await tester.pumpWidget(page());
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpWidget(page(reduced: true));
+    expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
+    expect(find.bySemanticsLabel('Scan request'), findsOneWidget);
+  });
+}

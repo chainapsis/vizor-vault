@@ -92,7 +92,10 @@ void main() {
             findsOneWidget,
           );
           if (name != 'rotated_external') {
-            expect(find.text('This address belongs to Account 0'), findsNothing);
+            expect(
+              find.text('This address belongs to Account 0'),
+              findsNothing,
+            );
           }
           expect(tester.takeException(), isNull);
           await tester.runAsync(() async {
@@ -163,7 +166,12 @@ void main() {
           ),
         ),
       );
-      await tester.scrollUntilVisible(find.text('Check receive address'), 250);
+      await tester.scrollUntilVisible(
+        find.text('Check receive address').hitTestable(),
+        250,
+      );
+      await tester.ensureVisible(find.text('Check receive address'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Check receive address'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Scan address'));
