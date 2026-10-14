@@ -21,6 +21,8 @@ void main() {
   setUpAll(() async {
     final geist = FontLoader('Geist')
       ..addFont(rootBundle.load('assets/fonts/Geist-Regular.ttf'))
+      ..addFont(rootBundle.load('assets/fonts/Geist-Medium.ttf'))
+      ..addFont(rootBundle.load('assets/fonts/Geist-Bold.ttf'))
       ..addFont(rootBundle.load('assets/fonts/Geist-SemiBold.ttf'));
     final icons = FontLoader('MaterialIcons')
       ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'app_controller.dart';
+import 'task_heading.dart';
 import 'vault_problem.dart';
 
 /// Guidance does not retrieve keys, erase storage, replace a vault or reconnect
@@ -19,12 +20,16 @@ class RecoveryGuide extends StatelessWidget {
               'Use different recovery words on another prepared offline signer.',
             ),
             (
+              'Connect and verify the new account',
+              'Use the new signer’s account QR to connect it to Vizor, then verify its receiving address on that signer before sending funds.',
+            ),
+            (
               'Move funds with Vizor',
               'If protected access still works, use your existing signer to authorize the move. Otherwise, restore the old wallet on another prepared offline signer first. Keep access to the old wallet until Vizor confirms the move to the fresh wallet.',
             ),
             (
               'Retire the old signer last',
-              'Verify the new account and any required transfer before removing old custody. This guide does not erase a vault.',
+              'Confirm the transfer in Vizor before removing old custody. This guide does not erase a vault.',
             ),
           ]
         : const [
@@ -56,7 +61,12 @@ class RecoveryGuide extends StatelessWidget {
             constraints: const BoxConstraints(maxWidth: 640),
             child: ListView(
               key: ValueKey(controller.recoveryTopic),
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+              padding: EdgeInsets.fromLTRB(
+                MediaQuery.sizeOf(context).width <= 350 ? 20 : 24,
+                24,
+                MediaQuery.sizeOf(context).width <= 350 ? 20 : 24,
+                28,
+              ),
               children: [
                 if (controller.guideProblem case final problem?) ...[
                   Text(
@@ -67,18 +77,16 @@ class RecoveryGuide extends StatelessWidget {
                   Text(problem.description),
                   const SizedBox(height: 28),
                 ],
-                Text(
-                  exposure
+                TaskHeading(
+                  icon: exposure
+                      ? Icons.warning_amber_outlined
+                      : Icons.restore_outlined,
+                  title: exposure
                       ? 'Protect a fresh wallet'
                       : 'Recover on another signer',
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  exposure
+                  description: exposure
                       ? 'Restoring the same recovery words does not make them secret again.'
                       : 'A device or storage fault does not by itself prove that your recovery words were exposed.',
-                  style: Theme.of(context).textTheme.bodyLarge,
                 ),
                 const SizedBox(height: 32),
                 for (final (index, step) in steps.indexed) ...[

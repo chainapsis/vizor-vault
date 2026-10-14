@@ -20,6 +20,7 @@ abstract final class AppColors {
   static const positive = Color(0xFF3BD38B);
   static const warning = Color(0xFFCD9F64);
   static const destructive = Color(0xFFB85BC8);
+  static const lightDestructive = Color(0xFFAB40BF);
 }
 
 ThemeData buildAppTheme(Brightness brightness) {
@@ -42,7 +43,7 @@ ThemeData buildAppTheme(Brightness brightness) {
     onPrimary: onPrimary,
     secondary: AppColors.accent,
     onSecondary: Colors.white,
-    error: AppColors.destructive,
+    error: dark ? AppColors.destructive : AppColors.lightDestructive,
     onError: Colors.white,
     surface: base,
     onSurface: heading,

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import 'app_controller.dart';
+import 'app_theme.dart';
+import 'task_heading.dart';
 
 class PhraseScreen extends StatelessWidget {
   const PhraseScreen({super.key, required this.controller});
@@ -21,21 +23,28 @@ class PhraseScreen extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 640),
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
+            padding: EdgeInsets.fromLTRB(
+              MediaQuery.sizeOf(context).width <= 350 ? 20 : 24,
+              24,
+              MediaQuery.sizeOf(context).width <= 350 ? 20 : 24,
+              32,
+            ),
             children: [
-              const Icon(Icons.key_outlined, size: 44),
-              const SizedBox(height: 28),
-              Text(
-                'View in private',
-                style: Theme.of(context).textTheme.headlineMedium,
+              const TaskHeading(
+                icon: Icons.key_outlined,
+                title: 'View in private',
+                description: 'Your recovery words give full access to your funds. Never share them with Vizor, a support agent or anyone asking you to scan a QR.',
               ),
-              const SizedBox(height: 16),
-              const Text(
-                'Your recovery words give full access to your funds. Never share them with Vizor, a support agent or anyone asking you to scan a QR.',
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Check who can see your screen. Do not take screenshots or record the words. Screen capture protection depends on your operating system.',
+              const SizedBox(height: 24),
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: context.groupedSurface,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: const Text(
+                  'Check who can see your screen. Do not take screenshots or record the words. Screen capture protection depends on your operating system.',
+                ),
               ),
               const SizedBox(height: 24),
               CheckboxListTile(

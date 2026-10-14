@@ -20,6 +20,8 @@ void main() {
   setUpAll(() async {
     final geist = FontLoader('Geist')
       ..addFont(rootBundle.load('assets/fonts/Geist-Regular.ttf'))
+      ..addFont(rootBundle.load('assets/fonts/Geist-Medium.ttf'))
+      ..addFont(rootBundle.load('assets/fonts/Geist-Bold.ttf'))
       ..addFont(rootBundle.load('assets/fonts/Geist-SemiBold.ttf'));
     final icons = FontLoader('MaterialIcons')
       ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
@@ -88,6 +90,7 @@ void main() {
             await tester.tap(find.text('Remove wallet from this phone'));
             await tester.pumpAndSettle();
             expect(find.text('Keep access before removal'), findsOneWidget);
+            expect(find.byTooltip('Keep wallet'), findsOneWidget);
             expect(find.byType(CheckboxListTile), findsNothing);
             expect(
               find.widgetWithText(FilledButton, 'Remove wallet'),
@@ -115,10 +118,16 @@ void main() {
               find.text('Review removal on this phone'),
               180,
             );
+            await tester.ensureVisible(
+              find.widgetWithText(FilledButton, 'Review removal on this phone'),
+            );
+            await tester.pumpAndSettle();
             await tester.tap(find.text('Review removal on this phone'));
             await tester.pump();
             expect(service.launches, hasLength(1));
             expect(app.retirementBusy, isTrue);
+            expect(find.byTooltip('Close removal'), findsOneWidget);
+            expect(find.byTooltip('Keep wallet'), findsNothing);
             receipt.complete(RetirementStatus.cancelled);
             await tester.pumpAndSettle();
             expect(app.custodyFault, isNull);
