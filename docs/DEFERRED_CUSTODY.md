@@ -1,0 +1,87 @@
+# Deferred custody features
+
+## Ephemeral passphrase-derived wallet
+
+Status: important external feedback, retained as a high-priority post-MVP
+candidate. This feature is not implemented and does not expand current MVP
+acceptance. The product name remains undecided.
+
+### Priority and entry conditions
+
+1. Complete the currently executable MVP work first: private companion
+   transaction/API/lifecycle work, supported transaction profiles, Android/iOS
+   app E2E and simulator/emulator coverage, and security/privacy audit remediation.
+   Previously agreed physical acceptance keeps its existing deferred status;
+   this record neither waives those gates nor authorizes physical actions.
+2. Treat this as the first planned custody extension after that baseline. Shape
+   its session/recovery contract before convenience features or additional custody
+   options; implementation requires a separately authorized scope and review.
+3. Capture the dependency now without speculative code, storage fields, hidden
+   account registries or changes to existing protocol/fixtures. A device-gate
+   delay alone does not authorize moving this implementation into the MVP.
+
+### Requested and inherited behavior
+
+- Open a derived wallet from the existing protected mnemonic by entering a
+  separate passphrase. Reopening requires the passphrase again; it does not
+  require retyping the mnemonic each time.
+- Keep the passphrase and derived spending material in memory only. Do not save
+  this wallet as another persistent signer account or overwrite the base vault.
+- Locking, closing or backgrounding the app ends the hidden session and retires
+  its secrets. Background retirement follows the existing native-memory security
+  floor. Subsequent actions must not reuse the previous passphrase or derived keys.
+
+### Current baseline and derivation
+
+The current signer uses 24 English BIP39 words and an empty passphrase; native
+`VaultMaterial::seed` explicitly has no optional passphrase. The feedback's
+reference to existing “25th word” support does not establish support in this PoC.
+
+Use standard mnemonic/passphrase seed derivation as the compatibility candidate,
+not an ad hoc transformation of the already-derived base seed. BIP39 specifies
+UTF-8 NFKD normalization and derives a valid seed for every passphrase; a typo
+therefore cannot be treated as a reliably detectable password error. See the
+[BIP39 specification](https://bips.dev/39/). Validate the pinned implementation,
+normalization, input bounds and independent vectors before selecting the profile.
+
+### Proposed custody and privacy constraints
+
+- Native input, derivation and secret ownership must retain the existing direct
+  JNI/C ABI boundary. No passphrase or derived spending seed/key enters Dart,
+  platform channel serialization, QR, logs, diagnostics, clipboard, backups or storage.
+  Do not persist a passphrase verifier, wallet-presence marker or hidden-account
+  fingerprint on the signer. Memory-only permits shorter per-operation key
+  lifetimes; it is not a reason to cache spending keys for the whole session.
+- Session-open authentication is not reusable signing/export authorization.
+  After each immutable transaction review, freshly retrieve the protected base
+  vault, combine it natively with the session passphrase, derive/sign briefly and
+  retire derived spending material. Export and address operations retain their
+  own fresh protected-access requirements. Preserve the base vault's record and commitment.
+  Independently bind review, signing, account export and address verification to
+  the derived context, account, network and exact session. A QR request cannot
+  select a passphrase or switch contexts.
+- Before context replacement, lock, background retirement or removal completes, revoke presentation,
+  drain accepted native work, zeroize owned secret buffers and suppress stale
+  callbacks. A bounded inactivity policy and its duration require later
+  UX/platform review; neither may refresh an operation's deadline.
+  Process termination cannot depend on a final lifecycle callback for cleanup.
+- No silent fallback to the base wallet after a typo, expired session or failed
+  authentication. Recovery requires both the mnemonic and the same passphrase;
+  the app cannot recover a forgotten passphrase or infer intent from balance.
+- Distinguish signer non-persistence from companion storage. Deliberate pairing
+  may give Vizor durable watch-only data; this does not provide hidden existence,
+  unlinkability or a guarantee against a compromised OS. Perfect memory erasure
+  is not claimed.
+
+### Evidence required before implementation acceptance
+
+Verify independent mnemonic/passphrase/ZIP-32 vectors, Unicode normalization and
+empty-passphrase/base compatibility; deterministic reopening with the same
+passphrase and distinct contexts for different or mistyped passphrases, without
+claiming a detectable password error or falling back to the base wallet;
+base/hidden request and account isolation; lock, background, expiry, process
+restart and stale-worker races on both platforms; native input/capture/IME privacy;
+and absence of signer-side persistence in databases, files, protected stores,
+logs, backups and restoration state. Exercise deliberate pairing and original-PCZT
+verification for the derived account. Re-audit custody and complete a recovery
+drill on each supported platform before enabling this feature.

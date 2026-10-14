@@ -106,3 +106,10 @@ On each proposed supported platform, use release builds and synthetic test keys 
 Measure ordinary and maximum supported request **and response** frame sets, scan latency/reliability in both directions, lighting/display/camera geometry and interrupted/malformed/reordered input. Verify bounded failure behavior in the signer and Vizor response scanner. Repeat after an in-place app update and replacement-device recovery. Record exact paired revisions and limits without exposing real wallet data. Software vectors and simulator tests cannot substitute for these measurements.
 
 Before any real-funds claim, complete an independent security review, resolve or explicitly accept findings, exercise release and incident procedures, and run a limited supported-device pilot. Both-platform MVP acceptance requires both platform lanes; test-chain success alone does not establish safety for real funds.
+
+## Deferred custody scope
+
+[Ephemeral passphrase-derived wallets](DEFERRED_CUSTODY.md) are retained as an
+important post-MVP candidate and the first planned custody extension. They are
+not an additional row or completion gate for this MVP. Current implementation,
+app E2E, audit/remediation and platform acceptance take priority.

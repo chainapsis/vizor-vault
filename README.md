@@ -22,6 +22,7 @@ Receive-address verification uses a separate keyless native scan owner. Both pla
 
 - [Architecture and QR contract](docs/ARCHITECTURE.md): companion/signer responsibilities, validation boundaries, and proposed modules.
 - [Security and key lifecycle](docs/SECURITY.md): trust assumptions, custody, backup, recovery, installation, and updates.
+- [Deferred custody features](docs/DEFERRED_CUSTODY.md): high-priority post-MVP ephemeral passphrase wallets; current implementation and acceptance remain unchanged.
 - [G1 reference contract](docs/G1_REFERENCE.md): pinned compatibility baseline, supported software profile, assurance matrix, transport, and native boundary.
 - [G2 mobile contract](docs/G2_MOBILE.md): implemented native session, platform probes, review UI, build checks and remaining custody requirements.
 - [QR transport](docs/QR_TRANSPORT.md): synthetic camera review, bounded native scan sessions and online-only QR display.
