@@ -4,6 +4,7 @@ use std::convert::Infallible;
 
 use anyhow::{Context, Result, ensure};
 use nonempty::NonEmpty;
+use pczt::roles::updater::Updater;
 use secrecy::ExposeSecret;
 use transparent::{bundle::OutPoint, keys::TransparentKeyScope};
 use zcash_client_backend::{
@@ -29,6 +30,7 @@ use zcash_primitives::{
         txid::{TxIdDigester, to_txid},
     },
 };
+use zcash_protocol::consensus::TEST_NETWORK;
 use zcash_protocol::{
     ShieldedPool, consensus::BlockHeight, local_consensus::LocalNetwork, value::Zatoshis,
 };
@@ -98,7 +100,6 @@ pub fn build_linked_tex_fixture() -> Result<LinkedTexFixtureBuild> {
     let account_id = account.id();
     let tex = Address::Tex([4; 20]);
     let destination = tex.to_zcash_address(state.network());
-    let tex_address = destination.encode();
     let network = *state.network();
     let proposal = propose_send_max_transfer::<_, _, _, Infallible>(
         state.wallet_mut(),
@@ -229,6 +230,22 @@ pub fn build_linked_tex_fixture() -> Result<LinkedTexFixtureBuild> {
             Some(expiry),
         )
         .map_err(|error| anyhow::anyhow!("create payment PCZT: {error:?}"))?;
+    // The wallet test harness uses a regtest consensus wrapper. The linked
+    // profile is fixed to testnet, so update only the recipient's presentation
+    // metadata through the public PCZT role API; its script and effects remain
+    // the original proposal's exact values.
+    let tex_address = Address::Tex([4; 20])
+        .to_zcash_address(&TEST_NETWORK)
+        .encode();
+    let second_pczt = Updater::new(second_pczt)
+        .update_transparent_with(|mut bundle| {
+            bundle.update_output_with(0, |mut output| {
+                output.set_user_address(tex_address.clone());
+                Ok(())
+            })
+        })
+        .map_err(|error| anyhow::anyhow!("set testnet TEX metadata: {error:?}"))?
+        .finish();
     let inputs = second_pczt.transparent().inputs();
     ensure!(inputs.len() == 1, "payment transparent input count");
     ensure!(

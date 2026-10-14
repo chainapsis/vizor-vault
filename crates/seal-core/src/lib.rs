@@ -1,11 +1,12 @@
 //! Seal's database-free transaction validation and signing boundary.
 //!
-//! This crate deliberately supports only the frozen compatibility profile:
-//! account 0, V6 / NU6.3, and a single Ironwood-v3 bundle. It has no database, network,
-//! proving, finalization, or broadcast dependency.
+//! Ordinary admission remains the frozen account-zero V6 / NU6.3 single-Ironwood profile.
+//! Explicit closed modules add separately authorized profiles without widening that default.
+//! The crate has no database, network, proving, finalization, or broadcast dependency.
 
 mod bounded;
 pub mod independent_batch;
+pub mod linked_tex;
 pub mod multiple_recipient;
 
 use orchard::{
@@ -255,6 +256,10 @@ pub struct AccountContext {
 }
 
 impl AccountContext {
+    pub fn account_commitment(&self) -> AccountCommitment {
+        self.account_commitment
+    }
+
     /// Builds a non-secret validation context from the paired account's canonical UFVK.
     pub fn from_ufvk(
         network: NetworkId,
@@ -740,6 +745,18 @@ fn verify_bundle_shape(
 }
 
 fn validate_global(policy: Policy, pczt: &Pczt) -> Result<(), Error> {
+    validate_global_fields(policy, pczt)?;
+    if pczt.has_data_in_pool(PoolType::TRANSPARENT)
+        || pczt.has_data_in_pool(PoolType::SAPLING)
+        || pczt.has_data_in_pool(PoolType::ORCHARD)
+        || !pczt.has_data_in_pool(PoolType::IRONWOOD)
+    {
+        return Err(Error::UnsupportedPools);
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_global_fields(policy: Policy, pczt: &Pczt) -> Result<(), Error> {
     let global = pczt.global();
     if *global.tx_version() != V6_TX_VERSION || *global.version_group_id() != V6_VERSION_GROUP_ID {
         return Err(Error::UnsupportedTransactionVersion);
@@ -768,13 +785,6 @@ fn validate_global(policy: Policy, pczt: &Pczt) -> Result<(), Error> {
     }
     // Opaque proprietary metadata is bounded by the structural preflight and
     // ignored: it is never part of policy, ownership, balance, or review.
-    if pczt.has_data_in_pool(PoolType::TRANSPARENT)
-        || pczt.has_data_in_pool(PoolType::SAPLING)
-        || pczt.has_data_in_pool(PoolType::ORCHARD)
-        || !pczt.has_data_in_pool(PoolType::IRONWOOD)
-    {
-        return Err(Error::UnsupportedPools);
-    }
     Ok(())
 }
 
