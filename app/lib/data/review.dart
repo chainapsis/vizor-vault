@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-abstract interface class ReviewedOperation {
+sealed class ReviewedOperation {
   String get handle;
   String get reviewHash;
 }

@@ -6,10 +6,13 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/review.dart';
+import 'package:seal/data/review_scan_service.dart';
 import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/request_controller.dart';
 import 'package:seal/ui/request_screen.dart';
 
 import 'support/independent_batch_fakes.dart';
+import 'support/request_fakes.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -130,6 +133,76 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'product route retains the explicit independent batch profile through approval',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final service = RecordingReviewScanService();
+      final controller = RequestController(
+        service,
+        camera: RequestCamera(),
+        waitForHiddenFrame: () async {},
+      );
+      addTearDown(() async {
+        await controller.close();
+        controller.dispose();
+        await service.privacy.close();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.dark),
+          home: RequestScreen(controller: controller, onExit: () async {}),
+        ),
+      );
+      await tester.pump();
+      tester
+          .widget<SegmentedButton<ReviewScanProfile>>(
+            find.byKey(const ValueKey('request-profile-choice')),
+          )
+          .onSelectionChanged!({
+        ReviewScanProfile.independentTransactionBatchV1,
+      });
+      await tester.pump();
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Start scan'))
+          .onPressed!();
+      await tester.pumpAndSettle();
+
+      final id = controller.operationId!;
+      final handle = controller.scanHandle!;
+      final native = independentBatchReview()..['handle'] = handle;
+      controller.acceptCameraResult(id, handle, native);
+      await tester.pumpAndSettle();
+      expect(service.startProfiles, [
+        ReviewScanProfile.independentTransactionBatchV1,
+      ]);
+      expect(find.text('Review transactions'), findsOneWidget);
+      expect(find.text('3 independent transactions'), findsNWidgets(2));
+      for (
+        var page = 0;
+        page < 20 && find.text('Approve and sign').evaluate().isEmpty;
+        page++
+      ) {
+        await tester.tap(find.byKey(const ValueKey('review-more')));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('Approve and sign'), findsOneWidget);
+      expect(service.approvals, isEmpty);
+
+      await tester.tap(find.text('Approve and sign'));
+      await tester.pumpAndSettle();
+      expect(service.approvals, [id]);
+      expect(find.text('Signed response'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await controller.close();
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+    },
+  );
 }
 
 Future<void> _ensureVisible(WidgetTester tester, Finder finder) async {

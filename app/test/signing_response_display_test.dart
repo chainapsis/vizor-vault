@@ -8,6 +8,7 @@ import 'package:seal/data/review_scan_service.dart';
 import 'package:seal/data/signing_response_display.dart';
 
 import 'support/request_fakes.dart';
+import 'support/independent_batch_fakes.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -121,5 +122,30 @@ void main() {
     final display = await PlatformReviewScanService().approve(id, review);
     expect(display.frames, hasLength(1));
     display.close();
+  });
+
+  test('batch display requires the complete immutable parent binding and item count', () {
+    final batch = IndependentBatchReview.fromNative(independentBatchReview());
+    SigningResponseDisplay parseBatch(Map<String, dynamic> fields) =>
+        SigningResponseDisplay.fromReply(reply(fields), id: id, review: batch);
+    final display = parseBatch(responseDisplayFields(batch));
+    expect(display.requestId, batch.batchIdHex);
+    display.close();
+    for (final entry in <String, Object>{
+      'profile': 'multiple_recipient_v1',
+      'batchId': 'e' * 64,
+      'batchDigest': 'e' * 64,
+      'reviewHash': 'e' * 64,
+      'itemCount': batch.items.length - 1,
+      'requestDigest': 'e' * 64,
+    }.entries) {
+      expect(
+        () => parseBatch({
+          ...responseDisplayFields(batch),
+          entry.key: entry.value,
+        }),
+        throwsA(isA<NativeFailure>()),
+      );
+    }
   });
 }

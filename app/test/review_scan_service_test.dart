@@ -1,10 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/account_service.dart';
 import 'package:seal/data/native_service.dart';
 import 'package:seal/data/review_scan_service.dart';
+import 'package:seal/data/review.dart';
+
+import 'support/independent_batch_fakes.dart';
+import 'support/request_fakes.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -136,6 +141,52 @@ void main() {
       expect(calls, before);
     },
   );
+
+  test('independent batch uses distinct start and approval methods with only its parent binding', () async {
+    final service = PlatformReviewScanService();
+    final review = IndependentBatchReview.fromNative(independentBatchReview());
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return switch (call.method) {
+        'startVaultIndependentTransactionBatchReviewScan' => {
+          'version': 1,
+          'id': id,
+          'handle': review.handle,
+          'profile': IndependentBatchReview.profileName,
+        },
+        'approveVaultIndependentTransactionBatchReview' => {
+          'version': 1,
+          'id': id,
+          'display': Uint8List.fromList(
+            utf8.encode(jsonEncode(responseDisplayFields(review))),
+          ),
+        },
+        _ => throw StateError('Unexpected method'),
+      };
+    });
+
+    final session = await service.start(
+      id,
+      ReviewScanProfile.independentTransactionBatchV1,
+    );
+    expect(session.profile, ReviewScanProfile.independentTransactionBatchV1);
+    final display = await service.approve(id, review);
+    expect(display.requestId, review.batchIdHex);
+    expect(calls.map((call) => call.method), [
+      'startVaultIndependentTransactionBatchReviewScan',
+      'approveVaultIndependentTransactionBatchReview',
+    ]);
+    expect(calls.last.arguments, {
+      'version': 1,
+      'id': id,
+      'handle': review.handle,
+      'profile': IndependentBatchReview.profileName,
+      'batchDigest': review.batchDigest,
+      'reviewHash': review.reviewHash,
+    });
+    display.close();
+  });
 
   test('cancellation and hidden ACK remain separate and bypass an unresolved auth reply', () async {
     final service = PlatformReviewScanService();

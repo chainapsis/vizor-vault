@@ -169,9 +169,12 @@ class _RequestScreenState extends State<RequestScreen> {
                 ? 'Signed response'
                 : review == null
                 ? 'Scan request'
-                : review.isMultipleRecipient
-                ? 'Review recipients'
-                : 'Review payment',
+                : switch (review) {
+                    IndependentBatchReview() => 'Review transactions',
+                    TransactionReview review when review.isMultipleRecipient =>
+                      'Review recipients',
+                    TransactionReview() => 'Review payment',
+                  },
           ),
         ),
         body: SafeArea(
@@ -194,11 +197,15 @@ class _RequestScreenState extends State<RequestScreen> {
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      formatZat(
-                        review.isMultipleRecipient
-                            ? review.recipientTotalZat
-                            : review.external['amount_zat'] as int,
-                      ),
+                      formatZat(switch (review) {
+                        IndependentBatchReview review =>
+                          review.totalRecipientZat,
+                        TransactionReview review
+                            when review.isMultipleRecipient =>
+                          review.recipientTotalZat,
+                        TransactionReview review =>
+                          review.external['amount_zat'] as int,
+                      }),
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
                     const SizedBox(height: 24),
@@ -212,23 +219,40 @@ class _RequestScreenState extends State<RequestScreen> {
                     ExpansionTile(
                       title: const Text('Signed payment details'),
                       children: [
-                        review.isMultipleRecipient
-                            ? MultipleRecipientPaymentReview(review: review)
-                            : PaymentReview(review: review),
+                        switch (review) {
+                          IndependentBatchReview review =>
+                            IndependentBatchPaymentReview(review: review),
+                          TransactionReview review
+                              when review.isMultipleRecipient =>
+                            MultipleRecipientPaymentReview(review: review),
+                          TransactionReview review => PaymentReview(
+                            review: review,
+                          ),
+                        },
                       ],
                     ),
                   ] else if (review != null)
-                    review.isMultipleRecipient
-                        ? MultipleRecipientPaymentReview(
-                            review: review,
-                            sectionKeys: _reviewSectionKeys
-                                .take(review.recipients.length + 3)
-                                .toList(),
-                          )
-                        : PaymentReview(
-                            review: review,
-                            sectionKeys: _reviewSectionKeys.take(5).toList(),
-                          )
+                    switch (review) {
+                      IndependentBatchReview review =>
+                        IndependentBatchPaymentReview(
+                          review: review,
+                          sectionKeys: _reviewSectionKeys
+                              .take(review.items.length + 2)
+                              .toList(),
+                        ),
+                      TransactionReview review
+                          when review.isMultipleRecipient =>
+                        MultipleRecipientPaymentReview(
+                          review: review,
+                          sectionKeys: _reviewSectionKeys
+                              .take(review.recipients.length + 3)
+                              .toList(),
+                        ),
+                      TransactionReview review => PaymentReview(
+                        review: review,
+                        sectionKeys: _reviewSectionKeys.take(5).toList(),
+                      ),
+                    }
                   else if (controller.phase == RequestPhase.handoff) ...[
                     const Icon(Icons.check_circle_outline, size: 48),
                     const SizedBox(height: 24),
@@ -346,6 +370,11 @@ class _RequestScreenState extends State<RequestScreen> {
                               value: ReviewScanProfile.multipleRecipientV1,
                               label: Text('Multiple recipients'),
                             ),
+                            ButtonSegment(
+                              value: ReviewScanProfile
+                                  .independentTransactionBatchV1,
+                              label: Text('Multiple transactions'),
+                            ),
                           ],
                           selected: {controller.selectedProfile},
                           onSelectionChanged: (selection) =>
@@ -415,18 +444,25 @@ class _RequestScreenState extends State<RequestScreen> {
     },
   );
 
-  List<String> _sectionLabels(TransactionReview? review) {
-    if (review == null || !review.isMultipleRecipient) {
-      return _ordinaryReviewSectionLabels;
-    }
-    return [
-      'Payment total',
-      for (var index = 0; index < review.recipients.length; index++)
-        'Recipient ${index + 1}',
-      'Fees and change',
-      'Request details',
-      'Approval information',
-    ];
+  List<String> _sectionLabels(ReviewedOperation? review) {
+    return switch (review) {
+      IndependentBatchReview review => [
+        'Batch total',
+        for (var index = 0; index < review.items.length; index++)
+          'Transaction ${index + 1}',
+        'Batch details',
+        'Approval information',
+      ],
+      TransactionReview review when review.isMultipleRecipient => [
+        'Payment total',
+        for (var index = 0; index < review.recipients.length; index++)
+          'Recipient ${index + 1}',
+        'Fees and change',
+        'Request details',
+        'Approval information',
+      ],
+      _ => _ordinaryReviewSectionLabels,
+    };
   }
 }
 
@@ -1196,13 +1232,17 @@ class _PoolScopeRow extends StatelessWidget {
 class _ApprovalSummary extends StatelessWidget {
   const _ApprovalSummary({required this.review});
 
-  final TransactionReview review;
+  final ReviewedOperation review;
 
   @override
   Widget build(BuildContext context) {
-    final totalDebit = review.isMultipleRecipient
-        ? review.totalDebitZat
-        : (review.external['amount_zat'] as int) + review.feeZat;
+    final totalDebit = switch (review) {
+      IndependentBatchReview review => review.totalDebitZat,
+      TransactionReview review when review.isMultipleRecipient =>
+        review.totalDebitZat,
+      TransactionReview review =>
+        (review.external['amount_zat'] as int) + review.feeZat,
+    };
     return DecoratedBox(
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: Theme.of(context).dividerColor)),

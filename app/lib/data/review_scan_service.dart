@@ -8,7 +8,8 @@ import 'signing_response_display.dart';
 
 enum ReviewScanProfile {
   ordinary('ordinary_v1'),
-  multipleRecipientV1('multiple_recipient_v1');
+  multipleRecipientV1('multiple_recipient_v1'),
+  independentTransactionBatchV1('independent_transaction_batch_v1');
 
   const ReviewScanProfile(this.wireName);
   final String wireName;
@@ -16,6 +17,7 @@ enum ReviewScanProfile {
   static ReviewScanProfile? fromWire(Object? value) => switch (value) {
     'ordinary_v1' => ordinary,
     'multiple_recipient_v1' => multipleRecipientV1,
+    'independent_transaction_batch_v1' => independentTransactionBatchV1,
     _ => null,
   };
 }
@@ -41,7 +43,7 @@ class ReviewScanSession {
         value['version'] is! int ||
         value['version'] != 1 ||
         value['id'] != id ||
-        (profile == ReviewScanProfile.multipleRecipientV1 &&
+        (profile != ReviewScanProfile.ordinary &&
             ReviewScanProfile.fromWire(value['profile']) != profile) ||
         !isPrivateOperationId(value['handle'])) {
       throw const NativeFailure('invalid_scan_session');
@@ -56,7 +58,7 @@ abstract interface class ReviewScanService {
     String id, [
     ReviewScanProfile profile = ReviewScanProfile.ordinary,
   ]);
-  Future<SigningResponseDisplay> approve(String id, TransactionReview review);
+  Future<SigningResponseDisplay> approve(String id, ReviewedOperation review);
   Future<void> cancel(String id);
   Future<void> acknowledgeHidden(String id);
 }
@@ -84,6 +86,8 @@ class PlatformReviewScanService implements ReviewScanService {
           ReviewScanProfile.ordinary => 'startVaultReviewScan',
           ReviewScanProfile.multipleRecipientV1 =>
             'startVaultMultipleRecipientReviewScan',
+          ReviewScanProfile.independentTransactionBatchV1 =>
+            'startVaultIndependentTransactionBatchReviewScan',
         },
         {'version': 1, 'id': id},
       );
@@ -100,22 +104,39 @@ class PlatformReviewScanService implements ReviewScanService {
   @override
   Future<SigningResponseDisplay> approve(
     String id,
-    TransactionReview review,
+    ReviewedOperation review,
   ) async {
     try {
       if (!isPrivateOperationId(id)) {
         throw const NativeFailure('invalid_scan_session');
       }
+      final (method, arguments) = switch (review) {
+        TransactionReview review => (
+          'approveVaultReview',
+          <String, dynamic>{
+            'version': 1,
+            'id': id,
+            'handle': review.handle,
+            'requestDigest': review.requestDigest,
+            'reviewHash': review.reviewHash,
+            'effectHash': review.effectHash,
+          },
+        ),
+        IndependentBatchReview review => (
+          'approveVaultIndependentTransactionBatchReview',
+          <String, dynamic>{
+            'version': 1,
+            'id': id,
+            'handle': review.handle,
+            'profile': IndependentBatchReview.profileName,
+            'batchDigest': review.batchDigest,
+            'reviewHash': review.reviewHash,
+          },
+        ),
+      };
       final value = await _channel.invokeMapMethod<String, dynamic>(
-        'approveVaultReview',
-        {
-          'version': 1,
-          'id': id,
-          'handle': review.handle,
-          'requestDigest': review.requestDigest,
-          'reviewHash': review.reviewHash,
-          'effectHash': review.effectHash,
-        },
+        method,
+        arguments,
       );
       return SigningResponseDisplay.fromReply(value, id: id, review: review);
     } on NativeFailure {
