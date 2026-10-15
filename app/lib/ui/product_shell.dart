@@ -7,6 +7,7 @@ import '../data/recovery_service.dart';
 import '../data/signer_network.dart';
 import '../data/vault_service.dart';
 import 'account_screen.dart';
+import 'account_name_editor.dart';
 import 'action_dock.dart';
 import 'address_screen.dart';
 import 'app_controller.dart';
@@ -745,7 +746,10 @@ class HomeScreen extends StatelessWidget {
   );
 
   List<Widget> _content(BuildContext context, {required bool compact}) => [
-    _HomeAccountLine(hasVault: controller.hasLockedVault),
+    _HomeAccountLine(
+      hasVault: controller.hasLockedVault,
+      accountLabel: controller.homeAccountLabel,
+    ),
     const SizedBox(height: 24),
     if (controller.recoveryMessage case final message?) ...[
       Semantics(liveRegion: true, child: Text(message)),
@@ -849,9 +853,10 @@ class _HomeHorizon extends StatelessWidget {
 }
 
 class _HomeAccountLine extends StatelessWidget {
-  const _HomeAccountLine({required this.hasVault});
+  const _HomeAccountLine({required this.hasVault, required this.accountLabel});
 
   final bool hasVault;
+  final String accountLabel;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -868,7 +873,9 @@ class _HomeAccountLine extends StatelessWidget {
           const SizedBox(width: 7),
           Flexible(
             child: Text(
-              hasVault ? 'Account\u00A00' : 'No\u00A0vault',
+              hasVault
+                  ? accountLabel.replaceAll('Account 0', 'Account\u00A00')
+                  : 'No\u00A0vault',
               style: text.labelLarge?.copyWith(
                 color: Theme.of(context).colorScheme.onSurface,
               ),
@@ -1150,6 +1157,20 @@ class SettingsScreen extends StatelessWidget {
 
   final AppController controller;
 
+  Future<void> _editAccountName(BuildContext context) async {
+    if (!controller.accountNameAvailable) {
+      await controller.refreshAccountName();
+    }
+    if (!context.mounted ||
+        !controller.accountNameAvailable ||
+        controller.busy ||
+        controller.stage != AppStage.shell ||
+        controller.section != AppSection.settings) {
+      return;
+    }
+    await showAccountNameEditor(context, controller: controller.accountNames);
+  }
+
   @override
   Widget build(BuildContext context) => HazePage(
     child: ScrollAffordance(
@@ -1157,6 +1178,25 @@ class SettingsScreen extends StatelessWidget {
         controller: scroll,
         children: [
           const SizedBox(height: 8),
+          HazeSurface(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: _ActionRow(
+              icon: Icons.edit_outlined,
+              title: 'Account name',
+              detail: controller.accountNames.busy
+                  ? 'Loading account name…'
+                  : controller.accountNameAvailable
+                  ? controller.accountDisplayName.customLabel ?? 'Account 0'
+                  : 'Tap to try again',
+              onTap:
+                  controller.busy ||
+                      controller.accountNames.busy ||
+                      !controller.hasLockedVault
+                  ? null
+                  : () => _editAccountName(context),
+            ),
+          ),
+          const SizedBox(height: 16),
           HazeSurface(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: _ActionRow(

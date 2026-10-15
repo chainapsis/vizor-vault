@@ -1,0 +1,236 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/account_display_name.dart';
+import 'package:seal/data/native_service.dart';
+import 'package:seal/data/recovery_service.dart';
+import 'package:seal/data/vault_service.dart';
+import 'package:seal/main.dart';
+import 'package:seal/ui/account_name_editor.dart';
+import 'package:seal/ui/seal_controller.dart';
+
+import 'support/custody_fakes.dart';
+
+final class ProductAccountDisplayNameStore implements AccountDisplayNameStore {
+  ProductAccountDisplayNameStore({this.stored});
+
+  AccountDisplayName? stored;
+  bool failLoads = false;
+  bool failSavesAfterApplying = false;
+  int loads = 0;
+  int saves = 0;
+  int clears = 0;
+  AccountDisplayName? lastSaved;
+
+  @override
+  Future<AccountDisplayName?> load() async {
+    loads++;
+    if (failLoads) throw const NativeFailure('private_read_detail');
+    return stored;
+  }
+
+  @override
+  Future<void> save(AccountDisplayName name) async {
+    saves++;
+    lastSaved = name;
+    stored = name;
+    if (failSavesAfterApplying) {
+      throw const NativeFailure('private_write_detail');
+    }
+  }
+
+  @override
+  Future<void> clear() async {
+    clears++;
+    stored = null;
+  }
+}
+
+Future<void> pumpLockedProduct(
+  WidgetTester tester,
+  ProductAccountDisplayNameStore names,
+) async {
+  final signer = SealController(CustodyObservationNative());
+  addTearDown(signer.dispose);
+  await tester.pumpWidget(
+    SealApp(
+      controller: signer,
+      vaultService: MemoryVaultService(
+        state: VaultState.locked,
+        profile: RecoveryProfile.androidStrongBox.wireId,
+      ),
+      accountDisplayNameStore: names,
+    ),
+  );
+  await pumpProductFrames(tester);
+}
+
+Future<void> pumpProductFrames(WidgetTester tester) async {
+  for (var frame = 0; frame < 8; frame++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+Future<void> openAccountNameEditor(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('Settings'));
+  await pumpProductFrames(tester);
+  await tester.tap(find.text('Account name'));
+  await pumpProductFrames(tester);
+  expect(find.byType(AccountNameEditor), findsOneWidget);
+}
+
+Future<void> closeEditorAndReturnHome(WidgetTester tester) async {
+  await tester.tap(find.byKey(const ValueKey('account-name-close')));
+  await pumpProductFrames(tester);
+  await tester.tap(find.byTooltip('Back'));
+  await pumpProductFrames(tester);
+}
+
+void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(
+    () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+  );
+
+  testWidgets('Home renders a saved local alias with Account 0', (
+    tester,
+  ) async {
+    final names = ProductAccountDisplayNameStore(
+      stored: AccountDisplayName.fromLocalInput('Main'),
+    );
+
+    await pumpLockedProduct(tester, names);
+
+    expect(find.text('Main (Account\u00A00)'), findsOneWidget);
+    expect(names.loads, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Settings saves a custom alias and Home uses it', (tester) async {
+    final names = ProductAccountDisplayNameStore();
+    await pumpLockedProduct(tester, names);
+    await openAccountNameEditor(tester);
+
+    await tester.enterText(
+      find.byKey(const ValueKey('account-name-input')),
+      'Main',
+    );
+    await tester.tap(find.byKey(const ValueKey('account-name-save')));
+    await pumpProductFrames(tester);
+
+    expect(find.byType(AccountNameEditor), findsNothing);
+    expect(names.saves, 1);
+    expect(names.clears, 0);
+    expect(names.lastSaved?.customLabel, 'Main');
+    expect(find.text('Main'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Back'));
+    await pumpProductFrames(tester);
+    expect(find.text('Main (Account\u00A00)'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'failed read shows fallback and retries before showing an alias',
+    (tester) async {
+      final names = ProductAccountDisplayNameStore(
+        stored: AccountDisplayName.fromLocalInput('Main'),
+      )..failLoads = true;
+
+      await pumpLockedProduct(tester, names);
+
+      expect(find.text('Account\u00A00'), findsOneWidget);
+      expect(find.textContaining('Main'), findsNothing);
+      await tester.tap(find.byTooltip('Settings'));
+      await pumpProductFrames(tester);
+      expect(find.text('Tap to try again'), findsOneWidget);
+      expect(find.textContaining('Main'), findsNothing);
+
+      names.failLoads = false;
+      await tester.tap(find.text('Account name'));
+      await pumpProductFrames(tester);
+
+      expect(names.loads, 2);
+      expect(find.byType(AccountNameEditor), findsOneWidget);
+      expect(find.text('Current: Main (Account 0)'), findsOneWidget);
+      await closeEditorAndReturnHome(tester);
+      expect(find.text('Main (Account\u00A00)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'failed write keeps input and hides the old alias until a fresh read',
+    (tester) async {
+      final names = ProductAccountDisplayNameStore(
+        stored: AccountDisplayName.fromLocalInput('Main'),
+      )..failSavesAfterApplying = true;
+      await pumpLockedProduct(tester, names);
+      await openAccountNameEditor(tester);
+
+      const attempted = 'Updated locally';
+      final input = find.byKey(const ValueKey('account-name-input'));
+      await tester.enterText(input, attempted);
+      await tester.tap(find.byKey(const ValueKey('account-name-save')));
+      await pumpProductFrames(tester);
+
+      expect(find.byType(AccountNameEditor), findsOneWidget);
+      expect(
+        find.text('Account name could not be saved. Try again.'),
+        findsOneWidget,
+      );
+      expect(tester.widget<TextField>(input).controller!.text, attempted);
+      expect(find.textContaining('private_write_detail'), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('account-name-close')));
+      await pumpProductFrames(tester);
+      expect(find.text('Tap to try again'), findsOneWidget);
+      await tester.tap(find.byTooltip('Back'));
+      await pumpProductFrames(tester);
+      expect(find.text('Account\u00A00'), findsOneWidget);
+      expect(find.textContaining('Main'), findsNothing);
+      expect(find.textContaining(attempted), findsNothing);
+
+      names.failSavesAfterApplying = false;
+      await openAccountNameEditor(tester);
+      expect(names.loads, 2);
+      expect(find.text('Current: $attempted (Account 0)'), findsOneWidget);
+      await closeEditorAndReturnHome(tester);
+      expect(find.text('$attempted (Account\u00A00)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'account name controls remain reachable with compact large text',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1;
+      tester.view.viewInsets = const FakeViewPadding(bottom: 220);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewInsets);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      final names = ProductAccountDisplayNameStore();
+      await pumpLockedProduct(tester, names);
+      await openAccountNameEditor(tester);
+
+      final inset = tester.widget<AnimatedPadding>(
+        find.byKey(const ValueKey('account-name-keyboard-inset')),
+      );
+      expect(inset.padding, const EdgeInsets.only(bottom: 220));
+      expect(tester.takeException(), isNull);
+
+      for (final key in const [
+        ValueKey('account-name-save'),
+        ValueKey('account-name-cancel'),
+      ]) {
+        await tester.ensureVisible(find.byKey(key));
+        await tester.pump();
+        expect(find.byKey(key).hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+}

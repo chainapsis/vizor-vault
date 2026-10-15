@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'data/account_service.dart';
+import 'data/account_display_name.dart';
 import 'data/address_service.dart';
 import 'data/camera_service.dart';
 import 'data/native_service.dart';
@@ -10,6 +11,7 @@ import 'data/phrase_service.dart';
 import 'data/review_scan_service.dart';
 import 'data/vault_service.dart';
 import 'data/signer_network.dart';
+import 'data/presentation_preferences_service.dart';
 import 'ui/app_controller.dart';
 import 'ui/app_theme.dart';
 import 'ui/product_shell.dart';
@@ -19,7 +21,16 @@ import 'ui/seal_controller.dart';
 void main() {
   validateSignerNetwork();
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(SealApp(controller: SealController(PlatformNativeService())));
+  runApp(
+    SealApp(
+      controller: SealController(PlatformNativeService()),
+      accountDisplayNameStore: PlatformAccountDisplayNameStore(
+        expectedNetwork: kSignerNetwork == 'mainnet'
+            ? PresentationNetwork.mainnet
+            : PresentationNetwork.testnet,
+      ),
+    ),
+  );
 }
 
 class SealApp extends StatefulWidget {
@@ -33,6 +44,7 @@ class SealApp extends StatefulWidget {
     this.phraseService,
     this.retirementService,
     this.accountService,
+    this.accountDisplayNameStore,
     this.reviewScanService,
     this.requestCameraService,
     this.addressService,
@@ -47,6 +59,7 @@ class SealApp extends StatefulWidget {
   final PhraseService? phraseService;
   final RetirementService? retirementService;
   final AccountService? accountService;
+  final AccountDisplayNameStore? accountDisplayNameStore;
   final ReviewScanService? reviewScanService;
   final CameraService? requestCameraService;
   final AddressService? addressService;
@@ -64,6 +77,7 @@ class _SealAppState extends State<SealApp> with WidgetsBindingObserver {
     phraseService: widget.phraseService,
     retirementService: widget.retirementService,
     accountService: widget.accountService,
+    accountDisplayNameStore: widget.accountDisplayNameStore,
     reviewScanService: widget.reviewScanService,
     requestCameraService: widget.requestCameraService,
     addressService: widget.addressService,

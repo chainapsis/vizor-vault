@@ -1,0 +1,257 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/account_display_name.dart';
+import 'package:seal/data/native_service.dart';
+import 'package:seal/data/recovery_service.dart';
+import 'package:seal/data/retirement_service.dart';
+import 'package:seal/data/vault_service.dart';
+import 'package:seal/main.dart';
+import 'package:seal/ui/app_controller.dart';
+import 'package:seal/ui/seal_controller.dart';
+
+import 'support/custody_fakes.dart';
+import 'support/address_fakes.dart';
+import 'support/request_fakes.dart';
+
+final class RecordingAccountDisplayNameStore
+    implements AccountDisplayNameStore {
+  AccountDisplayName? stored;
+  int loads = 0;
+  int saves = 0;
+  int clears = 0;
+  Future<AccountDisplayName?> Function()? onLoad;
+  Future<void> Function(AccountDisplayName name)? onSave;
+
+  @override
+  Future<AccountDisplayName?> load() async {
+    loads++;
+    return onLoad == null ? stored : await onLoad!();
+  }
+
+  @override
+  Future<void> save(AccountDisplayName name) async {
+    saves++;
+    if (onSave != null) await onSave!(name);
+    stored = name;
+  }
+
+  @override
+  Future<void> clear() async {
+    clears++;
+    stored = null;
+  }
+}
+
+final class UncertainRetirementService implements RetirementService {
+  int launches = 0;
+  int cancellations = 0;
+
+  @override
+  Future<RetirementStatus> launch(String id) async {
+    launches++;
+    throw const NativeFailure('retirement_unconfirmed');
+  }
+
+  @override
+  Future<RetirementStatus> cancel(String id) async {
+    cancellations++;
+    return RetirementStatus.absent;
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late CustodyObservationNative native;
+  late SealController signer;
+  late MemoryVaultService vault;
+  late RecordingAccountDisplayNameStore names;
+  late UncertainRetirementService retirement;
+  late AppController app;
+
+  setUp(() {
+    native = CustodyObservationNative();
+    signer = SealController(native);
+    vault = MemoryVaultService(
+      state: VaultState.locked,
+      profile: RecoveryProfile.androidStrongBox.wireId,
+    );
+    names =
+        RecordingAccountDisplayNameStore()
+          ..stored = AccountDisplayName.fromLocalInput('Main');
+    retirement = UncertainRetirementService();
+    app = AppController(
+      signer,
+      vaultService: vault,
+      retirementService: retirement,
+      accountService: RecordingAccountService(),
+      accountDisplayNameStore: names,
+      addressService: RecordingAddressService(),
+      reviewScanService: RecordingReviewScanService(),
+    );
+  });
+
+  tearDown(() {
+    app.dispose();
+    signer.dispose();
+  });
+
+  test(
+    'verified locked inventory loads authoritative presentation labels',
+    () async {
+      expect(app.accountNameAvailable, isFalse);
+      expect(app.accountDisplayName, AccountDisplayName.defaultAccount0);
+      expect(app.homeAccountLabel, 'Account 0');
+
+      await app.refreshInventory();
+
+      expect(app.hasLockedVault, isTrue);
+      expect(app.accountNameAvailable, isTrue);
+      expect(app.accountDisplayName.customLabel, 'Main');
+      expect(app.homeAccountLabel, 'Main (Account 0)');
+      expect(app.signingAccountLabel, 'Main (Account 0)');
+      expect(names.loads, 1);
+    },
+  );
+
+  test(
+    'failed name read stays unavailable and public refresh retries',
+    () async {
+      names.onLoad = () => Future.error(const NativeFailure('vault_storage'));
+
+      await app.refreshInventory();
+
+      expect(app.stage, AppStage.shell);
+      expect(app.accountNameAvailable, isFalse);
+      expect(app.homeAccountLabel, 'Account 0');
+
+      names.onLoad = null;
+      await app.refreshAccountName();
+
+      expect(app.accountNameAvailable, isTrue);
+      expect(app.accountDisplayName.customLabel, 'Main');
+      expect(names.loads, 2);
+    },
+  );
+
+  test(
+    'background invalidates a late alias from the previous security epoch',
+    () async {
+      final pending = Completer<AccountDisplayName?>();
+      names.onLoad = () => pending.future;
+
+      final refreshing = app.refreshInventory();
+      while (names.loads == 0) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      app.onLifecycle(AppLifecycleState.paused);
+      pending.complete(AccountDisplayName.fromLocalInput('Old vault'));
+      await refreshing;
+
+      expect(app.accountNames.value.customLabel, 'Old vault');
+      expect(app.accountNameAvailable, isFalse);
+      expect(app.accountDisplayName, AccountDisplayName.defaultAccount0);
+      expect(app.homeAccountLabel, 'Account 0');
+    },
+  );
+
+  test(
+    'unknown write outcome hides the old committed alias until reread',
+    () async {
+      await app.refreshInventory();
+      expect(app.accountNameAvailable, isTrue);
+
+      names.onSave = (name) async {
+        names.stored = name;
+        throw const NativeFailure('presentation_unavailable');
+      };
+      await expectLater(
+        app.accountNames.saveLocalInput('Native may have applied this'),
+        throwsA(isA<NativeFailure>()),
+      );
+
+      expect(app.accountNames.value.customLabel, 'Main');
+      expect(app.accountNameAvailable, isFalse);
+      expect(app.homeAccountLabel, 'Account 0');
+
+      names.onSave = null;
+      await app.refreshAccountName();
+      expect(app.accountNameAvailable, isTrue);
+      expect(
+        app.accountDisplayName.customLabel,
+        'Native may have applied this',
+      );
+    },
+  );
+
+  test(
+    'inventory failure stops presenting a previously verified alias',
+    () async {
+      await app.refreshInventory();
+      vault.onInventory =
+          () =>
+              Future.error(const NativeFailure('vault_inventory_unavailable'));
+
+      await app.refreshInventory();
+
+      expect(app.stage, AppStage.storageBlocked);
+      expect(app.accountNameAvailable, isFalse);
+      expect(app.homeAccountLabel, 'Account 0');
+    },
+  );
+
+  test('successful writes update the authoritative public labels', () async {
+    await app.refreshInventory();
+
+    await app.accountNames.saveLocalInput('Signing');
+
+    expect(app.accountNameAvailable, isTrue);
+    expect(app.homeAccountLabel, 'Signing (Account 0)');
+    expect(app.signingAccountLabel, 'Signing (Account 0)');
+    expect(names.saves, 1);
+  });
+
+  test(
+    'uncertain retirement hides the alias without clearing native metadata',
+    () async {
+      await app.refreshInventory();
+      app.openRetirement();
+
+      expect(app.stage, AppStage.retirement);
+      expect(app.accountNameAvailable, isFalse);
+      expect(names.clears, 0);
+
+      await app.launchRetirement();
+
+      expect(app.hasUnresolvedRetirement, isTrue);
+      expect(retirement.launches, 1);
+      expect(retirement.cancellations, 1);
+      expect(names.clears, 0);
+    },
+  );
+
+  test(
+    'closing retirement refreshes only the alias in a verified session',
+    () async {
+      await app.refreshInventory();
+      expect(vault.inspections, 1);
+      expect(names.loads, 1);
+
+      app.openRetirement();
+      await app.closeRetirement();
+
+      expect(app.stage, AppStage.shell);
+      expect(app.accountNameAvailable, isTrue);
+      expect(app.homeAccountLabel, 'Main (Account 0)');
+      expect(vault.inspections, 1);
+      expect(names.loads, 2);
+    },
+  );
+
+  test('SealApp accepts an injected account display-name store', () {
+    final widget = SealApp(controller: signer, accountDisplayNameStore: names);
+
+    expect(widget.accountDisplayNameStore, same(names));
+  });
+}

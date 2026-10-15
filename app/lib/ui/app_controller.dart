@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import '../data/account_service.dart';
 import '../data/adoption_service.dart';
+import '../data/account_display_name.dart';
 import '../data/address_service.dart';
 import '../data/camera_service.dart';
 import '../data/native_service.dart';
@@ -53,6 +54,54 @@ class _RetirementAttempt {
 
 enum AppSection { home, security, settings }
 
+final class _UnavailableAccountDisplayNameStore
+    implements AccountDisplayNameStore {
+  const _UnavailableAccountDisplayNameStore();
+
+  @override
+  Future<AccountDisplayName?> load() =>
+      Future.error(const NativeFailure('presentation_unavailable'));
+
+  @override
+  Future<void> save(AccountDisplayName name) =>
+      Future.error(const NativeFailure('presentation_unavailable'));
+
+  @override
+  Future<void> clear() =>
+      Future.error(const NativeFailure('presentation_unavailable'));
+}
+
+final class _ObservedAccountDisplayNameStore
+    implements AccountDisplayNameStore {
+  _ObservedAccountDisplayNameStore(this._delegate, this._onMutationFailure);
+
+  final AccountDisplayNameStore _delegate;
+  final VoidCallback _onMutationFailure;
+
+  @override
+  Future<AccountDisplayName?> load() => _delegate.load();
+
+  @override
+  Future<void> save(AccountDisplayName name) async {
+    try {
+      await _delegate.save(name);
+    } catch (_) {
+      _onMutationFailure();
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> clear() async {
+    try {
+      await _delegate.clear();
+    } catch (_) {
+      _onMutationFailure();
+      rethrow;
+    }
+  }
+}
+
 Duration Function() _newAccountClock() {
   final watch = Stopwatch()..start();
   return () => watch.elapsed;
@@ -67,6 +116,7 @@ class AppController extends ChangeNotifier {
     AdoptionService? adoptionService,
     RetirementService? retirementService,
     AccountService? accountService,
+    AccountDisplayNameStore? accountDisplayNameStore,
     ReviewScanService? reviewScanService,
     CameraService? requestCameraService,
     AddressService? addressService,
@@ -93,6 +143,12 @@ class AppController extends ChangeNotifier {
          waitForHiddenFrame: waitForHiddenFrame ?? Future<void>.value,
        ),
        stage = initialStage {
+    accountNames = AccountDisplayNameController(
+      _ObservedAccountDisplayNameStore(
+        accountDisplayNameStore ?? const _UnavailableAccountDisplayNameStore(),
+        _accountNameMutationFailed,
+      ),
+    )..addListener(_forwardAccountNameChange);
     signer.addListener(_forwardSignerChange);
     requests.addListener(_forwardSignerChange);
     addresses.addListener(_forwardSignerChange);
@@ -104,6 +160,7 @@ class AppController extends ChangeNotifier {
   }
 
   final SealController signer;
+  late final AccountDisplayNameController accountNames;
   final RequestController requests;
   final AddressController addresses;
   final VaultService _vault;
@@ -164,6 +221,8 @@ class AppController extends ChangeNotifier {
   var _navigationEpoch = 0;
   var _privateRouteEpoch = 0;
   var _inventoryEpoch = 0;
+  var _accountNameEpoch = 0;
+  var _accountNameAvailable = false;
   var _disposed = false;
   var _active = true;
   Completer<void>? _resume;
@@ -183,6 +242,12 @@ class AppController extends ChangeNotifier {
 
   CustodyFault? get custodyFault =>
       _ownCustodyFault ?? requests.custodyFault ?? addresses.custodyFault;
+  bool get accountNameAvailable => _accountNameAvailable;
+  AccountDisplayName get accountDisplayName => _accountNameAvailable
+      ? accountNames.value
+      : AccountDisplayName.defaultAccount0;
+  String get homeAccountLabel => accountDisplayName.homeLabel;
+  String get signingAccountLabel => accountDisplayName.signingLabel;
   int get setupCompletionSerial => _setupCompletionSerial;
   bool get _privateWork =>
       _inventoryAuthenticating ||
@@ -266,6 +331,7 @@ class AppController extends ChangeNotifier {
         addresses.hasCleanupFault) {
       _verifiedIOSInventorySession = false;
       ++_inventoryEpoch;
+      _invalidateAccountName();
       inventoryBusy = false;
       phraseAcknowledged = false;
       accountAcknowledged = false;
@@ -409,6 +475,15 @@ class AppController extends ChangeNotifier {
 
   Future<void> refreshInventory() => _refreshInventory(authenticate: false);
 
+  Future<void> refreshAccountName() async {
+    if (_disposed || !_active || stage != AppStage.shell || !hasLockedVault) {
+      _invalidateAccountName(notify: true);
+      return;
+    }
+    if (accountNames.busy) return;
+    await _loadAccountNameForVerifiedVault();
+  }
+
   Future<void> _refreshSessionInventory() =>
       _refreshInventory(authenticate: false, reuseVerifiedSession: true);
 
@@ -461,10 +536,14 @@ class AppController extends ChangeNotifier {
         stage = AppStage.shell;
         _returnToPreviewAfterInventory = false;
       }
+      if (!_accountNameAvailable && stage == AppStage.shell) {
+        await _loadAccountNameForVerifiedVault();
+      }
       notifyListeners();
       return true;
     }
     _verifiedIOSInventorySession = false;
+    _invalidateAccountName();
     final epoch = ++_inventoryEpoch;
     final routeOnLoad =
         stage == AppStage.loading || stage == AppStage.storageBlocked;
@@ -560,8 +639,43 @@ class AppController extends ChangeNotifier {
           !requests.hasCleanupFault &&
           !addresses.hasCleanupFault;
     }
+    if (hasLockedVault && stage == AppStage.shell) {
+      await _loadAccountNameForVerifiedVault();
+    }
     notifyListeners();
     return true;
+  }
+
+  Future<void> _loadAccountNameForVerifiedVault() async {
+    final epoch = ++_accountNameEpoch;
+    _accountNameAvailable = false;
+    notifyListeners();
+    var loaded = false;
+    try {
+      await accountNames.load();
+      loaded = true;
+    } catch (_) {
+      // The native store remains authoritative. Retry requires a fresh read.
+    }
+    if (_disposed ||
+        !_active ||
+        epoch != _accountNameEpoch ||
+        stage != AppStage.shell ||
+        !hasLockedVault) {
+      return;
+    }
+    _accountNameAvailable = loaded && !accountNames.busy;
+    notifyListeners();
+  }
+
+  void _invalidateAccountName({bool notify = false}) {
+    ++_accountNameEpoch;
+    _accountNameAvailable = false;
+    if (notify && !_disposed) notifyListeners();
+  }
+
+  void _accountNameMutationFailed() {
+    _invalidateAccountName(notify: true);
   }
 
   void selectRecoveryProfile(RecoveryProfile profile) {
@@ -581,6 +695,7 @@ class AppController extends ChangeNotifier {
   Future<void> launchRecovery(RecoveryMode mode) async {
     if (!canAttemptRecovery) return;
     _newPrivateRoute();
+    _invalidateAccountName();
     final profile = selectedProfile!;
     _verifiedIOSInventorySession = false;
     recoveryBusy = true;
@@ -834,6 +949,7 @@ class AppController extends ChangeNotifier {
       AppLifecycleState.detached,
     }.contains(state)) {
       _verifiedIOSInventorySession = false;
+      _invalidateAccountName();
       if (_inventoryAuthenticating) {
         ++_inventoryEpoch;
         inventoryBusy = false;
@@ -1113,6 +1229,7 @@ class AppController extends ChangeNotifier {
     _retirementOrigin = stage;
     ++_navigationEpoch;
     ++_inventoryEpoch;
+    _invalidateAccountName();
     // Public intent and cancellation must preserve eligible late custody faults.
     // Their generations change only after verified removal and a fresh empty read.
     retirementMessage = null;
@@ -1258,6 +1375,7 @@ class AppController extends ChangeNotifier {
       ++_privateRouteEpoch;
       ++_accountEpoch;
       ++_phraseEpoch;
+      _invalidateAccountName();
       _accountRead = null;
       _phraseRead = null;
       requests.acceptVerifiedVaultRetirement();
@@ -1481,6 +1599,10 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _forwardAccountNameChange() {
+    if (!_disposed) notifyListeners();
+  }
+
   void _consumeSetupCompletedMessage() {
     if (recoveryMessage == _setupCompletedMessage) recoveryMessage = null;
   }
@@ -1490,6 +1612,7 @@ class AppController extends ChangeNotifier {
     _disposed = true;
     ++_navigationEpoch;
     ++_inventoryEpoch;
+    _invalidateAccountName();
     ++_accountEpoch;
     ++_phraseEpoch;
     if (_retirementAttempt case final attempt?) {
@@ -1532,6 +1655,8 @@ class AppController extends ChangeNotifier {
     _resume?.complete();
     _resume = null;
     signer.removeListener(_forwardSignerChange);
+    accountNames.removeListener(_forwardAccountNameChange);
+    accountNames.dispose();
     requests.removeListener(_forwardSignerChange);
     requests.dispose();
     addresses.removeListener(_forwardSignerChange);
