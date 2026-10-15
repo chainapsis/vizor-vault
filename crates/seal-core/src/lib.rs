@@ -11,6 +11,9 @@ pub mod multiple_recipient;
 pub mod spend_v2;
 
 #[cfg(test)]
+mod operation_candidate;
+
+#[cfg(test)]
 mod operation_prototype;
 
 use orchard::{
