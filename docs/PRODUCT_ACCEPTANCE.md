@@ -1,6 +1,6 @@
 # Offline Signer Product Acceptance
 
-This specification defines observable acceptance requirements for the Android/iOS offline signer. It does not schedule work, start a goal or establish support for real funds. The product name is undecided. [SECURITY.md](SECURITY.md) defines the threat assumptions and platform candidates; [COMPANION_INTEGRATION.md](COMPANION_INTEGRATION.md) defines private Vizor storage and testing.
+This specification defines observable acceptance requirements for the Android/iOS offline signer. It does not schedule work, start a goal or establish support for real funds. The user-facing product name is Vizor Vault; Haze is the internal codename. Recorded revisions retain their original display labels until the separate design changes are implemented and verified. [SECURITY.md](SECURITY.md) defines the threat assumptions and platform candidates; [COMPANION_INTEGRATION.md](COMPANION_INTEGRATION.md) defines private Vizor storage and testing.
 
 ## Current capability and evidence
 
