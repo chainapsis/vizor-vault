@@ -121,15 +121,16 @@ def _successful_command(receipt: dict, name: str) -> dict:
     return matches[0]
 
 
-def validate_runtime_receipt(receipt: dict) -> None:
+def validate_runtime_receipt(receipt: dict, *, worker_module="wallet::sync::offline_app_fixture::mixed_pool::",
+                             regression_name="mixed-regression") -> None:
     if receipt.get("status") not in {"PASS", "PARTIAL"} or receipt.get("liveJobs") != 0:
         raise RuntimeError("Worker runtime receipt is not terminal")
     if receipt.get("focusedTestsPassed") is not True or receipt.get("sourcePreserved") is not True \
             or receipt.get("headPreserved") is not True:
         raise RuntimeError("Worker runtime receipt did not preserve tested source and HEAD")
     worker = _successful_command(receipt, "worker-tests")
-    regression = _successful_command(receipt, "mixed-regression")
-    if "wallet::sync::offline_app_fixture::mixed_pool::" not in worker["argv"] or \
+    regression = _successful_command(receipt, regression_name)
+    if worker_module not in worker["argv"] or \
             "wallet::offline::" not in regression["argv"]:
         raise RuntimeError("Worker runtime receipt covers the wrong focused tests")
     clippy = receipt.get("clippy")
@@ -152,19 +153,21 @@ def validate_runtime_receipt(receipt: dict) -> None:
         raise RuntimeError("Worker runtime receipt lacks source identity")
 
 
-def validate_worker_artifacts(receipt_path: Path) -> dict:
+def validate_worker_artifacts(receipt_path: Path, *, worker_test=WORKER_TEST, sidecar_schema=SIDE_CAR_SCHEMA,
+                              worker_module="wallet::sync::offline_app_fixture::mixed_pool::",
+                              regression_name="mixed-regression") -> dict:
     receipt_path = receipt_path.resolve(strict=True)
     receipt_raw = read_regular(receipt_path, 8 * 1024 * 1024)
     receipt = json_object(receipt_raw)
-    validate_runtime_receipt(receipt)
+    validate_runtime_receipt(receipt, worker_module=worker_module, regression_name=regression_name)
     sidecar_path = receipt_path.with_name("worker-test-binary.json")
     sidecar = json_object(read_regular(sidecar_path, 4 * 1024 * 1024), keys={
         "schema", "syntheticOnly", "runtimeReceiptPath", "runtimeReceiptSha256",
         "companionRoot", "companionHead", "companionSourceHashes", "targetDirectory",
         "binaryPath", "binarySha256", "binaryBytes", "testName",
     })
-    if sidecar["schema"] != SIDE_CAR_SCHEMA or sidecar["syntheticOnly"] is not True \
-            or sidecar["testName"] != WORKER_TEST:
+    if sidecar["schema"] != sidecar_schema or sidecar["syntheticOnly"] is not True \
+            or sidecar["testName"] != worker_test:
         raise RuntimeError("Worker binary sidecar has the wrong identity")
     receipt_hash = sha256_bytes(receipt_raw)
     if sidecar["runtimeReceiptPath"] != str(receipt_path) or \
@@ -370,9 +373,10 @@ class LocalStore:
 
 
 class IOSStore:
-    def __init__(self, simulator: str, namespace: str):
+    def __init__(self, simulator: str, namespace: str, *, ready_validator=validate_signer_ready):
         self.simulator = simulator
         self.namespace = namespace
+        self.ready_validator = ready_validator
         self.container = None
 
     def current_root(self) -> Path:
@@ -389,7 +393,7 @@ class IOSStore:
         if self.container is None:
             if name != "signer-ready.json":
                 raise RuntimeError("iOS signer readiness must pin the data container first")
-            validate_signer_ready(json_object(value), self.namespace)
+            self.ready_validator(json_object(value), self.namespace)
             self.container = root.parents[2]
         return value
 
@@ -500,20 +504,39 @@ def public_platform_evidence(platform: str, metadata: dict) -> dict:
 
 
 class Run:
+    profile = PROFILE
+    schema_stem = "mixed-pool"
+    environment_prefix = "HAZE_MIXED_APP"
+    worker_test = WORKER_TEST
+    source_identity = staticmethod(source_identity)
+    validate_worker_artifacts = staticmethod(validate_worker_artifacts)
+    validate_signer_ready = staticmethod(validate_signer_ready)
+    validate_capture_manifest = staticmethod(validate_capture_manifest)
+    validate_worker_request = staticmethod(validate_worker_request)
+    validate_finalized_receipt = staticmethod(validate_finalized_receipt)
+    write_two_app_test_manifest = staticmethod(write_two_app_test_manifest)
+
+    def schema(self, suffix: str) -> str:
+        return f"vizor.offline-{self.schema_stem}-{suffix}.v1"
+
+    @staticmethod
+    def transaction_fields(finalized: dict) -> dict:
+        return {"transactionId": finalized["artifacts"]["transactionId"]}
+
     def __init__(self, args):
         self.args = args
         self.namespace = secrets.token_hex(8)
-        self.output = (args.output or ROOT / "artifacts/two-app-mixed-pool-worker" /
+        self.output = (args.output or ROOT / f"artifacts/two-app-{self.schema_stem}-worker" /
                        f"{args.platform}-{self.namespace}").absolute()
         self.output.mkdir(parents=True, exist_ok=False)
         self.children: list[subprocess.Popen] = []
         self.logs = []
         self.report = {
-            "schema": "seal.two-app-mixed-pool-worker-e2e.v1",
+            "schema": f"seal.two-app-{self.schema_stem}-worker-e2e.v1",
             "status": "incomplete",
             "syntheticOnly": True,
             "platform": args.platform,
-            "profile": PROFILE,
+            "profile": self.profile,
             "namespace": self.namespace,
             "limitations": [
                 "public synthetic fixture only",
@@ -591,7 +614,7 @@ class Run:
         command(target + ["shell", "pm", "grant", PACKAGE, "android.permission.CAMERA"])
         signer = self.spawn("signer", target + [
             "shell", "am", "instrument", "-r", "-w", "-e", "lane", "two-app",
-            "-e", "profile", PROFILE, "-e", "namespace", self.namespace,
+            "-e", "profile", self.profile, "-e", "namespace", self.namespace,
             TEST_PACKAGE + "/com.chainapsis.seal.RecoveryInstrumentation",
         ])
         return AndroidStore(adb, serial, self.namespace), signer, {
@@ -621,7 +644,7 @@ class Run:
         manifests = list((build / "Build/Products").glob("RunnerAppE2E_*.xctestrun"))
         if len(manifests) != 1:
             raise RuntimeError("Expected one iOS test manifest")
-        test_run = write_two_app_test_manifest(manifests[0], self.namespace)
+        test_run = self.write_two_app_test_manifest(manifests[0], self.namespace)
         app = build / "Build/Products/Debug-iphonesimulator/Runner.app"
         runner = build / "Build/Products/Debug-iphonesimulator/RunnerAppUITests-Runner.app"
         expected_app = SHARED["tree_identity"](app)
@@ -640,7 +663,7 @@ class Run:
         ])
         # XCTest may reinstall the target after this process starts. Pin the
         # current container only once the fresh namespace publishes readiness.
-        store = IOSStore(simulator, self.namespace)
+        store = IOSStore(simulator, self.namespace, ready_validator=self.validate_signer_ready)
         return store, signer, {
             "simulator": simulator, "result": result, "app": app, "runner": runner,
             "testRun": test_run, "expectedApp": expected_app, "expectedRunner": expected_runner,
@@ -670,6 +693,7 @@ class Run:
         native_response: bytes,
         response_hash: str,
         screenshot_hashes: list[str],
+        worker_ready: dict,
     ) -> dict:
         if signer.wait(timeout=180) != 0:
             raise RuntimeError("Signer app test failed")
@@ -677,7 +701,7 @@ class Run:
         if result.get("schema") != "seal.two-app.signer-result.v1" \
                 or result.get("syntheticOnly") is not True \
                 or result.get("namespace") != self.namespace \
-                or result.get("profile") != PROFILE \
+                or result.get("profile") != self.profile \
                 or result.get("nativeResponse") != {
                     "bytes": len(native_response), "sha256": response_hash,
                 } \
@@ -727,8 +751,8 @@ class Run:
 
     def run(self):
         app_head = command(["git", "rev-parse", "HEAD"])
-        app_sources = source_identity()
-        worker = validate_worker_artifacts(self.args.worker_runtime_receipt)
+        app_sources = self.source_identity()
+        worker = self.validate_worker_artifacts(self.args.worker_runtime_receipt)
         resources = json_object(read_regular(self.args.resources, 256 * 1024))
         if resources.get("owner") != OWNER:
             raise RuntimeError("Platform resources belong to another task")
@@ -746,31 +770,31 @@ class Run:
         store, signer, platform_meta = self.start_android(resources) if self.args.platform == "android" \
             else self.start_ios(resources)
         signer_ready = json_object(wait_read(store, "signer-ready.json", 4096, [signer], 180))
-        validate_signer_ready(signer_ready, self.namespace)
+        self.validate_signer_ready(signer_ready, self.namespace)
         if self.args.platform == "ios":
             self.report["signerDataContainer"] = str(store.container)
             self.write_report()
 
         with cargo_native_cache.CacheLease(worker["target"], worker["identity"]):
-            leased_worker = validate_worker_artifacts(self.args.worker_runtime_receipt)
+            leased_worker = self.validate_worker_artifacts(self.args.worker_runtime_receipt)
             if not same_worker_selection(worker, leased_worker):
                 raise RuntimeError("Worker selection changed before the cache lease")
             worker = leased_worker
             exchange_path = self.output / "worker-exchange"
             environment = dict(os.environ)
             environment.update({
-                "HAZE_MIXED_APP_EXCHANGE": str(exchange_path),
-                "HAZE_MIXED_APP_NAMESPACE": self.namespace,
+                f"{self.environment_prefix}_EXCHANGE": str(exchange_path),
+                f"{self.environment_prefix}_NAMESPACE": self.namespace,
             })
             worker_process = self.spawn("worker", [
-                worker["binary"], WORKER_TEST, "--exact", "--ignored", "--nocapture", "--test-threads=1",
+                worker["binary"], self.worker_test, "--exact", "--ignored", "--nocapture", "--test-threads=1",
             ], cwd=worker["companion"], environment=environment)
             exchange = LocalStore(exchange_path)
             ready_raw = wait_read(exchange, "ready.json", 96 * 1024, [worker_process, signer], 600)
             request_raw = wait_read(exchange, "request.json", 96 * 1024, [worker_process, signer], 5)
             ready = json_object(ready_raw)
             request = json_object(request_raw)
-            validate_worker_request(request, ready, self.namespace)
+            self.validate_worker_request(request, ready, self.namespace)
             store.create("request.json", request_raw)
             wait_result_state(store, "signed_response", [signer, worker_process], 120)
             native_response = wait_read(store, "native-response.cbor", 1536, [signer, worker_process], 30)
@@ -785,16 +809,16 @@ class Run:
                 store, f"response-frame-{index:03}.png", 8 * 1024 * 1024,
                 [signer, worker_process], 10,
             ) for index in range(1, len(hashes) + 1)]
-            screenshot_hashes = validate_capture_manifest(capture_manifest, self.namespace, pngs)
+            screenshot_hashes = self.validate_capture_manifest(capture_manifest, self.namespace, pngs)
             frames = self.decode_response(pngs)
             if len(frames) != len(screenshot_hashes):
                 raise RuntimeError("Decoded response frame count differs from captured pixels")
             response_hash = sha256_bytes(native_response)
             response = {
-                "schema": "vizor.offline-mixed-pool-response.v1",
+                "schema": self.schema("response"),
                 "syntheticOnly": True,
                 "namespace": self.namespace,
-                "profile": PROFILE,
+                "profile": self.profile,
                 "source": "actual-haze-app-qr-pixels",
                 "screenshotSha256s": screenshot_hashes,
                 "frames": frames,
@@ -802,46 +826,45 @@ class Run:
             response_raw = json_bytes(response)
             exchange.create("response.json", response_raw)
             finalized_raw = wait_read(exchange, "finalized.json", 96 * 1024, [worker_process, signer], 900)
-            finalized = validate_finalized_receipt(
+            finalized = self.validate_finalized_receipt(
                 finalized_raw, self.namespace, ready, response_raw, response_hash,
                 screenshot_hashes, len(frames),
             )
             finalized_hash = sha256_bytes(finalized_raw)
-            artifacts = finalized["artifacts"]
             ack = {
-                "schema": "vizor.offline-mixed-pool-worker-ack.v1",
+                "schema": self.schema("worker-ack"),
                 "syntheticOnly": True,
                 "namespace": self.namespace,
-                "profile": PROFILE,
+                "profile": self.profile,
                 "finalizedReceiptSha256": finalized_hash,
                 "responseSha256": response_hash,
-                "transactionId": artifacts["transactionId"],
+                **self.transaction_fields(finalized),
             }
             exchange.create("ack.json", json_bytes(ack))
             if worker_process.wait(timeout=120) != 0:
                 raise RuntimeError("Mixed-pool finalization worker failed")
             handoff = {
-                "schema": "vizor.offline-mixed-pool-handoff-complete.v1",
+                "schema": self.schema("handoff-complete"),
                 "syntheticOnly": True,
                 "namespace": self.namespace,
-                "profile": PROFILE,
+                "profile": self.profile,
                 "source": "actual-haze-app-qr-pixels",
                 "responseSha256": response_hash,
                 "screenshotSha256s": screenshot_hashes,
                 "frames": frames,
-                "transactionId": artifacts["transactionId"],
+                **self.transaction_fields(finalized),
                 "finalizedReceiptSha256": finalized_hash,
             }
             store.create("handoff-complete.json", json_bytes(handoff))
             result = self.finish_signer(
-                store, signer, platform_meta, native_response, response_hash, screenshot_hashes,
+                store, signer, platform_meta, native_response, response_hash, screenshot_hashes, ready,
             )
             if not same_worker_selection(
-                worker, validate_worker_artifacts(self.args.worker_runtime_receipt),
+                worker, self.validate_worker_artifacts(self.args.worker_runtime_receipt),
             ):
                 raise RuntimeError("Worker selection changed during the cache lease")
 
-        if command(["git", "rev-parse", "HEAD"]) != app_head or source_identity() != app_sources:
+        if command(["git", "rev-parse", "HEAD"]) != app_head or self.source_identity() != app_sources:
             raise RuntimeError("Signer source or HEAD changed during the exchange")
         self.report.update({
             "status": "pass",
@@ -849,7 +872,7 @@ class Run:
             "responseSha256": response_hash,
             "screenshotSha256s": screenshot_hashes,
             "responseFrameCount": len(frames),
-            "transactionId": artifacts["transactionId"],
+            **self.transaction_fields(finalized),
             "finalizedReceiptSha256": finalized_hash,
             "workerExitCode": 0,
             "signerResult": result,
