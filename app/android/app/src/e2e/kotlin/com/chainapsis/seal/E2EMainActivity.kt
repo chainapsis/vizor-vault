@@ -120,10 +120,111 @@ private class E2EVaultScheduler : VaultScheduler {
     }
 }
 
+internal class E2EPairingBoundaryDiagnostic {
+    private var exportStatus: Int? = null
+    private var exportLength: Int? = null
+    private var renderStatus: Int? = null
+    private var renderLength: Int? = null
+    private var displayDtoValid: Boolean? = null
+    private var failureCode: VaultFailureCode? = null
+    private var failureType: String? = null
+    private var failureStage: String? = null
+
+    private fun status(packet: ByteArray): Int? =
+        packet.takeIf { it.size >= Int.SIZE_BYTES }?.let { ByteBuffer.wrap(it, 0, Int.SIZE_BYTES).int }
+
+    private fun packetFailure(packet: ByteArray, display: Boolean): VaultFailureCode? {
+        val maximum = if (display) 4 + 96 * 1024 else 4 + 70 * 1024
+        if (packet.size !in 4..maximum) return VaultFailureCode.NATIVE
+        return when (status(packet)) {
+            0 -> if (packet.size == 4) VaultFailureCode.NATIVE else null
+            5 -> VaultFailureCode.EXPIRED
+            11, 12 -> if (display) VaultFailureCode.NATIVE else VaultFailureCode.NETWORK_MISMATCH
+            else -> VaultFailureCode.NATIVE
+        }
+    }
+
+    private fun recordFailure(stage: String, error: Throwable) {
+        failureCode = (error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
+        failureType = error.javaClass.simpleName.take(80)
+        failureStage = stage
+    }
+
+    private fun recordPacketFailure(stage: String, code: VaultFailureCode) {
+        failureCode = code
+        failureType = VaultFailure::class.java.simpleName
+        failureStage = stage
+    }
+
+    @Synchronized fun exportPacket(packet: ByteArray) {
+        exportStatus = status(packet)
+        exportLength = packet.size
+        renderStatus = null
+        renderLength = null
+        displayDtoValid = null
+        failureCode = null
+        failureType = null
+        failureStage = null
+        packetFailure(packet, display = false)?.let { recordPacketFailure("export_packet", it) }
+    }
+
+    @Synchronized fun exportFailure(error: Throwable) {
+        exportStatus = null
+        exportLength = null
+        renderStatus = null
+        renderLength = null
+        displayDtoValid = null
+        recordFailure("export_jni", error)
+    }
+
+    @Synchronized fun renderPacket(packet: ByteArray) {
+        renderStatus = status(packet)
+        renderLength = packet.size
+        val packetFailure = packetFailure(packet, display = true)
+        if (packetFailure != null) {
+            displayDtoValid = null
+            recordPacketFailure("render_packet", packetFailure)
+            return
+        }
+        var display: ByteArray? = null
+        try {
+            display = packet.copyOfRange(4, packet.size)
+            AccountReveal.validateDisplay(display)
+            displayDtoValid = true
+        } catch (error: Throwable) {
+            displayDtoValid = false
+            recordFailure("display_dto", error)
+        } finally { display?.fill(0) }
+    }
+
+    @Synchronized fun renderFailure(error: Throwable) {
+        renderStatus = null
+        renderLength = null
+        displayDtoValid = null
+        recordFailure("render_jni", error)
+    }
+
+    @Synchronized fun report(instrumentationStage: String, error: Throwable): org.json.JSONObject =
+        org.json.JSONObject()
+            .put("schema", "seal.android-pairing-boundary-diagnostic.v1")
+            .put("exportPacketStatus", exportStatus ?: org.json.JSONObject.NULL)
+            .put("exportPacketLength", exportLength ?: org.json.JSONObject.NULL)
+            .put("renderPacketStatus", renderStatus ?: org.json.JSONObject.NULL)
+            .put("renderPacketLength", renderLength ?: org.json.JSONObject.NULL)
+            .put("displayDtoValid", displayDtoValid ?: org.json.JSONObject.NULL)
+            .put("boundaryFailureCode", failureCode?.name ?: org.json.JSONObject.NULL)
+            .put("boundaryFailureType", failureType ?: org.json.JSONObject.NULL)
+            .put("boundaryFailureStage", failureStage ?: org.json.JSONObject.NULL)
+            .put("instrumentationFailureCode", (error as? VaultFailure)?.code?.name ?: org.json.JSONObject.NULL)
+            .put("instrumentationFailureType", error.javaClass.simpleName.take(80))
+            .put("instrumentationFailureStage", instrumentationStage.substringBefore(" / expected=").take(160))
+}
+
 class E2EMainActivity : MainActivity() {
     internal val requestCaptures = E2EReviewCaptures()
     internal val addressCaptures = E2EAddressCaptures()
     internal val sharedSpendStops = E2ESharedSpendStops()
+    internal val pairingBoundaryDiagnostic = E2EPairingBoundaryDiagnostic()
     internal val productionCameraFactorySelected = AtomicBoolean()
     internal val productionCameraViewCount = AtomicInteger()
     private val productionCameraHandles = mutableListOf<String>()
@@ -325,8 +426,12 @@ class E2EMainActivity : MainActivity() {
             override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
             override fun networkStatus(payload: ByteArray) = NativeBridge.vaultNetworkStatus(payload)
             override fun export(payload: ByteArray) = NativeBridge.vaultExport(payload)
-            override fun exportPairingContext(payload: ByteArray) =
-                NativeBridge.vaultExportPairingContext(payload)
+            override fun exportPairingContext(payload: ByteArray): ByteArray = try {
+                NativeBridge.vaultExportPairingContext(payload).also(pairingBoundaryDiagnostic::exportPacket)
+            } catch (error: Throwable) {
+                pairingBoundaryDiagnostic.exportFailure(error)
+                throw error
+            }
             override fun beginReviewScan(payload: ByteArray) = NativeBridge.vaultBeginReviewScan(payload)
             override fun beginMultipleRecipientReviewScan(payload: ByteArray) =
                 NativeBridge.vaultBeginMultipleRecipientReviewScan(payload)
@@ -376,8 +481,12 @@ class E2EMainActivity : MainActivity() {
                 signedFixtureResponse = response.copyOf()
                 return NativeBridge.renderNativeResponse(lease, response)
             }
-            override fun renderPairingContext(pairing: ByteArray) =
-                NativeBridge.vaultRenderPairingContext(pairing)
+            override fun renderPairingContext(pairing: ByteArray): ByteArray = try {
+                NativeBridge.vaultRenderPairingContext(pairing).also(pairingBoundaryDiagnostic::renderPacket)
+            } catch (error: Throwable) {
+                pairingBoundaryDiagnostic.renderFailure(error)
+                throw error
+            }
             override fun abortSigning(lease: ByteArray, reason: Int) = NativeBridge.abortNativeOperation(lease, reason)
             override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)

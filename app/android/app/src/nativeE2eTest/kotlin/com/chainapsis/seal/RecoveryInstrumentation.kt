@@ -254,6 +254,13 @@ class RecoveryInstrumentation : Instrumentation() {
             report.putString("stream", "Atomic no-replace publication, held-directory file retirement, native recovery, modal isolation, confirmed vault, export, protected scan transfer, one-use JNI signing and cleanup-fault gating passed. Synthetic custody only.\n")
             finish(Activity.RESULT_OK, report)
         } catch (error: Throwable) {
+            if (appFlow && !independentBatch && !multipleRecipient) {
+                currentActivity?.let { activity ->
+                    val diagnostic = activity.pairingBoundaryDiagnostic.report(stage, error).toString()
+                    check(diagnostic.toByteArray().size in 1..2048)
+                    report.putString("pairingBoundaryFailureDiagnostic", diagnostic)
+                }
+            }
             if (sharedSpendPath) {
                 runCatching {
                     currentActivity?.let { activity ->
