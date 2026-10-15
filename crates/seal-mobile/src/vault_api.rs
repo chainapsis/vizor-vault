@@ -517,6 +517,36 @@ pub unsafe extern "C" fn seal_vault_begin_multiple_recipient_review_scan(
     }
 }
 
+/// Adopts a vault-derived context for the exact bounded Orchard-plus-Ironwood
+/// profile. This dedicated entry point prevents request bytes from selecting a
+/// wider validator and performs no approval, signing, or response publication.
+/// # Safety
+/// `input` must be readable for `len` bytes and cleared by the native caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seal_vault_begin_mixed_pool_review_scan(
+    input: *const u8,
+    len: usize,
+) -> SealVaultScanResult {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if input.is_null() || len != PAYLOAD_BYTES {
+            return Err(SealNativeStatus::InvalidInput);
+        }
+        // SAFETY: The native caller borrows this fixed payload for the call.
+        let payload = unsafe { std::slice::from_raw_parts(input, len) };
+        native_api::with_owner(|owner| {
+            begin_review_scan(owner, payload, SigningProfile::MixedPoolV1, Instant::now())
+        })?
+    }))
+    .unwrap_or(Err(SealNativeStatus::Internal));
+    match result {
+        Ok(handle) => SealVaultScanResult {
+            status: SealNativeStatus::Ok,
+            handle,
+        },
+        Err(status) => SealVaultScanResult::failure(status),
+    }
+}
+
 /// Adopts a vault-derived context for the exact bounded independent transaction
 /// batch profile. It performs no approval, signing, or response publication.
 /// # Safety
@@ -680,6 +710,38 @@ mod tests {
     }
 
     #[test]
+    fn protected_mixed_pool_scan_retains_its_explicit_profile() {
+        let now = Instant::now();
+        let payload = review_payload();
+        let mut owner = SessionOwner::default();
+        let token = begin_review_scan(
+            &mut owner,
+            payload.as_slice(),
+            SigningProfile::MixedPoolV1,
+            now,
+        )
+        .unwrap();
+        let request = Message::decode(include_bytes!(
+            "../../../fixtures/native-vault-mixed-pool/request.cbor"
+        ))
+        .unwrap();
+        for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
+            owner
+                .scan_frame(&hex::encode(token.bytes), &fragment, now)
+                .unwrap();
+        }
+        let review: serde_json::Value =
+            serde_json::from_slice(&owner.review(&hex::encode(token.bytes), now).unwrap()).unwrap();
+        let expected: serde_json::Value = serde_json::from_slice(include_bytes!(
+            "../../../fixtures/native-vault-mixed-pool/review.json"
+        ))
+        .unwrap();
+        assert_eq!(review["profile"], "mixed_pool_v1");
+        assert_eq!(review["review"], expected);
+        assert!(owner.cancel_handle(token.bytes, now).is_ok());
+    }
+
+    #[test]
     fn rejected_payload_never_opens_a_scan_or_replaces_an_occupied_owner() {
         let now = Instant::now();
         let payload = review_payload();
@@ -789,6 +851,11 @@ mod tests {
         for length in [0, 32, 64, 79, 80, 81, usize::MAX] {
             // SAFETY: Null regions are rejected before any dereference.
             let result = unsafe { seal_vault_begin_review_scan(std::ptr::null(), length) };
+            assert_eq!(result.status, SealNativeStatus::InvalidInput);
+            assert_eq!(result.handle.bytes, [0; HANDLE_BYTES]);
+            // SAFETY: The dedicated mixed-pool entry applies the same region contract.
+            let result =
+                unsafe { seal_vault_begin_mixed_pool_review_scan(std::ptr::null(), length) };
             assert_eq!(result.status, SealNativeStatus::InvalidInput);
             assert_eq!(result.handle.bytes, [0; HANDLE_BYTES]);
         }

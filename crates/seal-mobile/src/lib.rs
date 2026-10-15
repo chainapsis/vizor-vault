@@ -22,9 +22,10 @@ pub use native_api::{
 pub use phrase_api::{SealPhraseBeginResult, seal_phrase_reveal_begin, seal_vault_reveal_phrase};
 pub use vault_api::{
     SealVaultScanResult, seal_vault_abort, seal_vault_begin_independent_batch_review_scan,
-    seal_vault_begin_multiple_recipient_review_scan, seal_vault_begin_review_scan,
-    seal_vault_challenge, seal_vault_confirm, seal_vault_create, seal_vault_dictionary,
-    seal_vault_export, seal_vault_restore, seal_vault_validate, seal_vault_words,
+    seal_vault_begin_mixed_pool_review_scan, seal_vault_begin_multiple_recipient_review_scan,
+    seal_vault_begin_review_scan, seal_vault_challenge, seal_vault_confirm, seal_vault_create,
+    seal_vault_dictionary, seal_vault_export, seal_vault_restore, seal_vault_validate,
+    seal_vault_words,
 };
 
 use std::{
@@ -37,6 +38,10 @@ use std::{
 use seal_core::independent_batch::{
     IndependentBatchPolicy, IndependentBatchReview, ValidatedIndependentBatchRequest,
     validate_independent_batch_request,
+};
+use seal_core::mixed_pool::{
+    MixedPoolPolicy, MixedPoolReview, ValidatedMixedPoolRequest,
+    validate_mixed_pool_signing_request,
 };
 use seal_core::multiple_recipient::{
     MultipleRecipientPolicy, MultipleRecipientReview, ValidatedMultipleRecipientRequest,
@@ -99,6 +104,7 @@ struct PendingSession {
 enum PendingRequest {
     Ordinary(ValidatedRequest),
     MultipleRecipient(ValidatedMultipleRecipientRequest),
+    MixedPool(ValidatedMixedPoolRequest),
     IndependentBatch(ValidatedIndependentBatchRequest),
 }
 
@@ -106,6 +112,7 @@ enum PendingRequest {
 enum SigningProfile {
     Ordinary,
     MultipleRecipientV1,
+    MixedPoolV1,
     IndependentTransactionBatchV1,
 }
 
@@ -114,6 +121,7 @@ impl PendingRequest {
         match self {
             Self::Ordinary(_) => SigningProfile::Ordinary,
             Self::MultipleRecipient(_) => SigningProfile::MultipleRecipientV1,
+            Self::MixedPool(_) => SigningProfile::MixedPoolV1,
             Self::IndependentBatch(_) => SigningProfile::IndependentTransactionBatchV1,
         }
     }
@@ -122,6 +130,9 @@ impl PendingRequest {
         match self {
             Self::Ordinary(request) => request.review().action_count,
             Self::MultipleRecipient(request) => request.review().action_count,
+            Self::MixedPool(request) => {
+                request.review().orchard_action_count + request.review().ironwood_action_count
+            }
             Self::IndependentBatch(request) => request.review().items.len() as u32,
         }
     }
@@ -135,6 +146,11 @@ impl PendingRequest {
                 *request.effect_hash(),
             ),
             Self::MultipleRecipient(request) => (
+                *request.request_digest().as_bytes(),
+                *request.review_hash().as_bytes(),
+                *request.effect_hash(),
+            ),
+            Self::MixedPool(request) => (
                 *request.request_digest().as_bytes(),
                 *request.review_hash().as_bytes(),
                 *request.effect_hash(),
@@ -261,6 +277,18 @@ struct MultipleRecipientReviewResponse<'a> {
     handle: String,
     profile: &'static str,
     review: &'a MultipleRecipientReview,
+    review_hash: String,
+    request_digest: String,
+    effect_hash: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MixedPoolReviewResponse<'a> {
+    ok: bool,
+    handle: String,
+    profile: &'static str,
+    review: &'a MixedPoolReview,
     review_hash: String,
     request_digest: String,
     effect_hash: String,
@@ -465,6 +493,14 @@ impl SessionOwner {
                         )
                         .map_err(|_| StableError::ValidationFailed)?,
                     ),
+                    SigningProfile::MixedPoolV1 => PendingRequest::MixedPool(
+                        validate_mixed_pool_signing_request(
+                            MixedPoolPolicy::bounded_testnet(),
+                            &signing_request,
+                            &scanning.account,
+                        )
+                        .map_err(|_| StableError::ValidationFailed)?,
+                    ),
                     SigningProfile::IndependentTransactionBatchV1 => {
                         return Err(StableError::InvalidRequest);
                     }
@@ -559,6 +595,15 @@ impl SessionOwner {
                     effect_hash: hex::encode(request.effect_hash()),
                 })
             }
+            PendingRequest::MixedPool(request) => serialize_json(&MixedPoolReviewResponse {
+                ok: true,
+                handle: hex::encode(pending.handle),
+                profile: "mixed_pool_v1",
+                review: request.review(),
+                review_hash: hex::encode(request.review_hash().as_bytes()),
+                request_digest: hex::encode(request.request_digest().as_bytes()),
+                effect_hash: hex::encode(request.effect_hash()),
+            }),
             PendingRequest::IndependentBatch(request) => {
                 serialize_json(&IndependentBatchReviewResponse {
                     ok: true,

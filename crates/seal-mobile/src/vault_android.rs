@@ -302,6 +302,37 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultBeginMultipleR
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultBeginMixedPoolReviewScan<
+    'local,
+>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    payload: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = match fixed_bytes::<PAYLOAD_BYTES>(&env, &payload) {
+            // SAFETY: The owned zeroizing payload outlives this borrowed call.
+            Ok(bytes) => unsafe {
+                seal_vault_begin_mixed_pool_review_scan(bytes.as_ptr(), bytes.len())
+            },
+            Err(status) => SealVaultScanResult {
+                status,
+                handle: SealNativeToken {
+                    bytes: [0; HANDLE_BYTES],
+                },
+            },
+        };
+        vault_api::deliver_scan_handle(
+            result,
+            |status, handle| native_packet(&env, status, handle),
+            |handle| seal_native_cancel_handle(handle),
+        )
+        .unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultBeginIndependentBatchReviewScan<
     'local,
 >(

@@ -1,6 +1,7 @@
 //! Fixed-layout native-only access to the same process-wide request owner.
 
 use super::*;
+use seal_core::SignatureLocation;
 use seal_core::native_operation::{
     BeginError, IndependentBatchReviewBinding, NativeIndependentBatchOperation, NativeOperation,
     ReviewBinding,
@@ -43,10 +44,11 @@ pub(super) struct RespondedSession {
     render_stage: RenderStage,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ResponseAuthority {
     pub(super) profile: SigningProfile,
     pub(super) action_count: u32,
+    pub(super) required_signatures: Vec<SignatureLocation>,
 }
 
 enum NativeSigningOperation {
@@ -221,6 +223,14 @@ impl SessionOwner {
         let authority = ResponseAuthority {
             profile: pending.request.profile(),
             action_count: pending.request.action_count(),
+            required_signatures: match &pending.request {
+                PendingRequest::Ordinary(request) => request.required_signatures().to_vec(),
+                PendingRequest::MultipleRecipient(request) => {
+                    request.required_signatures().to_vec()
+                }
+                PendingRequest::MixedPool(request) => request.required_signatures().to_vec(),
+                PendingRequest::IndependentBatch(_) => Vec::new(),
+            },
         };
         let observed = ReviewBinding::from_bytes(
             binding.request_digest,
@@ -231,6 +241,9 @@ impl SessionOwner {
             PendingRequest::Ordinary(request) => NativeOperation::begin(request, observed),
             PendingRequest::MultipleRecipient(request) => {
                 NativeOperation::begin_multiple_recipient(request, observed)
+            }
+            PendingRequest::MixedPool(request) => {
+                NativeOperation::begin_mixed_pool(request, observed)
             }
             PendingRequest::IndependentBatch(_) => Err(BeginError::BindingMismatch),
         }
@@ -281,6 +294,7 @@ impl SessionOwner {
         let authority = ResponseAuthority {
             profile: SigningProfile::IndependentTransactionBatchV1,
             action_count: request.review().items.len() as u32,
+            required_signatures: Vec::new(),
         };
         let operation = NativeIndependentBatchOperation::begin(
             request,
@@ -421,7 +435,7 @@ impl SessionOwner {
             return Err(SealNativeStatus::BindingMismatch);
         }
         pending.render_stage = RenderStage::Rendering;
-        Ok((Zeroizing::new(*pending.binding), pending.authority))
+        Ok((Zeroizing::new(*pending.binding), pending.authority.clone()))
     }
 
     fn commit_response_display(
@@ -824,6 +838,66 @@ mod tests {
         )
     }
 
+    fn reviewed_mixed_pool(owner: &mut SessionOwner, now: Instant) -> (SealNativeBinding, Value) {
+        let Message::AccountExport(account) = Message::decode(include_bytes!(
+            "../../../fixtures/native-vault-mixed-pool/account-export.cbor"
+        ))
+        .unwrap() else {
+            panic!("mixed-pool account fixture")
+        };
+        assert_eq!(
+            account.account_commitment,
+            synthetic_vault(true)
+                .account_export()
+                .unwrap()
+                .account_commitment,
+            "native mixed-pool fixture must use the public vault account",
+        );
+        let context = AccountContext::from_ufvk(
+            account.network,
+            &account.canonical_ufvk,
+            account.account_commitment,
+        )
+        .unwrap();
+        let handle = owner
+            .scan_begin_account(context, SigningProfile::MixedPoolV1, now)
+            .unwrap();
+        let request = Message::decode(include_bytes!(
+            "../../../fixtures/native-vault-mixed-pool/request.cbor"
+        ))
+        .unwrap();
+        let mut review = Value::Null;
+        for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
+            review = command(
+                owner,
+                json!({
+                    "op": "scanframe",
+                    "handle": hex::encode(handle),
+                    "fragment": fragment,
+                }),
+                now,
+            );
+        }
+        assert_eq!(review["ok"], true);
+        let field = |name: &str| -> [u8; 32] {
+            hex::decode(review[name].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap()
+        };
+        (
+            SealNativeBinding {
+                handle: SealNativeToken {
+                    bytes: field("handle"),
+                },
+                request_digest: field("requestDigest"),
+                review_hash: field("reviewHash"),
+                effect_hash: field("effectHash"),
+            },
+            review,
+        )
+    }
+
     fn reviewed_independent_batch(
         owner: &mut SessionOwner,
         now: Instant,
@@ -1015,6 +1089,107 @@ mod tests {
     }
 
     #[test]
+    fn mixed_pool_profile_retains_exact_signature_authority_and_distinct_display() {
+        let now = Instant::now();
+        let mut current = SessionOwner::default();
+        let (binding, review) = reviewed_mixed_pool(&mut current, now);
+        assert_eq!(review["profile"], "mixed_pool_v1");
+        // Optional evidence contains only this test's public entropy-zero account.
+        let capture =
+            std::env::var_os("SEAL_PUBLIC_MIXED_TEST_CAPTURE").map(std::path::PathBuf::from);
+        if let Some(directory) = &capture {
+            std::fs::write(
+                directory.join("native-owner-review.json"),
+                serde_json::to_vec_pretty(&review).unwrap(),
+            )
+            .unwrap();
+        }
+        let expected_review: Value = serde_json::from_slice(include_bytes!(
+            "../../../fixtures/native-vault-mixed-pool/review.json"
+        ))
+        .unwrap();
+        assert_eq!(review["review"], expected_review);
+        assert_eq!(review["review"]["orchard_action_count"], 2);
+        assert_eq!(review["review"]["ironwood_action_count"], 2);
+        assert_eq!(
+            review["review"]["required_signatures"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+
+        let lease = current.begin_native(binding, now).unwrap();
+        let owner = Mutex::new(current);
+        let response = finish_authenticated(&owner, lease, synthetic_payload(true)).unwrap();
+        let Message::SigningResponse(signed) = Message::decode(&response).unwrap() else {
+            panic!("mixed-pool response")
+        };
+        if let Some(directory) = &capture {
+            std::fs::write(
+                directory.join("native-owner-response.cbor"),
+                response.as_slice(),
+            )
+            .unwrap();
+        }
+        assert_eq!(signed.signatures.len(), 2);
+        assert_eq!(signed.signatures[0].pool, seal_protocol::PoolId::Orchard);
+        assert_eq!(signed.signatures[1].pool, seal_protocol::PoolId::Ironwood);
+        let (retained_binding, retained_authority) = {
+            let current = owner.lock().unwrap();
+            let SessionState::Responded(pending) = &current.state else {
+                panic!("responded owner")
+            };
+            (*pending.binding, pending.authority.clone())
+        };
+        let mut missing = signed.clone();
+        missing.signatures.pop();
+        let missing = Message::SigningResponse(missing).encode().unwrap();
+        assert!(
+            display::signing_response_display(
+                &missing,
+                &retained_binding,
+                retained_authority.clone()
+            )
+            .is_err()
+        );
+        let mut wrong_location = signed.clone();
+        wrong_location.signatures[0].action_index ^= 1;
+        let wrong_location = Message::SigningResponse(wrong_location).encode().unwrap();
+        assert!(
+            display::signing_response_display(
+                &wrong_location,
+                &retained_binding,
+                retained_authority
+            )
+            .is_err()
+        );
+        let display =
+            render_response_with(&owner, lease, response, display::signing_response_display)
+                .unwrap();
+        let display: Value = serde_json::from_slice(&display).unwrap();
+        assert_eq!(display["kind"], "signingResponse");
+        assert_eq!(display["profile"], "mixed_pool_v1");
+        if let Some(directory) = &capture {
+            std::fs::write(
+                directory.join("native-owner-display.json"),
+                serde_json::to_vec_pretty(&display).unwrap(),
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            display["requestDigest"],
+            hex::encode(binding.request_digest)
+        );
+        assert_eq!(display["reviewHash"], hex::encode(binding.review_hash));
+        assert_eq!(display["effectHash"], hex::encode(binding.effect_hash));
+        assert_eq!(
+            owner.lock().unwrap().native_status(lease, now),
+            SealNativeStatus::InvalidLease
+        );
+    }
+
+    #[test]
     fn independent_batch_uses_one_owner_and_publishes_only_the_complete_set() {
         let now = Instant::now();
         let mut owner = SessionOwner::default();
@@ -1079,7 +1254,7 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_and_multiple_recipient_validation_do_not_cross_profiles() {
+    fn ordinary_multiple_recipient_and_mixed_pool_validation_do_not_cross_profiles() {
         let now = Instant::now();
         let mut ordinary = SessionOwner::default();
         let Message::AccountExport(account) = Message::decode(include_bytes!(
@@ -1141,6 +1316,66 @@ mod tests {
         }
         assert_eq!(terminal, json!({"ok":false,"error":"validation_failed"}));
         assert!(matches!(multiple.state, SessionState::Idle));
+
+        let Message::AccountExport(account) = Message::decode(include_bytes!(
+            "../../../fixtures/native-vault-mixed-pool/account-export.cbor"
+        ))
+        .unwrap() else {
+            panic!("mixed-pool account fixture")
+        };
+        let context = AccountContext::from_ufvk(
+            account.network,
+            &account.canonical_ufvk,
+            account.account_commitment,
+        )
+        .unwrap();
+        let mut ordinary = SessionOwner::default();
+        let handle = ordinary
+            .scan_begin_account(context, SigningProfile::Ordinary, now)
+            .unwrap();
+        let request = Message::decode(include_bytes!(
+            "../../../fixtures/native-vault-mixed-pool/request.cbor"
+        ))
+        .unwrap();
+        for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
+            terminal = command(
+                &mut ordinary,
+                json!({"op":"scanframe", "handle":hex::encode(handle), "fragment":fragment}),
+                now,
+            );
+        }
+        assert_eq!(terminal, json!({"ok":false,"error":"validation_failed"}));
+        assert!(matches!(ordinary.state, SessionState::Idle));
+
+        let Message::AccountExport(account) = Message::decode(include_bytes!(
+            "../../../fixtures/native-vault/account-export.cbor"
+        ))
+        .unwrap() else {
+            panic!("ordinary account fixture")
+        };
+        let context = AccountContext::from_ufvk(
+            account.network,
+            &account.canonical_ufvk,
+            account.account_commitment,
+        )
+        .unwrap();
+        let mut mixed = SessionOwner::default();
+        let handle = mixed
+            .scan_begin_account(context, SigningProfile::MixedPoolV1, now)
+            .unwrap();
+        let request = Message::decode(include_bytes!(
+            "../../../fixtures/native-vault/request.cbor"
+        ))
+        .unwrap();
+        for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
+            terminal = command(
+                &mut mixed,
+                json!({"op":"scanframe", "handle":hex::encode(handle), "fragment":fragment}),
+                now,
+            );
+        }
+        assert_eq!(terminal, json!({"ok":false,"error":"validation_failed"}));
+        assert!(matches!(mixed.state, SessionState::Idle));
     }
 
     #[test]

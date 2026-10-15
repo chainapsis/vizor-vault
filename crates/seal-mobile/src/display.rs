@@ -48,6 +48,21 @@ struct SigningResponseDisplay {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct ProfiledSigningResponseDisplay {
+    ok: bool,
+    kind: &'static str,
+    protocol_version: u8,
+    profile: &'static str,
+    request_id: String,
+    account_commitment: String,
+    request_digest: String,
+    review_hash: String,
+    effect_hash: String,
+    frames: Vec<QrFrame>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct IndependentBatchResponseDisplay {
     ok: bool,
     kind: &'static str,
@@ -187,13 +202,47 @@ pub(super) fn signing_response_display(
     let Message::SigningResponse(response) = &message else {
         return Err(StableError::InvalidInput);
     };
-    let signature_matches_profile = response.signatures.len() == 1
-        && response.signatures[0].pool == PoolId::Ironwood
+    let signatures_match_authority = response.signatures.len()
+        == authority.required_signatures.len()
+        && response
+            .signatures
+            .iter()
+            .zip(&authority.required_signatures)
+            .all(|(signature, expected)| {
+                signature.pool == expected.pool && signature.action_index == expected.action_index
+            });
+    let signature_matches_profile = signatures_match_authority
         && match authority.profile {
-            SigningProfile::Ordinary => response.signatures[0].action_index <= 1,
+            SigningProfile::Ordinary => {
+                authority.required_signatures.len() == 1
+                    && authority.required_signatures[0].pool == PoolId::Ironwood
+                    && authority.required_signatures[0].action_index <= 1
+            }
             SigningProfile::MultipleRecipientV1 => {
-                (3..=5).contains(&authority.action_count)
-                    && response.signatures[0].action_index < authority.action_count
+                authority.required_signatures.len() == 1
+                    && authority.required_signatures[0].pool == PoolId::Ironwood
+                    && (3..=5).contains(&authority.action_count)
+                    && authority.required_signatures[0].action_index < authority.action_count
+            }
+            SigningProfile::MixedPoolV1 => {
+                authority.action_count == 4
+                    && authority.required_signatures.len() == 2
+                    && authority
+                        .required_signatures
+                        .iter()
+                        .filter(|location| location.pool == PoolId::Orchard)
+                        .count()
+                        == 1
+                    && authority
+                        .required_signatures
+                        .iter()
+                        .filter(|location| location.pool == PoolId::Ironwood)
+                        .count()
+                        == 1
+                    && authority
+                        .required_signatures
+                        .iter()
+                        .all(|location| location.action_index <= 1)
             }
             SigningProfile::IndependentTransactionBatchV1 => false,
         };
@@ -205,7 +254,21 @@ pub(super) fn signing_response_display(
     {
         return Err(StableError::InvalidInput);
     }
-    let display = SigningResponseDisplay {
+    if authority.profile == SigningProfile::MixedPoolV1 {
+        return bounded_output(&ProfiledSigningResponseDisplay {
+            ok: true,
+            kind: "signingResponse",
+            protocol_version: PROTOCOL_VERSION,
+            profile: "mixed_pool_v1",
+            request_id: hex::encode(response.request_id.0),
+            account_commitment: hex::encode(response.account_commitment.0),
+            request_digest: hex::encode(response.request_digest.0),
+            review_hash: hex::encode(response.review_hash.0),
+            effect_hash: hex::encode(binding.effect_hash),
+            frames: qr_frames(&message)?,
+        });
+    }
+    bounded_output(&SigningResponseDisplay {
         ok: true,
         kind: "signingResponse",
         protocol_version: PROTOCOL_VERSION,
@@ -215,8 +278,7 @@ pub(super) fn signing_response_display(
         review_hash: hex::encode(response.review_hash.0),
         effect_hash: hex::encode(binding.effect_hash),
         frames: qr_frames(&message)?,
-    };
-    bounded_output(&display)
+    })
 }
 
 fn bounded_output(display: &impl Serialize) -> Result<Vec<u8>, StableError> {

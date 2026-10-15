@@ -130,6 +130,10 @@ SealVaultScanResult seal_vault_begin_review_scan(const uint8_t *input, size_t le
  * v1 wire binding, but is not reachable through the ordinary Flutter route. */
 SealVaultScanResult seal_vault_begin_multiple_recipient_review_scan(
     const uint8_t *input, size_t len);
+/* Fixed Orchard+Ironwood mixed-pool v1 authority. Uses the ordinary three-hash
+ * binding shape but retains a disjoint profile through review and approval. */
+SealVaultScanResult seal_vault_begin_mixed_pool_review_scan(
+    const uint8_t *input, size_t len);
 /* Separate bounded 2..4 independent-transaction batch authority. */
 SealVaultScanResult seal_vault_begin_independent_batch_review_scan(
     const uint8_t *input, size_t len);

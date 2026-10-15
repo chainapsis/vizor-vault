@@ -27,7 +27,7 @@ submitted and confirmed.
 | Ordinary | Testnet, ZIP 32 account zero, V6/NU6.3, Ironwood only; one real input, one external recipient and owned change |
 | Multiple recipients | Same testnet/account/version baseline; one real Ironwood input, two to four external recipients and one owned internal change output |
 | Independent batch | Explicit separate profile; two to four ordinary transactions and one complete response |
-| Mixed pool | Closed; native/app admission and paired software acceptance are required |
+| Mixed pool | Dedicated Rust/native owner implemented; platform, app and paired software acceptance pending |
 | Linked TEX | Protocol/core implementation exists; full native/app/companion admission is unfinished |
 
 The account export's current UFVK is Orchard-only. A protocol `PoolId` variant
@@ -41,8 +41,10 @@ and one real Ironwood input, with two actions per pool, zero-valued Orchard
 outputs, and one external recipient plus internal change in Ironwood. The same
 local Orchard FVK verifies both pools; this target does not require an expanded
 UFVK or advertise a new account capability. Sapling and general transparent
-input combinations remain unsupported. This target is not admitted by the
-ordinary native/app path until its separate acceptance is complete.
+input combinations remain unsupported. The ordinary path rejects this target;
+the dedicated mixed-pool native owner retains its separate profile. Product
+selection and account-capability advertisement remain closed until separate
+platform, app and paired acceptance is complete.
 
 ## Default limits and background privacy
 
