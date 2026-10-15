@@ -247,7 +247,7 @@ class _RequestScreenState extends State<RequestScreen> {
                     TransactionReview review when review.isMultipleRecipient =>
                       'Review recipients',
                     TransactionReview() => 'Review payment',
-                    MixedPoolReview() => 'Review mixed-pool payment',
+                    MixedPoolReview() => 'Review payment',
                   },
           ),
         ),
