@@ -1096,12 +1096,15 @@ class SharedSpendRun:
         app_hash, test_hash = digest(app_apk), digest(test_apk)
         native_library = ROOT / "app/android/app/src/main/jniLibs/arm64-v8a/libseal_mobile.so"
         native_hash = digest(native_library)
+        stripped_library = (ROOT / "app/build/app/intermediates/stripped_native_libs/e2e"
+                            / "stripE2eDebugSymbols/out/lib/arm64-v8a/libseal_mobile.so")
+        stripped_hash = digest(stripped_library)
         with zipfile.ZipFile(app_apk) as archive:
             packaged_native_hash = hashlib.sha256(
                 archive.read("lib/arm64-v8a/libseal_mobile.so")
             ).hexdigest()
-        if packaged_native_hash != native_hash:
-            raise RuntimeError("Packaged native signer differs from its built artifact")
+        if packaged_native_hash != stripped_hash:
+            raise RuntimeError("Packaged native signer differs from its stripped build artifact")
         subprocess.run([str(item) for item in self.adb_target + ["uninstall", SIGNER_PACKAGE]],
                        capture_output=True, timeout=60)
         subprocess.run([str(item) for item in self.adb_target + ["uninstall", SIGNER_TEST_PACKAGE]],
@@ -1154,12 +1157,14 @@ class SharedSpendRun:
                 ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() != head:
             raise RuntimeError("Source identity changed during the focused Android run")
         if (digest(app_apk) != app_hash or digest(test_apk) != test_hash or
-                digest(native_library) != native_hash):
+                digest(native_library) != native_hash or
+                digest(stripped_library) != stripped_hash):
             raise RuntimeError("Built Android artifacts changed during the focused run")
         self.report.update(
             status="pass", head=head, sourceHashes=source,
             appSha256=app_hash, testApkSha256=test_hash,
             nativeLibrarySha256=native_hash,
+            packagedNativeLibrarySha256=stripped_hash,
             evidenceSha256=digest(evidence_path), responseSha256=digest(response_path),
             decodedFramesSha256=digest(decoded_frames),
             verified=[
