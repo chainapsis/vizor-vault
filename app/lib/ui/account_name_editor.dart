@@ -79,10 +79,9 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error =
-            error.message == AccountDisplayName.tooLongFormatError
-                ? 'This name is too long. Try a shorter name.'
-                : 'Use a single line without control characters.';
+        _error = error.message == AccountDisplayName.tooLongFormatError
+            ? 'This name is too long. Try a shorter name.'
+            : 'Use a single line without control characters.';
       });
     } catch (_) {
       if (!mounted) return;
@@ -140,19 +139,19 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
                                 children: [
                                   Text(
                                     'Account name',
-                                    style:
-                                        Theme.of(
-                                          context,
-                                        ).textTheme.headlineMedium,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .headlineMedium,
                                   ),
                                   const SizedBox(height: 8),
                                   Text(
                                     'Current: $current',
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.bodyMedium?.copyWith(
-                                      color: context.secondaryText,
-                                    ),
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium
+                                        ?.copyWith(
+                                          color: context.secondaryText,
+                                        ),
                                   ),
                                 ],
                               ),
@@ -197,22 +196,21 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
                         FilledButton(
                           key: const ValueKey('account-name-save'),
                           onPressed: _busy ? null : _save,
-                          child:
-                              _saving
-                                  ? const Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      SizedBox.square(
-                                        dimension: 18,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                        ),
+                          child: _saving
+                              ? const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    SizedBox.square(
+                                      dimension: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
                                       ),
-                                      SizedBox(width: 12),
-                                      Flexible(child: Text('Saving')),
-                                    ],
-                                  )
-                                  : const Text('Save'),
+                                    ),
+                                    SizedBox(width: 12),
+                                    Flexible(child: Text('Saving')),
+                                  ],
+                                )
+                              : const Text('Save'),
                         ),
                         const SizedBox(height: 8),
                         TextButton(

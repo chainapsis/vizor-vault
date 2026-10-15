@@ -116,10 +116,9 @@ void main() {
         expect(rig.request.acknowledgements, [
           (
             id: id,
-            displayId:
-                phase == RequestPhase.responded
-                    ? sharedSpendFixtureDisplayId
-                    : null,
+            displayId: phase == RequestPhase.responded
+                ? sharedSpendFixtureDisplayId
+                : null,
           ),
         ]);
 

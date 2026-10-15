@@ -306,10 +306,7 @@ void main() {
           if (viewport.textScale == 2) await tester.ensureVisible(decision);
           await _renderStableFrame(tester);
           expect(find.text('Total leaving Account\u00A00'), findsOneWidget);
-          expect(
-            find.text('Includes 0.0001 ZEC network fee'),
-            findsOneWidget,
-          );
+          expect(find.text('Includes 0.0001 ZEC network fee'), findsOneWidget);
           expect(find.text('More below'), findsNothing);
           expect(find.text('End of payment details'), findsNothing);
           expect(find.text('Discard request'), findsNothing);

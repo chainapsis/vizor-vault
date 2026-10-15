@@ -55,19 +55,18 @@ class _EditorHarnessState extends State<EditorHarness> {
     },
     home: Scaffold(
       body: Builder(
-        builder:
-            (context) => Center(
-              child: FilledButton(
-                onPressed: () async {
-                  result = await showAccountNameEditor(
-                    context,
-                    controller: widget.controller,
-                  );
-                  if (mounted) setState(() {});
-                },
-                child: const Text('Edit account name'),
-              ),
-            ),
+        builder: (context) => Center(
+          child: FilledButton(
+            onPressed: () async {
+              result = await showAccountNameEditor(
+                context,
+                controller: widget.controller,
+              );
+              if (mounted) setState(() {});
+            },
+            child: const Text('Edit account name'),
+          ),
+        ),
       ),
     ),
   );
@@ -297,11 +296,10 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await pumpHarness(
       tester,
-      mediaBuilder:
-          (current) => current.copyWith(
-            textScaler: const TextScaler.linear(2),
-            viewInsets: const EdgeInsets.only(bottom: 220),
-          ),
+      mediaBuilder: (current) => current.copyWith(
+        textScaler: const TextScaler.linear(2),
+        viewInsets: const EdgeInsets.only(bottom: 220),
+      ),
     );
     await openEditor(tester);
 

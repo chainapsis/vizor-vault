@@ -331,8 +331,8 @@ void main() {
   ) async {
     final native = FakeNative()
       ..onOpen = () {
-        final response = jsonDecode(jsonEncode(nativeReview()))
-            as Map<String, dynamic>;
+        final response =
+            jsonDecode(jsonEncode(nativeReview())) as Map<String, dynamic>;
         final review = response['review'] as Map<String, dynamic>;
         final external = review['external'] as Map<String, dynamic>;
         final change = review['change'] as Map<String, dynamic>;
@@ -355,15 +355,15 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.bySemanticsLabel('1 ZEC'), findsOneWidget);
     expect(
-      tester.widget<Text>(
-        find.byKey(const ValueKey('review-amount-whole')),
-      ).data,
+      tester
+          .widget<Text>(find.byKey(const ValueKey('review-amount-whole')))
+          .data,
       '1',
     );
     expect(
-      tester.widget<Text>(
-        find.byKey(const ValueKey('review-amount-fraction')),
-      ).data,
+      tester
+          .widget<Text>(find.byKey(const ValueKey('review-amount-fraction')))
+          .data,
       isEmpty,
     );
     expect(find.text('ZEC'), findsOneWidget);

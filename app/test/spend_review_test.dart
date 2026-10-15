@@ -392,12 +392,13 @@ void main() {
         (approved) =>
             ((((approved['plan'] as Map)['allowed_anchor_updates'] as List)
                     .first)
-                as Map)['nullifier'] = _bytes(99),
+                as Map)['nullifier'] = _bytes(
+              99,
+            ),
       ]) {
         final invalid = _copy(json);
-        final approved =
-            ((invalid['scope'] as Map)['dependent'] as Map)
-                .cast<String, dynamic>();
+        final approved = ((invalid['scope'] as Map)['dependent'] as Map)
+            .cast<String, dynamic>();
         mutate(approved);
         expect(() => SpendReview.fromVerifiedFacts(invalid), _invalidReview);
       }
@@ -475,11 +476,10 @@ void main() {
             ((value['inputs'] as List)[1] as Map)['nullifier'] = _bytes(10),
         (value) =>
             ((value['action_counts'] as List).first as Map)['actions'] = 65,
-        (value) =>
-            (value['action_counts'] as List)[1] = {
-              'pool': 'orchard',
-              'actions': 1,
-            },
+        (value) => (value['action_counts'] as List)[1] = {
+          'pool': 'orchard',
+          'actions': 1,
+        },
         (value) =>
             (value['resource_usage'] as Map)['signer_pczt_bytes'] = 65537,
         (value) => (value['resource_usage'] as Map)['review_cbor_bytes'] = 0,

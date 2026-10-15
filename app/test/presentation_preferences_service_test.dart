@@ -180,12 +180,11 @@ void main() {
     for (final code in ['vault_storage', 'vault_inactive', 'provider-secret']) {
       messenger.setMockMethodCallHandler(
         channel,
-        (_) async =>
-            throw PlatformException(
-              code: code,
-              message: 'private provider payload',
-              details: {'secret': true},
-            ),
+        (_) async => throw PlatformException(
+          code: code,
+          message: 'private provider payload',
+          details: {'secret': true},
+        ),
       );
       await expectLater(
         names.load(),

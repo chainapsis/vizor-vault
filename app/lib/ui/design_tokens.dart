@@ -58,6 +58,7 @@ abstract final class HazeType {
     fontSize: 13,
     height: 1.6,
   );
+
   /// Threshold status headlines such as Signed locally; never review or warning titles.
   static const status = TextStyle(
     fontFamily: brandFamily,

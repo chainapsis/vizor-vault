@@ -77,9 +77,8 @@ void main() {
       state: VaultState.locked,
       profile: RecoveryProfile.androidStrongBox.wireId,
     );
-    names =
-        RecordingAccountDisplayNameStore()
-          ..stored = AccountDisplayName.fromLocalInput('Main');
+    names = RecordingAccountDisplayNameStore()
+      ..stored = AccountDisplayName.fromLocalInput('Main');
     retirement = UncertainRetirementService();
     app = AppController(
       signer,
@@ -189,9 +188,8 @@ void main() {
     'inventory failure stops presenting a previously verified alias',
     () async {
       await app.refreshInventory();
-      vault.onInventory =
-          () =>
-              Future.error(const NativeFailure('vault_inventory_unavailable'));
+      vault.onInventory = () =>
+          Future.error(const NativeFailure('vault_inventory_unavailable'));
 
       await app.refreshInventory();
 

@@ -84,8 +84,9 @@ void main() {
               'id': id,
               'status': 'closed',
             },
-            _ =>
-              throw StateError('Unexpected shared route call ${call.method}'),
+            _ => throw StateError(
+              'Unexpected shared route call ${call.method}',
+            ),
           };
         });
         addTearDown(
@@ -119,11 +120,10 @@ void main() {
               key: boundary,
               child: ProductShell(
                 controller: app,
-                cameraBuilder:
-                    (_, _) => const ColoredBox(
-                      key: ValueKey('request-camera'),
-                      color: Colors.black,
-                    ),
+                cameraBuilder: (_, _) => const ColoredBox(
+                  key: ValueKey('request-camera'),
+                  color: Colors.black,
+                ),
               ),
             ),
           ),
@@ -240,11 +240,10 @@ void main() {
           accountService: RecordingAccountService(),
           sharedSpendService: service,
           requestCameraService: RequestCamera(),
-          cameraBuilder:
-              (_, _) => const ColoredBox(
-                key: ValueKey('request-camera'),
-                color: Colors.black,
-              ),
+          cameraBuilder: (_, _) => const ColoredBox(
+            key: ValueKey('request-camera'),
+            color: Colors.black,
+          ),
         ),
       );
       await tester.pumpAndSettle();

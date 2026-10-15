@@ -60,9 +60,9 @@ void main() {
     }
     String hex(List<int> bytes) =>
         bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
-    final visibleValues = tester.widgetList<HazeChunkedValue>(
-      find.byType(HazeChunkedValue),
-    ).map((widget) => widget.value);
+    final visibleValues = tester
+        .widgetList<HazeChunkedValue>(find.byType(HazeChunkedValue))
+        .map((widget) => widget.value);
     for (final identity in [
       review.requestDigest,
       review.effectHash,

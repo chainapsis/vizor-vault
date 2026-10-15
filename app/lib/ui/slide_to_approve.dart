@@ -117,10 +117,9 @@ class _SlideToApproveState extends State<SlideToApprove>
 
   double _trackHeight(BuildContext context, double availableWidth) {
     final compactExtent = _compactExtent(context);
-    final labelWidth =
-        availableWidth.isFinite
-            ? math.max(0.0, availableWidth - _knobDiameter - 20)
-            : double.infinity;
+    final labelWidth = availableWidth.isFinite
+        ? math.max(0.0, availableWidth - _knobDiameter - 20)
+        : double.infinity;
     final label = TextPainter(
       text: const TextSpan(text: 'Slide to sign', style: HazeType.action),
       textDirection: Directionality.of(context),
@@ -295,8 +294,7 @@ class _SlideToApproveState extends State<SlideToApprove>
       button: true,
       enabled: interactive,
       label: 'Slide to sign',
-      hint:
-          'Drag the arrow to the end. Assistive technology can activate directly.',
+      hint: 'Drag the arrow to the end. Assistive technology can activate directly.',
       onTap: interactive ? _activate : null,
       child: ExcludeSemantics(
         child: Focus(
@@ -325,121 +323,111 @@ class _SlideToApproveState extends State<SlideToApprove>
                     );
                     return AnimatedBuilder(
                       animation: _position,
-                      builder:
-                          (context, _) => SizedBox(
-                            key: _trackKey,
-                            height: height,
-                            child: DecoratedBox(
-                              key: const ValueKey('slide-to-approve-control'),
-                              decoration: BoxDecoration(
-                                color: context.raisedSurface,
-                                borderRadius: BorderRadius.circular(height / 2),
-                                boxShadow:
-                                    _focusNode.hasFocus &&
-                                            FocusManager
-                                                    .instance
-                                                    .highlightMode ==
-                                                FocusHighlightMode.traditional
-                                        ? [
-                                          BoxShadow(
-                                            color:
-                                                Theme.of(
-                                                  context,
-                                                ).colorScheme.onSurface,
-                                            spreadRadius: 4,
-                                          ),
-                                          BoxShadow(
-                                            color:
-                                                Theme.of(
-                                                  context,
-                                                ).scaffoldBackgroundColor,
-                                            spreadRadius: 2,
-                                          ),
-                                        ]
-                                        : const [],
-                              ),
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(height / 2),
-                                child: LayoutBuilder(
-                                  builder: (context, constraints) {
-                                    final travel = math.max(
-                                      0.0,
-                                      constraints.maxWidth - _knobDiameter - 8,
-                                    );
-                                    final fillWidth =
-                                        _position.value == 0
-                                            ? 0.0
-                                            : math.min(
-                                              constraints.maxWidth,
-                                              4 +
-                                                  _knobDiameter +
-                                                  travel * _position.value,
-                                            );
-                                    return Stack(
-                                      children: [
-                                        Positioned.fill(
-                                          child: Align(
-                                            alignment: Alignment.centerLeft,
-                                            child: SizedBox(
-                                              key: const ValueKey(
-                                                'slide-to-approve-progress',
-                                              ),
-                                              width: fillWidth,
-                                              child: ColoredBox(
-                                                color: context.seal,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                        _label(
-                                          context,
-                                          context.secondaryText,
-                                          _knobDiameter,
+                      builder: (context, _) => SizedBox(
+                        key: _trackKey,
+                        height: height,
+                        child: DecoratedBox(
+                          key: const ValueKey('slide-to-approve-control'),
+                          decoration: BoxDecoration(
+                            color: context.raisedSurface,
+                            borderRadius: BorderRadius.circular(height / 2),
+                            boxShadow:
+                                _focusNode.hasFocus &&
+                                    FocusManager.instance.highlightMode ==
+                                        FocusHighlightMode.traditional
+                                ? [
+                                    BoxShadow(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurface,
+                                      spreadRadius: 4,
+                                    ),
+                                    BoxShadow(
+                                      color: Theme.of(context)
+                                          .scaffoldBackgroundColor,
+                                      spreadRadius: 2,
+                                    ),
+                                  ]
+                                : const [],
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(height / 2),
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                final travel = math.max(
+                                  0.0,
+                                  constraints.maxWidth - _knobDiameter - 8,
+                                );
+                                final fillWidth = _position.value == 0
+                                    ? 0.0
+                                    : math.min(
+                                        constraints.maxWidth,
+                                        4 +
+                                            _knobDiameter +
+                                            travel * _position.value,
+                                      );
+                                return Stack(
+                                  children: [
+                                    Positioned.fill(
+                                      child: Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: SizedBox(
                                           key: const ValueKey(
-                                            'slide-to-approve-label',
+                                            'slide-to-approve-progress',
+                                          ),
+                                          width: fillWidth,
+                                          child: ColoredBox(
+                                            color: context.seal,
                                           ),
                                         ),
-                                        ClipRect(
-                                          clipper: _LeadingClipper(fillWidth),
-                                          child: _label(
-                                            context,
-                                            context.onSeal,
-                                            _knobDiameter,
+                                      ),
+                                    ),
+                                    _label(
+                                      context,
+                                      context.secondaryText,
+                                      _knobDiameter,
+                                      key: const ValueKey(
+                                        'slide-to-approve-label',
+                                      ),
+                                    ),
+                                    ClipRect(
+                                      clipper: _LeadingClipper(fillWidth),
+                                      child: _label(
+                                        context,
+                                        context.onSeal,
+                                        _knobDiameter,
+                                      ),
+                                    ),
+                                    Positioned(
+                                      left: 4 + travel * _position.value,
+                                      top: (height - _knobDiameter) / 2,
+                                      child: DecoratedBox(
+                                        key: const ValueKey(
+                                          'slide-to-approve-knob',
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .onSurface,
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: SizedBox.square(
+                                          dimension: _knobDiameter,
+                                          child: Icon(
+                                            Icons.arrow_forward_rounded,
+                                            color: Theme.of(context)
+                                                .scaffoldBackgroundColor,
                                           ),
                                         ),
-                                        Positioned(
-                                          left: 4 + travel * _position.value,
-                                          top: (height - _knobDiameter) / 2,
-                                          child: DecoratedBox(
-                                            key: const ValueKey(
-                                              'slide-to-approve-knob',
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color:
-                                                  Theme.of(
-                                                    context,
-                                                  ).colorScheme.onSurface,
-                                              shape: BoxShape.circle,
-                                            ),
-                                            child: SizedBox.square(
-                                              dimension: _knobDiameter,
-                                              child: Icon(
-                                                Icons.arrow_forward_rounded,
-                                                color:
-                                                    Theme.of(
-                                                      context,
-                                                    ).scaffoldBackgroundColor,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    );
-                                  },
-                                ),
-                              ),
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
                             ),
                           ),
+                        ),
+                      ),
                     );
                   },
                 ),
@@ -470,8 +458,9 @@ class ReviewApprovalDock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
-    final height =
-        (HazeSizing.action * scale).clamp(HazeSizing.action, 80).toDouble();
+    final height = (HazeSizing.action * scale)
+        .clamp(HazeSizing.action, 80)
+        .toDouble();
     return HazeActionDock(
       child: Row(
         children: [

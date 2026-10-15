@@ -17,11 +17,9 @@ const sharedSpendFixtureDisplayId =
 final class RecordingSharedSpendService implements SharedSpendService {
   RecordingSharedSpendService()
     : _platform = PlatformSharedSpendService(),
-      _review =
-          jsonDecode(
-                File('test/fixtures/spend_v2_review.json').readAsStringSync(),
-              )
-              as Map<String, dynamic>;
+      _review = jsonDecode(
+        File('test/fixtures/spend_v2_review.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
 
   static const _channel = MethodChannel('com.chainapsis.seal/native');
   final _messenger =

@@ -385,10 +385,9 @@ final class SharedRequestController extends ChangeNotifier {
         event.review.review.network != _expectedNetwork) {
       unawaited(
         close(
-          message:
-              event.review.review.network != _expectedNetwork
-                  ? wrongNetworkMessage
-                  : 'The request could not be verified. Scan it again.',
+          message: event.review.review.network != _expectedNetwork
+              ? wrongNetworkMessage
+              : 'The request could not be verified. Scan it again.',
         ),
       );
       return;
@@ -437,9 +436,8 @@ final class SharedRequestController extends ChangeNotifier {
       final outcome = await Future.any<_FinishOutcome>([
         raw.then<_FinishOutcome>(
           _FinishCompleted.new,
-          onError:
-              (Object failure, StackTrace stackTrace) =>
-                  _FinishFailed(failure, stackTrace),
+          onError: (Object failure, StackTrace stackTrace) =>
+              _FinishFailed(failure, stackTrace),
         ),
         current.cleanupStarted.future.then<_FinishOutcome>(
           (_) => const _FinishClosing(),
@@ -506,14 +504,14 @@ final class SharedRequestController extends ChangeNotifier {
     _responseSource = null;
     uniqueFragments = 0;
     expectedFragments = 0;
-    this.message =
-        _hasUnconfirmedResponse ? unconfirmedResponseMessage : message;
+    this.message = _hasUnconfirmedResponse
+        ? unconfirmedResponseMessage
+        : message;
 
     if (current == null) {
-      phase =
-          _cleanupFault || _custodyFault != null
-              ? RequestPhase.blocked
-              : RequestPhase.idle;
+      phase = _cleanupFault || _custodyFault != null
+          ? RequestPhase.blocked
+          : RequestPhase.idle;
       _notify();
       return Future<void>.value();
     }
@@ -561,10 +559,9 @@ final class SharedRequestController extends ChangeNotifier {
     if (failed) _cleanupFault = true;
     if (identical(_operation, current)) _operation = null;
     _custodyFault ??= current.terminalFault;
-    phase =
-        _cleanupFault || _custodyFault != null
-            ? RequestPhase.blocked
-            : RequestPhase.idle;
+    phase = _cleanupFault || _custodyFault != null
+        ? RequestPhase.blocked
+        : RequestPhase.idle;
     if (_cleanupFault) {
       message = cleanupMessage;
     } else if (_hasUnconfirmedResponse) {
@@ -605,37 +602,31 @@ final class SharedRequestController extends ChangeNotifier {
         failure.code == 'storage') {
       _cleanupFault = true;
     }
-    phase =
-        _cleanupFault || _custodyFault != null
-            ? RequestPhase.blocked
-            : RequestPhase.idle;
-    message =
-        _cleanupFault
-            ? cleanupMessage
-            : _custodyFault != null
-            ? walletAccessMessage
-            : 'Request closed. Start a new scan when you are ready.';
+    phase = _cleanupFault || _custodyFault != null
+        ? RequestPhase.blocked
+        : RequestPhase.idle;
+    message = _cleanupFault
+        ? cleanupMessage
+        : _custodyFault != null
+        ? walletAccessMessage
+        : 'Request closed. Start a new scan when you are ready.';
     _notify();
   }
 
-  String _failureMessage(
-    Object failure, {
-    bool signing = false,
-  }) => switch (failure) {
-    NativeFailure(code: 'expired') => expiredMessage,
-    NativeFailure(code: 'denied' || 'cancelled') =>
-      signing
-          ? 'Signing stopped. Scan a new request when you are ready.'
-          : 'Authentication was cancelled. Start a new scan when you are ready.',
-    NativeFailure(code: 'camera_permission') =>
-      'Camera permission is required. Allow it in settings and retry.',
-    NativeFailure(code: 'network_mismatch') => wrongNetworkMessage,
-    CustodyFault() => walletAccessMessage,
-    _ =>
-      signing
-          ? 'Signed response unavailable. Check Vizor before signing again.'
-          : 'The request could not be verified. Try scanning again.',
-  };
+  String _failureMessage(Object failure, {bool signing = false}) =>
+      switch (failure) {
+        NativeFailure(code: 'expired') => expiredMessage,
+        NativeFailure(code: 'denied' || 'cancelled') =>
+          signing ? 'Signing stopped. Scan a new request when you are ready.' : 'Authentication was cancelled. Start a new scan when you are ready.',
+        NativeFailure(code: 'camera_permission') =>
+          'Camera permission is required. Allow it in settings and retry.',
+        NativeFailure(code: 'network_mismatch') => wrongNetworkMessage,
+        CustodyFault() => walletAccessMessage,
+        _ =>
+          signing
+              ? 'Signed response unavailable. Check Vizor before signing again.'
+              : 'The request could not be verified. Try scanning again.',
+      };
 
   void _setPhaseBudget(int milliseconds, {bool visibleCountdown = false}) {
     _clearBudget();

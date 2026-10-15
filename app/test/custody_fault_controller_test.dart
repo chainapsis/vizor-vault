@@ -192,14 +192,12 @@ void main() {
               fail = () => read.completeError(fault);
             }
             await settle();
-            final close =
-                purpose == 'account'
-                    ? rig.app.closeAccountReveal()
-                    : rig.app.closePhraseView();
-            final duplicate =
-                purpose == 'account'
-                    ? rig.app.closeAccountReveal()
-                    : rig.app.closePhraseView();
+            final close = purpose == 'account'
+                ? rig.app.closeAccountReveal()
+                : rig.app.closePhraseView();
+            final duplicate = purpose == 'account'
+                ? rig.app.closeAccountReveal()
+                : rig.app.closePhraseView();
             expect(duplicate, same(close));
             await settle();
             expect(rig.app.canOpenRecoveryGuide, isFalse);
@@ -298,12 +296,12 @@ void main() {
         );
         // A fresh failure from the replacement must still block custody.
         if (purpose == 'phrase') {
-          rig.account.onReveal =
-              () => Future.error(const CustodyFault.missing());
+          rig.account.onReveal = () =>
+              Future.error(const CustodyFault.missing());
           await rig.app.revealAccount();
         } else {
-          rig.phrase.onLaunch =
-              () => Future.error(const CustodyFault.missing());
+          rig.phrase.onLaunch = () =>
+              Future.error(const CustodyFault.missing());
           await rig.app.launchPhraseView();
         }
         await rig.assertBlocked(const CustodyFault.missing());
@@ -316,16 +314,16 @@ void main() {
       '$purpose retains a custody fault behind higher-priority cleanup uncertainty',
       () async {
         if (purpose == 'request') {
-          rig.request.onStart =
-              (_) => Future.error(const CustodyFault.corrupt());
-          rig.request.onAcknowledge =
-              (_, _) => Future.error(const NativeFailure('storage'));
+          rig.request.onStart = (_) =>
+              Future.error(const CustodyFault.corrupt());
+          rig.request.onAcknowledge = (_, _) =>
+              Future.error(const NativeFailure('storage'));
           await rig.app.openRequestReview();
         } else if (purpose == 'address') {
-          rig.address.onVerify =
-              (_, _) => Future.error(const CustodyFault.corrupt());
-          rig.address.onAcknowledge =
-              (_) => Future.error(const NativeFailure('vault_storage'));
+          rig.address.onVerify = (_, _) =>
+              Future.error(const CustodyFault.corrupt());
+          rig.address.onAcknowledge = (_) =>
+              Future.error(const NativeFailure('vault_storage'));
           rig.app.openAddressCheck();
           await rig.app.addresses.start();
           final id = rig.app.addresses.operationId!,
@@ -337,18 +335,18 @@ void main() {
           });
           await settle();
         } else if (purpose == 'account') {
-          rig.account.onReveal =
-              () => Future.error(const CustodyFault.corrupt());
-          rig.account.onCancel =
-              () => Future.error(const NativeFailure('vault_storage'));
+          rig.account.onReveal = () =>
+              Future.error(const CustodyFault.corrupt());
+          rig.account.onCancel = () =>
+              Future.error(const NativeFailure('vault_storage'));
           rig.app.openAccountReveal();
           rig.app.acknowledgeAccount(true);
           await rig.app.revealAccount();
         } else {
           final read = Completer<PhraseOutcome>();
           rig.phrase.onLaunch = () => read.future;
-          rig.phrase.onCancel =
-              () => Future.error(const NativeFailure('vault_storage'));
+          rig.phrase.onCancel = () =>
+              Future.error(const NativeFailure('vault_storage'));
           rig.app.openPhraseView();
           rig.app.acknowledgePhrase(true);
           final viewing = rig.app.launchPhraseView();
@@ -415,25 +413,22 @@ void main() {
     );
   }
 
-  test(
-    'Back during failure cleanup joins cancellation and preserves navigation intent',
-    () async {
-      final cleanup = Completer<void>();
-      rig.account.onCancel = () => cleanup.future;
-      rig.app.openAccountReveal();
-      rig.app.acknowledgeAccount(true);
-      final viewing = rig.app.revealAccount();
-      await settle();
-      expect(rig.account.cancellations, hasLength(1));
-      final back = rig.app.closeAccountReveal();
-      cleanup.complete();
-      await viewing;
-      await back;
-      expect(rig.account.cancellations, hasLength(1));
-      expect(rig.app.stage, AppStage.shell);
-      expect(rig.app.custodyFault, isNull);
-    },
-  );
+  test('Back during failure cleanup joins cancellation and preserves navigation intent', () async {
+    final cleanup = Completer<void>();
+    rig.account.onCancel = () => cleanup.future;
+    rig.app.openAccountReveal();
+    rig.app.acknowledgeAccount(true);
+    final viewing = rig.app.revealAccount();
+    await settle();
+    expect(rig.account.cancellations, hasLength(1));
+    final back = rig.app.closeAccountReveal();
+    cleanup.complete();
+    await viewing;
+    await back;
+    expect(rig.account.cancellations, hasLength(1));
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.app.custodyFault, isNull);
+  });
 
   test(
     'Back after an account timeout close cannot discard its late custody fault',
@@ -467,41 +462,38 @@ void main() {
     },
   );
 
-  test(
-    'observation retry recovers while guidance preserves context and origin across resume',
-    () async {
-      rig.vault.state = VaultState.inconsistent;
-      rig.vault.profile = null;
-      await rig.app.refreshInventory();
-      expect(rig.app.storageProblem.canInspect, isTrue);
-      rig.app.openRecoveryGuide();
-      final context = rig.app.guideProblem;
-      expect(context?.kind, VaultProblemKind.inconsistent);
-      rig.vault.state = VaultState.locked;
-      rig.vault.profile = 'android-strongbox';
-      final inspections = rig.vault.inspections;
-      rig.app.openRecoveryGuide(topic: RecoveryTopic.phraseExposure);
-      rig.app.setActive(false);
-      rig.app.setActive(true);
-      await rig.app.refreshInventory();
-      expect(rig.vault.inspections, inspections);
-      expect(rig.app.stage, AppStage.recoveryGuide);
-      expect(rig.app.guideProblem, same(context));
-      expect(rig.app.guideFromStorage, isTrue);
-      await rig.app.closeRecoveryGuide();
-      expect(rig.app.stage, AppStage.storageBlocked);
-      expect(rig.app.guideProblem, isNull);
-      await rig.app.refreshInventory();
-      expect(rig.app.stage, AppStage.shell);
-      rig.app.selectSection(AppSection.security);
-      rig.app.openRecoveryGuide(topic: RecoveryTopic.phraseExposure);
-      expect(rig.app.guideProblem, isNull);
-      expect(rig.app.guideFromStorage, isFalse);
-      await rig.app.closeRecoveryGuide();
-      expect(rig.app.stage, AppStage.shell);
-      expect(rig.app.section, AppSection.security);
-    },
-  );
+  test('observation retry recovers while guidance preserves context and origin across resume', () async {
+    rig.vault.state = VaultState.inconsistent;
+    rig.vault.profile = null;
+    await rig.app.refreshInventory();
+    expect(rig.app.storageProblem.canInspect, isTrue);
+    rig.app.openRecoveryGuide();
+    final context = rig.app.guideProblem;
+    expect(context?.kind, VaultProblemKind.inconsistent);
+    rig.vault.state = VaultState.locked;
+    rig.vault.profile = 'android-strongbox';
+    final inspections = rig.vault.inspections;
+    rig.app.openRecoveryGuide(topic: RecoveryTopic.phraseExposure);
+    rig.app.setActive(false);
+    rig.app.setActive(true);
+    await rig.app.refreshInventory();
+    expect(rig.vault.inspections, inspections);
+    expect(rig.app.stage, AppStage.recoveryGuide);
+    expect(rig.app.guideProblem, same(context));
+    expect(rig.app.guideFromStorage, isTrue);
+    await rig.app.closeRecoveryGuide();
+    expect(rig.app.stage, AppStage.storageBlocked);
+    expect(rig.app.guideProblem, isNull);
+    await rig.app.refreshInventory();
+    expect(rig.app.stage, AppStage.shell);
+    rig.app.selectSection(AppSection.security);
+    rig.app.openRecoveryGuide(topic: RecoveryTopic.phraseExposure);
+    expect(rig.app.guideProblem, isNull);
+    expect(rig.app.guideFromStorage, isFalse);
+    await rig.app.closeRecoveryGuide();
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.app.section, AppSection.security);
+  });
 
   test(
     'a typed late reply cannot be dismissed by opening public guidance',

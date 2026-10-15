@@ -24,9 +24,9 @@ const _display =
 const _foreign =
     'cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd';
 
-final _review =
-    jsonDecode(File('test/fixtures/spend_v2_review.json').readAsStringSync())
-        as Map<String, dynamic>;
+final _review = jsonDecode(
+  File('test/fixtures/spend_v2_review.json').readAsStringSync(),
+) as Map<String, dynamic>;
 
 final class _AllowedCamera implements CameraService {
   @override
@@ -425,8 +425,8 @@ void main() {
       final concealment = Completer<void>();
       final value = rig(
         finishReply: finish,
-        onHiddenFrame:
-            (count) => count == 2 ? concealment.future : Future<void>.value(),
+        onHiddenFrame: (count) =>
+            count == 2 ? concealment.future : Future<void>.value(),
       );
       await value.controller.start();
       await value.scanReady();
@@ -594,26 +594,23 @@ void main() {
     },
   );
 
-  test(
-    'typed start fault after cleanup ACK blocks until retirement invalidates it',
-    () async {
-      final (service, controller) = fixtureController();
-      final opening = Completer<SharedSpendScanSession>();
-      service.onStart = (_) => opening.future;
+  test('typed start fault after cleanup ACK blocks until retirement invalidates it', () async {
+    final (service, controller) = fixtureController();
+    final opening = Completer<SharedSpendScanSession>();
+    service.onStart = (_) => opening.future;
 
-      final starting = controller.start();
-      await flush();
-      await controller.close();
-      expect(controller.phase, RequestPhase.idle);
+    final starting = controller.start();
+    await flush();
+    await controller.close();
+    expect(controller.phase, RequestPhase.idle);
 
-      opening.completeError(const CustodyFault.corrupt());
-      await starting;
+    opening.completeError(const CustodyFault.corrupt());
+    await starting;
 
-      expect(controller.phase, RequestPhase.blocked);
-      expect(controller.custodyFault?.kind, CustodyFaultKind.corrupt);
-      expect(controller.message, SharedRequestController.walletAccessMessage);
-    },
-  );
+    expect(controller.phase, RequestPhase.blocked);
+    expect(controller.custodyFault?.kind, CustodyFaultKind.corrupt);
+    expect(controller.message, SharedRequestController.walletAccessMessage);
+  });
 
   test('a replacement generation ignores the old typed start fault', () async {
     final (service, controller) = fixtureController();

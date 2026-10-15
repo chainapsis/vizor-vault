@@ -320,7 +320,11 @@ class HazeNotice extends StatelessWidget {
           border: BorderDirectional(start: BorderSide(color: color, width: 2)),
         ),
         child: Padding(
-          padding: const EdgeInsetsDirectional.only(start: 12, top: 2, bottom: 2),
+          padding: const EdgeInsetsDirectional.only(
+            start: 12,
+            top: 2,
+            bottom: 2,
+          ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -631,10 +635,7 @@ class _HazeSealState extends State<HazeSeal>
             ),
           );
         },
-        child: CustomPaint(
-          size: Size.square(widget.size),
-          painter: painter,
-        ),
+        child: CustomPaint(size: Size.square(widget.size), painter: painter),
       ),
     );
   }

@@ -730,16 +730,15 @@ void _validateTopology({
   }
 
   if (scope case DependentSpendScope scope) {
-    final allowed =
-        scope.allowedAnchorUpdates
-            .map(
-              (update) => _anchorIdentity(
-                update.pool,
-                update.actionIndex,
-                update.nullifier,
-              ),
-            )
-            .toSet();
+    final allowed = scope.allowedAnchorUpdates
+        .map(
+          (update) => _anchorIdentity(
+            update.pool,
+            update.actionIndex,
+            update.nullifier,
+          ),
+        )
+        .toSet();
     if (!_sameSet(allowed, requiredAnchorIdentities)) {
       throw const FormatException();
     }

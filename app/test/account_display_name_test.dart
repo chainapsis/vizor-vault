@@ -70,41 +70,44 @@ void main() {
       );
     });
 
-    test('accepts 128 UTF-8 bytes and rejects the next multibyte character', () {
-      final emojiBoundary = List.filled(32, '😀').join();
-      final emojiOverLimit = '$emojiBoundary😀';
-      final koreanBoundary = List.filled(42, '한').join();
-      final koreanOverLimit = '$koreanBoundary한';
+    test(
+      'accepts 128 UTF-8 bytes and rejects the next multibyte character',
+      () {
+        final emojiBoundary = List.filled(32, '😀').join();
+        final emojiOverLimit = '$emojiBoundary😀';
+        final koreanBoundary = List.filled(42, '한').join();
+        final koreanOverLimit = '$koreanBoundary한';
 
-      expect(
-        AccountDisplayName.fromLocalInput(emojiBoundary).customLabel,
-        emojiBoundary,
-      );
-      expect(
-        AccountDisplayName.fromLocalInput(koreanBoundary).customLabel,
-        koreanBoundary,
-      );
-      expect(
-        () => AccountDisplayName.fromLocalInput(emojiOverLimit),
-        throwsA(
-          isA<FormatException>().having(
-            (error) => error.message,
-            'message',
-            AccountDisplayName.tooLongFormatError,
+        expect(
+          AccountDisplayName.fromLocalInput(emojiBoundary).customLabel,
+          emojiBoundary,
+        );
+        expect(
+          AccountDisplayName.fromLocalInput(koreanBoundary).customLabel,
+          koreanBoundary,
+        );
+        expect(
+          () => AccountDisplayName.fromLocalInput(emojiOverLimit),
+          throwsA(
+            isA<FormatException>().having(
+              (error) => error.message,
+              'message',
+              AccountDisplayName.tooLongFormatError,
+            ),
           ),
-        ),
-      );
-      expect(
-        () => AccountDisplayName.fromLocalInput(koreanOverLimit),
-        throwsA(
-          isA<FormatException>().having(
-            (error) => error.message,
-            'message',
-            AccountDisplayName.tooLongFormatError,
+        );
+        expect(
+          () => AccountDisplayName.fromLocalInput(koreanOverLimit),
+          throwsA(
+            isA<FormatException>().having(
+              (error) => error.message,
+              'message',
+              AccountDisplayName.tooLongFormatError,
+            ),
           ),
-        ),
-      );
-    });
+        );
+      },
+    );
 
     test(
       'rejects controls, line breaks, and bidi controls before trimming',

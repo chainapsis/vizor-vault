@@ -27,9 +27,9 @@ const _handle =
 const _display =
     '1212121212121212121212121212121212121212121212121212121212121212';
 
-final _review =
-    jsonDecode(File('test/fixtures/spend_v2_review.json').readAsStringSync())
-        as Map<String, dynamic>;
+final _review = jsonDecode(
+  File('test/fixtures/spend_v2_review.json').readAsStringSync(),
+) as Map<String, dynamic>;
 
 final class _AllowedCamera implements CameraService {
   @override
@@ -586,8 +586,7 @@ void main() {
         viewport: scenario.viewport,
         primaryControls: scenario.controls,
         evidence: {
-          'renderPath':
-              'SharedRequestScreen with real SharedRequestController and PlatformSharedSpendService',
+          'renderPath': 'SharedRequestScreen with real SharedRequestController and PlatformSharedSpendService',
           'fixture': 'test/fixtures/spend_v2_review.json',
           'nativeAuthenticationExecuted': false,
           'physicalDeviceTested': false,

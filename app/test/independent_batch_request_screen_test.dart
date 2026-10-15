@@ -61,9 +61,7 @@ void main() {
                   child: ListView(
                     key: const ValueKey('batch-review-scroll'),
                     padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-                    children: [
-                      IndependentBatchPaymentReview(review: review),
-                    ],
+                    children: [IndependentBatchPaymentReview(review: review)],
                   ),
                 ),
               ),
@@ -104,9 +102,7 @@ void main() {
             tester
                 .widget<Semantics>(
                   find
-                      .byKey(
-                        const ValueKey('value-flow-recipient-summary-0'),
-                      )
+                      .byKey(const ValueKey('value-flow-recipient-summary-0'))
                       .at(item.index),
                 )
                 .properties
@@ -117,9 +113,7 @@ void main() {
             tester
                 .widget<Text>(
                   find
-                      .byKey(
-                        const ValueKey('value-flow-recipient-number-0'),
-                      )
+                      .byKey(const ValueKey('value-flow-recipient-number-0'))
                       .at(item.index),
                 )
                 .textSpan!

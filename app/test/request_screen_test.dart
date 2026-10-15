@@ -114,8 +114,9 @@ void main() {
               'id': id,
               'status': 'closed',
             },
-            _ =>
-              throw StateError('Unexpected shared route call ${call.method}'),
+            _ => throw StateError(
+              'Unexpected shared route call ${call.method}',
+            ),
           };
         });
         addTearDown(
@@ -130,11 +131,8 @@ void main() {
         );
         final signer = SealController(
           CustodyObservationNative(),
-          fixtureLoader:
-              () async =>
-                  throw StateError(
-                    'The production route must not load a fixture',
-                  ),
+          fixtureLoader: () async =>
+              throw StateError('The production route must not load a fixture'),
         );
         addTearDown(signer.dispose);
         CameraResult? cameraResult;
@@ -449,11 +447,10 @@ Future<(RequestController, RecordingReviewScanService)> _pumpRequestScreen(
       home: RequestScreen(
         controller: controller,
         onExit: Future<void>.value,
-        cameraBuilder:
-            (_, _) => const ColoredBox(
-              key: ValueKey('request-camera'),
-              color: Colors.black,
-            ),
+        cameraBuilder: (_, _) => const ColoredBox(
+          key: ValueKey('request-camera'),
+          color: Colors.black,
+        ),
       ),
     ),
   );
