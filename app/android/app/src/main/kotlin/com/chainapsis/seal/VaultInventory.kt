@@ -14,6 +14,7 @@ internal fun requireInventoryKey(key: Key?): SecretKey =
 
 internal enum class VaultInventoryState(val wire: String) {
     EMPTY("empty"), LOCKED("locked"), MISSING("missing"), INCONSISTENT("inconsistent"), CORRUPT("corrupt"), UNAVAILABLE("unavailable"),
+    NETWORK_MISMATCH("networkMismatch"),
 }
 
 /// LOCKED describes public structure/key metadata only. No ciphertext is
@@ -48,6 +49,7 @@ internal fun inspectVaultInventory(
     AndroidVaultInventory(when {
         failure is VaultInventoryMismatch -> VaultInventoryState.INCONSISTENT
         (failure as? VaultFailure)?.code == VaultFailureCode.CORRUPT -> VaultInventoryState.CORRUPT
+        (failure as? VaultFailure)?.code == VaultFailureCode.NETWORK_MISMATCH -> VaultInventoryState.NETWORK_MISMATCH
         else -> VaultInventoryState.UNAVAILABLE
     })
 }

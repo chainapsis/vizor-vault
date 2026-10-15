@@ -220,7 +220,7 @@ class E2EMainActivity : MainActivity() {
     internal override fun inspectNativeInventory(): AndroidVaultInventory {
         inventoryReads.incrementAndGet()
         val path = testRoot.resolve("vault/vault.bin")
-        return inspectVaultInventory(testKeys, FileVaultExpectations(path.parent), { Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) }, { inspectAndroidVaultHeader(path) }).also { lastInventoryState = it.state }
+        return inspectVaultInventory(testKeys, FileVaultExpectations(path.parent, VaultNetwork.selected()), { Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) }, { inspectAndroidVaultHeader(path) }).also { lastInventoryState = it.state }
     }
 
     internal override fun inspectCapabilities(): Map<String, Any> = mapOf(
@@ -238,6 +238,7 @@ class E2EMainActivity : MainActivity() {
         val native = object : VaultNativeAccess {
             override fun confirm(token: ByteArray, answers: ByteArray) = NativeBridge.vaultConfirm(token, answers)
             override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
+            override fun networkStatus(payload: ByteArray) = NativeBridge.vaultNetworkStatus(payload)
             override fun export(payload: ByteArray) = NativeBridge.vaultExport(payload)
             override fun beginReviewScan(payload: ByteArray) = NativeBridge.vaultBeginReviewScan(payload)
             override fun beginMultipleRecipientReviewScan(payload: ByteArray) =
@@ -291,7 +292,7 @@ class E2EMainActivity : MainActivity() {
                     }
                 }
             }
-            AndroidVaultStore(testKeys, blobs, native, FileVaultExpectations(testRoot.resolve("vault")), storageOwner)
+            AndroidVaultStore(testKeys, blobs, native, FileVaultExpectations(testRoot.resolve("vault"), VaultNetwork.selected()), storageOwner, VaultNetwork.selected())
         }, admission, testAuth, E2EVaultScheduler(), sessions, exactOwner, onAdmission)
     }
 

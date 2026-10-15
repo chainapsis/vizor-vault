@@ -5,9 +5,26 @@ import android.system.Os
 import android.system.OsConstants
 import java.nio.file.Path
 
+/// The build-selected protocol network (wire values from `seal_signer_network`).
+/// Storage is bound to it; callers never choose it from Flutter or QR data.
+internal enum class VaultNetwork(val wire: Byte, val label: String) {
+    MAINNET(1, "mainnet"),
+    TESTNET(2, "testnet"),
+    ;
+
+    companion object {
+        fun fromWire(value: Int): VaultNetwork =
+            entries.singleOrNull { it.wire.toInt() == value } ?: throw VaultFailure(VaultFailureCode.NATIVE)
+
+        fun selected(): VaultNetwork = fromWire(NativeBridge.signerNetwork())
+    }
+}
+
 /// Public installation state only. It carries no key, address or account id.
 /// Absence is meaningful only when the protected vault is also absent.
 internal interface VaultExpectations {
+    /// The profile of custody bound to this build's network. Unbound legacy or
+    /// other-network custody is `NETWORK_MISMATCH`, never absence.
     fun read(): AndroidVaultProfile?
     fun commitNew(profile: AndroidVaultProfile)
 }
@@ -15,23 +32,34 @@ internal interface VaultExpectations {
 internal object VaultExpectationCodec {
     const val BYTES = 16
     private val domain = byteArrayOf(83, 69, 65, 76, 69, 88, 80, 0)
-    fun encode(profile: AndroidVaultProfile) = ByteArray(BYTES).apply {
+    fun encode(profile: AndroidVaultProfile, network: VaultNetwork) = ByteArray(BYTES).apply {
         domain.copyInto(this)
-        this[9] = 1
+        this[9] = 2
         this[10] = profile.tag
+        this[11] = network.wire
     }
-    fun decode(bytes: ByteArray): AndroidVaultProfile {
-        if (bytes.size != BYTES || !bytes.copyOfRange(0, 8).contentEquals(domain) ||
-            bytes[8] != 0.toByte() || bytes[9] != 1.toByte() || (11..<BYTES).any { bytes[it] != 0.toByte() }) {
+    /// Version 2 binds the network. The historical version-1 form has no
+    /// network and no deployed Android signer record, so it is not adopted.
+    fun decode(bytes: ByteArray, network: VaultNetwork): AndroidVaultProfile {
+        if (bytes.size != BYTES || !bytes.copyOfRange(0, 8).contentEquals(domain) || bytes[8] != 0.toByte()) {
             throw VaultFailure(VaultFailureCode.CORRUPT)
         }
-        return AndroidVaultProfile.fromTag(bytes[10])
+        val profile = AndroidVaultProfile.fromTag(bytes[10])
+        when (bytes[9].toInt()) {
+            1 -> if ((11..<BYTES).all { bytes[it] == 0.toByte() }) throw VaultFailure(VaultFailureCode.NETWORK_MISMATCH)
+            2 -> if ((12..<BYTES).all { bytes[it] == 0.toByte() }) {
+                val bound = VaultNetwork.entries.singleOrNull { it.wire == bytes[11] }
+                if (bound == network) return profile
+                if (bound != null) throw VaultFailure(VaultFailureCode.NETWORK_MISMATCH)
+            }
+        }
+        throw VaultFailure(VaultFailureCode.CORRUPT)
     }
 }
 
 /// The parent is prepared by FileVaultBlobs before key generation. Inspection
 /// never creates it. O_EXCL preserves a previous or interrupted expectation.
-internal class FileVaultExpectations(private val directory: Path) : VaultExpectations {
+internal class FileVaultExpectations(private val directory: Path, private val network: VaultNetwork) : VaultExpectations {
     private val path = directory.resolve("vault.expected")
     private fun directoryPresent(): Boolean {
         val descriptor = try { Os.open(directory.toString(), OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK, 0) }
@@ -67,12 +95,12 @@ internal class FileVaultExpectations(private val directory: Path) : VaultExpecta
             val bytes = ByteArray(VaultExpectationCodec.BYTES)
             try {
                 if (Os.pread(descriptor, bytes, 0, bytes.size, 0L) != bytes.size) throw VaultFailure(VaultFailureCode.CORRUPT)
-                return VaultExpectationCodec.decode(bytes)
+                return VaultExpectationCodec.decode(bytes, network)
             } finally { bytes.fill(0) }
         } finally { Os.close(descriptor) }
     }
     override fun commitNew(profile: AndroidVaultProfile) {
-        val bytes = VaultExpectationCodec.encode(profile)
+        val bytes = VaultExpectationCodec.encode(profile, network)
         try {
             if (!directoryPresent()) throw VaultFailure(VaultFailureCode.STORAGE)
             val descriptor = Os.open(path.toString(), OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL or

@@ -21,8 +21,8 @@ class VaultStorageGateTest {
         private var owner: AndroidVaultStorageGate.Owner? = null
         private fun root(): AndroidVaultStorageGate.Owner = owner?.takeIf { it.isCurrent }
             ?: gate.reserveOwner().also { owner = it }
-        val first get() = AndroidVaultStore(keys, blobs, native, expectations, root())
-        val second get() = AndroidVaultStore(keys, blobs, native, expectations, root())
+        val first get() = AndroidVaultStore(keys, blobs, native, expectations, root(), VaultNetwork.TESTNET)
+        val second get() = AndroidVaultStore(keys, blobs, native, expectations, root(), VaultNetwork.TESTNET)
         fun remove(): AndroidVaultStorageGate.Removal {
             owner?.close()
             owner = null

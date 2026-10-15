@@ -164,7 +164,7 @@ class VaultCoordinatorTest {
         val expectations = SyntheticVaultExpectations()
         val storageGate = AndroidVaultStorageGate()
         val owner = storageGate.reserveOwner()
-        val store = AndroidVaultStore(keys, blobs, native, expectations, owner)
+        val store = AndroidVaultStore(keys, blobs, native, expectations, owner, VaultNetwork.TESTNET)
         val scheduler = ManualVaultScheduler()
         val auth = ManualVaultAuthenticator()
         val sessions = SyntheticVaultSessions()

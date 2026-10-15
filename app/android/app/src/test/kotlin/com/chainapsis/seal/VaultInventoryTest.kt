@@ -63,8 +63,11 @@ class VaultInventoryTest {
         val record = VaultEnvelope.encrypted(AndroidVaultProfile.STRONGBOX, ByteArray(12), ByteArray(96)).use { it.encode() }
         val header = record.copyOf(VaultEnvelope.HEADER_BYTES)
         assertEquals(AndroidVaultProfile.STRONGBOX, VaultEnvelope.parseHeader(header))
+        assertEquals(2.toByte(), header[9])
+        // The unbound version-1 header is not accepted under bound storage.
         val malformed = listOf(header.copyOf(10), record, header.copyOf().apply { this[0] = 0 },
-            header.copyOf().apply { this[9] = 2 }, header.copyOf().apply { this[10] = 0 })
+            header.copyOf().apply { this[9] = 1 }, header.copyOf().apply { this[9] = 3 },
+            header.copyOf().apply { this[10] = 0 })
         malformed.forEach {
             try { VaultEnvelope.parseHeader(it); fail("Expected corrupt public header") }
             catch (failure: VaultFailure) { assertEquals(VaultFailureCode.CORRUPT, failure.code) }
@@ -126,17 +129,53 @@ class VaultInventoryTest {
             { false }, { error("Cannot parse") }).state)
     }
 
-    @Test fun expectationCodecIsFixedLengthVersionedAndProfileBound() {
-        for (profile in AndroidVaultProfile.entries) {
-            val bytes = VaultExpectationCodec.encode(profile)
+    @Test fun expectationCodecIsFixedLengthVersionedProfileAndNetworkBound() {
+        for (network in VaultNetwork.entries) for (profile in AndroidVaultProfile.entries) {
+            val bytes = VaultExpectationCodec.encode(profile, network)
             assertEquals(16, bytes.size)
-            assertEquals(profile, VaultExpectationCodec.decode(bytes))
+            assertArrayEquals(byteArrayOf(83, 69, 65, 76, 69, 88, 80, 0, 0, 2, profile.tag, network.wire, 0, 0, 0, 0), bytes)
+            assertEquals(profile, VaultExpectationCodec.decode(bytes, network))
             val malformed = (bytes.indices.filter { it != 10 }.map { index -> bytes.copyOf().also { it[index] = (it[index].toInt() xor 1).toByte() } } +
-                listOf(bytes.copyOf(15), bytes.copyOf(17), bytes.copyOf().also { it[10] = 3 }))
+                listOf(bytes.copyOf(15), bytes.copyOf(17), bytes.copyOf().also { it[10] = 3 },
+                    bytes.copyOf().also { it[9] = 1 }))
             malformed.forEach {
-                try { VaultExpectationCodec.decode(it); fail("Malformed expectation accepted") }
+                try { VaultExpectationCodec.decode(it, network); fail("Malformed expectation accepted") }
                 catch (failure: VaultFailure) { assertEquals(VaultFailureCode.CORRUPT, failure.code) }
             }
+            // Valid custody for another network, or the historical unbound
+            // form, is typed as a network mismatch and never as absence.
+            val other = VaultNetwork.entries.single { it != network }
+            val legacy = byteArrayOf(83, 69, 65, 76, 69, 88, 80, 0, 0, 1, profile.tag, 0, 0, 0, 0, 0)
+            for (foreign in listOf(VaultExpectationCodec.encode(profile, other), legacy)) {
+                try { VaultExpectationCodec.decode(foreign, network); fail("Foreign expectation accepted") }
+                catch (failure: VaultFailure) { assertEquals(VaultFailureCode.NETWORK_MISMATCH, failure.code) }
+            }
+        }
+    }
+
+    @Test fun unboundOrForeignExpectationIsATypedInventoryStateNeverEmpty() {
+        for (key in listOf(false, true)) for (blob in listOf(false, true)) {
+            val marker = SyntheticVaultExpectations().apply { readFailure = VaultFailureCode.NETWORK_MISMATCH }
+            val keys = Keys(key)
+            val result = inspectVaultInventory(keys, marker, { blob }, { error("Mismatched custody is not parsed") })
+            assertEquals(VaultInventoryState.NETWORK_MISMATCH, result.state)
+            assertNull(result.profile)
+            assertEquals(0, keys.loads)
+        }
+        assertEquals(mapOf("version" to 1, "state" to "networkMismatch"),
+            AndroidVaultInventory(VaultInventoryState.NETWORK_MISMATCH).wire())
+    }
+
+    @Test fun wrappingKeyAliasesAreNetworkBoundAndIncludeTheHistoricalAlias() {
+        assertEquals("vizor_offline_vault_mainnet_v2", VaultKeyAliases.bound(VaultNetwork.MAINNET))
+        assertEquals("vizor_offline_vault_testnet_v2", VaultKeyAliases.bound(VaultNetwork.TESTNET))
+        assertEquals(listOf("vizor_offline_vault_v1", "vizor_offline_vault_mainnet_v2", "vizor_offline_vault_testnet_v2"),
+            VaultKeyAliases.known)
+        assertEquals(VaultNetwork.MAINNET, VaultNetwork.fromWire(1))
+        assertEquals(VaultNetwork.TESTNET, VaultNetwork.fromWire(2))
+        for (wire in listOf(0, 3, -1)) {
+            try { VaultNetwork.fromWire(wire); fail("Unknown network accepted") }
+            catch (failure: VaultFailure) { assertEquals(VaultFailureCode.NATIVE, failure.code) }
         }
     }
 }

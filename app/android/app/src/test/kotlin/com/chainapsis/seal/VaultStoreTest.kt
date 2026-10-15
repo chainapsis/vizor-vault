@@ -117,6 +117,13 @@ internal class SyntheticVaultNative : VaultNativeAccess {
         secretReferences.add(payload)
         return validationStatus ?: if (payload.contentEquals(expected)) 0 else 1
     }
+    var networkStatus = 0
+    var networkChecks = 0
+    override fun networkStatus(payload: ByteArray): Int {
+        networkChecks++
+        secretReferences.add(payload)
+        return networkStatus
+    }
     override fun export(payload: ByteArray): ByteArray { exports++; return packet(byteArrayOf(0xa1.toByte(), 0x01), exportStatus).also(exportPackets::add) }
     override fun validateAddressCandidate(address: ByteArray) = if (address.contentEquals(syntheticReceiveAddress())) 0 else 1
     override fun verifyAddress(handle: ByteArray, payload: ByteArray, address: ByteArray): ByteArray {
@@ -168,7 +175,7 @@ class VaultStoreTest {
         val keys = SyntheticVaultKeys()
         val native = SyntheticVaultNative()
         val expectations = SyntheticVaultExpectations()
-        val store = AndroidVaultStore(keys, blobs, native, expectations, AndroidVaultStorageGate().reserveOwner())
+        val store = AndroidVaultStore(keys, blobs, native, expectations, AndroidVaultStorageGate().reserveOwner(), VaultNetwork.TESTNET)
         val lifetime = AndroidVaultLifetime().also { it.resume() }
         var ticket = lifetime.reserve()
 
@@ -206,6 +213,102 @@ class VaultStoreTest {
             assertEquals(0, f.native.addressVerifications)
             assertEquals(0, f.keys.deleted)
         }
+    }
+
+    @Test fun validRecordForAnotherNetworkIsTypedBeforeNormalUseButPhraseStaysNeutral() {
+        for (status in listOf(11, 12)) {
+            val f = fixture()
+            f.create()
+            f.native.networkStatus = status
+            val reads = listOf<() -> AndroidVaultStore.Read>(
+                { f.store.prepareAccountExport() }, { f.store.prepareReviewScan() },
+                { f.store.prepareMultipleRecipientReviewScan() }, { f.store.prepareIndependentBatchReviewScan() },
+                { f.store.prepareSigning(ByteArray(32) { 7 }) },
+                { f.store.prepareAddressVerification(ByteArray(32) { 7 }, syntheticReceiveAddress()) },
+            )
+            for (prepare in reads) {
+                prepare().use { read ->
+                    fails(VaultFailureCode.NETWORK_MISMATCH) { read.finish(read.cipher, f.lifetime, f.ticket) }
+                }
+            }
+            assertEquals(0, f.native.exports)
+            assertEquals(0, f.native.signatures)
+            assertEquals(0, f.native.scans)
+            assertEquals(0, f.native.addressVerifications)
+            // Phrase viewing validates integrity only and remains available.
+            f.store.preparePhraseReveal(ByteArray(32) { 7 }).use { read ->
+                read.finish(read.cipher, f.lifetime, f.ticket).fill(0)
+            }
+            assertEquals(1, f.native.phraseReveals)
+            assertEquals(0, f.keys.deleted)
+            assertTrue(f.blobs.contains())
+            assertTrue(f.native.secretReferences.all { it.all { byte -> byte == 0.toByte() } })
+        }
+    }
+
+    @Test fun nativeMismatchStatusFromAConsumerIsTypedAndNeverCustodyCorrupt() {
+        for (status in listOf(11, 12)) {
+            val f = fixture()
+            f.create()
+            f.native.exportStatus = status
+            f.store.prepareAccountExport().use { read ->
+                fails(VaultFailureCode.NETWORK_MISMATCH) { read.finish(read.cipher, f.lifetime, f.ticket) }
+            }
+            f.native.scanPacketOverride = ByteBuffer.allocate(36).putInt(status).array()
+            f.store.prepareReviewScan().use { read ->
+                fails(VaultFailureCode.NETWORK_MISMATCH) { read.finish(read.cipher, f.lifetime, f.ticket) }
+            }
+            assertEquals(0, f.keys.deleted)
+        }
+    }
+
+    @Test fun unboundOrForeignExpectationBlocksReadAndCreationBeforeAuthentication() {
+        val f = fixture()
+        f.create()
+        val references = f.native.secretReferences.size
+        f.expectations.readFailure = VaultFailureCode.NETWORK_MISMATCH
+        fails(VaultFailureCode.NETWORK_MISMATCH) { f.store.prepareAccountExport() }
+        fails(VaultFailureCode.NETWORK_MISMATCH) { f.store.preparePhraseReveal(ByteArray(32) { 7 }) }
+        fails(VaultFailureCode.NETWORK_MISMATCH) { f.store.prepareSigning(ByteArray(32) { 7 }) }
+        fails(VaultFailureCode.NETWORK_MISMATCH) { f.store.prepareCreation(AndroidVaultProfile.STRONGBOX) }
+        assertEquals(references, f.native.secretReferences.size)
+        // Only creation checked the network; refused reads never decrypted.
+        assertEquals(1, f.native.networkChecks)
+        assertEquals(0, f.keys.deleted)
+        assertTrue(f.blobs.contains())
+    }
+
+    @Test fun envelopeAadAuthenticatesTheBuildNetwork() {
+        for (profile in AndroidVaultProfile.entries) {
+            val mainnet = VaultEnvelope.aad(profile, VaultNetwork.MAINNET)
+            val testnet = VaultEnvelope.aad(profile, VaultNetwork.TESTNET)
+            assertFalse(mainnet.contentEquals(testnet))
+            assertEquals(2.toByte(), mainnet[9])
+            assertEquals(1.toByte(), mainnet[11])
+            assertEquals(2.toByte(), testnet[11])
+            assertTrue(String(mainnet, 12, mainnet.size - 12, Charsets.UTF_8).endsWith("/mainnet/0"))
+        }
+        // A record bound to one network cannot be opened by another build.
+        val path = temporary.newFolder().toPath()
+        val keys = SyntheticVaultKeys()
+        val blobs = jvmVaultBlobs(path)
+        val expectations = SyntheticVaultExpectations()
+        val lifetime = AndroidVaultLifetime().also { it.resume() }
+        val ticket = lifetime.reserve()
+        val mainnet = AndroidVaultStore(keys, blobs, SyntheticVaultNative(), expectations, AndroidVaultStorageGate().reserveOwner(), VaultNetwork.MAINNET)
+        mainnet.prepareCreation(AndroidVaultProfile.STRONGBOX).use { creation ->
+            creation.confirmAndPersist(creation.cipher, ByteArray(32), ByteArray(6), lifetime, ticket)
+        }
+        val native = SyntheticVaultNative()
+        val testnet = AndroidVaultStore(keys, blobs, native, expectations, AndroidVaultStorageGate().reserveOwner(), VaultNetwork.TESTNET)
+        testnet.prepareAccountExport().use { read ->
+            fails(VaultFailureCode.CUSTODY_CORRUPT) { read.finish(read.cipher, lifetime, ticket) }
+        }
+        assertEquals(0, native.exports)
+        val same = SyntheticVaultNative()
+        AndroidVaultStore(keys, blobs, same, expectations, AndroidVaultStorageGate().reserveOwner(), VaultNetwork.MAINNET)
+            .prepareAccountExport().use { read -> read.finish(read.cipher, lifetime, ticket).fill(0) }
+        assertEquals(1, same.exports)
     }
 
     @Test fun rejectedPurposeOutputNeverBecomesAStoredKeyFault() {
@@ -487,7 +590,7 @@ class VaultStoreTest {
         var synchronizedPath: Path? = null
         fails(VaultFailureCode.STORAGE) {
             val blobs = jvmVaultBlobs(child) { synchronizedPath = it; throw java.io.IOException() }
-            AndroidVaultStore(keys, blobs, SyntheticVaultNative(), SyntheticVaultExpectations(), AndroidVaultStorageGate().reserveOwner()).prepareCreation(AndroidVaultProfile.STRONGBOX)
+            AndroidVaultStore(keys, blobs, SyntheticVaultNative(), SyntheticVaultExpectations(), AndroidVaultStorageGate().reserveOwner(), VaultNetwork.TESTNET).prepareCreation(AndroidVaultProfile.STRONGBOX)
         }
         assertEquals(parent, synchronizedPath)
         assertNull(keys.current)
@@ -592,7 +695,7 @@ class VaultStoreTest {
     }
 
     @Test fun unknownNativeScanDeliveryCannotBeReportedAsClean() {
-        val unknown = ByteBuffer.allocate(36).putInt(11).array()
+        val unknown = ByteBuffer.allocate(36).putInt(13).array()
         val wrongPhase = ByteBuffer.allocate(36).putInt(5).array()
         for (packet in listOf(ByteArray(4), ByteArray(36), ByteArray(37), unknown, wrongPhase)) {
             val f = fixture()
@@ -612,13 +715,13 @@ class VaultStoreTest {
     }
 
     @Test fun onlyDocumentedRejectionWithZeroHandleProvesNoAdoption() {
-        for (status in listOf(1, 4, 9)) {
+        for (status in listOf(1, 4, 9, 11, 12)) {
             val f = fixture()
             f.create()
             f.native.scanPacketOverride = ByteBuffer.allocate(36).putInt(status).array()
             f.native.afterScan = { f.native.activeScan = null }
             val read = f.store.prepareReviewScan()
-            fails(VaultFailureCode.NATIVE) {
+            fails(if (status >= 11) VaultFailureCode.NETWORK_MISMATCH else VaultFailureCode.NATIVE) {
                 read.finish(read.cipher, f.lifetime, f.ticket)
             }
             read.close()

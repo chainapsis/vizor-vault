@@ -3,6 +3,8 @@ package com.chainapsis.seal
 internal enum class VaultFailureCode {
     INACTIVE, BUSY, CANCELLED, EXPIRED, DENIED, UNAVAILABLE,
     ALREADY_EXISTS, MISSING, CORRUPT, CUSTODY_MISSING, CUSTODY_CORRUPT, STORAGE, NATIVE,
+    // Valid custody that is unbound or bound to another network; never corrupt.
+    NETWORK_MISMATCH,
 }
 
 // Stable codes only: provider exception messages can contain private metadata.

@@ -1710,7 +1710,7 @@ class RecoveryInstrumentation : Instrumentation() {
             android.system.Os.chmod(path.toString(), 0x1C0)
             Files.write(path.resolve("vault.bin"), ByteArray(119))
             android.system.Os.chmod(path.resolve("vault.bin").toString(), 0x180)
-            FileVaultExpectations(path).commitNew(AndroidVaultProfile.STRONGBOX)
+            FileVaultExpectations(path, VaultNetwork.selected()).commitNew(AndroidVaultProfile.STRONGBOX)
             Files.write(path.resolve("neighbor"), "public-neighbor-fixture".encodeToByteArray())
             return path
         }
@@ -1727,7 +1727,7 @@ class RecoveryInstrumentation : Instrumentation() {
             val removal = AndroidVaultRemoval(gate, object : VaultRemovalKeys {
                 override fun deleteFixed() {
                     trace.add("key-delete")
-                    check(!Files.exists(path.resolve("vault.bin")) && FileVaultExpectations(path).read() != null)
+                    check(!Files.exists(path.resolve("vault.bin")) && FileVaultExpectations(path, VaultNetwork.selected()).read() != null)
                     key = false
                 }
                 override fun requireAbsent() { trace.add("key-absence"); check(!key) }
@@ -1743,7 +1743,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 }
             }
             gate.reserveRemoval().use { removal.perform(it) }
-            check(!key && FileVaultExpectations(path).read() == null)
+            check(!key && FileVaultExpectations(path, VaultNetwork.selected()).read() == null)
             check(Files.list(path).use { it.iterator().asSequence().map { p -> p.fileName.toString() }.toList() } == listOf("neighbor"))
             check(Files.readAllBytes(path.resolve("neighbor")).contentEquals("public-neighbor-fixture".encodeToByteArray()))
 
@@ -1757,7 +1757,7 @@ class RecoveryInstrumentation : Instrumentation() {
             NativeVaultRemovalFiles.open(unsafe).use {
                 check(runCatching { it.removeCiphertext() }.exceptionOrNull() is VaultFailure)
             }
-            check(Files.exists(unsafe.resolve("vault.bin")) && FileVaultExpectations(unsafe).read() != null)
+            check(Files.exists(unsafe.resolve("vault.bin")) && FileVaultExpectations(unsafe, VaultNetwork.selected()).read() != null)
             check(Files.readAllBytes(unsafe.resolve("neighbor")).contentEquals("public-neighbor-fixture".encodeToByteArray()))
 
             val malformed = candidate("malformed")
@@ -1779,7 +1779,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(NativeBridge.stepVaultRemovalFiles(current, 0) == 0)
             check(NativeBridge.closeVaultRemovalFiles(current) == 0)
             old.fill(0); current.fill(0)
-            check(Files.exists(oldPath.resolve("vault.bin")) && FileVaultExpectations(currentPath).read() != null)
+            check(Files.exists(oldPath.resolve("vault.bin")) && FileVaultExpectations(currentPath, VaultNetwork.selected()).read() != null)
             val expectedTrace = listOf("files-open", "ciphertext-delete", "key-delete", "key-absence", "ciphertext-absence", "marker-delete", "files-absence", "key-absence", "files-close")
             check(trace == expectedTrace)
             report.putString("vaultRemovalCases", JSONObject()
@@ -1877,19 +1877,19 @@ class RecoveryInstrumentation : Instrumentation() {
         val directory = Files.createTempDirectory(activity.testRoot, "expectation-")
         val path = directory.resolve("vault.expected")
         val alias = directory.resolve("alias")
-        val marker = FileVaultExpectations(directory)
+        val marker = FileVaultExpectations(directory, VaultNetwork.selected())
         fun reject() {
             try { marker.read(); error("Expected corrupt expectation") }
             catch (failure: VaultFailure) { check(failure.code == VaultFailureCode.CORRUPT) }
         }
         try {
             val absent = directory.resolve("absent")
-            check(FileVaultExpectations(absent).read() == null && !Files.exists(absent))
+            check(FileVaultExpectations(absent, VaultNetwork.selected()).read() == null && !Files.exists(absent))
             check(marker.read() == null && !Files.exists(path))
             marker.commitNew(AndroidVaultProfile.STRONGBOX)
             val bytes = Files.readAllBytes(path)
             val modified = Files.getLastModifiedTime(path)
-            check(FileVaultExpectations(directory).read() == AndroidVaultProfile.STRONGBOX)
+            check(FileVaultExpectations(directory, VaultNetwork.selected()).read() == AndroidVaultProfile.STRONGBOX)
             check(Files.getLastModifiedTime(path) == modified)
             try { marker.commitNew(AndroidVaultProfile.TEE); error("Cannot replace an expectation") }
             catch (failure: VaultFailure) { check(failure.code == VaultFailureCode.STORAGE) }
@@ -1900,7 +1900,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 override fun generate(profile: AndroidVaultProfile): VaultWrappingKey = error("Read-only")
                 override fun deleteCreated(key: VaultWrappingKey): Unit = error("Read-only")
             }
-            check(inspectVaultInventory(noKey, FileVaultExpectations(directory), { false }, { error("No blob") }).state == VaultInventoryState.MISSING)
+            check(inspectVaultInventory(noKey, FileVaultExpectations(directory, VaultNetwork.selected()), { false }, { error("No blob") }).state == VaultInventoryState.MISSING)
             android.system.Os.chmod(directory.toString(), 0x1ED); reject()
             android.system.Os.chmod(directory.toString(), 0x1C0)
             android.system.Os.chmod(path.toString(), 0x1A4); reject()
