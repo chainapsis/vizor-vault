@@ -153,7 +153,7 @@ internal class AndroidVaultCoordinator(
     private val sessions: VaultNativeSessions,
     private val owner: () -> AndroidVaultStorageGate.Owner,
     private val onCustodyAdmission: () -> Unit,
-) {
+) : SharedSpendProtectedAccess {
     private enum class Phase { PREPARING, AUTHENTICATING, RUNNING, RESPONDED, RENDERING, DISPLAY_READY, FINISHED }
     private sealed interface Intent {
         class Create(val profile: AndroidVaultProfile, val draft: ByteArray, val answers: ByteArray) : Intent
@@ -161,6 +161,8 @@ internal class AndroidVaultCoordinator(
         data object ReviewScan : Intent
         data object MultipleRecipientReviewScan : Intent
         data object IndependentBatchReviewScan : Intent
+        class SharedSpendReview(val handle: ByteArray) : Intent
+        class SharedSpendSign(val lease: ByteArray) : Intent
         class Sign(val lease: ByteArray) : Intent
         class AddressVerify(val handle: ByteArray, val address: ByteArray) : Intent
         class PhraseReveal(val id: String, val handle: ByteArray, val conceal: (VaultFailureCode) -> Unit) : Intent
@@ -168,6 +170,8 @@ internal class AndroidVaultCoordinator(
             when (this) {
                 is Create -> { draft.fill(0); answers.fill(0) }
                 is Sign -> lease.fill(0)
+                is SharedSpendReview -> handle.fill(0)
+                is SharedSpendSign -> lease.fill(0)
                 is AddressVerify -> { handle.fill(0); address.fill(0) }
                 is PhraseReveal -> handle.fill(0)
                 AccountExport, ReviewScan, MultipleRecipientReviewScan, IndependentBatchReviewScan -> Unit
@@ -214,7 +218,7 @@ internal class AndroidVaultCoordinator(
         cancel()
     }
 
-    fun cancel(completion: ((Result<Unit>) -> Unit)? = null) {
+    override fun cancel(completion: ((Result<Unit>) -> Unit)?) {
         scheduler.requireMain()
         completion?.let(cleanupWaiters::add)
         val current = operation
@@ -244,6 +248,28 @@ internal class AndroidVaultCoordinator(
     fun beginIndependentBatchReviewScan(completion: (Result<ByteArray?>) -> Unit) {
         scheduler.requireMain()
         start(Intent.IndependentBatchReviewScan, completion)
+    }
+
+    override fun review(handle: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit) {
+        scheduler.requireMain()
+        if (handle.size != 32 || handle.all { it == 0.toByte() }) {
+            completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))
+            return
+        }
+        start(Intent.SharedSpendReview(handle.copyOf()), { result ->
+            completion(result.mapCatching { it ?: throw VaultFailure(VaultFailureCode.NATIVE) })
+        }, deadline = deadline)
+    }
+
+    override fun finish(lease: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit) {
+        scheduler.requireMain()
+        if (lease.size != 32 || lease.all { it == 0.toByte() }) {
+            completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))
+            return
+        }
+        start(Intent.SharedSpendSign(lease.copyOf()), { result ->
+            completion(result.mapCatching { it ?: throw VaultFailure(VaultFailureCode.NATIVE) })
+        }, deadline = deadline)
     }
 
     fun verifyAddress(handle: ByteArray, address: ByteArray, deadline: Long, completion: (Result<ByteArray?>) -> Unit) {
@@ -510,6 +536,8 @@ internal class AndroidVaultCoordinator(
                 val prepared = when (intent) {
                     is Intent.Create -> store.prepareCreation(intent.profile)
                     is Intent.Sign -> store.prepareSigning(intent.lease)
+                    is Intent.SharedSpendReview -> store.prepareSharedSpendReview(intent.handle)
+                    is Intent.SharedSpendSign -> store.prepareSharedSpendSigning(intent.lease)
                     Intent.AccountExport -> store.prepareAccountExport()
                     Intent.ReviewScan -> store.prepareReviewScan()
                     Intent.MultipleRecipientReviewScan -> store.prepareMultipleRecipientReviewScan()
@@ -536,7 +564,13 @@ internal class AndroidVaultCoordinator(
     }
 
     private fun authenticate(current: Operation) {
-        val leaseStatus = try { (current.intent as? Intent.Sign)?.lease?.let { sessions.status(it) } }
+        val leaseStatus = try {
+            when (val intent = current.intent) {
+                is Intent.Sign -> sessions.status(intent.lease)
+                is Intent.SharedSpendSign -> NativeBridge.spendStatus(intent.lease)
+                else -> null
+            }
+        }
             catch (failure: Exception) { retire(current, stableFailure(failure)); return }
         if (leaseStatus != null && leaseStatus != 0) {
             retire(current, VaultFailure(if (leaseStatus == 5) VaultFailureCode.EXPIRED else VaultFailureCode.NATIVE)); return
@@ -717,11 +751,19 @@ internal class AndroidVaultCoordinator(
             // and preserves any replacement; an unknown status is not proof.
             return@transition runCatching { sessions.abortSigning(intent.lease, reason) in setOf(0, 5, 6) }.getOrDefault(false)
         }
+        if (intent is Intent.SharedSpendReview) {
+            return@transition true
+        }
+        if (intent is Intent.SharedSpendSign) {
+            return@transition runCatching { NativeBridge.spendAbort(intent.lease) in setOf(0, 2, 5, 6) }.getOrDefault(false)
+        }
         // Expired means the native owner has already removed its state. Other
         // nonzero statuses are not proof of cleanup, including a consumed draft.
         val released = runCatching {
             val status = when (intent) {
                 is Intent.Sign -> error("Signing uses exact cleanup")
+                is Intent.SharedSpendReview -> error("Shared review uses exact cleanup")
+                is Intent.SharedSpendSign -> error("Shared signing uses exact cleanup")
                 is Intent.AddressVerify -> error("Address verification uses exact cleanup")
                 is Intent.PhraseReveal -> error("Phrase viewing uses exact cleanup")
                 is Intent.Create -> sessions.abortDraft(intent.draft)
@@ -793,6 +835,8 @@ internal class AndroidVaultCoordinator(
     private fun reason(intent: Intent): String = when (intent) {
         is Intent.Create -> "Protect the confirmed recovery phrase."
         is Intent.Sign -> "Sign the reviewed transaction."
+        is Intent.SharedSpendReview -> "Authenticate to review this transaction."
+        is Intent.SharedSpendSign -> "Sign the reviewed transaction."
         Intent.AccountExport -> "Reveal this account's viewing key."
         Intent.ReviewScan -> "Authenticate to review a request for this account."
         Intent.MultipleRecipientReviewScan -> "Authenticate to review multiple recipients for this account."

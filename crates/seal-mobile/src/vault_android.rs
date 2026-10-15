@@ -4,7 +4,7 @@ use super::*;
 use crate::android::{fixed_bytes, native_packet, native_token};
 use jni::{
     JNIEnv,
-    objects::{JByteArray, JObject},
+    objects::{JByteArray, JByteBuffer, JObject},
     sys::{jbyteArray, jint},
 };
 use seal_core::native_vault::PAYLOAD_BYTES;
@@ -97,6 +97,94 @@ impl Drop for NativeBuffer {
     }
 }
 
+struct NativeReviewBuffer(SealSpendReviewResult);
+impl Drop for NativeReviewBuffer {
+    fn drop(&mut self) {
+        let buffer = std::mem::replace(&mut self.0.review_json, SealMobileBuffer::empty());
+        // SAFETY: The schema-2 review entry point allocated this buffer once.
+        unsafe { seal_mobile_free(buffer) };
+    }
+}
+
+struct NativeDisplayBuffer(SealNativeDisplayResult);
+impl Drop for NativeDisplayBuffer {
+    fn drop(&mut self) {
+        let buffer = std::mem::replace(&mut self.0.display, SealMobileBuffer::empty());
+        // SAFETY: The schema-2 display entry point allocated this buffer once.
+        unsafe { seal_mobile_free(buffer) };
+    }
+}
+
+fn direct_payload<'local>(
+    env: &JNIEnv<'local>,
+    buffer: &JByteBuffer<'local>,
+) -> Result<&'local [u8], SealNativeStatus> {
+    let capacity = env
+        .get_direct_buffer_capacity(buffer)
+        .map_err(|_| SealNativeStatus::InvalidInput)?;
+    if capacity != PAYLOAD_BYTES {
+        return Err(SealNativeStatus::InvalidInput);
+    }
+    let address = env
+        .get_direct_buffer_address(buffer)
+        .map_err(|_| SealNativeStatus::InvalidInput)?;
+    if address.is_null() {
+        return Err(SealNativeStatus::InvalidInput);
+    }
+    // SAFETY: JNI guarantees this direct buffer remains live through the call.
+    Ok(unsafe { std::slice::from_raw_parts(address.cast_const(), capacity) })
+}
+
+fn spend_scan_packet(env: &JNIEnv<'_>, result: SealSpendScanResult) -> jbyteArray {
+    let mut payload = Zeroizing::new(Vec::with_capacity(40));
+    payload.extend_from_slice(&result.handle.bytes);
+    payload.extend_from_slice(&result.unique_fragments.to_be_bytes());
+    payload.extend_from_slice(&result.expected_fragments.to_be_bytes());
+    native_packet(env, result.status, &payload).unwrap_or_else(|_| {
+        if result.status == SealNativeStatus::Ok || result.status == SealNativeStatus::Pending {
+            let _ = seal_native_cancel_handle(result.handle);
+        }
+        ptr::null_mut()
+    })
+}
+
+fn spend_phase_packet(env: &JNIEnv<'_>, result: SealSpendPhaseResult) -> jbyteArray {
+    let mut output = [0u8; 8];
+    output[..4].copy_from_slice(&result.phase.to_be_bytes());
+    output[4..].copy_from_slice(&result.remaining_ms.to_be_bytes());
+    native_packet(env, result.status, &output).unwrap_or(ptr::null_mut())
+}
+
+fn spend_binding(bytes: &[u8]) -> Result<SealSpendBinding, SealNativeStatus> {
+    if bytes.len() != 7 * HANDLE_BYTES {
+        return Err(SealNativeStatus::InvalidInput);
+    }
+    let chunk = |offset| {
+        bytes[offset..offset + HANDLE_BYTES]
+            .try_into()
+            .map_err(|_| SealNativeStatus::InvalidInput)
+    };
+    Ok(SealSpendBinding {
+        handle: SealNativeToken { bytes: chunk(0)? },
+        request_id: chunk(32)?,
+        request_digest: chunk(64)?,
+        account_commitment: chunk(96)?,
+        review_hash: chunk(128)?,
+        effect_hash: chunk(160)?,
+        shielded_sighash: chunk(192)?,
+    })
+}
+
+fn append_spend_binding(output: &mut Vec<u8>, binding: &SealSpendBinding) {
+    output.extend_from_slice(&binding.handle.bytes);
+    output.extend_from_slice(&binding.request_id);
+    output.extend_from_slice(&binding.request_digest);
+    output.extend_from_slice(&binding.account_commitment);
+    output.extend_from_slice(&binding.review_hash);
+    output.extend_from_slice(&binding.effect_hash);
+    output.extend_from_slice(&binding.shielded_sighash);
+}
+
 fn address_bytes(
     env: &JNIEnv<'_>,
     array: &JByteArray<'_>,
@@ -110,6 +198,261 @@ fn address_bytes(
     env.convert_byte_array(array)
         .map(Zeroizing::new)
         .map_err(|_| SealNativeStatus::InvalidInput)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_spendScanBegin<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        spend_scan_packet(&env, seal_spend_scan_begin())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_spendScanFrame<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    handle: JByteArray<'local>,
+    fragment: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(handle) = native_token(&env, &handle) else {
+            return ptr::null_mut();
+        };
+        let Ok(length) = env.get_array_length(&fragment) else {
+            return ptr::null_mut();
+        };
+        if length <= 0 || length as usize > seal_protocol::MAX_UR_FRAGMENT_BYTES {
+            return spend_scan_packet(
+                &env,
+                SealSpendScanResult {
+                    status: SealNativeStatus::InvalidInput,
+                    handle: SealNativeToken { bytes: [0; 32] },
+                    unique_fragments: 0,
+                    expected_fragments: 0,
+                },
+            );
+        }
+        let Ok(fragment) = env.convert_byte_array(&fragment) else {
+            return ptr::null_mut();
+        };
+        // SAFETY: The owned public UR fragment remains live through the call.
+        spend_scan_packet(&env, unsafe {
+            seal_spend_scan_frame(handle, fragment.as_ptr(), fragment.len())
+        })
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_spendCameraStopped<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    handle: JByteArray<'local>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        native_token(&env, &handle)
+            .map(|handle| seal_spend_camera_stopped(handle))
+            .unwrap_or_else(|status| status)
+    }))
+    .unwrap_or(SealNativeStatus::Internal) as jint
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_spendPhase<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    token: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| match native_token(&env, &token) {
+        Ok(token) => spend_phase_packet(&env, seal_spend_phase(token)),
+        Err(status) => spend_phase_packet(
+            &env,
+            SealSpendPhaseResult {
+                status,
+                phase: 0,
+                remaining_ms: 0,
+            },
+        ),
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultSpendReview<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    handle: JByteArray<'local>,
+    payload: JByteBuffer<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(handle) = native_token(&env, &handle) else {
+            return ptr::null_mut();
+        };
+        let result = match direct_payload(&env, &payload) {
+            // SAFETY: The direct native buffer remains live through the call.
+            Ok(payload) => unsafe {
+                seal_vault_spend_review(handle, payload.as_ptr(), payload.len())
+            },
+            Err(status) => SealSpendReviewResult {
+                status,
+                binding: SealSpendBinding {
+                    handle: SealNativeToken { bytes: [0; 32] },
+                    request_id: [0; 32],
+                    request_digest: [0; 32],
+                    account_commitment: [0; 32],
+                    review_hash: [0; 32],
+                    effect_hash: [0; 32],
+                    shielded_sighash: [0; 32],
+                },
+                review_json: SealMobileBuffer::empty(),
+            },
+        };
+        let result = NativeReviewBuffer(result);
+        let mut output = Zeroizing::new(Vec::new());
+        if result.0.status == SealNativeStatus::Ok {
+            if result.0.review_json.data.is_null()
+                || result.0.review_json.len == 0
+                || result.0.review_json.len > 128 * 1024
+            {
+                let _ = seal_native_cancel_handle(result.0.binding.handle);
+                return ptr::null_mut();
+            }
+            append_spend_binding(&mut output, &result.0.binding);
+            // SAFETY: The guarded result owns this allocation until return.
+            output.extend_from_slice(unsafe {
+                std::slice::from_raw_parts(result.0.review_json.data, result.0.review_json.len)
+            });
+        }
+        native_packet(&env, result.0.status, &output).unwrap_or_else(|_| {
+            if result.0.status == SealNativeStatus::Ok {
+                let _ = seal_native_cancel_handle(result.0.binding.handle);
+            }
+            ptr::null_mut()
+        })
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_spendBegin<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    binding: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let bytes = match fixed_bytes::<224>(&env, &binding) {
+            Ok(bytes) => bytes,
+            Err(status) => return native_packet(&env, status, &[]).unwrap_or(ptr::null_mut()),
+        };
+        let result = match spend_binding(&bytes) {
+            Ok(binding) => seal_spend_begin(binding),
+            Err(status) => SealNativeLeaseResult::failure(status),
+        };
+        native_packet(&env, result.status, &result.lease.bytes).unwrap_or_else(|_| {
+            if result.status == SealNativeStatus::Ok {
+                let _ = seal_spend_abort(result.lease);
+            }
+            ptr::null_mut()
+        })
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultSpendFinish<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    lease: JByteArray<'local>,
+    payload: JByteBuffer<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(lease) = native_token(&env, &lease) else {
+            return ptr::null_mut();
+        };
+        let result = match direct_payload(&env, &payload) {
+            // SAFETY: The direct native buffer remains live through the call.
+            Ok(payload) => unsafe {
+                seal_vault_spend_finish(lease, payload.as_ptr(), payload.len())
+            },
+            Err(status) => SealNativeFinishResult::failure(status),
+        };
+        buffer_packet(&env, result)
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_spendRenderResponse<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    lease: JByteArray<'local>,
+    response: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(lease) = native_token(&env, &lease) else {
+            return ptr::null_mut();
+        };
+        let Ok(length) = env.get_array_length(&response) else {
+            return ptr::null_mut();
+        };
+        if length <= 0 || length as usize > seal_protocol::MAX_ENVELOPE_BYTES {
+            return native_packet(&env, SealNativeStatus::InvalidInput, &[])
+                .unwrap_or(ptr::null_mut());
+        }
+        let Ok(response) = env.convert_byte_array(&response) else {
+            return ptr::null_mut();
+        };
+        // SAFETY: The owned response remains live through the native call.
+        let result = NativeDisplayBuffer(unsafe {
+            seal_spend_render_response(lease, response.as_ptr(), response.len())
+        });
+        let bytes = if result.0.status == SealNativeStatus::Ok {
+            if result.0.display.data.is_null()
+                || result.0.display.len == 0
+                || result.0.display.len > 192 * 1024
+            {
+                return ptr::null_mut();
+            }
+            // SAFETY: The guarded result owns this allocation until return.
+            unsafe { std::slice::from_raw_parts(result.0.display.data, result.0.display.len) }
+        } else {
+            &[]
+        };
+        native_packet(&env, result.0.status, bytes).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_spendStatus<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    lease: JByteArray<'local>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        native_token(&env, &lease)
+            .map(|lease| seal_spend_status(lease))
+            .unwrap_or_else(|status| status)
+    }))
+    .unwrap_or(SealNativeStatus::Internal) as jint
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_spendAbort<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    lease: JByteArray<'local>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        native_token(&env, &lease)
+            .map(|lease| seal_spend_abort(lease))
+            .unwrap_or_else(|status| status)
+    }))
+    .unwrap_or(SealNativeStatus::Internal) as jint
 }
 
 #[unsafe(no_mangle)]

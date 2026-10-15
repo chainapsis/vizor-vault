@@ -1,5 +1,7 @@
 package com.chainapsis.seal
 
+import java.nio.ByteBuffer
+
 internal object NativeBridge {
     init {
         System.loadLibrary("seal_mobile")
@@ -21,6 +23,18 @@ internal object NativeBridge {
     external fun abortNativeOperation(lease: ByteArray, reason: Int): Int
     external fun finishNativeOperation(lease: ByteArray, authenticated: ByteArray): ByteArray
     external fun renderNativeResponse(lease: ByteArray, response: ByteArray): ByteArray
+    // Schema-2 shared-spend custody. Protected bytes cross JNI only in a
+    // direct native buffer and are never returned to Dart or serialized.
+    external fun spendScanBegin(): ByteArray
+    external fun spendScanFrame(handle: ByteArray, fragment: ByteArray): ByteArray
+    external fun spendCameraStopped(handle: ByteArray): Int
+    external fun spendPhase(token: ByteArray): ByteArray
+    external fun vaultSpendReview(handle: ByteArray, authenticated: ByteBuffer): ByteArray
+    external fun spendBegin(binding: ByteArray): ByteArray
+    external fun vaultSpendFinish(lease: ByteArray, authenticated: ByteBuffer): ByteArray
+    external fun spendRenderResponse(lease: ByteArray, response: ByteArray): ByteArray
+    external fun spendStatus(lease: ByteArray): Int
+    external fun spendAbort(lease: ByteArray): Int
     external fun vaultDictionary(): ByteArray
     external fun vaultCreate(): ByteArray
     external fun vaultRestore(words: ByteArray): ByteArray

@@ -181,13 +181,16 @@ internal class QrCameraView(
                 fatal(it)
                 return
             }
-            val command =
+            val command = if (localAdmission.purpose == CameraPurpose.SHARED_SPEND) {
+                fragment.toByteArray(Charsets.UTF_8)
+            } else {
                 JSONObject()
                     .put("op", "scanframe")
                     .put("handle", localHandle)
                     .put("fragment", fragment)
                     .toString()
                     .toByteArray(Charsets.UTF_8)
+            }
             val response = activity.dispatchCameraFrame(localAdmission, command) ?: return
             releaseAfterAnalyze = false
             handleNativeResponse(response)
@@ -251,6 +254,9 @@ internal class QrCameraView(
                 parsed.opt("uniqueFragments") is Number &&
                 parsed.opt("expectedFragments") is Number ->
                 deliverProgress(localAdmission, response)
+            parsed.optString("status") == "preflightComplete" &&
+                localAdmission.purpose == CameraPurpose.SHARED_SPEND ->
+                deliverSharedPreflight(localAdmission, response)
             parsed.optJSONObject("review") != null -> deliverFinal(localAdmission, response)
             else -> fatal("camera_native")
         }
@@ -286,6 +292,30 @@ internal class QrCameraView(
             }
             closeLocalCamera()
             emitResult(response)
+        }
+    }
+
+    private fun deliverSharedPreflight(admission: CameraAdmission, response: ByteArray) {
+        mainHandler.post {
+            if (closed || !activity.acceptSharedSpendPreflight(admission)) {
+                analyzing.set(false)
+                return@post
+            }
+            val state = camera?.cameraInfo?.cameraState
+            closeLocalCamera()
+            if (state == null) {
+                activity.cancelSharedSpendCamera(admission)
+                return@post
+            }
+            val observer = Observer<CameraState> { value ->
+                if (value.type == CameraState.Type.CLOSED) {
+                    addressStopObserver?.close()
+                    addressStopObserver = null
+                    if (activity.confirmSharedSpendCameraStopped(admission)) emitResult(response)
+                }
+            }
+            addressStopObserver = AutoCloseable { state.removeObserver(observer) }
+            state.observeForever(observer)
         }
     }
 

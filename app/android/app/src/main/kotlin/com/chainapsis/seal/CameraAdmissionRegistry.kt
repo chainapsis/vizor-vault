@@ -1,6 +1,6 @@
 package com.chainapsis.seal
 
-internal enum class CameraPurpose { REQUEST_REVIEW, RECEIVE_ADDRESS }
+internal enum class CameraPurpose { REQUEST_REVIEW, RECEIVE_ADDRESS, SHARED_SPEND }
 
 internal data class CameraAdmission(
     val token: Long,

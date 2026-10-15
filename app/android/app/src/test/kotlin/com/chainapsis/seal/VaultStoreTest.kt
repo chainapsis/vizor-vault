@@ -105,6 +105,10 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     var signingStatus = 0
     var validationStatus: Int? = null
     var signatures = 0
+    var spendReviews = 0
+    var spendSignatures = 0
+    var spendBuffersWereDirect = true
+    val spendBuffers = mutableListOf<ByteBuffer>()
     var addressVerifications = 0
     var addressOwnership = 1
     var addressPacketOverride: ByteArray? = null
@@ -182,6 +186,22 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     override fun finish(lease: ByteArray, payload: ByteArray): ByteArray {
         signatures++
         return packet(signResponseOverride ?: byteArrayOf(0xa1.toByte(), 0x02), signingStatus).also(signPackets::add)
+    }
+    override fun spendReview(handle: ByteArray, payload: ByteBuffer): ByteArray {
+        spendReviews++
+        spendBuffersWereDirect = spendBuffersWereDirect && payload.isDirect
+        val bytes = ByteArray(payload.remaining()).also(payload::get)
+        assert(bytes.contentEquals(expected))
+        spendBuffers.add(payload)
+        return packet(ByteArray(224) { 3 } + "{\"schema_version\":2}".encodeToByteArray())
+    }
+    override fun spendFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
+        spendSignatures++
+        spendBuffersWereDirect = spendBuffersWereDirect && payload.isDirect
+        val bytes = ByteArray(payload.remaining()).also(payload::get)
+        assert(bytes.contentEquals(expected))
+        spendBuffers.add(payload)
+        return packet(byteArrayOf(0xa1.toByte(), 0x03))
     }
     private fun packet(bytes: ByteArray, code: Int = 0) =
         ByteBuffer.allocate(4 + bytes.size).putInt(code).put(bytes).array()
@@ -508,6 +528,32 @@ class VaultStoreTest {
         assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
         assertTrue(lease.all { it == 9.toByte() })
         assertEquals(0, f.keys.deleted)
+    }
+
+    @Test fun sharedSpendUsesPurposeBoundDirectBuffersAndWipesPlaintext() {
+        val f = fixture()
+        f.create()
+        val handle = ByteArray(32) { 7 }
+        f.store.prepareSharedSpendReview(handle).use { read ->
+            assertEquals(224 + "{\"schema_version\":2}".length, read.finish(read.cipher, f.lifetime, f.ticket).size)
+        }
+        val lease = ByteArray(32) { 8 }
+        f.store.prepareSharedSpendSigning(lease).use { read ->
+            assertArrayEquals(byteArrayOf(0xa1.toByte(), 0x03), read.finish(read.cipher, f.lifetime, f.ticket))
+        }
+        assertEquals(1, f.native.spendReviews)
+        assertEquals(1, f.native.spendSignatures)
+        assertTrue(f.native.spendBuffersWereDirect)
+        assertTrue(f.native.spendBuffers.all { buffer ->
+            val bytes = ByteArray(buffer.capacity())
+            val copy = buffer.duplicate()
+            copy.clear()
+            copy.get(bytes)
+            bytes.all { it == 0.toByte() }
+        })
+        assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
+        assertTrue(handle.all { it == 7.toByte() })
+        assertTrue(lease.all { it == 8.toByte() })
     }
 
     @Test fun existingRecordOrOrphanKeyBlocksCreationWithoutDeletingAnything() {

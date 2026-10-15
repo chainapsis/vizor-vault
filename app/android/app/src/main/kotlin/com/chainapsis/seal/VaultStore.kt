@@ -324,6 +324,8 @@ internal interface VaultNativeAccess {
     fun validateAddressCandidate(address: ByteArray): Int
     fun verifyAddress(handle: ByteArray, payload: ByteArray, address: ByteArray): ByteArray
     fun revealPhrase(handle: ByteArray, payload: ByteArray): ByteArray
+    fun spendReview(handle: ByteArray, payload: ByteBuffer): ByteArray
+    fun spendFinish(lease: ByteArray, payload: ByteBuffer): ByteArray
     fun cancelHandle(handle: ByteArray): Int
     fun finish(lease: ByteArray, payload: ByteArray): ByteArray
 }
@@ -341,6 +343,8 @@ private object DirectVaultNativeAccess : VaultNativeAccess {
     override fun validateAddressCandidate(address: ByteArray) = NativeBridge.validateAddressCandidate(address)
     override fun verifyAddress(handle: ByteArray, payload: ByteArray, address: ByteArray) = NativeBridge.verifyVaultAddress(handle, payload, address)
     override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
+    override fun spendReview(handle: ByteArray, payload: ByteBuffer) = NativeBridge.vaultSpendReview(handle, payload)
+    override fun spendFinish(lease: ByteArray, payload: ByteBuffer) = NativeBridge.vaultSpendFinish(lease, payload)
     override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
     override fun finish(lease: ByteArray, payload: ByteArray) = NativeBridge.finishNativeOperation(lease, payload)
 }
@@ -440,6 +444,8 @@ internal class AndroidVaultStore(
         REVIEW_SCAN,
         MULTIPLE_RECIPIENT_REVIEW_SCAN,
         INDEPENDENT_BATCH_REVIEW_SCAN,
+        SHARED_SPEND_REVIEW,
+        SHARED_SPEND_SIGN,
         SIGN,
         ADDRESS_VERIFY,
         PHRASE_REVEAL,
@@ -469,6 +475,16 @@ internal class AndroidVaultStore(
     fun prepareSigning(lease: ByteArray): Read {
         if (lease.size != 32) throw VaultFailure(VaultFailureCode.NATIVE)
         return prepareRead(ReadPurpose.SIGN, lease)
+    }
+
+    fun prepareSharedSpendReview(handle: ByteArray): Read {
+        if (handle.size != 32 || handle.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
+        return prepareRead(ReadPurpose.SHARED_SPEND_REVIEW, handle)
+    }
+
+    fun prepareSharedSpendSigning(lease: ByteArray): Read {
+        if (lease.size != 32 || lease.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
+        return prepareRead(ReadPurpose.SHARED_SPEND_SIGN, lease)
     }
 
     private fun prepareRead(purpose: ReadPurpose, lease: ByteArray? = null,
@@ -557,6 +573,12 @@ internal class AndroidVaultStore(
                         ReadPurpose.MULTIPLE_RECIPIENT_REVIEW_SCAN,
                         ReadPurpose.INDEPENDENT_BATCH_REVIEW_SCAN -> beginScan(payload, purpose)
                         ReadPurpose.SIGN -> nativePayload(native.finish(lease!!, payload), maximumSize = 1536)
+                        ReadPurpose.SHARED_SPEND_REVIEW -> directSpendPayload(payload) {
+                            nativePayload(native.spendReview(lease!!, it), maximumSize = 128 * 1024 + 224)
+                        }
+                        ReadPurpose.SHARED_SPEND_SIGN -> directSpendPayload(payload) {
+                            nativePayload(native.spendFinish(lease!!, it), maximumSize = 1536)
+                        }
                         ReadPurpose.ADDRESS_VERIFY -> {
                             val packet = native.verifyAddress(addressHandle!!, payload, address!!)
                             try { VaultAddressVerification.validate(packet, address); packet }
@@ -604,6 +626,17 @@ internal class AndroidVaultStore(
             adoptedScan = result.copyOf()
             scanCleanupUncertain = false
             return result
+        }
+
+        private fun directSpendPayload(payload: ByteArray, body: (ByteBuffer) -> ByteArray): ByteArray {
+            val direct = ByteBuffer.allocateDirect(VaultEnvelope.PLAINTEXT_BYTES)
+            direct.put(payload).flip()
+            return try { body(direct) }
+            finally {
+                direct.clear()
+                repeat(direct.capacity()) { direct.put(0) }
+                direct.clear()
+            }
         }
 
         // The native receiver must already own this exact handle and its
