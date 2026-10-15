@@ -1,0 +1,55 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/ui/review_presentation.dart';
+
+void main() {
+  group('formatReviewZecAmount', () {
+    test('matches Vizor exact min-zero formatting vectors', () {
+      const vectors = <int, String>{
+        0: '0',
+        1: '0.00000001',
+        10: '0.0000001',
+        100000000: '1',
+        100000010: '1.0000001',
+        123450000: '1.2345',
+        123456789: '1.23456789',
+        2100000000000000: '21000000',
+      };
+
+      for (final MapEntry(key: zatoshi, value: expected) in vectors.entries) {
+        expect(
+          formatReviewZecAmount(zatoshi),
+          expected,
+          reason: '$zatoshi zat',
+        );
+      }
+    });
+
+    test(
+      'rejects negative input instead of presenting a signed review amount',
+      () {
+        expect(() => formatReviewZecAmount(-1), throwsArgumentError);
+      },
+    );
+  });
+
+  group('compactReviewAddress', () {
+    test('trims and preserves addresses through eighteen characters', () {
+      expect(compactReviewAddress('  abc123  '), 'abc123');
+      expect(compactReviewAddress('123456789012345678'), '123456789012345678');
+    });
+
+    test(
+      'uses the shared seven-character compact presentation above eighteen',
+      () {
+        expect(
+          compactReviewAddress('  1234567890123456789  '),
+          '1234567 .... 3456789',
+        );
+        expect(
+          compactReviewAddress('u1abcdef0123456789uvwxyz'),
+          'u1abcde .... 9uvwxyz',
+        );
+      },
+    );
+  });
+}
