@@ -447,6 +447,68 @@ void main() {
     expect(tops, orderedEquals([...tops]..sort()));
   });
 
+  testWidgets('puts value amounts at the trailing edge and stacks them at 2x', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final review = TransactionReview.fromNative(requestReviewFixture('c' * 64));
+    final rows = [
+      (const ValueKey('value-flow-source'), 'Selected input'),
+      (const ValueKey('value-flow-fee'), 'Network fee'),
+      (const ValueKey('value-flow-change'), 'Change retained'),
+    ];
+    Finder amountOf(ValueKey<String> key) => find.descendant(
+      of: find.byKey(key),
+      matching: find.byType(HazeAmountText),
+    );
+
+    await _pumpFlow(tester, TransactionValueFlow.transaction(review: review));
+    final contentRight = tester
+        .getRect(find.byKey(const ValueKey('transaction-value-flow')))
+        .right;
+    for (final (key, label) in rows) {
+      final amount = tester.getRect(amountOf(key));
+      final labelRect = tester.getRect(find.text(label));
+      expect(amount.right, closeTo(contentRight, 1), reason: label);
+      expect(amount.top, closeTo(labelRect.top, 4), reason: label);
+      expect(amount.left, greaterThan(labelRect.right), reason: label);
+    }
+    expect(find.byIcon(Icons.toll_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.keyboard_return), findsOneWidget);
+
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    await _pumpFlow(tester, TransactionValueFlow.transaction(review: review));
+    expect(tester.takeException(), isNull);
+    for (final (key, label) in rows) {
+      final amount = tester.getRect(amountOf(key));
+      final labelRect = tester.getRect(find.text(label));
+      expect(amount.top, greaterThanOrEqualTo(labelRect.bottom), reason: label);
+      final rowLeft = key == const ValueKey('value-flow-source')
+          ? labelRect.left
+          : tester
+                .getRect(
+                  find.descendant(
+                    of: find.byKey(key),
+                    matching: find.byType(Icon),
+                  ),
+                )
+                .left;
+      expect(amount.left, closeTo(rowLeft, 1), reason: label);
+    }
+    expect(
+      _semanticsLabel(tester, const ValueKey('value-flow-fee')),
+      'Network fee, 0.00010000 ZEC',
+    );
+    expect(
+      _semanticsLabel(tester, const ValueKey('value-flow-source')),
+      'From Account 0, selected input 0.01000000 ZEC, input pool Ironwood',
+    );
+  });
+
   for (final brightness in [Brightness.light, Brightness.dark]) {
     testWidgets('reflows at 320 logical pixels and 200% in $brightness', (
       tester,
