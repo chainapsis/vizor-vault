@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import copy
+import datetime as dt
 import importlib.util
 import json
 from pathlib import Path
@@ -39,6 +40,96 @@ def expected_linkage() -> dict[str, set[str]]:
         image: set(dependencies)
         for image, dependencies in inspector.EXPECTED_DEPENDENCIES.items()
     }
+
+
+def signed_fixture(
+    bundle: Path,
+    *,
+    distribution_class: str = "ad-hoc",
+) -> tuple[
+    inspector.SignedExpectations,
+    subprocess.CompletedProcess[str],
+    subprocess.CompletedProcess[str],
+    dict,
+    dict,
+    list[bytes],
+    dt.datetime,
+]:
+    team = "TEAM123456"
+    application_identifier = f"{team}.com.chainapsis.seal"
+    leaf = b"synthetic public leaf certificate"
+    app_entitlements = {
+        "application-identifier": application_identifier,
+        "com.apple.developer.team-identifier": team,
+        "get-task-allow": distribution_class == "development",
+        "keychain-access-groups": [application_identifier],
+    }
+    profile_entitlements = {
+        "application-identifier": f"{team}.*",
+        "com.apple.developer.team-identifier": team,
+        "get-task-allow": distribution_class == "development",
+        "keychain-access-groups": [f"{team}.*"],
+    }
+    expectations = inspector.SignedExpectations(
+        bundle_identifier="com.chainapsis.seal",
+        team_identifier=team,
+        application_identifier=application_identifier,
+        signing_authority="Apple Distribution: Example (TEAM123456)",
+        signing_certificate_sha256=inspector.sha256_bytes(leaf),
+        app_entitlements=copy.deepcopy(app_entitlements),
+        profile_entitlements=copy.deepcopy(profile_entitlements),
+        distribution_class=distribution_class,
+    )
+    for relative in (
+        "_CodeSignature",
+        "Frameworks/App.framework/_CodeSignature",
+        "Frameworks/Flutter.framework/_CodeSignature",
+    ):
+        (bundle / relative).mkdir(parents=True)
+    (bundle / "embedded.mobileprovision").write_bytes(b"synthetic profile envelope")
+    now = dt.datetime(2026, 10, 15, tzinfo=dt.timezone.utc)
+    profile = {
+        "Name": "Synthetic physical acceptance profile",
+        "UUID": "00000000-0000-0000-0000-000000000001",
+        "TeamIdentifier": [team],
+        "ApplicationIdentifierPrefix": [team],
+        "DeveloperCertificates": [leaf],
+        "CreationDate": now - dt.timedelta(days=1),
+        "ExpirationDate": now + dt.timedelta(days=30),
+        "Entitlements": copy.deepcopy(profile_entitlements),
+    }
+    if distribution_class in {"development", "ad-hoc"}:
+        profile["ProvisionedDevices"] = ["00000000-0000000000000000"]
+    elif distribution_class == "enterprise":
+        profile["ProvisionsAllDevices"] = True
+    verify = subprocess.CompletedProcess(
+        args=["codesign", "--verify"], returncode=0, stdout="", stderr=f"{bundle}: valid on disk\n",
+    )
+    display = subprocess.CompletedProcess(
+        args=["codesign", "--display"], returncode=0, stdout="",
+        stderr=(
+            "Identifier=com.chainapsis.seal\n"
+            "Authority=Apple Distribution: Example (TEAM123456)\n"
+            "Authority=Apple Worldwide Developer Relations Certification Authority\n"
+            "TeamIdentifier=TEAM123456\n"
+        ),
+    )
+    return expectations, verify, display, app_entitlements, profile, [leaf], now
+
+
+def completed_like(
+    source: subprocess.CompletedProcess[str],
+    *,
+    returncode: int | None = None,
+    stdout: str | None = None,
+    stderr: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess(
+        args=source.args,
+        returncode=source.returncode if returncode is None else returncode,
+        stdout=source.stdout if stdout is None else stdout,
+        stderr=source.stderr if stderr is None else stderr,
+    )
 
 
 class InfoPolicyTests(unittest.TestCase):
@@ -222,6 +313,212 @@ class CodeSignaturePolicyTests(unittest.TestCase):
                 result = self.result(returncode=1, stderr=f"{bundle}: code object is not signed at all\n")
                 with self.assertRaisesRegex(inspector.InspectionError, "Unexpected nested signature container"):
                     inspector.validate_unsigned_codesign(bundle, result)
+
+
+class SignedCodeSignaturePolicyTests(unittest.TestCase):
+    def test_pinned_ad_hoc_signature_and_profile_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary) / "Runner.app"
+            bundle.mkdir()
+            expectations, verify, display, app, profile, certificates, now = signed_fixture(bundle)
+
+            evidence = inspector.validate_signed_codesign(
+                bundle, verify, display, app, profile, certificates, expectations, now=now,
+            )
+
+            self.assertEqual(evidence["status"], "signed")
+            self.assertEqual(evidence["identifier"], "com.chainapsis.seal")
+            self.assertEqual(evidence["teamIdentifier"], "TEAM123456")
+            self.assertEqual(evidence["profile"]["distributionClass"], "ad-hoc")
+            self.assertEqual(evidence["leafCertificateSha256"], expectations.signing_certificate_sha256)
+            self.assertIn("does not establish the official distribution source", evidence["trustLimit"])
+
+    def test_each_known_distribution_class_is_derived_from_profile_shape(self) -> None:
+        for distribution_class in ("development", "ad-hoc", "app-store", "enterprise"):
+            with self.subTest(distribution_class=distribution_class), tempfile.TemporaryDirectory() as temporary:
+                bundle = Path(temporary) / "Runner.app"
+                bundle.mkdir()
+                expectations, verify, display, app, profile, certificates, now = signed_fixture(
+                    bundle, distribution_class=distribution_class,
+                )
+                evidence = inspector.validate_signed_codesign(
+                    bundle, verify, display, app, profile, certificates, expectations, now=now,
+                )
+                self.assertEqual(evidence["profile"]["distributionClass"], distribution_class)
+
+    def test_signature_integrity_and_identity_pins_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary) / "Runner.app"
+            bundle.mkdir()
+            expectations, verify, display, app, profile, certificates, now = signed_fixture(bundle)
+            cases = (
+                (
+                    "verification",
+                    completed_like(verify, returncode=1), display, certificates, expectations,
+                    "strict code-signature verification",
+                ),
+                (
+                    "identifier",
+                    verify,
+                    completed_like(display, stderr=display.stderr.replace(
+                        "Identifier=com.chainapsis.seal", "Identifier=com.example.other",
+                    )),
+                    certificates,
+                    expectations,
+                    "identifier does not match",
+                ),
+                (
+                    "team",
+                    verify,
+                    completed_like(display, stderr=display.stderr.replace(
+                        "TeamIdentifier=TEAM123456", "TeamIdentifier=OTHERTEAM",
+                    )),
+                    certificates,
+                    expectations,
+                    "Team ID does not match",
+                ),
+                (
+                    "authority",
+                    verify,
+                    completed_like(display, stderr=display.stderr.replace(
+                        "Apple Distribution: Example (TEAM123456)", "Apple Development: Other",
+                    )),
+                    certificates,
+                    expectations,
+                    "authority does not match",
+                ),
+                (
+                    "certificate",
+                    verify,
+                    display,
+                    [b"different certificate"],
+                    expectations,
+                    "certificate SHA-256 does not match",
+                ),
+            )
+            for _, selected_verify, selected_display, selected_certificates, selected_expectations, message in cases:
+                with self.subTest(message=message), self.assertRaisesRegex(inspector.InspectionError, message):
+                    inspector.validate_signed_codesign(
+                        bundle, selected_verify, selected_display, app, profile,
+                        selected_certificates, selected_expectations, now=now,
+                    )
+
+    def test_effective_and_profile_entitlements_are_exact_and_authorized(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary) / "Runner.app"
+            bundle.mkdir()
+            expectations, verify, display, app, profile, certificates, now = signed_fixture(bundle)
+
+            changed_app = copy.deepcopy(app)
+            changed_app["unexpected-capability"] = True
+            with self.assertRaisesRegex(inspector.InspectionError, "Effective app entitlements"):
+                inspector.validate_signed_codesign(
+                    bundle, verify, display, changed_app, profile, certificates, expectations, now=now,
+                )
+
+            changed_profile = copy.deepcopy(profile)
+            changed_profile["Entitlements"]["keychain-access-groups"] = ["TEAM123456.com.example.other"]
+            changed_expectations = expectations._replace(
+                profile_entitlements=copy.deepcopy(changed_profile["Entitlements"]),
+            )
+            with self.assertRaisesRegex(inspector.InspectionError, "does not authorize"):
+                inspector.validate_signed_codesign(
+                    bundle, verify, display, app, changed_profile, certificates,
+                    changed_expectations, now=now,
+                )
+
+    def test_profile_certificate_distribution_and_validity_are_enforced(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary) / "Runner.app"
+            bundle.mkdir()
+            expectations, verify, display, app, profile, certificates, now = signed_fixture(bundle)
+
+            wrong_certificate = copy.deepcopy(profile)
+            wrong_certificate["DeveloperCertificates"] = [b"other"]
+            with self.assertRaisesRegex(inspector.InspectionError, "absent from the provisioning profile"):
+                inspector.validate_signed_codesign(
+                    bundle, verify, display, app, wrong_certificate, certificates,
+                    expectations, now=now,
+                )
+
+            with self.assertRaisesRegex(inspector.InspectionError, "distribution class"):
+                inspector.validate_signed_codesign(
+                    bundle, verify, display, app, profile, certificates,
+                    expectations._replace(distribution_class="app-store"), now=now,
+                )
+
+            expired = copy.deepcopy(profile)
+            expired["ExpirationDate"] = now
+            with self.assertRaisesRegex(inspector.InspectionError, "not currently valid"):
+                inspector.validate_signed_codesign(
+                    bundle, verify, display, app, expired, certificates, expectations, now=now,
+                )
+
+    def test_unexpected_signature_container_or_profile_location_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary) / "Runner.app"
+            bundle.mkdir()
+            expectations, verify, display, app, profile, certificates, now = signed_fixture(bundle)
+            (bundle / "Unexpected.framework/_CodeSignature").mkdir(parents=True)
+            with self.assertRaisesRegex(inspector.InspectionError, "signature container set"):
+                inspector.validate_signed_codesign(
+                    bundle, verify, display, app, profile, certificates, expectations, now=now,
+                )
+
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary) / "Runner.app"
+            bundle.mkdir()
+            expectations, verify, display, app, profile, certificates, now = signed_fixture(bundle)
+            nested = bundle / "Frameworks/App.framework/embedded.mobileprovision"
+            nested.write_bytes(b"unexpected")
+            with self.assertRaisesRegex(inspector.InspectionError, "exactly one root"):
+                inspector.validate_signed_codesign(
+                    bundle, verify, display, app, profile, certificates, expectations, now=now,
+                )
+
+    def test_malformed_public_expectations_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary) / "Runner.app"
+            bundle.mkdir()
+            expectations, *_ = signed_fixture(bundle)
+            cases = (
+                expectations._replace(bundle_identifier="com.example.other"),
+                expectations._replace(team_identifier=""),
+                expectations._replace(application_identifier="com.chainapsis.seal"),
+                expectations._replace(signing_authority=""),
+                expectations._replace(signing_certificate_sha256="00"),
+                expectations._replace(app_entitlements={}),
+                expectations._replace(profile_entitlements={}),
+            )
+            for candidate in cases:
+                with self.subTest(candidate=candidate), self.assertRaises(inspector.InspectionError):
+                    candidate.validate()
+
+
+class SignedCliPolicyTests(unittest.TestCase):
+    def test_signed_mode_requires_every_public_expectation(self) -> None:
+        result = subprocess.run(
+            ["python3", str(SCRIPT), "--mode", "signed"],
+            cwd=inspector.ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("signed mode requires", result.stderr)
+        self.assertIn("--expected-profile-entitlements", result.stderr)
+
+    def test_unsigned_mode_rejects_silently_ignored_signed_expectations(self) -> None:
+        result = subprocess.run(
+            [
+                "python3", str(SCRIPT),
+                "--expected-bundle-identifier", "com.chainapsis.seal",
+            ],
+            cwd=inspector.ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("require --mode signed", result.stderr)
 
 
 class LinkagePolicyTests(unittest.TestCase):

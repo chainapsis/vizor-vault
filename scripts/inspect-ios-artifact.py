@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect one unsigned iOS Release bundle without widening its evidence claim."""
+"""Inspect one unsigned or expectation-bound signed iOS Release bundle."""
 
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ from pathlib import Path
 import plistlib
 import subprocess
 import sys
+import tempfile
+from typing import NamedTuple
 import uuid
 
 
@@ -25,6 +27,7 @@ def find_repository_root(script: Path) -> Path:
 ROOT = find_repository_root(Path(__file__))
 DEFAULT_BUNDLE = ROOT / "app/build/ios/iphoneos/Runner.app"
 DEFAULT_REPORT = ROOT / "artifacts/ios-artifact.json"
+PRODUCTION_BUNDLE_IDENTIFIER = "com.chainapsis.seal"
 MACHO_MAGIC = {
     bytes.fromhex(value)
     for value in (
@@ -154,6 +157,42 @@ def require(condition: bool, message: str) -> None:
         raise InspectionError(message)
 
 
+class SignedExpectations(NamedTuple):
+    bundle_identifier: str
+    team_identifier: str
+    application_identifier: str
+    signing_authority: str
+    signing_certificate_sha256: str
+    app_entitlements: dict
+    profile_entitlements: dict
+    distribution_class: str
+
+    def validate(self) -> None:
+        require(self.bundle_identifier == PRODUCTION_BUNDLE_IDENTIFIER,
+                "Signed expectation must name the production bundle identifier")
+        require(bool(self.team_identifier) and self.team_identifier.strip() == self.team_identifier,
+                "Expected Team ID must be a non-empty exact value")
+        require(bool(self.signing_authority) and self.signing_authority.strip() == self.signing_authority,
+                "Expected signing authority must be a non-empty exact value")
+        require(
+            len(self.signing_certificate_sha256) == 64
+            and all(character in "0123456789abcdef" for character in self.signing_certificate_sha256),
+            "Expected signing certificate SHA-256 must be 64 lowercase hexadecimal characters",
+        )
+        suffix = "." + self.bundle_identifier
+        require(
+            self.application_identifier.endswith(suffix)
+            and len(self.application_identifier) > len(suffix),
+            "Expected application identifier must contain an explicit App ID prefix and production bundle ID",
+        )
+        require(self.distribution_class in {"development", "ad-hoc", "app-store", "enterprise"},
+                "Unknown expected distribution class")
+        require(isinstance(self.app_entitlements, dict) and bool(self.app_entitlements),
+                "Expected app entitlements must be a non-empty dictionary")
+        require(isinstance(self.profile_entitlements, dict) and bool(self.profile_entitlements),
+                "Expected profile entitlements must be a non-empty dictionary")
+
+
 def sha256_bytes(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
@@ -170,8 +209,11 @@ def command(arguments: list[str], *, binary: bool = False) -> str | bytes:
     return subprocess.check_output(arguments, cwd=ROOT, text=not binary)
 
 
-def validate_info(info: dict) -> dict:
-    require(info.get("CFBundleIdentifier") == "com.chainapsis.seal", "Unexpected production bundle identifier")
+def validate_info(info: dict, expected_bundle_identifier: str = PRODUCTION_BUNDLE_IDENTIFIER) -> dict:
+    require(expected_bundle_identifier == PRODUCTION_BUNDLE_IDENTIFIER,
+            "Expected bundle identifier does not match the production policy")
+    require(info.get("CFBundleIdentifier") == expected_bundle_identifier,
+            "Unexpected production bundle identifier")
     require(info.get("CFBundleExecutable") == "Runner", "Unexpected bundle executable")
     require(info.get("CFBundlePackageType") == "APPL", "Unexpected bundle package type")
     require(info.get("CFBundleSupportedPlatforms") == ["iPhoneOS"], "Artifact is not an iPhoneOS application")
@@ -249,6 +291,183 @@ def validate_unsigned_codesign(
         "nestedSignatureLimit": (
             "Nested framework signature containers are inventory only; their presence does not establish "
             "signature validity or authenticity."
+        ),
+    }
+
+
+def _metadata_values(output: str, key: str) -> list[str]:
+    prefix = key + "="
+    return [line[len(prefix):] for line in output.splitlines() if line.startswith(prefix)]
+
+
+def _profile_distribution_class(profile: dict) -> str:
+    entitlements = profile.get("Entitlements")
+    require(isinstance(entitlements, dict), "Provisioning profile Entitlements is not a dictionary")
+    get_task_allow = entitlements.get("get-task-allow")
+    require(isinstance(get_task_allow, bool),
+            "Provisioning profile must explicitly declare boolean get-task-allow")
+    provisioned_devices = profile.get("ProvisionedDevices")
+    provisions_all_devices = profile.get("ProvisionsAllDevices", False)
+    require(provisioned_devices is None or (
+        isinstance(provisioned_devices, list)
+        and bool(provisioned_devices)
+        and all(isinstance(device, str) and device for device in provisioned_devices)
+    ), "ProvisionedDevices must be absent or a non-empty string list")
+    require(isinstance(provisions_all_devices, bool), "ProvisionsAllDevices must be boolean when present")
+    require(not (provisioned_devices is not None and provisions_all_devices),
+            "Provisioning profile cannot combine device and all-device distribution")
+    if get_task_allow:
+        require(provisioned_devices is not None and not provisions_all_devices,
+                "Development profile must enumerate devices")
+        return "development"
+    if provisioned_devices is not None:
+        return "ad-hoc"
+    if provisions_all_devices:
+        return "enterprise"
+    return "app-store"
+
+
+def _profile_date(value: object, label: str) -> dt.datetime:
+    require(isinstance(value, dt.datetime), f"Provisioning profile {label} is missing or invalid")
+    if value.tzinfo is None:
+        return value.replace(tzinfo=dt.timezone.utc)
+    return value.astimezone(dt.timezone.utc)
+
+
+def _authorized_entitlement(actual: object, allowed: object) -> bool:
+    if isinstance(actual, str) and isinstance(allowed, str):
+        return actual == allowed or (allowed.endswith("*") and actual.startswith(allowed[:-1]))
+    if isinstance(actual, list) and isinstance(allowed, list):
+        return all(any(_authorized_entitlement(item, candidate) for candidate in allowed) for item in actual)
+    if isinstance(actual, dict) and isinstance(allowed, dict):
+        return all(key in allowed and _authorized_entitlement(value, allowed[key])
+                   for key, value in actual.items())
+    return actual == allowed
+
+
+def _validate_entitlement_authorization(app_entitlements: dict, profile_entitlements: dict) -> None:
+    for key, value in app_entitlements.items():
+        require(key in profile_entitlements,
+                f"Effective app entitlement is absent from the provisioning profile: {key}")
+        require(_authorized_entitlement(value, profile_entitlements[key]),
+                f"Provisioning profile does not authorize effective app entitlement: {key}")
+
+
+def validate_signed_codesign(
+    bundle: Path,
+    verify_result: subprocess.CompletedProcess[str],
+    display_result: subprocess.CompletedProcess[str],
+    app_entitlements: dict,
+    profile: dict,
+    extracted_certificates: list[bytes],
+    expectations: SignedExpectations,
+    *,
+    now: dt.datetime | None = None,
+) -> dict:
+    expectations.validate()
+    require(verify_result.returncode == 0, "Signed bundle failed strict code-signature verification")
+    require(not verify_result.stdout.strip(), "Unexpected code-signature verification standard output")
+
+    identifiers = _metadata_values(display_result.stderr, "Identifier")
+    teams = _metadata_values(display_result.stderr, "TeamIdentifier")
+    authorities = _metadata_values(display_result.stderr, "Authority")
+    require(display_result.returncode == 0, "Signed bundle metadata could not be read")
+    require(identifiers == [expectations.bundle_identifier], "Code signature identifier does not match expectation")
+    require(teams == [expectations.team_identifier], "Code signature Team ID does not match expectation")
+    require(bool(authorities) and authorities[0] == expectations.signing_authority,
+            "Leaf signing authority does not match expectation")
+
+    require(bool(extracted_certificates), "Code signature contains no extractable signing certificate")
+    leaf_sha256 = sha256_bytes(extracted_certificates[0])
+    require(leaf_sha256 == expectations.signing_certificate_sha256,
+            "Leaf signing certificate SHA-256 does not match expectation")
+
+    signature_containers = {
+        str(path.relative_to(bundle))
+        for path in bundle.rglob("_CodeSignature")
+    }
+    require(
+        signature_containers == {
+            "_CodeSignature",
+            "Frameworks/App.framework/_CodeSignature",
+            "Frameworks/Flutter.framework/_CodeSignature",
+        },
+        "Signed bundle has an unexpected code-signature container set",
+    )
+    profiles = sorted(bundle.rglob("embedded.mobileprovision"))
+    require(profiles == [bundle / "embedded.mobileprovision"],
+            "Signed bundle must contain exactly one root embedded provisioning profile")
+
+    require(app_entitlements == expectations.app_entitlements,
+            "Effective app entitlements do not exactly match the public expectation")
+    profile_entitlements = profile.get("Entitlements")
+    require(profile_entitlements == expectations.profile_entitlements,
+            "Provisioning profile entitlements do not exactly match the public expectation")
+    require(app_entitlements.get("application-identifier") == expectations.application_identifier,
+            "Effective application identifier does not match expectation")
+    require(app_entitlements.get("com.apple.developer.team-identifier") == expectations.team_identifier,
+            "Effective entitlement Team ID does not match expectation")
+    require(profile_entitlements.get("com.apple.developer.team-identifier") == expectations.team_identifier,
+            "Provisioning profile entitlement Team ID does not match expectation")
+    _validate_entitlement_authorization(app_entitlements, profile_entitlements)
+
+    profile_teams = profile.get("TeamIdentifier")
+    require(profile_teams == [expectations.team_identifier],
+            "Provisioning profile TeamIdentifier does not exactly match expectation")
+    prefix = expectations.application_identifier.removesuffix("." + expectations.bundle_identifier)
+    profile_prefixes = profile.get("ApplicationIdentifierPrefix")
+    require(isinstance(profile_prefixes, list) and prefix in profile_prefixes,
+            "Provisioning profile does not contain the expected App ID prefix")
+
+    developer_certificates = profile.get("DeveloperCertificates")
+    require(isinstance(developer_certificates, list) and developer_certificates
+            and all(isinstance(certificate, bytes) for certificate in developer_certificates),
+            "Provisioning profile DeveloperCertificates is missing or invalid")
+    require(extracted_certificates[0] in developer_certificates,
+            "Leaf code-signing certificate is absent from the provisioning profile")
+
+    distribution_class = _profile_distribution_class(profile)
+    require(distribution_class == expectations.distribution_class,
+            "Provisioning profile distribution class does not match expectation")
+    effective_get_task_allow = app_entitlements.get("get-task-allow")
+    require(isinstance(effective_get_task_allow, bool),
+            "Effective app entitlements must explicitly declare boolean get-task-allow")
+    require(effective_get_task_allow == (distribution_class == "development"),
+            "Effective get-task-allow is inconsistent with the distribution class")
+
+    current = (now or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc)
+    created = _profile_date(profile.get("CreationDate"), "CreationDate")
+    expires = _profile_date(profile.get("ExpirationDate"), "ExpirationDate")
+    require(created <= current < expires, "Provisioning profile is not currently valid")
+    profile_uuid = profile.get("UUID")
+    profile_name = profile.get("Name")
+    require(isinstance(profile_uuid, str) and bool(profile_uuid), "Provisioning profile UUID is missing")
+    require(isinstance(profile_name, str) and bool(profile_name), "Provisioning profile Name is missing")
+
+    return {
+        "status": "signed",
+        "verification": "codesign --verify --deep --strict",
+        "identifier": identifiers[0],
+        "teamIdentifier": teams[0],
+        "authorities": authorities,
+        "leafCertificateSha256": leaf_sha256,
+        "expectedLeafAuthority": expectations.signing_authority,
+        "profile": {
+            "path": "embedded.mobileprovision",
+            "uuid": profile_uuid,
+            "name": profile_name,
+            "teamIdentifier": expectations.team_identifier,
+            "applicationIdentifierPrefix": prefix,
+            "distributionClass": distribution_class,
+            "creationDateUtc": created.isoformat(),
+            "expirationDateUtc": expires.isoformat(),
+            "developerCertificateSha256": sorted(sha256_bytes(value) for value in developer_certificates),
+        },
+        "effectiveEntitlementsSha256": sha256_bytes(plistlib.dumps(app_entitlements, sort_keys=True)),
+        "profileEntitlementsSha256": sha256_bytes(plistlib.dumps(profile_entitlements, sort_keys=True)),
+        "trustLimit": (
+            "Signature integrity, embedded-profile consistency and caller-supplied public pins were checked. "
+            "Profile decoding does not establish the official distribution source, current Apple trust or revocation state."
         ),
     }
 
@@ -349,17 +568,80 @@ def source_identity() -> dict:
         "stagedDiffSha256": sha256_bytes(staged),
         "workingSourceSha256": digest.hexdigest(),
         "workingSourceFileCount": count,
-        "bindingLimit": "This is the checkout observed at inspection. The unsigned app does not embed a source revision, so these hashes do not independently prove compile-source correspondence.",
+        "bindingLimit": "This is the checkout observed at inspection. The app does not embed a source revision, so these hashes do not independently prove compile-source correspondence.",
     }
 
 
-def collect_report(bundle: Path) -> dict:
+def load_expected_plist(path: Path, label: str) -> dict:
+    require(path.is_file() and not path.is_symlink(), f"{label} must be one regular plist file")
+    value = plistlib.loads(path.read_bytes())
+    require(isinstance(value, dict) and bool(value), f"{label} must contain a non-empty dictionary")
+    return value
+
+
+def collect_signed_evidence(bundle: Path, expectations: SignedExpectations) -> dict:
+    verify_result = subprocess.run(
+        ["codesign", "--verify", "--deep", "--strict", "--verbose=4", str(bundle)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    display_result = subprocess.run(
+        ["codesign", "--display", "--verbose=4", str(bundle)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    profile_path = bundle / "embedded.mobileprovision"
+    require(profile_path.is_file() and not profile_path.is_symlink(),
+            "Signed bundle is missing a regular root embedded provisioning profile")
+    profile = plistlib.loads(command(["security", "cms", "-D", "-i", str(profile_path)], binary=True))
+    require(isinstance(profile, dict), "Decoded provisioning profile is not a dictionary")
+    with tempfile.TemporaryDirectory(prefix="seal-ios-signature-") as temporary:
+        temporary_path = Path(temporary)
+        entitlement_path = temporary_path / "effective-entitlements.plist"
+        entitlement_result = subprocess.run(
+            ["codesign", "--display", "--entitlements", str(entitlement_path), str(bundle)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        require(entitlement_result.returncode == 0 and entitlement_path.is_file(),
+                "Effective app entitlements could not be extracted")
+        app_entitlements = plistlib.loads(entitlement_path.read_bytes())
+        require(isinstance(app_entitlements, dict), "Effective app entitlements are not a dictionary")
+
+        certificate_prefix = temporary_path / "certificate"
+        certificate_result = subprocess.run(
+            ["codesign", "--display", "--extract-certificates", str(certificate_prefix), str(bundle)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        require(certificate_result.returncode == 0, "Signing certificate chain could not be extracted")
+        certificates = [path.read_bytes() for path in sorted(temporary_path.glob("certificate*"))]
+
+    return validate_signed_codesign(
+        bundle,
+        verify_result,
+        display_result,
+        app_entitlements,
+        profile,
+        certificates,
+        expectations,
+    )
+
+
+def collect_report(bundle: Path, signed_expectations: SignedExpectations | None = None) -> dict:
     require(bundle.is_dir() and not bundle.is_symlink(), "Select one regular Runner.app bundle")
     binary = bundle / "Runner"
     info_path = bundle / "Info.plist"
     require(binary.is_file() and info_path.is_file(), "Runner binary or Info.plist is missing")
     info = plistlib.loads(info_path.read_bytes())
-    info_policy = validate_info(info)
+    info_policy = validate_info(
+        info,
+        signed_expectations.bundle_identifier if signed_expectations else PRODUCTION_BUNDLE_IDENTIFIER,
+    )
     require(not list(bundle.rglob("*seal_mobile*")), "Rust must link into one image")
     require(not (bundle / "seal-app-e2e").exists(), "Release must exclude app test fixtures")
 
@@ -400,16 +682,29 @@ def collect_report(bundle: Path) -> dict:
         require(sum(record["definedRustSymbols"][symbol] for record in image_records) == 1,
                 f"Artifact must define {symbol} in one image")
 
-    signature = subprocess.run(
-        ["codesign", "-d", "--verbose=4", str(bundle)],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-    )
-    signature_evidence = validate_unsigned_codesign(bundle, signature)
+    if signed_expectations is None:
+        signature = subprocess.run(
+            ["codesign", "-d", "--verbose=4", str(bundle)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        signature_evidence = validate_unsigned_codesign(bundle, signature)
+        limits = [
+            "Unsigned inspection does not inspect effective signed entitlements or an embedded provisioning profile.",
+            "System and Flutter linkage includes APIs that can perform networking. Linkage inspection does not establish API non-use or runtime network isolation.",
+            "This inspection does not establish OS radio state, physical privacy, custody, installation, backup, update, or distribution acceptance.",
+        ]
+    else:
+        signature_evidence = collect_signed_evidence(bundle, signed_expectations)
+        limits = [
+            signature_evidence["trustLimit"],
+            "System and Flutter linkage includes APIs that can perform networking. Linkage inspection does not establish API non-use or runtime network isolation.",
+            "Signed artifact inspection does not establish device installation, offline launch lifetime, physical privacy, custody, backup, update continuity, or distribution acceptance.",
+        ]
 
     return {
-        "schema": "seal.ios-artifact-inspection.v2",
+        "schema": "seal.ios-artifact-inspection.v3" if signed_expectations else "seal.ios-artifact-inspection.v2",
         "status": "pass",
         "inspectionId": str(uuid.uuid4()),
         "inspectedAtUtc": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -419,13 +714,9 @@ def collect_report(bundle: Path) -> dict:
         "linkage": validate_linkage(observed_linkage),
         "testCustodySymbolsAbsent": True,
         "testFixturesAbsent": True,
-        "signed": False,
+        "signed": signed_expectations is not None,
         "codeSignature": signature_evidence,
-        "limits": [
-            "Unsigned inspection does not inspect effective signed entitlements or an embedded provisioning profile.",
-            "System and Flutter linkage includes APIs that can perform networking. Linkage inspection does not establish API non-use or runtime network isolation.",
-            "This inspection does not establish OS radio state, physical privacy, custody, installation, backup, update, or distribution acceptance.",
-        ],
+        "limits": limits,
     }
 
 
@@ -451,16 +742,79 @@ def write_fresh_report(destination: Path, collector) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--mode", choices=("unsigned", "signed"), default="unsigned",
+        help="Unsigned inspection is the default; signed inspection requires every public identity expectation.",
+    )
     parser.add_argument("--bundle", type=Path, default=DEFAULT_BUNDLE)
     parser.add_argument("--report", type=Path, default=DEFAULT_REPORT)
+    parser.add_argument("--expected-bundle-identifier", help="Exact production CFBundleIdentifier.")
+    parser.add_argument("--expected-team-identifier", help="Exact public Apple Team ID.")
+    parser.add_argument("--expected-application-identifier", help="Exact effective application-identifier entitlement.")
+    parser.add_argument("--expected-signing-authority", help="Exact leaf Authority value reported by codesign.")
+    parser.add_argument(
+        "--expected-signing-certificate-sha256", type=str.lower,
+        help="Pinned SHA-256 of the public leaf signing certificate.",
+    )
+    parser.add_argument(
+        "--expected-app-entitlements", type=Path,
+        help="Public plist containing the exact expected effective app entitlements.",
+    )
+    parser.add_argument(
+        "--expected-profile-entitlements", type=Path,
+        help="Public plist containing the exact expected embedded-profile entitlements.",
+    )
+    parser.add_argument(
+        "--expected-distribution-class",
+        choices=("development", "ad-hoc", "app-store", "enterprise"),
+        help="Expected class derived from profile flags and device provisioning.",
+    )
     arguments = parser.parse_args()
+    signed_values = {
+        "--expected-bundle-identifier": arguments.expected_bundle_identifier,
+        "--expected-team-identifier": arguments.expected_team_identifier,
+        "--expected-application-identifier": arguments.expected_application_identifier,
+        "--expected-signing-authority": arguments.expected_signing_authority,
+        "--expected-signing-certificate-sha256": arguments.expected_signing_certificate_sha256,
+        "--expected-app-entitlements": arguments.expected_app_entitlements,
+        "--expected-profile-entitlements": arguments.expected_profile_entitlements,
+        "--expected-distribution-class": arguments.expected_distribution_class,
+    }
+    if arguments.mode == "signed":
+        missing = [name for name, value in signed_values.items() if value is None]
+        if missing:
+            parser.error("signed mode requires " + ", ".join(missing))
+    elif any(value is not None for value in signed_values.values()):
+        parser.error("signed-artifact expectations require --mode signed")
     try:
-        report = write_fresh_report(arguments.report.absolute(), lambda: collect_report(arguments.bundle.absolute()))
+        expectations = None
+        if arguments.mode == "signed":
+            expectations = SignedExpectations(
+                bundle_identifier=arguments.expected_bundle_identifier,
+                team_identifier=arguments.expected_team_identifier,
+                application_identifier=arguments.expected_application_identifier,
+                signing_authority=arguments.expected_signing_authority,
+                signing_certificate_sha256=arguments.expected_signing_certificate_sha256,
+                app_entitlements=load_expected_plist(
+                    arguments.expected_app_entitlements.absolute(),
+                    "Expected app entitlements",
+                ),
+                profile_entitlements=load_expected_plist(
+                    arguments.expected_profile_entitlements.absolute(),
+                    "Expected profile entitlements",
+                ),
+                distribution_class=arguments.expected_distribution_class,
+            )
+            expectations.validate()
+        report = write_fresh_report(
+            arguments.report.absolute(),
+            lambda: collect_report(arguments.bundle.absolute(), expectations),
+        )
     except (InspectionError, OSError, ValueError, KeyError, plistlib.InvalidFileException, subprocess.SubprocessError) as error:
-        print(f"iOS unsigned artifact inspection failed: {error}", file=sys.stderr)
+        print(f"iOS {arguments.mode} artifact inspection failed: {error}", file=sys.stderr)
         return 1
     print(
-        "iOS unsigned artifact passed: production plist boundary, exact Mach-O/linkage set, "
+        f"iOS {arguments.mode} artifact passed: production plist boundary, exact Mach-O/linkage set, "
         f"test exclusion, source snapshot and bundle {report['bundle']['treeSha256']}."
     )
     return 0
