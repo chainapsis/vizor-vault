@@ -1,0 +1,491 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/account_service.dart';
+import 'package:seal/data/native_service.dart';
+import 'package:seal/data/shared_spend_service.dart';
+
+final _review = jsonDecode(
+  File('test/fixtures/spend_v2_review.json').readAsStringSync(),
+) as Map<String, dynamic>;
+
+const _id = 'abababababababababababababababababababababababababababababababab';
+const _other =
+    'cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd';
+const _handle =
+    'efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef';
+const _display =
+    '1212121212121212121212121212121212121212121212121212121212121212';
+
+Map<String, dynamic> _binding({String? accountCommitment}) => {
+  'handle': _handle,
+  'requestId': _review['request_id'],
+  'requestDigest': _review['request_digest'],
+  'accountCommitment': accountCommitment ?? _review['account_commitment'],
+  'reviewHash': _review['review_hash'],
+  'effectHash': _review['effect_hash'],
+  'shieldedSighash': _review['shielded_sighash'],
+};
+
+Map<String, dynamic> _event(String phase, Map<String, dynamic> result) => {
+  'version': 1,
+  'kind': 'sharedSpend',
+  'id': _id,
+  'phase': phase,
+  'result': result,
+};
+
+Matcher _failure(String code) => throwsA(
+  isA<NativeFailure>().having((failure) => failure.code, 'code', code),
+);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('com.chainapsis.seal/native');
+  const codec = StandardMethodCodec();
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  Future<void> emit(String method, Object? arguments) =>
+      messenger.handlePlatformMessage(
+        channel.name,
+        codec.encodeMethodCall(MethodCall(method, arguments)),
+        (_) {},
+      );
+
+  test(
+    'uses exact frozen method arguments and accepts exact replies',
+    () async {
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return switch (call.method) {
+          'startSigningScan' => {
+            'version': 1,
+            'id': _id,
+            'handle': _handle,
+            'phase': 'scanning',
+            'remainingMs': 119999,
+          },
+          'acknowledgeSigningScanHidden' => {
+            'version': 1,
+            'id': _id,
+            'phase': 'reviewing',
+          },
+          'finishSharedSpend' => {
+            'version': 1,
+            'id': _id,
+            'phase': 'response',
+            'displayId': _display,
+            'frameCount': 2,
+            'remainingMs': 120000,
+          },
+          'sharedSpendResponseFrame' => {
+            'version': 1,
+            'id': _id,
+            'displayId': _display,
+            'index': 1,
+            'count': 2,
+            'size': 21,
+            'modules': '0' * (21 * 21),
+          },
+          'cancelSigningScan' => {'version': 1, 'id': _id, 'status': 'revoked'},
+          'acknowledgeSharedSpendHidden' => {
+            'version': 1,
+            'id': _id,
+            'status': 'closed',
+          },
+          _ => throw StateError('Unexpected method'),
+        };
+      });
+      final service = PlatformSharedSpendService();
+      final binding = SharedSpendBinding.fromNative(_binding());
+
+      final session = await service.start(_id);
+      expect(session.id, _id);
+      expect(session.handle, _handle);
+      expect(session.remainingMs, 119999);
+      await service.acknowledgeScanHidden(_id);
+      final response = await service.finish(_id, binding);
+      expect(response.displayId, _display);
+      expect(response.frameCount, 2);
+      final frame = await service.responseFrame(_id, response, 1);
+      expect(frame.index, 1);
+      expect(frame.count, 2);
+      expect(frame.frame.size, 21);
+      frame.close();
+      expect(frame.frame.isDark(0, 0), isFalse);
+      await service.cancel(_id);
+      await service.acknowledgeHidden(_id);
+      await service.acknowledgeHidden(_id, displayId: _display);
+
+      expect(calls.map((call) => call.method), [
+        'startSigningScan',
+        'acknowledgeSigningScanHidden',
+        'finishSharedSpend',
+        'sharedSpendResponseFrame',
+        'cancelSigningScan',
+        'acknowledgeSharedSpendHidden',
+        'acknowledgeSharedSpendHidden',
+      ]);
+      expect(calls[0].arguments, {'version': 1, 'id': _id});
+      expect(calls[2].arguments, {
+        'version': 1,
+        'id': _id,
+        'binding': _binding(),
+      });
+      expect(calls[3].arguments, {
+        'version': 1,
+        'id': _id,
+        'displayId': _display,
+        'index': 1,
+      });
+      expect(calls[5].arguments, {'version': 1, 'id': _id, 'displayId': null});
+      expect(calls[6].arguments, {
+        'version': 1,
+        'id': _id,
+        'displayId': _display,
+      });
+    },
+  );
+
+  test('rejects wrong owner and replay frame metadata', () async {
+    var reply = <String, dynamic>{
+      'version': 1,
+      'id': _id,
+      'phase': 'response',
+      'displayId': _display,
+      'frameCount': 2,
+      'remainingMs': 1,
+    };
+    var calls = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls++;
+      if (call.method == 'finishSharedSpend') return reply;
+      return <String, dynamic>{
+        'version': 1,
+        'id': _id,
+        'displayId': _display,
+        'index': 0,
+        'count': 2,
+        'size': 21,
+        'modules': '0' * 441,
+      };
+    });
+    final service = PlatformSharedSpendService();
+    final binding = SharedSpendBinding.fromNative(_binding());
+    final response = await service.finish(_id, binding);
+    final before = calls;
+    await expectLater(
+      service.responseFrame(_other, response, 0),
+      _failure('invalid_shared_spend_frame'),
+    );
+    await expectLater(
+      service.responseFrame(_id, response, 2),
+      _failure('invalid_shared_spend_frame'),
+    );
+    expect(calls, before);
+
+    for (final mutation in <void Function(Map<String, dynamic>)>[
+      (value) => value['id'] = _other,
+      (value) => value['displayId'] = _other,
+      (value) => value['index'] = 1,
+      (value) => value['count'] = 1,
+      (value) => value['extra'] = false,
+    ]) {
+      final frameReply = <String, dynamic>{
+        'version': 1,
+        'id': _id,
+        'displayId': _display,
+        'index': 0,
+        'count': 2,
+        'size': 21,
+        'modules': '0' * 441,
+      };
+      mutation(frameReply);
+      messenger.setMockMethodCallHandler(channel, (_) async => frameReply);
+      await expectLater(
+        service.responseFrame(_id, response, 0),
+        _failure('invalid_shared_spend_frame'),
+      );
+    }
+
+    reply = {...reply, 'id': _other};
+    messenger.setMockMethodCallHandler(channel, (_) async => reply);
+    await expectLater(
+      service.finish(_id, binding),
+      _failure('invalid_shared_spend_response'),
+    );
+  });
+
+  test('preserves stable frame and closure error envelopes', () async {
+    final service = PlatformSharedSpendService();
+    final binding = SharedSpendBinding.fromNative(_binding());
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'finishSharedSpend') {
+        return {
+          'version': 1,
+          'id': _id,
+          'phase': 'response',
+          'displayId': _display,
+          'frameCount': 1,
+          'remainingMs': 1,
+        };
+      }
+      if (call.method == 'sharedSpendResponseFrame') {
+        return _event('error', {'code': 'expired'});
+      }
+      if (call.method == 'acknowledgeSharedSpendHidden') {
+        return _event('error', {'code': 'storage'});
+      }
+      throw StateError('Unexpected method');
+    });
+
+    final response = await service.finish(_id, binding);
+    await expectLater(
+      service.responseFrame(_id, response, 0),
+      _failure('expired'),
+    );
+    await expectLater(
+      service.acknowledgeHidden(_id, displayId: _display),
+      _failure('storage'),
+    );
+  });
+
+  test(
+    'multiplexes shared events without replacing privacy revocations',
+    () async {
+      final service = PlatformSharedSpendService();
+      final events = <SharedSpendEvent>[];
+      final accounts = <String>[];
+      final subscriptions = [
+        service.events.listen(events.add),
+        PlatformAccountService().privacyRevocations.listen(accounts.add),
+      ];
+
+      await emit('privacyRevoked', {
+        'version': 1,
+        'kind': 'account',
+        'id': _other,
+      });
+      await emit(
+        'sharedSpendEvent',
+        _event('scanProgress', {
+          'uniqueFragments': 2,
+          'expectedFragments': 3,
+          'remainingMs': 1000,
+        }),
+      );
+      await emit(
+        'sharedSpendEvent',
+        _event('scanReady', {'handle': _handle, 'remainingMs': 300000}),
+      );
+
+      expect(accounts, [_other]);
+      expect(events, hasLength(2));
+      expect(events.first, isA<SharedSpendScanProgress>());
+      expect((events.first as SharedSpendScanProgress).uniqueFragments, 2);
+      expect(events.last, isA<SharedSpendScanReady>());
+      expect((events.last as SharedSpendScanReady).handle, _handle);
+      for (final subscription in subscriptions) {
+        await subscription.cancel();
+      }
+    },
+  );
+
+  test('decodes only exact review bindings and bounded review JSON', () {
+    final ready = SharedSpendEvent.fromNative(
+      _event('review', {
+        'binding': _binding(),
+        'review': _review,
+        'remainingMs': 299999,
+      }),
+    );
+    expect(ready, isA<SharedSpendReviewReady>());
+    final review = ready as SharedSpendReviewReady;
+    expect(review.binding.handle, _handle);
+    expect(review.review.review.externalDebitZat, 210000);
+    expect(review.remainingMs, 299999);
+
+    final foreignAccount = (_review['account_commitment'] as String)
+        .replaceFirst(RegExp('^.'), '0');
+    expect(
+      () => SharedSpendEvent.fromNative(
+        _event('review', {
+          'binding': _binding(accountCommitment: foreignAccount),
+          'review': _review,
+          'remainingMs': 1,
+        }),
+      ),
+      _failure('invalid_shared_spend_event'),
+    );
+    expect(
+      () => SharedSpendEvent.fromNative(
+        _event('review', {
+          'binding': _binding(),
+          'review': {'padding': 'x' * (128 * 1024)},
+          'remainingMs': 1,
+        }),
+      ),
+      _failure('invalid_shared_spend_event'),
+    );
+  });
+
+  test('rejects unknown event shapes and exposes only stable error codes', () {
+    final revoked = SharedSpendEvent.fromNative(
+      _event('revoked', <String, dynamic>{}),
+    );
+    expect(revoked, isA<SharedSpendRevoked>());
+    expect(revoked.id, _id);
+
+    final validError = SharedSpendEvent.fromNative(
+      _event('error', {'code': 'expired'}),
+    );
+    expect(validError, isA<SharedSpendError>());
+    final error = validError as SharedSpendError;
+    expect(error.code, 'expired');
+    expect(error.failure.code, 'expired');
+
+    for (final invalid in <Object?>[
+      null,
+      {
+        ..._event('scanReady', {'handle': _handle, 'remainingMs': 1}),
+        'x': 0,
+      },
+      _event('scanReady', {'handle': _handle, 'remainingMs': 300001}),
+      _event('scanReady', {'handle': _handle, 'remainingMs': 0}),
+      _event('scanReady', {'handle': _handle.toUpperCase(), 'remainingMs': 1}),
+      _event('scanProgress', {
+        'uniqueFragments': 1,
+        'expectedFragments': 2,
+        'remainingMs': 1,
+        'extra': false,
+      }),
+      _event('revoked', {'code': 'cancelled'}),
+      _event('error', {'code': 'provider_message'}),
+      _event('error', {'code': 'expired', 'detail': _review['outputs']}),
+    ]) {
+      expect(
+        () => SharedSpendEvent.fromNative(invalid),
+        _failure('invalid_shared_spend_event'),
+      );
+    }
+  });
+
+  test('validates every method reply field and bounded integer', () async {
+    final service = PlatformSharedSpendService();
+    final variants = <Map<String, dynamic>>[
+      {
+        'version': 1,
+        'id': _other,
+        'handle': _handle,
+        'phase': 'scanning',
+        'remainingMs': 1,
+      },
+      {
+        'version': 1,
+        'id': _id,
+        'handle': _handle.toUpperCase(),
+        'phase': 'scanning',
+        'remainingMs': 1,
+      },
+      {
+        'version': 1,
+        'id': _id,
+        'handle': _handle,
+        'phase': 'scanReady',
+        'remainingMs': 1,
+      },
+      {
+        'version': 1,
+        'id': _id,
+        'handle': _handle,
+        'phase': 'scanning',
+        'remainingMs': 300001,
+      },
+      {
+        'version': 1,
+        'id': _id,
+        'handle': _handle,
+        'phase': 'scanning',
+        'remainingMs': 1,
+        'extra': false,
+      },
+    ];
+    for (final reply in variants) {
+      messenger.setMockMethodCallHandler(channel, (_) async => reply);
+      await expectLater(
+        service.start(_id),
+        _failure('invalid_shared_spend_session'),
+      );
+    }
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => _event('error', {'code': 'camera_permission'}),
+    );
+    await expectLater(service.start(_id), _failure('camera_permission'));
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => _event('error', {'code': 'private-provider-detail'}),
+    );
+    await expectLater(
+      service.start(_id),
+      _failure('invalid_shared_spend_event'),
+    );
+  });
+
+  test(
+    'maps only native stable platform codes without provider details',
+    () async {
+      final service = PlatformSharedSpendService();
+      for (final (native, expected) in const [
+        ('vault_inactive', 'inactive'),
+        ('vault_busy', 'busy'),
+        ('vault_cancelled', 'cancelled'),
+        ('vault_expired', 'expired'),
+        ('vault_denied', 'denied'),
+        ('vault_unavailable', 'unavailable'),
+        ('vault_missing', 'missing'),
+        ('vault_corrupt', 'corrupt'),
+        ('vault_custody_missing', 'custody_missing'),
+        ('vault_custody_corrupt', 'custody_corrupt'),
+        ('vault_adoption_required', 'adoption_required'),
+        ('vault_adoption_incomplete', 'adoption_incomplete'),
+        ('vault_adoption_uncertain', 'adoption_uncertain'),
+        ('vault_adoption_not_required', 'adoption_not_required'),
+        ('vault_storage', 'storage'),
+        ('vault_native', 'native'),
+        ('vault_camera_permission', 'camera_permission'),
+        ('vault_network_mismatch', 'network_mismatch'),
+      ]) {
+        messenger.setMockMethodCallHandler(
+          channel,
+          (_) => throw PlatformException(
+            code: native,
+            message: 'private provider detail must not cross the adapter',
+          ),
+        );
+        await expectLater(service.start(_id), _failure(expected));
+      }
+
+      for (final unknown in ['invalid_argument', 'vault_provider_detail']) {
+        messenger.setMockMethodCallHandler(
+          channel,
+          (_) => throw PlatformException(
+            code: unknown,
+            message: _review.toString(),
+          ),
+        );
+        await expectLater(
+          service.start(_id),
+          _failure('shared_spend_unavailable'),
+        );
+      }
+    },
+  );
+}

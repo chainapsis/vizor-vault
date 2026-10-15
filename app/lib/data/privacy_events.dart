@@ -48,16 +48,22 @@ class PrivacyRevocation {
 class PlatformPrivacyEvents {
   PlatformPrivacyEvents._() {
     _channel.setMethodCallHandler((call) async {
-      if (call.method != 'privacyRevoked') return;
-      final event = PrivacyRevocation.parse(call.arguments);
-      if (event != null) _events.add(event);
+      if (call.method == 'privacyRevoked') {
+        final event = PrivacyRevocation.parse(call.arguments);
+        if (event != null) _events.add(event);
+      } else if (call.method == 'sharedSpendEvent') {
+        _sharedSpendEvents.add(call.arguments);
+      }
     });
   }
   static final instance = PlatformPrivacyEvents._();
   static const _channel = MethodChannel('com.chainapsis.seal/native');
   final _events = StreamController<PrivacyRevocation>.broadcast(sync: true);
+  final _sharedSpendEvents = StreamController<Object?>.broadcast(sync: true);
 
   Stream<String> forOperation(PrivateOperation kind) => _events.stream
       .where((event) => event.kind == kind)
       .map((event) => event.id);
+
+  Stream<Object?> get sharedSpendEvents => _sharedSpendEvents.stream;
 }

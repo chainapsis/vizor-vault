@@ -1,0 +1,602 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+
+import 'native_service.dart';
+import 'native_spend_review.dart';
+import 'privacy_events.dart';
+import 'qr_frame.dart';
+
+const _maximumReviewJsonBytes = 128 * 1024;
+// Current native phase grants are scan 120s, review 300s, authorization 120s,
+// and response 120s (Phase ABI 84c58fd). A future QR budget needs a new frozen
+// contract rather than silently widening this parser.
+const _maximumRemainingMs = 300000;
+const _bindingKeys = {
+  'handle',
+  'requestId',
+  'requestDigest',
+  'accountCommitment',
+  'reviewHash',
+  'effectHash',
+  'shieldedSighash',
+};
+const _stableErrorCodes = {
+  'inactive',
+  'busy',
+  'cancelled',
+  'expired',
+  'denied',
+  'unavailable',
+  'already_exists',
+  'missing',
+  'corrupt',
+  'custody_missing',
+  'custody_corrupt',
+  'adoption_required',
+  'adoption_incomplete',
+  'adoption_uncertain',
+  'adoption_not_required',
+  'storage',
+  'native',
+  'camera_permission',
+  'network_mismatch',
+};
+
+final class SharedSpendBinding {
+  factory SharedSpendBinding.fromNative(Object? value) {
+    try {
+      final map = _exactMap(value, _bindingKeys);
+      final handle = _hex64(map['handle']);
+      final requestId = _hex64(map['requestId']);
+      final requestDigest = _hex64(map['requestDigest']);
+      final accountCommitment = _hex64(map['accountCommitment']);
+      final reviewHash = _hex64(map['reviewHash']);
+      final effectHash = _hex64(map['effectHash']);
+      final shieldedSighash = _hex64(map['shieldedSighash']);
+      return SharedSpendBinding._(
+        handle: handle,
+        requestId: requestId,
+        requestDigest: requestDigest,
+        accountCommitment: accountCommitment,
+        reviewHash: reviewHash,
+        effectHash: effectHash,
+        shieldedSighash: shieldedSighash,
+        identity: NativeSpendReviewIdentity(
+          requestId: _decodeHex(requestId),
+          requestDigest: _decodeHex(requestDigest),
+          accountCommitment: _decodeHex(accountCommitment),
+          reviewHash: _decodeHex(reviewHash),
+          effectHash: _decodeHex(effectHash),
+          shieldedSighash: _decodeHex(shieldedSighash),
+        ),
+      );
+    } catch (_) {
+      throw const NativeFailure('invalid_shared_spend_binding');
+    }
+  }
+
+  const SharedSpendBinding._({
+    required this.handle,
+    required this.requestId,
+    required this.requestDigest,
+    required this.accountCommitment,
+    required this.reviewHash,
+    required this.effectHash,
+    required this.shieldedSighash,
+    required this.identity,
+  });
+
+  final String handle;
+  final String requestId;
+  final String requestDigest;
+  final String accountCommitment;
+  final String reviewHash;
+  final String effectHash;
+  final String shieldedSighash;
+  final NativeSpendReviewIdentity identity;
+
+  Map<String, String> toChannelValue() => {
+    'handle': handle,
+    'requestId': requestId,
+    'requestDigest': requestDigest,
+    'accountCommitment': accountCommitment,
+    'reviewHash': reviewHash,
+    'effectHash': effectHash,
+    'shieldedSighash': shieldedSighash,
+  };
+}
+
+final class SharedSpendScanSession {
+  const SharedSpendScanSession._({
+    required this.id,
+    required this.handle,
+    required this.remainingMs,
+  });
+  final String id;
+  final String handle;
+  final int remainingMs;
+}
+
+final class SharedSpendResponse {
+  const SharedSpendResponse._({
+    required this.id,
+    required this.displayId,
+    required this.frameCount,
+    required this.remainingMs,
+  });
+  final String id;
+  final String displayId;
+  final int frameCount;
+  final int remainingMs;
+}
+
+final class SharedSpendResponseFrame {
+  const SharedSpendResponseFrame._({
+    required this.id,
+    required this.displayId,
+    required this.index,
+    required this.count,
+    required this.frame,
+  });
+  final String id;
+  final String displayId;
+  final int index;
+  final int count;
+  final QrFrame frame;
+
+  void close() => frame.close();
+}
+
+sealed class SharedSpendEvent {
+  const SharedSpendEvent(this.id);
+  final String id;
+
+  static SharedSpendEvent fromNative(Object? value) {
+    try {
+      final envelope = _exactMap(value, const {
+        'version',
+        'kind',
+        'id',
+        'phase',
+        'result',
+      });
+      if (envelope['version'] is! int ||
+          envelope['version'] != 1 ||
+          envelope['kind'] != 'sharedSpend') {
+        throw const FormatException();
+      }
+      final id = _hex64(envelope['id']);
+      final result = envelope['result'];
+      return switch (envelope['phase']) {
+        'scanProgress' => _scanProgress(id, result),
+        'scanReady' => _scanReady(id, result),
+        'review' => _reviewReady(id, result),
+        'revoked' => _revoked(id, result),
+        'error' => _error(id, result),
+        _ => throw const FormatException(),
+      };
+    } catch (failure) {
+      if (failure is NativeFailure &&
+          _stableErrorCodes.contains(failure.code)) {
+        rethrow;
+      }
+      throw const NativeFailure('invalid_shared_spend_event');
+    }
+  }
+}
+
+final class SharedSpendScanProgress extends SharedSpendEvent {
+  const SharedSpendScanProgress._(
+    super.id, {
+    required this.uniqueFragments,
+    required this.expectedFragments,
+    required this.remainingMs,
+  });
+  final int uniqueFragments;
+  final int expectedFragments;
+  final int remainingMs;
+}
+
+final class SharedSpendScanReady extends SharedSpendEvent {
+  const SharedSpendScanReady._(
+    super.id, {
+    required this.handle,
+    required this.remainingMs,
+  });
+  final String handle;
+  final int remainingMs;
+}
+
+final class SharedSpendReviewReady extends SharedSpendEvent {
+  const SharedSpendReviewReady._(
+    super.id, {
+    required this.binding,
+    required this.review,
+    required this.remainingMs,
+  });
+  final SharedSpendBinding binding;
+  final NativeSpendReview review;
+  final int remainingMs;
+}
+
+final class SharedSpendRevoked extends SharedSpendEvent {
+  const SharedSpendRevoked._(super.id);
+}
+
+final class SharedSpendError extends SharedSpendEvent {
+  const SharedSpendError._(super.id, this.failure);
+  final NativeFailure failure;
+  String get code => failure.code;
+}
+
+abstract interface class SharedSpendService {
+  Stream<SharedSpendEvent> get events;
+  Future<SharedSpendScanSession> start(String id);
+  Future<void> acknowledgeScanHidden(String id);
+  Future<SharedSpendResponse> finish(String id, SharedSpendBinding binding);
+  Future<SharedSpendResponseFrame> responseFrame(
+    String id,
+    SharedSpendResponse response,
+    int index,
+  );
+  Future<void> cancel(String id);
+  Future<void> acknowledgeHidden(String id, {String? displayId});
+}
+
+final class PlatformSharedSpendService implements SharedSpendService {
+  PlatformSharedSpendService()
+    : _privacy = PlatformPrivacyEvents.instance,
+      _channel = const MethodChannel('com.chainapsis.seal/native');
+
+  final PlatformPrivacyEvents _privacy;
+  final MethodChannel _channel;
+
+  @override
+  Stream<SharedSpendEvent> get events =>
+      _privacy.sharedSpendEvents.map(SharedSpendEvent.fromNative);
+
+  @override
+  Future<SharedSpendScanSession> start(String id) async {
+    _requireId(id, 'invalid_shared_spend_session');
+    final value = await _invoke('startSigningScan', {'version': 1, 'id': id});
+    _throwMethodError(value, id);
+    final reply = _reply(value, const {
+      'version',
+      'id',
+      'handle',
+      'phase',
+      'remainingMs',
+    }, 'invalid_shared_spend_session');
+    if (reply['version'] is! int ||
+        reply['version'] != 1 ||
+        reply['id'] != id ||
+        reply['phase'] != 'scanning') {
+      throw const NativeFailure('invalid_shared_spend_session');
+    }
+    return SharedSpendScanSession._(
+      id: id,
+      handle: _requireHex(reply['handle'], 'invalid_shared_spend_session'),
+      remainingMs: _requireRemaining(
+        reply['remainingMs'],
+        'invalid_shared_spend_session',
+      ),
+    );
+  }
+
+  @override
+  Future<void> acknowledgeScanHidden(String id) async {
+    _requireId(id, 'shared_spend_cleanup');
+    final value = await _invoke('acknowledgeSigningScanHidden', {
+      'version': 1,
+      'id': id,
+    });
+    _throwMethodError(value, id);
+    final reply = _reply(value, const {
+      'version',
+      'id',
+      'phase',
+    }, 'shared_spend_cleanup');
+    if (reply['version'] is! int ||
+        reply['version'] != 1 ||
+        reply['id'] != id ||
+        reply['phase'] != 'reviewing') {
+      throw const NativeFailure('shared_spend_cleanup');
+    }
+  }
+
+  @override
+  Future<SharedSpendResponse> finish(
+    String id,
+    SharedSpendBinding binding,
+  ) async {
+    _requireId(id, 'invalid_shared_spend_response');
+    final value = await _invoke('finishSharedSpend', {
+      'version': 1,
+      'id': id,
+      'binding': binding.toChannelValue(),
+    });
+    _throwMethodError(value, id);
+    final reply = _reply(value, const {
+      'version',
+      'id',
+      'phase',
+      'displayId',
+      'frameCount',
+      'remainingMs',
+    }, 'invalid_shared_spend_response');
+    final frameCount = reply['frameCount'];
+    if (reply['version'] is! int ||
+        reply['version'] != 1 ||
+        reply['id'] != id ||
+        reply['phase'] != 'response' ||
+        frameCount is! int ||
+        frameCount < 1 ||
+        frameCount > 12) {
+      throw const NativeFailure('invalid_shared_spend_response');
+    }
+    return SharedSpendResponse._(
+      id: id,
+      displayId: _requireHex(
+        reply['displayId'],
+        'invalid_shared_spend_response',
+      ),
+      frameCount: frameCount,
+      remainingMs: _requireRemaining(
+        reply['remainingMs'],
+        'invalid_shared_spend_response',
+      ),
+    );
+  }
+
+  @override
+  Future<SharedSpendResponseFrame> responseFrame(
+    String id,
+    SharedSpendResponse response,
+    int index,
+  ) async {
+    _requireId(id, 'invalid_shared_spend_frame');
+    if (response.id != id || index < 0 || index >= response.frameCount) {
+      throw const NativeFailure('invalid_shared_spend_frame');
+    }
+    final value = await _invoke('sharedSpendResponseFrame', {
+      'version': 1,
+      'id': id,
+      'displayId': response.displayId,
+      'index': index,
+    });
+    _throwMethodError(value, id);
+    final reply = _reply(value, const {
+      'version',
+      'id',
+      'displayId',
+      'index',
+      'count',
+      'size',
+      'modules',
+    }, 'invalid_shared_spend_frame');
+    if (reply['version'] is! int ||
+        reply['version'] != 1 ||
+        reply['id'] != id ||
+        reply['displayId'] != response.displayId ||
+        reply['index'] is! int ||
+        reply['index'] != index ||
+        reply['count'] is! int ||
+        reply['count'] != response.frameCount) {
+      throw const NativeFailure('invalid_shared_spend_frame');
+    }
+    try {
+      return SharedSpendResponseFrame._(
+        id: id,
+        displayId: response.displayId,
+        index: index,
+        count: response.frameCount,
+        frame: QrFrame.fromNative({
+          'size': reply['size'],
+          'modules': reply['modules'],
+        }),
+      );
+    } catch (_) {
+      throw const NativeFailure('invalid_shared_spend_frame');
+    }
+  }
+
+  @override
+  Future<void> cancel(String id) => _close(
+    'cancelSigningScan',
+    id,
+    displayId: null,
+    statuses: const {'revoked', 'absent'},
+    includeDisplay: false,
+  );
+
+  @override
+  Future<void> acknowledgeHidden(String id, {String? displayId}) async {
+    if (displayId != null && !isPrivateOperationId(displayId)) {
+      throw const NativeFailure('shared_spend_cleanup');
+    }
+    await _close(
+      'acknowledgeSharedSpendHidden',
+      id,
+      displayId: displayId,
+      statuses: const {'closed', 'absent'},
+      includeDisplay: true,
+    );
+  }
+
+  Future<void> _close(
+    String method,
+    String id, {
+    required String? displayId,
+    required Set<String> statuses,
+    required bool includeDisplay,
+  }) async {
+    _requireId(id, 'shared_spend_cleanup');
+    final value = await _invoke(method, {
+      'version': 1,
+      'id': id,
+      if (includeDisplay) 'displayId': displayId,
+    });
+    _throwMethodError(value, id);
+    final reply = _reply(value, const {
+      'version',
+      'id',
+      'status',
+    }, 'shared_spend_cleanup');
+    if (reply['version'] is! int ||
+        reply['version'] != 1 ||
+        reply['id'] != id ||
+        !statuses.contains(reply['status'])) {
+      throw const NativeFailure('shared_spend_cleanup');
+    }
+  }
+
+  Future<Map<dynamic, dynamic>?> _invoke(
+    String method,
+    Map<String, dynamic> arguments,
+  ) async {
+    try {
+      return await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        method,
+        arguments,
+      );
+    } on PlatformException catch (failure) {
+      final code = _platformErrorCode(failure.code);
+      throw NativeFailure(code ?? 'shared_spend_unavailable');
+    } catch (failure) {
+      if (failure is NativeFailure) rethrow;
+      throw const NativeFailure('shared_spend_unavailable');
+    }
+  }
+}
+
+SharedSpendScanProgress _scanProgress(String id, Object? value) {
+  final result = _exactMap(value, const {
+    'uniqueFragments',
+    'expectedFragments',
+    'remainingMs',
+  });
+  final unique = result['uniqueFragments'];
+  final expected = result['expectedFragments'];
+  if (unique is! int ||
+      unique < 1 ||
+      unique > 256 ||
+      expected is! int ||
+      expected < 1 ||
+      expected > 128) {
+    throw const FormatException();
+  }
+  return SharedSpendScanProgress._(
+    id,
+    uniqueFragments: unique,
+    expectedFragments: expected,
+    remainingMs: _remaining(result['remainingMs']),
+  );
+}
+
+SharedSpendScanReady _scanReady(String id, Object? value) {
+  final result = _exactMap(value, const {'handle', 'remainingMs'});
+  return SharedSpendScanReady._(
+    id,
+    handle: _hex64(result['handle']),
+    remainingMs: _remaining(result['remainingMs']),
+  );
+}
+
+SharedSpendReviewReady _reviewReady(String id, Object? value) {
+  final result = _exactMap(value, const {'binding', 'review', 'remainingMs'});
+  final binding = SharedSpendBinding.fromNative(result['binding']);
+  final source = jsonEncode(result['review']);
+  if (utf8.encode(source).length > _maximumReviewJsonBytes) {
+    throw const FormatException();
+  }
+  return SharedSpendReviewReady._(
+    id,
+    binding: binding,
+    review: NativeSpendReview.decodeJson(source, identity: binding.identity),
+    remainingMs: _remaining(result['remainingMs']),
+  );
+}
+
+SharedSpendError _error(String id, Object? value) {
+  final result = _exactMap(value, const {'code'});
+  final code = result['code'];
+  if (code is! String || !_stableErrorCodes.contains(code)) {
+    throw const FormatException();
+  }
+  return SharedSpendError._(id, NativeFailure(code));
+}
+
+SharedSpendRevoked _revoked(String id, Object? value) {
+  _exactMap(value, const <String>{});
+  return SharedSpendRevoked._(id);
+}
+
+void _throwMethodError(Object? value, String id) {
+  if (value is! Map || value['phase'] != 'error') return;
+  final event = SharedSpendEvent.fromNative(value);
+  if (event is! SharedSpendError || event.id != id) {
+    throw const NativeFailure('invalid_shared_spend_response');
+  }
+  throw NativeFailure(event.code);
+}
+
+Map<String, dynamic> _reply(Object? value, Set<String> keys, String code) {
+  try {
+    return _exactMap(value, keys);
+  } catch (_) {
+    throw NativeFailure(code);
+  }
+}
+
+Map<String, dynamic> _exactMap(Object? value, Set<String> keys) {
+  if (value is! Map ||
+      value.length != keys.length ||
+      value.keys.any((key) => key is! String || !keys.contains(key))) {
+    throw const FormatException();
+  }
+  return Map<String, dynamic>.from(value);
+}
+
+void _requireId(String id, String code) {
+  if (!isPrivateOperationId(id)) throw NativeFailure(code);
+}
+
+String _requireHex(Object? value, String code) {
+  try {
+    return _hex64(value);
+  } catch (_) {
+    throw NativeFailure(code);
+  }
+}
+
+int _requireRemaining(Object? value, String code) {
+  try {
+    return _remaining(value);
+  } catch (_) {
+    throw NativeFailure(code);
+  }
+}
+
+String _hex64(Object? value) {
+  if (!isPrivateOperationId(value)) throw const FormatException();
+  return value as String;
+}
+
+List<int> _decodeHex(String value) => [
+  for (var index = 0; index < value.length; index += 2)
+    int.parse(value.substring(index, index + 2), radix: 16),
+];
+
+int _remaining(Object? value) {
+  if (value is! int || value <= 0 || value > _maximumRemainingMs) {
+    throw const FormatException();
+  }
+  return value;
+}
+
+String? _platformErrorCode(String value) {
+  if (!value.startsWith('vault_')) return null;
+  final code = value.substring('vault_'.length);
+  return _stableErrorCodes.contains(code) ? code : null;
+}
