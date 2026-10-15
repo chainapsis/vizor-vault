@@ -10,7 +10,11 @@ use std::{
 };
 
 use orchard::{Note, keys::Scope, note::ExtractedNoteCommitment, value::NoteValue};
+#[cfg(feature = "native-vault")]
+use pczt::roles::signer::{Signer, SpendAuthSignature, extract_orchard_spend_auth_signatures};
 use pczt::{Pczt, roles::verifier::Verifier};
+#[cfg(feature = "native-vault")]
+use seal_protocol::ActionSignature;
 use seal_protocol::{
     AccountPairingEnvelopeV1, Message, PoolId, RequestId, ReviewContextCapabilities,
     ReviewContextCommitment, SaplingReviewContextV1,
@@ -36,6 +40,8 @@ const NODE_DOMAIN: &[u8] = b"zcash-offline-signer/whole-operation-node/test-v1";
 const LINK_DOMAIN: &[u8] = b"zcash-offline-signer/whole-operation-link/test-v1";
 const OPERATION_DOMAIN: &[u8] = b"zcash-offline-signer/whole-operation-review/test-v1";
 const SCHEDULED_OPERATION_DOMAIN: &[u8] = b"zcash-offline-signer/whole-operation-schedule/test-v1";
+#[cfg(feature = "native-vault")]
+const SIGNED_OPERATION_DOMAIN: &[u8] = b"zcash-offline-signer/whole-operation-signed/test-v1";
 // Pinned producer policy at source commit 633ef3f: Standard90Minutes on
 // testnet retains ZIP318_TRANSFER_MAX_DELAY_BLOCKS.
 const PRODUCER_MAX_SCHEDULE_GAP_BLOCKS: u32 = 576;
@@ -259,6 +265,91 @@ enum ProjectionError {
     InvalidSchedule,
     KeylessCandidate,
     Overflow,
+}
+
+#[cfg(feature = "native-vault")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SignedOperationNode {
+    node_id: [u8; 32],
+    request_digest: [u8; 32],
+    review_hash: [u8; 32],
+    effect_hash: [u8; 32],
+    shielded_sighash: [u8; 32],
+    signatures: Vec<ActionSignature>,
+}
+
+#[cfg(feature = "native-vault")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SignedWholeOperation {
+    /// This test prototype deliberately uses the approved digest as its opaque
+    /// operation identity. There is no caller-selected or host-authored ID.
+    operation_id: [u8; 32],
+    nodes: Vec<SignedOperationNode>,
+    response_digest: [u8; 32],
+}
+
+#[cfg(feature = "native-vault")]
+#[derive(Debug, PartialEq, Eq)]
+enum OperationSigningError {
+    Projection(ProjectionError),
+    ApprovalMismatch,
+    LeaseMismatch,
+    EntropyUnavailable,
+    PairingMismatch,
+    NodeBinding,
+    SignatureSet,
+    SignatureInvalid,
+    ResponseBounds,
+    InjectedFault,
+}
+
+#[cfg(feature = "native-vault")]
+struct ProtectedTestSeed {
+    bytes: zeroize::Zeroizing<Vec<u8>>,
+    drop_observer: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+}
+
+#[cfg(feature = "native-vault")]
+impl ProtectedTestSeed {
+    fn new(
+        bytes: Vec<u8>,
+        drop_observer: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+    ) -> Self {
+        Self {
+            bytes: zeroize::Zeroizing::new(bytes),
+            drop_observer,
+        }
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        self.bytes.as_slice()
+    }
+}
+
+#[cfg(feature = "native-vault")]
+impl Drop for ProtectedTestSeed {
+    fn drop(&mut self) {
+        if let Some(observer) = &self.drop_observer {
+            observer.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+#[cfg(feature = "native-vault")]
+struct TestOperationLease(zeroize::Zeroizing<[u8; 32]>);
+
+#[cfg(feature = "native-vault")]
+struct WholeOperationSigningOwner {
+    evidence: ApprovedFixtureEvidence,
+    frozen: ScheduleValidatedProjection,
+    lease: TestOperationLease,
+}
+
+#[cfg(feature = "native-vault")]
+#[derive(Clone, Copy)]
+enum TestSigningFault {
+    BeforeNode(usize),
+    AfterNode(usize),
 }
 
 /// Models protected test custody without exposing seed bytes to the projection.
@@ -616,9 +707,12 @@ fn project_graph(graph_name: &str) -> Result<OperationProjection, ProjectionErro
     assemble_projection(nodes, custody.context())
 }
 
+#[derive(Clone)]
 struct ApprovedFixtureEvidence {
     account: AccountContext,
     review_context_commitment: ReviewContextCommitment,
+    #[cfg(feature = "native-vault")]
+    pairing_bytes: Vec<u8>,
     candidate: KeylessOperationCandidate,
     projected: Vec<([u8; 32], ProjectedNode)>,
 }
@@ -787,6 +881,8 @@ fn load_approved_fixture(
     Ok(ApprovedFixtureEvidence {
         account,
         review_context_commitment,
+        #[cfg(feature = "native-vault")]
+        pairing_bytes,
         candidate,
         projected,
     })
@@ -1453,6 +1549,316 @@ fn hash_operation(review: GraphReviewParts<'_>) -> [u8; 32] {
         hash.update([selector.pool as u8]);
         hash.update(selector.action_index.to_be_bytes());
         hash.update(selector.nullifier);
+    }
+    hash.finalize().into()
+}
+
+#[cfg(feature = "native-vault")]
+fn begin_whole_operation_signing(
+    evidence: ApprovedFixtureEvidence,
+    observed_approval_digest: [u8; 32],
+) -> Result<([u8; 32], WholeOperationSigningOwner), OperationSigningError> {
+    let frozen =
+        finalize_approved_schedule(evidence.clone()).map_err(OperationSigningError::Projection)?;
+    if frozen.approval_digest != observed_approval_digest {
+        return Err(OperationSigningError::ApprovalMismatch);
+    }
+    let mut lease_bytes = [0; 32];
+    for _ in 0..3 {
+        getrandom::fill(&mut lease_bytes).map_err(|_| OperationSigningError::EntropyUnavailable)?;
+        if lease_bytes != [0; 32] {
+            let lease = TestOperationLease(zeroize::Zeroizing::new(lease_bytes));
+            return Ok((
+                lease_bytes,
+                WholeOperationSigningOwner {
+                    evidence,
+                    frozen,
+                    lease,
+                },
+            ));
+        }
+    }
+    Err(OperationSigningError::EntropyUnavailable)
+}
+
+#[cfg(feature = "native-vault")]
+impl WholeOperationSigningOwner {
+    fn finish(
+        self,
+        lease: &[u8; 32],
+        seed: ProtectedTestSeed,
+    ) -> Result<SignedWholeOperation, OperationSigningError> {
+        self.finish_with_fault(lease, seed, None)
+    }
+
+    fn finish_with_fault(
+        self,
+        lease: &[u8; 32],
+        seed: ProtectedTestSeed,
+        fault: Option<TestSigningFault>,
+    ) -> Result<SignedWholeOperation, OperationSigningError> {
+        let WholeOperationSigningOwner {
+            mut evidence,
+            frozen,
+            lease: expected_lease,
+        } = self;
+        if &*expected_lease.0 != lease {
+            return Err(OperationSigningError::LeaseMismatch);
+        }
+
+        let (fresh_account, fresh_context) =
+            authenticated_pairing_context(&evidence.pairing_bytes, seed.as_slice())
+                .map_err(|_| OperationSigningError::PairingMismatch)?;
+        evidence.account = fresh_account;
+        evidence.review_context_commitment = fresh_context;
+        let rebuilt = finalize_approved_schedule(evidence.clone())
+            .map_err(OperationSigningError::Projection)?;
+        if rebuilt != frozen {
+            return Err(OperationSigningError::ApprovalMismatch);
+        }
+
+        let projected_by_node = evidence
+            .projected
+            .iter()
+            .map(|(provisional, node)| (node.node_id, (*provisional, node)))
+            .collect::<BTreeMap<_, _>>();
+        if projected_by_node.len() != frozen.graph.nodes.len() {
+            return Err(OperationSigningError::NodeBinding);
+        }
+        let candidate_by_provisional = evidence
+            .candidate
+            .nodes
+            .iter()
+            .map(|node| (node.provisional_identity, node))
+            .collect::<BTreeMap<_, _>>();
+
+        let expected_signature_count = frozen
+            .graph
+            .nodes
+            .iter()
+            .try_fold(0usize, |total, node| total.checked_add(node.required.len()))
+            .ok_or(OperationSigningError::ResponseBounds)?;
+        if expected_signature_count > frozen.resources.aggregate_actions as usize {
+            return Err(OperationSigningError::ResponseBounds);
+        }
+        let max_response_bytes = (frozen.resources.node_count as usize)
+            .checked_mul(32 * 5)
+            .and_then(|value| {
+                value.checked_add((frozen.resources.aggregate_actions as usize).checked_mul(69)?)
+            })
+            .ok_or(OperationSigningError::ResponseBounds)?;
+        let exact_response_bytes = frozen
+            .graph
+            .nodes
+            .len()
+            .checked_mul(32 * 5)
+            .and_then(|value| value.checked_add(expected_signature_count.checked_mul(69)?))
+            .ok_or(OperationSigningError::ResponseBounds)?;
+        if exact_response_bytes > max_response_bytes {
+            return Err(OperationSigningError::ResponseBounds);
+        }
+
+        let mut nodes = Vec::new();
+        nodes
+            .try_reserve_exact(frozen.graph.nodes.len())
+            .map_err(|_| OperationSigningError::ResponseBounds)?;
+        for (index, graph_node) in frozen.graph.nodes.iter().enumerate() {
+            if matches!(fault, Some(TestSigningFault::BeforeNode(target)) if target == index) {
+                return Err(OperationSigningError::InjectedFault);
+            }
+            let (provisional, projected) = projected_by_node
+                .get(&graph_node.node_id)
+                .ok_or(OperationSigningError::NodeBinding)?;
+            let candidate = candidate_by_provisional
+                .get(provisional)
+                .ok_or(OperationSigningError::NodeBinding)?;
+            if projected.effecting_txid != graph_node.effect_hash
+                || projected.shielded_sighash != graph_node.shielded_sighash
+                || projected.required != graph_node.required
+            {
+                return Err(OperationSigningError::NodeBinding);
+            }
+            let request = seal_protocol::SigningRequest::new(
+                RequestId::new(frozen.correlation_id),
+                frozen.graph.network,
+                evidence.account.account_commitment(),
+                candidate.pczt.clone(),
+            )
+            .map_err(|_| OperationSigningError::NodeBinding)?;
+            let validated = validate_spend_v2(
+                SpendPolicyV2::provisional(frozen.graph.network),
+                &request,
+                &evidence.account,
+                SpendScopeV2::Single,
+            )
+            .map_err(|_| OperationSigningError::NodeBinding)?;
+            if validated.effect_hash() != &graph_node.effect_hash
+                || validated.shielded_sighash() != &graph_node.shielded_sighash
+                || validated.required_signatures() != graph_node.required
+            {
+                return Err(OperationSigningError::NodeBinding);
+            }
+            let signed =
+                crate::spend_v2::sign_validated_operation_node_for_test(validated, seed.as_slice())
+                    .map_err(|_| OperationSigningError::SignatureInvalid)?;
+            if signed.effect_hash != graph_node.effect_hash
+                || signed.shielded_sighash != graph_node.shielded_sighash
+                || signed.required != graph_node.required
+            {
+                return Err(OperationSigningError::NodeBinding);
+            }
+            verify_node_signature_set(&candidate.pczt, &graph_node.required, &signed.signatures)?;
+            nodes.push(SignedOperationNode {
+                node_id: graph_node.node_id,
+                request_digest: signed.request_digest,
+                review_hash: signed.review_hash,
+                effect_hash: signed.effect_hash,
+                shielded_sighash: signed.shielded_sighash,
+                signatures: signed.signatures,
+            });
+            if matches!(fault, Some(TestSigningFault::AfterNode(target)) if target == index) {
+                return Err(OperationSigningError::InjectedFault);
+            }
+        }
+
+        let response_digest = hash_signed_operation(frozen.approval_digest, &nodes);
+        Ok(SignedWholeOperation {
+            operation_id: frozen.approval_digest,
+            nodes,
+            response_digest,
+        })
+    }
+}
+
+#[cfg(feature = "native-vault")]
+fn verify_node_signature_set(
+    pczt_bytes: &[u8],
+    required: &[SignatureLocationV2],
+    signatures: &[ActionSignature],
+) -> Result<(), OperationSigningError> {
+    let expected = required
+        .iter()
+        .map(|location| {
+            let pool = match location.pool {
+                ReviewPoolV2::Orchard => PoolId::Orchard,
+                ReviewPoolV2::Ironwood => PoolId::Ironwood,
+                ReviewPoolV2::Transparent | ReviewPoolV2::Sapling => {
+                    return Err(OperationSigningError::SignatureSet);
+                }
+            };
+            Ok((pool as u8, location.action_index))
+        })
+        .collect::<Result<BTreeSet<_>, OperationSigningError>>()?;
+    if expected.len() != required.len() {
+        return Err(OperationSigningError::SignatureSet);
+    }
+    let actual = signatures
+        .iter()
+        .map(|signature| (signature.pool as u8, signature.action_index))
+        .collect::<BTreeSet<_>>();
+    if actual.len() != signatures.len() || actual != expected {
+        return Err(OperationSigningError::SignatureSet);
+    }
+
+    let mut pczt = Pczt::parse(pczt_bytes).map_err(|_| OperationSigningError::SignatureInvalid)?;
+    pczt.resolve_fields()
+        .map_err(|_| OperationSigningError::SignatureInvalid)?;
+    let baseline = extract_orchard_spend_auth_signatures(&pczt);
+    let baseline_locations = baseline
+        .iter()
+        .map(|signature| {
+            (
+                match signature.value_pool() {
+                    orchard::ValuePool::Orchard => PoolId::Orchard as u8,
+                    orchard::ValuePool::Ironwood => PoolId::Ironwood as u8,
+                },
+                signature.action_index() as u32,
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    if baseline_locations.len() != baseline.len() || !baseline_locations.is_disjoint(&expected) {
+        return Err(OperationSigningError::SignatureSet);
+    }
+    let mut signer = Signer::new(pczt).map_err(|_| OperationSigningError::SignatureInvalid)?;
+    for signature in signatures {
+        let value_pool = match signature.pool {
+            PoolId::Orchard => orchard::ValuePool::Orchard,
+            PoolId::Ironwood => orchard::ValuePool::Ironwood,
+            PoolId::Transparent | PoolId::Sapling => {
+                return Err(OperationSigningError::SignatureSet);
+            }
+        };
+        let signature = SpendAuthSignature::from_parts(
+            value_pool,
+            usize::try_from(signature.action_index)
+                .map_err(|_| OperationSigningError::SignatureSet)?,
+            signature.signature,
+        );
+        signer
+            .apply_orchard_spend_auth_signature(&signature)
+            .map_err(|_| OperationSigningError::SignatureInvalid)?;
+    }
+    let extracted = extract_orchard_spend_auth_signatures(&signer.finish());
+    let expected_final = baseline
+        .iter()
+        .map(|signature| {
+            (
+                match signature.value_pool() {
+                    orchard::ValuePool::Orchard => PoolId::Orchard as u8,
+                    orchard::ValuePool::Ironwood => PoolId::Ironwood as u8,
+                },
+                signature.action_index() as u32,
+                *signature.signature(),
+            )
+        })
+        .chain(signatures.iter().map(|signature| {
+            (
+                signature.pool as u8,
+                signature.action_index,
+                signature.signature,
+            )
+        }))
+        .collect::<BTreeSet<_>>();
+    let actual_final = extracted
+        .iter()
+        .map(|signature| {
+            (
+                match signature.value_pool() {
+                    orchard::ValuePool::Orchard => PoolId::Orchard as u8,
+                    orchard::ValuePool::Ironwood => PoolId::Ironwood as u8,
+                },
+                signature.action_index() as u32,
+                *signature.signature(),
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    if expected_final.len() != baseline.len() + signatures.len()
+        || actual_final.len() != extracted.len()
+        || actual_final != expected_final
+    {
+        return Err(OperationSigningError::SignatureSet);
+    }
+    Ok(())
+}
+
+#[cfg(feature = "native-vault")]
+fn hash_signed_operation(operation_id: [u8; 32], nodes: &[SignedOperationNode]) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash.update(SIGNED_OPERATION_DOMAIN);
+    hash.update(operation_id);
+    hash.update((nodes.len() as u32).to_be_bytes());
+    for node in nodes {
+        hash.update(node.node_id);
+        hash.update(node.request_digest);
+        hash.update(node.review_hash);
+        hash.update(node.effect_hash);
+        hash.update(node.shielded_sighash);
+        hash.update((node.signatures.len() as u32).to_be_bytes());
+        for signature in &node.signatures {
+            hash.update([signature.pool as u8]);
+            hash.update(signature.action_index.to_be_bytes());
+            hash.update(signature.signature);
+        }
     }
     hash.finalize().into()
 }
@@ -2124,6 +2530,322 @@ fn approval_binds_execution_order_even_when_equal_offsets_can_be_permuted() {
     assert_ne!(baseline.schedule, permuted.schedule);
     assert_ne!(baseline.approval_digest, permuted.approval_digest);
     assert_eq!(baseline.graph, permuted.graph);
+}
+
+#[cfg(feature = "native-vault")]
+fn observed_approval(evidence: &ApprovedFixtureEvidence) -> [u8; 32] {
+    finalize_approved_schedule(evidence.clone())
+        .unwrap()
+        .approval_digest
+}
+
+#[cfg(feature = "native-vault")]
+fn protected_fixture_seed(
+    observer: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+) -> ProtectedTestSeed {
+    ProtectedTestSeed::new(FIXTURE_SEED.to_vec(), observer)
+}
+
+#[cfg(feature = "native-vault")]
+#[test]
+fn consumes_whole_operation_and_signs_all_actual_graphs_atomically() {
+    for fixture in ["direct-canonical", "consolidation", "fanout", "multi-stage"] {
+        let evidence = load_approved_fixture(fixture, &FIXTURE_SEED).unwrap();
+        let projection = finalize_approved_schedule(evidence.clone()).unwrap();
+        let (lease, owner) =
+            begin_whole_operation_signing(evidence, projection.approval_digest).unwrap();
+        let response = owner
+            .finish(&lease, protected_fixture_seed(None))
+            .unwrap_or_else(|error| panic!("{fixture}: {error:?}"));
+        assert_eq!(
+            response.operation_id, projection.approval_digest,
+            "{fixture}"
+        );
+        assert_eq!(
+            response.nodes.len(),
+            projection.graph.nodes.len(),
+            "{fixture}"
+        );
+        assert_eq!(
+            response
+                .nodes
+                .iter()
+                .map(|node| node.node_id)
+                .collect::<Vec<_>>(),
+            projection
+                .graph
+                .nodes
+                .iter()
+                .map(|node| node.node_id)
+                .collect::<Vec<_>>(),
+            "{fixture}"
+        );
+        assert_eq!(
+            response.response_digest,
+            hash_signed_operation(response.operation_id, &response.nodes),
+            "{fixture}"
+        );
+        for (signed, reviewed) in response.nodes.iter().zip(&projection.graph.nodes) {
+            assert_eq!(signed.effect_hash, reviewed.effect_hash, "{fixture}");
+            assert_eq!(
+                signed.shielded_sighash, reviewed.shielded_sighash,
+                "{fixture}"
+            );
+            assert_eq!(
+                signed.signatures.len(),
+                reviewed.required.len(),
+                "{fixture}"
+            );
+            assert_eq!(
+                signed
+                    .signatures
+                    .iter()
+                    .map(|signature| (signature.pool as u8, signature.action_index))
+                    .collect::<Vec<_>>(),
+                reviewed
+                    .required
+                    .iter()
+                    .map(|required| {
+                        (
+                            match required.pool {
+                                ReviewPoolV2::Orchard => PoolId::Orchard as u8,
+                                ReviewPoolV2::Ironwood => PoolId::Ironwood as u8,
+                                _ => unreachable!(),
+                            },
+                            required.action_index,
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+                "{fixture}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "native-vault")]
+#[test]
+fn verifies_orchard_and_ironwood_signatures_against_the_original_pczt() {
+    let pczt_bytes = fs::read(fixture_root().join("v6-both-input-pools/signer.pczt")).unwrap();
+    let account = AccountContext::from_synthetic_seed(NetworkId::Testnet, &FIXTURE_SEED).unwrap();
+    let request = seal_protocol::SigningRequest::new(
+        RequestId::new([0x91; 32]),
+        NetworkId::Testnet,
+        account.account_commitment(),
+        pczt_bytes.clone(),
+    )
+    .unwrap();
+    let validated = validate_spend_v2(
+        SpendPolicyV2::provisional(NetworkId::Testnet),
+        &request,
+        &account,
+        SpendScopeV2::Single,
+    )
+    .unwrap();
+    let zero_required = validated
+        .review()
+        .inputs
+        .iter()
+        .filter(|input| {
+            input.value_zat == 0
+                && input.authorization == crate::spend_v2::InputAuthorizationV2::Required
+        })
+        .map(|input| (input.pool, input.action_index))
+        .collect::<Vec<_>>();
+    let dummy = validated
+        .review()
+        .inputs
+        .iter()
+        .filter(|input| {
+            input.authorization == crate::spend_v2::InputAuthorizationV2::PreauthorizedDummy
+        })
+        .map(|input| (input.pool, input.action_index))
+        .collect::<Vec<_>>();
+    assert!(!zero_required.is_empty());
+    assert!(!dummy.is_empty());
+    assert!(zero_required.iter().all(|location| {
+        validated
+            .required_signatures()
+            .iter()
+            .any(|required| (required.pool, required.action_index) == *location)
+    }));
+    assert!(dummy.iter().all(|location| {
+        !validated
+            .required_signatures()
+            .iter()
+            .any(|required| (required.pool, required.action_index) == *location)
+    }));
+    let signed =
+        crate::spend_v2::sign_validated_operation_node_for_test(validated, &FIXTURE_SEED).unwrap();
+    assert!(
+        signed
+            .signatures
+            .iter()
+            .any(|item| item.pool == PoolId::Orchard)
+    );
+    assert!(
+        signed
+            .signatures
+            .iter()
+            .any(|item| item.pool == PoolId::Ironwood)
+    );
+    verify_node_signature_set(&pczt_bytes, &signed.required, &signed.signatures).unwrap();
+
+    let mut missing = signed.signatures.clone();
+    missing.pop();
+    assert_eq!(
+        verify_node_signature_set(&pczt_bytes, &signed.required, &missing),
+        Err(OperationSigningError::SignatureSet)
+    );
+    let mut duplicate = signed.signatures.clone();
+    duplicate.push(duplicate[0].clone());
+    assert_eq!(
+        verify_node_signature_set(&pczt_bytes, &signed.required, &duplicate),
+        Err(OperationSigningError::SignatureSet)
+    );
+    let mut wrong_location = signed.signatures.clone();
+    wrong_location[0].action_index = u32::MAX;
+    assert_eq!(
+        verify_node_signature_set(&pczt_bytes, &signed.required, &wrong_location),
+        Err(OperationSigningError::SignatureSet)
+    );
+    let mut wrong_pool = signed.signatures.clone();
+    wrong_pool[0].pool = match wrong_pool[0].pool {
+        PoolId::Orchard => PoolId::Ironwood,
+        PoolId::Ironwood => PoolId::Orchard,
+        _ => unreachable!(),
+    };
+    assert_eq!(
+        verify_node_signature_set(&pczt_bytes, &signed.required, &wrong_pool),
+        Err(OperationSigningError::SignatureSet)
+    );
+    let mut wrong_signature = signed.signatures.clone();
+    wrong_signature[0].signature[0] ^= 1;
+    assert_eq!(
+        verify_node_signature_set(&pczt_bytes, &signed.required, &wrong_signature),
+        Err(OperationSigningError::SignatureInvalid)
+    );
+}
+
+#[cfg(feature = "native-vault")]
+#[test]
+fn consumes_authority_on_wrong_lease_and_rejects_replay() {
+    let evidence = load_approved_fixture("direct-canonical", &FIXTURE_SEED).unwrap();
+    let approval = observed_approval(&evidence);
+    let (lease, owner) = begin_whole_operation_signing(evidence, approval).unwrap();
+    let mut owner_slot = Some(owner);
+    let consumed = owner_slot.take().unwrap();
+    let mut wrong = lease;
+    wrong[0] ^= 1;
+    assert_eq!(
+        consumed.finish(&wrong, protected_fixture_seed(None)),
+        Err(OperationSigningError::LeaseMismatch)
+    );
+    assert!(owner_slot.take().is_none());
+}
+
+#[cfg(feature = "native-vault")]
+#[test]
+fn rejects_approval_pairing_and_frozen_pczt_substitution() {
+    let evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
+    let approval = observed_approval(&evidence);
+    let mut wrong_approval = approval;
+    wrong_approval[0] ^= 1;
+    assert!(matches!(
+        begin_whole_operation_signing(evidence.clone(), wrong_approval),
+        Err(OperationSigningError::ApprovalMismatch)
+    ));
+
+    let (lease, owner) = begin_whole_operation_signing(evidence.clone(), approval).unwrap();
+    assert_eq!(
+        owner.finish(
+            &lease,
+            ProtectedTestSeed::new(vec![1; FIXTURE_SEED.len()], None)
+        ),
+        Err(OperationSigningError::PairingMismatch)
+    );
+
+    let (lease, mut owner) = begin_whole_operation_signing(evidence, approval).unwrap();
+    owner.evidence.candidate.nodes[0].pczt[0] ^= 1;
+    assert_eq!(
+        owner.finish(&lease, protected_fixture_seed(None)),
+        Err(OperationSigningError::Projection(
+            ProjectionError::KeylessCandidate
+        ))
+    );
+
+    let evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
+    let approval = observed_approval(&evidence);
+    let (lease, mut owner) = begin_whole_operation_signing(evidence.clone(), approval).unwrap();
+    owner.frozen.approval_digest[0] ^= 1;
+    assert_eq!(
+        owner.finish(&lease, protected_fixture_seed(None)),
+        Err(OperationSigningError::ApprovalMismatch)
+    );
+
+    let (lease, mut owner) = begin_whole_operation_signing(evidence.clone(), approval).unwrap();
+    owner.evidence.pairing_bytes[0] ^= 1;
+    assert_eq!(
+        owner.finish(&lease, protected_fixture_seed(None)),
+        Err(OperationSigningError::PairingMismatch)
+    );
+
+    let (lease, mut owner) = begin_whole_operation_signing(evidence.clone(), approval).unwrap();
+    let Message::AccountPairingEnvelopeV1(pairing) =
+        Message::decode(&owner.evidence.pairing_bytes).unwrap()
+    else {
+        unreachable!()
+    };
+    let foreign = AccountContext::from_synthetic_seed(NetworkId::Testnet, &[1; 32]).unwrap();
+    let foreign_context = SaplingReviewContextV1::new(
+        pairing.base_account.account_commitment,
+        foreign.sapling_fvk.unwrap().to_bytes(),
+        ReviewContextCapabilities::new(ReviewContextCapabilities::VERIFY_SAPLING_OUTPUTS_V1)
+            .unwrap(),
+    )
+    .unwrap();
+    owner.evidence.pairing_bytes = Message::AccountPairingEnvelopeV1(Box::new(
+        AccountPairingEnvelopeV1::new(pairing.base_account.clone(), Some(foreign_context)).unwrap(),
+    ))
+    .encode()
+    .unwrap();
+    assert_eq!(
+        owner.finish(&lease, protected_fixture_seed(None)),
+        Err(OperationSigningError::PairingMismatch)
+    );
+
+    let (lease, mut owner) = begin_whole_operation_signing(evidence, approval).unwrap();
+    owner.evidence.projected[0].1.required.clear();
+    assert_eq!(
+        owner.finish(&lease, protected_fixture_seed(None)),
+        Err(OperationSigningError::Projection(
+            ProjectionError::InvalidNodeBinding
+        ))
+    );
+}
+
+#[cfg(feature = "native-vault")]
+#[test]
+fn faults_before_or_after_any_node_return_no_partial_response_and_drop_seed() {
+    let evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
+    let approval = observed_approval(&evidence);
+    let last = evidence.candidate.nodes.len() - 1;
+    for fault in [
+        TestSigningFault::BeforeNode(0),
+        TestSigningFault::AfterNode(evidence.candidate.nodes.len() / 2),
+        TestSigningFault::AfterNode(last),
+    ] {
+        let observer = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (lease, owner) = begin_whole_operation_signing(evidence.clone(), approval).unwrap();
+        assert_eq!(
+            owner.finish_with_fault(
+                &lease,
+                protected_fixture_seed(Some(observer.clone())),
+                Some(fault),
+            ),
+            Err(OperationSigningError::InjectedFault)
+        );
+        assert_eq!(observer.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
 }
 
 fn projected_nodes(graph: &str, account: &AccountContext) -> Vec<ProjectedNode> {

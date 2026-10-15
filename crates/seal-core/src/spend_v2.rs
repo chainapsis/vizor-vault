@@ -1057,6 +1057,36 @@ fn sign_validated_spend_v2(
     })
 }
 
+/// Test-only bridge used by the whole-operation prototype. It deliberately
+/// returns no protocol response and grants no production signing authority.
+#[cfg(all(test, feature = "native-vault"))]
+pub(crate) struct OperationNodeSignaturesForTest {
+    pub(crate) request_digest: [u8; 32],
+    pub(crate) review_hash: [u8; 32],
+    pub(crate) effect_hash: [u8; 32],
+    pub(crate) shielded_sighash: [u8; 32],
+    pub(crate) required: Vec<SignatureLocationV2>,
+    pub(crate) signatures: Vec<ActionSignature>,
+}
+
+#[cfg(all(test, feature = "native-vault"))]
+pub(crate) fn sign_validated_operation_node_for_test(
+    validated: ValidatedSpendV2,
+    seed: &[u8],
+) -> Result<OperationNodeSignaturesForTest, SpendError> {
+    let effect_hash = *validated.effect_hash();
+    let shielded_sighash = *validated.shielded_sighash();
+    let signed = sign_validated_spend_v2(validated, seed)?;
+    Ok(OperationNodeSignaturesForTest {
+        request_digest: *signed.request_digest.as_bytes(),
+        review_hash: *signed.review_hash.as_bytes(),
+        effect_hash,
+        shielded_sighash,
+        required: signed.required,
+        signatures: signed.signatures,
+    })
+}
+
 fn validate_global(policy: SpendPolicyV2, pczt: &Pczt) -> Result<(), SpendError> {
     let global = pczt.global();
     let version_ok = match *global.tx_version() {
