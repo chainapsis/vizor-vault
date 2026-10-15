@@ -6,6 +6,7 @@ import 'scroll_affordance.dart';
 import 'haze_components.dart';
 import 'task_heading.dart';
 import 'vault_problem.dart';
+import 'unlock_help_screen.dart';
 
 /// Guidance does not retrieve keys, erase storage, replace a vault or reconnect
 /// the device. Ordinary device faults and possible word exposure stay distinct.
@@ -15,6 +16,9 @@ class RecoveryGuide extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (controller.recoveryTopic == RecoveryTopic.unlockHelp) {
+      return UnlockHelpScreen(controller: controller);
+    }
     final exposure = controller.recoveryTopic == RecoveryTopic.phraseExposure;
     final steps = exposure
         ? const [

@@ -1,0 +1,291 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/native_service.dart';
+import 'package:seal/data/vault_service.dart';
+import 'package:seal/ui/action_dock.dart';
+import 'package:seal/ui/app_controller.dart';
+import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/product_shell.dart';
+import 'package:seal/ui/seal_controller.dart';
+import 'package:seal/ui/vault_problem.dart';
+
+import 'support/custody_fakes.dart';
+import 'support/design_capture.dart';
+
+void main() {
+  setUpAll(loadCaptureFonts);
+
+  testWidgets(
+    'iOS interaction-required storage opens unlock help without protected work or removal',
+    (tester) async {
+      final rig = await _UnlockHelpRig.create();
+      addTearDown(rig.dispose);
+      await _pumpShell(tester, rig);
+
+      expect(find.text('Vault locked'), findsOneWidget);
+      expect(find.text('Trouble unlocking?'), findsOneWidget);
+      expect(find.text('Remove wallet from this phone'), findsNothing);
+      expect(rig.vault.authenticatedInspections, 0);
+      expect(rig.native.calls, isEmpty);
+
+      await tester.tap(find.text('Trouble unlocking?'));
+      await tester.pumpAndSettle();
+      expect(rig.app.stage, AppStage.recoveryGuide);
+      expect(rig.app.recoveryTopic, RecoveryTopic.unlockHelp);
+      expect(rig.app.canOpenRetirement, isFalse);
+      rig.app.openRetirement();
+      expect(rig.app.stage, AppStage.recoveryGuide);
+      expect(find.text('Trouble unlocking'), findsOneWidget);
+      expect(find.text('Unlock vault'), findsOneWidget);
+      expect(rig.vault.authenticatedInspections, 0);
+      expect(rig.native.calls, isEmpty);
+      expect(find.text('Remove wallet from this phone'), findsNothing);
+
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, -500));
+      await tester.pumpAndSettle();
+      expect(find.text('Recovery options'), findsOneWidget);
+      await tester.tap(find.text('Recovery options'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('restore this wallet with your recovery words'),
+        findsOneWidget,
+      );
+      expect(find.text('Remove wallet from this phone'), findsNothing);
+      expect(rig.vault.authenticatedInspections, 0);
+      expect(rig.native.calls, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'cancelled help retry stays on help with a neutral notice, then succeeds',
+    (tester) async {
+      var attempts = 0;
+      final rig = await _UnlockHelpRig.create(
+        onInspect: () async {
+          attempts++;
+          if (attempts <= 2) throw const NativeFailure('vault_cancelled');
+          return _lockedInventory;
+        },
+      );
+      addTearDown(rig.dispose);
+      await _pumpShell(tester, rig);
+
+      await tester.tap(find.text('Unlock vault'));
+      await tester.pumpAndSettle();
+      expect(rig.app.stage, AppStage.storageBlocked);
+      expect(
+        rig.app.storageProblem.kind,
+        VaultProblemKind.authenticationRequired,
+      );
+      expect(find.text('Vault locked'), findsOneWidget);
+      expect(find.textContaining('Storage inspection code:'), findsNothing);
+      expect(find.text('Trouble unlocking?'), findsOneWidget);
+      expect(find.text('Review recovery steps'), findsNothing);
+      expect(find.text('Remove wallet from this phone'), findsNothing);
+      expect(rig.vault.authenticatedInspections, 1);
+
+      await tester.tap(find.text('Trouble unlocking?'));
+      await tester.pumpAndSettle();
+      expect(rig.app.recoveryTopic, RecoveryTopic.unlockHelp);
+      await tester.tap(find.text('Unlock vault'));
+      await tester.pumpAndSettle();
+
+      expect(attempts, 2);
+      expect(rig.vault.authenticatedInspections, 2);
+      expect(rig.app.stage, AppStage.recoveryGuide);
+      expect(rig.app.recoveryTopic, RecoveryTopic.unlockHelp);
+      expect(find.text('Trouble unlocking'), findsOneWidget);
+      expect(find.text('Not unlocked. You can try again.'), findsOneWidget);
+      expect(find.text('Review recovery steps'), findsNothing);
+      expect(find.text('Remove wallet from this phone'), findsNothing);
+      expect(rig.native.calls, isEmpty);
+
+      await tester.tap(find.text('Unlock vault'));
+      await tester.pumpAndSettle();
+
+      expect(attempts, 3);
+      expect(rig.vault.authenticatedInspections, 3);
+      expect(rig.app.stage, AppStage.shell);
+      expect(find.text('Sign a payment'), findsOneWidget);
+      expect(find.text('Trouble unlocking'), findsNothing);
+      expect(find.text('Not unlocked. You can try again.'), findsNothing);
+      expect(rig.native.calls, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('storage failure during help retry opens fault recovery', (
+    tester,
+  ) async {
+    final rig = await _UnlockHelpRig.create(
+      openHelp: true,
+      onInspect: () async => throw const NativeFailure('vault_storage'),
+    );
+    addTearDown(rig.dispose);
+    await _pumpShell(tester, rig);
+
+    await tester.tap(find.text('Unlock vault'));
+    await tester.pumpAndSettle();
+
+    expect(rig.vault.authenticatedInspections, 1);
+    expect(rig.app.stage, AppStage.storageBlocked);
+    expect(rig.app.storageProblem.kind, VaultProblemKind.unavailable);
+    expect(find.text('Storage could not be checked'), findsOneWidget);
+    expect(find.text('Review recovery steps'), findsOneWidget);
+    expect(find.text('Trouble unlocking'), findsNothing);
+    expect(find.text('Not unlocked. You can try again.'), findsNothing);
+    expect(rig.native.calls, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Back returns to the locked screen without authentication', (
+    tester,
+  ) async {
+    final rig = await _UnlockHelpRig.create();
+    addTearDown(rig.dispose);
+    await _pumpShell(tester, rig);
+    await tester.tap(find.text('Trouble unlocking?'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(rig.app.stage, AppStage.storageBlocked);
+    expect(find.text('Vault locked'), findsOneWidget);
+    expect(find.text('Trouble unlocking?'), findsOneWidget);
+    expect(rig.vault.authenticatedInspections, 0);
+    expect(rig.native.calls, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final viewport in captureViewports) {
+    testWidgets(
+      'unlock help keeps its action fixed and scrollable at ${viewport.name}',
+      (tester) async {
+        configureCaptureViewport(tester, viewport);
+        final rig = await _UnlockHelpRig.create(openHelp: true);
+        addTearDown(rig.dispose);
+        final boundary = GlobalKey();
+        await _pumpShell(
+          tester,
+          rig,
+          brightness: viewport.brightness,
+          boundaryKey: boundary,
+        );
+
+        final action = find
+            .ancestor(
+              of: find.text('Unlock vault'),
+              matching: find.bySubtype<ButtonStyleButton>(),
+            )
+            .first;
+        expect(action.hitTestable(), findsOneWidget);
+        expect(
+          find.ancestor(of: action, matching: find.byType(HazeActionDock)),
+          findsOneWidget,
+        );
+        final before = tester.getRect(action);
+        expect(before.height, greaterThanOrEqualTo(56));
+        expect(viewport.size.height - before.bottom, lessThanOrEqualTo(72));
+
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'unlock-help',
+          viewport: viewport,
+          primaryControls: const ['Unlock vault', 'Back'],
+          evidence: const {
+            'fixture': 'public synthetic IOS-K03 storage observation',
+            'route': 'Vault locked -> Trouble unlocking',
+            'capturePosition': 'initial viewport',
+            'protectedCalls': 0,
+            'deviceValidated': false,
+          },
+        );
+        final scrollable = find.byType(Scrollable).first;
+        await tester.drag(scrollable, const Offset(0, -360));
+        await tester.pumpAndSettle();
+        expect(tester.getRect(action), before);
+        expect(action.hitTestable(), findsOneWidget);
+        expect(find.text('Remove wallet from this phone'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+}
+
+final _lockedInventory = VaultInventory.fromNative({
+  'version': 1,
+  'state': 'locked',
+  'profile': 'ios-keychain-user-presence',
+  'recoveryEligible': true,
+});
+
+VaultInventory _interactionRequiredInventory() => VaultInventory.fromNative({
+  'version': 1,
+  'state': 'unavailable',
+  'recoveryEligible': false,
+  'inspectionCode': 'IOS-K03',
+});
+
+final class _UnlockHelpRig {
+  _UnlockHelpRig._({required this.openHelp, this.onInspect})
+    : native = CustodyObservationNative(),
+      vault = MemoryVaultService(),
+      account = RecordingAccountService() {
+    signer = SealController(native);
+    vault.onInventory = () async => _interactionRequiredInventory();
+    vault.onInspect = onInspect;
+    app = AppController(signer, vaultService: vault, accountService: account);
+  }
+
+  static Future<_UnlockHelpRig> create({
+    bool openHelp = false,
+    Future<VaultInventory> Function()? onInspect,
+  }) async {
+    final rig = _UnlockHelpRig._(openHelp: openHelp, onInspect: onInspect);
+    await rig.app.refreshInventory();
+    expect(rig.app.stage, AppStage.storageBlocked);
+    expect(
+      rig.app.storageProblem.kind,
+      VaultProblemKind.authenticationRequired,
+    );
+    if (openHelp) {
+      rig.app.openRecoveryGuide(topic: RecoveryTopic.unlockHelp);
+      expect(rig.app.stage, AppStage.recoveryGuide);
+    }
+    return rig;
+  }
+
+  final bool openHelp;
+  final Future<VaultInventory> Function()? onInspect;
+  final CustodyObservationNative native;
+  final MemoryVaultService vault;
+  final RecordingAccountService account;
+  late final SealController signer;
+  late final AppController app;
+
+  Future<void> dispose() async {
+    app.dispose();
+    signer.dispose();
+    await account.privacy.close();
+  }
+}
+
+Future<void> _pumpShell(
+  WidgetTester tester,
+  _UnlockHelpRig rig, {
+  Brightness brightness = Brightness.light,
+  GlobalKey? boundaryKey,
+}) async {
+  final shell = ProductShell(controller: rig.app);
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: buildAppTheme(brightness),
+      home: boundaryKey == null
+          ? shell
+          : RepaintBoundary(key: boundaryKey, child: shell),
+    ),
+  );
+  await tester.pumpAndSettle();
+}

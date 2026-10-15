@@ -51,9 +51,7 @@ class VaultProblem {
   };
 
   String get description =>
-      inspectionCode == null ||
-          (kind == VaultProblemKind.authenticationRequired &&
-              inspectionCode == VaultInspectionCode.iosInteractionRequired)
+      inspectionCode == null || kind == VaultProblemKind.authenticationRequired
       ? _description
       : '$_description\n\nStorage inspection code: ${inspectionCode!.wireId}.';
 
@@ -63,7 +61,7 @@ class VaultProblem {
     VaultProblemKind.adoptionRequired => 'This legacy vault can be updated for Zcash Mainnet after native confirmation. You can view the original recovery words first; no update happens automatically.',
     VaultProblemKind.adoptionIncomplete => 'A previous vault update did not finish cleanup. Continue the native update to verify the stored record and complete it before signing.',
     VaultProblemKind.authenticationRequired =>
-      'Use Face ID or your device passcode to open your vault.',
+      'Use your phone’s screen lock to open your vault.',
     VaultProblemKind.unavailable => 'Return to this app and inspect storage again. This check does not access recovery words or sign a transaction.',
     VaultProblemKind.missing => 'The protected vault needed by this app could not be found. Keep your recovery backup. Do not overwrite storage or reinstall the app to repair it.',
     VaultProblemKind.corrupt =>
@@ -77,4 +75,4 @@ class VaultProblem {
   };
 }
 
-enum RecoveryTopic { deviceFault, phraseExposure }
+enum RecoveryTopic { deviceFault, phraseExposure, unlockHelp }

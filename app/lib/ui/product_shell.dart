@@ -152,6 +152,7 @@ class StorageScreen extends StatelessWidget {
     final loading =
         controller.stage == AppStage.loading || controller.inventoryBusy;
     final problem = controller.storageProblem;
+    final locked = problem.kind == VaultProblemKind.authenticationRequired;
     final adoptionAvailable = const {
       VaultState.adoptionRequired,
       VaultState.adoptionIncomplete,
@@ -232,11 +233,19 @@ class StorageScreen extends StatelessWidget {
                     if (problem.canInspect)
                       OutlinedButton(
                         onPressed: controller.canOpenRecoveryGuide
-                            ? controller.openRecoveryGuide
+                            ? () => controller.openRecoveryGuide(
+                                topic: locked
+                                    ? RecoveryTopic.unlockHelp
+                                    : RecoveryTopic.deviceFault,
+                              )
                             : null,
-                        child: const Text('Review recovery steps'),
+                        child: Text(
+                          locked
+                              ? 'Trouble unlocking?'
+                              : 'Review recovery steps',
+                        ),
                       ),
-                    if (controller.canOpenRetirement) ...[
+                    if (!locked && controller.canOpenRetirement) ...[
                       const SizedBox(height: 24),
                       _RemoveWalletButton(onPressed: controller.openRetirement),
                     ],

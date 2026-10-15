@@ -239,6 +239,7 @@ class AppController extends ChangeNotifier {
   AppStage _guideOrigin = AppStage.storageBlocked;
   RecoveryTopic recoveryTopic = RecoveryTopic.deviceFault;
   VaultProblem? guideProblem;
+  String? unlockHelpMessage;
 
   CustodyFault? get custodyFault =>
       _ownCustodyFault ?? requests.custodyFault ?? addresses.custodyFault;
@@ -282,10 +283,17 @@ class AppController extends ChangeNotifier {
     if (_inventoryFailure == VaultInspectionCode.networkMismatch) {
       return const VaultProblem.observation(VaultProblemKind.networkMismatch);
     }
-    if (_inventoryRequiresAuthentication) {
+    final inspectionCode = _inventoryFailure ?? inventory?.inspectionCode;
+    if (_inventoryRequiresAuthentication &&
+        const {
+          VaultInspectionCode.iosInteractionRequired,
+          VaultInspectionCode.inspectionCancelled,
+          VaultInspectionCode.inspectionDenied,
+          VaultInspectionCode.inspectionExpired,
+        }.contains(inspectionCode)) {
       return VaultProblem.observation(
         VaultProblemKind.authenticationRequired,
-        inspectionCode: _inventoryFailure ?? inventory?.inspectionCode,
+        inspectionCode: inspectionCode,
       );
     }
     if (_expectedCreatedProfile != null) {
@@ -1210,6 +1218,8 @@ class AppController extends ChangeNotifier {
       !_privateWork &&
       _retirementCleanupSafe &&
       _hasRetirableStorage &&
+      !(stage == AppStage.recoveryGuide &&
+          recoveryTopic == RecoveryTopic.unlockHelp) &&
       signer.review == null &&
       signer.scanHandle == null &&
       const {
@@ -1442,15 +1452,45 @@ class AppController extends ChangeNotifier {
 
   void openRecoveryGuide({RecoveryTopic topic = RecoveryTopic.deviceFault}) {
     if (!canOpenRecoveryGuide) return;
+    if (topic == RecoveryTopic.unlockHelp &&
+        (stage != AppStage.storageBlocked ||
+            storageProblem.kind != VaultProblemKind.authenticationRequired)) {
+      return;
+    }
     if (stage != AppStage.recoveryGuide) {
       _guideOrigin = stage;
       guideProblem = stage == AppStage.storageBlocked ? storageProblem : null;
     }
     ++_navigationEpoch;
     ++_inventoryEpoch;
+    unlockHelpMessage = null;
     recoveryTopic = topic;
     stage = AppStage.recoveryGuide;
     notifyListeners();
+  }
+
+  Future<void> unlockFromHelp() async {
+    if (!canOpenRecoveryGuide ||
+        stage != AppStage.recoveryGuide ||
+        recoveryTopic != RecoveryTopic.unlockHelp ||
+        !guideFromStorage) {
+      return;
+    }
+    await closeRecoveryGuide();
+    if (stage == AppStage.storageBlocked &&
+        storageProblem.kind == VaultProblemKind.authenticationRequired) {
+      final navigationEpoch = _navigationEpoch;
+      await inspectStorage();
+      if (navigationEpoch == _navigationEpoch &&
+          _inventoryFailure == VaultInspectionCode.inspectionCancelled &&
+          storageProblem.kind == VaultProblemKind.authenticationRequired &&
+          stage == AppStage.storageBlocked &&
+          canOpenRecoveryGuide) {
+        openRecoveryGuide(topic: RecoveryTopic.unlockHelp);
+        unlockHelpMessage = 'Not unlocked. You can try again.';
+        notifyListeners();
+      }
+    }
   }
 
   Future<void> closeRecoveryGuide() async {
