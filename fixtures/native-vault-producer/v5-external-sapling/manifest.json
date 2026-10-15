@@ -1,0 +1,117 @@
+{
+  "account_index": 0,
+  "account_pairing": {
+    "bytes": 481,
+    "path": "account-pairing.cbor",
+    "sha256": "bcb41bea0f45c2f0f00caf0940472f54d588fed566dd00e1bcce56d3cb83766a"
+  },
+  "admission": "actual native producer plus canonical kind10 fixture; native request adapter and kind11 durable lifecycle still pending",
+  "authorization_check": "complete ordered public synthetic O/I signatures checked against retained original; missing, extra and corrupt sets rejected",
+  "base_account_commitment": "275e8f875703f3e575376f44233cff14d7feb0e4f9ec18838b0587a2c4129d44",
+  "compact": {
+    "bytes": 3787,
+    "path": "compact.pczt",
+    "sha256": "9995e04e9c1fd48a570d940a950f26006e47d9c7bd9697ffefac8606e54e25c0"
+  },
+  "fixture": "v5-external-sapling",
+  "network": "testnet",
+  "original": {
+    "bytes": 6740,
+    "path": "original.pczt",
+    "sha256": "ec605de390e159af5821f0823ce876bec6b173caf4c9d5bb4d31e87435d8d81f"
+  },
+  "producer": {
+    "fee_zat": 20000,
+    "payment_zat": 10000,
+    "positive_change_count": 1,
+    "producer": "exact retained Offline ordinary/MaxSpendable Proposal",
+    "proposed_tx_version": "Some(V5)",
+    "reserved_input_count": 1,
+    "selected_input_count": 1
+  },
+  "public_entropy_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+  "public_seed_kind": "BIP39 zero256 entropy,24 words,empty passphrase,64-byte derived seed",
+  "request": {
+    "bytes": 3930,
+    "path": "request.cbor",
+    "sha256": "644f880578e405c6299207236939a4987a2c8642ab8ebe3869ce1572dcef20c3"
+  },
+  "request_kind": 10,
+  "schema": "vizor.native-vault-matching-producer.fixture.v1",
+  "shape_note": "exact unmodified ordinary/Max production proposal",
+  "single_review_diagnostic": {
+    "effect_hash": "12a26330ec7f6f7e20c73879662b6e06963a8165f072c5dc285ed08a9d50b246",
+    "external_debit_zat": 30000,
+    "external_payment_zat": 10000,
+    "fee_zat": 20000,
+    "outputs": [
+      {
+        "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
+        "amount_zat": 70000,
+        "pool": "Orchard",
+        "role": "OwnedInternal"
+      },
+      {
+        "address": "ztestsapling15u6f5k0637kx0n8q5lcauxadjl0ey99d35c9c76jf8v8knvyk3h83qx8g7yferxk58emq8fh94t",
+        "amount_zat": 10000,
+        "pool": "Sapling",
+        "role": "ExternalPayment"
+      }
+    ],
+    "required_signatures": [
+      {
+        "action_index": 0,
+        "pool": "Orchard"
+      },
+      {
+        "action_index": 1,
+        "pool": "Orchard"
+      }
+    ],
+    "shielded_sighash": "12a26330ec7f6f7e20c73879662b6e06963a8165f072c5dc285ed08a9d50b246",
+    "transaction_version": 5
+  },
+  "source": {
+    "commit": "16dabe97bcc34e258eb73ce39f6c38efc631463e",
+    "files": [
+      {
+        "bytes": 11887,
+        "path": "rust/Cargo.toml",
+        "sha256": "b396d4733bf64ea2e02ac8c50eea8f11a2ad97c549d440fa3f8e54b10e5e9c0a"
+      },
+      {
+        "bytes": 227662,
+        "path": "rust/Cargo.lock",
+        "sha256": "80ce2e9f93fbc0cf96a5e3b99def92007fa3528abab68b1ebd5e16c840f563ff"
+      },
+      {
+        "bytes": 309940,
+        "path": "rust/vendor/seal/PROVENANCE.json",
+        "sha256": "9ba26b73dd21244cba36ce2b16f1e137bdaf1c89866985f47c06d6065510e878"
+      },
+      {
+        "bytes": 20932,
+        "path": "rust/src/wallet/sync/offline_app_fixture.rs",
+        "sha256": "d93968123490d956bdc6c070030ff8657fb40c1a1a495e3b840710627140de45"
+      },
+      {
+        "bytes": 289607,
+        "path": "rust/src/wallet/sync/send.rs",
+        "sha256": "076bbce6afd7d64a6711b5a462808087b364de0316bc5de886df9fb4ceac324d"
+      },
+      {
+        "bytes": 8959,
+        "path": "rust/src/wallet/sync/send/producer_vectors.rs",
+        "sha256": "4cfc194a9c2f3944129b756d8588143bd349f470c141ca064868211a261c8ebb"
+      },
+      {
+        "bytes": 22821,
+        "path": "rust/src/wallet/sync/send/producer_vectors/paired_vault.rs",
+        "sha256": "f599d2f45ea8d7055ef09525c6a51200802b2dc7779d2baeefc477715abababf"
+      }
+    ],
+    "repository": "chainapsis/vizor-wallet-offline-companion",
+    "working_tree_clean": true
+  },
+  "synthetic_only": true
+}
