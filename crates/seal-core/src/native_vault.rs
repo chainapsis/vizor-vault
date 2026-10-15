@@ -17,8 +17,8 @@ use zeroize::Zeroizing;
 use crate::{
     FullViewingKey, NetworkId,
     native_operation::{
-        NativeIndependentBatchOperation, NativeLinkedTexOperation, NativeOperation,
-        NativeSpendOperation,
+        NativeContextSpendOperation, NativeIndependentBatchOperation, NativeLinkedTexOperation,
+        NativeOperation, NativeSpendOperation,
     },
 };
 
@@ -418,6 +418,22 @@ impl VaultMaterial {
         operation: NativeSpendOperation,
         lease: &[u8; 32],
     ) -> Result<SigningResponse, VaultError> {
+        if operation.account_commitment() != self.account_export()?.account_commitment {
+            return Err(VaultError::SigningFailed);
+        }
+        let seed = self.seed()?;
+        operation
+            .finish(lease, seed.as_slice())
+            .map_err(|_| VaultError::SigningFailed)
+    }
+
+    /// Consumes one exact context-bound schema-2 operation after fresh
+    /// protected retrieval and returns only its kind-11 response payload.
+    pub fn finish_context_spend(
+        &self,
+        operation: NativeContextSpendOperation,
+        lease: &[u8; 32],
+    ) -> Result<seal_protocol::ContextSigningResponse, VaultError> {
         if operation.account_commitment() != self.account_export()?.account_commitment {
             return Err(VaultError::SigningFailed);
         }
