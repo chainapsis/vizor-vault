@@ -36,6 +36,13 @@ typedef struct HazeNativeBatchBinding {
   uint8_t review_hash[32];
 } HazeNativeBatchBinding;
 
+/* One immutable linked funding/payment pair, with a distinct native entry. */
+typedef struct HazeNativeLinkedTexBinding {
+  HazeNativeToken handle;
+  uint8_t linked_digest[32];
+  uint8_t review_hash[32];
+} HazeNativeLinkedTexBinding;
+
 /* Status: 0 ok, 1 invalid input, 2 invalid handle, 3 binding mismatch,
  * 4 pending, 5 expired, 6 invalid lease, 7 unavailable, 8 operation failed,
  * 9 internal, 10 response limit. Failure outputs are empty/zero. */
@@ -52,6 +59,8 @@ typedef struct HazeNativeFinishResult {
 HazeNativeLeaseResult haze_native_begin(HazeNativeBinding binding);
 HazeNativeLeaseResult haze_native_begin_independent_batch(
     HazeNativeBatchBinding binding);
+HazeNativeLeaseResult haze_native_begin_linked_tex(
+    HazeNativeLinkedTexBinding binding);
 uint32_t haze_native_status(HazeNativeToken lease);
 /* Exact originating request handle, never an authentication lease. */
 uint32_t haze_native_cancel_handle(HazeNativeToken handle);
@@ -93,6 +102,9 @@ uint32_t haze_vault_abort(HazeNativeToken token);
 /* Explicit viewing-key disclosure after protected retrieval; canonical CBOR.
  * The native caller supplies exactly 80 bytes and clears its own plaintext. */
 HazeNativeFinishResult haze_vault_export(const uint8_t *input, size_t len);
+/* Separate private viewing extension, derived from the same protected seed.
+ * Requires a deliberate protected reveal; ordinary export bytes stay exact. */
+HazeNativeFinishResult haze_vault_export_tex_extension(const uint8_t *input, size_t len);
 uint32_t haze_vault_validate(const uint8_t *input, size_t len);
 
 /* Native-only phrase viewing, distinct from draft/signing capabilities.
@@ -133,6 +145,10 @@ HazeVaultScanResult haze_vault_begin_multiple_recipient_review_scan(
 /* Fixed Orchard+Ironwood mixed-pool v1 authority. Uses the ordinary three-hash
  * binding shape but retains a disjoint profile through review and approval. */
 HazeVaultScanResult haze_vault_begin_mixed_pool_review_scan(
+    const uint8_t *input, size_t len);
+/* Closed funding/payment pair. The account and TEX extension are derived
+ * together from the same freshly retrieved protected native payload. */
+HazeVaultScanResult haze_vault_begin_linked_tex_review_scan(
     const uint8_t *input, size_t len);
 /* Separate bounded 2..4 independent-transaction batch authority. */
 HazeVaultScanResult haze_vault_begin_independent_batch_review_scan(

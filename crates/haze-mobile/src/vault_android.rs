@@ -333,6 +333,37 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultBeginMixedPool
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultBeginLinkedTexReviewScan<
+    'local,
+>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    payload: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = match fixed_bytes::<PAYLOAD_BYTES>(&env, &payload) {
+            // SAFETY: The owned zeroizing payload outlives this borrowed call.
+            Ok(bytes) => unsafe {
+                haze_vault_begin_linked_tex_review_scan(bytes.as_ptr(), bytes.len())
+            },
+            Err(status) => HazeVaultScanResult {
+                status,
+                handle: HazeNativeToken {
+                    bytes: [0; HANDLE_BYTES],
+                },
+            },
+        };
+        vault_api::deliver_scan_handle(
+            result,
+            |status, handle| native_packet(&env, status, handle),
+            |handle| haze_native_cancel_handle(handle),
+        )
+        .unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultBeginIndependentBatchReviewScan<
     'local,
 >(
@@ -540,6 +571,24 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultExport<'local>
             // SAFETY: The zeroizing array remains valid for the borrowed call.
             Ok(bytes) => buffer_packet(&env, unsafe {
                 haze_vault_export(bytes.as_ptr(), bytes.len())
+            }),
+            Err(status) => native_packet(&env, status, &[]).unwrap_or(ptr::null_mut()),
+        }
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultExportTexExtension<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    payload: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        match fixed_bytes::<PAYLOAD_BYTES>(&env, &payload) {
+            // SAFETY: The owned zeroizing array remains valid through return.
+            Ok(bytes) => buffer_packet(&env, unsafe {
+                haze_vault_export_tex_extension(bytes.as_ptr(), bytes.len())
             }),
             Err(status) => native_packet(&env, status, &[]).unwrap_or(ptr::null_mut()),
         }

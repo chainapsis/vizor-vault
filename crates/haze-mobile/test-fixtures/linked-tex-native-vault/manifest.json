@@ -1,0 +1,87 @@
+{
+  "artifacts": {
+    "account-export.cbor": {
+      "bytes": 275,
+      "sha256": "c09103820f0ee1432397ad596b156e71a2b733a6be5eb834b9c442302433d07f"
+    },
+    "funding-base.pczt": {
+      "bytes": 4833,
+      "sha256": "c62c1b50247bac69b0b344fd4b93ced41cc1357a4cca88190b8a12e5d030e39f"
+    },
+    "funding-final.tx": {
+      "bytes": 9200,
+      "sha256": "3ba2962dafc35671bcf82500827c0eb056ed0c931f8df830bda31d4a4ea2a7aa"
+    },
+    "funding-proven.pczt": {
+      "bytes": 12099,
+      "sha256": "f2a6afc78ce45b30a0ede732213ac4c83e5bd394c5bddddb25a635a1161a5705"
+    },
+    "funding-signer.pczt": {
+      "bytes": 4833,
+      "sha256": "c62c1b50247bac69b0b344fd4b93ced41cc1357a4cca88190b8a12e5d030e39f"
+    },
+    "payment-base.pczt": {
+      "bytes": 398,
+      "sha256": "75157fe9336a86957afaf574c737ccb63910f665286582bec39ae9b9c56c2554"
+    },
+    "payment-final.tx": {
+      "bytes": 208,
+      "sha256": "7e8e79459d381f5ed1393999c5c492100381c6c00385a8729fa3f2a9692dcfeb"
+    },
+    "payment-proven.pczt": {
+      "bytes": 452,
+      "sha256": "9199b3f430ea73686e59d675733fbab2b530ad2d6005d1c9f993362074925127"
+    },
+    "payment-signer.pczt": {
+      "bytes": 398,
+      "sha256": "75157fe9336a86957afaf574c737ccb63910f665286582bec39ae9b9c56c2554"
+    },
+    "request-frames.json": {
+      "bytes": 13291,
+      "sha256": "69be548b3b5c005c6e511d0c62612de5d3fbabd78d9c7062d4c66e17322316db"
+    },
+    "request.cbor": {
+      "bytes": 5832,
+      "sha256": "bd910ae4897c1bfe88be3b62c97d955feb5693fb6d2bd997fdc0af05934cc521"
+    },
+    "response.cbor": {
+      "bytes": 558,
+      "sha256": "6b6fb7c197b018cebd3271b17cac0440f70efc1ff0beee557be0ef0bc2e7607e"
+    },
+    "review.json": {
+      "bytes": 868,
+      "sha256": "b01265ec46d6051897c6a3150636ce4a509c12d05bc9036d675468777d9d61b9"
+    },
+    "tex-account-extension.cbor": {
+      "bytes": 141,
+      "sha256": "54bc6e41a71dc1e473cbf5e817f858d85453f87005140e6e361981291243fa9c"
+    }
+  },
+  "bindings": {
+    "account_commitment": "275e8f875703f3e575376f44233cff14d7feb0e4f9ec18838b0587a2c4129d44",
+    "funding_effect_hash": "a815a09a68b06c79c1fb33f20bb0b26f7758a647c44598234c6c16157a557769",
+    "funding_final_txid": "a815a09a68b06c79c1fb33f20bb0b26f7758a647c44598234c6c16157a557769",
+    "linked_digest": "6eaa6b5028bd821f166aca995d8d16644c837c1479d34285f8a81496492573fb",
+    "payment_effect_hash": "a1337802e835fc0cef61bc0bf672a9922fa9682c938d8c2ccfd3c35ab40246ed",
+    "payment_final_txid": "a1337802e835fc0cef61bc0bf672a9922fa9682c938d8c2ccfd3c35ab40246ed",
+    "review_hash": "e0b128f27a89ce6f0448416d81be6af9fbe8c3d2f6782b8ebc543fdcb0d987b7",
+    "tex_context_commitment": "5e05ab881b976078e73ec9e05e52ea0c57c04c9597ad3f33c9a308f39acc0ecd"
+  },
+  "physical_acceptance": "pending",
+  "profile": "linked_tex_v1",
+  "request_ids": {
+    "funding": "7676767676767676767676767676767676767676767676767676767676767676",
+    "linked": "7878787878787878787878787878787878787878787878787878787878787878",
+    "payment": "7777777777777777777777777777777777777777777777777777777777777777"
+  },
+  "review_provenance": "core linked-TEX validator output; not a captured native app envelope",
+  "schema": "haze-mobile-linked-tex-native-vault-fixture-v1",
+  "source": "public BIP39 entropy-zero native vault account",
+  "synthetic_only": true,
+  "synthetic_seed_public": true,
+  "verification": {
+    "funding_host": "creates a fresh proof, applies the detached Ironwood signature, and extracts the exact effect transaction",
+    "payment_host": "applies the detached DER ECDSA signature and cryptographically extracts the exact child transaction",
+    "signer": "revalidates and signs the complete linked funding and payment pair"
+  }
+}

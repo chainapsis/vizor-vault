@@ -5,11 +5,12 @@ use std::convert::Infallible;
 use anyhow::{Context, Result, ensure};
 use nonempty::NonEmpty;
 use pczt::roles::updater::Updater;
-use secrecy::ExposeSecret;
+use secrecy::{ExposeSecret, Secret};
 use transparent::{bundle::OutPoint, keys::TransparentKeyScope};
 use zcash_client_backend::{
     data_api::{
-        Account, MaxSpendMode, WalletRead,
+        Account, AccountBirthday, MaxSpendMode, WalletRead, WalletWrite,
+        chain::ChainState,
         testing::{
             AddressType, IronwoodFvk, TestBuilder, orchard::OrchardPoolTester, pool::dsl::TestDsl,
         },
@@ -66,6 +67,15 @@ where
 
 /// Produces an actual reserved two-step proposal and both original PCZTs.
 pub fn build_linked_tex_fixture() -> Result<LinkedTexFixtureBuild> {
+    build_linked_tex_fixture_for_seed(&[0; 32])
+}
+
+/// Produces the same linked-TEX pair for an explicitly supplied public test seed.
+pub fn build_linked_tex_fixture_for_seed(seed: &[u8]) -> Result<LinkedTexFixtureBuild> {
+    ensure!(
+        (32..=252).contains(&seed.len()),
+        "fixture seed length must be between 32 and 252 bytes"
+    );
     let activation = BlockHeight::from_u32(100_000);
     let network = LocalNetwork {
         nu6: Some(activation),
@@ -78,14 +88,26 @@ pub fn build_linked_tex_fixture() -> Result<LinkedTexFixtureBuild> {
         TestBuilder::new()
             .with_network(network)
             .with_data_store_factory(TestDbFactory::default())
-            .with_block_cache(BlockCache::new())
-            .with_account_from_sapling_activation(BlockHash([0; 32])),
+            .with_block_cache(BlockCache::new()),
     )
     .build::<OrchardPoolTester>();
 
+    let birthday =
+        AccountBirthday::from_parts(ChainState::empty(activation - 1, BlockHash([0; 32])), None);
+    let seed = Secret::new(seed.to_vec());
+    let (account_id, _) = state
+        .wallet_mut()
+        .create_account("", &seed, &birthday, None)
+        .map_err(|error| anyhow::anyhow!("create fixture account: {error:?}"))?;
+    let account = state
+        .wallet()
+        .get_account(account_id)
+        .map_err(|error| anyhow::anyhow!("read fixture account: {error:?}"))?
+        .context("fixture account")?;
     let ironwood_fvk = IronwoodFvk(
-        state
-            .test_account_orchard()
+        account
+            .ufvk()
+            .and_then(|ufvk| ufvk.orchard())
             .context("fixture Orchard account")?
             .clone(),
     );
@@ -96,8 +118,6 @@ pub fn build_linked_tex_fixture() -> Result<LinkedTexFixtureBuild> {
     );
     state.scan_cached_blocks(funding_height, 1);
     state.add_empty_blocks(10);
-    let account = state.get_account();
-    let account_id = account.id();
     let tex = Address::Tex([4; 20]);
     let destination = tex.to_zcash_address(state.network());
     let network = *state.network();
@@ -258,11 +278,7 @@ pub fn build_linked_tex_fixture() -> Result<LinkedTexFixtureBuild> {
     );
 
     Ok(LinkedTexFixtureBuild {
-        seed: state
-            .test_seed()
-            .context("fixture seed")?
-            .expose_secret()
-            .clone(),
+        seed: seed.expose_secret().clone(),
         funding_pczt: first_pczt
             .serialize()
             .map_err(|error| anyhow::anyhow!("serialize funding PCZT: {error:?}"))?,

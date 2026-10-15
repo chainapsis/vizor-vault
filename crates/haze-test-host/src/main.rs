@@ -66,6 +66,38 @@ fn run() -> Result<()> {
             }
             haze_test_host::vault_fixture::write_fixture(&destination)
         }
+        Some("vault-linked-tex-fixture") => {
+            let destination = args.next().map(PathBuf::from).unwrap_or_else(|| {
+                PathBuf::from("crates/haze-mobile/test-fixtures/linked-tex-native-vault")
+            });
+            if args.next().is_some() {
+                bail!("usage: haze-test-host vault-linked-tex-fixture [destination]");
+            }
+            haze_test_host::native_vault_linked_tex_fixture::write_public_native_vault_fixture(
+                &destination,
+            )
+        }
+        Some("verify-vault-linked-tex-response") => {
+            let fixture_directory = args.next().map(PathBuf::from).context(
+                "usage: haze-test-host verify-vault-linked-tex-response <fixture-dir> <actual-response.cbor> <new-report.json>",
+            )?;
+            let response = args.next().map(PathBuf::from).context(
+                "usage: haze-test-host verify-vault-linked-tex-response <fixture-dir> <actual-response.cbor> <new-report.json>",
+            )?;
+            let report = args.next().map(PathBuf::from).context(
+                "usage: haze-test-host verify-vault-linked-tex-response <fixture-dir> <actual-response.cbor> <new-report.json>",
+            )?;
+            if args.next().is_some() {
+                bail!(
+                    "usage: haze-test-host verify-vault-linked-tex-response <fixture-dir> <actual-response.cbor> <new-report.json>"
+                );
+            }
+            haze_test_host::native_vault_linked_tex_fixture::verify_captured_response(
+                &fixture_directory,
+                &response,
+                &report,
+            )
+        }
         Some(command @ ("verify-mobile-response" | "verify-vault-response")) => {
             let path = args
                 .next()
@@ -187,7 +219,7 @@ fn run() -> Result<()> {
             reprove(base)
         }
         _ => bail!(
-            "usage: haze-test-host <companion-account-vectors <destination.json> | generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | advanced-account-qr-fixture [destination] | vault-request-qr-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-response-transport <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-advanced-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | vault-fixture [destination] | verify-mobile-response <response.cbor> | verify-vault-response <response.cbor>>"
+            "usage: haze-test-host <companion-account-vectors <destination.json> | generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | advanced-account-qr-fixture [destination] | vault-request-qr-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-response-transport <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-advanced-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | vault-fixture [destination] | vault-linked-tex-fixture [destination] | verify-vault-linked-tex-response <fixture-dir> <actual-response.cbor> <new-report.json> | verify-mobile-response <response.cbor> | verify-vault-response <response.cbor>>"
         ),
     }
 }

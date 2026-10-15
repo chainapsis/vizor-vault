@@ -6,12 +6,12 @@
 use bip39::{Language, Mnemonic};
 use haze_protocol::{
     AccountCapabilities, AccountExport, IndependentBatchResponse, LinkedTexResponse,
-    SeedFingerprint, SigningResponse,
+    SeedFingerprint, SigningResponse, TexAccountExtension, TexCapabilities,
 };
 use sha2::{Digest as _, Sha256};
 use zcash_address::unified::{Encoding, Fvk, Ufvk};
 use zcash_protocol::consensus::Parameters as _;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     FullViewingKey, NetworkId,
@@ -154,17 +154,15 @@ impl VaultMaterial {
         Ok(words)
     }
 
-    /// Export is private wallet data and requires an explicit native reveal.
-    pub fn account_export(&self) -> Result<AccountExport, VaultError> {
-        let seed = self.seed()?;
+    fn account_export_from_seed(&self, seed: &[u8]) -> Result<AccountExport, VaultError> {
         let params = crate::network_params(NetworkId::Testnet);
-        let key = crate::derive_spending_key(NetworkId::Testnet, seed.as_slice())
+        let key = crate::derive_spending_key(NetworkId::Testnet, seed)
             .map_err(|_| VaultError::DerivationFailed)?;
         // Receiver set must not depend on Cargo feature unification with a host.
         let ufvk = Ufvk::try_from_items(vec![Fvk::Orchard(FullViewingKey::from(&key).to_bytes())])
             .map_err(|_| VaultError::DerivationFailed)?
             .encode(&params.network_type());
-        let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed.as_slice())
+        let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
             .ok_or(VaultError::DerivationFailed)?;
         let capabilities = AccountCapabilities::new(
             AccountCapabilities::VERIFY_ORCHARD_RECEIVE
@@ -182,6 +180,50 @@ impl VaultMaterial {
         .map_err(|_| VaultError::DerivationFailed)
     }
 
+    fn tex_account_extension_from_seed(
+        &self,
+        seed: &[u8],
+        export: &AccountExport,
+    ) -> Result<TexAccountExtension, VaultError> {
+        let params = crate::network_params(NetworkId::Testnet);
+        let transparent =
+            transparent::keys::AccountPrivKey::from_seed(&params, seed, zip32::AccountId::ZERO)
+                .map_err(|_| VaultError::DerivationFailed)?;
+        let transparent_account_pubkey = transparent
+            .to_account_pubkey()
+            .serialize()
+            .as_slice()
+            .try_into()
+            .map_err(|_| VaultError::DerivationFailed)?;
+        let capabilities = TexCapabilities::new(TexCapabilities::SIGN_LINKED_TEX)
+            .map_err(|_| VaultError::DerivationFailed)?;
+        TexAccountExtension::new(
+            NetworkId::Testnet,
+            0,
+            export.account_commitment,
+            transparent_account_pubkey,
+            capabilities,
+        )
+        .map_err(|_| VaultError::DerivationFailed)
+    }
+
+    /// Export is private wallet data and requires an explicit native reveal.
+    pub fn account_export(&self) -> Result<AccountExport, VaultError> {
+        let seed = self.seed()?;
+        self.account_export_from_seed(seed.as_slice())
+    }
+
+    /// Derives the closed linked-TEX capability extension for this exact
+    /// ordinary account. The extension is viewing/routing data, not authority.
+    pub fn tex_account_extension(&self) -> Result<TexAccountExtension, VaultError> {
+        let seed = self.seed()?;
+        let mut export = self.account_export_from_seed(seed.as_slice())?;
+        let extension = self.tex_account_extension_from_seed(seed.as_slice(), &export);
+        drop(seed);
+        export.canonical_ufvk.zeroize();
+        extension
+    }
+
     /// Consumes authenticated material into a local viewing context. This grants
     /// no signing authority and does not return account bytes to a platform UI.
     pub fn into_review_context(self) -> Result<crate::AccountContext, VaultError> {
@@ -193,6 +235,26 @@ impl VaultMaterial {
             export.account_commitment,
         )
         .map_err(|_| VaultError::DerivationFailed)
+    }
+
+    /// Consumes authenticated material into the ordinary viewing context and
+    /// its linked-TEX extension, both derived from the same short-lived seed.
+    pub fn into_linked_tex_review_context(
+        self,
+    ) -> Result<(crate::AccountContext, TexAccountExtension), VaultError> {
+        let seed = self.seed()?;
+        let export = self.account_export_from_seed(seed.as_slice())?;
+        let extension = self.tex_account_extension_from_seed(seed.as_slice(), &export);
+        drop(seed);
+        let canonical = Zeroizing::new(export.canonical_ufvk);
+        let extension = extension?;
+        let context = crate::AccountContext::from_ufvk(
+            export.network,
+            canonical.as_str(),
+            export.account_commitment,
+        )
+        .map_err(|_| VaultError::DerivationFailed)?;
+        Ok((context, extension))
     }
 
     /// Canonical plaintext for one authenticated, atomic platform record.
@@ -463,6 +525,79 @@ mod tests {
     }
 
     #[test]
+    fn tex_extension_is_bound_to_the_entropy_zero_account_and_round_trips() {
+        let vault = confirmed(&synthetic_words());
+        let export = vault.account_export().unwrap();
+        let extension = vault.tex_account_extension().unwrap();
+
+        assert_eq!(extension.network, NetworkId::Testnet);
+        assert_eq!(extension.account_index, 0);
+        assert_eq!(
+            extension.ordinary_account_commitment,
+            export.account_commitment
+        );
+        assert_eq!(extension.capabilities.0, TexCapabilities::SIGN_LINKED_TEX);
+
+        let seed = vault.seed().unwrap();
+        let expected_key = transparent::keys::AccountPrivKey::from_seed(
+            &crate::network_params(NetworkId::Testnet),
+            seed.as_slice(),
+            zip32::AccountId::ZERO,
+        )
+        .unwrap()
+        .to_account_pubkey()
+        .serialize();
+        assert_eq!(
+            extension.transparent_account_pubkey.as_slice(),
+            expected_key.as_slice()
+        );
+
+        let encoded = haze_protocol::Message::TexAccountExtension(extension.clone())
+            .encode()
+            .unwrap();
+        let haze_protocol::Message::TexAccountExtension(decoded) =
+            haze_protocol::Message::decode(&encoded).unwrap()
+        else {
+            panic!("expected TEX account extension")
+        };
+        assert_eq!(decoded, extension);
+    }
+
+    #[test]
+    fn linked_tex_review_context_uses_one_protected_account_identity() {
+        let vault = confirmed(&synthetic_words());
+        let payload = vault.protected_payload().unwrap();
+        let expected_extension = vault.tex_account_extension().unwrap();
+        let expected_commitment = vault.account_export().unwrap().account_commitment;
+
+        let restored = VaultMaterial::from_protected_payload(payload.as_slice()).unwrap();
+        let (context, extension) = restored.into_linked_tex_review_context().unwrap();
+        assert_eq!(context.account_commitment(), expected_commitment);
+        assert_eq!(extension, expected_extension);
+        assert_eq!(
+            extension.ordinary_account_commitment,
+            context.account_commitment()
+        );
+
+        let other = VaultMaterial {
+            entropy: Zeroizing::new([1; 32]),
+        };
+        let (other_context, other_extension) = other.into_linked_tex_review_context().unwrap();
+        assert_ne!(
+            other_context.account_commitment(),
+            context.account_commitment()
+        );
+        assert_ne!(
+            other_extension.transparent_account_pubkey,
+            extension.transparent_account_pubkey
+        );
+        assert_ne!(
+            other_extension.tex_context_commitment,
+            extension.tex_context_commitment
+        );
+    }
+
+    #[test]
     fn export_keeps_the_fixed_orchard_account_identity_with_mixed_capability() {
         let vault = confirmed(&synthetic_words());
         let export = vault.account_export().unwrap();
@@ -471,6 +606,16 @@ mod tests {
             AccountCapabilities::VERIFY_ORCHARD_RECEIVE
                 | AccountCapabilities::SIGN_IRONWOOD
                 | AccountCapabilities::SIGN_MIXED_POOL_V1
+        );
+        let encoded = haze_protocol::Message::AccountExport(export.clone())
+            .encode()
+            .unwrap();
+        assert_eq!(
+            encoded.as_slice(),
+            include_bytes!(
+                "../../../fixtures/native-vault-advanced-account/account-export-advanced.cbor"
+            )
+            .as_slice()
         );
 
         let haze_protocol::Message::AccountExport(frozen) = haze_protocol::Message::decode(

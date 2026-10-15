@@ -73,6 +73,10 @@ impl ValidatedLinkedTexRequest {
         &self.review_hash
     }
     #[cfg(feature = "native-vault")]
+    pub fn required_funding_signatures(&self) -> &[SignatureLocation] {
+        &self.funding_signatures
+    }
+    #[cfg(feature = "native-vault")]
     pub(crate) fn linked_digest(&self) -> &haze_protocol::LinkedTexDigest {
         &self.request.linked_digest
     }

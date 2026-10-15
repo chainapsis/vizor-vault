@@ -7,7 +7,8 @@ use crate::{
 };
 use haze_core::AccountContext;
 use haze_protocol::{
-    AccountCapabilities, Message, NetworkId, PROTOCOL_VERSION, PoolId, UrFragmentEncoder,
+    AccountCapabilities, LINKED_TEX_SIGHASH_ALL, Message, NetworkId, PROTOCOL_VERSION, PoolId,
+    UrFragmentEncoder,
 };
 use qrcode::{Color, EcLevel, QrCode};
 use serde::Serialize;
@@ -73,6 +74,21 @@ struct IndependentBatchResponseDisplay {
     batch_digest: String,
     review_hash: String,
     item_count: usize,
+    frames: Vec<QrFrame>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LinkedTexResponseDisplay {
+    ok: bool,
+    kind: &'static str,
+    protocol_version: u8,
+    profile: &'static str,
+    request_id: String,
+    account_commitment: String,
+    tex_context_commitment: String,
+    linked_digest: String,
+    review_hash: String,
     frames: Vec<QrFrame>,
 }
 
@@ -166,6 +182,43 @@ pub(super) fn signing_response_display(
 ) -> Result<Vec<u8>, StableError> {
     let message = Message::decode(bytes).map_err(|_| StableError::InvalidInput)?;
     if let (
+        NativeDisplayBinding::LinkedTex(binding),
+        Message::LinkedTexResponse(response),
+        SigningProfile::LinkedTexV1,
+    ) = (binding, &message, authority.profile)
+    {
+        let signatures_match = authority.required_signatures.len() == 1
+            && response.funding.signatures.len() == 1
+            && authority.required_signatures[0].pool == PoolId::Ironwood
+            && response.funding.signatures[0].pool == authority.required_signatures[0].pool
+            && response.funding.signatures[0].action_index
+                == authority.required_signatures[0].action_index;
+        if response.linked_digest.as_bytes() != &binding.linked_digest
+            || response.funding.review_hash.as_bytes() != &binding.review_hash
+            || response.payment.review_hash.as_bytes() != &binding.review_hash
+            || response.funding.account_commitment != response.account_commitment
+            || !signatures_match
+            || response.payment.input_index != 0
+            || response.payment.sighash_type != LINKED_TEX_SIGHASH_ALL
+            || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidInput)?).as_slice()
+                != bytes
+        {
+            return Err(StableError::InvalidInput);
+        }
+        return bounded_output(&LinkedTexResponseDisplay {
+            ok: true,
+            kind: "linkedTexResponse",
+            protocol_version: PROTOCOL_VERSION,
+            profile: "linked_tex_v1",
+            request_id: hex::encode(response.request_id.0),
+            account_commitment: hex::encode(response.account_commitment.0),
+            tex_context_commitment: hex::encode(response.tex_context_commitment.0),
+            linked_digest: hex::encode(response.linked_digest.0),
+            review_hash: hex::encode(binding.review_hash),
+            frames: qr_frames(&message)?,
+        });
+    }
+    if let (
         NativeDisplayBinding::IndependentBatch(binding),
         Message::IndependentBatchResponse(response),
         SigningProfile::IndependentTransactionBatchV1,
@@ -245,7 +298,7 @@ pub(super) fn signing_response_display(
                         .iter()
                         .all(|location| location.action_index <= 1)
             }
-            SigningProfile::IndependentTransactionBatchV1 => false,
+            SigningProfile::IndependentTransactionBatchV1 | SigningProfile::LinkedTexV1 => false,
         };
     if response.request_digest.as_bytes() != &binding.request_digest
         || response.review_hash.as_bytes() != &binding.review_hash

@@ -137,6 +137,46 @@ availability, durable mixed operation or broadcast route. The existing ordinary
 proposal owner rejects mixed requests explicitly. Native adapter tests and
 canonical fixtures do not establish mixed application or paired acceptance.
 
+## Linked-TEX account authority
+
+The closed linked-TEX profile uses its own `TexAccountExtension` message and
+`TexCapabilities::SIGN_LINKED_TEX`. It does not add an ordinary account capability
+bit or infer transparent authority from the Orchard-only UFVK. The ordinary
+account export remains unchanged at capability bits `7`.
+
+Native vault derivation must construct the ordinary account commitment and the
+testnet BIP44 transparent account-zero public key from the same protected seed. A consuming review-context helper keeps these two identities together.
+Host-provided extension fields cannot replace that local derivation. The extension
+contains viewing and routing data and grants no signing permission by itself.
+
+The native source defines a separate `linked_tex_v1` owner. Its review envelope
+contains only `ok`, `handle`, `profile`, `review`, `linkedDigest` and `reviewHash`.
+Approval uses the distinct 96-byte `HazeNativeLinkedTexBinding`: the handle,
+linked digest and complete-pair review hash. It does not invent a parent ordinary
+request digest or transaction effect hash. Existing ordinary, mixed and independent
+batch entry points cannot adopt this review.
+
+The native protected-payload ABI supplies separate extension export and linked
+scan entry points. One-use completion revalidates both transactions after fresh
+protected retrieval and returns the complete response. Rendering requires the
+exact validated funding signature location, both child review hashes, payment
+input zero and `SIGHASH_ALL`, canonical encoding and the committed response hash.
+The original 120-second owner deadline and exact cancellation still apply.
+
+Host tests exercise same-seed extension derivation, distinct linked scan and
+approval, complete-pair signing and one-use response rendering. The actual host
+C ABI also creates a fresh response from the public native-vault fixture. The
+online verifier independently checks signatures against both original PCZTs,
+generates a fresh funding proof and extracts both complete transactions. Fixture
+integrity checks require the exact artifact set, file hashes, fixed request IDs
+and complete bindings; a pre-generated fixture response cannot stand in for a
+captured response. These checks establish software behavior with synthetic keys.
+
+Platform protected-store integration, deliberate extension reveal, application
+review and companion admission remain unfinished. C/JNI definitions and host
+execution do not establish OS key-access authentication, application availability
+or physical acceptance.
+
 ## Default limits and background privacy
 
 The current fixed software bounds are also the initial product defaults. They

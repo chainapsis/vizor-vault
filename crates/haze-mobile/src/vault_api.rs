@@ -430,6 +430,37 @@ pub unsafe extern "C" fn haze_vault_export(input: *const u8, len: usize) -> Haze
     )
 }
 
+/// Protected payload only; returns the canonical linked-TEX account extension
+/// without exposing the seed or changing the ordinary account export.
+/// # Safety
+/// `input` must be readable for `len` bytes and cleared by the native caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn haze_vault_export_tex_extension(
+    input: *const u8,
+    len: usize,
+) -> HazeNativeFinishResult {
+    buffer_result(
+        catch_unwind(AssertUnwindSafe(|| {
+            if input.is_null() || len != PAYLOAD_BYTES {
+                return Err(HazeNativeStatus::InvalidInput);
+            }
+            // SAFETY: Native caller's borrowed region is valid for the call.
+            let material = VaultMaterial::from_protected_payload(unsafe {
+                std::slice::from_raw_parts(input, len)
+            })
+            .map_err(|_| HazeNativeStatus::InvalidInput)?;
+            let extension = material
+                .tex_account_extension()
+                .map_err(|_| HazeNativeStatus::Internal)?;
+            Message::TexAccountExtension(extension)
+                .encode()
+                .map(Zeroizing::new)
+                .map_err(|_| HazeNativeStatus::ResponseLimit)
+        }))
+        .unwrap_or(Err(HazeNativeStatus::Internal)),
+    )
+}
+
 fn begin_review_scan(
     owner: &mut SessionOwner,
     payload: &[u8],
@@ -446,6 +477,28 @@ fn begin_review_scan(
         .map_err(|_| HazeNativeStatus::Internal)?;
     owner
         .scan_begin_account(context, profile, now)
+        .map(|bytes| HazeNativeToken { bytes })
+        .map_err(|error| match error {
+            StableError::SessionPending => HazeNativeStatus::Pending,
+            _ => HazeNativeStatus::Internal,
+        })
+}
+
+fn begin_linked_tex_review_scan(
+    owner: &mut SessionOwner,
+    payload: &[u8],
+    now: Instant,
+) -> Result<HazeNativeToken, HazeNativeStatus> {
+    owner.clear_expired(now);
+    if !matches!(owner.state, SessionState::Idle) || has_draft(now) {
+        return Err(HazeNativeStatus::Pending);
+    }
+    let (context, extension) = VaultMaterial::from_protected_payload(payload)
+        .map_err(|_| HazeNativeStatus::InvalidInput)?
+        .into_linked_tex_review_context()
+        .map_err(|_| HazeNativeStatus::Internal)?;
+    owner
+        .scan_begin_linked_tex(context, extension, now)
         .map(|bytes| HazeNativeToken { bytes })
         .map_err(|error| match error {
             StableError::SessionPending => HazeNativeStatus::Pending,
@@ -569,6 +622,35 @@ pub unsafe extern "C" fn haze_vault_begin_independent_batch_review_scan(
                 SigningProfile::IndependentTransactionBatchV1,
                 Instant::now(),
             )
+        })?
+    }))
+    .unwrap_or(Err(HazeNativeStatus::Internal));
+    match result {
+        Ok(handle) => HazeVaultScanResult {
+            status: HazeNativeStatus::Ok,
+            handle,
+        },
+        Err(status) => HazeVaultScanResult::failure(status),
+    }
+}
+
+/// Adopts the same protected account and TEX extension into one exact linked
+/// review scan. It performs no approval, signing, or response publication.
+/// # Safety
+/// `input` must be readable for `len` bytes and cleared by the native caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn haze_vault_begin_linked_tex_review_scan(
+    input: *const u8,
+    len: usize,
+) -> HazeVaultScanResult {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if input.is_null() || len != PAYLOAD_BYTES {
+            return Err(HazeNativeStatus::InvalidInput);
+        }
+        // SAFETY: The native caller borrows this fixed payload for the call.
+        let payload = unsafe { std::slice::from_raw_parts(input, len) };
+        native_api::with_owner(|owner| {
+            begin_linked_tex_review_scan(owner, payload, Instant::now())
         })?
     }))
     .unwrap_or(Err(HazeNativeStatus::Internal));
@@ -742,6 +824,46 @@ mod tests {
     }
 
     #[test]
+    fn protected_linked_tex_export_and_scan_share_the_exact_extension() {
+        let now = Instant::now();
+        let payload = review_payload();
+        let expected_extension = read_linked_tex_fixture(
+            "tex-account-extension.cbor",
+            haze_protocol::MAX_ENVELOPE_BYTES,
+        );
+        let exported = unsafe { haze_vault_export_tex_extension(payload.as_ptr(), payload.len()) };
+        assert_eq!(exported.status, HazeNativeStatus::Ok);
+        let exported_bytes = unsafe {
+            std::slice::from_raw_parts(exported.response.data, exported.response.len).to_vec()
+        };
+        // SAFETY: This is the exact owned buffer returned above and is freed once.
+        unsafe { haze_mobile_free(exported.response) };
+        assert_eq!(exported_bytes, expected_extension);
+
+        let mut owner = SessionOwner::default();
+        let token = begin_linked_tex_review_scan(&mut owner, payload.as_slice(), now).unwrap();
+        let request = Message::decode(&read_linked_tex_fixture(
+            "request.cbor",
+            haze_protocol::MAX_ENVELOPE_BYTES,
+        ))
+        .unwrap();
+        for fragment in haze_protocol::encode_ur_fragments(&request).unwrap() {
+            owner
+                .scan_frame(&hex::encode(token.bytes), &fragment, now)
+                .unwrap();
+        }
+        let review: serde_json::Value =
+            serde_json::from_slice(&owner.review(&hex::encode(token.bytes), now).unwrap()).unwrap();
+        let expected_review: serde_json::Value =
+            serde_json::from_slice(&read_linked_tex_fixture("review.json", MAX_OUTPUT_BYTES))
+                .unwrap();
+        assert_eq!(review["profile"], "linked_tex_v1");
+        assert_eq!(review["review"], expected_review);
+        assert_eq!(review.as_object().unwrap().len(), 6);
+        assert!(owner.cancel_handle(token.bytes, now).is_ok());
+    }
+
+    #[test]
     fn rejected_payload_never_opens_a_scan_or_replaces_an_occupied_owner() {
         let now = Instant::now();
         let payload = review_payload();
@@ -858,6 +980,16 @@ mod tests {
                 unsafe { haze_vault_begin_mixed_pool_review_scan(std::ptr::null(), length) };
             assert_eq!(result.status, HazeNativeStatus::InvalidInput);
             assert_eq!(result.handle.bytes, [0; HANDLE_BYTES]);
+            // SAFETY: The linked-TEX entry applies the same fixed payload contract.
+            let result =
+                unsafe { haze_vault_begin_linked_tex_review_scan(std::ptr::null(), length) };
+            assert_eq!(result.status, HazeNativeStatus::InvalidInput);
+            assert_eq!(result.handle.bytes, [0; HANDLE_BYTES]);
+            // SAFETY: The extension export rejects null before dereferencing it.
+            let result = unsafe { haze_vault_export_tex_extension(std::ptr::null(), length) };
+            assert_eq!(result.status, HazeNativeStatus::InvalidInput);
+            assert!(result.response.data.is_null());
+            assert_eq!(result.response.len, 0);
         }
     }
 

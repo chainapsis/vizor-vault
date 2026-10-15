@@ -10,6 +10,7 @@ internal object NativeBridge {
     // Direct native custody entry points. Never dispatch these over a channel.
     external fun beginNativeOperation(binding: ByteArray): ByteArray
     external fun beginIndependentBatchOperation(binding: ByteArray): ByteArray
+    external fun beginLinkedTexOperation(binding: ByteArray): ByteArray
     external fun nativeOperationStatus(lease: ByteArray): Int
     external fun abortNativeOperation(lease: ByteArray, reason: Int): Int
     external fun finishNativeOperation(lease: ByteArray, authenticated: ByteArray): ByteArray
@@ -22,9 +23,11 @@ internal object NativeBridge {
     external fun vaultConfirm(token: ByteArray, answers: ByteArray): ByteArray
     external fun vaultAbort(token: ByteArray): Int
     external fun vaultExport(authenticated: ByteArray): ByteArray
+    external fun vaultExportTexExtension(authenticated: ByteArray): ByteArray
     external fun vaultBeginReviewScan(authenticated: ByteArray): ByteArray
     external fun vaultBeginMultipleRecipientReviewScan(authenticated: ByteArray): ByteArray
     external fun vaultBeginMixedPoolReviewScan(authenticated: ByteArray): ByteArray
+    external fun vaultBeginLinkedTexReviewScan(authenticated: ByteArray): ByteArray
     external fun vaultBeginIndependentBatchReviewScan(authenticated: ByteArray): ByteArray
     external fun beginPhraseReveal(): ByteArray
     // Fixed status + 48 secret bytes, native-only; the caller must clear it.

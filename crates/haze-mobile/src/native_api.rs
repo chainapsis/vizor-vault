@@ -3,8 +3,8 @@
 use super::*;
 use haze_core::SignatureLocation;
 use haze_core::native_operation::{
-    BeginError, IndependentBatchReviewBinding, NativeIndependentBatchOperation, NativeOperation,
-    ReviewBinding,
+    BeginError, IndependentBatchReviewBinding, LinkedTexReviewBinding,
+    NativeIndependentBatchOperation, NativeLinkedTexOperation, NativeOperation, ReviewBinding,
 };
 use sha2::{Digest, Sha256};
 
@@ -54,6 +54,7 @@ pub(super) struct ResponseAuthority {
 enum NativeSigningOperation {
     Ordinary(NativeOperation),
     IndependentBatch(NativeIndependentBatchOperation),
+    LinkedTex(Box<NativeLinkedTexOperation>),
 }
 
 impl NativeSigningOperation {
@@ -61,6 +62,7 @@ impl NativeSigningOperation {
         match self {
             Self::Ordinary(operation) => operation.lease_bytes(),
             Self::IndependentBatch(operation) => operation.lease_bytes(),
+            Self::LinkedTex(operation) => operation.lease_bytes(),
         }
     }
 
@@ -68,6 +70,7 @@ impl NativeSigningOperation {
         match self {
             Self::Ordinary(operation) => operation.matches_lease(candidate),
             Self::IndependentBatch(operation) => operation.matches_lease(candidate),
+            Self::LinkedTex(operation) => operation.matches_lease(candidate),
         }
     }
 }
@@ -76,6 +79,7 @@ impl NativeSigningOperation {
 pub(super) enum NativeDisplayBinding {
     Ordinary(HazeNativeBinding),
     IndependentBatch(HazeNativeBatchBinding),
+    LinkedTex(HazeNativeLinkedTexBinding),
 }
 
 impl Zeroize for NativeDisplayBinding {
@@ -83,6 +87,7 @@ impl Zeroize for NativeDisplayBinding {
         match self {
             Self::Ordinary(binding) => binding.zeroize(),
             Self::IndependentBatch(binding) => binding.zeroize(),
+            Self::LinkedTex(binding) => binding.zeroize(),
         }
     }
 }
@@ -110,6 +115,14 @@ pub struct HazeNativeBatchBinding {
     pub review_hash: [u8; 32],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HazeNativeLinkedTexBinding {
+    pub handle: HazeNativeToken,
+    pub linked_digest: [u8; 32],
+    pub review_hash: [u8; 32],
+}
+
 impl Zeroize for HazeNativeToken {
     fn zeroize(&mut self) {
         self.bytes.zeroize();
@@ -129,6 +142,14 @@ impl Zeroize for HazeNativeBatchBinding {
     fn zeroize(&mut self) {
         self.handle.zeroize();
         self.batch_digest.zeroize();
+        self.review_hash.zeroize();
+    }
+}
+
+impl Zeroize for HazeNativeLinkedTexBinding {
+    fn zeroize(&mut self) {
+        self.handle.zeroize();
+        self.linked_digest.zeroize();
         self.review_hash.zeroize();
     }
 }
@@ -229,7 +250,7 @@ impl SessionOwner {
                     request.required_signatures().to_vec()
                 }
                 PendingRequest::MixedPool(request) => request.required_signatures().to_vec(),
-                PendingRequest::IndependentBatch(_) => Vec::new(),
+                PendingRequest::IndependentBatch(_) | PendingRequest::LinkedTex(_) => Vec::new(),
             },
         };
         let observed = ReviewBinding::from_bytes(
@@ -245,7 +266,9 @@ impl SessionOwner {
             PendingRequest::MixedPool(request) => {
                 NativeOperation::begin_mixed_pool(request, observed)
             }
-            PendingRequest::IndependentBatch(_) => Err(BeginError::BindingMismatch),
+            PendingRequest::IndependentBatch(_) | PendingRequest::LinkedTex(_) => {
+                Err(BeginError::BindingMismatch)
+            }
         }
         .map_err(|error| match error {
             BeginError::BindingMismatch => HazeNativeStatus::BindingMismatch,
@@ -312,6 +335,60 @@ impl SessionOwner {
             opened_at: pending.opened_at,
             operation: NativeSigningOperation::IndependentBatch(operation),
             binding: Zeroizing::new(NativeDisplayBinding::IndependentBatch(binding)),
+            authority,
+        });
+        Ok(lease)
+    }
+
+    fn begin_native_linked_tex(
+        &mut self,
+        binding: HazeNativeLinkedTexBinding,
+        now: Instant,
+    ) -> Result<HazeNativeToken, HazeNativeStatus> {
+        self.native_expiry(now)?;
+        if matches!(
+            self.state,
+            SessionState::Authorizing(_) | SessionState::Signing(_)
+        ) {
+            return Err(HazeNativeStatus::Pending);
+        }
+        let SessionState::Reviewing(pending) = &self.state else {
+            return Err(HazeNativeStatus::InvalidHandle);
+        };
+        if pending.handle != binding.handle.bytes {
+            return Err(HazeNativeStatus::InvalidHandle);
+        }
+        let SessionState::Reviewing(pending) =
+            std::mem::replace(&mut self.state, SessionState::Idle)
+        else {
+            unreachable!("review state checked above");
+        };
+        let PendingRequest::LinkedTex(request) = pending.request else {
+            return Err(HazeNativeStatus::BindingMismatch);
+        };
+        let authority = ResponseAuthority {
+            profile: SigningProfile::LinkedTexV1,
+            // Linked plans have a distinct complete-pair contract. This field
+            // is used only by single-transaction and independent-batch profiles.
+            action_count: 0,
+            required_signatures: request.required_funding_signatures().to_vec(),
+        };
+        let operation = NativeLinkedTexOperation::begin(
+            *request,
+            LinkedTexReviewBinding::from_bytes(binding.linked_digest, binding.review_hash),
+        )
+        .map_err(|error| match error {
+            BeginError::BindingMismatch => HazeNativeStatus::BindingMismatch,
+            BeginError::EntropyUnavailable => HazeNativeStatus::Unavailable,
+        })?;
+        let lease = HazeNativeToken {
+            bytes: *operation.lease_bytes(),
+        };
+        self.state = SessionState::Authorizing(AuthorizingSession {
+            handle: pending.handle,
+            opened_at: pending.opened_at,
+            operation: NativeSigningOperation::LinkedTex(Box::new(operation)),
+            binding: Zeroizing::new(NativeDisplayBinding::LinkedTex(binding)),
             authority,
         });
         Ok(lease)
@@ -583,6 +660,10 @@ fn finish_authenticated(
                 .finish_independent_batch(operation, &lease.bytes)
                 .map(Message::IndependentBatchResponse)
                 .map_err(|_| HazeNativeStatus::SigningFailed),
+            NativeSigningOperation::LinkedTex(operation) => material
+                .finish_linked_tex(*operation, &lease.bytes)
+                .map(|response| Message::LinkedTexResponse(Box::new(response)))
+                .map_err(|_| HazeNativeStatus::SigningFailed),
         });
     authenticated.zeroize();
     let encoded = response.and_then(|response| {
@@ -636,6 +717,24 @@ pub extern "C" fn haze_native_begin_independent_batch(
 ) -> HazeNativeLeaseResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
         with_owner(|owner| owner.begin_native_independent_batch(binding, Instant::now()))?
+    }));
+    match result {
+        Ok(Ok(lease)) => HazeNativeLeaseResult {
+            status: HazeNativeStatus::Ok,
+            lease,
+        },
+        Ok(Err(status)) => HazeNativeLeaseResult::failure(status),
+        Err(_) => HazeNativeLeaseResult::failure(HazeNativeStatus::Internal),
+    }
+}
+
+/// Begins one complete linked funding/payment pair after deliberate review.
+#[unsafe(no_mangle)]
+pub extern "C" fn haze_native_begin_linked_tex(
+    binding: HazeNativeLinkedTexBinding,
+) -> HazeNativeLeaseResult {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        with_owner(|owner| owner.begin_native_linked_tex(binding, Instant::now()))?
     }));
     match result {
         Ok(Ok(lease)) => HazeNativeLeaseResult {
@@ -950,6 +1049,218 @@ mod tests {
             },
             review,
         )
+    }
+
+    fn reviewed_linked_tex(
+        owner: &mut SessionOwner,
+        now: Instant,
+    ) -> (HazeNativeLinkedTexBinding, Value) {
+        let (account, extension) = synthetic_vault(true)
+            .into_linked_tex_review_context()
+            .unwrap();
+        let handle = owner
+            .scan_begin_linked_tex(account, extension, now)
+            .unwrap();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("test-fixtures/linked-tex-native-vault/request.cbor");
+        let metadata = std::fs::symlink_metadata(&path).unwrap();
+        assert!(metadata.is_file() && metadata.len() <= 256 * 1024);
+        let bytes = Zeroizing::new(std::fs::read(path).unwrap());
+        let request = Message::decode(&bytes).unwrap();
+        let mut review = Value::Null;
+        for fragment in haze_protocol::encode_ur_fragments(&request).unwrap() {
+            review = command(
+                owner,
+                json!({
+                    "op": "scanframe", "handle": hex::encode(handle), "fragment": fragment,
+                }),
+                now,
+            );
+        }
+        assert_eq!(review["ok"], true);
+        assert_eq!(review["profile"], "linked_tex_v1");
+        assert!(review.get("effectHash").is_none());
+        let field = |name: &str| -> [u8; 32] {
+            hex::decode(review[name].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap()
+        };
+        (
+            HazeNativeLinkedTexBinding {
+                handle: HazeNativeToken { bytes: handle },
+                linked_digest: field("linkedDigest"),
+                review_hash: field("reviewHash"),
+            },
+            review,
+        )
+    }
+
+    fn capture_linked_tex_evidence(name: &str, bytes: &[u8]) {
+        let Ok(directory) = std::env::var("HAZE_MOBILE_LINKED_TEX_CAPTURE") else {
+            return;
+        };
+        assert!(matches!(
+            name,
+            "native-owner-response.cbor" | "native-owner-display.json"
+        ));
+        let directory = std::path::PathBuf::from(directory);
+        assert!(directory.is_absolute());
+        assert!(std::fs::symlink_metadata(&directory).unwrap().is_dir());
+        let mut output = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(directory.join(name))
+            .unwrap();
+        std::io::Write::write_all(&mut output, bytes).unwrap();
+    }
+
+    #[test]
+    fn linked_tex_native_owner_signs_and_renders_only_the_complete_pair() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let (binding, review) = reviewed_linked_tex(&mut owner, now);
+        assert_eq!(review["review"]["total_debit_zat"], 100_000);
+        assert_eq!(review["review"]["funding_fee_zat"], 15_000);
+        assert_eq!(review["review"]["payment_fee_zat"], 10_000);
+        let lease = owner.begin_native_linked_tex(binding, now).unwrap();
+        let shared = Mutex::new(owner);
+        let response = finish_authenticated(&shared, lease, synthetic_payload(true)).unwrap();
+        assert!(response.len() <= MAX_RESPONSE_DISPLAY_INPUT);
+        capture_linked_tex_evidence("native-owner-response.cbor", &response);
+        let Message::LinkedTexResponse(signed) = Message::decode(&response).unwrap() else {
+            panic!("complete linked response")
+        };
+        assert_eq!(signed.funding.signatures.len(), 1);
+        assert_eq!(signed.payment.input_index, 0);
+        let (retained, authority) = {
+            let owner = shared.lock().unwrap();
+            let SessionState::Responded(pending) = &owner.state else {
+                panic!("responded owner")
+            };
+            (*pending.binding, pending.authority.clone())
+        };
+        let mut substituted = signed.clone();
+        substituted.funding.signatures[0].action_index ^= 1;
+        let substituted = Message::LinkedTexResponse(substituted).encode().unwrap();
+        assert!(
+            display::signing_response_display(&substituted, &retained, authority.clone()).is_err()
+        );
+        let mut upper_location = signed.clone();
+        let mut upper_authority = authority.clone();
+        upper_location.funding.signatures[0].action_index = 15;
+        upper_authority.required_signatures[0].action_index = 15;
+        let upper_location = Message::LinkedTexResponse(upper_location).encode().unwrap();
+        assert!(
+            display::signing_response_display(&upper_location, &retained, upper_authority).is_ok()
+        );
+        let mut substituted = signed;
+        substituted.payment.review_hash.0[0] ^= 1;
+        let substituted = Message::LinkedTexResponse(substituted).encode().unwrap();
+        assert!(display::signing_response_display(&substituted, &retained, authority).is_err());
+        let display = render_response_with(
+            &shared,
+            lease,
+            response.clone(),
+            display::signing_response_display,
+        )
+        .unwrap();
+        capture_linked_tex_evidence("native-owner-display.json", &display);
+        let display: Value = serde_json::from_slice(&display).unwrap();
+        assert_eq!(display["kind"], "linkedTexResponse");
+        assert_eq!(display["profile"], "linked_tex_v1");
+        assert_eq!(display["linkedDigest"], hex::encode(binding.linked_digest));
+        assert_eq!(display["reviewHash"], hex::encode(binding.review_hash));
+        assert!(display.get("effectHash").is_none());
+        assert!(
+            render_response_with(&shared, lease, response, display::signing_response_display)
+                .is_err()
+        );
+        assert!(finish_authenticated(&shared, lease, synthetic_payload(true)).is_err());
+    }
+
+    #[test]
+    fn linked_tex_native_bindings_and_entry_point_crossovers_fail_closed() {
+        let now = Instant::now();
+        for field in 0..2 {
+            let mut owner = SessionOwner::default();
+            let (mut binding, _) = reviewed_linked_tex(&mut owner, now);
+            if field == 0 {
+                binding.linked_digest[0] ^= 1;
+            } else {
+                binding.review_hash[0] ^= 1;
+            }
+            assert!(matches!(
+                owner.begin_native_linked_tex(binding, now),
+                Err(HazeNativeStatus::BindingMismatch)
+            ));
+            assert!(matches!(owner.state, SessionState::Idle));
+        }
+        let mut owner = SessionOwner::default();
+        let (binding, _) = reviewed_linked_tex(&mut owner, now);
+        let ordinary = HazeNativeBinding {
+            handle: binding.handle,
+            request_digest: binding.linked_digest,
+            review_hash: binding.review_hash,
+            effect_hash: [0; 32],
+        };
+        assert!(matches!(
+            owner.begin_native(ordinary, now),
+            Err(HazeNativeStatus::BindingMismatch)
+        ));
+        let (binding, _) = reviewed_linked_tex(&mut owner, now);
+        let batch = HazeNativeBatchBinding {
+            handle: binding.handle,
+            batch_digest: binding.linked_digest,
+            review_hash: binding.review_hash,
+        };
+        assert!(matches!(
+            owner.begin_native_independent_batch(batch, now),
+            Err(HazeNativeStatus::BindingMismatch)
+        ));
+        let ordinary = reviewed(&mut owner, now);
+        let linked = HazeNativeLinkedTexBinding {
+            handle: ordinary.handle,
+            linked_digest: ordinary.request_digest,
+            review_hash: ordinary.review_hash,
+        };
+        assert!(matches!(
+            owner.begin_native_linked_tex(linked, now),
+            Err(HazeNativeStatus::BindingMismatch)
+        ));
+        assert!(matches!(owner.state, SessionState::Idle));
+    }
+
+    #[test]
+    fn linked_tex_wrong_seed_expiry_and_cancel_cannot_publish_a_partial_response() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let (binding, _) = reviewed_linked_tex(&mut owner, now);
+        assert!(matches!(
+            owner.begin_native_linked_tex(binding, now + Duration::from_secs(121)),
+            Err(HazeNativeStatus::Expired)
+        ));
+        assert!(matches!(owner.state, SessionState::Idle));
+        let (binding, _) = reviewed_linked_tex(&mut owner, now);
+        let lease = owner.begin_native_linked_tex(binding, now).unwrap();
+        let shared = Mutex::new(owner);
+        assert!(matches!(
+            finish_authenticated(&shared, lease, synthetic_payload(false)),
+            Err(HazeNativeStatus::SigningFailed)
+        ));
+        assert!(matches!(shared.lock().unwrap().state, SessionState::Idle));
+        let mut owner = shared.lock().unwrap();
+        let (binding, _) = reviewed_linked_tex(&mut owner, now);
+        let lease = owner.begin_native_linked_tex(binding, now).unwrap();
+        owner.cancel_handle(binding.handle.bytes, now).unwrap();
+        let ordinary = reviewed(&mut owner, now);
+        let fresh = owner.begin_native(ordinary, now).unwrap();
+        drop(owner);
+        assert!(matches!(
+            finish_authenticated(&shared, lease, synthetic_payload(true)),
+            Err(HazeNativeStatus::InvalidLease)
+        ));
+        assert!(finish_authenticated(&shared, fresh, synthetic_payload(true)).is_ok());
     }
 
     fn begin(owner: &mut SessionOwner, now: Instant) -> (HazeNativeBinding, HazeNativeToken) {

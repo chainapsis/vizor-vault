@@ -15,16 +15,18 @@ pub use address_api::{
 };
 pub use native_api::{
     HazeNativeBatchBinding, HazeNativeBinding, HazeNativeDisplayResult, HazeNativeFinishResult,
-    HazeNativeLeaseResult, HazeNativeStatus, HazeNativeToken, haze_native_abort, haze_native_begin,
-    haze_native_begin_independent_batch, haze_native_cancel_handle, haze_native_finish,
+    HazeNativeLeaseResult, HazeNativeLinkedTexBinding, HazeNativeStatus, HazeNativeToken,
+    haze_native_abort, haze_native_begin, haze_native_begin_independent_batch,
+    haze_native_begin_linked_tex, haze_native_cancel_handle, haze_native_finish,
     haze_native_render_response, haze_native_status,
 };
 pub use phrase_api::{HazePhraseBeginResult, haze_phrase_reveal_begin, haze_vault_reveal_phrase};
 pub use vault_api::{
     HazeVaultScanResult, haze_vault_abort, haze_vault_begin_independent_batch_review_scan,
-    haze_vault_begin_mixed_pool_review_scan, haze_vault_begin_multiple_recipient_review_scan,
-    haze_vault_begin_review_scan, haze_vault_challenge, haze_vault_confirm, haze_vault_create,
-    haze_vault_dictionary, haze_vault_export, haze_vault_restore, haze_vault_validate,
+    haze_vault_begin_linked_tex_review_scan, haze_vault_begin_mixed_pool_review_scan,
+    haze_vault_begin_multiple_recipient_review_scan, haze_vault_begin_review_scan,
+    haze_vault_challenge, haze_vault_confirm, haze_vault_create, haze_vault_dictionary,
+    haze_vault_export, haze_vault_export_tex_extension, haze_vault_restore, haze_vault_validate,
     haze_vault_words,
 };
 
@@ -39,6 +41,9 @@ use haze_core::independent_batch::{
     IndependentBatchPolicy, IndependentBatchReview, ValidatedIndependentBatchRequest,
     validate_independent_batch_request,
 };
+use haze_core::linked_tex::{
+    LinkedTexReview, ValidatedLinkedTexRequest, validate_linked_tex_request,
+};
 use haze_core::mixed_pool::{
     MixedPoolPolicy, MixedPoolReview, ValidatedMixedPoolRequest,
     validate_mixed_pool_signing_request,
@@ -48,7 +53,7 @@ use haze_core::multiple_recipient::{
     validate_multiple_recipient_signing_request,
 };
 use haze_core::{AccountContext, Policy, ValidatedRequest, validate_signing_request};
-use haze_protocol::{Message, NetworkId, ReceiveStatus, UrReassembler};
+use haze_protocol::{Message, NetworkId, ReceiveStatus, TexAccountExtension, UrReassembler};
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -106,6 +111,7 @@ enum PendingRequest {
     MultipleRecipient(ValidatedMultipleRecipientRequest),
     MixedPool(ValidatedMixedPoolRequest),
     IndependentBatch(ValidatedIndependentBatchRequest),
+    LinkedTex(Box<ValidatedLinkedTexRequest>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,6 +120,7 @@ enum SigningProfile {
     MultipleRecipientV1,
     MixedPoolV1,
     IndependentTransactionBatchV1,
+    LinkedTexV1,
 }
 
 impl PendingRequest {
@@ -123,6 +130,7 @@ impl PendingRequest {
             Self::MultipleRecipient(_) => SigningProfile::MultipleRecipientV1,
             Self::MixedPool(_) => SigningProfile::MixedPoolV1,
             Self::IndependentBatch(_) => SigningProfile::IndependentTransactionBatchV1,
+            Self::LinkedTex(_) => SigningProfile::LinkedTexV1,
         }
     }
 
@@ -134,6 +142,7 @@ impl PendingRequest {
                 request.review().orchard_action_count + request.review().ironwood_action_count
             }
             Self::IndependentBatch(request) => request.review().items.len() as u32,
+            Self::LinkedTex(_) => 0,
         }
     }
 
@@ -160,6 +169,27 @@ impl PendingRequest {
                 *request.review_hash(),
                 [0; 32],
             ),
+            Self::LinkedTex(request) => (
+                *request.request().linked_digest.as_bytes(),
+                *request.review_hash(),
+                [0; 32],
+            ),
+        }
+    }
+}
+
+enum ScanAuthority {
+    Account(AccountContext),
+    LinkedTex {
+        account: AccountContext,
+        extension: TexAccountExtension,
+    },
+}
+
+impl ScanAuthority {
+    fn account(&self) -> &AccountContext {
+        match self {
+            Self::Account(account) | Self::LinkedTex { account, .. } => account,
         }
     }
 }
@@ -167,7 +197,7 @@ impl PendingRequest {
 struct ScanningSession {
     handle: [u8; HANDLE_BYTES],
     opened_at: Instant,
-    account: AccountContext,
+    authority: ScanAuthority,
     profile: SigningProfile,
     reassembler: UrReassembler,
 }
@@ -305,6 +335,17 @@ struct IndependentBatchReviewResponse<'a> {
     review_hash: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LinkedTexReviewResponse<'a> {
+    ok: bool,
+    handle: String,
+    profile: &'static str,
+    review: &'a LinkedTexReview,
+    linked_digest: String,
+    review_hash: String,
+}
+
 impl SessionOwner {
     fn dispatch(&mut self, command: &Command, now: Instant) -> Result<Vec<u8>, StableError> {
         match command {
@@ -406,6 +447,47 @@ impl SessionOwner {
         profile: SigningProfile,
         now: Instant,
     ) -> Result<[u8; HANDLE_BYTES], StableError> {
+        if profile == SigningProfile::LinkedTexV1 {
+            return Err(StableError::InvalidRequest);
+        }
+        self.scan_begin_authority(ScanAuthority::Account(account), profile, now)
+    }
+
+    fn scan_begin_linked_tex(
+        &mut self,
+        account: AccountContext,
+        extension: TexAccountExtension,
+        now: Instant,
+    ) -> Result<[u8; HANDLE_BYTES], StableError> {
+        self.scan_begin_authority(
+            ScanAuthority::LinkedTex { account, extension },
+            SigningProfile::LinkedTexV1,
+            now,
+        )
+    }
+
+    fn scan_begin_authority(
+        &mut self,
+        authority: ScanAuthority,
+        profile: SigningProfile,
+        now: Instant,
+    ) -> Result<[u8; HANDLE_BYTES], StableError> {
+        if !matches!(
+            (&authority, profile),
+            (ScanAuthority::LinkedTex { .. }, SigningProfile::LinkedTexV1)
+                | (ScanAuthority::Account(_), SigningProfile::Ordinary)
+                | (
+                    ScanAuthority::Account(_),
+                    SigningProfile::MultipleRecipientV1
+                )
+                | (ScanAuthority::Account(_), SigningProfile::MixedPoolV1)
+                | (
+                    ScanAuthority::Account(_),
+                    SigningProfile::IndependentTransactionBatchV1
+                )
+        ) {
+            return Err(StableError::InvalidRequest);
+        }
         self.clear_expired(now);
         if !matches!(self.state, SessionState::Idle) || vault_api::has_draft(now) {
             return Err(StableError::SessionPending);
@@ -414,7 +496,7 @@ impl SessionOwner {
         self.state = SessionState::Scanning(ScanningSession {
             handle,
             opened_at: now,
-            account,
+            authority,
             profile,
             reassembler: UrReassembler::new(),
         });
@@ -481,7 +563,7 @@ impl SessionOwner {
                         validate_signing_request(
                             Policy::nu6_3(NetworkId::Testnet),
                             &signing_request,
-                            &scanning.account,
+                            scanning.authority.account(),
                         )
                         .map_err(|_| StableError::ValidationFailed)?,
                     ),
@@ -489,7 +571,7 @@ impl SessionOwner {
                         validate_multiple_recipient_signing_request(
                             MultipleRecipientPolicy::bounded_testnet(),
                             &signing_request,
-                            &scanning.account,
+                            scanning.authority.account(),
                         )
                         .map_err(|_| StableError::ValidationFailed)?,
                     ),
@@ -497,13 +579,14 @@ impl SessionOwner {
                         validate_mixed_pool_signing_request(
                             MixedPoolPolicy::bounded_testnet(),
                             &signing_request,
-                            &scanning.account,
+                            scanning.authority.account(),
                         )
                         .map_err(|_| StableError::ValidationFailed)?,
                     ),
                     SigningProfile::IndependentTransactionBatchV1 => {
                         return Err(StableError::InvalidRequest);
                     }
+                    SigningProfile::LinkedTexV1 => return Err(StableError::InvalidRequest),
                 };
                 self.state = SessionState::Reviewing(PendingSession {
                     handle,
@@ -521,9 +604,35 @@ impl SessionOwner {
                 let request = validate_independent_batch_request(
                     IndependentBatchPolicy::bounded_testnet(),
                     &request,
-                    &scanning.account,
+                    scanning.authority.account(),
                 )
                 .map(PendingRequest::IndependentBatch)
+                .map_err(|_| StableError::ValidationFailed)?;
+                self.state = SessionState::Reviewing(PendingSession {
+                    handle,
+                    opened_at: scanning.opened_at,
+                    request,
+                });
+                self.review_for_handle(handle)
+            }
+            Ok(ReceiveStatus::Complete(Message::LinkedTexRequest(request))) => {
+                if scanning.profile != SigningProfile::LinkedTexV1 {
+                    return Err(StableError::InvalidRequest);
+                }
+                if request.network != NetworkId::Testnet {
+                    return Err(StableError::WrongNetwork);
+                }
+                let ScanAuthority::LinkedTex { account, extension } = &scanning.authority else {
+                    return Err(StableError::InvalidRequest);
+                };
+                let request = validate_linked_tex_request(
+                    Policy::nu6_3(NetworkId::Testnet),
+                    &request,
+                    extension,
+                    account,
+                )
+                .map(Box::new)
+                .map(PendingRequest::LinkedTex)
                 .map_err(|_| StableError::ValidationFailed)?;
                 self.state = SessionState::Reviewing(PendingSession {
                     handle,
@@ -614,6 +723,14 @@ impl SessionOwner {
                     review_hash: hex::encode(request.review_hash()),
                 })
             }
+            PendingRequest::LinkedTex(request) => serialize_json(&LinkedTexReviewResponse {
+                ok: true,
+                handle: hex::encode(pending.handle),
+                profile: "linked_tex_v1",
+                review: request.review(),
+                linked_digest: hex::encode(request.request().linked_digest.as_bytes()),
+                review_hash: hex::encode(request.review_hash()),
+            }),
         }
     }
 
@@ -945,6 +1062,38 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginLinkedTexOperation<'local>(
+        env: JNIEnv<'local>,
+        _object: JObject<'local>,
+        binding: JByteArray<'local>,
+    ) -> jbyteArray {
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let bytes = fixed_bytes::<96>(&env, &binding)?;
+            let chunk = |offset| {
+                bytes[offset..offset + 32]
+                    .try_into()
+                    .map_err(|_| HazeNativeStatus::InvalidInput)
+            };
+            Ok::<_, HazeNativeStatus>(haze_native_begin_linked_tex(HazeNativeLinkedTexBinding {
+                handle: HazeNativeToken { bytes: chunk(0)? },
+                linked_digest: chunk(32)?,
+                review_hash: chunk(64)?,
+            }))
+        }));
+        let result = match result {
+            Ok(Ok(result)) => result,
+            Ok(Err(status)) => HazeNativeLeaseResult::failure(status),
+            Err(_) => HazeNativeLeaseResult::failure(HazeNativeStatus::Internal),
+        };
+        native_packet(&env, result.status, &result.lease.bytes).unwrap_or_else(|_| {
+            if result.status == HazeNativeStatus::Ok {
+                let _ = haze_native_abort(result.lease, 3);
+            }
+            ptr::null_mut()
+        })
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_nativeOperationStatus<'local>(
         env: JNIEnv<'local>,
         _object: JObject<'local>,
@@ -1084,6 +1233,29 @@ mod android {
 }
 
 #[cfg(test)]
+fn read_linked_tex_fixture(name: &str, max_bytes: usize) -> Vec<u8> {
+    assert!(matches!(
+        name,
+        "request.cbor" | "tex-account-extension.cbor" | "review.json" | "response.cbor"
+    ));
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("test-fixtures/linked-tex-native-vault")
+        .join(name);
+    let metadata = std::fs::symlink_metadata(&path).expect("linked-TEX fixture metadata");
+    assert!(
+        metadata.is_file(),
+        "linked-TEX fixture must be a regular file"
+    );
+    assert!(
+        metadata.len() <= max_bytes as u64,
+        "linked-TEX fixture bound"
+    );
+    let bytes = std::fs::read(path).expect("linked-TEX fixture bytes");
+    assert!(bytes.len() <= max_bytes, "linked-TEX fixture read bound");
+    bytes
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use haze_protocol::{
@@ -1170,6 +1342,61 @@ mod tests {
         (begun, result)
     }
 
+    fn linked_tex_authority() -> (AccountContext, TexAccountExtension) {
+        let account = Message::decode(include_bytes!(
+            "../../../fixtures/native-vault-advanced-account/account-export-advanced.cbor"
+        ))
+        .unwrap();
+        let Message::AccountExport(account) = account else {
+            panic!("expected native-vault account export")
+        };
+        let extension = Message::decode(&read_linked_tex_fixture(
+            "tex-account-extension.cbor",
+            haze_protocol::MAX_ENVELOPE_BYTES,
+        ))
+        .unwrap();
+        let Message::TexAccountExtension(extension) = extension else {
+            panic!("expected TEX account extension")
+        };
+        assert_eq!(
+            extension.ordinary_account_commitment,
+            account.account_commitment
+        );
+        let context = AccountContext::from_ufvk(
+            account.network,
+            &account.canonical_ufvk,
+            account.account_commitment,
+        )
+        .unwrap();
+        (context, extension)
+    }
+
+    fn scan_linked_message(
+        owner: &mut SessionOwner,
+        message: Message,
+        now: Instant,
+    ) -> (String, Value) {
+        let (account, extension) = linked_tex_authority();
+        let handle = owner
+            .scan_begin_linked_tex(account, extension, now)
+            .unwrap();
+        let handle = hex::encode(handle);
+        let mut result = Value::Null;
+        for (index, fragment) in encode_ur_fragments(&message).unwrap().iter().enumerate() {
+            result = serde_json::from_slice(
+                &owner
+                    .scan_frame(
+                        &handle,
+                        fragment,
+                        now + Duration::from_millis(index as u64 + 1),
+                    )
+                    .unwrap_or_else(error_json),
+            )
+            .unwrap();
+        }
+        (handle, result)
+    }
+
     #[test]
     fn frozen_request_opens_and_reviews_without_signing() {
         let now = Instant::now();
@@ -1192,6 +1419,76 @@ mod tests {
             now + Duration::from_secs(1),
         );
         assert_eq!(reviewed, opened);
+    }
+
+    #[test]
+    fn linked_tex_scan_reviews_only_the_dedicated_complete_pair() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let request = Message::decode(&read_linked_tex_fixture(
+            "request.cbor",
+            haze_protocol::MAX_ENVELOPE_BYTES,
+        ))
+        .unwrap();
+        let Message::LinkedTexRequest(expected_request) = &request else {
+            panic!("expected linked-TEX request")
+        };
+        let expected_linked_digest = *expected_request.linked_digest.as_bytes();
+        let (handle, review) = scan_linked_message(&mut owner, request, now);
+        let expected_review: Value =
+            serde_json::from_slice(&read_linked_tex_fixture("review.json", MAX_OUTPUT_BYTES))
+                .unwrap();
+
+        assert_eq!(review["ok"], true);
+        assert_eq!(review["handle"], handle);
+        assert_eq!(review["profile"], "linked_tex_v1");
+        assert_eq!(review["review"], expected_review);
+        assert_eq!(review["linkedDigest"], hex::encode(expected_linked_digest));
+        assert_eq!(review["reviewHash"].as_str().unwrap().len(), 64);
+        assert_eq!(review.as_object().unwrap().len(), 6);
+    }
+
+    #[test]
+    fn linked_tex_and_existing_scan_profiles_reject_crossovers() {
+        let now = Instant::now();
+        let linked_bytes =
+            read_linked_tex_fixture("request.cbor", haze_protocol::MAX_ENVELOPE_BYTES);
+        for profile in [
+            SigningProfile::Ordinary,
+            SigningProfile::MultipleRecipientV1,
+            SigningProfile::MixedPoolV1,
+            SigningProfile::IndependentTransactionBatchV1,
+        ] {
+            let linked = Message::decode(&linked_bytes).unwrap();
+            let (account, _) = linked_tex_authority();
+            let mut owner = SessionOwner::default();
+            let handle = owner.scan_begin_account(account, profile, now).unwrap();
+            let mut fragments = encode_ur_fragments(&linked).unwrap().into_iter();
+            let last = fragments.next_back().unwrap();
+            for fragment in fragments {
+                assert!(
+                    owner
+                        .scan_frame(&hex::encode(handle), &fragment, now)
+                        .is_ok()
+                );
+            }
+            let result = owner.scan_frame(&hex::encode(handle), &last, now);
+            assert!(matches!(result, Err(StableError::InvalidRequest)));
+            assert!(matches!(owner.state, SessionState::Idle));
+        }
+
+        for message in [
+            Message::decode(REQUEST).unwrap(),
+            Message::decode(include_bytes!(
+                "../test-fixtures/independent-batch-native-vault/request.cbor"
+            ))
+            .unwrap(),
+        ] {
+            let mut linked_owner = SessionOwner::default();
+            let (_, rejected) = scan_linked_message(&mut linked_owner, message, now);
+            assert_eq!(rejected, json!({"ok": false, "error": "invalid_request"}));
+            assert!(matches!(linked_owner.state, SessionState::Idle));
+        }
     }
 
     #[test]
@@ -1825,9 +2122,13 @@ mod tests {
             "haze_mobile_call",
             "haze_mobile_free",
             "haze_native_begin",
+            "HazeNativeLinkedTexBinding",
+            "haze_native_begin_linked_tex",
             "haze_native_status",
             "haze_native_abort",
             "haze_native_finish",
+            "haze_vault_export_tex_extension",
+            "haze_vault_begin_linked_tex_review_scan",
         ] {
             assert!(header.contains(symbol));
         }
