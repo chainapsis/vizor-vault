@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../data/review.dart' show formatZat;
+import 'app_theme.dart';
 import 'design_tokens.dart';
 
 AppBar hazeAppBar(
@@ -12,9 +14,7 @@ AppBar hazeAppBar(
   final contentWidth = viewportWidth
       .clamp(0, HazeSizing.contentWidth)
       .toDouble();
-  final contentInset = contentWidth < HazeSizing.compactWidth
-      ? HazeSpacing.compactInset
-      : HazeSpacing.lg;
+  final contentInset = HazeSpacing.pageInset(contentWidth);
   final contentStart = (viewportWidth - contentWidth) / 2 + contentInset;
 
   return AppBar(
@@ -59,9 +59,7 @@ class HazePage extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, bounds) => Padding(
           padding: EdgeInsets.symmetric(
-            horizontal: bounds.maxWidth < HazeSizing.compactWidth
-                ? HazeSpacing.compactInset
-                : HazeSpacing.lg,
+            horizontal: HazeSpacing.pageInset(bounds.maxWidth),
             vertical: verticalInset,
           ),
           child: child,
@@ -185,4 +183,556 @@ class _RoninPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_RoninPainter old) => color != old.color;
+}
+
+/// Scope labels shown identically above a review and in its decision dock.
+class HazeScopeLine extends StatelessWidget {
+  const HazeScopeLine({required this.labels, super.key});
+  final List<String> labels;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 8,
+    runSpacing: 8,
+    children: [
+      for (final label in labels)
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: context.groupedSurface,
+            borderRadius: BorderRadius.circular(HazeRadii.pill),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: Text(label, style: Theme.of(context).textTheme.labelMedium),
+          ),
+        ),
+    ],
+  );
+}
+
+/// Label at the leading edge, value at the trailing edge; stacks at large text.
+class HazeFactRow extends StatelessWidget {
+  const HazeFactRow({
+    required this.label,
+    this.value,
+    this.valueChild,
+    this.labelStyle,
+    this.valueStyle,
+    super.key,
+  }) : assert(value != null || valueChild != null);
+  final String label;
+  final String? value;
+  final Widget? valueChild;
+  final TextStyle? labelStyle;
+  final TextStyle? valueStyle;
+
+  static bool stacks(BuildContext context, double width) =>
+      width < 280 || MediaQuery.textScalerOf(context).scale(14) >= 21;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      final stacked = stacks(context, bounds.maxWidth);
+      final labelWidget = Text(label, style: labelStyle);
+      final valueWidget =
+          valueChild ??
+          Text(
+            value!,
+            textAlign: stacked ? TextAlign.start : TextAlign.end,
+            style: valueStyle ?? Theme.of(context).textTheme.labelLarge,
+          );
+      return MergeSemantics(
+        child: stacked
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  labelWidget,
+                  const SizedBox(height: HazeSpacing.xxs),
+                  valueWidget,
+                ],
+              )
+            : Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: labelWidget),
+                  const SizedBox(width: HazeSpacing.md),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: bounds.maxWidth * 0.6,
+                    ),
+                    child: valueWidget,
+                  ),
+                ],
+              ),
+      );
+    },
+  );
+}
+
+enum HazeNoticeTone { info, caution, verified }
+
+/// The one notice shape: leading rule, icon, one title and one sentence.
+class HazeNotice extends StatelessWidget {
+  const HazeNotice({
+    required this.tone,
+    required this.title,
+    this.body,
+    this.icon,
+    this.showIcon = true,
+    this.titleStyle,
+    this.bodyStyle,
+    super.key,
+  });
+  final HazeNoticeTone tone;
+  final String title;
+  final String? body;
+  final IconData? icon;
+  final bool showIcon;
+  final TextStyle? titleStyle;
+  final TextStyle? bodyStyle;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = switch (tone) {
+      HazeNoticeTone.info => context.secondaryText,
+      HazeNoticeTone.caution => context.warningMark,
+      HazeNoticeTone.verified => context.positiveMark,
+    };
+    final glyph =
+        icon ??
+        switch (tone) {
+          HazeNoticeTone.info => Icons.info_outline,
+          HazeNoticeTone.caution => Icons.warning_amber_outlined,
+          HazeNoticeTone.verified => Icons.verified_outlined,
+        };
+    final text = Theme.of(context).textTheme;
+    return Semantics(
+      container: true,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: BorderDirectional(start: BorderSide(color: color, width: 2)),
+        ),
+        child: Padding(
+          padding: const EdgeInsetsDirectional.only(start: 12, top: 2, bottom: 2),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (showIcon) ...[
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Icon(glyph, size: 20, color: color),
+                ),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style:
+                          titleStyle ??
+                          text.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: Theme.of(context).colorScheme.onSurface,
+                          ),
+                    ),
+                    if (body case final body?) ...[
+                      const SizedBox(height: HazeSpacing.xxs),
+                      Text(body, style: bodyStyle ?? text.bodyMedium),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One restrained mark, a direct headline, one explanation; all on one edge.
+class HazeStatusBlock extends StatelessWidget {
+  const HazeStatusBlock({
+    required this.icon,
+    required this.title,
+    this.body,
+    this.liveRegion = false,
+    super.key,
+  });
+  final IconData icon;
+  final String title;
+  final String? body;
+  final bool liveRegion;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final heading = Theme.of(context).colorScheme.onSurface;
+    return Semantics(
+      container: true,
+      liveRegion: liveRegion,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: Icon(icon, size: 24, color: heading),
+          ),
+          const SizedBox(width: HazeSpacing.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: text.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: heading,
+                  ),
+                ),
+                if (body case final body?) ...[
+                  const SizedBox(height: HazeSpacing.xxs),
+                  Text(body, style: text.bodyMedium),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Splits an exact amount into the digits Vizor shows and the trailing zeros
+/// it trims. All eight fractional digits stay on screen.
+({String significant, String trailing}) splitZat(int amount) {
+  final full = formatZat(amount).replaceFirst(' ZEC', '');
+  final dot = full.indexOf('.');
+  var end = full.length;
+  while (end > dot + 1 && full[end - 1] == '0') {
+    end--;
+  }
+  if (end == dot + 1) end = dot;
+  return (significant: full.substring(0, end), trailing: full.substring(end));
+}
+
+/// Inline spans for an exact amount: significant digits in the inherited
+/// colour, trailing zeros in the secondary text colour, optional unit.
+List<InlineSpan> hazeAmountSpans(
+  BuildContext context,
+  int amount, {
+  String sign = '',
+  bool unit = true,
+  TextStyle? unitStyle,
+}) {
+  final parts = splitZat(amount);
+  return [
+    TextSpan(text: '$sign${parts.significant}'),
+    if (parts.trailing.isNotEmpty)
+      TextSpan(
+        text: parts.trailing,
+        style: TextStyle(color: context.secondaryText),
+      ),
+    if (unit) TextSpan(text: ' ZEC', style: unitStyle),
+  ];
+}
+
+/// An exact ZEC amount. Semantics always read the complete canonical value.
+class HazeAmountText extends StatelessWidget {
+  const HazeAmountText(
+    this.amount, {
+    this.style,
+    this.unitStyle,
+    this.sign = '',
+    this.unit = true,
+    this.textAlign,
+    this.semanticsLabel,
+    super.key,
+  });
+  final int amount;
+  final TextStyle? style;
+  final TextStyle? unitStyle;
+  final String sign;
+  final bool unit;
+  final TextAlign? textAlign;
+  final String? semanticsLabel;
+
+  @override
+  Widget build(BuildContext context) => Text.rich(
+    TextSpan(
+      style: style,
+      children: hazeAmountSpans(
+        context,
+        amount,
+        sign: sign,
+        unit: unit,
+        unitStyle: unitStyle,
+      ),
+    ),
+    textAlign: textAlign,
+    semanticsLabel: semanticsLabel ?? '$sign${formatZat(amount)}',
+  );
+}
+
+/// A complete address or identifier in four-character groups after its
+/// human-readable prefix. Lines break only between groups; semantics read
+/// the original value. No selection or clipboard.
+class HazeChunkedValue extends StatelessWidget {
+  const HazeChunkedValue(
+    this.value, {
+    this.style,
+    this.color,
+    this.alternateColor,
+    this.semanticsLabel,
+    super.key,
+  });
+  final String value;
+  final TextStyle? style;
+  final Color? color;
+  final Color? alternateColor;
+  final String? semanticsLabel;
+
+  static List<String> groups(String value) {
+    final prefix = RegExp(r'^[a-z]+1').firstMatch(value)?.group(0) ?? '';
+    return [
+      if (prefix.isNotEmpty) prefix,
+      for (var i = prefix.length; i < value.length; i += 4)
+        value.substring(i, i + 4 > value.length ? value.length : i + 4),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final parts = groups(value);
+    final primary = color ?? Theme.of(context).colorScheme.onSurface;
+    final alternate = alternateColor ?? context.secondaryText;
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Text.rich(
+        TextSpan(
+          style: (style ?? HazeType.value),
+          children: [
+            for (var i = 0; i < parts.length; i++)
+              TextSpan(
+                text: i == parts.length - 1 ? parts[i] : '${parts[i]} ',
+                style: TextStyle(color: i.isOdd ? alternate : primary),
+              ),
+          ],
+        ),
+        textAlign: TextAlign.start,
+        softWrap: true,
+        overflow: TextOverflow.visible,
+        semanticsLabel: semanticsLabel ?? value,
+      ),
+    );
+  }
+}
+
+enum HazeLockupSize { header, welcome }
+
+/// The external product lockup: ronin mark and Vizor Vault. A logo, so it
+/// keeps a fixed size and exposes its name through semantics.
+class HazeLockup extends StatelessWidget {
+  const HazeLockup({this.size = HazeLockupSize.header, super.key});
+  final HazeLockupSize size;
+
+  static const productName = 'Vizor Vault';
+
+  @override
+  Widget build(BuildContext context) {
+    final header = size == HazeLockupSize.header;
+    final heading = Theme.of(context).colorScheme.onSurface;
+    final base = TextStyle(
+      fontFamily: HazeType.uiFamily,
+      fontSize: header ? 21 : 34,
+      height: 1.1,
+      letterSpacing: header ? -0.3 : -1.0,
+      color: heading,
+    );
+    return Semantics(
+      label: productName,
+      excludeSemantics: true,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          HazeRoninMark(size: header ? 26 : 46),
+          SizedBox(width: header ? 8 : 12),
+          Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: 'Vizor',
+                  style: base.copyWith(fontWeight: FontWeight.w500),
+                ),
+                TextSpan(
+                  text: ' Vault',
+                  style: base.copyWith(
+                    fontWeight: FontWeight.w400,
+                    color: Theme.of(context).textTheme.bodyMedium?.color,
+                  ),
+                ),
+              ],
+            ),
+            textScaler: TextScaler.noScaling,
+            maxLines: 1,
+            softWrap: false,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The crimson seal shown once when this phone has signed. It never means
+/// sent or confirmed. Decorative: the adjacent headline carries the meaning.
+class HazeSeal extends StatefulWidget {
+  const HazeSeal({this.size = 88, super.key});
+  final double size;
+
+  @override
+  State<HazeSeal> createState() => _HazeSealState();
+}
+
+class _HazeSealState extends State<HazeSeal>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _stamp = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 360),
+  );
+  var _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (HazeMotion.reduced(context)) {
+      _stamp.value = 1;
+    } else {
+      _stamp.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _stamp.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final painter = _SealPainter(context.seal, context.onSeal);
+    return ExcludeSemantics(
+      child: AnimatedBuilder(
+        animation: _stamp,
+        builder: (context, child) {
+          final t = Curves.easeOutBack.transform(_stamp.value);
+          final opacity = (_stamp.value * 2).clamp(0.0, 1.0);
+          return Opacity(
+            opacity: opacity,
+            child: Transform.rotate(
+              angle: -0.07,
+              child: Transform.scale(scale: 1.25 - 0.25 * t, child: child),
+            ),
+          );
+        },
+        child: CustomPaint(
+          size: Size.square(widget.size),
+          painter: painter,
+        ),
+      ),
+    );
+  }
+}
+
+class _SealPainter extends CustomPainter {
+  const _SealPainter(this.seal, this.onSeal);
+  final Color seal;
+  final Color onSeal;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final outer = RRect.fromRectAndRadius(
+      Offset.zero & size,
+      Radius.circular(w * 0.19),
+    );
+    canvas.drawRRect(outer, Paint()..color = seal);
+    final inset = w * 0.085;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(inset, inset, w - inset * 2, w - inset * 2),
+        Radius.circular(w * 0.12),
+      ),
+      Paint()
+        ..color = onSeal
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = (w * 0.02).clamp(1.5, 3.0),
+    );
+    final markWidth = w * 0.5;
+    final markHeight = markWidth * 280 / 240;
+    canvas.save();
+    canvas.translate((w - markWidth) / 2, (w - markHeight) / 2);
+    _RoninPainter(onSeal).paint(canvas, Size(markWidth, markHeight));
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_SealPainter old) =>
+      seal != old.seal || onSeal != old.onSeal;
+}
+
+/// The distant landscape that rests beneath Home's controls. It is shown only
+/// at ordinary text sizes on tall viewports and never under a control.
+class HazeHorizonBand extends StatelessWidget {
+  const HazeHorizonBand({required this.height, super.key});
+  final double height;
+
+  /// Hidden at 1.3x text and above or below 640 logical points of height.
+  static bool allowed(BuildContext context) {
+    final media = MediaQuery.of(context);
+    return media.textScaler.scale(14) < 14 * 1.3 && media.size.height >= 640;
+  }
+
+  /// At most 22% of the viewport height.
+  static double maxHeight(BuildContext context) =>
+      MediaQuery.sizeOf(context).height * 0.22;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return ExcludeSemantics(
+      child: IgnorePointer(
+        child: SizedBox(
+          height: height,
+          width: double.infinity,
+          child: ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (bounds) => const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Color(0x00000000),
+                Color(0xFF000000),
+                Color(0xFF000000),
+                Color(0x00000000),
+              ],
+              stops: [0, 0.46, 0.8, 1],
+            ).createShader(bounds),
+            child: Image.asset(
+              dark
+                  ? 'assets/artwork/home-horizon-night.webp'
+                  : 'assets/artwork/home-horizon-paper.webp',
+              fit: BoxFit.cover,
+              alignment: const Alignment(-0.2, 0.2),
+              excludeFromSemantics: true,
+              gaplessPlayback: true,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

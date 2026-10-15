@@ -10,6 +10,10 @@ abstract final class HazeSpacing {
   static const xxl = 48.0;
   static const xxxl = 64.0;
   static const compactInset = 20.0;
+
+  /// The single page inset rule: 24, reduced to 20 below the compact width.
+  static double pageInset(double width) =>
+      width < HazeSizing.compactWidth ? compactInset : lg;
 }
 
 abstract final class HazeSizing {
@@ -53,6 +57,13 @@ abstract final class HazeType {
     fontFamily: valueFamily,
     fontSize: 13,
     height: 1.6,
+  );
+  /// Threshold status headlines such as Signed locally; never review or warning titles.
+  static const status = TextStyle(
+    fontFamily: brandFamily,
+    fontSize: 40,
+    fontWeight: FontWeight.w400,
+    height: 1.08,
   );
   static const action = TextStyle(
     fontFamily: uiFamily,
