@@ -583,7 +583,7 @@ def main():
             if not 1 <= entry.file_size <= 96 * 1024:
                 raise RuntimeError("Installed request fragments exceed their bound")
             installed_frames = json.loads(archive.read(entry))
-        generated = ROOT / "app/build/generated/e2eRequestQr"
+        generated = ROOT / "app/build/app/generated/e2eRequestQr"
         request_records, generated_manifest, source_manifest, decoded_manifest = prepare_request_pngs(
             generated, installed_frames, OUTPUT / "request-png"
         )
