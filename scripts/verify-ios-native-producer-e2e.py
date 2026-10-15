@@ -18,6 +18,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.chainapsis.seal.e2e"
+RUNNER_PACKAGE = PACKAGE + ".uitests.xctrunner"
+DESTINATION_TEST_BUNDLE = "__TESTHOST__/PlugIns/RunnerAppUITests.xctest"
 TEST_ID = "AppFlowUITests/testNativeProducerSigningProfiles()"
 TEST_SELECTOR = "RunnerAppUITests/" + TEST_ID.removesuffix("()")
 REPORT_SCHEMA = "seal.ios-native-producer-e2e.report.v1"
@@ -230,6 +232,16 @@ def inject_test_manifest(base: Path, destination: Path) -> dict:
         for stale in ("SEAL_SIGNING_PROFILE", "SEAL_TWO_APP_NAMESPACE", "SEAL_ADOPTION_NETWORK"):
             values.pop(stale, None)
     target["UITargetAppCommandLineArguments"] = []
+    if target.get("TestHostBundleIdentifier") != RUNNER_PACKAGE or \
+            target.get("TestBundlePath") != DESTINATION_TEST_BUNDLE:
+        raise RuntimeError("Unexpected native-producer test host or bundle path")
+    # xcodebuild.xctestrun(5): deploy both products ourselves, then prohibit
+    # XCTest from installing them again after the data-container baseline.
+    for key in ("TestHostPath", "TestBundlePath", "UITargetAppPath"):
+        target.pop(key, None)
+    target["UseDestinationArtifacts"] = True
+    target["TestBundleDestinationRelativePath"] = DESTINATION_TEST_BUNDLE
+    target["UITargetAppBundleIdentifier"] = PACKAGE
     with destination.open("xb") as stream:
         plistlib.dump(manifest, stream)
     return target
@@ -288,7 +300,7 @@ def build_lane(build: Path, current: Path, destination: str) -> dict:
         "appPath": app, "runnerPath": runner, "testRunPath": selected,
         "baseTestRunSha256": sha256(manifests[0]), "testRunSha256": sha256(selected),
         "installedAppHashes": app_identity(app), "testRunnerHashes": tree_identity(runner),
-        "testBundlePath": target.get("TestBundlePath"),
+        "testBundlePath": target["TestBundleDestinationRelativePath"],
         "packagedFixtures": packaged,
     }
 
@@ -685,10 +697,37 @@ def owned_simulator(identifier: str) -> None:
 
 def require_artifact_identity(app: Path, installed: Path, runner: Path, test_run: Path,
                               expected_app: dict, expected_runner: dict,
-                              expected_test_run: str) -> None:
+                              expected_test_run: str, *, installed_runner: Path | None = None) -> None:
     if app_identity(installed) != expected_app or app_identity(app) != expected_app or \
-            tree_identity(runner) != expected_runner or sha256(test_run) != expected_test_run:
+            tree_identity(runner) != expected_runner or sha256(test_run) != expected_test_run or \
+            (installed_runner is not None and tree_identity(installed_runner) != expected_runner):
         raise RuntimeError("App, runner, or test-run identity changed during execution")
+
+
+def deploy_artifacts(app: Path, runner: Path, test_run: Path, simulator: str,
+                     expected_app: dict, expected_runner: dict, expected_test_run: str) -> Path:
+    manifest = plistlib.loads(regular_file_bytes(test_run, 8 * 1024 * 1024))
+    target = manifest.get("RunnerAppUITests", {})
+    if set(manifest) - {"__xctestrun_metadata__"} != {"RunnerAppUITests"} or \
+            target.get("UseDestinationArtifacts") is not True or \
+            target.get("TestHostBundleIdentifier") != RUNNER_PACKAGE or \
+            target.get("UITargetAppBundleIdentifier") != PACKAGE or \
+            target.get("TestBundleDestinationRelativePath") != DESTINATION_TEST_BUNDLE or \
+            any(key in target for key in ("TestHostPath", "TestBundlePath", "UITargetAppPath")):
+        raise RuntimeError("Native-producer XCTest must use the explicitly deployed artifacts")
+    runner_info = plistlib.loads(regular_file_bytes(runner / "Info.plist", 1024 * 1024))
+    if runner_info.get("CFBundleIdentifier") != RUNNER_PACKAGE:
+        raise RuntimeError("UI runner is outside the isolated bundle identity")
+    require_artifact_identity(app, app, runner, test_run, expected_app,
+                              expected_runner, expected_test_run)
+    for bundle in (app, runner):
+        command(["xcrun", "simctl", "install", simulator, bundle], timeout=180)
+    installed = Path(command(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "app"]))
+    installed_runner = Path(command([
+        "xcrun", "simctl", "get_app_container", simulator, RUNNER_PACKAGE, "app"]))
+    require_artifact_identity(app, installed, runner, test_run, expected_app,
+                              expected_runner, expected_test_run, installed_runner=installed_runner)
+    return Path(command(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "data"]))
 
 
 def verify(args: argparse.Namespace) -> Path:
@@ -748,11 +787,8 @@ def run_lane(artifact: dict, simulator: str, current: Path) -> dict:
     expected_app = artifact["installedAppHashes"]
     expected_runner = artifact["testRunnerHashes"]
     expected_test_run = artifact["testRunSha256"]
-    command(["xcrun", "simctl", "install", simulator, app], timeout=180)
-    installed = Path(command(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "app"]))
-    if app_identity(installed) != expected_app:
-        raise RuntimeError("Installed app differs from the selected Testnet build")
-    data = Path(command(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "data"]))
+    data = deploy_artifacts(app, runner, test_run, simulator, expected_app,
+                            expected_runner, expected_test_run)
     documents = data / "Documents"
     for stale in documents.glob("seal-ios-native-producer-*"):
         if stale.is_file() and not stale.is_symlink():
@@ -771,8 +807,10 @@ def run_lane(artifact: dict, simulator: str, current: Path) -> dict:
     tests = json.loads(command(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", result]))
     identifier_url = verify_test_result(summary, tests, simulator)
     installed_after = Path(command(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "app"]))
+    installed_runner_after = Path(command([
+        "xcrun", "simctl", "get_app_container", simulator, RUNNER_PACKAGE, "app"]))
     require_artifact_identity(app, installed_after, runner, test_run, expected_app,
-                              expected_runner, expected_test_run)
+                              expected_runner, expected_test_run, installed_runner=installed_runner_after)
     data_after = Path(command(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "data"]))
     if data_after != data:
         raise RuntimeError("Native-producer app data container changed during execution")

@@ -18,6 +18,27 @@ LANE = runpy.run_path(str(ROOT / "scripts/verify-ios-native-producer-e2e.py"))
 SIMULATOR = "owned-simulator"
 
 
+def test_manifest():
+    return {"RunnerAppUITests": {
+        "TestHostBundleIdentifier": LANE["RUNNER_PACKAGE"],
+        "TestHostPath": "__TESTROOT__/RunnerAppUITests-Runner.app",
+        "TestBundlePath": LANE["DESTINATION_TEST_BUNDLE"],
+        "UITargetAppPath": "__TESTROOT__/Runner.app",
+    }, "__xctestrun_metadata__": {"FormatVersion": 1}}
+
+
+def deployment_fixture(root):
+    app, runner = root / "Runner.app", root / "RunnerAppUITests-Runner.app"
+    for bundle, identifier in ((app, LANE["PACKAGE"]), (runner, LANE["RUNNER_PACKAGE"])):
+        bundle.mkdir()
+        (bundle / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": identifier}))
+        (bundle / "payload").write_text("selected-build")
+    base, selected = root / "base.xctestrun", root / "selected.xctestrun"
+    base.write_bytes(plistlib.dumps(test_manifest()))
+    LANE["inject_test_manifest"](base, selected)
+    return app, runner, selected
+
+
 def ui_receipt(profile="maximum-no-change"):
     return {
         "schema": LANE["UI_SCHEMA"], "syntheticOnly": True, "profile": profile,
@@ -289,23 +310,115 @@ class NativeProducerVerifierTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="seal-native-producer-xctestrun-") as temporary:
             root = Path(temporary)
             source = root / "base.xctestrun"
-            source.write_bytes(plistlib.dumps({
-                "RunnerAppUITests": {
-                    "TestBundlePath": "__TESTROOT__/RunnerAppUITests.xctest",
-                    "EnvironmentVariables": {"SEAL_SIGNING_PROFILE": "stale"},
-                    "TestingEnvironmentVariables": {"SEAL_ADOPTION_NETWORK": "stale"},
-                    "UITargetAppEnvironmentVariables": {"SEAL_TWO_APP_NAMESPACE": "stale"},
-                    "UITargetAppCommandLineArguments": ["--stale"],
-                },
-                "__xctestrun_metadata__": {"FormatVersion": 1},
-            }))
+            manifest = test_manifest()
+            manifest["RunnerAppUITests"].update({
+                "EnvironmentVariables": {"SEAL_SIGNING_PROFILE": "stale"},
+                "TestingEnvironmentVariables": {"SEAL_ADOPTION_NETWORK": "stale"},
+                "UITargetAppEnvironmentVariables": {"SEAL_TWO_APP_NAMESPACE": "stale"},
+                "UITargetAppCommandLineArguments": ["--stale"],
+            })
+            source.write_bytes(plistlib.dumps(manifest))
             destination = root / "selected.xctestrun"
             target = LANE["inject_test_manifest"](source, destination)
             self.assertEqual(target["EnvironmentVariables"], {})
             self.assertEqual(target["TestingEnvironmentVariables"], {})
             self.assertEqual(target["UITargetAppEnvironmentVariables"], {})
             self.assertEqual(target["UITargetAppCommandLineArguments"], [])
-            self.assertNotIn("__TESTROOT__", target["TestBundlePath"])
+            self.assertIs(target["UseDestinationArtifacts"], True)
+            self.assertEqual(target["TestHostBundleIdentifier"], LANE["RUNNER_PACKAGE"])
+            self.assertEqual(target["UITargetAppBundleIdentifier"], LANE["PACKAGE"])
+            self.assertEqual(target["TestBundleDestinationRelativePath"], LANE["DESTINATION_TEST_BUNDLE"])
+            for key in ("TestHostPath", "TestBundlePath", "UITargetAppPath"):
+                self.assertNotIn(key, target)
+
+    def test_deployment_baseline_follows_both_installs_and_exact_byte_checks(self):
+        with tempfile.TemporaryDirectory(prefix="seal-native-producer-deploy-") as temporary:
+            root = Path(temporary)
+            app, runner, selected = deployment_fixture(root)
+            installed_app, installed_runner = root / "Installed.app", root / "InstalledRunner.app"
+            calls = []
+            def fake_command(arguments, **_):
+                calls.append(arguments)
+                self.assertEqual(arguments[:2], ["xcrun", "simctl"])
+                self.assertEqual(arguments[3], SIMULATOR)
+                if arguments[2] == "install":
+                    shutil.copytree(arguments[4], installed_app if arguments[4] == app else installed_runner)
+                    return ""
+                if arguments[5] == "data":
+                    self.assertEqual([call[4] for call in calls[:2]], [app, runner])
+                    self.assertEqual(LANE["tree_identity"](installed_runner), LANE["tree_identity"](runner))
+                    return str(root / "post-deployment-container")
+                return str(installed_app if arguments[4] == LANE["PACKAGE"] else installed_runner)
+            check = LANE["deploy_artifacts"]
+            with patch.dict(check.__globals__, command=fake_command):
+                data = check(app, runner, selected, SIMULATOR,
+                             LANE["app_identity"](app), LANE["tree_identity"](runner), LANE["sha256"](selected))
+            self.assertEqual(data, root / "post-deployment-container")
+            self.assertEqual(len(calls), 5)
+            self.assertEqual(calls[-1][4:], [LANE["PACKAGE"], "data"])
+
+    def test_deployment_rejects_reinstallation_settings_or_foreign_runner_before_install(self):
+        mutations = [
+            lambda target: target.__setitem__("UseDestinationArtifacts", False),
+            lambda target: target.__setitem__("TestHostPath", "local-runner"),
+            lambda target: target.__setitem__("TestBundlePath", "local-tests"),
+            lambda target: target.__setitem__("UITargetAppPath", "local-app"),
+            lambda target: target.__setitem__("UITargetAppBundleIdentifier", "foreign"),
+            lambda target: target.__setitem__("TestHostBundleIdentifier", "foreign"),
+            lambda target: target.__setitem__("TestBundleDestinationRelativePath", "other.xctest"),
+        ]
+        for mutate in mutations:
+            with self.subTest(mutation=mutate), tempfile.TemporaryDirectory() as temporary:
+                app, runner, selected = deployment_fixture(Path(temporary))
+                manifest = plistlib.loads(selected.read_bytes())
+                mutate(manifest["RunnerAppUITests"])
+                selected.write_bytes(plistlib.dumps(manifest))
+                check = LANE["deploy_artifacts"]
+                with patch.dict(check.__globals__, command=lambda *_a, **_k: self.fail("unsafe deployment")):
+                    with self.assertRaisesRegex(RuntimeError, "explicitly deployed"):
+                        check(app, runner, selected, SIMULATOR, LANE["app_identity"](app),
+                              LANE["tree_identity"](runner), LANE["sha256"](selected))
+
+    def test_replacement_during_xctest_is_still_rejected_before_evidence_collection(self):
+        run = LANE["run_lane"]
+        with tempfile.TemporaryDirectory(prefix="seal-native-producer-container-") as temporary:
+            root = Path(temporary)
+            artifact = {"appPath": root / "Runner.app", "runnerPath": root / "RunnerTests.app",
+                        "testRunPath": root / "selected.xctestrun", "installedAppHashes": {},
+                        "testRunnerHashes": {}, "testRunSha256": "hash"}
+            def fake_command(arguments, **_):
+                if arguments[:2] == ["xcrun", "xcresulttool"]:
+                    return "{}"
+                self.assertEqual(arguments[:3], ["xcrun", "simctl", "get_app_container"])
+                return str(root / ("replaced-container" if arguments[-1] == "data" else "installed-app"))
+            with patch.dict(run.__globals__, command=fake_command,
+                            deploy_artifacts=lambda *_: root / "post-deployment-container",
+                            verify_test_result=lambda *_: "test-url", require_artifact_identity=lambda *_a, **_k: None,
+                            collect_attachment_rows=lambda *_: self.fail("collected replaced-container evidence")), \
+                    patch("subprocess.run"):
+                with self.assertRaisesRegex(RuntimeError, "data container changed"):
+                    run(artifact, SIMULATOR, root)
+
+    def test_installed_app_or_runner_drift_fails_before_data_baseline(self):
+        for drift in ("app", "runner"):
+            with self.subTest(drift=drift), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                app, runner, selected = deployment_fixture(root)
+                destinations = {app: root / "Installed.app", runner: root / "InstalledRunner.app"}
+                def fake_command(arguments, **_):
+                    if arguments[2] == "install":
+                        source = arguments[4]
+                        shutil.copytree(source, destinations[source])
+                        if source == (app if drift == "app" else runner):
+                            (destinations[source] / "payload").write_text("different-build")
+                        return ""
+                    self.assertNotEqual(arguments[-1], "data", "captured baseline before checking deployed bytes")
+                    return str(destinations[app if arguments[4] == LANE["PACKAGE"] else runner])
+                check = LANE["deploy_artifacts"]
+                with patch.dict(check.__globals__, command=fake_command):
+                    with self.assertRaisesRegex(RuntimeError, "identity changed"):
+                        check(app, runner, selected, SIMULATOR, LANE["app_identity"](app),
+                              LANE["tree_identity"](runner), LANE["sha256"](selected))
 
     def test_source_or_fixture_drift_is_rejected(self):
         check = LANE["require_source_unchanged"]
@@ -320,25 +433,29 @@ class NativeProducerVerifierTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="seal-native-producer-artifacts-") as temporary:
             root = Path(temporary)
             app, installed, runner = root / "Runner.app", root / "Installed.app", root / "RunnerTests.app"
+            installed_runner = root / "InstalledRunner.app"
             for bundle in (app, installed):
                 bundle.mkdir()
                 (bundle / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": LANE["PACKAGE"]}))
                 (bundle / "payload").write_text("same")
             runner.mkdir()
             (runner / "runner").write_text("same")
+            shutil.copytree(runner, installed_runner)
             test_run = root / "selected.xctestrun"
             test_run.write_text("same")
             expected_app = LANE["app_identity"](app)
             expected_runner = LANE["tree_identity"](runner)
             expected_test = LANE["sha256"](test_run)
             LANE["require_artifact_identity"](
-                app, installed, runner, test_run, expected_app, expected_runner, expected_test)
-            for target in (installed / "payload", runner / "runner", test_run):
+                app, installed, runner, test_run, expected_app, expected_runner, expected_test,
+                installed_runner=installed_runner)
+            for target in (installed / "payload", runner / "runner", installed_runner / "runner", test_run):
                 original = target.read_text()
                 target.write_text("drift")
                 with self.subTest(target=target), self.assertRaisesRegex(RuntimeError, "identity changed"):
                     LANE["require_artifact_identity"](
-                        app, installed, runner, test_run, expected_app, expected_runner, expected_test)
+                        app, installed, runner, test_run, expected_app, expected_runner, expected_test,
+                        installed_runner=installed_runner)
                 target.write_text(original)
 
     def test_build_only_is_generic_one_lane_and_never_resolves_a_device(self):
