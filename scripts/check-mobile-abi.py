@@ -1,14 +1,73 @@
 #!/usr/bin/env python3
 """Exercise the real host-built mobile C ABI with frozen synthetic bytes."""
 
+import argparse
 import ctypes
 import json
+import os
 from pathlib import Path
 import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 CAP = 256 * 1024
+
+
+def canonical_cbor_head(data, offset, major):
+    if offset >= len(data):
+        raise AssertionError("truncated CBOR")
+    initial = data[offset]
+    if initial >> 5 != major:
+        raise AssertionError("unexpected CBOR major type")
+    additional = initial & 31
+    if additional < 24:
+        return additional, offset + 1
+    widths = {24: 1, 25: 2, 26: 4, 27: 8}
+    width = widths.get(additional)
+    if width is None or offset + 1 + width > len(data):
+        raise AssertionError("unsupported or truncated CBOR head")
+    value = int.from_bytes(data[offset + 1:offset + 1 + width], "big")
+    minimum = {1: 24, 2: 256, 4: 65536, 8: 4294967296}[width]
+    if value < minimum:
+        raise AssertionError("noncanonical CBOR integer")
+    return value, offset + 1 + width
+
+
+def decode_account_export(data):
+    length, offset = canonical_cbor_head(data, 0, 4)
+    assert length == 8
+    fields = []
+    offsets = []
+    for major in (0, 0, 0, 0, 2, 3, 0, 2):
+        start = offset
+        value, offset = canonical_cbor_head(data, offset, major)
+        if major in (2, 3):
+            end = offset + value
+            if end > len(data):
+                raise AssertionError("truncated AccountExport field")
+            raw = data[offset:end]
+            value = raw.decode("utf-8") if major == 3 else raw
+            offset = end
+        fields.append(value)
+        offsets.append((start, offset))
+    assert offset == len(data)
+    assert fields[0:2] == [1, 1]
+    assert fields[2] in (1, 2) and fields[3] == 0
+    assert len(fields[4]) == 32 and len(fields[5].encode()) <= 1024
+    assert fields[6] in (3, 7) and len(fields[7]) == 32
+    return fields, offsets
+
+
+def shared_capability_export(legacy):
+    fields, offsets = decode_account_export(legacy)
+    assert fields[6] == 3
+    start, end = offsets[6]
+    shared = legacy[:start] + bytes([7]) + legacy[end:]
+    shared_fields, _ = decode_account_export(shared)
+    assert shared_fields[6] == 7
+    assert fields[:6] == shared_fields[:6]
+    assert fields[7] == shared_fields[7]
+    return shared
 
 
 class Buffer(ctypes.Structure):
@@ -41,10 +100,23 @@ class DisplayResult(ctypes.Structure):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--library", type=Path)
+    parser.add_argument("--target-dir", type=Path)
+    args = parser.parse_args()
+    if args.library is not None and args.target_dir is not None:
+        parser.error("use either --library or --target-dir")
     for name in ("mobile-abi.json", "mobile-response.cbor", "mobile-response-display.json"):
         (ROOT / "artifacts" / name).unlink(missing_ok=True)
     suffix = ".dylib" if sys.platform == "darwin" else ".so"
-    library = ctypes.CDLL(str(ROOT / "target/debug" / ("libseal_mobile" + suffix)))
+    target_dir = args.target_dir
+    if target_dir is None and args.library is None:
+        configured = os.environ.get("CARGO_TARGET_DIR")
+        target_dir = Path(configured) if configured else ROOT / "target"
+    if target_dir is not None and not target_dir.is_absolute():
+        target_dir = ROOT / target_dir
+    library_path = args.library or target_dir / "debug" / ("libseal_mobile" + suffix)
+    library = ctypes.CDLL(str(library_path))
     library.seal_mobile_call.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
     library.seal_mobile_call.restype = Buffer
     library.seal_mobile_free.argtypes = [Buffer]
@@ -181,12 +253,21 @@ def main():
         return payload
 
     payload = confirmed_payload()
+    original_payload = bytes(payload)
     wrong_account_payload = confirmed_payload(generate=True)
     assert secret_call(library.seal_vault_validate, payload) == 0
     assert library.seal_vault_validate(None, 80) == 1
     for length in (0, 32, 64, 79, 81):
         assert secret_call(library.seal_vault_validate, (payload + bytes(81))[:length]) == 1
-    assert take(secret_call(library.seal_vault_export, payload)) == (0, (fixture / "account-export.cbor").read_bytes())
+    historical_export = (fixture / "account-export.cbor").read_bytes()
+    expected_mobile_export = shared_capability_export(historical_export)
+    export_status, mobile_export = take(secret_call(library.seal_vault_export, payload))
+    assert export_status == 0 and mobile_export == expected_mobile_export
+    historical_fields, _ = decode_account_export(historical_export)
+    mobile_fields, _ = decode_account_export(mobile_export)
+    assert historical_fields[5] == mobile_fields[5]
+    assert historical_fields[7] == mobile_fields[7]
+    assert payload == original_payload
     for index in (0, 8, 10, 11, 15, 16, 48, 79):
         corrupted = bytearray(payload)
         corrupted[index] ^= 1
