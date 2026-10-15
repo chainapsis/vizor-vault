@@ -2631,29 +2631,87 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(keychain.copies, 4)
   }
 
-  func testDeniedOrAlteredAuthenticatedInventoryNeverCreatesLockedAuthority() {
-    for wrongPolicy in [false, true] {
+  func testAuthenticatedInventoryPreservesExactCancellationAndDenialAfterCleanup() {
+    for (status, expected): (OSStatus, IOSVaultFailure) in [
+      (errSecUserCanceled, .cancelled), (errSecAuthFailed, .denied),
+    ] {
       let keychain = InventoryKeychain()
       keychain.permitsAuthentication = true
-      var attributes = protectedInventoryAttributes() as! [String: Any]
-      if wrongPolicy { attributes[kSecAttrGeneric as String] = Data() }
-      else { keychain.status = errSecUserCanceled }
-      keychain.result = attributes as CFDictionary
+      keychain.status = status
+      keychain.result = protectedInventoryAttributes()
+      let gate = IOSVaultStorageGate()
       let coordinator = IOSVaultCoordinator(testKeychain: keychain,
-        testExpectations: SyntheticVaultExpectations(present: true))
-      let finished = expectation(description: "non-ready inspection ended")
+        testExpectations: SyntheticVaultExpectations(present: true), storageGate: gate)
+      let finished = expectation(description: "authenticated provider outcome retired")
       onMain {
         coordinator.didBecomeActive()
         coordinator.inspectInventory { result in
-          let observation = try? result.get()
-          XCTAssertEqual(observation?.state, wrongPolicy ? .inconsistent : .unavailable)
-          XCTAssertEqual(observation?.issue, wrongPolicy ? .policyMismatch : .keychainFailure)
+          XCTAssertEqual(result.failure, expected)
           XCTAssertFalse(coordinator.isBusy)
+          do { let use = try gate.acquireObservation(); use.close() }
+          catch { XCTFail("Authenticated provider outcome retained storage admission") }
           finished.fulfill()
         }
       }
       wait(for: [finished], timeout: 8)
+      XCTAssertEqual(keychain.copies, 1)
+      for context in keychain.contexts {
+        var error: NSError?
+        XCTAssertFalse(context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error))
+        XCTAssertEqual(error?.code, LAError.invalidContext.rawValue)
+      }
     }
+  }
+
+  func testAlteredAuthenticatedInventoryNeverCreatesLockedAuthority() {
+    let keychain = InventoryKeychain()
+    keychain.permitsAuthentication = true
+    var attributes = protectedInventoryAttributes() as! [String: Any]
+    attributes[kSecAttrGeneric as String] = Data()
+    keychain.result = attributes as CFDictionary
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain,
+      testExpectations: SyntheticVaultExpectations(present: true))
+    let finished = expectation(description: "altered authenticated inventory refused")
+    onMain {
+      coordinator.didBecomeActive()
+      coordinator.inspectInventory { result in
+        let observation = try? result.get()
+        XCTAssertEqual(observation?.state, .inconsistent)
+        XCTAssertEqual(observation?.issue, .policyMismatch)
+        XCTAssertFalse(coordinator.isBusy)
+        finished.fulfill()
+      }
+    }
+    wait(for: [finished], timeout: 8)
+  }
+
+  func testInspectionChannelSeparatesAuthenticationOutcomesFromUnknownProviderFailure() {
+    let keychain = InventoryKeychain()
+    keychain.permitsAuthentication = true
+    keychain.result = protectedInventoryAttributes()
+    let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain,
+      testExpectations: SyntheticVaultExpectations(present: true), admission: admission, storageGate: gate)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission)
+    let messenger = NativeBridgeTestMessenger()
+    onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+
+    for (status, code) in [(errSecUserCanceled, "vault_cancelled"), (errSecAuthFailed, "vault_denied")] {
+      keychain.status = status
+      let reply = bridgeCall(messenger, "vaultInspect", nil)
+      XCTAssertEqual((reply as? FlutterError)?.code, code)
+      XCTAssertFalse(reply is [String: Any], "Authentication failure published an inventory map")
+      XCTAssertFalse(coordinator.isBusy)
+      do { let use = try gate.acquireObservation(); use.close() }
+      catch { XCTFail("Inspection channel replied before storage admission reopened") }
+    }
+
+    keychain.status = errSecParam
+    let unavailable = bridgeCall(messenger, "vaultInspect", nil) as? [String: Any]
+    XCTAssertEqual(unavailable?["state"] as? String, IOSVaultInventory.unavailable.rawValue)
+    XCTAssertEqual(unavailable?["inspectionCode"] as? String, IOSVaultInspectionIssue.keychainFailure.rawValue)
+    XCTAssertNil(unavailable?["profile"])
+    XCTAssertFalse(coordinator.isBusy)
   }
 
   func testExpectationDistinguishesMissingCustodyAndNeverMasksProviderFailure() {

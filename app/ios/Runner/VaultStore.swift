@@ -338,24 +338,40 @@ enum IOSVaultInventory: String {
   static func observeAuthenticated(keychain: IOSVaultKeychain,
                                    expectations: IOSVaultExpectations,
                                    context: LAContext,
-                                   network: IOSVaultNetwork = .selected) -> IOSVaultInventoryObservation {
+                                   network: IOSVaultNetwork = .selected) -> Result<IOSVaultInventoryObservation, IOSVaultFailure> {
     var form: IOSVaultExpectationForm?
+    var authenticationFailure: IOSVaultFailure?
     let observed = inspectUsing(keychain: keychain, context: context, network: network,
                                readForm: {
                                  form = try IOSVaultStorage.withLock { try expectations.readForm() }
                                  return form
+                               }, providerStatus: {
+                                 authenticationFailure = authenticatedOperationFailure($0)
                                })
-    guard [.locked, .adoptionRequired, .adoptionIncomplete].contains(observed.state) else { return observed }
+    if let authenticationFailure { return .failure(authenticationFailure) }
+    guard [.locked, .adoptionRequired, .adoptionIncomplete].contains(observed.state) else {
+      return .success(observed)
+    }
     do {
       guard try IOSVaultStorage.withLock({ try expectations.readForm() }) == form else {
-        return IOSVaultInventoryObservation(.inconsistent, .markerMissing)
+        return .success(IOSVaultInventoryObservation(.inconsistent, .markerMissing))
       }
     } catch let failure as IOSVaultFailure {
-      return failure == .corrupt
+      return .success(failure == .corrupt
         ? IOSVaultInventoryObservation(.corrupt, .markerCorrupt)
-        : IOSVaultInventoryObservation(.unavailable, .markerUnavailable)
-    } catch { return IOSVaultInventoryObservation(.unavailable, .markerUnavailable) }
-    return observed
+        : IOSVaultInventoryObservation(.unavailable, .markerUnavailable))
+    } catch { return .success(IOSVaultInventoryObservation(.unavailable, .markerUnavailable)) }
+    return .success(observed)
+  }
+
+  /// Only an interactive inspection promotes exact authentication outcomes to
+  /// operation failures. Passive inventory keeps its public provider diagnosis.
+  private static func authenticatedOperationFailure(_ status: OSStatus) -> IOSVaultFailure? {
+    switch status {
+    case errSecUserCanceled: return .cancelled
+    case errSecAuthFailed: return .denied
+    default: return nil
+    }
   }
 
   private static func providerFailure(_ status: OSStatus) -> IOSVaultInventoryObservation {
@@ -370,7 +386,8 @@ enum IOSVaultInventory: String {
   /// Every fixed app-owned identity is observed before the marker is
   /// interpreted. Empty therefore means marker absence plus total absence.
   private static func inspectUsing(keychain: IOSVaultKeychain, context: LAContext, network: IOSVaultNetwork,
-                                   readForm: () throws -> IOSVaultExpectationForm?) -> IOSVaultInventoryObservation {
+                                   readForm: () throws -> IOSVaultExpectationForm?,
+                                   providerStatus: (OSStatus) -> Void = { _ in }) -> IOSVaultInventoryObservation {
     let form: IOSVaultExpectationForm?
     do { form = try readForm() }
     catch let failure as IOSVaultFailure {
@@ -385,7 +402,7 @@ enum IOSVaultInventory: String {
       switch status {
       case errSecItemNotFound: continue
       case errSecSuccess, errSecInteractionNotAllowed: present.insert(identity)
-      default: return providerFailure(status)
+      default: providerStatus(status); return providerFailure(status)
       }
     }
     switch form {
@@ -400,7 +417,8 @@ enum IOSVaultInventory: String {
           ? IOSVaultInventoryObservation(.missing, .keychainMissing)
           : IOSVaultInventoryObservation(.inconsistent, .unexpectedIdentity)
       }
-      let observed = inspectItem(keychain: keychain, context: context, identity: expected)
+      let observed = inspectItem(keychain: keychain, context: context, identity: expected,
+                                 providerStatus: providerStatus)
       guard observed.state == .locked else { return observed }
       let extras = present.subtracting([expected])
       if adopted, extras == [.legacy], bound == network {
@@ -418,7 +436,8 @@ enum IOSVaultInventory: String {
           ? IOSVaultInventoryObservation(.missing, .keychainMissing)
           : IOSVaultInventoryObservation(.inconsistent, .unexpectedIdentity)
       }
-      let observed = inspectItem(keychain: keychain, context: context, identity: .legacy)
+      let observed = inspectItem(keychain: keychain, context: context, identity: .legacy,
+                                 providerStatus: providerStatus)
       guard observed.state == .locked else { return observed }
       let extras = present.subtracting([.legacy])
       // A prior, interrupted adoption may have staged the exact Mainnet
@@ -434,12 +453,13 @@ enum IOSVaultInventory: String {
   }
 
   private static func inspectItem(keychain: IOSVaultKeychain, context: LAContext,
-                                  identity: IOSVaultIdentity) -> IOSVaultInventoryObservation {
+                                  identity: IOSVaultIdentity,
+                                  providerStatus: (OSStatus) -> Void) -> IOSVaultInventoryObservation {
     let (status, result) = keychain.copy(IOSVaultQueries.inventory(context: context, identity: identity))
     switch status {
     case errSecItemNotFound: return IOSVaultInventoryObservation(.missing, .keychainMissing)
     case errSecSuccess: break
-    default: return providerFailure(status)
+    default: providerStatus(status); return providerFailure(status)
     }
     guard let result, CFGetTypeID(result) == CFDictionaryGetTypeID(),
           let attributes = result as? [String: Any] else { return IOSVaultInventoryObservation(.inconsistent, .attributesInvalid) }
@@ -837,7 +857,7 @@ private final class IOSVaultStore {
     IOSVaultRemoval.perform(keychain: keychain, expectations: expectations)
   }
 
-  func inspectProtectedMetadata(context: LAContext) -> IOSVaultInventoryObservation {
+  func inspectProtectedMetadata(context: LAContext) -> Result<IOSVaultInventoryObservation, IOSVaultFailure> {
     IOSVaultInventory.observeAuthenticated(keychain: keychain, expectations: expectations, context: context,
                                            network: network)
   }
@@ -1889,7 +1909,7 @@ final class IOSVaultCoordinator {
       if custody.isCurrent && self.lifetime.beginProtectedRead(ticket) {
         let observed = self.store.inspectProtectedMetadata(context: context)
         self.lifetime.endProtectedRead(ticket)
-        result = .success(.inventory(observed))
+        result = observed.map { .inventory($0) }
       } else { result = .failure(.cancelled) }
       DispatchQueue.main.async {
         guard self.operation === operation else { return }
