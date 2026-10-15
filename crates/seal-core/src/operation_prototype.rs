@@ -11,12 +11,18 @@ use std::{
 
 use orchard::{Note, keys::Scope, note::ExtractedNoteCommitment, value::NoteValue};
 use pczt::{Pczt, roles::verifier::Verifier};
-use seal_protocol::{PoolId, RequestId};
+use seal_protocol::{
+    AccountPairingEnvelopeV1, Message, PoolId, RequestId, ReviewContextCapabilities,
+    ReviewContextCommitment, SaplingReviewContextV1,
+};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
 use crate::{
     AccountContext, NetworkId,
+    operation_candidate::{
+        FixtureScheduleEntry, KeylessOperationCandidate, ResourceUsage, decode_fixture_candidate,
+    },
     spend_v2::{
         OutputRoleV2, ReviewPoolV2, SignatureLocationV2, SpendPolicyV2, SpendScopeV2,
         validate_spend_v2,
@@ -28,6 +34,11 @@ const FIXTURE_SEED: [u8; 32] = [0; 32];
 const NODE_DOMAIN: &[u8] = b"zcash-offline-signer/whole-operation-node/test-v1";
 const LINK_DOMAIN: &[u8] = b"zcash-offline-signer/whole-operation-link/test-v1";
 const OPERATION_DOMAIN: &[u8] = b"zcash-offline-signer/whole-operation-review/test-v1";
+const SCHEDULED_OPERATION_DOMAIN: &[u8] = b"zcash-offline-signer/whole-operation-schedule/test-v1";
+// Pinned producer policy at source commit 633ef3f: Standard90Minutes on
+// testnet retains ZIP318_TRANSFER_MAX_DELAY_BLOCKS.
+const PRODUCER_MAX_SCHEDULE_GAP_BLOCKS: u32 = 576;
+const ZIP318_EXPIRY_MODULUS: u32 = 34_560;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum NodeCoordinate {
@@ -77,6 +88,7 @@ struct ProjectedNode {
     shielded_sighash: [u8; 32],
     required: Vec<SignatureLocationV2>,
     required_inputs: Vec<(ReviewPoolV2, u32, [u8; 32])>,
+    expiry_height: u32,
     inputs: Vec<InputFact>,
     outputs: Vec<OutputFact>,
     fee_zat: u64,
@@ -197,6 +209,38 @@ struct OperationProjection {
     schedule: ScheduleUnvalidated,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ValidatedScheduleEntry {
+    part_index: u32,
+    child_node_id: [u8; 32],
+    value_zat: u64,
+    block_offset: u32,
+    scheduled_height: u32,
+    expiry_height: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ScheduleResourceUsage {
+    encoded_bytes: u64,
+    aggregate_node_bytes: u64,
+    decoder_allocation_bytes: u64,
+    node_count: u32,
+    schedule_entry_count: u32,
+    aggregate_actions: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ScheduleValidatedProjection {
+    graph: OperationProjection,
+    review_context_commitment: ReviewContextCommitment,
+    correlation_id: [u8; 32],
+    keyless_candidate_digest: [u8; 32],
+    schedule_origin_height: u32,
+    schedule: Vec<ValidatedScheduleEntry>,
+    resources: ScheduleResourceUsage,
+    approval_digest: [u8; 32],
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum ProjectionError {
     Fixture(String),
@@ -210,6 +254,9 @@ enum ProjectionError {
     Cycle,
     OrphanNode,
     InvalidProfile,
+    InvalidPairing,
+    InvalidSchedule,
+    KeylessCandidate,
     Overflow,
 }
 
@@ -293,6 +340,21 @@ fn project_node(
         bytes.clone(),
     )
     .map_err(|error| ProjectionError::InvalidPczt(error.to_string()))?;
+    project_exact_node(candidate, bytes, request, account)
+}
+
+fn project_exact_node(
+    candidate: CandidateNode,
+    bytes: Vec<u8>,
+    request: seal_protocol::SigningRequest,
+    account: &AccountContext,
+) -> Result<ProjectedNode, ProjectionError> {
+    if request.network != account.network()
+        || request.account_commitment != account.account_commitment()
+        || request.pczt() != bytes
+    {
+        return Err(ProjectionError::InvalidPairing);
+    }
     // Single scope invokes the complete existing ownership, commitment, fee,
     // effect and signature-set validator, but grants no dependent authority.
     // This test-only layer derives dependency facts and remains explicitly
@@ -483,6 +545,7 @@ fn project_node(
         shielded_sighash,
         required,
         required_inputs,
+        expiry_height: review.expiry_height,
         inputs,
         outputs,
         fee_zat: review.fee_zat,
@@ -550,6 +613,189 @@ fn project_graph(graph_name: &str) -> Result<OperationProjection, ProjectionErro
         .map(|candidate| project_node(candidate, custody.context()))
         .collect::<Result<Vec<_>, _>>()?;
     assemble_projection(nodes, custody.context())
+}
+
+struct ApprovedFixtureEvidence {
+    account: AccountContext,
+    review_context_commitment: ReviewContextCommitment,
+    candidate: KeylessOperationCandidate,
+    projected: Vec<([u8; 32], ProjectedNode)>,
+}
+
+fn approved_fixture_root() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/approved-schedule-producer")
+}
+
+fn fixture_u64(value: &Value, field: &str) -> Result<u64, ProjectionError> {
+    value[field]
+        .as_u64()
+        .ok_or_else(|| ProjectionError::Fixture(format!("missing {field}")))
+}
+
+fn authenticated_pairing_context(
+    pairing_bytes: &[u8],
+    authenticated_seed: &[u8],
+) -> Result<(AccountContext, ReviewContextCommitment), ProjectionError> {
+    let Message::AccountPairingEnvelopeV1(pairing) =
+        Message::decode(pairing_bytes).map_err(|_| ProjectionError::InvalidPairing)?
+    else {
+        return Err(ProjectionError::InvalidPairing);
+    };
+    let account = AccountContext::from_pairing_envelope(&pairing)
+        .map_err(|_| ProjectionError::InvalidPairing)?;
+    let derived = AccountContext::from_synthetic_seed(NetworkId::Testnet, authenticated_seed)
+        .map_err(|_| ProjectionError::InvalidPairing)?;
+    if account.network() != NetworkId::Testnet
+        || account.account_commitment() != pairing.base_account.account_commitment
+        || account.orchard_fvk.to_bytes() != derived.orchard_fvk.to_bytes()
+        || account.sapling_fvk.as_ref().map(|key| key.to_bytes())
+            != derived.sapling_fvk.as_ref().map(|key| key.to_bytes())
+    {
+        return Err(ProjectionError::InvalidPairing);
+    }
+    let review_context_commitment = account
+        .review_context_commitment()
+        .ok_or(ProjectionError::InvalidPairing)?;
+    Ok((account, review_context_commitment))
+}
+
+fn load_approved_fixture(
+    fixture_name: &str,
+    authenticated_seed: &[u8],
+) -> Result<ApprovedFixtureEvidence, ProjectionError> {
+    let root = approved_fixture_root().join(fixture_name);
+    let manifest_bytes = fs::read(root.join("manifest.json"))
+        .map_err(|e| ProjectionError::Fixture(e.to_string()))?;
+    let manifest: Value = serde_json::from_slice(&manifest_bytes)
+        .map_err(|e| ProjectionError::Fixture(e.to_string()))?;
+    if manifest["schema"].as_str() != Some("vizor.producer-approved-schedule.fixture.v1")
+        || manifest["network"].as_str() != Some("testnet")
+        || manifest["public_seed_hex"].as_str() != Some(&"00".repeat(32))
+    {
+        return Err(ProjectionError::Fixture("fixture identity".to_owned()));
+    }
+
+    let pairing_bytes = fs::read(root.join("account-pairing.cbor"))
+        .map_err(|e| ProjectionError::Fixture(e.to_string()))?;
+    let (account, review_context_commitment) =
+        authenticated_pairing_context(&pairing_bytes, authenticated_seed)?;
+
+    let node_values = manifest["nodes"]
+        .as_array()
+        .ok_or_else(|| ProjectionError::Fixture("nodes".to_owned()))?;
+    let mut node_bytes = Vec::with_capacity(node_values.len());
+    let mut request_bytes = Vec::with_capacity(node_values.len());
+    let mut expected_roles = Vec::with_capacity(node_values.len());
+    for (index, node) in node_values.iter().enumerate() {
+        if fixture_u64(node, "local_pczt_index")? != index as u64 {
+            return Err(ProjectionError::Fixture(
+                "non-canonical local index".to_owned(),
+            ));
+        }
+        let role = match node["role"].as_str() {
+            Some("preparation") => NodeRole::Preparation,
+            Some("migration") => NodeRole::MigrationChild,
+            _ => return Err(ProjectionError::Fixture("node role".to_owned())),
+        };
+        let directory = root.join(format!("nodes/{index:03}"));
+        node_bytes.push(
+            fs::read(directory.join("compact.pczt"))
+                .map_err(|e| ProjectionError::Fixture(e.to_string()))?,
+        );
+        request_bytes.push(
+            fs::read(directory.join("single-request.cbor"))
+                .map_err(|e| ProjectionError::Fixture(e.to_string()))?,
+        );
+        expected_roles.push(role);
+    }
+
+    let schedule_value = &manifest["schedule"];
+    let schedule_origin_height =
+        u32::try_from(fixture_u64(schedule_value, "schedule_origin_height")?)
+            .map_err(|_| ProjectionError::Overflow)?;
+    let entries = schedule_value["entries"]
+        .as_array()
+        .ok_or_else(|| ProjectionError::Fixture("schedule entries".to_owned()))?;
+    let schedule = entries
+        .iter()
+        .map(|entry| {
+            Ok(FixtureScheduleEntry {
+                part_index: u32::try_from(fixture_u64(entry, "part_index")?)
+                    .map_err(|_| ProjectionError::Overflow)?,
+                local_child_pczt_index: usize::try_from(fixture_u64(
+                    entry,
+                    "local_child_pczt_index",
+                )?)
+                .map_err(|_| ProjectionError::Overflow)?,
+                value_zat: fixture_u64(entry, "value_zat")?,
+                block_offset: u32::try_from(fixture_u64(entry, "block_offset")?)
+                    .map_err(|_| ProjectionError::Overflow)?,
+            })
+        })
+        .collect::<Result<Vec<_>, ProjectionError>>()?;
+    let correlation_id: [u8; 32] = Sha256::digest(&manifest_bytes).into();
+    let candidate = decode_fixture_candidate(
+        NetworkId::Testnet,
+        correlation_id,
+        schedule_origin_height,
+        &node_bytes,
+        &schedule,
+    )
+    .map_err(|_| ProjectionError::KeylessCandidate)?;
+
+    let mut projected = Vec::with_capacity(candidate.nodes.len());
+    for candidate_node in &candidate.nodes {
+        let local_index = node_bytes
+            .iter()
+            .position(|bytes| bytes == &candidate_node.pczt)
+            .ok_or(ProjectionError::KeylessCandidate)?;
+        let Message::SigningRequest(request) = Message::decode(&request_bytes[local_index])
+            .map_err(|_| ProjectionError::InvalidPairing)?
+        else {
+            return Err(ProjectionError::InvalidPairing);
+        };
+        let part = schedule
+            .iter()
+            .find(|entry| entry.local_child_pczt_index == local_index)
+            .map(|entry| entry.part_index);
+        let coordinate = match expected_roles[local_index] {
+            NodeRole::Preparation => NodeCoordinate::Stage {
+                stage: u32::try_from(local_index).map_err(|_| ProjectionError::Overflow)?,
+                depth: 0,
+            },
+            NodeRole::MigrationChild => NodeCoordinate::ScheduledPart {
+                part: part.ok_or(ProjectionError::InvalidSchedule)?,
+            },
+        };
+        let node = project_exact_node(
+            CandidateNode {
+                fixture: format!(
+                    "approved-schedule-producer/{fixture_name}/nodes/{local_index:03}"
+                ),
+                coordinate,
+            },
+            candidate_node.pczt.clone(),
+            request,
+            &account,
+        )?;
+        if node.role != expected_roles[local_index] {
+            return Err(ProjectionError::InvalidProfile);
+        }
+        projected.push((candidate_node.provisional_identity, node));
+    }
+    Ok(ApprovedFixtureEvidence {
+        account,
+        review_context_commitment,
+        candidate,
+        projected,
+    })
+}
+
+fn project_approved_fixture(
+    fixture_name: &str,
+) -> Result<ScheduleValidatedProjection, ProjectionError> {
+    let evidence = load_approved_fixture(fixture_name, &FIXTURE_SEED)?;
+    finalize_approved_schedule(evidence)
 }
 
 fn assemble_projection(
@@ -800,6 +1046,176 @@ fn assemble_projection(
             ],
         },
     })
+}
+
+fn canonical_zip318_expiry(scheduled_height: u32) -> Result<u32, ProjectionError> {
+    let boundary = scheduled_height - (scheduled_height % ZIP318_EXPIRY_MODULUS);
+    boundary
+        .checked_add(
+            ZIP318_EXPIRY_MODULUS
+                .checked_mul(2)
+                .ok_or(ProjectionError::Overflow)?,
+        )
+        .ok_or(ProjectionError::Overflow)
+}
+
+fn schedule_resources(resources: &ResourceUsage) -> Result<ScheduleResourceUsage, ProjectionError> {
+    Ok(ScheduleResourceUsage {
+        encoded_bytes: u64::try_from(resources.encoded_bytes)
+            .map_err(|_| ProjectionError::Overflow)?,
+        aggregate_node_bytes: u64::try_from(resources.aggregate_node_bytes)
+            .map_err(|_| ProjectionError::Overflow)?,
+        decoder_allocation_bytes: u64::try_from(resources.decoder_allocation_bytes)
+            .map_err(|_| ProjectionError::Overflow)?,
+        node_count: u32::try_from(resources.node_count).map_err(|_| ProjectionError::Overflow)?,
+        schedule_entry_count: u32::try_from(resources.schedule_entry_count)
+            .map_err(|_| ProjectionError::Overflow)?,
+        aggregate_actions: u32::try_from(resources.aggregate_actions)
+            .map_err(|_| ProjectionError::Overflow)?,
+    })
+}
+
+fn finalize_approved_schedule(
+    evidence: ApprovedFixtureEvidence,
+) -> Result<ScheduleValidatedProjection, ProjectionError> {
+    if evidence.candidate.network != evidence.account.network()
+        || evidence.review_context_commitment
+            != evidence
+                .account
+                .review_context_commitment()
+                .ok_or(ProjectionError::InvalidPairing)?
+    {
+        return Err(ProjectionError::InvalidPairing);
+    }
+    let projected_by_provisional = evidence
+        .projected
+        .iter()
+        .map(|(provisional, node)| (*provisional, node))
+        .collect::<BTreeMap<_, _>>();
+    if projected_by_provisional.len() != evidence.projected.len() {
+        return Err(ProjectionError::InvalidNodeBinding);
+    }
+    let projected_nodes = evidence
+        .projected
+        .iter()
+        .map(|(_, node)| node.clone())
+        .collect::<Vec<_>>();
+    let migration_nodes = projected_nodes
+        .iter()
+        .filter(|node| node.role == NodeRole::MigrationChild)
+        .map(|node| node.node_id)
+        .collect::<BTreeSet<_>>();
+    let graph = assemble_projection(projected_nodes, &evidence.account)?;
+
+    let mut previous_offset = 0u32;
+    let mut seen_parts = BTreeSet::new();
+    let mut seen_nodes = BTreeSet::new();
+    let mut schedule = Vec::with_capacity(evidence.candidate.schedule.len());
+    for entry in &evidence.candidate.schedule {
+        let gap = entry
+            .block_offset
+            .checked_sub(previous_offset)
+            .ok_or(ProjectionError::InvalidSchedule)?;
+        if gap > PRODUCER_MAX_SCHEDULE_GAP_BLOCKS || !seen_parts.insert(entry.part_index) {
+            return Err(ProjectionError::InvalidSchedule);
+        }
+        let node = projected_by_provisional
+            .get(&entry.child_provisional_identity)
+            .ok_or(ProjectionError::InvalidSchedule)?;
+        if node.role != NodeRole::MigrationChild
+            || !seen_nodes.insert(node.node_id)
+            || node.ironwood_output_zat != entry.value_zat
+            || node.inputs.len() != 1
+            || node.inputs[0].value
+                != entry
+                    .value_zat
+                    .checked_add(node.fee_zat)
+                    .ok_or(ProjectionError::Overflow)?
+        {
+            return Err(ProjectionError::InvalidSchedule);
+        }
+        let scheduled_height = evidence
+            .candidate
+            .schedule_origin_height
+            .checked_add(entry.block_offset)
+            .ok_or(ProjectionError::Overflow)?;
+        let expiry_height = canonical_zip318_expiry(scheduled_height)?;
+        if expiry_height != node.expiry_height {
+            return Err(ProjectionError::InvalidSchedule);
+        }
+        schedule.push(ValidatedScheduleEntry {
+            part_index: entry.part_index,
+            child_node_id: node.node_id,
+            value_zat: entry.value_zat,
+            block_offset: entry.block_offset,
+            scheduled_height,
+            expiry_height,
+        });
+        previous_offset = entry.block_offset;
+    }
+    if seen_nodes != migration_nodes
+        || seen_parts.len() != migration_nodes.len()
+        || evidence.candidate.resources.schedule_entry_count != migration_nodes.len()
+    {
+        return Err(ProjectionError::InvalidSchedule);
+    }
+    let resources = schedule_resources(&evidence.candidate.resources)?;
+    let approval_digest = hash_scheduled_operation(
+        &graph,
+        evidence.review_context_commitment,
+        evidence.candidate.correlation_id,
+        evidence.candidate.candidate_digest,
+        evidence.candidate.schedule_origin_height,
+        &schedule,
+        &resources,
+    );
+    Ok(ScheduleValidatedProjection {
+        graph,
+        review_context_commitment: evidence.review_context_commitment,
+        correlation_id: evidence.candidate.correlation_id,
+        keyless_candidate_digest: evidence.candidate.candidate_digest,
+        schedule_origin_height: evidence.candidate.schedule_origin_height,
+        schedule,
+        resources,
+        approval_digest,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn hash_scheduled_operation(
+    graph: &OperationProjection,
+    review_context_commitment: ReviewContextCommitment,
+    correlation_id: [u8; 32],
+    candidate_digest: [u8; 32],
+    schedule_origin_height: u32,
+    schedule: &[ValidatedScheduleEntry],
+    resources: &ScheduleResourceUsage,
+) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash.update(SCHEDULED_OPERATION_DOMAIN);
+    hash.update([graph.network as u8]);
+    hash.update(graph.account_commitment);
+    hash.update(review_context_commitment.as_bytes());
+    hash.update(correlation_id);
+    hash.update(candidate_digest);
+    hash.update(graph.digest);
+    hash.update(schedule_origin_height.to_be_bytes());
+    hash.update((schedule.len() as u32).to_be_bytes());
+    for entry in schedule {
+        hash.update(entry.part_index.to_be_bytes());
+        hash.update(entry.child_node_id);
+        hash.update(entry.value_zat.to_be_bytes());
+        hash.update(entry.block_offset.to_be_bytes());
+        hash.update(entry.scheduled_height.to_be_bytes());
+        hash.update(entry.expiry_height.to_be_bytes());
+    }
+    hash.update(resources.encoded_bytes.to_be_bytes());
+    hash.update(resources.aggregate_node_bytes.to_be_bytes());
+    hash.update(resources.decoder_allocation_bytes.to_be_bytes());
+    hash.update(resources.node_count.to_be_bytes());
+    hash.update(resources.schedule_entry_count.to_be_bytes());
+    hash.update(resources.aggregate_actions.to_be_bytes());
+    hash.finalize().into()
 }
 
 fn validate_plan_first_profiles(
@@ -1313,6 +1729,219 @@ fn canonical_order_is_depth_then_identity_and_roots_follow_plan_order() {
             pair[1].action,
         )
     }));
+}
+
+#[test]
+fn validates_all_actual_approved_schedules_under_the_paired_seed() {
+    let cases = [
+        (
+            "direct-canonical",
+            1usize,
+            1usize,
+            2_452usize,
+            [
+                150, 228, 54, 141, 172, 191, 74, 2, 8, 61, 203, 247, 11, 229, 68, 54, 133, 217,
+                222, 2, 215, 203, 117, 254, 216, 229, 37, 71, 126, 63, 6, 235,
+            ],
+        ),
+        (
+            "consolidation",
+            3,
+            1,
+            29_927,
+            [
+                159, 132, 98, 223, 193, 229, 130, 36, 217, 131, 219, 218, 111, 13, 19, 239, 166,
+                129, 160, 69, 144, 192, 54, 91, 104, 218, 11, 59, 25, 195, 234, 71,
+            ],
+        ),
+        (
+            "fanout",
+            15,
+            14,
+            36_369,
+            [
+                0, 225, 209, 40, 193, 127, 160, 163, 189, 202, 245, 162, 98, 29, 243, 73, 20, 174,
+                0, 19, 103, 91, 83, 97, 213, 253, 116, 177, 38, 112, 74, 85,
+            ],
+        ),
+        (
+            "multi-stage",
+            61,
+            56,
+            153_513,
+            [
+                198, 220, 49, 228, 249, 171, 201, 50, 182, 92, 2, 195, 44, 124, 98, 51, 4, 17, 215,
+                253, 209, 143, 150, 97, 57, 49, 173, 172, 32, 199, 89, 163,
+            ],
+        ),
+    ];
+    for (fixture, expected_nodes, expected_children, expected_pczt_bytes, expected_approval) in
+        cases
+    {
+        let projection = project_approved_fixture(fixture)
+            .unwrap_or_else(|error| panic!("{fixture}: {error:?}"));
+        assert_eq!(projection.graph.nodes.len(), expected_nodes, "{fixture}");
+        assert_eq!(projection.schedule.len(), expected_children, "{fixture}");
+        assert_eq!(
+            projection.resources.node_count as usize, expected_nodes,
+            "{fixture}"
+        );
+        assert_eq!(
+            projection.resources.schedule_entry_count as usize, expected_children,
+            "{fixture}"
+        );
+        assert_eq!(
+            projection.resources.aggregate_node_bytes as usize, expected_pczt_bytes,
+            "{fixture}"
+        );
+        assert_eq!(projection.approval_digest, expected_approval, "{fixture}");
+        assert_ne!(projection.keyless_candidate_digest, [0; 32], "{fixture}");
+        assert!(projection.schedule.windows(2).all(|entries| {
+            entries[0].block_offset <= entries[1].block_offset
+                && entries[1].block_offset - entries[0].block_offset
+                    <= PRODUCER_MAX_SCHEDULE_GAP_BLOCKS
+        }));
+        assert!(projection.schedule.iter().all(|entry| {
+            entry.scheduled_height == projection.schedule_origin_height + entry.block_offset
+                && canonical_zip318_expiry(entry.scheduled_height) == Ok(entry.expiry_height)
+        }));
+    }
+}
+
+#[test]
+fn rejects_foreign_pairing_and_incomplete_or_mutated_terminal_mappings() {
+    assert_eq!(
+        load_approved_fixture("fanout", &[1; 32]).map(|_| ()),
+        Err(ProjectionError::InvalidPairing)
+    );
+
+    let pairing_bytes =
+        fs::read(approved_fixture_root().join("fanout/account-pairing.cbor")).unwrap();
+    let Message::AccountPairingEnvelopeV1(pairing) = Message::decode(&pairing_bytes).unwrap()
+    else {
+        panic!("fixture must contain the pairing envelope");
+    };
+    let without_review_context = Message::AccountPairingEnvelopeV1(Box::new(
+        AccountPairingEnvelopeV1::new(pairing.base_account.clone(), None).unwrap(),
+    ))
+    .encode()
+    .unwrap();
+    assert_eq!(
+        authenticated_pairing_context(&without_review_context, &FIXTURE_SEED).map(|_| ()),
+        Err(ProjectionError::InvalidPairing)
+    );
+
+    let foreign = AccountContext::from_synthetic_seed(NetworkId::Testnet, &[1; 32]).unwrap();
+    let foreign_review_context = SaplingReviewContextV1::new(
+        pairing.base_account.account_commitment,
+        foreign.sapling_fvk.unwrap().to_bytes(),
+        ReviewContextCapabilities::new(ReviewContextCapabilities::VERIFY_SAPLING_OUTPUTS_V1)
+            .unwrap(),
+    )
+    .unwrap();
+    let substituted_pairing = Message::AccountPairingEnvelopeV1(Box::new(
+        AccountPairingEnvelopeV1::new(pairing.base_account.clone(), Some(foreign_review_context))
+            .unwrap(),
+    ))
+    .encode()
+    .unwrap();
+    assert_eq!(
+        authenticated_pairing_context(&substituted_pairing, &FIXTURE_SEED).map(|_| ()),
+        Err(ProjectionError::InvalidPairing)
+    );
+
+    let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
+    evidence.candidate.network = NetworkId::Mainnet;
+    assert_eq!(
+        finalize_approved_schedule(evidence),
+        Err(ProjectionError::InvalidPairing)
+    );
+
+    let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
+    evidence.review_context_commitment = ReviewContextCommitment::new([0x55; 32]);
+    assert_eq!(
+        finalize_approved_schedule(evidence),
+        Err(ProjectionError::InvalidPairing)
+    );
+
+    let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
+    evidence.candidate.schedule.pop();
+    assert_eq!(
+        finalize_approved_schedule(evidence),
+        Err(ProjectionError::InvalidSchedule)
+    );
+
+    let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
+    evidence.candidate.schedule[1].child_provisional_identity =
+        evidence.candidate.schedule[0].child_provisional_identity;
+    assert_eq!(
+        finalize_approved_schedule(evidence),
+        Err(ProjectionError::InvalidSchedule)
+    );
+
+    let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
+    let preparation = evidence
+        .projected
+        .iter()
+        .find(|(_, node)| node.role == NodeRole::Preparation)
+        .expect("fanout fixture has a preparation node")
+        .0;
+    evidence.candidate.schedule[0].child_provisional_identity = preparation;
+    assert_eq!(
+        finalize_approved_schedule(evidence),
+        Err(ProjectionError::InvalidSchedule)
+    );
+
+    let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
+    evidence.candidate.schedule[0].value_zat += 1;
+    assert_eq!(
+        finalize_approved_schedule(evidence),
+        Err(ProjectionError::InvalidSchedule)
+    );
+
+    let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
+    evidence.candidate.schedule[1].part_index = evidence.candidate.schedule[0].part_index;
+    assert_eq!(
+        finalize_approved_schedule(evidence),
+        Err(ProjectionError::InvalidSchedule)
+    );
+
+    let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
+    evidence.candidate.schedule[0].block_offset = PRODUCER_MAX_SCHEDULE_GAP_BLOCKS + 1;
+    assert_eq!(
+        finalize_approved_schedule(evidence),
+        Err(ProjectionError::InvalidSchedule)
+    );
+
+    let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
+    evidence
+        .projected
+        .iter_mut()
+        .find(|(_, node)| node.role == NodeRole::MigrationChild)
+        .expect("fanout fixture has a migration child")
+        .1
+        .expiry_height ^= 1;
+    assert_eq!(
+        finalize_approved_schedule(evidence),
+        Err(ProjectionError::InvalidSchedule)
+    );
+}
+
+#[test]
+fn approval_binds_execution_order_even_when_equal_offsets_can_be_permuted() {
+    let baseline = project_approved_fixture("multi-stage").unwrap();
+    let mut evidence = load_approved_fixture("multi-stage", &FIXTURE_SEED).unwrap();
+    let equal = evidence
+        .candidate
+        .schedule
+        .windows(2)
+        .position(|entries| entries[0].block_offset == entries[1].block_offset)
+        .expect("fixture preserves two children at the same block offset");
+    evidence.candidate.schedule.swap(equal, equal + 1);
+    let permuted = finalize_approved_schedule(evidence).unwrap();
+    assert_ne!(baseline.schedule, permuted.schedule);
+    assert_ne!(baseline.approval_digest, permuted.approval_digest);
+    assert_eq!(baseline.graph, permuted.graph);
 }
 
 fn projected_nodes(graph: &str, account: &AccountContext) -> Vec<ProjectedNode> {

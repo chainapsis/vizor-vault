@@ -98,45 +98,53 @@ impl CandidatePolicy {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct CandidateNode {
-    provisional_identity: [u8; 32],
-    pczt: Vec<u8>,
-    action_count: u32,
+pub(super) struct CandidateNode {
+    pub(super) provisional_identity: [u8; 32],
+    pub(super) pczt: Vec<u8>,
+    pub(super) action_count: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct ScheduleEntry {
-    part_index: u32,
-    child_provisional_identity: [u8; 32],
-    value_zat: u64,
-    block_offset: u32,
+pub(super) struct ScheduleEntry {
+    pub(super) part_index: u32,
+    pub(super) child_provisional_identity: [u8; 32],
+    pub(super) value_zat: u64,
+    pub(super) block_offset: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct ResourceUsage {
-    encoded_bytes: usize,
-    aggregate_node_bytes: usize,
-    decoder_allocation_bytes: usize,
-    node_count: usize,
-    schedule_entry_count: usize,
-    aggregate_actions: usize,
+pub(super) struct ResourceUsage {
+    pub(super) encoded_bytes: usize,
+    pub(super) aggregate_node_bytes: usize,
+    pub(super) decoder_allocation_bytes: usize,
+    pub(super) node_count: usize,
+    pub(super) schedule_entry_count: usize,
+    pub(super) aggregate_actions: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct KeylessOperationCandidate {
-    network: NetworkId,
-    correlation_id: [u8; 32],
-    schedule_origin_height: u32,
+pub(super) struct KeylessOperationCandidate {
+    pub(super) network: NetworkId,
+    pub(super) correlation_id: [u8; 32],
+    pub(super) schedule_origin_height: u32,
     /// Sorted only by the provisional raw-byte identity.
-    nodes: Vec<CandidateNode>,
+    pub(super) nodes: Vec<CandidateNode>,
     /// Preserved in producer execution order, including equal-offset entries.
-    schedule: Vec<ScheduleEntry>,
-    candidate_digest: [u8; 32],
-    resources: ResourceUsage,
+    pub(super) schedule: Vec<ScheduleEntry>,
+    pub(super) candidate_digest: [u8; 32],
+    pub(super) resources: ResourceUsage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FixtureScheduleEntry {
+    pub(super) part_index: u32,
+    pub(super) local_child_pczt_index: usize,
+    pub(super) value_zat: u64,
+    pub(super) block_offset: u32,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
-enum CandidateError {
+pub(super) enum CandidateError {
     #[error("invalid candidate policy: {0}")]
     InvalidPolicy(&'static str),
     #[error("candidate encoding is truncated")]
@@ -544,6 +552,39 @@ fn encode_candidate_for_test(
         encoded.extend_from_slice(&entry.block_offset.to_be_bytes());
     }
     encoded
+}
+
+pub(super) fn decode_fixture_candidate(
+    network: NetworkId,
+    correlation_id: [u8; 32],
+    schedule_origin_height: u32,
+    nodes: &[Vec<u8>],
+    schedule: &[FixtureScheduleEntry],
+) -> Result<KeylessOperationCandidate, CandidateError> {
+    let schedule = schedule
+        .iter()
+        .map(|entry| {
+            let child = nodes
+                .get(entry.local_child_pczt_index)
+                .ok_or_else(|| CandidateError::Fixture("schedule child index".to_owned()))?;
+            Ok(ScheduleEntry {
+                part_index: entry.part_index,
+                child_provisional_identity: provisional_node_identity(child),
+                value_zat: entry.value_zat,
+                block_offset: entry.block_offset,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    decode_candidate(
+        &encode_candidate_for_test(
+            network,
+            correlation_id,
+            schedule_origin_height,
+            nodes,
+            &schedule,
+        ),
+        CandidatePolicy::fixture_evidence(),
+    )
 }
 
 #[test]
