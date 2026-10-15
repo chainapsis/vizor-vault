@@ -594,15 +594,18 @@ final class AppFlowUITests: XCTestCase {
           let travel = min(max(abs(distance) / viewport.height, 0.12), 0.45)
           let startY: CGFloat = distance > 0 ? 0.72 : 0.28
           let endY = distance > 0 ? startY - travel : startY + travel
+          // Stop at the end of a slow drag before lifting to avoid a fling.
           app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: startY))
-            .press(forDuration: 0.01, thenDragTo:
-              app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: endY)))
+            .press(forDuration: 0.05, thenDragTo:
+              app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: endY)),
+              withVelocity: .slow, thenHoldForDuration: 0.3)
         } else {
           let startY: CGFloat = reverseSearch ? 0.28 : 0.72
           let endY: CGFloat = reverseSearch ? 0.72 : 0.28
           app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: startY))
-            .press(forDuration: 0.01, thenDragTo:
-              app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: endY)))
+            .press(forDuration: 0.05, thenDragTo:
+              app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: endY)),
+              withVelocity: .slow, thenHoldForDuration: 0.3)
         }
       }
     }
