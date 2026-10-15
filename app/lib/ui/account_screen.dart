@@ -56,20 +56,6 @@ class AccountScreen extends StatelessWidget {
                       icon: Icons.visibility_outlined,
                       text: 'Show the code only to Vizor on your own device, where no one else can see or photograph it.',
                     ),
-                    const SizedBox(height: 12),
-                    CheckboxListTile(
-                      contentPadding: EdgeInsets.zero,
-                      controlAffinity: ListTileControlAffinity.leading,
-                      title: const Text(
-                        'I understand this shares viewing access',
-                      ),
-                      value: controller.accountAcknowledged,
-                      onChanged: controller.busy
-                          ? null
-                          : (value) =>
-                                controller.acknowledgeAccount(value == true),
-                    ),
-
                     if (controller.accountMessage case final message?) ...[
                       const SizedBox(height: 16),
                       Text(message),
@@ -143,23 +129,42 @@ class AccountScreen extends StatelessWidget {
                 onPressed: controller.closeAccountReveal,
                 child: const Text('Hide account QR'),
               )
-            : FilledButton(
-                onPressed: !controller.busy && controller.accountAcknowledged
-                    ? controller.revealAccount
-                    : null,
-                child: controller.accountBusy
-                    ? const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SizedBox.square(
-                            dimension: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                          SizedBox(width: 12),
-                          Flexible(child: Text('Authenticating')),
-                        ],
-                      )
-                    : const Text('Reveal account QR'),
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title: const Text(
+                      'I understand this shares viewing access',
+                    ),
+                    value: controller.accountAcknowledged,
+                    onChanged: controller.busy
+                        ? null
+                        : (value) =>
+                              controller.acknowledgeAccount(value == true),
+                  ),
+                  const SizedBox(height: 8),
+                  FilledButton(
+                    onPressed: !controller.busy && controller.accountAcknowledged
+                        ? controller.revealAccount
+                        : null,
+                    child: controller.accountBusy
+                        ? const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SizedBox.square(
+                                dimension: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              ),
+                              SizedBox(width: 12),
+                              Flexible(child: Text('Authenticating')),
+                            ],
+                          )
+                        : const Text('Reveal account QR'),
+                  ),
+                ],
               ),
       ),
     );

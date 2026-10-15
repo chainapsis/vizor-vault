@@ -34,7 +34,6 @@ void main() {
     ),
   ]) {
     for (final (scenario, label) in const [
-      ('home', 'Scan request'),
       ('account', 'Reveal account QR'),
       ('phrase', 'Authenticate to view words'),
       ('address', 'Scan address'),
@@ -127,6 +126,25 @@ void main() {
         if (scenario == 'account' || scenario == 'phrase') {
           expect(tester.widget<ButtonStyleButton>(primary).onPressed, isNull);
           expect(accounts.reveals, isEmpty);
+          final consent = find.byType(CheckboxListTile);
+          expect(consent.hitTestable(), findsOneWidget);
+          expect(
+            find.ancestor(of: consent, matching: find.byType(HazeActionDock)),
+            findsOneWidget,
+          );
+          final consentRect = tester.getRect(consent);
+          expect(before.top - consentRect.bottom, closeTo(8, .1));
+          expect(consentRect.top, greaterThanOrEqualTo(24));
+          await tester.drag(scrollable, const Offset(0, 240));
+          await tester.pumpAndSettle();
+          expect(tester.getRect(consent), consentRect);
+          await tester.tap(consent);
+          await tester.pump();
+          expect(tester.widget<ButtonStyleButton>(primary).onPressed, isNotNull);
+          expect(accounts.reveals, isEmpty);
+          await tester.tap(consent);
+          await tester.pump();
+          expect(tester.widget<ButtonStyleButton>(primary).onPressed, isNull);
         }
         expect(tester.takeException(), isNull);
       });

@@ -546,21 +546,6 @@ class MainShell extends StatelessWidget {
           children: sections,
         ),
       ),
-      bottomNavigationBar: controller.section == AppSection.home
-          ? HazeActionDock(
-              key: const ValueKey('home-primary-action-dock'),
-              child: FilledButton(
-                onPressed: controller.busy
-                    ? null
-                    : controller.hasLockedVault
-                    ? controller.openRequestReview
-                    : controller.goBack,
-                child: Text(
-                  controller.hasLockedVault ? 'Scan request' : 'Set up a vault',
-                ),
-              ),
-            )
-          : null,
     );
   }
 }
@@ -622,6 +607,13 @@ class HomeScreen extends StatelessWidget {
                           'Scan a payment request from Vizor.',
                           style: Theme.of(context).textTheme.bodyLarge,
                         ),
+                        const SizedBox(height: 24),
+                        FilledButton(
+                          onPressed: controller.busy
+                              ? null
+                              : controller.openRequestReview,
+                          child: const Text('Scan request'),
+                        ),
                       ],
                     ),
                   ),
@@ -655,6 +647,11 @@ class HomeScreen extends StatelessWidget {
                     icon: Icons.key_outlined,
                     title: 'Set up your signer.',
                     description: 'Create a new recovery phrase or restore your paper backup using protected native screens.',
+                  ),
+                  const SizedBox(height: 24),
+                  FilledButton(
+                    onPressed: controller.busy ? null : controller.goBack,
+                    child: const Text('Set up a vault'),
                   ),
                 ],
               ],

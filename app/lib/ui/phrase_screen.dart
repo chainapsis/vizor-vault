@@ -53,19 +53,6 @@ class PhraseScreen extends StatelessWidget {
                     'Check who can see your screen. Do not take screenshots or record the words. Screen capture protection depends on your operating system.',
                   ),
                 ),
-                const SizedBox(height: 24),
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  title: const Text(
-                    'I am in a private place and will keep these words secret',
-                  ),
-                  value: controller.phraseAcknowledged,
-                  onChanged: controller.busy
-                      ? null
-                      : (value) => controller.acknowledgePhrase(value ?? false),
-                ),
-
                 const SizedBox(height: 16),
                 if (controller.phraseBusy)
                   const Text('Finish viewing on this phone before continuing.'),
@@ -79,11 +66,29 @@ class PhraseScreen extends StatelessWidget {
     ),
     bottomNavigationBar: HazeActionDock(
       key: const ValueKey('phrase-primary-action-dock'),
-      child: FilledButton(
-        onPressed: controller.busy || !controller.phraseAcknowledged
-            ? null
-            : controller.launchPhraseView,
-        child: const Text('Authenticate to view words'),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text(
+              'I am in a private place and will keep these words secret',
+            ),
+            value: controller.phraseAcknowledged,
+            onChanged: controller.busy
+                ? null
+                : (value) => controller.acknowledgePhrase(value ?? false),
+          ),
+          const SizedBox(height: 8),
+          FilledButton(
+            onPressed: controller.busy || !controller.phraseAcknowledged
+                ? null
+                : controller.launchPhraseView,
+            child: const Text('Authenticate to view words'),
+          ),
+        ],
       ),
     ),
   );

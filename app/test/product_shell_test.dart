@@ -8,6 +8,8 @@ import 'package:seal/data/native_service.dart';
 import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/main.dart';
+import 'package:seal/ui/action_dock.dart';
+import 'package:seal/ui/haze_components.dart';
 import 'package:seal/ui/seal_controller.dart';
 
 import 'support/custody_fakes.dart';
@@ -412,6 +414,14 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Sign a payment'), findsOneWidget);
+    expect(find.byType(HazeActionDock), findsNothing);
+    expect(
+      find.ancestor(
+        of: find.text('Scan request'),
+        matching: find.byType(HazeSurface),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Scan a payment request from Vizor.'), findsOneWidget);
     expect(find.text('Scan request'), findsOneWidget);
     expect(find.text('Keys stay on this phone'), findsNothing);

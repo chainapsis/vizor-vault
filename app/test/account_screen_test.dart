@@ -9,6 +9,7 @@ import 'package:seal/data/account_service.dart';
 import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/main.dart';
+import 'package:seal/ui/action_dock.dart';
 import 'package:seal/ui/qr_frame_player.dart';
 import 'package:seal/ui/seal_controller.dart';
 
@@ -147,22 +148,18 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('Unified full viewing key'), findsNothing);
-        await tester.scrollUntilVisible(find.byType(CheckboxListTile), 150);
-        await tester.ensureVisible(find.byType(CheckboxListTile));
+        final consent = find.byType(CheckboxListTile);
+        final reveal = find.widgetWithText(FilledButton, 'Reveal account QR');
+        expect(consent.hitTestable(), findsOneWidget);
+        expect(
+          find.ancestor(of: consent, matching: find.byType(HazeActionDock)),
+          findsOneWidget,
+        );
+        final consentRect = tester.getRect(consent);
+        expect(tester.getRect(reveal).top - consentRect.bottom, closeTo(8, .1));
+        await tester.drag(find.byType(ListView), const Offset(0, -240));
         await tester.pumpAndSettle();
-        if (narrow &&
-            find
-                .byKey(const ValueKey('scroll-bottom-fade'))
-                .evaluate()
-                .isNotEmpty) {
-          final acknowledgement = tester.getRect(
-            find.text('I understand this shares viewing access'),
-          );
-          final fade = tester.getRect(
-            find.byKey(const ValueKey('scroll-bottom-fade')),
-          );
-          expect(acknowledgement.bottom, lessThanOrEqualTo(fade.top));
-        }
+        expect(tester.getRect(consent), consentRect);
         expect(
           tester
               .widget<FilledButton>(
@@ -171,7 +168,7 @@ void main() {
               .onPressed,
           isNull,
         );
-        await tester.tap(find.byType(CheckboxListTile));
+        await tester.tap(consent);
         await tester.pump();
         await tester.tap(find.text('Reveal account QR'));
         await tester.pumpAndSettle();
