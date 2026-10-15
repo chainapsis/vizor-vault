@@ -181,16 +181,11 @@ internal class QrCameraView(
                 fatal(it)
                 return
             }
-            val command = if (localAdmission.purpose == CameraPurpose.SHARED_SPEND) {
-                fragment.toByteArray(Charsets.UTF_8)
-            } else {
-                JSONObject()
-                    .put("op", "scanframe")
-                    .put("handle", localHandle)
-                    .put("fragment", fragment)
-                    .toString()
-                    .toByteArray(Charsets.UTF_8)
-            }
+            val command = CameraFramePolicy.nativePayload(
+                localAdmission.purpose,
+                localHandle,
+                fragment,
+            ) ?: return
             val response = activity.dispatchCameraFrame(localAdmission, command) ?: return
             releaseAfterAnalyze = false
             handleNativeResponse(response)

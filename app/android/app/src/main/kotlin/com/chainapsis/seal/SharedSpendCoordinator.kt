@@ -391,29 +391,55 @@ internal class AndroidSharedSpendCoordinator(
         if (operation !== current || current.phase == Phase.RETIRING) return
         current.phase = Phase.RETIRING
         current.timer?.close()
-        runCatching { clearCamera(current.handle.hex()) }.onFailure { cleanupFault = true }
+        // Scan failures can arrive on CameraX's analyzer. Revoke the exact
+        // native owner immediately on that worker, then move camera/UI and
+        // protected-storage cleanup to the main thread.
         val hasLease = current.lease != null
         val nativeStatus = runCatching {
             current.lease?.let(native::abort) ?: native.cancelHandle(current.handle)
         }.getOrNull()
         val accepted = if (hasLease) setOf(0, 5, 6) else setOf(0, 2, 5)
         if (nativeStatus !in accepted) cleanupFault = true
-        protected.cancel { cleanup ->
+        scheduler.main {
             scheduler.requireMain()
             synchronized(this) {
-                if (operation !== current) return@synchronized
-                if (cleanup.isFailure) cleanupFault = true
-                current.binding?.close()
-                current.lease?.fill(0)
-                current.handle.fill(0)
-                current.frames = null
-                operation = null
-                if (reason != VaultFailureCode.CANCELLED) emit(current, "error", mapOf("code" to reason.name.lowercase(Locale.ROOT)))
-                else emit(current, "revoked", emptyMap())
-                val result = if (cleanupFault) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else Result.success(true)
-                current.cleanupWaiters.toList().forEach { runCatching { it(result) } }
-                current.cleanupWaiters.clear()
+                if (operation !== current || current.phase != Phase.RETIRING) return@synchronized
+                runCatching { clearCamera(current.handle.hex()) }.onFailure { cleanupFault = true }
+                runCatching {
+                    protected.cancel { cleanup -> completeRetirement(current, reason, cleanup) }
+                }.onFailure { failure ->
+                    completeRetirement(current, reason, Result.failure(failure))
+                }
             }
+        }
+    }
+
+    private fun completeRetirement(
+        current: Operation,
+        reason: VaultFailureCode,
+        cleanup: Result<Unit>,
+    ) {
+        scheduler.requireMain()
+        synchronized(this) {
+            if (operation !== current || current.phase != Phase.RETIRING) return
+            if (cleanup.isFailure) cleanupFault = true
+            current.binding?.close()
+            current.lease?.fill(0)
+            current.handle.fill(0)
+            current.frames = null
+            operation = null
+            if (reason != VaultFailureCode.CANCELLED) {
+                emit(current, "error", mapOf("code" to reason.name.lowercase(Locale.ROOT)))
+            } else {
+                emit(current, "revoked", emptyMap())
+            }
+            val result = if (cleanupFault) {
+                Result.failure(VaultFailure(VaultFailureCode.STORAGE))
+            } else {
+                Result.success(true)
+            }
+            current.cleanupWaiters.toList().forEach { runCatching { it(result) } }
+            current.cleanupWaiters.clear()
         }
     }
 

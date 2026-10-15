@@ -36,6 +36,19 @@ class CameraFramePolicyTest {
     }
 
     @Test
+    fun `shared spend sends exact bounded raw ur`() {
+        val handle = "0a".repeat(32)
+        val fragment = "ur:bytes/1-2/lpadamcscy"
+
+        assertArrayEquals(
+            fragment.encodeToByteArray(),
+            CameraFramePolicy.nativePayload(CameraPurpose.SHARED_SPEND, handle, fragment),
+        )
+        assertNull(CameraFramePolicy.nativePayload(CameraPurpose.SHARED_SPEND, handle.uppercase(), fragment))
+        assertNull(CameraFramePolicy.nativePayload(CameraPurpose.SHARED_SPEND, handle, "ur:bytes/한"))
+    }
+
+    @Test
     fun `luminance rotation keeps exact pixel order`() {
         val source = LuminanceFrame(byteArrayOf(1, 2, 3, 4, 5, 6), 3, 2)
 

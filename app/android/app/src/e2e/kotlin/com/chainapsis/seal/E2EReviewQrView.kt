@@ -166,8 +166,9 @@ internal class E2EReviewQrView(
         }
         worker.execute {
             if (closed || !activity.isCameraActive(admission)) return@execute
-            val payload = JSONObject().put("op", "scanframe").put("handle", admission.handle)
-                .put("fragment", frames[index]).toString().encodeToByteArray()
+            val payload = checkNotNull(
+                CameraFramePolicy.nativePayload(admission.purpose, admission.handle, frames[index]),
+            )
             val response = try { activity.dispatchCameraFrame(admission, payload) }
                 finally { payload.fill(0) }
             main.post {

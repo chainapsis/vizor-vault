@@ -12,17 +12,34 @@ private class SharedSpendScheduler : VaultScheduler {
     }
     var clock = 100L
     val timers = mutableListOf<Timer>()
+    private val mainTasks = ArrayDeque<() -> Unit>()
+    private var onMain = true
     override fun now() = clock
-    override fun requireMain() = Unit
+    override fun requireMain() { check(onMain) }
     override fun worker(body: () -> Unit) = body()
-    override fun main(body: () -> Unit) = body()
+    override fun main(body: () -> Unit) {
+        if (onMain) body() else mainTasks.addLast(body)
+    }
     override fun timeout(milliseconds: Long, body: () -> Unit) = Timer(body).also(timers::add)
+
+    fun workerCall(body: () -> Unit) {
+        check(onMain)
+        onMain = false
+        try { body() } finally { onMain = true }
+    }
+
+    fun drainMain() {
+        requireMain()
+        while (mainTasks.isNotEmpty()) mainTasks.removeFirst().invoke()
+    }
 }
 
 private class SharedSpendNativeFake : SharedSpendNative {
     val handle = ByteArray(32) { 1 }
     val lease = ByteArray(32) { 2 }
     var completeFrame = true
+    var malformedFrame = false
+    var throwOnFrame = false
     var cameraStops = 0
     var begins = 0
     var aborts = 0
@@ -30,9 +47,12 @@ private class SharedSpendNativeFake : SharedSpendNative {
     var render: ByteArray = ByteBuffer.allocate(5).putInt(0).put(1).array()
     var phase = 1
     override fun beginScan() = scanPacket(0, handle, 0, 0)
-    override fun scanFrame(handle: ByteArray, fragment: ByteArray): ByteArray =
-        if (completeFrame) scanPacket(0, this.handle, 0, 0).also { phase = 2 }
+    override fun scanFrame(handle: ByteArray, fragment: ByteArray): ByteArray {
+        if (throwOnFrame) throw IllegalStateException("synthetic scan failure")
+        if (malformedFrame) return byteArrayOf(1, 2, 3)
+        return if (completeFrame) scanPacket(0, this.handle, 0, 0).also { phase = 2 }
         else scanPacket(4, this.handle, 2, 5)
+    }
     override fun cameraStopped(handle: ByteArray): Int { cameraStops++; phase = 3; return 0 }
     override fun phase(token: ByteArray): ByteArray = ByteBuffer.allocate(12)
         .putInt(0).putInt(phase).putInt(42_000).array()
@@ -64,6 +84,7 @@ private class SharedSpendProtectedFake : SharedSpendProtectedAccess {
     var delayCancel = false
     private var finishCompletion: ((Result<ByteArray>) -> Unit)? = null
     private var cancelCompletion: ((Result<Unit>) -> Unit)? = null
+    private var lastCancelCompletion: ((Result<Unit>) -> Unit)? = null
     override fun review(handle: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit) {
         reviews++
         handle.fill(0)
@@ -77,10 +98,12 @@ private class SharedSpendProtectedFake : SharedSpendProtectedAccess {
     }
     override fun cancel(completion: ((Result<Unit>) -> Unit)?) {
         cancels++
+        lastCancelCompletion = completion
         if (delayCancel) cancelCompletion = completion else completion?.invoke(Result.success(Unit))
     }
     fun completeFinish() { finishCompletion!!.also { finishCompletion = null }.invoke(finishResult) }
     fun completeCancel() { cancelCompletion!!.also { cancelCompletion = null }.invoke(Result.success(Unit)) }
+    fun replayLastCancel() { lastCancelCompletion!!.invoke(Result.success(Unit)) }
 
     companion object {
         val binding = listOf("01", "11", "22", "44", "33", "55", "66")
@@ -179,6 +202,76 @@ class SharedSpendCoordinatorTest {
         assertFalse(timeout.coordinator.hasOwner)
         assertEquals("error", timeout.events.last()["phase"])
         assertEquals("expired", (timeout.events.last()["result"] as Map<*, *>)["code"])
+    }
+
+    @Test fun workerScanFailureRevokesNativeBeforeMainThreadProtectedCleanup() {
+        for ((expected, configure) in listOf<Pair<VaultFailureCode, (Fixture) -> Unit>>(
+            VaultFailureCode.NATIVE to { it.native.malformedFrame = true },
+            VaultFailureCode.NATIVE to { it.native.throwOnFrame = true },
+            VaultFailureCode.EXPIRED to { it.scheduler.clock += 120_000 },
+        )) {
+            val f = Fixture()
+            f.coordinator.start(f.id).getOrThrow()
+            var outcome: Result<SharedSpendScanProgress>? = null
+            configure(f)
+
+            f.scheduler.workerCall {
+                outcome = f.coordinator.scanFrame(f.handle, "ur:bytes/test".encodeToByteArray())
+            }
+
+            assertEquals(expected, (outcome!!.exceptionOrNull() as VaultFailure).code)
+            assertEquals(1, f.native.cancels)
+            assertEquals(0, f.protected.cancels)
+            assertTrue(f.coordinator.hasOwner)
+            assertTrue(f.camera)
+            assertTrue(f.events.isEmpty())
+
+            f.scheduler.drainMain()
+            assertEquals(1, f.protected.cancels)
+            assertFalse(f.coordinator.hasOwner)
+            assertFalse(f.camera)
+            assertEquals("error", f.events.single()["phase"])
+            assertEquals(
+                expected.name.lowercase(),
+                (f.events.single()["result"] as Map<*, *>)["code"],
+            )
+        }
+    }
+
+    @Test fun staleWorkerCleanupCannotCloseReplacementOwner() {
+        val f = Fixture()
+        f.protected.delayCancel = true
+        f.native.malformedFrame = true
+        f.coordinator.start(f.id).getOrThrow()
+        var staleFrame: Result<SharedSpendScanProgress>? = null
+        f.scheduler.workerCall {
+            staleFrame = f.coordinator.scanFrame("ff".repeat(32), byteArrayOf(1))
+        }
+        assertEquals(
+            VaultFailureCode.CANCELLED,
+            (staleFrame!!.exceptionOrNull() as VaultFailure).code,
+        )
+        assertEquals(0, f.native.cancels)
+        assertTrue(f.coordinator.hasOwner)
+        assertTrue(f.camera)
+
+        f.scheduler.workerCall { f.coordinator.scanFrame(f.handle, byteArrayOf(1)) }
+        f.scheduler.drainMain()
+        assertEquals(1, f.protected.cancels)
+        assertTrue(f.coordinator.hasOwner)
+
+        f.protected.completeCancel()
+        assertFalse(f.coordinator.hasOwner)
+        f.native.malformedFrame = false
+        val replacementId = "cd".repeat(32)
+        assertTrue(f.coordinator.start(replacementId).isSuccess)
+        assertTrue(f.coordinator.hasOwner)
+        assertTrue(f.camera)
+
+        f.protected.replayLastCancel()
+        assertTrue(f.coordinator.hasOwner)
+        assertTrue(f.camera)
+        assertTrue(f.coordinator.allowsCamera(f.handle))
     }
 
     @Test fun cancelledResponseAcceptsOnlyItsExactDisplayAcknowledgementWhileCleanupDrains() {
