@@ -2,7 +2,7 @@
 
 Repository: [chainapsis/vizor-offline-wallet-poc](https://github.com/chainapsis/vizor-offline-wallet-poc) (private). Local workspace: `/Users/rowan/keplr-workspace/vizor-offline-wallet-poc`.
 
-This PoC explores a separate offline Zcash signing app that communicates with Vizor through QR codes. **Haze** is the current working name and design direction: a ronin within mist, with an authored Welcome and a restrained operational interface. The final product name remains undecided. [DESIGN.md](DESIGN.md) defines the current visual system and signing contracts. Internal names follow Haze; installation identities and protocol values require their own verified migration rather than a prose substitution.
+This PoC explores **Vizor Vault**, the temporary app name for a separate offline Zcash signer that communicates with Vizor through QR codes. **Haze** is the internal project codename. The ronin-in-mist visual direction combines an authored Welcome with a restrained operational interface. [DESIGN.md](DESIGN.md) defines the visual system and signing contracts. Internal names follow Haze; installation identities and protocol values require their own verified migration rather than a prose substitution.
 
 The latest private companion checkpoint adds direct account connection,
 sequential QR signing handoff and safe camera recovery while preserving the
@@ -56,7 +56,7 @@ Protected retrieval has distinct typed missing/corrupt faults. They block furthe
 
 | Status | Decision |
 | --- | --- |
-| Current design direction | Haze working name; ronin and mist; **Your own path.** Welcome with bottom create/restore actions |
+| Current naming and design direction | Temporary app name **Vizor Vault**; internal codename **Haze**; ronin and mist; **Your own path.** Welcome with bottom create/restore actions |
 | User-confirmed | A separate offline signer; QR-only product communication with Vizor |
 | User-confirmed | Flutter for the shared app; Android and iOS are product targets |
 | User-confirmed | Optimize security and privacy for each mobile platform; use Keystone as an interoperability benchmark, not a custody or operating-system blueprint |

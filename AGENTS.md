@@ -2,7 +2,7 @@
 
 ## Project and scope
 
-- Haze is the current working name and ronin-in-mist design direction; the final product name is not confirmed. Follow the root DESIGN.md for presentation. The user explicitly authorized migrating remaining prototype names to Haze, including Rust core and documentation. Keep crate, symbol, build and test references coherent. Installation, custody and protocol identities require their own verified migration boundary, including canonical vectors and paired endpoints where affected; do not silently change them through prose replacement or add an unshipped compatibility fallback. Preserve another owner's frozen source while its audit is active.
+- Vizor Vault is the temporary user-facing app name; Haze is the internal project codename. Follow the root DESIGN.md for the ronin-in-mist presentation. Keep Haze in internal crate, symbol, build and test names, and use Vizor Vault in product UI and instructions. Installation, custody and protocol identities require their own verified migration boundary, including canonical vectors and paired endpoints where affected; do not silently change them through prose replacement or add an unshipped compatibility fallback. Preserve another owner's frozen source while its audit is active.
 
 - This project is a separate offline Zcash signer. Vizor is the online companion. Product communication uses QR only.
 - Ordinary single-transaction signing and basic creation/restoration, backup/phrase access, pairing, address verification, response and safe cancellation/recovery take priority. Expanded profiles have separate acceptance; linked TEX is lower priority and must not delay ordinary/basic delivery. Preserve its separate unfinished work without exposing it through design adoption.

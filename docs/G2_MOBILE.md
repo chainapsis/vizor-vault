@@ -14,8 +14,9 @@ The Android/iOS app provides storage-aware bootstrap, profile selection, native 
 
 Flutter 3.47.2 is pinned in `.fvmrc`; Rust 1.95.0 is pinned in `rust-toolchain.toml`. Use `fvm flutter` and `fvm dart`. The small app uses Flutter `ChangeNotifier` and platform channels without third-party runtime Dart packages. It does not inherit Vizor's form-factor build contract.
 
-Haze is the current working name. The current prototype package/bundle identifier
-is `com.chainapsis.seal` on both platforms. It is an installation identity, and
+Vizor Vault is the temporary app name; Haze is the internal project codename.
+The prototype package/bundle identifier is `com.chainapsis.seal` on both
+platforms. It is an installation identity, and
 changing it requires coherent native, test and custody validation. This build
 profile supports arm64 Android, arm64 iOS and arm64 iOS Simulator on an Apple
 Silicon macOS host. Android min SDK is 30; actual `KeyInfo.securityLevel`
