@@ -75,6 +75,14 @@ void main() {
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
           expect(find.text('View in private'), findsOneWidget);
+          final inset = width < 360 ? 20.0 : 24.0;
+          for (final edge in ['View in private', 'Recovery words']) {
+            expect(
+              tester.getTopLeft(find.text(edge)).dx,
+              closeTo(inset, 1),
+              reason: '$edge starts on the shared page inset',
+            );
+          }
           expect(find.text('abandon'), findsNothing);
           expect(find.byType(EditableText), findsNothing);
           final boundary =

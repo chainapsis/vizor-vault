@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../data/review.dart';
-import 'app_theme.dart';
+import 'design_tokens.dart';
+import 'haze_components.dart';
 import 'seal_controller.dart';
 import 'qr_camera.dart';
 
@@ -85,176 +86,195 @@ class _SealScreenState extends State<SealScreen> with WidgetsBindingObserver {
         body: SafeArea(
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 680),
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
-                children: [
-                  if (review == null) ...[
-                    const _EvidenceNotice(),
-                    const SizedBox(height: 24),
-                  ],
-                  if (controller.scanHandle case final handle?) ...[
-                    Text(
-                      'Scan synthetic request',
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    const Text(
-                      'Only the bundled synthetic test account is supported.',
-                    ),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      height: 280,
-                      child:
-                          widget.cameraBuilder?.call(
-                            handle,
-                            (result) =>
-                                controller.acceptCameraResult(handle, result),
-                          ) ??
-                          QrCamera(
-                            key: ValueKey(handle),
-                            handle: handle,
-                            onResult: (result) =>
-                                controller.acceptCameraResult(handle, result),
+              constraints: const BoxConstraints(
+                maxWidth: HazeSizing.contentWidth,
+              ),
+              child: LayoutBuilder(
+                builder: (context, bounds) => ListView(
+                  padding: EdgeInsets.fromLTRB(
+                    HazeSpacing.pageInset(bounds.maxWidth),
+                    8,
+                    HazeSpacing.pageInset(bounds.maxWidth),
+                    28,
+                  ),
+                  children: [
+                    if (review == null) ...[
+                      const _EvidenceNotice(),
+                      const SizedBox(height: 24),
+                    ],
+                    if (controller.scanHandle case final handle?) ...[
+                      Text(
+                        'Scan synthetic request',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      const Text(
+                        'Only the bundled synthetic test account is supported.',
+                      ),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        height: 280,
+                        child:
+                            widget.cameraBuilder?.call(
+                              handle,
+                              (result) =>
+                                  controller.acceptCameraResult(handle, result),
+                            ) ??
+                            QrCamera(
+                              key: ValueKey(handle),
+                              handle: handle,
+                              onResult: (result) =>
+                                  controller.acceptCameraResult(handle, result),
+                            ),
+                      ),
+                      Text(
+                        controller.expectedFragments == 0
+                            ? 'Waiting for QR frames…'
+                            : '${controller.uniqueFragments} unique frames · ${controller.expectedFragments} source parts',
+                      ),
+                      OutlinedButton(
+                        onPressed: controller.cancel,
+                        child: const Text('Cancel scan'),
+                      ),
+                    ] else if (review == null) ...[
+                      FilledButton(
+                        onPressed: controller.busy
+                            ? null
+                            : controller.startScan,
+                        child: const Text('Scan QR request'),
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton(
+                        onPressed: controller.busy
+                            ? null
+                            : controller.loadRequest,
+                        child: const Text('Load synthetic signing request'),
+                      ),
+                    ] else ...[
+                      Semantics(
+                        label: formattedAmount,
+                        child: ExcludeSemantics(
+                          child: Wrap(
+                            key: const ValueKey('review-amount'),
+                            crossAxisAlignment: WrapCrossAlignment.end,
+                            children: [
+                              Text(
+                                '${amountParts[0]}.',
+                                key: const ValueKey('review-amount-whole'),
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .headlineMedium
+                                    ?.copyWith(
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                              ),
+                              Text(
+                                amountParts[1],
+                                key: const ValueKey('review-amount-fraction'),
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .headlineMedium
+                                    ?.copyWith(
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                amountParts[2],
+                                key: const ValueKey('review-amount-unit'),
+                                style: Theme.of(context).textTheme.titleLarge,
+                              ),
+                            ],
                           ),
-                    ),
-                    Text(
-                      controller.expectedFragments == 0
-                          ? 'Waiting for QR frames…'
-                          : '${controller.uniqueFragments} unique frames · ${controller.expectedFragments} source parts',
-                    ),
-                    OutlinedButton(
-                      onPressed: controller.cancel,
-                      child: const Text('Cancel scan'),
-                    ),
-                  ] else if (review == null) ...[
-                    FilledButton(
-                      onPressed: controller.busy ? null : controller.startScan,
-                      child: const Text('Scan QR request'),
-                    ),
-                    const SizedBox(height: 12),
-                    OutlinedButton(
-                      onPressed: controller.busy
-                          ? null
-                          : controller.loadRequest,
-                      child: const Text('Load synthetic signing request'),
-                    ),
-                  ] else ...[
-                    Semantics(
-                      label: formattedAmount,
-                      child: ExcludeSemantics(
-                        child: Wrap(
-                          key: const ValueKey('review-amount'),
-                          crossAxisAlignment: WrapCrossAlignment.end,
-                          children: [
-                            Text(
-                              '${amountParts[0]}.',
-                              key: const ValueKey('review-amount-whole'),
-                              style: Theme.of(context).textTheme.headlineMedium
-                                  ?.copyWith(
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                            ),
-                            Text(
-                              amountParts[1],
-                              key: const ValueKey('review-amount-fraction'),
-                              style: Theme.of(context).textTheme.headlineMedium
-                                  ?.copyWith(
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              amountParts[2],
-                              key: const ValueKey('review-amount-unit'),
-                              style: Theme.of(context).textTheme.titleLarge,
-                            ),
-                          ],
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Synthetic transaction',
-                      style: Theme.of(context).textTheme.labelMedium,
-                    ),
-                    const SizedBox(height: 16),
-                    const _EvidenceNotice(),
-                    const SizedBox(height: 22),
-                    _field(
-                      'Recipient',
-                      review.external['address'] as String,
-                      technical: true,
-                    ),
-                    const Divider(height: 28),
-                    _field('Fee', formatZat(review.fields['fee_zat'] as int)),
-                    _field(
-                      'Change',
-                      formatZat(review.change['amount_zat'] as int),
-                    ),
-                    _field(
-                      'Change address',
-                      review.change['address'] as String,
-                      technical: true,
-                    ),
-                    _field('Memo', review.memoText),
-                    ExpansionTile(
-                      title: const Text('Inspect all 512 memo bytes'),
-                      children: [
-                        _field('Hexadecimal', review.memoHex, technical: true),
-                      ],
-                    ),
-                    _field(
-                      'Expiry height',
-                      '${review.fields['expiry_height']}',
-                    ),
-                    _field(
-                      'Network / pool',
-                      '${review.fields['network']} / ${review.fields['pool']}',
-                    ),
-                    ExpansionTile(
-                      title: const Text('Technical bindings'),
-                      children: [
-                        _field(
-                          'Review hash',
-                          review.reviewHash,
-                          technical: true,
-                        ),
-                        _field(
-                          'Request digest',
-                          review.requestDigest,
-                          technical: true,
-                        ),
-                        _field(
-                          'Effect hash',
-                          review.effectHash,
-                          technical: true,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    FilledButton.icon(
-                      onPressed: null,
-                      icon: const Icon(Icons.lock_outline),
-                      label: const Text('Signing unavailable'),
-                    ),
-                    const SizedBox(height: 12),
-                    OutlinedButton(
-                      onPressed: controller.cancel,
-                      child: const Text('Discard request'),
-                    ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Synthetic transaction',
+                        style: Theme.of(context).textTheme.labelMedium,
+                      ),
+                      const SizedBox(height: 16),
+                      const _EvidenceNotice(),
+                      const SizedBox(height: 22),
+                      _field(
+                        'Recipient',
+                        review.external['address'] as String,
+                        technical: true,
+                      ),
+                      const Divider(height: 28),
+                      _field('Fee', formatZat(review.fields['fee_zat'] as int)),
+                      _field(
+                        'Change',
+                        formatZat(review.change['amount_zat'] as int),
+                      ),
+                      _field(
+                        'Change address',
+                        review.change['address'] as String,
+                        technical: true,
+                      ),
+                      _field('Memo', review.memoText),
+                      ExpansionTile(
+                        title: const Text('Inspect all 512 memo bytes'),
+                        children: [
+                          _field(
+                            'Hexadecimal',
+                            review.memoHex,
+                            technical: true,
+                          ),
+                        ],
+                      ),
+                      _field(
+                        'Expiry height',
+                        '${review.fields['expiry_height']}',
+                      ),
+                      _field(
+                        'Network / pool',
+                        '${review.fields['network']} / ${review.fields['pool']}',
+                      ),
+                      ExpansionTile(
+                        title: const Text('Technical bindings'),
+                        children: [
+                          _field(
+                            'Review hash',
+                            review.reviewHash,
+                            technical: true,
+                          ),
+                          _field(
+                            'Request digest',
+                            review.requestDigest,
+                            technical: true,
+                          ),
+                          _field(
+                            'Effect hash',
+                            review.effectHash,
+                            technical: true,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      FilledButton.icon(
+                        onPressed: null,
+                        icon: const Icon(Icons.lock_outline),
+                        label: const Text('Signing unavailable'),
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton(
+                        onPressed: controller.cancel,
+                        child: const Text('Discard request'),
+                      ),
+                    ],
+                    if (controller.busy)
+                      const Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Center(child: CircularProgressIndicator()),
+                      ),
+                    if (controller.error case final error?)
+                      _field('Unable to continue', error),
                   ],
-                  if (controller.busy)
-                    const Padding(
-                      padding: EdgeInsets.all(16),
-                      child: Center(child: CircularProgressIndicator()),
-                    ),
-                  if (controller.error case final error?)
-                    _field('Unable to continue', error),
-                ],
+                ),
               ),
             ),
           ),
@@ -268,25 +288,10 @@ class _EvidenceNotice extends StatelessWidget {
   const _EvidenceNotice();
 
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: context.groupedSurface,
-      borderRadius: BorderRadius.circular(16),
-    ),
-    child: const Padding(
-      padding: EdgeInsets.all(16),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(Icons.science_outlined, size: 20),
-          SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              'Test fixture only. No vault, recovery, authorization, or signing is available.',
-            ),
-          ),
-        ],
-      ),
-    ),
+  Widget build(BuildContext context) => const HazeNotice(
+    tone: HazeNoticeTone.info,
+    icon: Icons.science_outlined,
+    title: 'Test fixture only',
+    body: 'No vault, recovery, authorization, or signing is available.',
   );
 }
