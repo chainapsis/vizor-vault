@@ -424,7 +424,18 @@ class AndroidStore:
         return result.stdout
 
     def create(self, name: str, value: bytes) -> None:
-        script = f"umask 077; set -C; cat > {self.relative}/{name}"
+        if re.fullmatch(r"[a-z][a-z0-9.-]{0,63}", name) is None:
+            raise RuntimeError("Invalid signer exchange artifact name")
+        destination = f"{self.relative}/{name}"
+        temporary = f"{self.relative}/.{name}.{secrets.token_hex(8)}.tmp"
+        # Publish only after stdin is complete. Writing the final path directly
+        # lets the native reader reject a still-empty or partial request.
+        cleanup = shlex.quote(f"rm -f {shlex.quote(temporary)}")
+        script = (f"umask 077; set -Ce; : > {shlex.quote(temporary)}; "
+                  f"trap {cleanup} EXIT; cat >> {shlex.quote(temporary)}; "
+                  f"test ! -e {shlex.quote(destination)}; test ! -L {shlex.quote(destination)}; "
+                  f"mv -n {shlex.quote(temporary)} {shlex.quote(destination)}; "
+                  f"test ! -e {shlex.quote(temporary)}")
         result = subprocess.run(
             self.target + ["shell", "-T", "run-as", PACKAGE, "sh", "-c", shlex.quote(script)],
             input=value, capture_output=True, timeout=30,

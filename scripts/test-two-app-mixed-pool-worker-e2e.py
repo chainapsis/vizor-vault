@@ -10,6 +10,7 @@ import runpy
 import shlex
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -104,9 +105,56 @@ class MixedPoolWorkerOrchestratorTests(unittest.TestCase):
         self.assertEqual(argv[3:5], ["shell", "-T"])
         remote = shlex.split(" ".join(argv[5:]))
         self.assertEqual(remote[:4], ["run-as", RUNNER["PACKAGE"], "sh", "-c"])
-        self.assertEqual(remote[4], "umask 077; set -C; cat > files/seal-two-app/0123456789abcdef/request.json")
+        self.assertIn("cat >> ", remote[4])
+        self.assertIn("mv -n ", remote[4])
+        self.assertLess(remote[4].index("cat >> "), remote[4].index("mv -n "))
         self.assertEqual(len(remote), 5)
         self.assertEqual(create.call_args.kwargs["input"], value)
+
+    def test_android_publication_hides_partial_input_and_preserves_existing_destination(self):
+        with tempfile.TemporaryDirectory(prefix="haze-android-publication-") as temporary:
+            root = Path(temporary)
+            store = RUNNER["AndroidStore"](Path("/synthetic/adb"), "emulator-5600", "0123456789abcdef")
+            directory = root / store.relative
+            directory.mkdir(parents=True)
+            destination = directory / "request.json"
+            value = b"public synthetic request"
+
+            def local_shell(argv, *, input, **kwargs):
+                remote = shlex.split(" ".join(argv[5:]))
+                script = remote[4]
+                # Stop the writer after its first chunk. A consumer must still
+                # see no request until the complete input has been published.
+                process = subprocess.Popen(["sh", "-c", script], cwd=root,
+                                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                           stderr=subprocess.PIPE)
+                if destination.exists():
+                    stdout, stderr = process.communicate(input)
+                    return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
+                try:
+                    process.stdin.write(input[:5]); process.stdin.flush()
+                    deadline = time.monotonic() + 3
+                    while not any(p.stat().st_size >= 5 for p in directory.iterdir()):
+                        if process.poll() is not None or time.monotonic() >= deadline:
+                            self.fail("Writer did not expose its private staging file")
+                        time.sleep(0.01)
+                    self.assertFalse(destination.exists(), "Consumer can observe a partial request")
+                    process.stdin.write(input[5:]); process.stdin.close()
+                    process.stdin = None
+                    stdout, stderr = process.communicate(timeout=3)
+                    return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
+                finally:
+                    if process.poll() is None:
+                        process.kill(); process.wait()
+
+            with mock.patch.object(subprocess, "run", side_effect=local_shell), \
+                    mock.patch.object(store, "read", side_effect=lambda name, maximum: (directory / name).read_bytes()):
+                store.create("request.json", value)
+                self.assertEqual(destination.read_bytes(), value)
+                with self.assertRaises(RuntimeError):
+                    store.create("request.json", b"replacement")
+            self.assertEqual(destination.read_bytes(), value)
+            self.assertEqual(list(directory.iterdir()), [destination])
 
     def test_fixture_oracle_mutation_changes_the_source_identity(self):
         with tempfile.TemporaryDirectory(prefix="haze-mixed-fixture-identity-") as temporary:
