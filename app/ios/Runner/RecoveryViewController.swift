@@ -387,7 +387,8 @@ final class IOSRecoveryViewController: UIViewController {
       row.heightAnchor.constraint(equalToConstant: 48),
       close.widthAnchor.constraint(equalToConstant: 44),
       close.heightAnchor.constraint(equalToConstant: 44),
-      close.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+      // Align the glyph center with the 24-point trailing task-header inset.
+      close.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: 22),
       close.centerYAnchor.constraint(equalTo: row.centerYAnchor),
     ])
     column.addArrangedSubview(row)
