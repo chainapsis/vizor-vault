@@ -5,11 +5,11 @@ use crate::{
     native_api::{NativeDisplayBinding, ResponseAuthority},
     serialize_json,
 };
-use qrcode::{Color, EcLevel, QrCode};
-use seal_core::AccountContext;
-use seal_protocol::{
+use haze_core::AccountContext;
+use haze_protocol::{
     AccountCapabilities, Message, NetworkId, PROTOCOL_VERSION, PoolId, UrFragmentEncoder,
 };
+use qrcode::{Color, EcLevel, QrCode};
 use serde::Serialize;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -361,7 +361,7 @@ mod tests {
                 "invalid".to_owned(),
             ),
         ] {
-            let candidate = seal_protocol::AccountExport::new(
+            let candidate = haze_protocol::AccountExport::new(
                 network,
                 index,
                 account.seed_fingerprint,

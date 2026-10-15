@@ -2,12 +2,12 @@
 
 use super::*;
 use crate::android::{fixed_bytes, native_packet, native_token};
+use haze_core::native_vault::PAYLOAD_BYTES;
 use jni::{
     JNIEnv,
     objects::{JByteArray, JObject},
     sys::{jbyteArray, jint},
 };
-use seal_core::native_vault::PAYLOAD_BYTES;
 use std::{
     ffi::CString,
     fs::File,
@@ -104,7 +104,7 @@ fn address_bytes(
     let count = env
         .get_array_length(array)
         .map_err(|_| SealNativeStatus::InvalidInput)? as usize;
-    if !(1..=seal_core::MAX_RECEIVE_ADDRESS_BYTES).contains(&count) {
+    if !(1..=haze_core::MAX_RECEIVE_ADDRESS_BYTES).contains(&count) {
         return Err(SealNativeStatus::InvalidInput);
     }
     env.convert_byte_array(array)

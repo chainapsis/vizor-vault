@@ -12,10 +12,10 @@ fi
 
 if [[ "$lane" == host || "$lane" == all ]]; then
   bash scripts/verify-g2.sh host
-  cargo test --locked -p seal-protocol
-  cargo test --locked -p seal-test-host
-  cargo clippy --locked -p seal-test-host --all-targets -- -D warnings
-  cargo run --locked -p seal-test-host -- qr-fixture
+  cargo test --locked -p haze-protocol
+  cargo test --locked -p haze-test-host
+  cargo clippy --locked -p haze-test-host --all-targets -- -D warnings
+  cargo run --locked -p haze-test-host -- qr-fixture
   xcrun swift scripts/decode-qr-raster.swift artifacts/qr-fixture
   python3 scripts/check-qr-abi.py artifacts/qr-fixture/decoded-frames.json
   python3 scripts/inspect-dependency-pins.py

@@ -12,14 +12,14 @@ SPEC.loader.exec_module(POLICY)
 
 
 def consumer(name, features):
-    return {"name": name, "dependencies": [{"name": "seal-core", "features": features}]}
+    return {"name": name, "dependencies": [{"name": "haze-core", "features": features}]}
 
 
 class MobilePrivilegeTests(unittest.TestCase):
     def test_unreachable_online_fixture_host_is_not_a_mobile_consumer(self):
         metadata = {"packages": [consumer("seal-mobile", ["native-vault"]),
-                                 consumer("seal-test-host", ["native-vault", "test-authorization"])]}
-        self.assertEqual(POLICY.validate_mobile_privileges(metadata, {"seal-mobile", "seal-core"}),
+                                 consumer("haze-test-host", ["native-vault", "test-authorization"])]}
+        self.assertEqual(POLICY.validate_mobile_privileges(metadata, {"seal-mobile", "haze-core"}),
                          ["seal-mobile"])
 
     def test_additional_reachable_consumer_remains_visible_to_the_exclusive_check(self):
@@ -30,9 +30,9 @@ class MobilePrivilegeTests(unittest.TestCase):
 
     def test_missing_mobile_privilege_is_not_hidden_by_the_host(self):
         metadata = {"packages": [consumer("seal-mobile", []),
-                                 consumer("seal-test-host", ["native-vault"])]}
+                                 consumer("haze-test-host", ["native-vault"])]}
         with self.assertRaises(AssertionError):
-            POLICY.validate_mobile_privileges(metadata, {"seal-mobile", "seal-core"})
+            POLICY.validate_mobile_privileges(metadata, {"seal-mobile", "haze-core"})
 
 
 if __name__ == "__main__":

@@ -19,7 +19,7 @@ if output.exists():
     shutil.rmtree(output)
 if enabled:
     generated = Path(os.environ["DERIVED_FILE_DIR"]) / "seal-app-e2e-qr"
-    subprocess.run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+    subprocess.run(["cargo", "run", "--locked", "-p", "haze-test-host", "--",
                     "vault-request-qr-fixture", str(generated)], cwd=ROOT, check=True)
     host_sdk = subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"],
                               check=True, capture_output=True, text=True).stdout.strip()

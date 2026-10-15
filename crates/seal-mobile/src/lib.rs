@@ -35,20 +35,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-use seal_core::independent_batch::{
+use haze_core::independent_batch::{
     IndependentBatchPolicy, IndependentBatchReview, ValidatedIndependentBatchRequest,
     validate_independent_batch_request,
 };
-use seal_core::mixed_pool::{
+use haze_core::mixed_pool::{
     MixedPoolPolicy, MixedPoolReview, ValidatedMixedPoolRequest,
     validate_mixed_pool_signing_request,
 };
-use seal_core::multiple_recipient::{
+use haze_core::multiple_recipient::{
     MultipleRecipientPolicy, MultipleRecipientReview, ValidatedMultipleRecipientRequest,
     validate_multiple_recipient_signing_request,
 };
-use seal_core::{AccountContext, Policy, ValidatedRequest, validate_signing_request};
-use seal_protocol::{Message, NetworkId, ReceiveStatus, UrReassembler};
+use haze_core::{AccountContext, Policy, ValidatedRequest, validate_signing_request};
+use haze_protocol::{Message, NetworkId, ReceiveStatus, UrReassembler};
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -264,7 +264,7 @@ struct ScanProgressResponse {
 struct ReviewResponse<'a> {
     ok: bool,
     handle: String,
-    review: &'a seal_core::Review,
+    review: &'a haze_core::Review,
     review_hash: String,
     request_digest: String,
     effect_hash: String,
@@ -664,8 +664,8 @@ impl SessionOwner {
     }
 }
 
-fn map_transport_error(error: seal_protocol::Error) -> StableError {
-    use seal_protocol::Error;
+fn map_transport_error(error: haze_protocol::Error) -> StableError {
+    use haze_protocol::Error;
 
     match error {
         Error::PcztTooLarge(_)
@@ -987,7 +987,7 @@ mod android {
             let length = env
                 .get_array_length(&authenticated)
                 .map_err(|_| SealNativeStatus::InvalidInput)? as usize;
-            if length != seal_core::native_vault::PAYLOAD_BYTES {
+            if length != haze_core::native_vault::PAYLOAD_BYTES {
                 return Err(SealNativeStatus::InvalidInput);
             }
             let bytes = Zeroizing::new(
@@ -1086,7 +1086,7 @@ mod android {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use seal_protocol::{
+    use haze_protocol::{
         AccountCommitment, AccountExport, MAX_FRAGMENT_DATA_BYTES, MAX_INGEST_ATTEMPTS,
         MAX_PCZT_BYTES, Message, RequestId, SigningRequest, UrFragmentEncoder, encode_ur_fragments,
     };
@@ -1450,7 +1450,7 @@ mod tests {
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let begun = scan_begin(&mut owner, now);
-        let oversized = "x".repeat(seal_protocol::MAX_UR_FRAGMENT_BYTES + 1);
+        let oversized = "x".repeat(haze_protocol::MAX_UR_FRAGMENT_BYTES + 1);
         assert_eq!(
             scan_frame(&mut owner, &begun["handle"], &oversized, now),
             json!({"ok": false, "error": "transport_limit"})

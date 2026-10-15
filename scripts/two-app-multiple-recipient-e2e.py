@@ -648,12 +648,12 @@ class Run:
         self.run(
             "host-verifier-build",
             [
-                "cargo", "build", "--locked", "--offline", "-p", "seal-test-host",
-                "--bin", "seal-test-host",
+                "cargo", "build", "--locked", "--offline", "-p", "haze-test-host",
+                "--bin", "haze-test-host",
                 "--bin", "verify_captured_multiple_recipient_response",
             ],
         )
-        self.host_verifier = ROOT / "target/debug/seal-test-host"
+        self.host_verifier = ROOT / "target/debug/haze-test-host"
         self.profile_verifier = (
             ROOT / "target/debug/verify_captured_multiple_recipient_response"
         )

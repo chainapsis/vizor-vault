@@ -16,7 +16,7 @@ fi
 if [[ "$lane" == host || "$lane" == all ]]; then
   cargo fmt --all -- --check
   cargo test --locked -p seal-mobile
-  cargo test --locked -p seal-core --features native-vault
+  cargo test --locked -p haze-core --features native-vault
   cargo clippy --locked -p seal-mobile --all-targets -- -D warnings
   cargo build --locked -p seal-mobile --target-dir "$task_root/target"
   python3 scripts/check-mobile-abi.py
@@ -24,7 +24,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   python3 scripts/check-mobile-phrase.py
   python3 scripts/check-mobile-boundary.py
   python3 scripts/check-signer-boundary.py
-  cargo run --locked -p seal-test-host -- verify-vault-response artifacts/mobile-response.cbor
+  cargo run --locked -p haze-test-host -- verify-vault-response artifacts/mobile-response.cbor
   (
     cd app
     fvm flutter pub get --enforce-lockfile

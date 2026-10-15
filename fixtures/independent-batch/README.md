@@ -17,5 +17,5 @@ camera measurement remains pending.
 Regenerate from the repository root:
 
 ```sh
-cargo run -p seal-test-host --bin generate_independent_batch -- fixtures/independent-batch
+cargo run -p haze-test-host --bin generate_independent_batch -- fixtures/independent-batch
 ```

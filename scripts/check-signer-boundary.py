@@ -13,14 +13,14 @@ FORBIDDEN_PACKAGES = {
     "zakura-client-backend", "zakura-client-sqlite", "zcash_client_backend",
     "zcash_client_sqlite", "rusqlite", "libsqlite3-sys", "redb", "sqlx",
     "tokio", "tonic", "reqwest", "ureq", "hyper", "hyper-util", "curl",
-    "seal-test-host",
+    "haze-test-host",
 }
 FORBIDDEN_FEATURES = {"circuit", "circuits", "prover", "tx-extractor", "local-prover"}
 
 
 def main():
     command = [
-        "cargo", "tree", "--locked", "-p", "seal-core", "--no-default-features",
+        "cargo", "tree", "--locked", "-p", "haze-core", "--no-default-features",
         "--edges", "normal,build", "--prefix", "none", "--format", "{p}|{f}",
     ]
     output = subprocess.check_output(command, cwd=ROOT, text=True)

@@ -40,11 +40,11 @@ While offline, the offline signer cannot independently know the latest balance, 
 ## Modules
 
 ```text
-seal/
+vizor-offline-wallet-poc/
   crates/
-    seal-core/          # PCZT policy, ownership, review model, signing
-    seal-protocol/      # bounded envelope/framing and response binding
-    seal-test-host/     # synthetic fixtures, proofs, finalization, verification
+    haze-core/          # PCZT policy, ownership, review model, signing
+    haze-protocol/      # bounded envelope/framing and response binding
+    haze-test-host/     # synthetic fixtures, proofs, finalization, verification
     seal-mobile/        # G2.1: single review owner, C ABI and Android JNI
   app/                 # G2.1: synthetic Flutter review and native platform probes
   docs/

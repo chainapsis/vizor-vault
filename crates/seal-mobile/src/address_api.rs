@@ -1,7 +1,7 @@
 //! Native-only, one-use verification of a scanned receiving address.
 
 use super::*;
-use seal_core::{
+use haze_core::{
     AddressScope, MAX_RECEIVE_ADDRESS_BYTES,
     native_vault::{PAYLOAD_BYTES, VaultAddressError, VaultMaterial},
 };
@@ -160,7 +160,7 @@ fn candidate(input: &[u8]) -> Result<&str, SealNativeStatus> {
         return Err(SealNativeStatus::InvalidInput);
     }
     let address = std::str::from_utf8(input).map_err(|_| SealNativeStatus::InvalidInput)?;
-    seal_core::validate_orchard_only_address_format(NetworkId::Testnet, address)
+    haze_core::validate_orchard_only_address_format(NetworkId::Testnet, address)
         .map_err(|_| SealNativeStatus::InvalidInput)?;
     Ok(address)
 }
@@ -281,7 +281,7 @@ pub unsafe extern "C" fn seal_vault_verify_address(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use seal_core::native_vault::{VaultDraft, WORD_COUNT};
+    use haze_core::native_vault::{VaultDraft, WORD_COUNT};
 
     fn payload() -> Zeroizing<[u8; PAYLOAD_BYTES]> {
         let mut words = Zeroizing::new([0u16; WORD_COUNT]);

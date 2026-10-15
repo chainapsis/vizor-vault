@@ -214,14 +214,14 @@ def main():
     runpy.run_path(str(ROOT / "scripts/verify-android-recovery.py"))["verify_address_qr_input"](json.loads(addresses.read_text()))
     shutil.copyfile(addresses, current / "receive-qr-decoded.json")
     shutil.copyfile(after / "seal-app-e2e/request-frames.json", current / "request-frames.json")
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-vault-request-frames", current / "request-frames.json"], timeout=180)
+    run(["cargo", "run", "--locked", "-p", "haze-test-host", "--", "verify-vault-request-frames", current / "request-frames.json"], timeout=180)
     signed_response = data_path / "Documents/seal-app-e2e-signed-response.cbor"
     if not 1 <= signed_response.stat().st_size <= 1536:
         raise RuntimeError("Missing or oversized fresh app signing response")
     app_response = current / "app-signed-response.cbor"
     shutil.copyfile(signed_response, app_response)
     signed_qr = current / "signed-response-qr"
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "response-qr-fixture", app_response, signed_qr], timeout=180)
+    run(["cargo", "run", "--locked", "-p", "haze-test-host", "--", "response-qr-fixture", app_response, signed_qr], timeout=180)
     if len(json.loads((signed_qr / "frames.json").read_text())["frames"]) != 1:
         raise RuntimeError("App lane expects one ordinary signed-response frame")
     export_attachment = runpy.run_path(str(ROOT / "scripts/verify-ios-native-vault.py"))["attachment"]
@@ -254,7 +254,7 @@ def main():
         raise RuntimeError("Native retirement confirmation capture is not PNG")
     (current / "retirement-confirm.png").write_bytes(retirement_pixels)
     run(["swift", ROOT / "scripts/decode-qr-raster.swift", signed_qr], timeout=180)
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-response-frames",
+    run(["cargo", "run", "--locked", "-p", "haze-test-host", "--", "verify-response-frames",
          signed_qr / "decoded-frames.json", app_response], timeout=180)
     report = {"schema": "seal.ios-app-e2e.v1", "status": "pass", "simulator": args.simulator,
               "head": head, "sourceHashes": source, "testRunHash": test_run_hash, "testRunnerHashes": test_hashes,

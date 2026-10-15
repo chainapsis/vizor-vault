@@ -1,7 +1,7 @@
 //! Native-only volatile recovery drafts and authenticated vault payload access.
 
 use super::*;
-use seal_core::native_vault::{
+use haze_core::native_vault::{
     CONFIRMATION_COUNT, PAYLOAD_BYTES, VaultDraft, VaultMaterial, WORD_COUNT, english_word,
 };
 
@@ -657,7 +657,7 @@ mod tests {
             "../../../fixtures/native-vault/request.cbor"
         ))
         .unwrap();
-        let mut encoder = seal_protocol::UrFragmentEncoder::new(&request, 250).unwrap();
+        let mut encoder = haze_protocol::UrFragmentEncoder::new(&request, 250).unwrap();
         for _ in 0..encoder.fragment_count() {
             owner
                 .scan_frame(
@@ -693,7 +693,7 @@ mod tests {
             "../test-fixtures/multiple-recipient-native-vault/request.cbor"
         ))
         .unwrap();
-        for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
+        for fragment in haze_protocol::encode_ur_fragments(&request).unwrap() {
             owner
                 .scan_frame(&hex::encode(token.bytes), &fragment, now)
                 .unwrap();
@@ -725,7 +725,7 @@ mod tests {
             "../../../fixtures/native-vault-mixed-pool/request.cbor"
         ))
         .unwrap();
-        for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
+        for fragment in haze_protocol::encode_ur_fragments(&request).unwrap() {
             owner
                 .scan_frame(&hex::encode(token.bytes), &fragment, now)
                 .unwrap();
@@ -817,7 +817,7 @@ mod tests {
             "../../../fixtures/native-vault/request.cbor"
         ))
         .unwrap();
-        let mut encoder = seal_protocol::UrFragmentEncoder::new(&request, 250).unwrap();
+        let mut encoder = haze_protocol::UrFragmentEncoder::new(&request, 250).unwrap();
         assert!(encoder.fragment_count() > 1);
         let first = encoder.next_fragment().unwrap();
         owner

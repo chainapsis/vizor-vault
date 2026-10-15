@@ -386,9 +386,9 @@ class Run:
         )
         self.run(
             "host-verifier-build",
-            ["cargo", "build", "--locked", "--offline", "-p", "seal-test-host"],
+            ["cargo", "build", "--locked", "--offline", "-p", "haze-test-host"],
         )
-        self.host_verifier = ROOT / "target/debug/seal-test-host"
+        self.host_verifier = ROOT / "target/debug/haze-test-host"
         if not self.host_verifier.is_file():
             raise RuntimeError("Prebuilt response verifier is missing")
         self.fixture_cache = prepare_companion_cache(

@@ -77,12 +77,12 @@ The bootstrap baseline consists of `.gitignore`, `README.md`, `AGENTS.md`, and t
 
 The G1 delivery is a reference implementation with synthetic fixtures, local builds, and tests. G2.1 is the first mobile software milestone; the user deferred physical-device details. Full mobile custody and Vizor integration retain their own validation criteria. Software conformance does not establish supported devices, physical air gap, or suitability for real funds.
 
-The Rust workspace contains `seal-core`, `seal-protocol`, the online-only `seal-test-host`, and `seal-mobile`. Select the signer independently to avoid Cargo feature unification with the prover. Rust 1.95.0 is pinned. Flutter 3.47.2 is pinned in `.fvmrc`; `app/` contains the G2.1 synthetic review prototype.
+The Rust workspace contains `haze-core`, `haze-protocol`, the online-only `haze-test-host`, and `seal-mobile`. Select the signer independently to avoid Cargo feature unification with the prover. Rust 1.95.0 is pinned. Flutter 3.47.2 is pinned in `.fvmrc`; `app/` contains the G2.1 synthetic review prototype.
 
 ```bash
-cargo test --locked -p seal-protocol
-cargo test --locked -p seal-core
-cargo test --locked -p seal-test-host
+cargo test --locked -p haze-protocol
+cargo test --locked -p haze-core
+cargo test --locked -p haze-test-host
 python3 scripts/check-signer-boundary.py
 python3 scripts/inspect-dependency-pins.py
 python3 scripts/check-clean-source.py

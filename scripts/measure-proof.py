@@ -16,7 +16,7 @@ def sha256(path):
 
 
 def main():
-    binary = ROOT / "target/release/seal-test-host"
+    binary = ROOT / "target/release/haze-test-host"
     base = ROOT / "fixtures/ordinary-send/base.pczt"
     artifacts = ROOT / "artifacts"
     artifacts.mkdir(exist_ok=True)

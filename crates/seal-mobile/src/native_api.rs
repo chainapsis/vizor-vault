@@ -1,14 +1,14 @@
 //! Fixed-layout native-only access to the same process-wide request owner.
 
 use super::*;
-use seal_core::SignatureLocation;
-use seal_core::native_operation::{
+use haze_core::SignatureLocation;
+use haze_core::native_operation::{
     BeginError, IndependentBatchReviewBinding, NativeIndependentBatchOperation, NativeOperation,
     ReviewBinding,
 };
 use sha2::{Digest, Sha256};
 
-const AUTHENTICATED_BYTES: usize = seal_core::native_vault::PAYLOAD_BYTES;
+const AUTHENTICATED_BYTES: usize = haze_core::native_vault::PAYLOAD_BYTES;
 pub(super) const MAX_RESPONSE_DISPLAY_INPUT: usize = 1536;
 
 pub(super) struct AuthorizingSession {
@@ -572,7 +572,7 @@ fn finish_authenticated(
         .map_err(|_| SealNativeStatus::Internal)?
         .take_native_operation(lease, Instant::now())?;
     // Signing does not hold the owner lock: background/reset can invalidate it.
-    let response = seal_core::native_vault::VaultMaterial::from_protected_payload(&authenticated)
+    let response = haze_core::native_vault::VaultMaterial::from_protected_payload(&authenticated)
         .map_err(|_| SealNativeStatus::SigningFailed)
         .and_then(|material| match operation {
             NativeSigningOperation::Ordinary(operation) => material
@@ -715,8 +715,8 @@ mod tests {
         thread,
     };
 
-    fn synthetic_vault(correct: bool) -> seal_core::native_vault::VaultMaterial {
-        use seal_core::native_vault::{VaultDraft, WORD_COUNT};
+    fn synthetic_vault(correct: bool) -> haze_core::native_vault::VaultMaterial {
+        use haze_core::native_vault::{VaultDraft, WORD_COUNT};
         let draft = if correct {
             let mut words = Zeroizing::new([0; WORD_COUNT]);
             words[23] = 102;
@@ -807,7 +807,7 @@ mod tests {
         ))
         .unwrap();
         let mut review = Value::Null;
-        for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
+        for fragment in haze_protocol::encode_ur_fragments(&request).unwrap() {
             review = command(
                 owner,
                 json!({
@@ -867,7 +867,7 @@ mod tests {
         ))
         .unwrap();
         let mut review = Value::Null;
-        for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
+        for fragment in haze_protocol::encode_ur_fragments(&request).unwrap() {
             review = command(
                 owner,
                 json!({
@@ -922,7 +922,7 @@ mod tests {
         ))
         .unwrap();
         let mut review = Value::Null;
-        for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
+        for fragment in haze_protocol::encode_ur_fragments(&request).unwrap() {
             review = command(
                 owner,
                 json!({
@@ -1018,7 +1018,7 @@ mod tests {
             hex::encode(signed.account_commitment.0)
         );
         let mut encoder =
-            seal_protocol::UrFragmentEncoder::new(&Message::SigningResponse(signed), 256).unwrap();
+            haze_protocol::UrFragmentEncoder::new(&Message::SigningResponse(signed), 256).unwrap();
         let frames = value["frames"].as_array().unwrap();
         assert_eq!(frames.len(), encoder.fragment_count());
         for frame in frames {
@@ -1133,8 +1133,8 @@ mod tests {
             .unwrap();
         }
         assert_eq!(signed.signatures.len(), 2);
-        assert_eq!(signed.signatures[0].pool, seal_protocol::PoolId::Orchard);
-        assert_eq!(signed.signatures[1].pool, seal_protocol::PoolId::Ironwood);
+        assert_eq!(signed.signatures[0].pool, haze_protocol::PoolId::Orchard);
+        assert_eq!(signed.signatures[1].pool, haze_protocol::PoolId::Ironwood);
         let (retained_binding, retained_authority) = {
             let current = owner.lock().unwrap();
             let SessionState::Responded(pending) = &current.state else {
@@ -1277,7 +1277,7 @@ mod tests {
         ))
         .unwrap();
         let mut terminal = Value::Null;
-        for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
+        for fragment in haze_protocol::encode_ur_fragments(&request).unwrap() {
             terminal = command(
                 &mut ordinary,
                 json!({"op":"scanframe", "handle":hex::encode(handle), "fragment":fragment}),
@@ -1307,7 +1307,7 @@ mod tests {
             "../../../fixtures/native-vault/request.cbor"
         ))
         .unwrap();
-        for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
+        for fragment in haze_protocol::encode_ur_fragments(&request).unwrap() {
             terminal = command(
                 &mut multiple,
                 json!({"op":"scanframe", "handle":hex::encode(handle), "fragment":fragment}),
@@ -1337,7 +1337,7 @@ mod tests {
             "../../../fixtures/native-vault-mixed-pool/request.cbor"
         ))
         .unwrap();
-        for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
+        for fragment in haze_protocol::encode_ur_fragments(&request).unwrap() {
             terminal = command(
                 &mut ordinary,
                 json!({"op":"scanframe", "handle":hex::encode(handle), "fragment":fragment}),
@@ -1367,7 +1367,7 @@ mod tests {
             "../../../fixtures/native-vault/request.cbor"
         ))
         .unwrap();
-        for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
+        for fragment in haze_protocol::encode_ur_fragments(&request).unwrap() {
             terminal = command(
                 &mut mixed,
                 json!({"op":"scanframe", "handle":hex::encode(handle), "fragment":fragment}),
@@ -1636,7 +1636,7 @@ mod tests {
             "../../../fixtures/native-vault/request.cbor"
         ))
         .unwrap();
-        for fragment in seal_protocol::encode_ur_fragments(&message).unwrap() {
+        for fragment in haze_protocol::encode_ur_fragments(&message).unwrap() {
             command(
                 &mut owner,
                 json!({"op":"scanframe", "handle":start["handle"], "fragment":fragment}),

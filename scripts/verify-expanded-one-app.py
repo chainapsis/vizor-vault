@@ -220,12 +220,12 @@ def verify_response(profile, fixture, response, screenshots, output):
     merged = output / "decoded-response-frames.json"
     merge_decoded_frames(decoded, merged)
     command([
-        "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+        "cargo", "run", "--locked", "-p", "haze-test-host", "--",
         PROFILES[profile]["transport_verifier"], merged, response,
     ], timeout=180)
     verifier = PROFILES[profile]["verifier"]
     verification = command([
-        "cargo", "run", "--locked", "-p", "seal-test-host", "--bin", verifier,
+        "cargo", "run", "--locked", "-p", "haze-test-host", "--bin", verifier,
         "--", fixture, response,
     ], timeout=180)
     (output / "host-verification.txt").write_text(verification + "\n")

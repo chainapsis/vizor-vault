@@ -18,13 +18,13 @@ def main():
     (OUTPUT / "report.json").unlink(missing_ok=True)
     expected = OUTPUT / "expected"
     run(["cargo", "test", "--locked", "-p", "seal-mobile", "display::tests::account_display_is_bounded_and_contains_exact_encoded_qr_modules"])
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "account-qr-fixture", str(expected)])
+    run(["cargo", "run", "--locked", "-p", "haze-test-host", "--", "account-qr-fixture", str(expected)])
     run(["fvm", "flutter", "test", "--no-pub", "--reporter", "expanded", "test/account_screen_test.dart"], ROOT / "app")
     for width in (308, 342, 272):
         rendered = OUTPUT / f"flutter-{width}"
         shutil.copyfile(expected / "frames.json", rendered / "frames.json")
         run(["swift", str(ROOT / "scripts/decode-qr-raster.swift"), str(rendered)])
-        run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-account-frames", str(rendered / "decoded-frames.json")])
+        run(["cargo", "run", "--locked", "-p", "haze-test-host", "--", "verify-account-frames", str(rendered / "decoded-frames.json")])
     (OUTPUT / "report.json").write_text(json.dumps({
         "schema": "seal.flutter-account-qr.v1", "status": "pass", "synthetic": True,
         "logicalWidths": [308, 342, 272], "framesPerWidth": 2,

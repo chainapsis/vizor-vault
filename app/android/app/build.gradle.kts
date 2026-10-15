@@ -163,7 +163,7 @@ abstract class GenerateE2eAssets : DefaultTask() {
 val e2eRequestQr = layout.buildDirectory.dir("generated/e2eRequestQr")
 val generateE2eRequestQr by tasks.registering(Exec::class) {
     workingDir = rootProject.file("../..")
-    commandLine("cargo", "run", "--locked", "-p", "seal-test-host", "--",
+    commandLine("cargo", "run", "--locked", "-p", "haze-test-host", "--",
         "vault-request-qr-fixture", e2eRequestQr.get().asFile.absolutePath)
     outputs.dir(e2eRequestQr)
     outputs.upToDateWhen { false }

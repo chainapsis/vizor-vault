@@ -56,7 +56,7 @@ def main():
     captured = OUTPUT / "response.cbor"
     captured.write_bytes(source)
     expected = OUTPUT / "expected"
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "response-qr-fixture", str(captured), str(expected)])
+    run(["cargo", "run", "--locked", "-p", "haze-test-host", "--", "response-qr-fixture", str(captured), str(expected)])
     rendered = OUTPUT / "native-matrices"
     rendered.mkdir(exist_ok=True)
     expected_frames = json.loads((expected / "frames.json").read_text())["frames"]
@@ -67,7 +67,7 @@ def main():
         (rendered / f"frame-{index:03}.png").unlink(missing_ok=True)
         (rendered / f"frame-{index:03}.pgm").write_bytes(raster(frame))
     run(["swift", "scripts/decode-qr-raster.swift", str(rendered)])
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-response-frames", str(rendered / "decoded-frames.json"), str(captured)])
+    run(["cargo", "run", "--locked", "-p", "haze-test-host", "--", "verify-response-frames", str(rendered / "decoded-frames.json"), str(captured)])
     if response.read_bytes() != source or display.read_bytes() != presentation or captured.read_bytes() != source:
         raise RuntimeError("Native input identity changed during verification")
     (OUTPUT / "report.json").write_text(json.dumps({

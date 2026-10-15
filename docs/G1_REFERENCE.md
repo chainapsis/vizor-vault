@@ -257,7 +257,7 @@ display require their own G2 implementation and review.
 
 ## Build and validation separation
 
-Select `seal-core` independently from `seal-test-host` when building or inspecting
+Select `haze-core` independently from `haze-test-host` when building or inspecting
 dependencies. Cargo feature unification can otherwise enable circuit or prover
 features through the host. A workspace-wide successful build is not evidence for
 the signer-only boundary.
@@ -272,7 +272,7 @@ an internal address and rejection vectors for other keys, account 1, another
 network, and unsupported standalone or mixed receivers. The address test checks
 the recovered diversifier index and scope, as well as exact rejection variants.
 Intentional regeneration uses
-`UPDATE_RECEIVE_ADDRESS_VECTORS=1 cargo test --locked -p seal-test-host --test address_vectors`;
+`UPDATE_RECEIVE_ADDRESS_VECTORS=1 cargo test --locked -p haze-test-host --test address_vectors`;
 normal verification never rewrites the file. The host's `generate` command
 writes or overwrites generated artifacts and their manifest without clearing
 unrelated destination files, and must be used intentionally;

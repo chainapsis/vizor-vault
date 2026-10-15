@@ -59,7 +59,7 @@
 
 ## Verification and commands
 
-- G1 Rust validation commands are `cargo test --locked -p seal-protocol`, `cargo test --locked -p seal-core`, and `cargo test --locked -p seal-test-host`. Run formatting and Clippy for changed crates. Command availability does not establish a passing result.
+- G1 Rust validation commands are `cargo test --locked -p haze-protocol`, `cargo test --locked -p haze-core`, and `cargo test --locked -p haze-test-host`. Run formatting and Clippy for changed crates. Command availability does not establish a passing result.
 - Run `python3 scripts/check-signer-boundary.py` for the independently selected signer graph, `python3 scripts/inspect-dependency-pins.py` for dependency pins, and `python3 scripts/check-clean-source.py` for a source-only rebuild in a separate target directory. Audit the source boundary in addition to the graph. `bash scripts/verify-g2.sh host|android|ios` runs the separate G2.1 lanes; `all` runs them sequentially. `seal-mobile` must never enable `test-authorization`. `bash scripts/verify-qr.sh host|android|ios|ios-tests` adds the camera review/QR raster checks; the host raster decoder requires macOS Vision.
 - Use `fvm flutter`, never bare `flutter`. Flutter 3.47.2 and Rust 1.95.0 are pinned. Do not copy Vizor-specific form-factor defines into this project unless it actually implements that build contract.
 - Private companion tooling checks are `python3 scripts/test-private-companion-source.py`, `python3 scripts/test-vizor-integration-verifier.py` and `python3 scripts/test-companion-validation-snapshot.py`; synthetic orchestration tests are separate from the actual direct-source Cargo lane.

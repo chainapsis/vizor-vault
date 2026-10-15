@@ -28,10 +28,10 @@ def main():
     files = sorted({name.decode() for name in names if name})
     hashes = {}
     commands = [
-        ["cargo", "test", "--locked", "-p", "seal-protocol"],
-        ["cargo", "test", "--locked", "-p", "seal-core"],
-        ["cargo", "test", "--locked", "-p", "seal-test-host"],
-        ["cargo", "test", "--locked", "-p", "seal-core", "--features", "native-vault"],
+        ["cargo", "test", "--locked", "-p", "haze-protocol"],
+        ["cargo", "test", "--locked", "-p", "haze-core"],
+        ["cargo", "test", "--locked", "-p", "haze-test-host"],
+        ["cargo", "test", "--locked", "-p", "haze-core", "--features", "native-vault"],
         ["cargo", "test", "--locked", "-p", "seal-mobile"],
         ["cargo", "build", "--locked", "-p", "seal-mobile"],
         ["python3", "scripts/check-mobile-abi.py"],

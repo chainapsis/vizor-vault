@@ -298,7 +298,7 @@ def main():
         if not image.startswith(b"\x89PNG\r\n\x1a\n"):
             raise RuntimeError("Native capture is not PNG")
         (output / filename).write_bytes(image)
-    verification = run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+    verification = run(["cargo", "run", "--locked", "-p", "haze-test-host", "--",
                         "verify-vault-response", response_path], timeout=180)
     (output / "verification.json").write_text(verification)
     report = {
@@ -390,12 +390,12 @@ def main():
         app_response = output / "app-signed-response.cbor"
         app_response.write_bytes(bytes.fromhex(signed.group(1)))
         signed_qr = output / "signed-response-qr"
-        run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "response-qr-fixture", app_response, signed_qr], timeout=180)
+        run(["cargo", "run", "--locked", "-p", "haze-test-host", "--", "response-qr-fixture", app_response, signed_qr], timeout=180)
         if len(json.loads((signed_qr / "frames.json").read_text())["frames"]) != 1:
             raise RuntimeError("App lane expects one ordinary signed-response frame")
         (signed_qr / "frame-000.png").write_bytes(decode_capture_packets(raw, 1, "signedResponseQr"))
         run(["swift", ROOT / "scripts/decode-qr-raster.swift", signed_qr], timeout=180)
-        run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-response-frames",
+        run(["cargo", "run", "--locked", "-p", "haze-test-host", "--", "verify-response-frames",
              signed_qr / "decoded-frames.json", app_response], timeout=180)
         captures = verify_request_captures(raw)
         (output / "request-review.json").write_text(json.dumps(captures, indent=2) + "\n")
@@ -411,14 +411,14 @@ def main():
             if not 1 <= entry.file_size <= 96 * 1024:
                 raise RuntimeError("Installed test APK has invalid request frame bounds")
             request_frames.write_bytes(archive.read(entry))
-        run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+        run(["cargo", "run", "--locked", "-p", "haze-test-host", "--",
              "verify-vault-request-frames", request_frames], timeout=180)
         qr_output = output / "account-qr"
-        run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "account-qr-fixture", qr_output], timeout=180)
+        run(["cargo", "run", "--locked", "-p", "haze-test-host", "--", "account-qr-fixture", qr_output], timeout=180)
         for index in (1, 2):
             (qr_output / f"frame-{index - 1:03}.png").write_bytes(decode_capture_packets(raw, index))
         run(["swift", ROOT / "scripts/decode-qr-raster.swift", qr_output], timeout=180)
-        run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-account-frames", qr_output / "decoded-frames.json"], timeout=180)
+        run(["cargo", "run", "--locked", "-p", "haze-test-host", "--", "verify-account-frames", qr_output / "decoded-frames.json"], timeout=180)
         report["verified"].remove("modal touch isolation")
         report["verified"] += ["Flutter bootstrap and preparation", "Flutter exact-profile launch channel", "native creation cancellation returned to Flutter", "native restoration completion returned to locked Flutter Home", "fresh post-recovery inventory", "explicit viewing-key warning and acknowledgement", "denied account reveal", "actual Android Flutter QR pixels decoded to exact original public account CBOR", "hide releases native display before a second protected reveal",
                                "actual Flutter request route and native protected scan owner", "native camera admission, injected UR frame dispatch and immutable review publication", "full visible recipient, amount, fee, debit, change, memo, network and expiry", "independent exact original review and request/review/effect bindings", "discard and hidden ACK release ownership before a second distinct request"]

@@ -13,7 +13,7 @@ def validate_mobile_privileges(metadata, reachable_packages):
     """Require exclusive mobile privilege in the selected normal/build graph."""
     consumers = sorted(package["name"] for package in metadata["packages"]
         if package["name"] in reachable_packages
-        and any(dependency["name"] == "seal-core" and "native-vault" in dependency["features"]
+        and any(dependency["name"] == "haze-core" and "native-vault" in dependency["features"]
                 for dependency in package["dependencies"]))
     if consumers != ["seal-mobile"]:
         raise AssertionError(consumers)
@@ -42,7 +42,7 @@ def main():
             assert name not in baseline.FORBIDDEN_PACKAGES, (target, name)
             assert not enabled & forbidden, (target, name, enabled & forbidden)
             if "native-vault" in enabled:
-                assert name == "seal-core", (target, name)
+                assert name == "haze-core", (target, name)
                 native_vault_seen = True
             if name == "bip39":
                 assert enabled == {"zeroize"}, (target, enabled)

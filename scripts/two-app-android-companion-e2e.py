@@ -765,8 +765,8 @@ class Run:
                 "decoderSha256": digest(ROOT / "scripts/decode-qr-screenshot.swift")}
 
     def build(self):
-        self.run("response-verifier-build", ["cargo", "build", "--locked", "--offline", "-p", "seal-test-host"])
-        self.response_verifier = ROOT / "target/debug/seal-test-host"
+        self.run("response-verifier-build", ["cargo", "build", "--locked", "--offline", "-p", "haze-test-host"])
+        self.response_verifier = ROOT / "target/debug/haze-test-host"
         self.report["responseVerifierSha256"] = digest(self.response_verifier)
         self.fixture_cache = prepare_companion_cache(
             self.companion, ROOT / "artifacts/vizor-integration-target",

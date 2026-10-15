@@ -1,0 +1,15 @@
+[package]
+name = "haze-protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+keystone-ur = "=0.1.1"
+minicbor = { version = "=0.19.1", features = ["alloc"] }
+sha2 = "=0.10.9"
+
+[lints.rust]
+unsafe_code = "forbid"
