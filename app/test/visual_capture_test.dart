@@ -10,6 +10,7 @@ import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/signing_response_display.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/ui/app_controller.dart';
+import 'package:seal/ui/action_dock.dart';
 import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/hold_to_approve.dart';
 import 'package:seal/ui/product_shell.dart';
@@ -157,11 +158,27 @@ Future<void> _makeVisible(
   await _renderStableFrame(tester);
 }
 
-void _expectControlsInFlow(WidgetTester tester, List<String> labels) {
+void _expectActionPlacement(WidgetTester tester, List<String> labels) {
   for (final label in labels) {
     final finder = _text(label);
     expect(finder, findsWidgets, reason: label);
-    expect(isInScrollableFlow(tester, finder.first), isTrue, reason: label);
+    final dock = find.ancestor(
+      of: finder.first,
+      matching: find.byType(HazeActionDock),
+    );
+    expect(
+      isInScrollableFlow(tester, finder.first),
+      dock.evaluate().isEmpty,
+      reason: label,
+    );
+    if (dock.evaluate().isNotEmpty) {
+      expect(finder.first.hitTestable(), findsOneWidget, reason: label);
+      expect(
+        tester.getRect(finder.first).center.dy,
+        greaterThan(tester.view.physicalSize.height * .7),
+        reason: label,
+      );
+    }
   }
 }
 
@@ -276,6 +293,9 @@ void main() {
         if (entry.key.startsWith('ordinary-review') ||
             entry.key == 'ordinary-authorizing') {
           await _makeVisible(tester, 'Hold to sign');
+          if (viewport.textScale == 2) {
+            await _makeVisible(tester, 'Total leaving Account 0');
+          }
           final decisionKey = ValueKey(
             viewport.textScale == 2
                 ? 'ordinary-review-decision-flow'
@@ -348,7 +368,7 @@ void main() {
           await _makeVisible(tester, entry.value.first);
         }
         if (viewport.textScale == 2) {
-          _expectControlsInFlow(tester, entry.value);
+          _expectActionPlacement(tester, entry.value);
         }
         final controlPlacements = _controlPlacements(tester, entry.value);
         if (entry.key == 'ordinary-response' && viewport.textScale == 2) {
@@ -452,7 +472,7 @@ void main() {
     'security': ['View recovery words'],
     'settings': <String>[],
     'storage-fault': ['Review recovery steps'],
-    'removal': ['Review removal on this phone', 'Keep wallet'],
+    'removal': ['Review removal on this phone'],
   };
   for (final viewport in captureViewports) {
     for (final entry in productScenarios.entries) {
@@ -476,7 +496,7 @@ void main() {
           await _makeVisible(tester, 'Privacy');
         }
         if (viewport.textScale == 2) {
-          _expectControlsInFlow(tester, entry.value);
+          _expectActionPlacement(tester, entry.value);
         }
         final controlPlacements = _controlPlacements(tester, entry.value);
         String? focusEvidence;

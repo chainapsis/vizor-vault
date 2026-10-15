@@ -104,7 +104,7 @@ void main() {
           final dock = find.byKey(
             const ValueKey('address-result-decision-dock'),
           );
-          if (scale == 1) {
+          {
             expect(dock, findsOneWidget);
             final decision = find.text('Hide and return home').hitTestable();
             expect(decision, findsOneWidget);
@@ -116,12 +116,6 @@ void main() {
             if (fade.evaluate().isNotEmpty) {
               expect(tester.getRect(fade).overlaps(buttonRect), isFalse);
             }
-          } else {
-            expect(dock, findsNothing);
-            expect(
-              find.byKey(const ValueKey('scroll-bottom-fade')),
-              findsNothing,
-            );
           }
           await tester.runAsync(() async {
             final image =

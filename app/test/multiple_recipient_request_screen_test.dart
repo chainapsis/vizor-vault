@@ -149,7 +149,10 @@ void main() {
 
         final reviewScroll = Scrollable.of(
           tester.element(
-            find.byKey(const ValueKey('value-flow-source'), skipOffstage: false),
+            find.byKey(
+              const ValueKey('value-flow-source'),
+              skipOffstage: false,
+            ),
           ),
         ).position;
         reviewScroll.jumpTo(0);
@@ -180,15 +183,16 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Hold to sign').hitTestable(), findsOneWidget);
         expect(
-          find.byKey(
-            ValueKey(
-              scale == 1.0
-                  ? 'expanded-review-decision-dock'
-                  : 'expanded-review-decision-flow',
-            ),
-          ),
+          find.byKey(const ValueKey('expanded-review-decision-dock')),
           findsOneWidget,
         );
+        if (scale != 1.0) {
+          await tester.scrollUntilVisible(
+            find.byKey(const ValueKey('expanded-review-decision-flow')),
+            240,
+          );
+          await tester.pumpAndSettle();
+        }
         expect(find.text('Total leaving Account 0'), findsOneWidget);
         await tester.tap(find.text('Hold to sign'));
         await tester.pump();
@@ -240,9 +244,7 @@ void main() {
           final address = find.text(recipient['address'] as String);
           await tester.scrollUntilVisible(address, -220);
           expect(address, findsOneWidget);
-          final memo = find.byKey(
-            ValueKey('value-flow-recipient-memo-$index'),
-          );
+          final memo = find.byKey(ValueKey('value-flow-recipient-memo-$index'));
           await Scrollable.ensureVisible(
             tester.element(memo),
             alignment: 0.5,
@@ -319,6 +321,13 @@ void main() {
           220,
         );
         await tester.pumpAndSettle();
+        if (scale != 1.0) {
+          await tester.scrollUntilVisible(
+            find.byKey(const ValueKey('expanded-review-decision-flow')),
+            220,
+          );
+          await tester.pumpAndSettle();
+        }
         expect(
           find.text(
             'This offline signer cannot check the current chain height or whether inputs remain unspent.',
@@ -338,10 +347,7 @@ void main() {
           find.text('0.00500000 ZEC', skipOffstage: false),
           findsOneWidget,
         );
-        expect(
-          find.text('Hold to sign', skipOffstage: false),
-          findsOneWidget,
-        );
+        expect(find.text('Hold to sign', skipOffstage: false), findsOneWidget);
         expect(service.approvals, isEmpty);
         expect(tester.takeException(), isNull);
 

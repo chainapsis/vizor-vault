@@ -9,6 +9,7 @@ import 'package:seal/data/account_service.dart';
 import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/main.dart';
+import 'package:seal/ui/action_dock.dart';
 import 'package:seal/ui/qr_frame_player.dart';
 import 'package:seal/ui/seal_controller.dart';
 
@@ -89,7 +90,11 @@ void main() {
       }
     });
   }
-  for (final size in [const Size(390, 844), const Size(320, 740)]) {
+  for (final size in [
+    const Size(390, 844),
+    const Size(320, 740),
+    const Size(320, 568),
+  ]) {
     testWidgets(
       'account warning, animated QR, hide and unmount work at $size',
       (tester) async {
@@ -105,7 +110,9 @@ void main() {
         addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
         final captureKey = GlobalKey();
-        final suffix = narrow ? '320-200-light' : '390-dark';
+        final suffix = narrow
+            ? (size.height == 568 ? '320-short-200-light' : '320-200-light')
+            : '390-dark';
         final account = RecordingAccountService();
         final display = AccountDisplay.fromNative(fixture());
         account.onReveal = () async => display;
@@ -141,20 +148,18 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('Unified full viewing key'), findsNothing);
-        await tester.scrollUntilVisible(find.text('Reveal account QR'), 150);
-        if (narrow &&
-            find
-                .byKey(const ValueKey('scroll-bottom-fade'))
-                .evaluate()
-                .isNotEmpty) {
-          final acknowledgement = tester.getRect(
-            find.text('I understand this shares viewing access'),
-          );
-          final fade = tester.getRect(
-            find.byKey(const ValueKey('scroll-bottom-fade')),
-          );
-          expect(acknowledgement.bottom, lessThanOrEqualTo(fade.top));
-        }
+        final consent = find.byType(CheckboxListTile);
+        final reveal = find.widgetWithText(FilledButton, 'Reveal account QR');
+        expect(consent.hitTestable(), findsOneWidget);
+        expect(
+          find.ancestor(of: consent, matching: find.byType(HazeActionDock)),
+          findsOneWidget,
+        );
+        final consentRect = tester.getRect(consent);
+        expect(tester.getRect(reveal).top - consentRect.bottom, closeTo(8, .1));
+        await tester.drag(find.byType(ListView), const Offset(0, -240));
+        await tester.pumpAndSettle();
+        expect(tester.getRect(consent), consentRect);
         expect(
           tester
               .widget<FilledButton>(
@@ -163,7 +168,7 @@ void main() {
               .onPressed,
           isNull,
         );
-        await tester.tap(find.byType(CheckboxListTile));
+        await tester.tap(consent);
         await tester.pump();
         await tester.tap(find.text('Reveal account QR'));
         await tester.pumpAndSettle();
@@ -171,6 +176,20 @@ void main() {
         expect(find.byType(QrFramePlayer), findsOneWidget);
         await tester.drag(find.byType(ListView), const Offset(0, 1000));
         await tester.pumpAndSettle();
+        final qrPlate = find.descendant(
+          of: find.byType(QrFramePlayer),
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is CustomPaint && widget.painter is QrMatrixPainter,
+          ),
+        );
+        final qrRect = tester.getRect(qrPlate);
+        final qrViewport = tester.getRect(
+          find.ancestor(of: qrPlate, matching: find.byType(Scrollable)).first,
+        );
+        expect(qrRect.width, qrRect.height);
+        expect(qrRect.top, greaterThanOrEqualTo(qrViewport.top));
+        expect(qrRect.bottom, lessThanOrEqualTo(qrViewport.bottom));
         await _captureScreen(tester, captureKey, 'account-display-$suffix');
         await tester.scrollUntilVisible(find.text('Scan with Vizor'), 150);
         expect(find.text('Scan with Vizor'), findsOneWidget);

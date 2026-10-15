@@ -9,12 +9,12 @@ AppBar hazeAppBar(
   Widget? trailing,
 }) {
   final viewportWidth = MediaQuery.sizeOf(context).width;
-  final contentWidth =
-      viewportWidth.clamp(0, HazeSizing.contentWidth).toDouble();
-  final contentInset =
-      contentWidth < HazeSizing.compactWidth
-          ? HazeSpacing.compactInset
-          : HazeSpacing.lg;
+  final contentWidth = viewportWidth
+      .clamp(0, HazeSizing.contentWidth)
+      .toDouble();
+  final contentInset = contentWidth < HazeSizing.compactWidth
+      ? HazeSpacing.compactInset
+      : HazeSpacing.lg;
   final contentStart = (viewportWidth - contentWidth) / 2 + contentInset;
 
   return AppBar(
@@ -44,8 +44,13 @@ AppBar hazeAppBar(
 
 /// Public page structure; private callers retain their own concealment owner.
 class HazePage extends StatelessWidget {
-  const HazePage({required this.child, super.key});
+  const HazePage({
+    required this.child,
+    this.verticalInset = HazeSpacing.md,
+    super.key,
+  });
   final Widget child;
+  final double verticalInset;
 
   @override
   Widget build(BuildContext context) => Center(
@@ -57,7 +62,7 @@ class HazePage extends StatelessWidget {
             horizontal: bounds.maxWidth < HazeSizing.compactWidth
                 ? HazeSpacing.compactInset
                 : HazeSpacing.lg,
-            vertical: HazeSpacing.md,
+            vertical: verticalInset,
           ),
           child: child,
         ),
