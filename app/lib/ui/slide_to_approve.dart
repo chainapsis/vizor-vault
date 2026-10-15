@@ -1,0 +1,523 @@
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'action_dock.dart';
+import 'app_theme.dart';
+import 'design_tokens.dart';
+
+/// A one-use approval control bound to the review identified by [binding].
+///
+/// Pointer approval must begin on the knob and finish at the far end of the
+/// track. Keyboard and assistive-technology activation use the same current
+/// binding and exactly-once completion path.
+class SlideToApprove extends StatefulWidget {
+  const SlideToApprove({
+    super.key,
+    required this.binding,
+    required this.onCompleted,
+    this.enabled = true,
+  });
+
+  final String binding;
+  final VoidCallback onCompleted;
+  final bool enabled;
+
+  @override
+  State<SlideToApprove> createState() => _SlideToApproveState();
+}
+
+class _SlideToApproveState extends State<SlideToApprove>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  static const _completionThreshold = 0.95;
+  static const _knobDiameter = HazeSizing.action - 8;
+
+  final _focusNode = FocusNode(debugLabel: 'Slide to sign');
+  final _trackKey = GlobalKey();
+  final Set<int> _downPointers = <int>{};
+  late final AnimationController _position;
+  int? _activePointer;
+  double _dragStartX = 0;
+  double _dragStartPosition = 0;
+  bool _dragging = false;
+  bool _completed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _position = AnimationController(
+      vsync: this,
+      duration: HazeMotion.feedback,
+      animationBehavior: AnimationBehavior.preserve,
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_dragging && !_routeAllowsCompletion) {
+      _cancelIntent(animate: false, notify: false);
+    }
+  }
+
+  @override
+  void didUpdateWidget(SlideToApprove oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.binding != widget.binding) {
+      _activePointer = null;
+      _dragging = false;
+      _completed = false;
+      _position
+        ..stop()
+        ..value = 0;
+    } else if (oldWidget.enabled && !widget.enabled) {
+      _cancelIntent(animate: false);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      _cancelIntent(animate: false);
+    }
+  }
+
+  @override
+  void deactivate() {
+    _cancelIntent(resetPosition: false, notify: false);
+    super.deactivate();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _position.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  bool get _routeAllowsCompletion =>
+      (ModalRoute.isCurrentOf(context) ?? true) &&
+      TickerMode.valuesOf(context).enabled;
+
+  RenderBox? get _trackBox {
+    final renderObject = _trackKey.currentContext?.findRenderObject();
+    return renderObject is RenderBox && renderObject.hasSize
+        ? renderObject
+        : null;
+  }
+
+  double _compactExtent(BuildContext context) {
+    final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+    return (HazeSizing.action * scale).clamp(HazeSizing.action, 80).toDouble();
+  }
+
+  double _trackHeight(BuildContext context, double availableWidth) {
+    final compactExtent = _compactExtent(context);
+    final labelWidth =
+        availableWidth.isFinite
+            ? math.max(0.0, availableWidth - _knobDiameter - 20)
+            : double.infinity;
+    final label = TextPainter(
+      text: const TextSpan(text: 'Slide to sign', style: HazeType.action),
+      textDirection: Directionality.of(context),
+      textAlign: TextAlign.center,
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 2,
+    )..layout(maxWidth: labelWidth);
+    final height = math.max(compactExtent, label.height + 16);
+    label.dispose();
+    return height;
+  }
+
+  void _completeIntent() {
+    if (!mounted || !widget.enabled || _completed) return;
+    if (!_routeAllowsCompletion) {
+      _cancelIntent(animate: false);
+      return;
+    }
+    _activePointer = null;
+    _dragging = false;
+    _completed = true;
+    _position
+      ..stop()
+      ..value = 1;
+    setState(() {});
+    widget.onCompleted();
+  }
+
+  void _cancelIntent({
+    bool animate = true,
+    bool resetPosition = true,
+    bool notify = true,
+  }) {
+    final hadIntent = _activePointer != null || _dragging;
+    _activePointer = null;
+    _dragging = false;
+    if (!mounted || _completed) return;
+    _position.stop();
+    if (resetPosition && _position.value != 0) {
+      if (!animate || HazeMotion.reduced(context)) {
+        _position.value = 0;
+      } else {
+        _position.animateBack(
+          0,
+          duration: HazeMotion.feedback,
+          curve: HazeMotion.exit,
+        );
+      }
+    }
+    if (notify && hadIntent) setState(() {});
+  }
+
+  void _activate() => _completeIntent();
+
+  bool _isActivationKey(LogicalKeyboardKey key) =>
+      key == LogicalKeyboardKey.space ||
+      key == LogicalKeyboardKey.enter ||
+      key == LogicalKeyboardKey.numpadEnter;
+
+  KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
+    if (!widget.enabled || _completed || event is! KeyDownEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (!_isActivationKey(event.logicalKey)) return KeyEventResult.ignored;
+    _completeIntent();
+    return KeyEventResult.handled;
+  }
+
+  bool _startsOnKnob(PointerDownEvent event) {
+    final box = _trackBox;
+    if (box == null) return false;
+    final local = box.globalToLocal(event.position);
+    final travel = math.max(0.0, box.size.width - _knobDiameter - 8);
+    final center = Offset(
+      4 + _knobDiameter / 2 + travel * _position.value,
+      box.size.height / 2,
+    );
+    return (local - center).distance <= _knobDiameter / 2;
+  }
+
+  void _handlePointerDown(PointerDownEvent event) {
+    _downPointers.add(event.pointer);
+    if (_downPointers.length != 1) {
+      _cancelIntent();
+      return;
+    }
+    if (!widget.enabled ||
+        _completed ||
+        event.buttons != kPrimaryButton ||
+        !_startsOnKnob(event)) {
+      return;
+    }
+    _focusNode.requestFocus();
+    _position.stop();
+    _activePointer = event.pointer;
+    _dragStartX = _trackBox!.globalToLocal(event.position).dx;
+    _dragStartPosition = _position.value;
+    _dragging = true;
+    setState(() {});
+  }
+
+  void _handlePointerMove(PointerMoveEvent event) {
+    if (_activePointer != event.pointer || _completed) return;
+    final position = _positionAt(event.position);
+    if (position == null) {
+      _cancelIntent();
+      return;
+    }
+    _position.value = position;
+  }
+
+  double? _positionAt(Offset globalPosition) {
+    final box = _trackBox;
+    if (box == null) return null;
+    final local = box.globalToLocal(globalPosition);
+    if (!(Offset.zero & box.size).contains(local)) {
+      return null;
+    }
+    final travel = box.size.width - _knobDiameter - 8;
+    if (travel <= 0) return null;
+    return (_dragStartPosition + (local.dx - _dragStartX) / travel).clamp(
+      0.0,
+      1.0,
+    );
+  }
+
+  void _handlePointerUp(PointerUpEvent event) {
+    final wasActive = _activePointer == event.pointer;
+    _downPointers.remove(event.pointer);
+    if (!wasActive) return;
+    final releasePosition = _positionAt(event.position);
+    if (releasePosition == null) {
+      _cancelIntent();
+      return;
+    }
+    _position.value = releasePosition;
+    if (releasePosition >= _completionThreshold) {
+      _completeIntent();
+    } else {
+      _cancelIntent();
+    }
+  }
+
+  void _handlePointerCancel(PointerCancelEvent event) {
+    _downPointers.remove(event.pointer);
+    if (_activePointer == event.pointer) _cancelIntent();
+  }
+
+  Widget _label(
+    BuildContext context,
+    Color color,
+    double knobDiameter, {
+    Key? key,
+  }) => Padding(
+    padding: EdgeInsets.fromLTRB(knobDiameter + 8, 8, 12, 8),
+    child: Center(
+      child: Text(
+        'Slide to sign',
+        key: key,
+        maxLines: 2,
+        softWrap: true,
+        textAlign: TextAlign.center,
+        style: HazeType.action.copyWith(color: color),
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final interactive = widget.enabled && !_completed;
+    return Semantics(
+      button: true,
+      enabled: interactive,
+      label: 'Slide to sign',
+      hint:
+          'Drag the arrow to the end. Assistive technology can activate directly.',
+      onTap: interactive ? _activate : null,
+      child: ExcludeSemantics(
+        child: Focus(
+          focusNode: _focusNode,
+          canRequestFocus: interactive,
+          onFocusChange: (focused) {
+            if (!focused) _cancelIntent();
+            if (mounted) setState(() {});
+          },
+          onKeyEvent: _handleKey,
+          child: MouseRegion(
+            onExit: (_) => _cancelIntent(),
+            child: Opacity(
+              opacity: widget.enabled ? 1 : 0.5,
+              child: Listener(
+                behavior: HitTestBehavior.opaque,
+                onPointerDown: _handlePointerDown,
+                onPointerMove: _handlePointerMove,
+                onPointerUp: _handlePointerUp,
+                onPointerCancel: _handlePointerCancel,
+                child: LayoutBuilder(
+                  builder: (context, outerConstraints) {
+                    final height = _trackHeight(
+                      context,
+                      outerConstraints.maxWidth,
+                    );
+                    return AnimatedBuilder(
+                      animation: _position,
+                      builder:
+                          (context, _) => SizedBox(
+                            key: _trackKey,
+                            height: height,
+                            child: DecoratedBox(
+                              key: const ValueKey('slide-to-approve-control'),
+                              decoration: BoxDecoration(
+                                color: context.raisedSurface,
+                                borderRadius: BorderRadius.circular(height / 2),
+                                boxShadow:
+                                    _focusNode.hasFocus &&
+                                            FocusManager
+                                                    .instance
+                                                    .highlightMode ==
+                                                FocusHighlightMode.traditional
+                                        ? [
+                                          BoxShadow(
+                                            color:
+                                                Theme.of(
+                                                  context,
+                                                ).colorScheme.onSurface,
+                                            spreadRadius: 4,
+                                          ),
+                                          BoxShadow(
+                                            color:
+                                                Theme.of(
+                                                  context,
+                                                ).scaffoldBackgroundColor,
+                                            spreadRadius: 2,
+                                          ),
+                                        ]
+                                        : const [],
+                              ),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(height / 2),
+                                child: LayoutBuilder(
+                                  builder: (context, constraints) {
+                                    final travel = math.max(
+                                      0.0,
+                                      constraints.maxWidth - _knobDiameter - 8,
+                                    );
+                                    final fillWidth =
+                                        _position.value == 0
+                                            ? 0.0
+                                            : math.min(
+                                              constraints.maxWidth,
+                                              4 +
+                                                  _knobDiameter +
+                                                  travel * _position.value,
+                                            );
+                                    return Stack(
+                                      children: [
+                                        Positioned.fill(
+                                          child: Align(
+                                            alignment: Alignment.centerLeft,
+                                            child: SizedBox(
+                                              key: const ValueKey(
+                                                'slide-to-approve-progress',
+                                              ),
+                                              width: fillWidth,
+                                              child: ColoredBox(
+                                                color: context.seal,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        _label(
+                                          context,
+                                          context.secondaryText,
+                                          _knobDiameter,
+                                          key: const ValueKey(
+                                            'slide-to-approve-label',
+                                          ),
+                                        ),
+                                        ClipRect(
+                                          clipper: _LeadingClipper(fillWidth),
+                                          child: _label(
+                                            context,
+                                            context.onSeal,
+                                            _knobDiameter,
+                                          ),
+                                        ),
+                                        Positioned(
+                                          left: 4 + travel * _position.value,
+                                          top: (height - _knobDiameter) / 2,
+                                          child: DecoratedBox(
+                                            key: const ValueKey(
+                                              'slide-to-approve-knob',
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color:
+                                                  Theme.of(
+                                                    context,
+                                                  ).colorScheme.onSurface,
+                                              shape: BoxShape.circle,
+                                            ),
+                                            child: SizedBox.square(
+                                              dimension: _knobDiameter,
+                                              child: Icon(
+                                                Icons.arrow_forward_rounded,
+                                                color:
+                                                    Theme.of(
+                                                      context,
+                                                    ).scaffoldBackgroundColor,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                ),
+                              ),
+                            ),
+                          ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Bottom review controls with a compact cancel action and bound approval.
+class ReviewApprovalDock extends StatelessWidget {
+  const ReviewApprovalDock({
+    super.key,
+    required this.binding,
+    required this.onCompleted,
+    required this.onCancel,
+    this.enabled = true,
+  });
+
+  final String binding;
+  final VoidCallback onCompleted;
+  final VoidCallback onCancel;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+    final height =
+        (HazeSizing.action * scale).clamp(HazeSizing.action, 80).toDouble();
+    return HazeActionDock(
+      child: Row(
+        children: [
+          Semantics(
+            button: true,
+            label: 'Cancel request',
+            onTap: onCancel,
+            child: ExcludeSemantics(
+              child: Material(
+                key: const ValueKey('review-cancel-request'),
+                color: context.raisedSurface,
+                borderRadius: BorderRadius.circular(HazeRadii.control),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(HazeRadii.control),
+                  onTap: onCancel,
+                  child: SizedBox.square(
+                    dimension: height,
+                    child: const Icon(Icons.close_rounded),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: HazeSpacing.sm),
+          Expanded(
+            child: SlideToApprove(
+              binding: binding,
+              onCompleted: onCompleted,
+              enabled: enabled,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LeadingClipper extends CustomClipper<Rect> {
+  const _LeadingClipper(this.width);
+
+  final double width;
+
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTWH(0, 0, width.clamp(0, size.width), size.height);
+
+  @override
+  bool shouldReclip(_LeadingClipper oldClipper) => oldClipper.width != width;
+}

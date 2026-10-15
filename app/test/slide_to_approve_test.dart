@@ -1,0 +1,468 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/slide_to_approve.dart';
+
+import 'support/design_capture.dart';
+
+void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  const compactLargeTextViewport = (
+    name: '320-568-200-light',
+    size: Size(320, 568),
+    textScale: 2.0,
+    brightness: Brightness.light,
+  );
+
+  setUpAll(loadCaptureFonts);
+
+  Widget subject({
+    required String reviewBinding,
+    required VoidCallback onCompleted,
+    FocusNode? otherFocus,
+    bool enabled = true,
+  }) => MaterialApp(
+    theme: buildAppTheme(Brightness.light),
+    home: Scaffold(
+      body: Column(
+        children: [
+          SizedBox(
+            width: 280,
+            child: SlideToApprove(
+              binding: reviewBinding,
+              onCompleted: onCompleted,
+              enabled: enabled,
+            ),
+          ),
+          if (otherFocus != null)
+            TextButton(
+              focusNode: otherFocus,
+              onPressed: () {},
+              child: const Text('Other action'),
+            ),
+        ],
+      ),
+    ),
+  );
+
+  Offset knobCenter(WidgetTester tester) =>
+      tester.getCenter(find.byKey(const ValueKey('slide-to-approve-knob')));
+
+  Offset completionPoint(WidgetTester tester) {
+    final track = tester.getRect(
+      find.byKey(const ValueKey('slide-to-approve-control')),
+    );
+    final knob = tester.getRect(
+      find.byKey(const ValueKey('slide-to-approve-knob')),
+    );
+    return Offset(track.right - knob.width / 2 - 4, track.center.dy);
+  }
+
+  Future<TestGesture> startSlide(WidgetTester tester, {int pointer = 1}) =>
+      tester.startGesture(knobCenter(tester), pointer: pointer);
+
+  testWidgets('drag from the knob to the end completes exactly once', (
+    tester,
+  ) async {
+    var approvals = 0;
+    await tester.pumpWidget(
+      subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
+    );
+
+    final gesture = await startSlide(tester);
+    await gesture.moveTo(completionPoint(tester));
+    await tester.pump();
+    expect(approvals, 0);
+    await gesture.up();
+    await tester.pump();
+    expect(approvals, 1);
+
+    final second = await startSlide(tester, pointer: 2);
+    await second.moveTo(completionPoint(tester));
+    await second.up();
+    await tester.pump();
+    expect(approvals, 1);
+  });
+
+  testWidgets('release coordinate must remain at the endpoint', (tester) async {
+    var approvals = 0;
+    await tester.pumpWidget(
+      subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
+    );
+    final track = tester.getRect(
+      find.byKey(const ValueKey('slide-to-approve-control')),
+    );
+
+    var gesture = await startSlide(tester, pointer: 11);
+    await gesture.moveTo(completionPoint(tester));
+    await gesture.updateWithCustomEvent(
+      PointerUpEvent(
+        pointer: 11,
+        position: Offset(track.right + 1, track.center.dy),
+        kind: PointerDeviceKind.touch,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(approvals, 0);
+
+    gesture = await startSlide(tester, pointer: 12);
+    await gesture.moveTo(completionPoint(tester));
+    await gesture.updateWithCustomEvent(
+      PointerUpEvent(
+        pointer: 12,
+        position: track.center,
+        kind: PointerDeviceKind.touch,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(approvals, 0);
+  });
+
+  testWidgets('track presses cannot begin and incomplete drags spring back', (
+    tester,
+  ) async {
+    var approvals = 0;
+    await tester.pumpWidget(
+      subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
+    );
+    final initialKnob = tester.getRect(
+      find.byKey(const ValueKey('slide-to-approve-knob')),
+    );
+    expect(
+      tester
+          .getSize(find.byKey(const ValueKey('slide-to-approve-progress')))
+          .width,
+      0,
+    );
+    final track = tester.getRect(
+      find.byKey(const ValueKey('slide-to-approve-control')),
+    );
+
+    var gesture = await tester.startGesture(
+      track.centerRight - const Offset(8, 0),
+    );
+    await gesture.moveTo(completionPoint(tester));
+    await gesture.up();
+    await tester.pump();
+    expect(approvals, 0);
+
+    gesture = await startSlide(tester, pointer: 2);
+    await gesture.moveTo(Offset(track.center.dx, track.center.dy));
+    await tester.pump();
+    expect(
+      tester.getRect(find.byKey(const ValueKey('slide-to-approve-knob'))).left,
+      greaterThan(initialKnob.left),
+    );
+    expect(
+      tester
+          .getSize(find.byKey(const ValueKey('slide-to-approve-progress')))
+          .width,
+      greaterThan(0),
+    );
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(approvals, 0);
+    expect(
+      tester.getRect(find.byKey(const ValueKey('slide-to-approve-knob'))).left,
+      closeTo(initialKnob.left, 0.01),
+    );
+  });
+
+  testWidgets(
+    'binding replacement cancels intent and permits only the new review',
+    (tester) async {
+      var approvals = 0;
+      await tester.pumpWidget(
+        subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
+      );
+
+      final gesture = await startSlide(tester);
+      await gesture.moveTo(completionPoint(tester));
+      await tester.pumpWidget(
+        subject(reviewBinding: 'review-b', onCompleted: () => approvals++),
+      );
+      await gesture.up();
+      await tester.pump();
+      expect(approvals, 0);
+
+      final replacement = await startSlide(tester, pointer: 2);
+      await replacement.moveTo(completionPoint(tester));
+      await replacement.up();
+      await tester.pump();
+      expect(approvals, 1);
+    },
+  );
+
+  testWidgets('background and route coverage cancel a pending slide', (
+    tester,
+  ) async {
+    var approvals = 0;
+    final navigatorKey = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navigatorKey,
+        theme: buildAppTheme(Brightness.light),
+        home: Scaffold(
+          body: SlideToApprove(
+            binding: 'review-a',
+            onCompleted: () => approvals++,
+          ),
+        ),
+      ),
+    );
+
+    var gesture = await startSlide(tester);
+    await gesture.moveTo(completionPoint(tester));
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await gesture.up();
+    await tester.pump();
+    expect(approvals, 0);
+
+    gesture = await startSlide(tester, pointer: 2);
+    await gesture.moveTo(completionPoint(tester));
+    unawaited(
+      navigatorKey.currentState!.push<void>(
+        MaterialPageRoute(builder: (_) => const Scaffold(body: Text('Cover'))),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await gesture.up();
+    navigatorKey.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(approvals, 0);
+  });
+
+  testWidgets('multitouch and focus loss cancel a pending slide', (
+    tester,
+  ) async {
+    var approvals = 0;
+    final otherFocus = FocusNode();
+    addTearDown(otherFocus.dispose);
+    await tester.pumpWidget(
+      subject(
+        reviewBinding: 'review-a',
+        onCompleted: () => approvals++,
+        otherFocus: otherFocus,
+      ),
+    );
+
+    var gesture = await startSlide(tester);
+    final second = await tester.startGesture(knobCenter(tester), pointer: 2);
+    await gesture.moveTo(completionPoint(tester));
+    await gesture.up();
+    await second.up();
+    await tester.pumpAndSettle();
+    expect(approvals, 0);
+
+    gesture = await startSlide(tester, pointer: 3);
+    await gesture.moveTo(completionPoint(tester));
+    otherFocus.requestFocus();
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(approvals, 0);
+
+    gesture = await startSlide(tester, pointer: 4);
+    await gesture.moveTo(completionPoint(tester));
+    await gesture.cancel();
+    await tester.pumpAndSettle();
+    expect(approvals, 0);
+  });
+
+  testWidgets('keyboard activation uses current binding and completes once', (
+    tester,
+  ) async {
+    var approvals = 0;
+    await tester.pumpWidget(
+      subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
+    );
+    await tester.tap(find.byKey(const ValueKey('slide-to-approve-knob')));
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(approvals, 1);
+
+    await tester.pumpWidget(
+      subject(reviewBinding: 'review-b', onCompleted: () => approvals++),
+    );
+    await tester.tap(find.byKey(const ValueKey('slide-to-approve-knob')));
+    await tester.pumpAndSettle();
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Slide to sign');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(approvals, 2);
+  });
+
+  testWidgets('assistive activation is explicit, current, and one use', (
+    tester,
+  ) async {
+    var approvals = 0;
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(
+      subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
+    );
+
+    final control = find.bySemanticsLabel('Slide to sign');
+    expect(
+      tester.getSemantics(control),
+      isSemantics(isButton: true, isEnabled: true, hasTapAction: true),
+    );
+    tester.semantics.tap(find.semantics.byLabel('Slide to sign'));
+    await tester.pump();
+    expect(
+      tester.getSemantics(control),
+      isSemantics(isButton: true, isEnabled: false, hasTapAction: false),
+    );
+    expect(approvals, 1);
+    semantics.dispose();
+  });
+
+  testWidgets('disabled control cannot approve', (tester) async {
+    var approvals = 0;
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(
+      subject(
+        reviewBinding: 'review-a',
+        onCompleted: () => approvals++,
+        enabled: false,
+      ),
+    );
+
+    final gesture = await startSlide(tester);
+    await gesture.moveTo(completionPoint(tester));
+    await gesture.up();
+    await tester.pump();
+    expect(approvals, 0);
+    expect(
+      tester.getSemantics(find.bySemanticsLabel('Slide to sign')),
+      isSemantics(isButton: true, isEnabled: false, hasTapAction: false),
+    );
+    semantics.dispose();
+  });
+
+  testWidgets('reduced motion resets an incomplete slide immediately', (
+    tester,
+  ) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpWidget(
+      subject(reviewBinding: 'review-a', onCompleted: () {}),
+    );
+    final initial = tester.getRect(
+      find.byKey(const ValueKey('slide-to-approve-knob')),
+    );
+    final track = tester.getRect(
+      find.byKey(const ValueKey('slide-to-approve-control')),
+    );
+
+    final gesture = await startSlide(tester);
+    await gesture.moveTo(track.center);
+    await gesture.up();
+    await tester.pump();
+    expect(
+      tester.getRect(find.byKey(const ValueKey('slide-to-approve-knob'))).left,
+      initial.left,
+    );
+  });
+
+  testWidgets('dock keeps both controls reachable at 320 px and 200 percent', (
+    tester,
+  ) async {
+    configureCaptureViewport(tester, compactLargeTextViewport);
+    var cancellations = 0;
+    final semantics = tester.ensureSemantics();
+    final captureKey = GlobalKey();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: RepaintBoundary(
+          key: captureKey,
+          child: Scaffold(
+            appBar: AppBar(title: const Text('Review send')),
+            body: const Center(child: Text('Confirm the payment details.')),
+            bottomNavigationBar: ReviewApprovalDock(
+              binding: 'review-a',
+              onCompleted: () {},
+              onCancel: () => cancellations++,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      tester.getSize(find.byKey(const ValueKey('review-cancel-request'))),
+      const Size.square(80),
+    );
+    expect(
+      tester
+          .getSize(find.byKey(const ValueKey('slide-to-approve-control')))
+          .height,
+      greaterThan(80),
+    );
+    expect(find.text('Slide to sign'), findsNWidgets(2));
+    expect(
+      find.descendant(
+        of: find.byType(SlideToApprove),
+        matching: find.byType(FittedBox),
+      ),
+      findsNothing,
+    );
+    final label = find.byKey(const ValueKey('slide-to-approve-label'));
+    final paragraph = tester.renderObject<RenderParagraph>(label);
+    expect(paragraph.textScaler.scale(16), 32);
+    expect(
+      paragraph.didExceedMaxLines,
+      isFalse,
+      reason:
+          'paragraph=${paragraph.size} track=${tester.getSize(find.byKey(const ValueKey('slide-to-approve-control')))}',
+    );
+    expect(paragraph.size.height, closeTo(80, 0.01));
+    final knob = tester.getRect(
+      find.byKey(const ValueKey('slide-to-approve-knob')),
+    );
+    final labelRect = tester.getRect(label);
+    final track = tester.getRect(
+      find.byKey(const ValueKey('slide-to-approve-control')),
+    );
+    expect(labelRect.left, greaterThanOrEqualTo(knob.right));
+    expect(track.contains(labelRect.topLeft), isTrue);
+    expect(track.contains(labelRect.bottomRight), isTrue);
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getSemantics(find.bySemanticsLabel('Cancel request')),
+      isSemantics(isButton: true, hasTapAction: true),
+    );
+    tester.semantics.tap(find.semantics.byLabel('Cancel request'));
+    await tester.pump();
+    expect(cancellations, 1);
+    await captureDesignSurface(
+      tester,
+      boundaryKey: captureKey,
+      scenario: 'slide-to-sign',
+      viewport: compactLargeTextViewport,
+      primaryControls: const ['Cancel request', 'Slide to sign'],
+      evidence: {
+        'labelTextScale': paragraph.textScaler.scale(16) / 16,
+        'labelLines': 2,
+        'trackHeight': track.height,
+        'cancelSize': 80,
+      },
+    );
+    semantics.dispose();
+  });
+}
