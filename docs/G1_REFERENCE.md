@@ -155,9 +155,14 @@ ActionSignature = [pool, action_index:u32, signature:bstr64]
 Network IDs are 1 for mainnet and 2 for testnet. Pool IDs are 1 transparent,
 2 Sapling, 3 Orchard and 4 Ironwood. Wire representation does not grant signing
 support for a pool or network. Signature tuples sort by `(pool, action_index)`;
-duplicates, an empty set and oversized sets are invalid. Account capability bit 0
-describes Orchard receiving-address verification and bit 1 describes Ironwood
-signing; these are informational, not a negotiation of weaker policy.
+duplicates, an empty set and oversized sets are invalid. Account capability bit
+0 describes Orchard receiving-address verification, bit 1 describes the
+historical Ironwood signing profile, and bit 2 advertises the compiled
+review-schema 2 single-transaction contract. A cap-3 export remains legacy
+ordinary only; cap 7 does not advertise batches, linked TEX, or dependent
+migration authority. These are admission signals, not a negotiation of weaker
+policy. Capability bits are excluded from `account_id`, so upgrading the
+advertisement does not change the account identity.
 
 ```text
 account_id = SHA256("zcash-offline-signer/account/v1" || 0x00 ||

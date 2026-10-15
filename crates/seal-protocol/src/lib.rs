@@ -107,7 +107,10 @@ pub struct AccountCapabilities(pub u32);
 impl AccountCapabilities {
     pub const VERIFY_ORCHARD_RECEIVE: u32 = 1 << 0;
     pub const SIGN_IRONWOOD: u32 = 1 << 1;
-    pub const KNOWN_MASK: u32 = Self::VERIFY_ORCHARD_RECEIVE | Self::SIGN_IRONWOOD;
+    /// Supports the versioned schema-2 single-transaction validator and signer.
+    pub const SIGN_SHARED_SPEND_V2: u32 = 1 << 2;
+    pub const LEGACY_ORDINARY_MASK: u32 = Self::VERIFY_ORCHARD_RECEIVE | Self::SIGN_IRONWOOD;
+    pub const KNOWN_MASK: u32 = Self::LEGACY_ORDINARY_MASK | Self::SIGN_SHARED_SPEND_V2;
 
     pub fn new(bits: u32) -> Result<Self, Error> {
         if bits & !Self::KNOWN_MASK != 0 {

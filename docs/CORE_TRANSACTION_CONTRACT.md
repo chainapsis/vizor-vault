@@ -1,9 +1,30 @@
 # Core transaction contract
 
-Status: adopted product requirements; the unified validator and application
-integration described here are not implemented or accepted yet. Existing
-reference profiles retain their recorded evidence. This specification changes
-the target contract, not the current capability claim.
+Status: adopted product requirements. The shared validator and protected mobile
+single-transaction path are implemented; Companion integration and physical
+acceptance remain separate work. Existing reference profiles retain their
+recorded evidence.
+
+## Capability advertisement
+
+`AccountExport` remains protocol version 1, message kind 1. Capability bit 0 is
+Orchard receive-address verification, bit 1 is the historical Ironwood signing
+profile, and bit 2 (`SIGN_SHARED_SPEND_V2`) advertises the compiled review-schema
+2 single-transaction validator and protected signer. A historical value of 3
+remains a legacy ordinary account and must not expose expanded menus. A value of
+7 admits only the shared single-transaction contract described below: V5
+Orchard or V6 Orchard/Ironwood spending with independently verified supported
+outputs, including self payment, multiple inputs, and zero or multiple internal
+outputs. It does not advertise dependent migration authority, independent
+batches, linked TEX, or a host-negotiated extension.
+
+Capabilities are admission signals, not negotiation. The account commitment
+continues to use `zcash-offline-signer/account/v1` over network, account index,
+and canonical UFVK; capabilities are deliberately excluded, so a cap-3 and
+cap-7 export of the same account have the same identity. Unknown capability
+bits fail decoding. Current byte, allocation, and action bounds are compiled
+mechanical limits pending physical QR measurement; the bit makes no physical
+device maximum claim.
 
 ## Product boundary
 

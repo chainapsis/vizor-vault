@@ -92,7 +92,8 @@ pub(crate) fn account_display(account_hex: &str) -> Result<Vec<u8>, StableError>
         return Err(StableError::WrongNetwork);
     }
     if account.account_index != 0
-        || account.capabilities.0 != AccountCapabilities::KNOWN_MASK
+        || account.capabilities.0 & AccountCapabilities::LEGACY_ORDINARY_MASK
+            != AccountCapabilities::LEGACY_ORDINARY_MASK
         || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidAccount)?).as_slice()
             != bytes.as_slice()
     {

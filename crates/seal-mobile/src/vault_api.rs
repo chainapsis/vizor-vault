@@ -5,6 +5,7 @@ use seal_core::native_vault::{
     CONFIRMATION_COUNT, PAYLOAD_BYTES, VaultDraft, VaultError, VaultMaterial, WORD_COUNT,
     english_word,
 };
+use seal_protocol::AccountCapabilities;
 
 const DRAFT_TIMEOUT: Duration = Duration::from_secs(300);
 static DRAFT: OnceLock<Mutex<DraftOwner>> = OnceLock::new();
@@ -452,9 +453,14 @@ fn network_status(payload: &[u8]) -> SealNativeStatus {
 
 fn export_account(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
     let material = selected_material(payload)?;
-    let export = material
+    let mut export = material
         .account_export()
         .map_err(|_| SealNativeStatus::Internal)?;
+    // Storage remains on the historical capability set. Only the actual
+    // compiled mobile account export advertises the schema-2 single contract.
+    export.capabilities =
+        AccountCapabilities::new(export.capabilities.0 | AccountCapabilities::SIGN_SHARED_SPEND_V2)
+            .map_err(|_| SealNativeStatus::Internal)?;
     Message::AccountExport(export)
         .encode()
         .map(Zeroizing::new)
@@ -686,11 +692,23 @@ mod tests {
     #[test]
     fn selected_network_record_exports_and_opens_its_own_review_context() {
         let payload = network_payload(SIGNER_NETWORK);
+        let stored = payload.to_vec();
+        let historical = selected_material(payload.as_slice())
+            .unwrap()
+            .account_export()
+            .unwrap();
+        assert_eq!(
+            historical.capabilities.0,
+            AccountCapabilities::LEGACY_ORDINARY_MASK
+        );
         let encoded = export_account(payload.as_slice()).unwrap();
         let Message::AccountExport(export) = Message::decode(encoded.as_slice()).unwrap() else {
             panic!("expected account export")
         };
         assert_eq!(export.network, SIGNER_NETWORK);
+        assert_eq!(export.capabilities.0, AccountCapabilities::KNOWN_MASK);
+        assert_eq!(export.account_commitment, historical.account_commitment);
+        assert_eq!(payload.as_slice(), stored.as_slice());
         // SAFETY: Exact readable payload region.
         let status = unsafe { seal_vault_network_status(payload.as_ptr(), payload.len()) };
         assert_eq!(status, SealNativeStatus::Ok);
