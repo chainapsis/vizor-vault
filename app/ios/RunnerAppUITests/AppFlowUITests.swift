@@ -250,6 +250,20 @@ final class AppFlowUITests: XCTestCase {
     add(screenshot)
   }
 
+  override func record(_ issue: XCTIssue) {
+    if name.contains("testNativeProducerSigningProfiles"), let app {
+      let screenshot = XCTAttachment(screenshot: app.screenshot())
+      screenshot.name = "native-producer-failure.png"
+      screenshot.lifetime = .keepAlways
+      add(screenshot)
+      let hierarchy = XCTAttachment(string: app.debugDescription)
+      hierarchy.name = "native-producer-failure-accessibility.txt"
+      hierarchy.lifetime = .keepAlways
+      add(hierarchy)
+    }
+    super.record(issue)
+  }
+
   func testSharedSpendV2SigningFlow() throws {
     tap("Create a wallet")
     for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
@@ -458,28 +472,82 @@ final class AppFlowUITests: XCTestCase {
   private func verifyNativeProducerInternalOutput(
     heading: String, pool: String, amount: String, address: String
   ) {
-    reveal(amount)
-    let title = revealHeadingForCapture(heading)
+    guard let title = revealNativeProducerOutputForCapture(heading) else { return }
     let candidates = app.descendants(matching: .any).matching(NSPredicate(
       format: "label == %@ OR label BEGINSWITH %@", "Full address", "Full address\n"))
       .allElementsBoundByIndex.filter { $0.isHittable && $0.frame.minY >= title.frame.maxY }
       .sorted { $0.frame.minY < $1.frame.minY }
-    guard let expand = candidates.first(where: { $0.elementType == .button }) ?? candidates.first else {
+    guard let nearest = candidates.first else {
       XCTFail("Missing full-address action under native-producer internal output")
       return
     }
-    let pools = app.staticTexts.matching(NSPredicate(format: "label == %@", pool)).allElementsBoundByIndex
-    XCTAssertTrue(pools.contains { $0.isHittable && $0.frame.minY >= title.frame.maxY &&
-      $0.frame.maxY <= expand.frame.minY })
+    let expand = candidates.first(where: {
+      $0.elementType == .button && $0.frame.minY == nearest.frame.minY
+    }) ?? nearest
     let ownershipLabel = heading == "Change"
       ? "Back to Account 0 · verified by this phone"
       : "Belongs to Account 0 · verified by this phone"
-    let ownership = app.staticTexts.matching(NSPredicate(format: "label == %@", ownershipLabel))
-      .allElementsBoundByIndex
-    XCTAssertTrue(ownership.contains { $0.isHittable && $0.frame.minY >= title.frame.maxY &&
-      $0.frame.maxY <= expand.frame.minY })
+    for fact in [amount, ownershipLabel, pool] {
+      let matches = app.descendants(matching: .any)
+        .matching(NSPredicate(format: "label == %@", fact)).allElementsBoundByIndex
+        .filter { $0.isHittable && !$0.frame.isEmpty &&
+          $0.frame.minY >= title.frame.maxY && $0.frame.maxY <= expand.frame.minY }
+      XCTAssertEqual(matches.count, 1, "Missing or ambiguous exact internal-output fact: \(fact)")
+    }
     expand.tap()
     reveal(address)
+    let addresses = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label == %@", address)).allElementsBoundByIndex
+      .filter { $0.isHittable && !$0.frame.isEmpty }
+    XCTAssertEqual(addresses.count, 1, "Missing or ambiguous exact expanded internal-output address")
+  }
+
+  private func revealNativeProducerOutputForCapture(_ label: String) -> XCUIElement? {
+    let viewport = app.frame
+    let bandTop = viewport.minY + viewport.height * 0.16
+    let bandBottom = viewport.minY + viewport.height * 0.34
+    var observations: [String] = []
+
+    // Plain review labels need not be exported as XCUI staticText elements.
+    // Re-query exact labels after each bounded scroll and reject ambiguity.
+    search: for reverseSearch in [false, true] {
+      for _ in 0..<16 {
+        let matches = app.descendants(matching: .any)
+          .matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex
+        let visible = matches.filter { $0.isHittable && !$0.frame.isEmpty }
+        observations.append("reverse=\(reverseSearch) " + matches.map {
+          "type=\($0.elementType.rawValue) frame=\($0.frame) hittable=\($0.isHittable)"
+        }.joined(separator: "; "))
+        if visible.count > 1 { break search }
+        let candidate = visible.first ?? (matches.count == 1 ? matches.first : nil)
+        if let candidate, !candidate.frame.isEmpty {
+          let frame = candidate.frame
+          if candidate.isHittable && frame.minY >= bandTop && frame.maxY <= bandBottom {
+            return candidate
+          }
+          let distance = frame.midY - ((bandTop + bandBottom) / 2)
+          let travel = min(max(abs(distance) / viewport.height, 0.12), 0.45)
+          let startY: CGFloat = distance > 0 ? 0.72 : 0.28
+          let endY = distance > 0 ? startY - travel : startY + travel
+          app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: startY))
+            .press(forDuration: 0.01, thenDragTo:
+              app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: endY)))
+        } else {
+          let startY: CGFloat = reverseSearch ? 0.28 : 0.72
+          let endY: CGFloat = reverseSearch ? 0.72 : 0.28
+          app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: startY))
+            .press(forDuration: 0.01, thenDragTo:
+              app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: endY)))
+        }
+      }
+    }
+
+    let geometry = XCTAttachment(string: "Exact output label: \(label)\n" + observations.joined(separator: "\n"))
+    geometry.name = "native-producer-output-geometry.txt"
+    geometry.lifetime = .keepAlways
+    add(geometry)
+    XCTFail("Missing, ambiguous, or misplaced exact native-producer output label: \(label)")
+    return nil
   }
 
   func testBasicNavigationAvoidsKeyAccessPrompt() throws {
