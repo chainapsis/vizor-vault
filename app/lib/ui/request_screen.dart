@@ -102,6 +102,22 @@ class _RequestScreenState extends State<RequestScreen> {
     TransactionReview review => PaymentReview(review: review),
   };
 
+  /// The live camera preview, sized to what the body can show (at most 300).
+  Widget _scanCamera(String handle, String id, double extent) => SizedBox(
+    height: extent,
+    child:
+        widget.cameraBuilder?.call(
+          handle,
+          (result) => widget.controller.acceptCameraResult(id, handle, result),
+        ) ??
+        QrCamera(
+          key: ValueKey(handle),
+          handle: handle,
+          onResult: (result) =>
+              widget.controller.acceptCameraResult(id, handle, result),
+        ),
+  );
+
   List<Widget> _responseChildren({
     required ReviewedOperation review,
     required SigningResponseDisplay response,
@@ -212,6 +228,7 @@ class _RequestScreenState extends State<RequestScreen> {
       final ordinary =
           review is TransactionReview && !review.isMultipleRecipient;
       final largeText = MediaQuery.textScalerOf(context).scale(14) >= 21;
+      final cameraFirst = usesCompactConsentLayout(context);
       final canDecide =
           review != null && response == null && controller.canApprove;
       final hasResponse = review != null && response != null;
@@ -314,6 +331,18 @@ class _RequestScreenState extends State<RequestScreen> {
                           'You confirmed your wallet app scanned the response. That app submits the payment and shows its confirmation.',
                         ),
                       ] else if (handle != null && id != null) ...[
+                        // Small viewports per unit of text scale put the camera first so
+                        // the preview stays in the first view; it never grows past 300.
+                        if (cameraFirst) ...[
+                          _scanCamera(
+                            handle,
+                            id,
+                            (bodyBounds.maxHeight - (cameraFirst ? 32 : 170))
+                                .clamp(160.0, 300.0)
+                                .toDouble(),
+                          ),
+                          const SizedBox(height: 20),
+                        ],
                         const HazeDirectionLabel(HazeDirection.fromWalletApp),
                         const SizedBox(height: HazeSpacing.xs),
                         Text(
@@ -325,24 +354,15 @@ class _RequestScreenState extends State<RequestScreen> {
                           'Keep the full QR in view until this signer has received every part.',
                         ),
                         const SizedBox(height: 20),
-                        SizedBox(
-                          height: 300,
-                          child:
-                              widget.cameraBuilder?.call(
-                                handle,
-                                (result) => controller.acceptCameraResult(
-                                  id,
-                                  handle,
-                                  result,
-                                ),
-                              ) ??
-                              QrCamera(
-                                key: ValueKey(handle),
-                                handle: handle,
-                                onResult: (result) => controller
-                                    .acceptCameraResult(id, handle, result),
-                              ),
-                        ),
+                        if (!cameraFirst) ...[
+                          _scanCamera(
+                            handle,
+                            id,
+                            (bodyBounds.maxHeight - (cameraFirst ? 32 : 170))
+                                .clamp(160.0, 300.0)
+                                .toDouble(),
+                          ),
+                        ],
                         const SizedBox(height: 16),
                         _ScanProgress(
                           uniqueFragments: controller.uniqueFragments,
@@ -1140,11 +1160,12 @@ class _ReturnedStatus extends StatelessWidget {
           'The request could not be opened',
           'Keep your recovery backup and retry while active.',
         ),
-    'Signed response unavailable. Check your wallet app before starting a new request.': (
-      Icons.error_outline,
-      'Signed response unavailable',
-      'Check your wallet app before starting a new request.',
-    ),
+    'Signed response unavailable. Check your wallet app before starting a new request.':
+        (
+          Icons.error_outline,
+          'Signed response unavailable',
+          'Check your wallet app before starting a new request.',
+        ),
     'Camera permission is required. Allow it in settings and retry.': (
       Icons.no_photography_outlined,
       'Camera permission is required',
