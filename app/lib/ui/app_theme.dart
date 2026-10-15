@@ -146,6 +146,19 @@ ThemeData buildAppTheme(Brightness brightness) {
     ),
     dividerColor: border,
     dividerTheme: DividerThemeData(color: border, thickness: 1, space: 1),
+    chipTheme: ChipThemeData(
+      backgroundColor: base,
+      selectedColor: raised,
+      secondarySelectedColor: raised,
+      disabledColor: base,
+      checkmarkColor: heading,
+      labelStyle: textTheme.labelLarge,
+      secondaryLabelStyle: textTheme.labelLarge,
+      side: BorderSide(color: controlOutline),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(HazeRadii.control),
+      ),
+    ),
     cardTheme: CardThemeData(
       color: base,
       elevation: 0,

@@ -207,7 +207,7 @@ final class IOSRecoveryViewController: UIViewController {
   private func render() throws {
     clearColumn()
     guard let session else { return }
-    addButton("Cancel", filled: false) { self.close() }
+    addCloseControl()
     switch session.phase {
     case .revealing:
       addText("Write down your recovery words", size: 28, weight: "SemiBold")
@@ -237,15 +237,15 @@ final class IOSRecoveryViewController: UIViewController {
 
   private func renderInput(_ session: IOSRecoverySession) throws {
     let restoring = session.phase == .entering
-    addText(restoring ? "Restore your vault" : "Confirm your backup", size: 28, weight: "SemiBold")
-    addText(restoring ? "Enter your 24 English recovery words in their original order." : "Use your written backup to confirm the three requested words.")
     if !restoring, session.answerCount == 3 {
-      addText("Backup confirmed", size: 18, weight: "SemiBold")
+      addText("Backup confirmed", size: 28, weight: "SemiBold")
       addText("Protect your vault on this device to finish setup. Keep your written backup somewhere safe.")
       addButton("Protect vault", filled: true) { self.mutate { try self.submitRecovery() } }
       addShowWordsAgain(session)
       return
     }
+    addText(restoring ? "Restore your vault" : "Confirm your backup", size: 28, weight: "SemiBold")
+    addText(restoring ? "Enter your 24 English recovery words in their original order." : "Use your written backup to confirm the three requested words.")
     selectedWords = stack()
     if restoring { column.addArrangedSubview(selectedWords!) }
     inputTitle = addText("", size: 16, weight: "SemiBold")
@@ -371,6 +371,26 @@ final class IOSRecoveryViewController: UIViewController {
   @discardableResult
   private func addButton(_ title: String, filled: Bool, action: @escaping () -> Void) -> UIButton {
     let value = button(title, filled: filled, action: action); column.addArrangedSubview(value); return value
+  }
+  private func addCloseControl() {
+    let row = UIView()
+    let close = UIButton(type: .custom)
+    close.translatesAutoresizingMaskIntoConstraints = false
+    close.setImage(UIImage(systemName: "xmark", withConfiguration:
+      UIImage.SymbolConfiguration(pointSize: 20, weight: .medium)), for: .normal)
+    close.tintColor = IOSRecoveryStyle.heading
+    close.accessibilityLabel = "Cancel"
+    close.accessibilityHint = "Closes setup and clears the recovery input."
+    close.addAction(UIAction { [weak self] _ in self?.close() }, for: .touchUpInside)
+    row.addSubview(close)
+    NSLayoutConstraint.activate([
+      row.heightAnchor.constraint(equalToConstant: 48),
+      close.widthAnchor.constraint(equalToConstant: 44),
+      close.heightAnchor.constraint(equalToConstant: 44),
+      close.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+      close.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+    ])
+    column.addArrangedSubview(row)
   }
   private func button(_ title: String, filled: Bool, action: @escaping () -> Void) -> UIButton {
     let button = UIButton(type: .custom)
