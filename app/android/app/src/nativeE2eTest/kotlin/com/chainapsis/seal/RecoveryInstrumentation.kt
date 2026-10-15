@@ -281,22 +281,27 @@ class RecoveryInstrumentation : Instrumentation() {
                 activity.productionCameraViewCount.get() == 1
         }
         check(activity.requestCaptures.snapshot().length() == 0)
+        val cameraDeadline = SystemClock.elapsedRealtime() + 90_000
+        stage = "production camera stream start"
+        var streaming = false
+        while (!streaming && SystemClock.elapsedRealtime() < cameraDeadline) {
+            mainNow {
+                val runtime = activity.cameraRuntimeObservation()?.runtime
+                streaming = runtime != null && runtime.optString("cameraState") == "OPEN" &&
+                    runtime.optString("streamState") == "STREAMING"
+            }
+            if (!streaming) Thread.sleep(50)
+        }
+        sendCameraDiagnostic(activity)
+        check(streaming) { "Production camera did not begin streaming" }
         sendStatus(2, Bundle().apply { putString("cameraStage", "awaiting_prefix") })
 
         stage = "production camera scan"
-        val cameraDeadline = SystemClock.elapsedRealtime() + 90_000
-        val diagnosticDeadline = SystemClock.elapsedRealtime() + 5_000
-        var diagnosticSent = false
         var binding: ByteArray? = null
         while (binding == null && SystemClock.elapsedRealtime() < cameraDeadline) {
             mainNow { binding = activity.cameraReviewBindingSnapshot() }
-            if (!diagnosticSent && SystemClock.elapsedRealtime() >= diagnosticDeadline) {
-                sendCameraDiagnostic(activity)
-                diagnosticSent = true
-            }
             Thread.sleep(50)
         }
-        if (!diagnosticSent) sendCameraDiagnostic(activity)
         val retainedBinding = binding ?: error("No retained production camera binding")
         val expectedRequestDigest = "27d126596f56969271be0ac200d82fa5b8910f3b89f2c7109bccfef39e240ef7"
         val expectedReviewHash = "e223c216336af69b69f1b73f1de4f9fec7ae2bda99aaac207178579fd568930a"
@@ -386,13 +391,14 @@ class RecoveryInstrumentation : Instrumentation() {
             frames.getString(it) == observed
         } ?: -2
         val diagnostic = JSONObject()
-            .put("schema", "seal.android-camera-diagnostic.v1")
+            .put("schema", "seal.android-camera-diagnostic.v2")
             .put("previewAvailable", preview != null)
             .put("decodedFragmentObserved", observed != null)
             .put("decodedFixtureIndex", fixtureIndex)
             .put("fixtureFragmentCount", frames.length())
             .put("cameraClosed", observation?.closed ?: false)
             .put("cameraAnalyzing", observation?.analyzing ?: false)
+            .put("runtime", checkNotNull(observation).runtime)
         preview?.let { source ->
             val longest = maxOf(source.width, source.height)
             val scale = minOf(1.0, 128.0 / longest.toDouble())

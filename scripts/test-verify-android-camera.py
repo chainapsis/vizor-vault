@@ -214,13 +214,30 @@ class CameraReportTests(unittest.TestCase):
     def camera_diagnostic_raw(self):
         png = camera.png_from_pgm(b"P5\n1 1\n255\n\x00")[0]
         diagnostic = {
-            "schema": "seal.android-camera-diagnostic.v1",
+            "schema": "seal.android-camera-diagnostic.v2",
             "previewAvailable": True,
             "decodedFragmentObserved": False,
             "decodedFixtureIndex": -1,
             "fixtureFragmentCount": 6,
             "cameraClosed": False,
             "cameraAnalyzing": False,
+            "runtime": {
+                "startRequested": True,
+                "admissionActive": True,
+                "providerBound": True,
+                "previewBound": True,
+                "analysisBound": True,
+                "cameraState": "OPEN",
+                "streamState": "STREAMING",
+                "lifecycleState": "RESUMED",
+                "viewAttached": True,
+                "viewShown": True,
+                "viewWidth": 300,
+                "viewHeight": 300,
+                "viewVisibility": 0,
+                "windowVisibility": 0,
+                "childType": "SurfaceView",
+            },
             "previewWidth": 1,
             "previewHeight": 1,
             "previewPngSha256": camera.hashlib.sha256(png).hexdigest(),
@@ -236,6 +253,21 @@ class CameraReportTests(unittest.TestCase):
         diagnostic, reconstructed = camera.parse_camera_diagnostic(raw, required=True)
         self.assertEqual(diagnostic, expected)
         self.assertEqual(reconstructed, png)
+
+    def test_camera_runtime_diagnostic_rejects_unbounded_or_private_values(self):
+        _, expected, _ = self.camera_diagnostic_raw()
+        for field, invalid in (
+            ("cameraState", "private-payload"),
+            ("viewWidth", -1),
+            ("viewHeight", 16385),
+            ("startRequested", 1),
+            ("childType", "UnboundedClassName"),
+        ):
+            value = json.loads(json.dumps(expected))
+            value["runtime"][field] = invalid
+            raw = "INSTRUMENTATION_STATUS: cameraDiagnostic=" + json.dumps(value) + "\n"
+            with self.subTest(field=field), self.assertRaisesRegex(RuntimeError, "runtime diagnostic"):
+                camera.parse_camera_diagnostic(raw, required=True)
 
     def test_failed_driver_output_and_public_preview_are_preserved(self):
         raw, expected, png = self.camera_diagnostic_raw()

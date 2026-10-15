@@ -19,6 +19,7 @@ internal data class E2ECameraRuntimeObservation(
     val lastFragment: String?,
     val closed: Boolean,
     val analyzing: Boolean,
+    val runtime: org.json.JSONObject,
 )
 
 internal class E2EVaultKeys(private val path: Path) : VaultKeys, VaultRemovalKeys {
@@ -142,10 +143,30 @@ class E2EMainActivity : MainActivity() {
     }?.let { delegated ->
         fun field(name: String) = delegated.javaClass.getDeclaredField(name).apply { isAccessible = true }
         val analyzing = (field("analyzing").get(delegated) as AtomicBoolean).get()
+        val view = delegated.view as PreviewView
+        val camera = field("camera").get(delegated) as? androidx.camera.core.Camera
+        val admission = field("admission").get(delegated) as? CameraAdmission
+        val runtime = org.json.JSONObject()
+            .put("startRequested", field("startRequested").getBoolean(delegated))
+            .put("admissionActive", admission?.let(::isCameraActive) ?: false)
+            .put("providerBound", field("cameraProvider").get(delegated) != null)
+            .put("previewBound", field("preview").get(delegated) != null)
+            .put("analysisBound", field("analysis").get(delegated) != null)
+            .put("cameraState", camera?.cameraInfo?.cameraState?.value?.type?.name ?: "ABSENT")
+            .put("streamState", view.previewStreamState.value?.name ?: "ABSENT")
+            .put("lifecycleState", lifecycle.currentState.name)
+            .put("viewAttached", view.isAttachedToWindow)
+            .put("viewShown", view.isShown)
+            .put("viewWidth", view.width)
+            .put("viewHeight", view.height)
+            .put("viewVisibility", view.visibility)
+            .put("windowVisibility", view.windowVisibility)
+            .put("childType", view.getChildAt(0)?.javaClass?.simpleName ?: "ABSENT")
         E2ECameraRuntimeObservation(
             lastFragment = field("lastFragment").get(delegated) as? String,
             closed = field("closed").getBoolean(delegated),
             analyzing = analyzing,
+            runtime = runtime,
         )
     }
 

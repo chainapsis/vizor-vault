@@ -532,6 +532,7 @@ def parse_camera_diagnostic(raw, required):
         "fixtureFragmentCount",
         "cameraClosed",
         "cameraAnalyzing",
+        "runtime",
     }
     preview_keys = {"previewWidth", "previewHeight", "previewPngSha256"}
     expected_keys = set(base_keys)
@@ -539,13 +540,35 @@ def parse_camera_diagnostic(raw, required):
         expected_keys |= preview_keys
     if (
         set(value) != expected_keys
-        or value.get("schema") != "seal.android-camera-diagnostic.v1"
+        or value.get("schema") != "seal.android-camera-diagnostic.v2"
         or type(value.get("previewAvailable")) is not bool
         or type(value.get("decodedFragmentObserved")) is not bool
         or type(value.get("cameraClosed")) is not bool
         or type(value.get("cameraAnalyzing")) is not bool
     ):
         raise RuntimeError("Camera diagnostic schema is not exact")
+    runtime = value["runtime"]
+    boolean_keys = {
+        "startRequested", "admissionActive", "providerBound", "previewBound",
+        "analysisBound", "viewAttached", "viewShown",
+    }
+    enum_values = {
+        "cameraState": {"ABSENT", "PENDING_OPEN", "OPENING", "OPEN", "CLOSING", "CLOSED"},
+        "streamState": {"ABSENT", "IDLE", "STREAMING"},
+        "lifecycleState": {"DESTROYED", "INITIALIZED", "CREATED", "STARTED", "RESUMED"},
+        "childType": {"ABSENT", "SurfaceView", "TextureView"},
+    }
+    integer_keys = {"viewWidth", "viewHeight", "viewVisibility", "windowVisibility"}
+    if (
+        not isinstance(runtime, dict)
+        or set(runtime) != boolean_keys | set(enum_values) | integer_keys
+        or any(type(runtime[key]) is not bool for key in boolean_keys)
+        or any(type(runtime[key]) is not str or runtime[key] not in allowed for key, allowed in enum_values.items())
+        or any(type(runtime[key]) is not int for key in integer_keys)
+        or any(not 0 <= runtime[key] <= 16384 for key in ("viewWidth", "viewHeight"))
+        or any(runtime[key] not in (0, 4, 8) for key in ("viewVisibility", "windowVisibility"))
+    ):
+        raise RuntimeError("Camera runtime diagnostic is invalid")
     fragment_count, fixture_index = value["fixtureFragmentCount"], value["decodedFixtureIndex"]
     if (
         type(fragment_count) is not int
