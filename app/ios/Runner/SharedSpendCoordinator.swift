@@ -741,7 +741,11 @@ final class IOSSharedSpendCoordinator {
     current.phase = .retiring
     current.timer?.cancel()
     clearCamera(current.handleHex)
-    event(envelope(current, phase: "revoked", result: ["reason": failure.channelCode]))
+    if failure == .cancelled {
+      event(envelope(current, phase: "revoked", result: [:]))
+    } else {
+      event(envelope(current, phase: "error", result: ["code": sharedErrorCode(failure)]))
+    }
     cancelProtected { protectedCleanup in
       guard self.operation === current, current.phase == .retiring else { return }
       let status: UInt32
@@ -756,6 +760,29 @@ final class IOSSharedSpendCoordinator {
       current.review = nil; current.frames = nil; current.responseLease = nil
       current.cleanup = self.hasCleanupFault ? .failure(.storage) : .success(())
       self.finishRetirement(current)
+    }
+  }
+
+  private func sharedErrorCode(_ failure: IOSVaultFailure) -> String {
+    switch failure {
+    case .inactive: return "inactive"
+    case .busy: return "busy"
+    case .cancelled: return "cancelled"
+    case .expired: return "expired"
+    case .denied: return "denied"
+    case .unavailable: return "unavailable"
+    case .alreadyExists: return "already_exists"
+    case .missing: return "missing"
+    case .corrupt: return "corrupt"
+    case .storage: return "storage"
+    case .native: return "native"
+    case .custodyMissing: return "custody_missing"
+    case .custodyCorrupt: return "custody_corrupt"
+    case .networkMismatch: return "network_mismatch"
+    case .adoptionRequired: return "adoption_required"
+    case .adoptionIncomplete: return "adoption_incomplete"
+    case .adoptionUncertain: return "adoption_uncertain"
+    case .adoptionNotRequired: return "adoption_not_required"
     }
   }
 

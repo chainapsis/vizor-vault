@@ -254,7 +254,35 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertEqual(stale, false)
     XCTAssertTrue(coordinator.cancel(id: secondId))
     coordinator.acknowledgeConcealed(id: secondId) { _ = try? $0.get() }
-    XCTAssertEqual(events.filter { $0["phase"] as? String == "revoked" }.count, 2)
+    let revoked = events.filter { $0["phase"] as? String == "revoked" }
+    XCTAssertEqual(revoked.count, 2)
+    XCTAssertTrue(revoked.allSatisfy { ($0["result"] as? [String: Any])?.isEmpty == true })
+    }
+  }
+
+  func testCoordinatorSeparatesOperationalErrorFromEmptyRevocation() {
+    onMain {
+      let gate = IOSVaultStorageGate()
+      var snapshot = phase(1)
+      var events: [[String: Any]] = []
+      let coordinator = IOSSharedSpendCoordinator(
+        inspectPhase: { _ in snapshot }, foreground: { true },
+        review: { _, _, _, _ in XCTFail("review is outside this test") },
+        finish: { _, _, _, _ in XCTFail("finish is outside this test") },
+        render: { _, _, _, _, _, _ in XCTFail("render is outside this test") },
+        abortHandle: { _ in 0 }, abortLease: { _ in 0 }, clearCamera: { _ in },
+        event: { events.append($0) }
+      )
+      let id = String(repeating: "d", count: 64)
+      let adopted = try! coordinator.adopt(
+        id: id, begin: scan(), storageOwner: try! gate.reserveOwner()
+      ).get()
+      snapshot = SealSpendPhaseResult(status: 5, phase: 0, remaining_ms: 0)
+      XCTAssertNil(coordinator.acceptFrame(scan(status: 4), handle: adopted.handle))
+      XCTAssertEqual(events.last?["phase"] as? String, "error")
+      XCTAssertEqual((events.last?["result"] as? [String: Any])?["code"] as? String, "expired")
+      XCTAssertFalse(events.contains { $0["phase"] as? String == "revoked" })
+      coordinator.acknowledgeConcealed(id: id) { _ = try? $0.get() }
     }
   }
 }
