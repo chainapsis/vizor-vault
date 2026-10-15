@@ -1793,15 +1793,33 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun awaitSharedSpendHome() {
         awaitFlutter("Sign a payment")
+        awaitFlutterActions("Scan request", "Connect a wallet app")
         await {
-            flutterNode("Scan request", action = true) != null &&
-                flutterNode("Connect a wallet app", action = true) != null
+            val activity = currentActivity ?: error("Missing owned app activity")
+            val runtime = activity.sharedSpendRuntimeDiagnostic()
+            activity.lastInventoryState == VaultInventoryState.LOCKED &&
+                !activity.nativeVault.isBusy &&
+                runtime.getInt("ownerCount") == 0 &&
+                !runtime.getBoolean("cleanupFault")
         }
         mainNow {
             val activity = currentActivity ?: error("Missing owned app activity")
+            val runtime = activity.sharedSpendRuntimeDiagnostic()
             check(activity.lastInventoryState == VaultInventoryState.LOCKED)
             check(!activity.nativeVault.isBusy)
+            check(runtime.getInt("ownerCount") == 0)
+            check(!runtime.getBoolean("cleanupFault"))
         }
+    }
+
+    private fun awaitFlutterActions(vararg labels: String) {
+        repeat(300) {
+            if (labels.all { flutterNode(it, action = true) != null }) return
+            Thread.sleep(50)
+        }
+        val missing = labels.filter { flutterNode(it, action = true) == null }
+        stage = "$stage / missingActions=${missing.joinToString(",")}"
+        error("Flutter action deadline exceeded")
     }
 
     private fun awaitLockedHome() {
