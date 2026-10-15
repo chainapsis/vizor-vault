@@ -1,0 +1,600 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/camera_service.dart';
+import 'package:seal/data/presentation_preferences_service.dart';
+import 'package:seal/data/shared_spend_service.dart';
+import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/lazy_qr_frame_player.dart';
+import 'package:seal/ui/qr_frame_player.dart';
+import 'package:seal/ui/request_controller.dart';
+import 'package:seal/ui/shared_request_controller.dart';
+import 'package:seal/ui/shared_request_screen.dart';
+import 'package:seal/ui/slide_to_approve.dart';
+
+import 'support/design_capture.dart';
+
+const _channel = MethodChannel('com.chainapsis.seal/native');
+const _codec = StandardMethodCodec();
+const _handle =
+    'efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef';
+const _display =
+    '1212121212121212121212121212121212121212121212121212121212121212';
+
+final _review =
+    jsonDecode(File('test/fixtures/spend_v2_review.json').readAsStringSync())
+        as Map<String, dynamic>;
+
+final class _AllowedCamera implements CameraService {
+  @override
+  Future<bool> requestPermission() async => true;
+}
+
+final class _CameraPreview {
+  String? handle;
+  void Function(Map<String, dynamic>)? result;
+
+  Widget build(String handle, void Function(Map<String, dynamic>) result) {
+    this.handle = handle;
+    this.result = result;
+    return const ColoredBox(
+      key: ValueKey('shared-camera-preview'),
+      color: Colors.black,
+    );
+  }
+}
+
+final class _PresentationService implements QrPresentationService {
+  final beginIds = <String>[];
+  final endIds = <String>[];
+
+  @override
+  Future<void> begin(String id, {bool boostBrightness = true}) async {
+    beginIds.add(id);
+  }
+
+  @override
+  Future<void> end(String id) async {
+    endIds.add(id);
+  }
+}
+
+Map<String, dynamic> _binding() => {
+  'handle': _handle,
+  'requestId': _review['request_id'],
+  'requestDigest': _review['request_digest'],
+  'accountCommitment': _review['account_commitment'],
+  'reviewHash': _review['review_hash'],
+  'effectHash': _review['effect_hash'],
+  'shieldedSighash': _review['shielded_sighash'],
+};
+
+Map<String, dynamic> _event(
+  String id,
+  String phase,
+  Map<String, dynamic> result,
+) => {
+  'version': 1,
+  'kind': 'sharedSpend',
+  'id': id,
+  'phase': phase,
+  'result': result,
+};
+
+final class _ScreenRig {
+  _ScreenRig({this.finishReply, this.hiddenFrameGate}) {
+    messenger.setMockMethodCallHandler(_channel, _handleCall);
+    controller = SharedRequestController(
+      PlatformSharedSpendService(),
+      waitForHiddenFrame: () async {
+        hiddenFrames++;
+        await hiddenFrameGate?.future;
+      },
+      camera: _AllowedCamera(),
+    );
+  }
+
+  final Completer<Map<String, dynamic>>? finishReply;
+  final Completer<void>? hiddenFrameGate;
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  final calls = <MethodCall>[];
+  final camera = _CameraPreview();
+  final presentation = _PresentationService();
+  final boundaryKey = GlobalKey();
+  late final SharedRequestController controller;
+  String? id;
+  int hiddenFrames = 0;
+  int exitCalls = 0;
+  bool exitCompleted = false;
+
+  Future<Object?> _handleCall(MethodCall call) async {
+    calls.add(call);
+    final arguments = Map<String, dynamic>.from(call.arguments as Map);
+    final operationId = arguments['id'] as String;
+    id ??= operationId;
+    return switch (call.method) {
+      'startSigningScan' => {
+        'version': 1,
+        'id': operationId,
+        'handle': _handle,
+        'phase': 'scanning',
+        'remainingMs': 300000,
+      },
+      'acknowledgeSigningScanHidden' => {
+        'version': 1,
+        'id': operationId,
+        'phase': 'reviewing',
+      },
+      'finishSharedSpend' =>
+        finishReply?.future ??
+            {
+              'version': 1,
+              'id': operationId,
+              'phase': 'response',
+              'displayId': _display,
+              'frameCount': 1,
+              'remainingMs': 300000,
+            },
+      'sharedSpendResponseFrame' => {
+        'version': 1,
+        'id': operationId,
+        'displayId': _display,
+        'index': arguments['index'],
+        'count': 1,
+        'size': 21,
+        'modules': '1${List.filled(440, '0').join()}',
+      },
+      'cancelSigningScan' => {
+        'version': 1,
+        'id': operationId,
+        'status': 'revoked',
+      },
+      'acknowledgeSharedSpendHidden' => {
+        'version': 1,
+        'id': operationId,
+        'status': 'closed',
+      },
+      _ => throw StateError('Unexpected method ${call.method}'),
+    };
+  }
+
+  Future<void> emit(Map<String, dynamic> event) =>
+      messenger.handlePlatformMessage(
+        _channel.name,
+        _codec.encodeMethodCall(MethodCall('sharedSpendEvent', event)),
+        (_) {},
+      );
+
+  Future<void> progress({required int unique, required int expected}) => emit(
+    _event(id!, 'scanProgress', {
+      'uniqueFragments': unique,
+      'expectedFragments': expected,
+      'remainingMs': 240000,
+    }),
+  );
+
+  Future<void> scanReady() => emit(
+    _event(id!, 'scanReady', {'handle': _handle, 'remainingMs': 300000}),
+  );
+
+  Future<void> reviewReady() => emit(
+    _event(id!, 'review', {
+      'binding': _binding(),
+      'review': _review,
+      'remainingMs': 300000,
+    }),
+  );
+
+  Future<void> flush() async {
+    await Future<void>.value();
+    await Future<void>.value();
+  }
+
+  Future<void> closeFromScreen() async {
+    exitCalls++;
+    await controller.close();
+    exitCompleted = true;
+  }
+
+  Future<void> dispose() async {
+    if (controller.hasOwner) await controller.close();
+    controller.dispose();
+    await flush();
+    messenger.setMockMethodCallHandler(_channel, null);
+  }
+}
+
+Future<void> _pumpFrames(WidgetTester tester, {int count = 3}) async {
+  for (var frame = 0; frame < count; frame++) {
+    await tester.pump(const Duration(milliseconds: 1));
+  }
+}
+
+Future<void> _closeController(
+  WidgetTester tester,
+  SharedRequestController controller,
+) async {
+  final closing = controller.close();
+  var completed = false;
+  unawaited(closing.whenComplete(() => completed = true));
+  for (var frame = 0; frame < 20 && !completed; frame++) {
+    await tester.pump(const Duration(milliseconds: 1));
+  }
+  expect(completed, isTrue);
+  await closing;
+}
+
+Future<void> _mountScreen(WidgetTester tester, _ScreenRig rig) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: buildAppTheme(Brightness.light),
+      home: RepaintBoundary(
+        key: rig.boundaryKey,
+        child: SharedRequestScreen(
+          controller: rig.controller,
+          onExit: rig.closeFromScreen,
+          cameraBuilder: rig.camera.build,
+          presentationService: rig.presentation,
+        ),
+      ),
+    ),
+  );
+  await _pumpFrames(tester);
+}
+
+Future<void> _reachReview(WidgetTester tester, _ScreenRig rig) async {
+  await rig.controller.start();
+  await _mountScreen(tester, rig);
+  await rig.scanReady();
+  await rig.flush();
+  await _pumpFrames(tester);
+  await rig.reviewReady();
+  await rig.flush();
+  await _pumpFrames(tester);
+}
+
+void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  final rigs = <_ScreenRig>[];
+
+  setUpAll(loadCaptureFonts);
+  setUp(
+    () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+  );
+  tearDown(() async {
+    for (final rig in rigs.reversed) {
+      await rig.dispose();
+    }
+    rigs.clear();
+  });
+
+  _ScreenRig rig({
+    Completer<Map<String, dynamic>>? finishReply,
+    Completer<void>? hiddenFrameGate,
+  }) {
+    final value = _ScreenRig(
+      finishReply: finishReply,
+      hiddenFrameGate: hiddenFrameGate,
+    );
+    rigs.add(value);
+    return value;
+  }
+
+  testWidgets(
+    'scanner opens directly and estimated fragment counts never create review',
+    (tester) async {
+      final value = rig();
+      await value.controller.start();
+      await _mountScreen(tester, value);
+
+      expect(find.text('Step 1 of 2'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('shared-camera-preview')),
+        findsOneWidget,
+      );
+      expect(value.camera.handle, _handle);
+      expect(find.text('Scanning…'), findsOneWidget);
+
+      await value.progress(unique: 3, expected: 2);
+      await _pumpFrames(tester);
+      expect(find.text('Scanning… 99% estimated'), findsOneWidget);
+      expect(value.controller.phase, RequestPhase.scanning);
+      expect(find.byType(ReviewApprovalDock), findsNothing);
+
+      value.camera.result!({
+        'ok': true,
+        'review': _review,
+        'binding': _binding(),
+      });
+      await _pumpFrames(tester);
+      expect(value.controller.phase, RequestPhase.scanning);
+      expect(value.controller.review, isNull);
+      expect(
+        find.byKey(const ValueKey('shared-camera-preview')),
+        findsOneWidget,
+      );
+      expect(find.byType(ReviewApprovalDock), findsNothing);
+      expect(tester.takeException(), isNull);
+      await _closeController(tester, value.controller);
+    },
+  );
+
+  testWidgets(
+    'scanReady hides the scanner before ACK and binds only the native review',
+    (tester) async {
+      final hidden = Completer<void>();
+      final value = rig(hiddenFrameGate: hidden);
+      await value.controller.start();
+      await _mountScreen(tester, value);
+
+      await value.scanReady();
+      await value.flush();
+      await _pumpFrames(tester);
+      expect(value.controller.phase, RequestPhase.authenticating);
+      expect(find.byKey(const ValueKey('shared-camera-preview')), findsNothing);
+      expect(find.text('Unlock to review'), findsOneWidget);
+      expect(value.hiddenFrames, 1);
+      expect(
+        value.calls.where(
+          (call) => call.method == 'acknowledgeSigningScanHidden',
+        ),
+        isEmpty,
+      );
+
+      hidden.complete();
+      await value.flush();
+      await value.reviewReady();
+      await value.flush();
+      await _pumpFrames(tester);
+
+      expect(find.text('Review send'), findsOneWidget);
+      expect(find.byKey(const ValueKey('shared-bound-review')), findsOneWidget);
+      expect(find.byType(ReviewApprovalDock), findsOneWidget);
+      expect(find.text('Slide to sign'), findsWidgets);
+      expect(
+        value.calls.where(
+          (call) => call.method == 'acknowledgeSigningScanHidden',
+        ),
+        hasLength(1),
+      );
+      for (final digest in _binding().values.cast<String>()) {
+        expect(find.textContaining(digest), findsNothing);
+      }
+      for (final diagnostic in const [
+        'request digest',
+        'review hash',
+        'effect hash',
+        'shielded sighash',
+        'native binding',
+      ]) {
+        expect(
+          find.textContaining(diagnostic, findRichText: true),
+          findsNothing,
+        );
+      }
+      expect(tester.takeException(), isNull);
+      await _closeController(tester, value.controller);
+    },
+  );
+
+  testWidgets(
+    'pending authorization keeps the frozen review and Done closes once',
+    (tester) async {
+      final finish = Completer<Map<String, dynamic>>();
+      final value = rig(finishReply: finish);
+      final semantics = tester.ensureSemantics();
+      await _reachReview(tester, value);
+      final frozen = value.controller.review;
+
+      tester.semantics.tap(find.semantics.byLabel('Slide to sign'));
+      await value.flush();
+      await _pumpFrames(tester);
+      expect(value.controller.phase, RequestPhase.authorizing);
+      expect(value.controller.review, same(frozen));
+      expect(find.byKey(const ValueKey('shared-bound-review')), findsOneWidget);
+      expect(find.text('Done'), findsNothing);
+
+      finish.complete({
+        'version': 1,
+        'id': value.id,
+        'phase': 'response',
+        'displayId': _display,
+        'frameCount': 1,
+        'remainingMs': 300000,
+      });
+      await value.flush();
+      await _pumpFrames(tester, count: 6);
+
+      expect(value.controller.phase, RequestPhase.responded);
+      expect(value.controller.review, same(frozen));
+      expect(find.text('Show to Vizor'), findsOneWidget);
+      expect(find.text('Done'), findsOneWidget);
+      expect(value.presentation.beginIds, [_display]);
+
+      await tester.tap(find.text('Done'));
+      await value.flush();
+      for (var frame = 0; frame < 20 && !value.exitCompleted; frame++) {
+        await tester.pump(const Duration(milliseconds: 1));
+      }
+      expect(value.exitCalls, 1);
+      expect(value.exitCompleted, isTrue);
+      expect(value.controller.hasOwner, isFalse);
+      expect(value.controller.response, isNull);
+      expect(
+        value.controller.message,
+        SharedRequestController.unconfirmedResponseMessage,
+      );
+      expect(
+        value.calls.where((call) => call.method == 'cancelSigningScan'),
+        hasLength(1),
+      );
+      expect(
+        value.calls.where(
+          (call) => call.method == 'acknowledgeSharedSpendHidden',
+        ),
+        hasLength(1),
+      );
+      expect(value.presentation.endIds, [_display]);
+      expect(find.text('Done'), findsNothing);
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+    },
+  );
+
+  testWidgets(
+    'compact large text keeps controls and the QR quiet zone intact',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      final value = rig();
+      final semantics = tester.ensureSemantics();
+      await _reachReview(tester, value);
+      expect(
+        tester.getSize(find.byKey(const ValueKey('review-cancel-request'))),
+        const Size.square(80),
+      );
+      expect(
+        tester
+            .getSize(find.byKey(const ValueKey('slide-to-approve-control')))
+            .height,
+        greaterThanOrEqualTo(80),
+      );
+      expect(tester.takeException(), isNull);
+
+      tester.semantics.tap(find.semantics.byLabel('Slide to sign'));
+      await value.flush();
+      await _pumpFrames(tester, count: 6);
+
+      final qr = find.descendant(
+        of: find.byType(LazyQrFramePlayer),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is CustomPaint && widget.painter is QrMatrixPainter,
+        ),
+      );
+      expect(qr, findsOneWidget);
+      final qrRect = tester.getRect(qr);
+      expect(qrRect.width, greaterThan(0));
+      expect(qrRect.width, closeTo(qrRect.height, 0.01));
+      expect(qrRect.left, greaterThanOrEqualTo(0));
+      expect(qrRect.right, lessThanOrEqualTo(320));
+      expect(find.text('Done').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.runAsync(() async {
+        final boundary =
+            value.boundaryKey.currentContext!.findRenderObject()!
+                as RenderRepaintBoundary;
+        final image = await boundary.toImage(pixelRatio: 1);
+        final bytes = await image.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        );
+        int red(double x, double y) =>
+            bytes!.getUint8((y.floor() * image.width + x.floor()) * 4);
+        final step = qrRect.width / 29;
+        expect(red(qrRect.left + 1, qrRect.top + 1), 255);
+        expect(red(qrRect.left + step * 4.5, qrRect.top + step * 4.5), 0);
+        image.dispose();
+      });
+      await _closeController(tester, value.controller);
+      semantics.dispose();
+    },
+  );
+
+  const capture390 = (
+    name: '390-light',
+    size: Size(390, 844),
+    textScale: 1.0,
+    brightness: Brightness.light,
+  );
+  const capture320 = (
+    name: '320-short-200-light',
+    size: Size(320, 568),
+    textScale: 2.0,
+    brightness: Brightness.light,
+  );
+  for (final scenario in const [
+    (
+      name: 'shared-request-scanning',
+      state: 'scanning',
+      viewport: capture390,
+      controls: ['Close request'],
+    ),
+    (
+      name: 'shared-request-review',
+      state: 'review',
+      viewport: capture390,
+      controls: ['Cancel request', 'Slide to sign'],
+    ),
+    (
+      name: 'shared-request-response',
+      state: 'response',
+      viewport: capture390,
+      controls: ['Done'],
+    ),
+    (
+      name: 'shared-request-response',
+      state: 'response',
+      viewport: capture320,
+      controls: ['Done'],
+    ),
+  ]) {
+    testWidgets('capture ${scenario.name} at ${scenario.viewport.name}', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, scenario.viewport);
+      final value = rig();
+      if (scenario.state == 'scanning') {
+        await value.controller.start();
+        await _mountScreen(tester, value);
+      } else {
+        await _reachReview(tester, value);
+      }
+      if (scenario.state == 'response') {
+        final approval = value.controller.approve();
+        await _pumpFrames(tester, count: 6);
+        await approval;
+        await _pumpFrames(tester, count: 6);
+        expect(
+          find.descendant(
+            of: find.byType(LazyQrFramePlayer),
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is CustomPaint && widget.painter is QrMatrixPainter,
+            ),
+          ),
+          findsOneWidget,
+        );
+      }
+
+      await captureDesignSurface(
+        tester,
+        boundaryKey: value.boundaryKey,
+        scenario: scenario.name,
+        viewport: scenario.viewport,
+        primaryControls: scenario.controls,
+        evidence: {
+          'renderPath':
+              'SharedRequestScreen with real SharedRequestController and PlatformSharedSpendService',
+          'fixture': 'test/fixtures/spend_v2_review.json',
+          'nativeAuthenticationExecuted': false,
+          'physicalDeviceTested': false,
+          'capturePosition': 'initial viewport',
+        },
+      );
+      await _closeController(tester, value.controller);
+    });
+  }
+}
