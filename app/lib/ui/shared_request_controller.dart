@@ -718,6 +718,9 @@ final class SharedRequestController extends ChangeNotifier {
         return;
       }
       _notify();
+    } else if (!hasOwner &&
+        (phase == RequestPhase.idle || phase == RequestPhase.blocked)) {
+      _notify();
     } else if (state == AppLifecycleState.inactive &&
         (phase == RequestPhase.permission ||
             phase == RequestPhase.authenticating ||

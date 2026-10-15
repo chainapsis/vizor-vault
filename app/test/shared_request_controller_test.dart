@@ -789,4 +789,156 @@ void main() {
       'Signing stopped. Scan a new request when you are ready.',
     );
   });
+
+  for (final signing in [false, true]) {
+    test(
+      'settled ${signing ? 'signing' : 'review'} denial survives lifecycle changes',
+      () async {
+        final (service, controller) = fixtureController();
+        if (signing) {
+          service.onFinish = (_, _) async =>
+              throw const NativeFailure('denied');
+        } else {
+          service.onScanAcknowledge = (_) async =>
+              throw const NativeFailure('denied');
+        }
+        await controller.start();
+        final id = controller.operationId!;
+        service.emitScanReady(id);
+        await flush();
+        if (signing) {
+          service.emitReview(id);
+          await controller.approve();
+        }
+        expect(controller.phase, RequestPhase.idle);
+        expect(controller.hasOwner, isFalse);
+        final expected = signing
+            ? 'Signing stopped. Scan a new request when you are ready.'
+            : 'Authentication was cancelled. Start a new scan when you are ready.';
+        expect(controller.message, expected);
+        final acknowledgements = List.of(service.acknowledgements);
+        for (final state in [
+          AppLifecycleState.inactive,
+          AppLifecycleState.paused,
+          AppLifecycleState.resumed,
+        ]) {
+          controller.onLifecycle(state);
+          await flush();
+          expect(controller.message, expected);
+          expect(controller.hasOwner, isFalse);
+          expect(service.cancellations, [id]);
+          expect(service.acknowledgements, acknowledgements);
+        }
+        expect(controller.canStart, isTrue);
+      },
+    );
+  }
+
+  test(
+    'settled response ambiguity remains sticky across lifecycle changes',
+    () async {
+      final (service, controller) = fixtureController();
+      await controller.start();
+      final id = controller.operationId!;
+      service.emitScanReady(id);
+      await flush();
+      service.emitReview(id);
+      await controller.approve();
+      await controller.close();
+      expect(controller.hasOwner, isFalse);
+      expect(controller.hasUnconfirmedResponse, isTrue);
+      final acknowledgements = List.of(service.acknowledgements);
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.paused,
+        AppLifecycleState.resumed,
+      ]) {
+        controller.onLifecycle(state);
+        await flush();
+        expect(
+          controller.message,
+          SharedRequestController.unconfirmedResponseMessage,
+        );
+        expect(controller.hasUnconfirmedResponse, isTrue);
+        expect(service.cancellations, [id]);
+        expect(service.acknowledgements, acknowledgements);
+      }
+    },
+  );
+
+  test('settled cleanup failure stays blocked with its message after lifecycle changes', () async {
+    final value = rig(failHiddenAck: true);
+    await value.controller.start();
+    await value.controller.close();
+    expect(value.controller.hasOwner, isFalse);
+    expect(value.controller.phase, RequestPhase.blocked);
+    final calls = value.calls.length;
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.paused,
+      AppLifecycleState.resumed,
+    ]) {
+      value.controller.onLifecycle(state);
+      await value.flush();
+      expect(value.controller.message, SharedRequestController.cleanupMessage);
+      expect(value.controller.hasCleanupFault, isTrue);
+      expect(value.controller.canStart, isFalse);
+      expect(value.calls, hasLength(calls));
+    }
+  });
+
+  for (final phase in [
+    RequestPhase.scanning,
+    RequestPhase.reviewing,
+    RequestPhase.responded,
+  ]) {
+    test(
+      'inactive ${phase.name} still drains its exact private owner',
+      () async {
+        final (service, controller) = fixtureController();
+        await controller.start();
+        final id = controller.operationId!;
+        if (phase != RequestPhase.scanning) {
+          service.emitScanReady(id);
+          await flush();
+          service.emitReview(id);
+          if (phase == RequestPhase.responded) await controller.approve();
+        }
+        expect(controller.phase, phase);
+        final acknowledgement = Completer<void>();
+        service.onAcknowledge = (_, _) => acknowledgement.future;
+        controller.onLifecycle(AppLifecycleState.inactive);
+        await flush();
+        expect(controller.phase, RequestPhase.closing);
+        expect(controller.hasOwner, isTrue);
+        expect(controller.review, isNull);
+        expect(controller.response, isNull);
+        expect(service.cancellations, [id]);
+        expect(service.acknowledgements, [
+          (
+            id: id,
+            displayId: phase == RequestPhase.responded
+                ? sharedSpendFixtureDisplayId
+                : null,
+          ),
+        ]);
+
+        controller.onLifecycle(AppLifecycleState.paused);
+        controller.onLifecycle(AppLifecycleState.resumed);
+        await flush();
+        expect(controller.hasOwner, isTrue);
+        expect(controller.canStart, isFalse);
+        expect(service.cancellations, [id]);
+        acknowledgement.complete();
+        await flush();
+        expect(controller.hasOwner, isFalse);
+        expect(controller.phase, RequestPhase.idle);
+        expect(controller.canStart, isTrue);
+        expect(
+          controller.hasUnconfirmedResponse,
+          phase == RequestPhase.responded,
+        );
+      },
+    );
+  }
 }
