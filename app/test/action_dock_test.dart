@@ -102,6 +102,43 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        if ((scenario == 'account' || scenario == 'phrase') &&
+            viewport.textScale == 2) {
+          final warning = find.textContaining(
+            scenario == 'account'
+                ? 'Vizor can see this account'
+                : 'Your recovery words give full access',
+          );
+          expect(warning, findsOneWidget);
+          final body = tester.getRect(find.byType(Scrollable).first);
+          final warningContext = tester.element(warning);
+          final theme = Theme.of(warningContext);
+          final style = scenario == 'account'
+              ? theme.textTheme.bodyMedium!
+              : theme.textTheme.bodyLarge!;
+          final readableHeight =
+              MediaQuery.textScalerOf(warningContext).scale(style.fontSize!) *
+              style.height! *
+              3;
+          final fade = find.byKey(const ValueKey('scroll-bottom-fade'));
+          final readableBody = fade.evaluate().isEmpty
+              ? body
+              : Rect.fromLTRB(
+                  body.left,
+                  body.top,
+                  body.right,
+                  tester.getRect(fade).top,
+                );
+          final visibleWarning = readableBody.intersect(
+            tester.getRect(warning),
+          );
+          expect(
+            visibleWarning.height,
+            greaterThanOrEqualTo(readableHeight - 1),
+            reason:
+                'At least three warning lines remain visible above consent.',
+          );
+        }
         final primary = find
             .ancestor(
               of: find.text(label),
@@ -140,7 +177,10 @@ void main() {
           expect(tester.getRect(consent), consentRect);
           await tester.tap(consent);
           await tester.pump();
-          expect(tester.widget<ButtonStyleButton>(primary).onPressed, isNotNull);
+          expect(
+            tester.widget<ButtonStyleButton>(primary).onPressed,
+            isNotNull,
+          );
           expect(accounts.reveals, isEmpty);
           await tester.tap(consent);
           await tester.pump();

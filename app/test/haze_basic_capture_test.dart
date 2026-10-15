@@ -13,7 +13,21 @@ import 'support/design_capture.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
-  for (final viewport in captureViewports) {
+  for (final viewport in <CaptureViewport>[
+    ...captureViewports,
+    (
+      name: '320-short-200-light',
+      size: Size(320, 568),
+      textScale: 2,
+      brightness: Brightness.light,
+    ),
+    (
+      name: '320-short-200-dark',
+      size: Size(320, 568),
+      textScale: 2,
+      brightness: Brightness.dark,
+    ),
+  ]) {
     for (final scenario in const [
       'gallery-preparation',
       'gallery-preparation-ready',
@@ -24,6 +38,11 @@ void main() {
       'gallery-recovery-exposure',
       'gallery-address-ready',
     ]) {
+      if (viewport.size.height == 568 &&
+          scenario != 'gallery-account-consent' &&
+          scenario != 'gallery-phrase-warning') {
+        continue;
+      }
       testWidgets('$scenario ${viewport.name}', (tester) async {
         configureCaptureViewport(tester, viewport);
         final setup =

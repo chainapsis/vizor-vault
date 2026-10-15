@@ -14,6 +14,7 @@ class AccountScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final display = controller.accountDisplay;
+    final compactConsent = display == null && usesCompactConsentLayout(context);
     return Scaffold(
       appBar: hazeAppBar(
         context,
@@ -22,10 +23,11 @@ class AccountScreen extends StatelessWidget {
           onPressed: controller.closeAccountReveal,
           icon: const Icon(Icons.close),
         ),
-        title: const Text('Account QR'),
+        title: Text(compactConsent ? 'Share viewing access' : 'Account QR'),
       ),
       body: SafeArea(
         child: HazePage(
+          verticalInset: compactConsent ? 8 : 16,
           child: LayoutBuilder(
             builder: (context, bodyBounds) => ScrollAffordance(
               fadeEnabled: display == null,
@@ -35,23 +37,25 @@ class AccountScreen extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 16),
                 children: [
                   if (display == null) ...[
-                    Text(
-                      'Share account viewing access',
-                      style: Theme.of(context).textTheme.headlineMedium,
-                    ),
-                    const SizedBox(height: 20),
+                    if (!compactConsent) ...[
+                      Text(
+                        'Share account viewing access',
+                        style: Theme.of(context).textTheme.headlineMedium,
+                      ),
+                      const SizedBox(height: 20),
+                    ],
                     const _AccountNotice(
                       icon: Icons.visibility_outlined,
                       text: 'Vizor can see this account’s activity, amounts and memos. It cannot spend funds. Anyone who copies this viewing key keeps the same access.',
                     ),
-                    const SizedBox(height: 28),
+                    SizedBox(height: compactConsent ? 16 : 28),
                     const _AccountFacts(
                       rows: [
                         ('Account', 'Account 0'),
                         ('Network', 'Zcash testnet'),
                       ],
                     ),
-                    const SizedBox(height: 28),
+                    SizedBox(height: compactConsent ? 16 : 28),
                     const _AccountAside(
                       icon: Icons.visibility_outlined,
                       text: 'Show the code only to Vizor on your own device, where no one else can see or photograph it.',
@@ -136,8 +140,10 @@ class AccountScreen extends StatelessWidget {
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
                     controlAffinity: ListTileControlAffinity.leading,
-                    title: const Text(
-                      'I understand this shares viewing access',
+                    title: Text(
+                      compactConsent
+                          ? 'Share viewing access'
+                          : 'I understand this shares viewing access',
                     ),
                     value: controller.accountAcknowledged,
                     onChanged: controller.busy
@@ -147,7 +153,8 @@ class AccountScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   FilledButton(
-                    onPressed: !controller.busy && controller.accountAcknowledged
+                    onPressed:
+                        !controller.busy && controller.accountAcknowledged
                         ? controller.revealAccount
                         : null,
                     child: controller.accountBusy
@@ -156,7 +163,9 @@ class AccountScreen extends StatelessWidget {
                             children: [
                               SizedBox.square(
                                 dimension: 18,
-                                child: CircularProgressIndicator(strokeWidth: 2),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
                               ),
                               SizedBox(width: 12),
                               Flexible(child: Text('Authenticating')),

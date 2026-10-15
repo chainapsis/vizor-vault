@@ -2,6 +2,15 @@ import 'package:flutter/material.dart';
 
 import 'design_tokens.dart';
 
+/// Prioritizes warnings when the viewport has little room for scaled text.
+bool usesCompactConsentLayout(BuildContext context) {
+  final height =
+      MediaQuery.sizeOf(context).height -
+      MediaQuery.paddingOf(context).vertical;
+  final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+  return height / textScale < 380;
+}
+
 /// Keeps a task's primary action within the bottom safe area.
 ///
 /// The owning Scaffold reserves space for this surface; it never covers the
