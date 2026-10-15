@@ -160,6 +160,10 @@ enum IOSNetworkAdoptionE2E {
         keychain.seed(.legacy, Fixtures.legacyRecord)
       }
       writeMarker(marker)
+      // A new public custody fixture has a fresh display generation as well.
+      // Keep the persisted generation untouched for postcommit process resume.
+      _ = try! IOSVaultPresentationStore.forApp().bindFresh(
+        network: scenario == .reverse ? .mainnet : .testnet)
       recordEvent(kind: "process", label: "fresh")
     }
 
