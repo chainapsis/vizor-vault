@@ -1,0 +1,59 @@
+{
+  "artifacts": {
+    "account-export.cbor": {
+      "bytes": 275,
+      "sha256": "dc0f7301851bd3c0f6a8416d182afb0551337d15b578bda45f023f6a2c751292"
+    },
+    "base.pczt": {
+      "bytes": 9336,
+      "sha256": "2191aba30642802ba187588e2b503ba18cbd7cf7c425137b3c4e12d5365bab80"
+    },
+    "final.tx": {
+      "bytes": 18306,
+      "sha256": "52a221d8928e7d0905f01a73096ad4d82018236635dffcd82dba6421c3c2c5ef"
+    },
+    "proven.pczt": {
+      "bytes": 23868,
+      "sha256": "f43cc562081b420f1e0285e6dc69ff352575c184126a731378ac1fc022cb7c83"
+    },
+    "request-frames.json": {
+      "bytes": 7322,
+      "sha256": "35ba2c4b13ceeee2723d48bda15fd4b58e6b5d65837d40fe076ee01bd32f3f97"
+    },
+    "request.cbor": {
+      "bytes": 3202,
+      "sha256": "d2a6f8fb8ed8b4e5390341dbf46eaa16aa68f40d1adebcb7c0073d954dba20eb"
+    },
+    "response.cbor": {
+      "bytes": 278,
+      "sha256": "51c9d103abde5a00a7f832807affbd6bac044e424cbfec21f65a642dbdd1c6dd"
+    },
+    "review.json": {
+      "bytes": 13729,
+      "sha256": "b437492cbb587e8d680379537637cff79ede0e6817351e4ba4a39b77cfe10986"
+    },
+    "signer-view.pczt": {
+      "bytes": 3093,
+      "sha256": "0a0c1f313f1de135991e2b2b5285dbe3ab23376258549100cb4b5d1a7bbc6722"
+    }
+  },
+  "bindings": {
+    "account_commitment": "275e8f875703f3e575376f44233cff14d7feb0e4f9ec18838b0587a2c4129d44",
+    "effect_hash": "355340067f9c03dcf4506661c61f75dc60bdbe6ff7edee5f352e44c7de6ee826",
+    "final_txid": "355340067f9c03dcf4506661c61f75dc60bdbe6ff7edee5f352e44c7de6ee826",
+    "request_digest": "8ffb5a0e10ed5cf03d9e25ca5c16793ca33b2f860ba79e10cbd862ac9d360f31",
+    "review_hash": "2fb9395b9332069bf9b8116c93544495141625b51f3b734297b0659b4c4b3857"
+  },
+  "physical_acceptance": "pending",
+  "profile": "mixed_pool_v1",
+  "request_id": "7575757575757575757575757575757575757575757575757575757575757575",
+  "review_provenance": "core validator output; not a captured native app envelope",
+  "schema": "seal-mobile-mixed-pool-native-vault-fixture-v1",
+  "source": "public BIP39 entropy-zero native vault account",
+  "synthetic_only": true,
+  "synthetic_seed_public": true,
+  "verification": {
+    "host": "applies both signatures to the original proven PCZT and extracts final.tx",
+    "signer": "verifies both owned pools and revalidates the immutable PCZT before signing"
+  }
+}
