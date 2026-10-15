@@ -107,6 +107,20 @@ internal class E2EReviewQrView(
                     "independent-batch-native-vault/request-frames.json"
                 activity.intent.getBooleanExtra("sealMultipleRecipient", false) ->
                     "multiple-recipient-native-vault/request-frames.json"
+                activity.intent.getStringExtra("sealNativeCorpusCase") != null -> {
+                    val case = checkNotNull(activity.intent.getStringExtra("sealNativeCorpusCase"))
+                    check(case in setOf(
+                        "testnet-maximum-no-change",
+                        "testnet-external-sapling",
+                        "testnet-internal-sapling-self",
+                        "mainnet-maximum-no-change",
+                        "mainnet-ordinary",
+                        "mainnet-self-payment",
+                        "mainnet-external-sapling",
+                        "mainnet-internal-sapling-self",
+                    ))
+                    "native-producer-roundtrip/$case/request-frames.json"
+                }
                 activity.intent.getStringExtra("sealNativeProducerProfile") != null -> {
                     val profile = checkNotNull(activity.intent.getStringExtra("sealNativeProducerProfile"))
                     check(profile in setOf(

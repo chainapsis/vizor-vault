@@ -28,6 +28,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var cameraPath = false
     private var sharedSpendPath = false
     private var nativeProducerProfile: String? = null
+    private var nativeCorpusCase: String? = null
     private var twoAppNamespace: String? = null
     private var accountQrFailureDiagnostic: String? = null
     override fun onCreate(arguments: Bundle?) {
@@ -37,6 +38,7 @@ class RecoveryInstrumentation : Instrumentation() {
         cameraPath = lane == "camera"
         sharedSpendPath = lane == "shared-spend"
         nativeProducerProfile = arguments?.getString("nativeProducerProfile")
+        nativeCorpusCase = arguments?.getString("nativeCorpusCase")
         check(nativeProducerProfile == null || nativeProducerProfile in setOf(
             "maximum-no-change",
             "v5-external-sapling",
@@ -44,6 +46,22 @@ class RecoveryInstrumentation : Instrumentation() {
         )) { "Unsupported native producer profile" }
         check(nativeProducerProfile == null || sharedSpendPath) {
             "Native producer profiles are limited to the excluded shared-spend lane"
+        }
+        check(nativeCorpusCase == null || nativeCorpusCase in setOf(
+            "testnet-maximum-no-change",
+            "testnet-external-sapling",
+            "testnet-internal-sapling-self",
+            "mainnet-maximum-no-change",
+            "mainnet-ordinary",
+            "mainnet-self-payment",
+            "mainnet-external-sapling",
+            "mainnet-internal-sapling-self",
+        )) { "Unsupported native corpus case" }
+        check(nativeCorpusCase == null || sharedSpendPath) {
+            "Native corpus cases are limited to the excluded shared-spend lane"
+        }
+        check(nativeProducerProfile == null || nativeCorpusCase == null) {
+            "Select one native producer fixture family"
         }
         val requestedProfile = arguments?.getString("profile")
         check(
@@ -300,6 +318,7 @@ class RecoveryInstrumentation : Instrumentation() {
         .putExtra("sealMultipleRecipient", multipleRecipient)
         .putExtra("sealIndependentBatch", independentBatch)
         .putExtra("sealNativeProducerProfile", nativeProducerProfile)
+        .putExtra("sealNativeCorpusCase", nativeCorpusCase)
 
     private fun runSharedSpendPath(report: Bundle) {
         check(targetContext.packageName == "com.chainapsis.seal.e2e")
@@ -318,6 +337,7 @@ class RecoveryInstrumentation : Instrumentation() {
         allow(activity)
         awaitSharedSpendHome()
         nativeProducerProfile?.let { verifyNativeProducerPairing(activity, it) }
+        val corpusSourceIdentity = nativeCorpusCase?.let { verifyNativeCorpusPairing(activity, it) }
         E2EVaultKeys.protectedReads.set(0)
         mainNow { activity.testAuth.resetEvidence() }
 
@@ -347,14 +367,22 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Scan request")
         allow(activity)
         awaitFlutter("Review send")
-        val reviewLabels = if (nativeProducerProfile == null) listOf(
-            "0.002 ZEC", "Tx fee", "0.0001 ZEC", "Change",
-            "0.0079 ZEC", "Total leaving Account 0", "0.0021 ZEC",
-            "Expires at block", "10000040", "Signing with", "Account 0 · Zcash testnet",
-        ) else listOf("Tx fee", "Signing with", "Account 0 · Zcash testnet")
+        val reviewLabels = when {
+            nativeProducerProfile != null ->
+                listOf("Tx fee", "Signing with", "Account 0 · Zcash testnet")
+            nativeCorpusCase != null -> emptyList()
+            else -> listOf(
+                "0.002 ZEC", "Tx fee", "0.0001 ZEC", "Change",
+                "0.0079 ZEC", "Total leaving Account 0", "0.0021 ZEC",
+                "Expires at block", "10000040", "Signing with", "Account 0 · Zcash testnet",
+            )
+        }
         for (label in reviewLabels) revealFlutter(label)
         val reviewPacket = activity.sharedSpendReviewPacket ?: error("Missing native shared-spend review")
         check(reviewPacket.size > SharedSpendBinding.BYTES)
+        val corpusVisibility = nativeCorpusCase?.let { case ->
+            verifyNativeCorpusReviewVisibility(case, reviewPacket)
+        }
 
         stage = "shared-spend assistive approval and fresh signing authentication"
         activateFlutterAssistive("Slide to sign")
@@ -372,10 +400,12 @@ class RecoveryInstrumentation : Instrumentation() {
         check(!closedRuntime.getBoolean("cleanupFault"))
 
         val evidence = JSONObject()
-            .put("schema", if (nativeProducerProfile == null) {
+            .put("schema", if (nativeProducerProfile == null && nativeCorpusCase == null) {
                 "seal.android-shared-spend-e2e.v1"
-            } else "seal.android-native-producer-spend-e2e.v1")
-            .put("syntheticOnly", if (nativeProducerProfile == null) true else org.json.JSONArray(
+            } else if (nativeCorpusCase == null) {
+                "seal.android-native-producer-spend-e2e.v1"
+            } else "seal.android-native-corpus-spend-e2e.v1")
+            .put("syntheticOnly", if (nativeProducerProfile == null && nativeCorpusCase == null) true else org.json.JSONArray(
                 listOf("vault custody", "authentication", "decoded camera frames"),
             ))
             .put("captures", activity.requestCaptures.snapshot())
@@ -391,6 +421,18 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("profile", nativeProducerProfile)
                 .put("responseHiddenOwnerCount", closedRuntime.getInt("ownerCount"))
                 .put("proofAndFinalTransaction", "pending-proven-pczt-and-sapling-verification-keys")
+        }
+        if (nativeCorpusCase != null) {
+            evidence
+                .put("case", nativeCorpusCase)
+                .put("network", nativeCorpusCase!!.substringBefore('-'))
+                .put("source", checkNotNull(corpusSourceIdentity))
+                .put("reviewVisibility", checkNotNull(corpusVisibility))
+                .put("responseHiddenOwnerCount", closedRuntime.getInt("ownerCount"))
+                .put("returnedHome", true)
+                .put("oneUseOwnerRetired", true)
+                .put("responsePixelEvidence", "native-matrix-snapshot-no-screenshot-decode")
+                .put("proofAndFinalTransaction", "not-verified-by-app-lane")
         }
         reviewPacket.fill(0); activity.sharedSpendReviewPacket = null
         response.fill(0); activity.sharedSpendResponse = null
@@ -418,6 +460,153 @@ class RecoveryInstrumentation : Instrumentation() {
         exported.fill(0)
         check(exported.all { it == 0.toByte() })
         activity.pairingContextExport = null
+    }
+
+    private fun verifyNativeCorpusPairing(activity: E2EMainActivity, case: String): JSONObject {
+        stage = "native corpus authenticated pairing identity"
+        scrollFlutterToTop()
+        clickFlutter("Connect a wallet app")
+        awaitFlutter("Share account viewing access")
+        clickFlutter("I understand this shares viewing access")
+        clickFlutter("Reveal account QR")
+        allow(activity)
+        awaitFlutter("Scan with your wallet app")
+        val expected = targetContext.assets.open(
+            "native-producer-roundtrip/$case/account-pairing.cbor",
+        ).use { it.readBytes() }
+        val sourceManifest = targetContext.assets.open(
+            "native-producer-roundtrip/$case/source-manifest.json",
+        ).use { it.readBytes() }
+        val request = targetContext.assets.open(
+            "native-producer-roundtrip/$case/request.cbor",
+        ).use { it.readBytes() }
+        val generatedManifest = targetContext.assets.open(
+            "native-producer-roundtrip/$case/manifest.json",
+        ).use { JSONObject(it.readBytes().toString(Charsets.UTF_8)) }
+        check(generatedManifest.getString("case") == case)
+        check(generatedManifest.getString("network") == case.substringBefore('-'))
+        val exported = activity.pairingContextExport
+            ?: error("Missing authenticated corpus pairing context")
+        check(exported.contentEquals(expected))
+        clickFlutter("Hide account QR")
+        awaitSharedSpendHome()
+        exported.fill(0)
+        check(exported.all { it == 0.toByte() })
+        activity.pairingContextExport = null
+        return JSONObject()
+            .put("producerCommit", generatedManifest.getJSONObject("source").getString("producer_commit"))
+            .put("corpusIndexSha256", generatedManifest.getJSONObject("source").getString("corpus_index_sha256"))
+            .put("pairingSha256", sha256(expected))
+            .put("requestSha256", sha256(request))
+            .put(
+                "expectedReviewSha256",
+                generatedManifest.getJSONObject("expected_review").getString("sha256"),
+            )
+            .put("sourceManifestSha256", sha256(sourceManifest))
+    }
+
+    private fun verifyNativeCorpusReviewVisibility(case: String, reviewPacket: ByteArray): JSONObject {
+        check(reviewPacket.size in (SharedSpendBinding.BYTES + 2)..(SharedSpendBinding.BYTES + 128 * 1024))
+        val reviewBytes = reviewPacket.copyOfRange(SharedSpendBinding.BYTES, reviewPacket.size)
+        val expectedBytes = targetContext.assets.open(
+            "native-producer-roundtrip/$case/expected-review.json",
+        ).use { it.readBytes() }
+        check(reviewBytes.contentEquals(expectedBytes)) {
+            "Native review JSON differs from the immutable host fixture"
+        }
+        val review = JSONObject(reviewBytes.toString(Charsets.UTF_8))
+        reviewBytes.fill(0)
+        val expectedKeys = setOf(
+            "account_commitment", "action_counts", "consensus_branch_id",
+            "conventional_fee_zat", "effect_hash", "expiry_height", "external_debit_zat",
+            "external_payment_zat", "fee_overpay_zat", "fee_zat", "inputs", "network",
+            "outputs", "pool_balances", "request_digest", "request_id", "required_signatures",
+            "resource_usage", "review_hash", "schema_version", "scope", "shielded_sighash",
+            "transaction_version",
+        )
+        check(review.keys().asSequence().toSet() == expectedKeys)
+        check(review.getString("network") == case.substringBefore('-'))
+
+        val outputs = review.getJSONArray("outputs")
+        val payments = mutableListOf<JSONObject>()
+        val internal = mutableListOf<JSONObject>()
+        repeat(outputs.length()) { index ->
+            val output = outputs.getJSONObject(index)
+            when (output.getString("role")) {
+                "external_payment", "owned_external_payment" -> payments.add(output)
+                "owned_internal" -> internal.add(output)
+                else -> error("Unknown schema-2 output role")
+            }
+        }
+        revealFlutter("Tx fee")
+        revealFlutter("${formatZat(review.getLong("fee_zat"))} ZEC")
+        revealFlutter("Signing with")
+        revealFlutter("Account 0 · Zcash ${review.getString("network")}")
+
+        if (payments.isEmpty()) {
+            revealFlutter("Within this account")
+            revealFlutter("No payment leaves this account.")
+        } else {
+            payments.forEachIndexed { index, payment ->
+                if (payments.size > 1) revealFlutter("Recipient ${index + 1} of ${payments.size}")
+                revealFlutter("${formatZat(payment.getLong("amount_zat"))} ZEC")
+                revealFlutter(payment.getString("address"))
+                revealFlutter("Output pool · ${poolLabel(payment.getString("pool"))}")
+                if (payment.getString("role") == "owned_external_payment") {
+                    revealFlutter("This address belongs to Account 0")
+                }
+            }
+        }
+
+        if (internal.isEmpty()) {
+            revealFlutter("No change returned")
+        } else {
+            internal.forEachIndexed { index, output ->
+                val label = when {
+                    internal.size > 1 -> "Internal output ${index + 1} of ${internal.size}"
+                    payments.isEmpty() -> "Internal output"
+                    else -> "Change"
+                }
+                revealFlutter(label)
+                revealFlutter("${formatZat(output.getLong("amount_zat"))} ZEC")
+                revealFlutter(if (payments.isEmpty()) {
+                    "Belongs to Account 0 · verified by this phone"
+                } else {
+                    "Back to Account 0 · verified by this phone"
+                })
+                revealFlutter(poolLabel(output.getString("pool")))
+                clickFlutterBelow("Full address", label)
+                revealFlutter(output.getString("address"))
+            }
+        }
+
+        return JSONObject()
+            .put("expectedReviewSha256", sha256(expectedBytes))
+            .put("fieldCount", expectedKeys.size)
+            .put("paymentCount", payments.size)
+            .put("internalOutputCount", internal.size)
+            .put("paymentAddresses", org.json.JSONArray(payments.map { it.getString("address") }))
+            .put("ownedExternalAddresses", org.json.JSONArray(payments.filter {
+                it.getString("role") == "owned_external_payment"
+            }.map { it.getString("address") }))
+            .put("internalAddresses", org.json.JSONArray(internal.map { it.getString("address") }))
+            .put("noChangeReturned", internal.isEmpty())
+    }
+
+    private fun formatZat(value: Long): String {
+        check(value >= 0)
+        val whole = value / 100_000_000
+        val remainder = value % 100_000_000
+        if (remainder == 0L) return whole.toString()
+        return "$whole.${remainder.toString().padStart(8, '0').trimEnd('0')}"
+    }
+
+    private fun poolLabel(value: String): String = when (value) {
+        "transparent" -> "Transparent"
+        "sapling" -> "Sapling"
+        "orchard" -> "Orchard"
+        "ironwood" -> "Ironwood"
+        else -> error("Unknown review pool")
     }
 
     private fun runCameraPath(report: Bundle) {
@@ -1988,6 +2177,37 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun clickFlutter(label: String) = clickFlutter(listOf(label))
+
+    private fun clickFlutterBelow(label: String, anchorLabel: String) {
+        stage = "Flutter action: $label below $anchorLabel"
+        val anchor = flutterNode(anchorLabel) ?: error("Missing Flutter action anchor")
+        val anchorBounds = android.graphics.Rect().also(anchor::getBoundsInScreen)
+        val candidates = mutableListOf<Pair<Int, AccessibilityNodeInfo>>()
+        fun inspect(node: AccessibilityNodeInfo) {
+            val matches = node.text?.toString() == label ||
+                node.contentDescription?.toString()?.lineSequence()?.any {
+                    it == label || it.startsWith("$label, ")
+                } == true
+            if (matches) {
+                var target: AccessibilityNodeInfo? = node
+                while (target != null && !(target.isVisibleToUser && target.isEnabled && target.isClickable)) {
+                    target = target.parent
+                }
+                target?.let {
+                    val bounds = android.graphics.Rect().also(it::getBoundsInScreen)
+                    if (bounds.centerY() >= anchorBounds.centerY()) {
+                        candidates.add(bounds.centerY() - anchorBounds.centerY() to it)
+                    }
+                }
+            }
+            repeat(node.childCount) { node.getChild(it)?.let(::inspect) }
+        }
+        uiAutomation.rootInActiveWindow?.let(::inspect)
+        val target = candidates.minByOrNull { it.first }?.second
+            ?: error("Flutter action below anchor unavailable")
+        check(target.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        Thread.sleep(150)
+    }
 
     private fun activateFlutterAssistive(label: String) {
         stage = "Flutter assistive action: $label"

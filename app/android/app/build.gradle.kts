@@ -137,6 +137,8 @@ abstract class GenerateE2eAssets : DefaultTask() {
     @get:InputDirectory abstract val independentBatchSource: DirectoryProperty
     @get:InputDirectory abstract val nativeProducerSource: DirectoryProperty
     @get:InputDirectory abstract val nativeProducerQrSource: DirectoryProperty
+    @get:InputDirectory abstract val nativeCorpusSource: DirectoryProperty
+    @get:InputDirectory abstract val nativeCorpusQrSource: DirectoryProperty
     @get:InputDirectory abstract val requestQr: DirectoryProperty
     @get:OutputDirectory abstract val output: DirectoryProperty
     @get:Inject abstract val files: FileSystemOperations
@@ -173,12 +175,38 @@ abstract class GenerateE2eAssets : DefaultTask() {
                 into(output.dir("native-vault-producer/$profile"))
             }
         }
+        listOf(
+            "testnet-maximum-no-change",
+            "testnet-external-sapling",
+            "testnet-internal-sapling-self",
+            "mainnet-maximum-no-change",
+            "mainnet-ordinary",
+            "mainnet-self-payment",
+            "mainnet-external-sapling",
+            "mainnet-internal-sapling-self",
+        ).forEach { case ->
+            files.sync {
+                from(nativeCorpusSource.dir(case)) {
+                    include("account-pairing.cbor", "manifest.json", "request.cbor")
+                    rename("manifest.json", "source-manifest.json")
+                }
+                from(nativeCorpusQrSource.dir(case)) {
+                    include("expected-review.json", "manifest.json")
+                }
+                from(nativeCorpusQrSource.dir(case).dir("request-qr")) {
+                    include("frames.json")
+                    rename("frames.json", "request-frames.json")
+                }
+                into(output.dir("native-producer-roundtrip/$case"))
+            }
+        }
     }
 }
 
 val e2eRequestQr = layout.buildDirectory.dir("generated/e2eRequestQr")
 val e2eCompiledAccount = layout.buildDirectory.dir("generated/e2eCompiledAccount")
 val e2eNativeProducerQr = layout.buildDirectory.dir("generated/e2eNativeProducerQr")
+val e2eNativeCorpusQr = layout.buildDirectory.dir("generated/e2eNativeCorpusQr")
 val nativeProducerProfiles = listOf(
     "maximum-no-change",
     "v5-external-sapling",
@@ -196,6 +224,35 @@ val generateE2eNativeProducerQr = nativeProducerProfiles.map { profile ->
         )
         inputs.file(rootProject.file("../../fixtures/native-vault-producer/$profile/request.cbor"))
         outputs.dir(e2eNativeProducerQr.map { it.dir(profile) })
+        outputs.upToDateWhen { false }
+    }
+}
+val nativeCorpusCases = listOf(
+    "testnet-maximum-no-change",
+    "testnet-external-sapling",
+    "testnet-internal-sapling-self",
+    "mainnet-maximum-no-change",
+    "mainnet-ordinary",
+    "mainnet-self-payment",
+    "mainnet-external-sapling",
+    "mainnet-internal-sapling-self",
+)
+val generateE2eNativeCorpusQr = nativeCorpusCases.map { case ->
+    tasks.register<Exec>("generateE2eNativeCorpusQr" + case.split('-').joinToString("") { part ->
+        part.replaceFirstChar(Char::uppercaseChar)
+    }) {
+        workingDir = rootProject.file("../..")
+        commandLine(
+            "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+            "native-corpus-request-qr-fixture", case,
+            e2eNativeCorpusQr.get().dir(case).asFile.absolutePath,
+        )
+        inputs.files(
+            rootProject.file("../../fixtures/native-producer-roundtrip/$case/account-pairing.cbor"),
+            rootProject.file("../../fixtures/native-producer-roundtrip/$case/request.cbor"),
+            rootProject.file("../../fixtures/native-producer-roundtrip/$case/manifest.json"),
+        )
+        outputs.dir(e2eNativeCorpusQr.map { it.dir(case) })
         outputs.upToDateWhen { false }
     }
 }
@@ -226,13 +283,20 @@ val generateE2eReceiveQr by tasks.registering(Exec::class) {
 }
 
 val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
-    dependsOn(generateE2eReceiveQr, generateE2eCompiledAccount, *generateE2eNativeProducerQr.toTypedArray())
+    dependsOn(
+        generateE2eReceiveQr,
+        generateE2eCompiledAccount,
+        *generateE2eNativeProducerQr.toTypedArray(),
+        *generateE2eNativeCorpusQr.toTypedArray(),
+    )
     source.set(rootProject.file("../../fixtures/native-vault"))
     compiledAccountSource.set(e2eCompiledAccount)
     multipleRecipientSource.set(rootProject.file("../../crates/seal-mobile/test-fixtures/multiple-recipient-native-vault"))
     independentBatchSource.set(rootProject.file("../../crates/seal-mobile/test-fixtures/independent-batch-native-vault"))
     nativeProducerSource.set(rootProject.file("../../fixtures/native-vault-producer"))
     nativeProducerQrSource.set(e2eNativeProducerQr)
+    nativeCorpusSource.set(rootProject.file("../../fixtures/native-producer-roundtrip"))
+    nativeCorpusQrSource.set(e2eNativeCorpusQr)
     requestQr.set(e2eRequestQr)
     output.set(layout.buildDirectory.dir("generated/e2eAssets"))
 }
