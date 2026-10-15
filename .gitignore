@@ -33,6 +33,7 @@ artifacts/
 # Goals, execution plans, review reports, and research notes stay local.
 /docs/*
 !/docs/ARCHITECTURE.md
+!/docs/ADVANCED_SIGNING.md
 !/docs/SECURITY.md
 !/docs/DEFERRED_CUSTODY.md
 !/docs/G1_REFERENCE.md
