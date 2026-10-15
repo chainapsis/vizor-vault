@@ -161,10 +161,22 @@ private final class SyntheticVaultFileProtection: IOSVaultExpectationTestProtect
 }
 
 private final class InventoryKeychain: IOSVaultKeychain {
+  struct CopyTrace: Equatable {
+    let identity: IOSVaultIdentity
+    let status: OSStatus
+    let returnsAttributes: Bool
+    let hasReturnData: Bool
+    let hasReturnReference: Bool
+    let hasReturnPersistentReference: Bool
+    let hasAuthenticationUI: Bool
+    let interactionNotAllowed: Bool
+    let context: ObjectIdentifier
+  }
   var status: OSStatus = errSecSuccess
   var result: CFTypeRef?
   var copies = 0
   var contexts: [LAContext] = []
+  private(set) var copyTrace: [CopyTrace] = []
   var permitsAuthentication = false
   var onCopy: (() -> Void)?
   func add(_ query: CFDictionary) -> OSStatus { XCTFail("Inventory cannot mutate Keychain"); return errSecParam }
@@ -192,8 +204,25 @@ private final class InventoryKeychain: IOSVaultKeychain {
     }
     let known = Set(IOSVaultIdentity.known.map(NetworkVaultKeychain.key))
     let item = represented.flatMap { known.contains($0) ? $0 : nil } ?? selected
-    guard requested == item else { return (errSecItemNotFound, nil) }
-    if invalidatedAuthentication { return (errSecUserCanceled, nil) }
+    guard let identity = IOSVaultIdentity.known.first(where: { NetworkVaultKeychain.key($0) == requested }) else {
+      XCTFail("Inventory requested an unknown identity")
+      return (errSecParam, nil)
+    }
+    let returnedStatus: OSStatus = requested != item
+      ? errSecItemNotFound
+      : (invalidatedAuthentication ? errSecUserCanceled : status)
+    copyTrace.append(CopyTrace(
+      identity: identity,
+      status: returnedStatus,
+      returnsAttributes: query[kSecReturnAttributes as String] as? Bool == true,
+      hasReturnData: query[kSecReturnData as String] != nil,
+      hasReturnReference: query[kSecReturnRef as String] != nil,
+      hasReturnPersistentReference: query[kSecReturnPersistentRef as String] != nil,
+      hasAuthenticationUI: query[kSecUseAuthenticationUI as String] != nil,
+      interactionNotAllowed: context.interactionNotAllowed,
+      context: ObjectIdentifier(context)))
+    guard requested == item else { return (returnedStatus, nil) }
+    if invalidatedAuthentication { return (returnedStatus, nil) }
     if permitsAuthentication { XCTAssertFalse(context.localizedReason.isEmpty) }
     let hook = onCopy
     onCopy = nil
@@ -2654,7 +2683,18 @@ final class VaultTests: XCTestCase {
         }
       }
       wait(for: [finished], timeout: 8)
-      XCTAssertEqual(keychain.copies, 1)
+      let selected = IOSVaultIdentity.bound(.selected)
+      XCTAssertEqual(keychain.copyTrace.map(\.identity), IOSVaultIdentity.known)
+      XCTAssertEqual(keychain.copyTrace.map(\.status), [errSecItemNotFound, errSecItemNotFound, status])
+      XCTAssertEqual(keychain.copyTrace.last?.identity, selected)
+      XCTAssertEqual(keychain.copyTrace.count, IOSVaultIdentity.known.count)
+      XCTAssertEqual(keychain.copies, keychain.copyTrace.count)
+      XCTAssertEqual(keychain.contexts.count, keychain.copyTrace.count)
+      XCTAssertTrue(keychain.copyTrace.allSatisfy {
+        $0.returnsAttributes && !$0.hasReturnData && !$0.hasReturnReference
+          && !$0.hasReturnPersistentReference && !$0.hasAuthenticationUI && !$0.interactionNotAllowed
+      })
+      XCTAssertEqual(Set(keychain.copyTrace.map(\.context)).count, 1)
       for context in keychain.contexts {
         var error: NSError?
         XCTAssertFalse(context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error))
