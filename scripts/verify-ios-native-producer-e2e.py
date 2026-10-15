@@ -368,6 +368,27 @@ def matrix_hashes(value: object, canonical: dict) -> list[dict]:
     return expected
 
 
+def verify_scan_owner_order(events: list[dict], handle: str, frame_count: int) -> None:
+    starts = [event for event in events if (event.get("kind"), event.get("label")) == ("scan", "started")]
+    stops = [event for event in events if (event.get("kind"), event.get("label")) == ("camera", "stopped")]
+    responses = [event for event in events if (event.get("kind"), event.get("label")) == ("scan", "response")]
+    if len(starts) != 1 or len(stops) != 1 or len(responses) != frame_count or \
+            starts[0].get("handle") != handle or stops[0].get("handle") != handle or \
+            stops[0].get("wasRunning") is not True or stops[0].get("confirmed") is not True:
+        raise RuntimeError("Native-producer scan changed owner or repeated its start/stop")
+    start, stop = starts[0]["sequence"], stops[0]["sequence"]
+    for ordinal, response in enumerate(responses, start=1):
+        expected_status = "sharedSpendAccepted" if ordinal == frame_count else "incomplete"
+        if response.get("ok") is not True or response.get("handle") != handle or \
+                type(response.get("ordinal")) is not int or response["ordinal"] != ordinal or \
+                response.get("status") != expected_status:
+            raise RuntimeError("Native-producer scan response is foreign, duplicated or stale")
+        position = response["sequence"]
+        if not start < stop or (ordinal < frame_count and not start < position < stop) or \
+                (ordinal == frame_count and not stop < position):
+            raise RuntimeError("Native-producer terminal response must follow confirmed camera stop")
+
+
 def verify_native_evidence(value: object, profile: str, packaged: dict,
                            canonical_matrices: dict) -> None:
     evidence = _exact(value, {
@@ -510,12 +531,12 @@ def verify_native_evidence(value: object, profile: str, packaged: dict,
         raise RuntimeError("Native-producer event sequence is invalid")
     pairs = [(event.get("kind"), event.get("label")) for event in events]
     field_sets = {
-        ("process", "prepared"): set(), ("scan", "started"): set(),
-        ("scan", "response"): {"ok", "status"},
+        ("process", "prepared"): set(), ("scan", "started"): {"handle"},
+        ("scan", "response"): {"ok", "status", "handle", "ordinal"},
         ("authentication", "presented"): {"authenticationSequence"},
         ("authentication", "resolved"): {"authenticationSequence", "source"},
         ("pairing", "exported"): {"bytes"}, ("pairing", "rendered"): {"frameCount"},
-        ("camera", "stopped"): {"wasRunning", "confirmed"},
+        ("camera", "stopped"): {"handle", "wasRunning", "confirmed"},
         ("review", "native"): {"bindingBytes", "reviewJsonBytes"},
         ("spend", "begun"): {"status"}, ("spend", "finished"): {"bytes"},
         ("spend", "rendered"): {"frameCount"},
@@ -559,15 +580,7 @@ def verify_native_evidence(value: object, profile: str, packaged: dict,
             type(runtime_review["result"]["remainingMs"]) is not int or \
             not 1 <= runtime_review["result"]["remainingMs"] <= 120_000 or revoked["result"] != {}:
         raise RuntimeError("Native-producer runtime review or revocation differs from native evidence")
-    scan_responses = [event for event in events if (event.get("kind"), event.get("label")) == ("scan", "response")]
-    if len(scan_responses) != packaged["requestFrameCount"] or \
-            any(type(event["ok"]) is not bool or not isinstance(event["status"], str) for event in scan_responses) or \
-            scan_responses[-1] != {**{key: scan_responses[-1][key] for key in ("sequence", "kind", "label")},
-                                   "ok": True, "status": "sharedSpendAccepted"}:
-        raise RuntimeError("Native-producer scan did not consume the exact request frame sequence")
-    camera = next(event for event in events if (event.get("kind"), event.get("label")) == ("camera", "stopped"))
-    if camera["wasRunning"] is not True or camera["confirmed"] is not True:
-        raise RuntimeError("Native-producer camera stop was not confirmed")
+    verify_scan_owner_order(events, binding["handle"], packaged["requestFrameCount"])
     if next(event for event in events if (event.get("kind"), event.get("label")) == ("spend", "begun"))["status"] != 0:
         raise RuntimeError("Native-producer spend begin failed")
     captures = [pair[1] for pair in pairs if pair[0] == "capture"]

@@ -425,7 +425,7 @@ enum IOSAppE2E {
 
   static func recordSharedSpendCameraStop(handle: String, wasRunning: Bool, confirmed: Bool) {
     if IOSNativeProducerE2E.isEnabled {
-      IOSNativeProducerE2E.recordCameraStop(wasRunning: wasRunning, confirmed: confirmed)
+      IOSNativeProducerE2E.recordCameraStop(handle: handle, wasRunning: wasRunning, confirmed: confirmed)
       return
     }
     precondition(Thread.isMainThread && sharedSpendCameraStops.count < 8)

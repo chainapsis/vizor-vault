@@ -77,16 +77,15 @@ def native_case(profile="maximum-no-change"):
     add("pairing", "exported", bytes=481)
     add("pairing", "rendered", frameCount=2)
     add("capture", "account")
-    add("scan", "started")
+    add("scan", "started", handle=binding["handle"])
     operation_id = "8" * 64
-    for index in range(2):
-        add("scan", "response", ok=True, status="sharedSpendAccepted" if index == 1 else "incomplete")
-        if index == 0:
-            add("runtime", "scanProgress", id=operation_id,
-                result={"uniqueFragments": 1, "expectedFragments": 2, "remainingMs": 100_000})
-    add("camera", "stopped", wasRunning=True, confirmed=True)
+    add("scan", "response", ok=True, status="incomplete", handle=binding["handle"], ordinal=1)
+    add("runtime", "scanProgress", id=operation_id,
+        result={"uniqueFragments": 1, "expectedFragments": 2, "remainingMs": 100_000})
     add("runtime", "scanReady", id=operation_id,
         result={"handle": binding["handle"], "remainingMs": 90_000})
+    add("camera", "stopped", handle=binding["handle"], wasRunning=True, confirmed=True)
+    add("scan", "response", ok=True, status="sharedSpendAccepted", handle=binding["handle"], ordinal=2)
     add("authentication", "presented", authenticationSequence=2)
     add("authentication", "resolved", authenticationSequence=2, source="allow")
     add("review", "native", bindingBytes=224, reviewJsonBytes=400)
@@ -190,6 +189,49 @@ class NativeProducerVerifierTests(unittest.TestCase):
         evidence, packaged, canonical = native_case()
         evidence = json.loads(json.dumps(evidence, sort_keys=True))
         LANE["verify_native_evidence"](evidence, "maximum-no-change", packaged, canonical)
+
+    def test_confirmed_stop_precedes_the_original_owners_once_only_terminal(self):
+        evidence, packaged, canonical = native_case()
+        events = evidence["events"]
+        stop = next(event for event in events if event["kind"] == "camera")
+        terminal = next(event for event in events if event.get("status") == "sharedSpendAccepted")
+        self.assertLess(stop["sequence"], terminal["sequence"])
+        LANE["verify_native_evidence"](evidence, "maximum-no-change", packaged, canonical)
+
+    def test_scan_rejects_foreign_owners_duplicate_callbacks_and_invalid_stop_order(self):
+        handle = "1" * 64
+        valid = [
+            {"kind": "scan", "label": "started", "handle": handle},
+            {"kind": "scan", "label": "response", "handle": handle,
+             "ok": True, "status": "incomplete", "ordinal": 1},
+            {"kind": "scan", "label": "response", "handle": handle,
+             "ok": True, "status": "incomplete", "ordinal": 2},
+            {"kind": "camera", "label": "stopped", "handle": handle,
+             "wasRunning": True, "confirmed": True},
+            {"kind": "scan", "label": "response", "handle": handle,
+             "ok": True, "status": "sharedSpendAccepted", "ordinal": 3},
+        ]
+        def sequenced(events):
+            return [{**event, "sequence": index} for index, event in enumerate(events, start=1)]
+        LANE["verify_scan_owner_order"](sequenced(valid), handle, 3)
+        cases = {}
+        for index, name in ((0, "start"), (1, "progress"), (3, "stop"), (4, "terminal")):
+            changed = copy.deepcopy(valid)
+            changed[index]["handle"] = "2" * 64
+            cases[f"foreign-{name}"] = changed
+        cases["terminal-before-stop"] = [*valid[:3], valid[4], valid[3]]
+        cases["progress-after-stop"] = [*valid[:2], valid[3], valid[2], valid[4]]
+        cases["progress-after-terminal"] = [valid[0], valid[1], valid[3], valid[4], valid[2]]
+        for index, name in ((0, "start"), (1, "progress"), (3, "stop"), (4, "terminal")):
+            cases[f"duplicate-{name}"] = [*valid[:index], valid[index], *valid[index:]]
+        cases["duplicate-progress-ordinal"] = copy.deepcopy(valid)
+        cases["duplicate-progress-ordinal"][2]["ordinal"] = 1
+        cases["stop-not-confirmed"] = copy.deepcopy(valid)
+        cases["stop-not-confirmed"][3]["confirmed"] = False
+        cases["replacement-after-terminal"] = [*valid, {**valid[0], "handle": "2" * 64}]
+        for name, changed in cases.items():
+            with self.subTest(case=name), self.assertRaises(RuntimeError):
+                LANE["verify_scan_owner_order"](sequenced(changed), handle, 3)
 
     def test_wrong_binding_matrix_and_owner_cleanup_fail_closed(self):
         for mutate in (

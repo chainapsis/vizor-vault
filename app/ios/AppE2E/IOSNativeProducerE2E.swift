@@ -51,8 +51,8 @@ enum IOSNativeProducerE2E {
   static func recordScanStarted(handle: String) { current?.recordScanStarted(handle: handle) }
   static func recordCameraResponse(_ data: Data) { current?.recordCameraResponse(data) }
   static func recordSharedSpendEvent(_ event: [String: Any]) { current?.recordRuntimeEvent(event) }
-  static func recordCameraStop(wasRunning: Bool, confirmed: Bool) {
-    current?.recordCameraStop(wasRunning: wasRunning, confirmed: confirmed)
+  static func recordCameraStop(handle: String, wasRunning: Bool, confirmed: Bool) {
+    current?.recordCameraStop(handle: handle, wasRunning: wasRunning, confirmed: confirmed)
   }
   static func beginAuthentication() -> Int { current?.beginAuthentication() ?? 0 }
   static func recordAuthentication(sequence: Int, source: String, accepted: Bool) {
@@ -107,7 +107,12 @@ enum IOSNativeProducerE2E {
     private var runtimeEventCount = 0
     private var renderCount = 0
     private var responseLease: SealNativeToken?
-    private var scanHandle: String?
+    // The terminal callback follows confirmed capture stop. Its immutable
+    // request owner outlives the camera's active state.
+    private var expectedScanOwner: String?
+    private var expectedFrameCount = 0
+    private var cameraActive = false
+    private var terminalScanResponseRecorded = false
     private var responseOperationId: String?
     private var sawMatchingRevocation = false
     private var fixture: [String: Any] = [:]
@@ -135,6 +140,10 @@ enum IOSNativeProducerE2E {
       expectedPairing = try! Data(contentsOf: pairingURL)
       let frames = try! Data(contentsOf: framesURL)
       precondition(!manifest.isEmpty && expectedPairing.count == 481 && frames.count <= 96 * 1024)
+      let frameObject = try! JSONSerialization.jsonObject(with: frames) as! [String: Any]
+      let fragments = frameObject["frames"] as! [String]
+      precondition((1...128).contains(fragments.count))
+      expectedFrameCount = fragments.count
       fixture = [
         "manifestSha256": Self.sha256(manifest),
         "accountPairingBytes": expectedPairing.count,
@@ -175,13 +184,28 @@ enum IOSNativeProducerE2E {
       let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
       mutate {
         guard object?["ok"] as? Bool == true,
-              object?["handle"] as? String == self.scanHandle else {
+              let owner = self.expectedScanOwner,
+              object?["handle"] as? String == owner,
+              let status = object?["status"] as? String,
+              !self.terminalScanResponseRecorded else {
           preconditionFailure("Native-producer camera response changed owner")
+        }
+        let ordinal = self.scanCaptureCount + 1
+        if status == "incomplete" {
+          precondition(self.cameraActive && self.cameraStopCount == 0
+            && ordinal < self.expectedFrameCount
+            && object?["uniqueFragments"] as? Int == ordinal
+            && object?["expectedFragments"] as? Int == self.expectedFrameCount,
+            "Native-producer progress was duplicated, stale or out of order")
+        } else {
+          precondition(status == "sharedSpendAccepted" && !self.cameraActive
+            && self.cameraStopCount == 1 && ordinal == self.expectedFrameCount,
+            "Native-producer terminal response preceded confirmed camera stop")
+          self.terminalScanResponseRecorded = true
         }
         self.scanCaptureCount += 1
         self.appendEventLocked(kind: "scan", label: "response", fields: [
-          "ok": object?["ok"] as? Bool ?? false,
-          "status": object?["status"] as? String ?? "unknown",
+          "ok": true, "status": status, "handle": owner, "ordinal": ordinal,
         ])
       }
     }
@@ -201,13 +225,17 @@ enum IOSNativeProducerE2E {
       }
     }
 
-    func recordCameraStop(wasRunning: Bool, confirmed: Bool) {
+    func recordCameraStop(handle: String, wasRunning: Bool, confirmed: Bool) {
       mutate {
-        precondition(self.scanHandle != nil && confirmed)
-        self.scanHandle = nil
+        precondition(self.expectedScanOwner == handle && self.cameraActive
+          && wasRunning && confirmed && self.cameraStopCount == 0
+          && !self.terminalScanResponseRecorded
+          && self.scanCaptureCount == self.expectedFrameCount - 1,
+          "Native-producer camera stop changed owner or response order")
+        self.cameraActive = false
         self.cameraStopCount += 1
         self.appendEventLocked(kind: "camera", label: "stopped", fields: [
-          "wasRunning": wasRunning, "confirmed": confirmed,
+          "handle": handle, "wasRunning": wasRunning, "confirmed": confirmed,
         ])
       }
     }
@@ -325,9 +353,12 @@ enum IOSNativeProducerE2E {
 
     func recordScanStarted(handle: String) {
       mutate {
-        precondition(self.scanHandle == nil && IOSSharedSpendBinding.isDigest(handle))
-        self.scanHandle = handle
-        self.appendEventLocked(kind: "scan", label: "started")
+        precondition(self.expectedScanOwner == nil && !self.cameraActive
+          && !self.terminalScanResponseRecorded && self.scanCaptureCount == 0
+          && IOSSharedSpendBinding.isDigest(handle))
+        self.expectedScanOwner = handle
+        self.cameraActive = true
+        self.appendEventLocked(kind: "scan", label: "started", fields: ["handle": handle])
       }
     }
 
