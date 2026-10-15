@@ -27,10 +27,10 @@ class CapabilityProfile {
   };
 
   String get statusLabel => switch (status) {
-    CapabilityStatus.available => 'Primitive observed',
+    CapabilityStatus.available => 'Available',
     CapabilityStatus.unsupported => 'Unavailable',
-    CapabilityStatus.unverified => 'Unverified',
-    CapabilityStatus.malformed => 'Invalid observation',
+    CapabilityStatus.unverified => 'Could not verify',
+    CapabilityStatus.malformed => 'Could not verify',
   };
 }
 
@@ -148,8 +148,8 @@ class CapabilityAssessment {
   };
 
   String get custodyMessage => primitivesObserved
-      ? 'Choose a protection method. This phone has not passed physical-device validation. Use test accounts only.'
-      : 'A protection profile could not be established. Vault creation and restore remain unavailable.';
+      ? 'A compatible storage method is available. The app checks it again when saving your wallet.'
+      : 'The required key protection is unavailable. Check that a screen lock is set, then try again. If the check still fails, use another phone.';
 
   static CapabilityPlatform _platform(Object? value) => switch (value) {
     'android' => CapabilityPlatform.android,

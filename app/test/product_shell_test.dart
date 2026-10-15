@@ -625,11 +625,14 @@ void main() {
     expect(find.text('Fresh device authentication'), findsNothing);
     expect(find.text('QR only'), findsNothing);
     await tester.scrollUntilVisible(
-      find.text('View latest device observation').hitTestable(),
+      find.text('Protection details').hitTestable(),
       180,
     );
-    expect(find.text('Inspect again').hitTestable(), findsNothing);
-    await tester.tap(find.text('View latest device observation'));
+    expect(find.text('Check device protection').hitTestable(), findsNothing);
+    expect(find.text('Physical validation pending'), findsNothing);
+    expect(find.textContaining('Use test accounts only'), findsNothing);
+    expect(find.text('Keep this phone offline'), findsOneWidget);
+    await tester.tap(find.text('Protection details'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.textContaining('Keep the OS current'),
@@ -637,10 +640,10 @@ void main() {
     );
     expect(find.textContaining('Keep the OS current'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.text('Inspect again').hitTestable(),
+      find.text('Check device protection').hitTestable(),
       120,
     );
-    expect(find.text('Inspect again').hitTestable(), findsOneWidget);
+    expect(find.text('Check device protection').hitTestable(), findsOneWidget);
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     expect(find.text('App information'), findsOneWidget);
@@ -786,10 +789,10 @@ void main() {
     );
     expect(find.text('Compare with your paper backup'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.text('View latest device observation').hitTestable(),
+      find.text('Protection details').hitTestable(),
       180,
     );
-    await tester.tap(find.text('View latest device observation'));
+    await tester.tap(find.text('Protection details'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.textContaining('Keep the OS current'),
@@ -1016,7 +1019,7 @@ void main() {
       await tester.tap(find.text('Security'));
       await tester.pumpAndSettle();
       expect(
-        find.widgetWithText(HazeNotice, 'Physical validation pending'),
+        find.widgetWithText(HazeNotice, 'Keep this phone offline'),
         findsOneWidget,
       );
       // Ordinary text keeps the leading row icons.
@@ -1030,7 +1033,7 @@ void main() {
       final remove = find.text('Remove wallet from this phone');
       await tester.scrollUntilVisible(remove.hitTestable(), 160);
       await tester.pumpAndSettle();
-      final observation = find.text('View latest device observation');
+      final observation = find.text('Protection details');
       expect(
         tester.getRect(remove).left,
         closeTo(tester.getRect(observation).left, 1),
