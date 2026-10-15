@@ -9,6 +9,7 @@ import 'signing_response_display.dart';
 enum ReviewScanProfile {
   ordinary('ordinary_v1'),
   multipleRecipientV1('multiple_recipient_v1'),
+  mixedPoolV1('mixed_pool_v1'),
   independentTransactionBatchV1('independent_transaction_batch_v1');
 
   const ReviewScanProfile(this.wireName);
@@ -17,6 +18,7 @@ enum ReviewScanProfile {
   static ReviewScanProfile? fromWire(Object? value) => switch (value) {
     'ordinary_v1' => ordinary,
     'multiple_recipient_v1' => multipleRecipientV1,
+    'mixed_pool_v1' => mixedPoolV1,
     'independent_transaction_batch_v1' => independentTransactionBatchV1,
     _ => null,
   };
@@ -86,6 +88,7 @@ class PlatformReviewScanService implements ReviewScanService {
           ReviewScanProfile.ordinary => 'startVaultReviewScan',
           ReviewScanProfile.multipleRecipientV1 =>
             'startVaultMultipleRecipientReviewScan',
+          ReviewScanProfile.mixedPoolV1 => 'startVaultMixedPoolReviewScan',
           ReviewScanProfile.independentTransactionBatchV1 =>
             'startVaultIndependentTransactionBatchReviewScan',
         },
@@ -111,6 +114,18 @@ class PlatformReviewScanService implements ReviewScanService {
         throw const NativeFailure('invalid_scan_session');
       }
       final (method, arguments) = switch (review) {
+        MixedPoolReview review => (
+          'approveVaultMixedPoolReview',
+          <String, dynamic>{
+            'version': 1,
+            'id': id,
+            'handle': review.handle,
+            'profile': MixedPoolReview.profileName,
+            'requestDigest': review.requestDigest,
+            'reviewHash': review.reviewHash,
+            'effectHash': review.effectHash,
+          },
+        ),
         TransactionReview review => (
           'approveVaultReview',
           <String, dynamic>{

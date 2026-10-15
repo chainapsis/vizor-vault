@@ -59,7 +59,22 @@ class SigningResponseDisplay {
         'itemCount',
         'frames',
       };
+      const mixedKeys = {...ordinaryKeys, 'profile'};
       final valid = switch (review) {
+        MixedPoolReview review =>
+          source is Map<String, dynamic> &&
+              source.length == mixedKeys.length &&
+              source.keys.every(mixedKeys.contains) &&
+              source['ok'] == true &&
+              source['kind'] == 'signingResponse' &&
+              source['protocolVersion'] is int &&
+              source['protocolVersion'] == 1 &&
+              source['profile'] == MixedPoolReview.profileName &&
+              isPrivateOperationId(source['requestId']) &&
+              source['accountCommitment'] == review.accountCommitmentHex &&
+              source['requestDigest'] == review.requestDigest &&
+              source['reviewHash'] == review.reviewHash &&
+              source['effectHash'] == review.effectHash,
         TransactionReview review =>
           source is Map<String, dynamic> &&
               source.length == ordinaryKeys.length &&
@@ -101,6 +116,7 @@ class SigningResponseDisplay {
         frames.add(QrFrame.fromNative(value));
       }
       return SigningResponseDisplay._(switch (review) {
+        MixedPoolReview() => source['requestId'] as String,
         TransactionReview() => source['requestId'] as String,
         IndependentBatchReview() => source['batchId'] as String,
       }, List.unmodifiable(frames));

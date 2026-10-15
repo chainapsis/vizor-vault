@@ -83,6 +83,18 @@ class RecordingReviewScanService implements ReviewScanService {
 
 Map<String, dynamic> responseDisplayFields(ReviewedOperation review) =>
     switch (review) {
+      MixedPoolReview review => {
+        'ok': true,
+        'kind': 'signingResponse',
+        'protocolVersion': 1,
+        'profile': MixedPoolReview.profileName,
+        'requestId': 'a' * 64,
+        'accountCommitment': review.accountCommitmentHex,
+        'requestDigest': review.requestDigest,
+        'reviewHash': review.reviewHash,
+        'effectHash': review.effectHash,
+        'frames': _responseFrames(),
+      },
       TransactionReview review => {
         'ok': true,
         'kind': 'signingResponse',

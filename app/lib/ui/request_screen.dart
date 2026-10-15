@@ -12,6 +12,7 @@ import 'request_controller.dart';
 import 'scroll_affordance.dart';
 import 'haze_components.dart';
 import 'transaction_value_flow.dart';
+import 'mixed_pool_payment_review.dart';
 
 class RequestScreen extends StatefulWidget {
   const RequestScreen({
@@ -39,6 +40,17 @@ class _RequestScreenState extends State<RequestScreen> {
   }
 
   String _approvalBinding(String operationId, ReviewedOperation review) {
+    if (review is MixedPoolReview) {
+      return [
+        operationId,
+        MixedPoolReview.profileName,
+        review.handle,
+        review.reviewHash,
+        review.requestDigest,
+        review.effectHash,
+        review.accountCommitmentHex,
+      ].join(':');
+    }
     if (review is IndependentBatchReview) {
       return [
         operationId,
@@ -80,6 +92,7 @@ class _RequestScreenState extends State<RequestScreen> {
   }
 
   Widget _reviewBody(ReviewedOperation review) => switch (review) {
+    MixedPoolReview review => MixedPoolPaymentReview(review: review),
     IndependentBatchReview review => IndependentBatchPaymentReview(
       review: review,
     ),
@@ -120,6 +133,7 @@ class _RequestScreenState extends State<RequestScreen> {
           IndependentBatchReview review =>
             '${review.items.length} signed transactions',
           TransactionReview() => '1 signed transaction',
+          MixedPoolReview() => '1 signed transaction',
         },
         'Account 0',
         'Zcash testnet',
@@ -232,6 +246,7 @@ class _RequestScreenState extends State<RequestScreen> {
                     TransactionReview review when review.isMultipleRecipient =>
                       'Review recipients',
                     TransactionReview() => 'Review payment',
+                    MixedPoolReview() => 'Review mixed-pool payment',
                   },
           ),
         ),
@@ -595,6 +610,7 @@ class _DecisionActions extends StatelessWidget {
 }
 
 int _totalDebit(ReviewedOperation review) => switch (review) {
+  MixedPoolReview review => review.totalDebitZat,
   IndependentBatchReview review => review.totalDebitZat,
   TransactionReview review when review.isMultipleRecipient =>
     review.totalDebitZat,
@@ -603,11 +619,13 @@ int _totalDebit(ReviewedOperation review) => switch (review) {
 };
 
 int _totalFee(ReviewedOperation review) => switch (review) {
+  MixedPoolReview review => review.feeZat,
   IndependentBatchReview review => review.totalFeeZat,
   TransactionReview review => review.feeZat,
 };
 
 List<String> _scopeLabels(ReviewedOperation review) => switch (review) {
+  MixedPoolReview() => ['One transaction', 'Orchard + Ironwood inputs'],
   IndependentBatchReview review => [
     '${review.items.length} independent transactions',
   ],
@@ -868,6 +886,7 @@ class _ApprovalSummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final totalDebit = switch (review) {
+      MixedPoolReview review => review.totalDebitZat,
       IndependentBatchReview review => review.totalDebitZat,
       TransactionReview review when review.isMultipleRecipient =>
         review.totalDebitZat,

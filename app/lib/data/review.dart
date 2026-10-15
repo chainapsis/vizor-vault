@@ -1,14 +1,20 @@
 import 'dart:convert';
 
+part 'mixed_pool_review.dart';
+
 sealed class ReviewedOperation {
   String get handle;
   String get reviewHash;
 }
 
 ReviewedOperation reviewedOperationFromNative(Map<String, dynamic> response) =>
-    response['profile'] == IndependentBatchReview.profileName
-    ? IndependentBatchReview.fromNative(response)
-    : TransactionReview.fromNative(response);
+    switch (response['profile']) {
+      IndependentBatchReview.profileName => IndependentBatchReview.fromNative(
+        response,
+      ),
+      MixedPoolReview.profileName => MixedPoolReview.fromNative(response),
+      _ => TransactionReview.fromNative(response),
+    };
 
 class TransactionReview implements ReviewedOperation {
   factory TransactionReview.fromNative(Map<String, dynamic> response) {
