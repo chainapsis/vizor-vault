@@ -712,9 +712,20 @@ class RecoveryInstrumentation : Instrumentation() {
         var completed: Result<VaultRetirementOutcome>? = null
         fun launch(id: String) {
             completed = null
-            mainNow { activity.presentRetirement(id) { completed = it } }
+            await {
+                if (activity.testEntryInspectionBusy) false
+                else {
+                    activity.presentRetirement(id) { completed = it }
+                    true
+                }
+            }
             await { overlay() != null || completed != null }
-            check(completed == null)
+            completed?.let { terminal ->
+                val failure = terminal.exceptionOrNull()
+                val code = (failure as? VaultFailure)?.code?.name ?: "none"
+                stage += "; early retirement terminal code=$code type=${failure?.javaClass?.simpleName ?: "success"} outcome=${terminal.getOrNull()?.name ?: "none"}"
+                error("Retirement completed before presentation: code=$code type=${failure?.javaClass?.simpleName ?: "success"} outcome=${terminal.getOrNull()?.name ?: "none"}")
+            }
         }
         fun consent() {
             mainNow {

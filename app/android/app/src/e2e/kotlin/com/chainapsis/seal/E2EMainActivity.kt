@@ -253,6 +253,8 @@ class E2EMainActivity : MainActivity() {
     } }
     internal val testAuth by lazy { E2EVaultAuthenticator(this) }
     internal val testEntryAuth by lazy { E2EEntryAuthenticator() }
+    @Volatile private var testEntryCoordinator: AndroidEntryAuthCoordinator? = null
+    internal val testEntryInspectionBusy get() = testEntryCoordinator?.isBusy == true
     internal val testKeys by lazy { E2EVaultKeys(testRoot.resolve("key-marker")) }
     internal var recoveryResult: Result<Unit>? = null
     internal var fileFailure: String? = null
@@ -276,7 +278,7 @@ class E2EMainActivity : MainActivity() {
     ) = AndroidEntryAuthCoordinator(
         AndroidVaultStorageGate.process, admission, testEntryAuth, scheduler,
         inventory, isForeground, foregroundEpoch,
-    )
+    ).also { testEntryCoordinator = it }
 
     internal override fun inspectNativeInventory(): AndroidVaultInventory {
         inventoryReads.incrementAndGet()
