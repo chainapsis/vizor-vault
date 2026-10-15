@@ -98,6 +98,44 @@ fn run() -> Result<()> {
                 &read_mobile_response(response)?,
             )
         }
+        Some("verify-pairing-frames") => {
+            let frames = args
+                .next()
+                .map(PathBuf::from)
+                .context("expected decoded-frames.json")?;
+            let pairing = args
+                .next()
+                .map(PathBuf::from)
+                .context("expected pairing.cbor")?;
+            if args.next().is_some() {
+                bail!(
+                    "usage: seal-test-host verify-pairing-frames <decoded-frames.json> <pairing.cbor>"
+                );
+            }
+            seal_test_host::qr_fixture::verify_pairing_frames(
+                &frames,
+                &read_mobile_response(pairing)?,
+            )
+        }
+        Some("verify-pairing-context-frames") => {
+            let frames = args
+                .next()
+                .map(PathBuf::from)
+                .context("expected decoded-frames.json")?;
+            let pairing = args
+                .next()
+                .map(PathBuf::from)
+                .context("expected pairing-context.cbor")?;
+            if args.next().is_some() {
+                bail!(
+                    "usage: seal-test-host verify-pairing-context-frames <decoded-frames.json> <expected-kind9.cbor>"
+                );
+            }
+            seal_test_host::qr_fixture::verify_vault_pairing_context_frames(
+                &frames,
+                &read_mobile_response(pairing)?,
+            )
+        }
         Some("companion-account-vectors") => {
             let destination = args
                 .next()
@@ -138,11 +176,19 @@ fn run() -> Result<()> {
             }
             verify_mobile_response(path, command == "verify-vault-response")
         }
-        Some(command @ ("qr-fixture" | "account-qr-fixture" | "vault-request-qr-fixture")) => {
+        Some(
+            command @ ("qr-fixture"
+            | "account-qr-fixture"
+            | "vault-request-qr-fixture"
+            | "vault-pairing-context-qr-fixture"),
+        ) => {
             let destination = args.next().map(PathBuf::from).unwrap_or_else(|| {
                 PathBuf::from(match command {
                     "account-qr-fixture" => "artifacts/account-qr/expected",
                     "vault-request-qr-fixture" => "artifacts/vault-request-qr/expected",
+                    "vault-pairing-context-qr-fixture" => {
+                        "artifacts/vault-pairing-context-qr/expected"
+                    }
                     _ => "artifacts/qr-fixture",
                 })
             });
@@ -153,6 +199,8 @@ fn run() -> Result<()> {
                 seal_test_host::qr_fixture::write_account_fixture(&destination)
             } else if command == "vault-request-qr-fixture" {
                 seal_test_host::qr_fixture::write_vault_request_fixture(&destination)
+            } else if command == "vault-pairing-context-qr-fixture" {
+                seal_test_host::qr_fixture::write_vault_pairing_context_fixture(&destination)
             } else {
                 seal_test_host::qr_fixture::write_fixture(&destination)
             }
@@ -235,7 +283,7 @@ fn run() -> Result<()> {
             reprove(base)
         }
         _ => bail!(
-            "usage: seal-test-host <companion-account-vectors <destination.json> | generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-response-transport <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | vault-fixture [destination] | verify-mobile-response <response.cbor> | verify-vault-response <response.cbor> | vault-shared-fixture [destination] | verify-vault-shared-response <response.cbor> | shared-response-qr-fixture <response.cbor> [destination] | verify-shared-response-frames <decoded-frames.json> <response.cbor>>"
+            "usage: seal-test-host <companion-account-vectors <destination.json> | generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | vault-pairing-context-qr-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-response-transport <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | verify-pairing-frames <decoded-frames.json> <pairing.cbor> | verify-pairing-context-frames <decoded-frames.json> <expected-kind9.cbor> | vault-fixture [destination] | verify-mobile-response <response.cbor> | verify-vault-response <response.cbor> | vault-shared-fixture [destination] | verify-vault-shared-response <response.cbor> | shared-response-qr-fixture <response.cbor> [destination] | verify-shared-response-frames <decoded-frames.json> <response.cbor>>"
         ),
     }
 }

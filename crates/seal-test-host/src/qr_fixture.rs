@@ -4,7 +4,10 @@ use std::{fs, path::Path};
 
 use anyhow::{Context, Result, ensure};
 use qrcode::{Color, EcLevel, QrCode, render::svg};
-use seal_protocol::{Message, UrFragmentEncoder};
+use seal_core::native_vault::VaultDraft;
+use seal_protocol::{
+    AccountCapabilities, Message, NetworkId, UrFragmentEncoder, compute_review_context_commitment,
+};
 use serde_json::json;
 
 const REQUEST: &[u8] = include_bytes!("../../../fixtures/ordinary-send/request.cbor");
@@ -25,6 +28,16 @@ pub fn write_fixture(destination: &Path) -> Result<()> {
 
 pub fn write_account_fixture(destination: &Path) -> Result<()> {
     write_message(destination, ACCOUNT, 256, "AccountExport")
+}
+
+/// Generate the same public entropy-zero BIP39 account pairing envelope used
+/// by the protected native-vault policy. This is a frozen synthetic acceptance
+/// oracle, not a producer-seed shortcut or a live-account export.
+pub fn write_vault_pairing_context_fixture(destination: &Path) -> Result<()> {
+    let bytes = synthetic_vault_pairing_context()?;
+    write_message(destination, &bytes, 256, "AccountPairingEnvelopeV1")?;
+    fs::write(destination.join("pairing-context.cbor"), bytes)?;
+    Ok(())
 }
 
 /// Export deterministic public vectors for an independent companion codec.
@@ -135,6 +148,90 @@ pub fn write_shared_response_fixture(destination: &Path, bytes: &[u8]) -> Result
 pub fn verify_shared_response_frames(path: &Path, original: &[u8]) -> Result<()> {
     crate::shared_spend_fixture::verify_response(original)?;
     verify_frames(path, original, 12)
+}
+
+/// Verify the macOS-decoded QR frames against the exact synthetic kind-9
+/// envelope attached by RunnerTests. The protocol decoder validates the base
+/// account and envelope; the explicit checks keep the context binding visible
+/// at this independent host boundary.
+pub fn verify_pairing_frames(path: &Path, original: &[u8]) -> Result<()> {
+    ensure!(
+        !original.is_empty() && original.len() <= seal_protocol::MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES,
+        "pairing envelope exceeds bound"
+    );
+    let message = Message::decode(original).context("decode pairing envelope")?;
+    ensure!(
+        message.encode()? == original,
+        "pairing envelope is not canonical"
+    );
+    let Message::AccountPairingEnvelopeV1(envelope) = &message else {
+        anyhow::bail!("expected kind-9 pairing envelope");
+    };
+    let base = Message::AccountExport(envelope.base_account.clone());
+    let base_bytes = base.encode().context("encode canonical base account")?;
+    ensure!(
+        matches!(Message::decode(&base_bytes)?, Message::AccountExport(_)),
+        "pairing base account is not canonical"
+    );
+    let context = envelope
+        .review_context
+        .as_ref()
+        .context("pairing envelope lacks review context")?;
+    ensure!(
+        context.base_account_commitment == envelope.base_account.account_commitment,
+        "review context is bound to a different base account"
+    );
+    ensure!(
+        compute_review_context_commitment(
+            context.base_account_commitment,
+            &context.canonical_sapling_dfvk,
+            context.capabilities,
+        )? == context.review_context_commitment,
+        "review context commitment differs"
+    );
+    verify_frames(path, original, 6)?;
+    println!(
+        "Verified every native pairing QR frame, exact canonical kind-9 CBOR, base identity and review-context commitment (synthetic host only)."
+    );
+    Ok(())
+}
+
+/// Verify the actual platform-decoded transport against the one known public
+/// protected-vault pairing context. Supplying a different, otherwise valid
+/// kind-9 envelope as the expected value is deliberately rejected.
+pub fn verify_vault_pairing_context_frames(path: &Path, expected: &[u8]) -> Result<()> {
+    let known = synthetic_vault_pairing_context()?;
+    ensure!(
+        expected == known,
+        "expected pairing CBOR differs from the public entropy-zero protected-vault context"
+    );
+    verify_pairing_frames(path, &known)
+}
+
+fn synthetic_vault_pairing_context() -> Result<Vec<u8>> {
+    // BIP39 256-bit entropy zero with an empty passphrase. The final index is
+    // its checksum-bearing 24th word. This fixture controls no funds.
+    let mut words = [0_u16; 24];
+    words[23] = 102;
+    let draft = VaultDraft::restore_for_network(&words, NetworkId::Testnet)
+        .map_err(|_| anyhow::anyhow!("restore public BIP39 vault fixture"))?;
+    let answers: Vec<_> = draft
+        .confirmation_positions()
+        .iter()
+        .map(|position| words[*position as usize])
+        .collect();
+    let material = draft
+        .confirm(&answers)
+        .map_err(|_| anyhow::anyhow!("confirm public BIP39 vault fixture"))?;
+    let mut base = material
+        .account_export()
+        .map_err(|_| anyhow::anyhow!("derive public protected-vault account"))?;
+    base.capabilities =
+        AccountCapabilities::new(base.capabilities.0 | AccountCapabilities::SIGN_SHARED_SPEND_V2)?;
+    let envelope = material
+        .account_pairing_envelope(base, true)
+        .map_err(|_| anyhow::anyhow!("derive public protected-vault pairing context"))?;
+    Ok(Message::AccountPairingEnvelopeV1(Box::new(envelope)).encode()?)
 }
 
 fn write_message(
@@ -297,7 +394,10 @@ fn raster(code: &QrCode) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use seal_protocol::{ReceiveStatus, UrReassembler};
+    use seal_protocol::{
+        AccountPairingEnvelopeV1, ReceiveStatus, ReviewContextCapabilities, SaplingReviewContextV1,
+        UrReassembler,
+    };
     use std::time::Duration;
 
     #[test]
@@ -498,5 +598,101 @@ mod tests {
         assert!(verify_independent_response_frames(&path, original).is_err());
         fs::write(&path, vec![0; 96 * 1024 + 1]).unwrap();
         assert!(verify_independent_response_frames(&path, original).is_err());
+    }
+
+    #[test]
+    fn pairing_frames_require_exact_kind_nine_context_and_complete_transport() {
+        let Message::AccountExport(mut base) = Message::decode(ACCOUNT).unwrap() else {
+            panic!("account fixture")
+        };
+        base.capabilities = AccountCapabilities::new(
+            base.capabilities.0 | AccountCapabilities::SIGN_SHARED_SPEND_V2,
+        )
+        .unwrap();
+        let context = SaplingReviewContextV1::new(
+            base.account_commitment,
+            [0x42; seal_protocol::SAPLING_DFVK_BYTES],
+            ReviewContextCapabilities::new(ReviewContextCapabilities::VERIFY_SAPLING_OUTPUTS_V1)
+                .unwrap(),
+        )
+        .unwrap();
+        let message = Message::AccountPairingEnvelopeV1(Box::new(
+            AccountPairingEnvelopeV1::new(base, Some(context)).unwrap(),
+        ));
+        let original = message.encode().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("frames.json");
+        write_message(directory.path(), &original, 256, "AccountPairingEnvelopeV1").unwrap();
+        verify_pairing_frames(&path, &original).unwrap();
+        assert!(verify_pairing_frames(&path, ACCOUNT).is_err());
+
+        let report: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let mut incomplete = report.clone();
+        incomplete["frames"].as_array_mut().unwrap().pop();
+        fs::write(&path, serde_json::to_vec(&incomplete).unwrap()).unwrap();
+        assert!(verify_pairing_frames(&path, &original).is_err());
+
+        let base_only = Message::AccountPairingEnvelopeV1(Box::new(
+            AccountPairingEnvelopeV1::new(
+                match Message::decode(ACCOUNT).unwrap() {
+                    Message::AccountExport(account) => account,
+                    _ => unreachable!(),
+                },
+                None,
+            )
+            .unwrap(),
+        ))
+        .encode()
+        .unwrap();
+        assert!(verify_pairing_frames(&path, &base_only).is_err());
+    }
+
+    #[test]
+    fn protected_vault_pairing_fixture_rejects_every_other_expected_identity() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("frames.json");
+        write_vault_pairing_context_fixture(directory.path()).unwrap();
+        let expected = fs::read(directory.path().join("pairing-context.cbor")).unwrap();
+        verify_vault_pairing_context_frames(&path, &expected).unwrap();
+
+        let Message::AccountPairingEnvelopeV1(envelope) = Message::decode(&expected).unwrap()
+        else {
+            panic!("kind-9 fixture")
+        };
+        assert_eq!(
+            Message::AccountExport(envelope.base_account.clone())
+                .encode()
+                .unwrap(),
+            {
+                let Message::AccountExport(mut historical) = Message::decode(ACCOUNT).unwrap()
+                else {
+                    panic!("historical account")
+                };
+                historical.capabilities = envelope.base_account.capabilities;
+                Message::AccountExport(historical).encode().unwrap()
+            }
+        );
+        assert!(verify_vault_pairing_context_frames(&path, ACCOUNT).is_err());
+
+        let mut foreign = envelope.as_ref().clone();
+        let context = foreign.review_context.as_mut().unwrap();
+        *context = SaplingReviewContextV1::new(
+            context.base_account_commitment,
+            [0x17; seal_protocol::SAPLING_DFVK_BYTES],
+            context.capabilities,
+        )
+        .unwrap();
+        let foreign = Message::AccountPairingEnvelopeV1(Box::new(foreign))
+            .encode()
+            .unwrap();
+        assert!(verify_vault_pairing_context_frames(&path, &foreign).is_err());
+
+        let report: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let mut incomplete = report.clone();
+        incomplete["frames"].as_array_mut().unwrap().pop();
+        fs::write(&path, serde_json::to_vec(&incomplete).unwrap()).unwrap();
+        assert!(verify_vault_pairing_context_frames(&path, &expected).is_err());
+        fs::write(&path, vec![0; 96 * 1024 + 1]).unwrap();
+        assert!(verify_vault_pairing_context_frames(&path, &expected).is_err());
     }
 }

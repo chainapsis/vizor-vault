@@ -48,6 +48,7 @@ if [[ "$lane" == ios-tests || "$lane" == all ]]; then
   rm -f "$task_root/artifacts/ios-native-vault-verification.json" \
     "$task_root/artifacts/ios-native-recovery/report.json" \
     "$task_root/artifacts/ios-native-scan-verification.json"
+  rm -rf "$task_root/artifacts/ios-native-pairing"
   # Restore Simulator Debug inputs after the separate device Release build lane.
   (cd app && fvm flutter build ios --simulator --debug)
   mkdir -p "$task_root/artifacts"
@@ -58,4 +59,5 @@ if [[ "$lane" == ios-tests || "$lane" == all ]]; then
     CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO -collect-test-diagnostics never -only-testing:RunnerTests \
     -resultBundlePath "$task_test_result" test
   python3 scripts/verify-ios-native-vault.py "$task_test_result"
+  swift scripts/verify-ios-pairing-qr.swift "$task_test_result"
 fi
