@@ -22,6 +22,8 @@ flutter:
     - assets/synthetic/request.cbor
     - assets/artwork/welcome-paper.webp
     - assets/artwork/welcome-night.webp
+    - assets/artwork/home-horizon-paper.webp
+    - assets/artwork/home-horizon-night.webp
   fonts:
     - family: Geist
       fonts:
