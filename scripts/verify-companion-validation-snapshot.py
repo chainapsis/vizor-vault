@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
@@ -14,19 +15,12 @@ import stat
 
 SOURCE = runpy.run_path(str(Path(__file__).with_name("private-companion-source.py")))
 GIT = SOURCE["run_git"]
-PREFIXES = (
-    "crates/seal-core",
-    "crates/seal-protocol",
-    "fixtures/ordinary-send",
-    "fixtures/independent-batch",
-    "fixtures/multiple-recipient",
-)
 PACKAGE_FIELDS = {
     "version": "0.1.0", "edition": "2024", "rust-version": "1.95",
     "publish": False, "license": "MIT OR Apache-2.0",
 }
 PCZT_REVISION = "ad963341be56f5e72ad98d3d042067ab03c08153"
-README = """# Pinned offline transaction validation
+README_TEMPLATE = """# Pinned offline transaction validation
 
 This repository-local snapshot comes from the private PoC revision and source
 files recorded in PROVENANCE.json. Source files and public synthetic vectors
@@ -36,13 +30,50 @@ attribution remain tied to the recorded private repository revision.
 
 The online companion uses validation and canonical protocol APIs only.
 Production dependencies must not enable test-authorization or native-vault,
-and must not depend on seal-test-host. The existing online wallet unifies
+and must not depend on {test_host_package}. The existing online wallet unifies
 PCZT proving/finalization features separately; this is not a signer-only graph.
 
 The private integration verifier compares every listed source/output hash
 and exact file bytes against its pinned PoC assembly. Release attribution
 and distribution acceptance are separate from this development snapshot.
 """
+
+
+@dataclass(frozen=True)
+class SnapshotLayout:
+    prefixes: tuple[str, ...]
+    crate_names: tuple[str, str]
+    vendor_directory: str
+    test_host_package: str
+
+
+LAYOUTS = {
+    "baseline": SnapshotLayout(
+        prefixes=(
+            "crates/seal-core",
+            "crates/seal-protocol",
+            "fixtures/ordinary-send",
+            "fixtures/independent-batch",
+            "fixtures/multiple-recipient",
+        ),
+        crate_names=("seal-core", "seal-protocol"),
+        vendor_directory="seal",
+        test_host_package="seal-test-host",
+    ),
+    "advanced": SnapshotLayout(
+        prefixes=(
+            "crates/haze-core",
+            "crates/haze-protocol",
+            "fixtures/ordinary-send",
+            "fixtures/independent-batch",
+            "fixtures/multiple-recipient",
+            "fixtures/native-vault-mixed-pool",
+        ),
+        crate_names=("haze-core", "haze-protocol"),
+        vendor_directory="haze",
+        test_host_package="haze-test-host",
+    ),
+}
 
 
 class SnapshotError(RuntimeError):
@@ -53,7 +84,17 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def expected_snapshot(poc: Path, revision: str) -> tuple[dict, dict[str, bytes]]:
+def snapshot_layout(name: str) -> SnapshotLayout:
+    try:
+        return LAYOUTS[name]
+    except (KeyError, TypeError) as error:
+        raise SnapshotError("The snapshot layout is not supported.") from error
+
+
+def expected_snapshot(
+    poc: Path, revision: str, *, layout: str = "baseline",
+) -> tuple[dict, dict[str, bytes]]:
+    profile = snapshot_layout(layout)
     if re.fullmatch(r"[a-f0-9]{40}", revision) is None:
         raise SnapshotError("The snapshot requires an exact PoC revision.")
     tree = GIT(["rev-parse", revision + "^{tree}"], cwd=poc).stdout.strip()
@@ -67,9 +108,13 @@ def expected_snapshot(poc: Path, revision: str) -> tuple[dict, dict[str, bytes]]
         literal = str(value).lower() if isinstance(value, bool) else json.dumps(value)
         if not re.search(rf"(?m)^{re.escape(key)} = {re.escape(literal)}$", package_section.group(1)):
             raise SnapshotError("The canonical package fields have changed.")
-    paths = GIT(["ls-tree", "-r", "--name-only", revision, "--", *PREFIXES], cwd=poc).stdout.splitlines()
-    if not paths or not all(prefix + "/Cargo.toml" in paths for prefix in PREFIXES[:2]) or not all(
-        any(name.startswith(prefix + "/") for name in paths) for prefix in PREFIXES[2:]
+    paths = GIT([
+        "ls-tree", "-r", "--name-only", revision, "--", *profile.prefixes,
+    ], cwd=poc).stdout.splitlines()
+    if not paths or not all(
+        prefix + "/Cargo.toml" in paths for prefix in profile.prefixes[:2]
+    ) or not all(
+        any(name.startswith(prefix + "/") for name in paths) for prefix in profile.prefixes[2:]
     ):
         raise SnapshotError("The canonical validation crates are incomplete.")
     files = {}
@@ -104,17 +149,22 @@ def expected_snapshot(poc: Path, revision: str) -> tuple[dict, dict[str, bytes]]
         "declared_license": "MIT OR Apache-2.0", "package_fields": PACKAGE_FIELDS, "files": records,
     }
     files["PROVENANCE.json"] = (json.dumps(provenance, indent=2, sort_keys=True) + "\n").encode()
-    files["README.md"] = README.encode()
+    files["README.md"] = README_TEMPLATE.format(
+        test_host_package=profile.test_host_package,
+    ).encode()
     return provenance, files
 
 
-def verify_sources(poc: Path, companion: Path, revision: str) -> dict:
+def verify_sources(
+    poc: Path, companion: Path, revision: str, *, layout: str = "baseline",
+) -> dict:
+    profile = snapshot_layout(layout)
     try:
         SOURCE["reject_symlink_components"](companion)
     except SOURCE["SourceError"] as error:
         raise SnapshotError("The companion path contains a symlink.") from error
-    provenance, expected = expected_snapshot(poc, revision)
-    destination = companion / "rust/vendor/seal"
+    provenance, expected = expected_snapshot(poc, revision, layout=layout)
+    destination = companion / "rust/vendor" / profile.vendor_directory
     for parent in (companion / "rust", companion / "rust/vendor", destination):
         if parent.is_symlink() or not parent.is_dir():
             raise SnapshotError("The companion snapshot is not an ordinary directory.")
@@ -137,9 +187,12 @@ def verify_sources(poc: Path, companion: Path, revision: str) -> dict:
     }
 
 
-def verify_graph(metadata: dict, companion: Path) -> dict:
+def verify_graph(metadata: dict, companion: Path, *, layout: str = "baseline") -> dict:
+    profile = snapshot_layout(layout)
     packages = metadata["packages"]
-    if any(package["name"] in {"seal-test-host", "seal-mobile"} for package in packages):
+    if any(package["name"] in {
+        "haze-test-host", "haze-mobile", "seal-test-host", "seal-mobile",
+    } for package in packages):
         raise SnapshotError("A signer or fixture-only service entered the companion graph.")
     nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
     root_id = metadata["resolve"]["root"]
@@ -157,12 +210,14 @@ def verify_graph(metadata: dict, companion: Path) -> dict:
         raise SnapshotError("The companion workspace resolver differs from the pinned contract.")
     members = {root_id}
     features = {}
-    for name in ("seal-core", "seal-protocol"):
+    for name in profile.crate_names:
         matches = [package for package in packages if package["name"] == name]
         if len(matches) != 1:
             raise SnapshotError("The companion validation crate is missing or duplicated.")
         package = matches[0]
-        expected_path = companion / "rust/vendor/seal/crates" / name / "Cargo.toml"
+        expected_path = (
+            companion / "rust/vendor" / profile.vendor_directory / "crates" / name / "Cargo.toml"
+        )
         if Path(package["manifest_path"]) != expected_path or package["version"] != "0.1.0":
             raise SnapshotError("The companion validation crate resolves outside its pinned snapshot.")
         members.add(package["id"])
@@ -211,9 +266,16 @@ def main() -> None:
     parser.add_argument("--companion", required=True, type=Path)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--metadata", required=True, type=Path)
+    parser.add_argument("--layout", choices=tuple(LAYOUTS), default="baseline")
     arguments = parser.parse_args()
-    receipt = verify_sources(arguments.poc.absolute(), arguments.companion.absolute(), arguments.revision)
-    receipt.update(verify_graph(json.loads(arguments.metadata.read_text()), arguments.companion.absolute()))
+    receipt = verify_sources(
+        arguments.poc.absolute(), arguments.companion.absolute(), arguments.revision,
+        layout=arguments.layout,
+    )
+    receipt.update(verify_graph(
+        json.loads(arguments.metadata.read_text()), arguments.companion.absolute(),
+        layout=arguments.layout,
+    ))
     print(json.dumps(receipt, indent=2, sort_keys=True))
 
 

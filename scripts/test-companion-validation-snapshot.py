@@ -31,7 +31,7 @@ class SnapshotTests(unittest.TestCase):
             for key, value in fields.items()
         )
         (self.poc / "Cargo.toml").write_text(root_manifest)
-        for name in ["seal-core", "seal-protocol"]:
+        for name in ["seal-core", "seal-protocol", "haze-core", "haze-protocol"]:
             crate = self.poc / "crates" / name
             (crate / "src").mkdir(parents=True)
             (crate / "Cargo.toml").write_text(
@@ -47,45 +47,60 @@ class SnapshotTests(unittest.TestCase):
         multiple_fixture = self.poc / "fixtures/multiple-recipient/signer-view.pczt"
         multiple_fixture.parent.mkdir(parents=True)
         multiple_fixture.write_bytes(b"public multiple-recipient bytes\x00\xff")
+        mixed_pool_fixture = self.poc / "fixtures/native-vault-mixed-pool/request.cbor"
+        mixed_pool_fixture.parent.mkdir(parents=True)
+        mixed_pool_fixture.write_bytes(b"public mixed-pool bytes\x00\xff")
         GIT(["add", "."], cwd=self.poc)
         GIT(["commit", "-qm", "test: create synthetic snapshot source"], cwd=self.poc)
         self.revision = GIT(["rev-parse", "HEAD"], cwd=self.poc).stdout.strip()
-        self.companion = self.root / "companion"
-        self.snapshot = self.companion / "rust/vendor/seal"
-        self.provenance, expected = API["expected_snapshot"](self.poc, self.revision)
+        self.companion, self.snapshot, self.provenance = self.make_companion(
+            "baseline", "companion",
+        )
+
+    def make_companion(self, layout, directory):
+        companion = self.root / directory
+        profile = API["snapshot_layout"](layout)
+        snapshot = companion / "rust/vendor" / profile.vendor_directory
+        provenance, expected = API["expected_snapshot"](
+            self.poc, self.revision, layout=layout,
+        )
         for name, data in expected.items():
-            path = self.snapshot / name
+            path = snapshot / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
-        (self.companion / "rust/Cargo.toml").write_text(
+        (companion / "rust/Cargo.toml").write_text(
             '[workspace]\nresolver = "2"\n\n[package]\nname = "rust_lib_zcash_wallet"\n'
         )
+        return companion, snapshot, provenance
 
     def verify(self):
         return API["verify_sources"](self.poc, self.companion, self.revision)
 
-    def graph(self):
+    def graph(self, *, layout="baseline", companion=None, snapshot=None):
+        companion = companion or self.companion
+        snapshot = snapshot or self.snapshot
+        profile = API["snapshot_layout"](layout)
         packages = [{"name": "rust_lib_zcash_wallet", "id": "root", "features": {},
-                     "manifest_path": str(self.companion / "rust/Cargo.toml"), "dependencies": []}]
+                     "manifest_path": str(companion / "rust/Cargo.toml"), "dependencies": []}]
         nodes = [{"id": "root", "features": [], "deps": []}]
-        for name in ["seal-core", "seal-protocol"]:
+        for name in profile.crate_names:
             packages.append({"name": name, "id": name, "version": "0.1.0", "manifest_path": str(
-                self.snapshot / "crates" / name / "Cargo.toml"
+                snapshot / "crates" / name / "Cargo.toml"
             )})
             nodes.append({"id": name, "features": [], "deps": []})
             nodes[0]["deps"].append({"pkg": name, "dep_kinds": [{"kind": None, "target": None}]})
             packages[0]["dependencies"].append({
                 "name": name, "kind": None, "target": None, "rename": None, "optional": False,
                 "source": None, "uses_default_features": False, "features": [],
-                "path": str(self.snapshot / "crates" / name),
+                "path": str(snapshot / "crates" / name),
             })
         revision = API["PCZT_REVISION"]
         packages.append({"name": "zakura-pczt", "id": "pczt", "version": "0.1.0-rc4",
                          "source": f"git+https://github.com/zakura-core/wallet-libraries?rev={revision}#{revision}"})
         nodes.append({"id": "pczt", "features": ["signer", "prover"], "deps": []})
         return {"packages": packages, "resolve": {"root": "root", "nodes": nodes},
-                "workspace_root": str(self.companion / "rust"),
-                "workspace_members": ["root", "seal-core", "seal-protocol"], "workspace_default_members": ["root"]}
+                "workspace_root": str(companion / "rust"),
+                "workspace_members": ["root", *profile.crate_names], "workspace_default_members": ["root"]}
 
     def test_exact_source_and_standalone_manifest_pass(self):
         result = self.verify()
@@ -101,8 +116,46 @@ class SnapshotTests(unittest.TestCase):
         manifest = (self.snapshot / "crates/seal-core/Cargo.toml").read_text()
         self.assertIn('rust-version = "1.95"', manifest)
         self.assertNotIn(".workspace", manifest)
+        self.assertIn("must not depend on seal-test-host", (self.snapshot / "README.md").read_text())
         self.assertEqual(API["verify_graph"](self.graph(), self.companion)["validation_features"],
                          {"seal-core": [], "seal-protocol": []})
+
+    def test_advanced_layout_is_explicit_and_includes_mixed_pool_family(self):
+        companion, snapshot, _ = self.make_companion("advanced", "advanced-companion")
+        result = API["verify_sources"](
+            self.poc, companion, self.revision, layout="advanced",
+        )
+        self.assertEqual(result["file_count"], 8)
+        self.assertEqual(
+            {
+                "fixtures/ordinary-send/signer-view.pczt",
+                "fixtures/independent-batch/request.cbor",
+                "fixtures/multiple-recipient/signer-view.pczt",
+                "fixtures/native-vault-mixed-pool/request.cbor",
+            },
+            {name for name in result["source_files"] if name.startswith("fixtures/")},
+        )
+        manifest = (snapshot / "crates/haze-core/Cargo.toml").read_text()
+        self.assertIn('rust-version = "1.95"', manifest)
+        self.assertNotIn(".workspace", manifest)
+        self.assertIn("must not depend on haze-test-host", (snapshot / "README.md").read_text())
+        metadata = self.graph(layout="advanced", companion=companion, snapshot=snapshot)
+        self.assertEqual(
+            API["verify_graph"](metadata, companion, layout="advanced")["validation_features"],
+            {"haze-core": [], "haze-protocol": []},
+        )
+        mixed_pool = snapshot / "fixtures/native-vault-mixed-pool/request.cbor"
+        original = mixed_pool.read_bytes()
+        mixed_pool.write_bytes(original + b"tampered")
+        with self.assertRaises(ERROR):
+            API["verify_sources"](
+                self.poc, companion, self.revision, layout="advanced",
+            )
+        mixed_pool.write_bytes(original)
+        with self.assertRaises(ERROR):
+            API["verify_sources"](self.poc, companion, self.revision)
+        with self.assertRaises(ERROR):
+            API["verify_graph"](metadata, companion)
 
     def test_later_worktree_edits_cannot_change_pinned_source(self):
         (self.poc / "crates/seal-core/src/lib.rs").write_text("uncommitted later edit\n")
@@ -116,6 +169,26 @@ class SnapshotTests(unittest.TestCase):
         revision = GIT(["rev-parse", "HEAD"], cwd=self.poc).stdout.strip()
         with self.assertRaises(ERROR):
             API["expected_snapshot"](self.poc, revision)
+
+    def test_advanced_mixed_pool_family_must_exist_in_the_revision(self):
+        fixture = self.poc / "fixtures/native-vault-mixed-pool/request.cbor"
+        fixture.unlink()
+        GIT(["add", "."], cwd=self.poc)
+        GIT(["commit", "-qm", "test: remove advanced fixture family"], cwd=self.poc)
+        revision = GIT(["rev-parse", "HEAD"], cwd=self.poc).stdout.strip()
+        API["expected_snapshot"](self.poc, revision)
+        with self.assertRaises(ERROR):
+            API["expected_snapshot"](self.poc, revision, layout="advanced")
+
+    def test_snapshot_layout_must_be_explicitly_supported(self):
+        with self.assertRaises(ERROR):
+            API["expected_snapshot"](self.poc, self.revision, layout="automatic")
+        with self.assertRaises(ERROR):
+            API["verify_sources"](
+                self.poc, self.companion, self.revision, layout="automatic",
+            )
+        with self.assertRaises(ERROR):
+            API["verify_graph"](self.graph(), self.companion, layout="automatic")
 
     def test_modified_source_or_provenance_is_rejected(self):
         for name in [
@@ -242,9 +315,10 @@ class SnapshotTests(unittest.TestCase):
         wrong_source = copy.deepcopy(base)
         wrong_source["packages"][-1]["source"] = "registry+https://github.com/rust-lang/crates.io-index"
         variants.append(wrong_source)
-        fixture = copy.deepcopy(base)
-        fixture["packages"].append({"name": "seal-test-host", "id": "fixture"})
-        variants.append(fixture)
+        for name in ["haze-test-host", "haze-mobile", "seal-test-host", "seal-mobile"]:
+            fixture = copy.deepcopy(base)
+            fixture["packages"].append({"name": name, "id": "fixture"})
+            variants.append(fixture)
         for index, metadata in enumerate(variants):
             with self.subTest(variant=index), self.assertRaises(ERROR):
                 API["verify_graph"](metadata, self.companion)
