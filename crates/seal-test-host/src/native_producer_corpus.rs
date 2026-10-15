@@ -54,6 +54,7 @@ pub enum NativeCorpusCase {
 
 #[derive(Clone, Copy)]
 struct CorpusBytes {
+    source_manifest: &'static [u8],
     pairing: &'static [u8],
     compact: &'static [u8],
     original: &'static [u8],
@@ -68,6 +69,11 @@ struct CorpusBytes {
 macro_rules! corpus {
     ($case:literal) => {{
         CorpusBytes {
+            source_manifest: include_bytes!(concat!(
+                "../../../fixtures/native-producer-roundtrip/",
+                $case,
+                "/manifest.json"
+            )),
             pairing: include_bytes!(concat!(
                 "../../../fixtures/native-producer-roundtrip/",
                 $case,
@@ -173,6 +179,9 @@ impl NativeCorpusCase {
 
     pub fn pairing_bytes(self) -> &'static [u8] {
         self.bytes().pairing
+    }
+    pub fn source_manifest(self) -> &'static [u8] {
+        self.bytes().source_manifest
     }
     pub fn compact_pczt(self) -> &'static [u8] {
         self.bytes().compact

@@ -64,4 +64,5 @@ pub mod signed_fixture;
 
 pub mod qr_fixture;
 pub mod receive_fixture;
+pub(crate) mod schema2_review;
 pub mod vault_fixture;

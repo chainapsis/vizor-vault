@@ -17,6 +17,9 @@ const VAULT_REQUEST: &[u8] = include_bytes!("../../../fixtures/native-vault/requ
 const MAX_FRAGMENT_DATA_BYTES: usize = 250;
 const SCALE: usize = 4;
 const QUIET: usize = 4;
+const NATIVE_CORPUS_INDEX_SHA256: &str =
+    "ee49d62bea190d15bbb15210236738b61c6124daa697d896edd9a98819aad9ac";
+const NATIVE_CORPUS_PRODUCER_COMMIT: &str = "23e97e5702a9c94ee0228c20264e1ce0c0ead503";
 
 pub fn write_fixture(destination: &Path) -> Result<()> {
     write_message(
@@ -137,29 +140,7 @@ pub fn write_native_producer_response_fixture(
 ) -> Result<()> {
     crate::native_producer_spend_fixture::verify_response(profile, bytes)?;
     write_message(destination, bytes, 400, "NativeProducerSigningResponse")?;
-    let message = Message::decode(bytes)?;
-    let mut encoder = UrFragmentEncoder::new(&message, 400)?;
-    let count = encoder.fragment_count();
-    ensure!(count <= 12, "native producer response exceeds frame bound");
-    let frames = (0..count)
-        .map(|index| {
-            let fragment = encoder.next_fragment()?;
-            let code = QrCode::with_error_correction_level(fragment.as_bytes(), EcLevel::M)?;
-            let size = code.width();
-            ensure!(size <= 117, "native producer response exceeds matrix bound");
-            let modules: String = code
-                .into_colors()
-                .into_iter()
-                .map(|color| if color == Color::Dark { '1' } else { '0' })
-                .collect();
-            Ok(json!({"index": index, "count": count, "size": size, "modules": modules}))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    fs::write(
-        destination.join("expected-matrices.json"),
-        serde_json::to_vec_pretty(&json!({"version": 1, "frames": frames}))?,
-    )?;
-    Ok(())
+    write_response_matrices(destination, bytes, "native producer response")
 }
 
 pub fn verify_native_producer_response_frames(
@@ -169,6 +150,108 @@ pub fn verify_native_producer_response_frames(
 ) -> Result<()> {
     crate::native_producer_spend_fixture::verify_response(profile, original)?;
     verify_frames(path, original, 12)
+}
+
+/// Write immutable pairing/request inputs and the independently derived
+/// schema-2 review for one native producer corpus case. This host fixture does
+/// not authenticate, sign, prove, or finalize a transaction.
+pub fn write_native_corpus_request_fixture(
+    destination: &Path,
+    case: crate::native_producer_corpus::NativeCorpusCase,
+) -> Result<()> {
+    let fixture = crate::native_producer_corpus::validate_case(case)?;
+    let review = crate::schema2_review::encode(
+        fixture.validated.review(),
+        fixture.validated.review_hash().as_bytes(),
+    )?;
+    let pairing = case.pairing_bytes();
+    let request = case.request_bytes();
+    let source_manifest = case.source_manifest();
+    create_fresh_directory(destination)?;
+    fs::write(destination.join("source-manifest.json"), source_manifest)?;
+    fs::write(destination.join("account-pairing.cbor"), pairing)?;
+    fs::write(destination.join("request.cbor"), request)?;
+    fs::write(destination.join("expected-review.json"), &review)?;
+    write_message(
+        &destination.join("pairing-qr"),
+        pairing,
+        256,
+        "AccountPairingEnvelopeV1",
+    )?;
+    write_message(
+        &destination.join("request-qr"),
+        request,
+        MAX_FRAGMENT_DATA_BYTES,
+        "NativeCorpusSigningRequest",
+    )?;
+    let request_kind = match fixture.request {
+        crate::native_producer_corpus::NativeCorpusRequest::Legacy(_) => "signing_request",
+        crate::native_producer_corpus::NativeCorpusRequest::Context(_) => "context_signing_request",
+    };
+    let response_kind = match request_kind {
+        "signing_request" => "signing_response",
+        _ => "context_signing_response",
+    };
+    fs::write(
+        destination.join("manifest.json"),
+        serde_json::to_vec_pretty(&json!({
+            "schema": "vizor.native-corpus-ui-fixture.v1",
+            "case": case.label(),
+            "network": network(case.network()),
+            "source": {
+                "producer_commit": NATIVE_CORPUS_PRODUCER_COMMIT,
+                "corpus_index_sha256": NATIVE_CORPUS_INDEX_SHA256,
+            },
+            "pairing": file_commitment(pairing),
+            "request": file_commitment(request),
+            "expected_review": file_commitment(&review),
+            "source_manifest": file_commitment(source_manifest),
+            "request_message_kind": request_kind,
+            "expected_response_message_kind": response_kind,
+            "proof_or_finalization_verified": false,
+        }))?,
+    )?;
+    Ok(())
+}
+
+/// Verify a fresh response against the retained original PCZT, then write the
+/// canonical native display frames and exact QR matrices used by app tests.
+pub fn write_native_corpus_response_fixture(
+    destination: &Path,
+    case: crate::native_producer_corpus::NativeCorpusCase,
+    response: &[u8],
+) -> Result<()> {
+    let signature_count = crate::native_producer_corpus::verify_case_response(case, response)?;
+    create_fresh_directory(destination)?;
+    fs::write(destination.join("response.cbor"), response)?;
+    let qr = destination.join("response-qr");
+    write_message(&qr, response, 400, "NativeCorpusSigningResponse")?;
+    write_response_matrices(&qr, response, "native corpus response")?;
+    fs::write(
+        destination.join("manifest.json"),
+        serde_json::to_vec_pretty(&json!({
+            "schema": "vizor.native-corpus-response-fixture.v1",
+            "case": case.label(),
+            "network": network(case.network()),
+            "source": {
+                "producer_commit": NATIVE_CORPUS_PRODUCER_COMMIT,
+                "corpus_index_sha256": NATIVE_CORPUS_INDEX_SHA256,
+            },
+            "response": file_commitment(response),
+            "signature_count": signature_count,
+            "proof_or_finalization_verified": false,
+        }))?,
+    )?;
+    Ok(())
+}
+
+pub fn verify_native_corpus_response_frames(
+    path: &Path,
+    case: crate::native_producer_corpus::NativeCorpusCase,
+    response: &[u8],
+) -> Result<()> {
+    crate::native_producer_corpus::verify_case_response(case, response)?;
+    verify_frames(path, response, 12)
 }
 
 pub fn write_response_fixture(destination: &Path, bytes: &[u8]) -> Result<()> {
@@ -186,16 +269,20 @@ pub fn write_response_fixture(destination: &Path, bytes: &[u8]) -> Result<()> {
 pub fn write_shared_response_fixture(destination: &Path, bytes: &[u8]) -> Result<()> {
     crate::shared_spend_fixture::verify_response(bytes)?;
     write_message(destination, bytes, 400, "SigningResponse")?;
+    write_response_matrices(destination, bytes, "shared response")
+}
+
+fn write_response_matrices(destination: &Path, bytes: &[u8], label: &str) -> Result<()> {
     let message = Message::decode(bytes)?;
     let mut encoder = UrFragmentEncoder::new(&message, 400)?;
     let count = encoder.fragment_count();
-    ensure!(count <= 12, "shared response exceeds native frame bound");
+    ensure!(count <= 12, "{label} exceeds native frame bound");
     let frames = (0..count)
         .map(|index| {
             let fragment = encoder.next_fragment()?;
             let code = QrCode::with_error_correction_level(fragment.as_bytes(), EcLevel::M)?;
             let size = code.width();
-            ensure!(size <= 117, "shared response exceeds native matrix bound");
+            ensure!(size <= 117, "{label} exceeds native matrix bound");
             let modules: String = code
                 .into_colors()
                 .into_iter()
@@ -349,6 +436,30 @@ fn ensure_same_account_identity(
         "compiled export differs from the historical account outside capabilities"
     );
     Ok(())
+}
+
+fn create_fresh_directory(destination: &Path) -> Result<()> {
+    ensure!(
+        !destination.exists(),
+        "destination already exists: {}",
+        destination.display()
+    );
+    fs::create_dir_all(destination)?;
+    Ok(())
+}
+
+fn file_commitment(bytes: &[u8]) -> serde_json::Value {
+    json!({
+        "bytes": bytes.len(),
+        "sha256": hex::encode(crate::fixture::sha256(bytes)),
+    })
+}
+
+fn network(value: NetworkId) -> &'static str {
+    match value {
+        NetworkId::Mainnet => "mainnet",
+        NetworkId::Testnet => "testnet",
+    }
 }
 
 fn write_message(
@@ -517,6 +628,32 @@ mod tests {
     };
     use std::time::Duration;
 
+    const REVIEW_KEYS: [&str; 23] = [
+        "account_commitment",
+        "action_counts",
+        "consensus_branch_id",
+        "conventional_fee_zat",
+        "effect_hash",
+        "expiry_height",
+        "external_debit_zat",
+        "external_payment_zat",
+        "fee_overpay_zat",
+        "fee_zat",
+        "inputs",
+        "network",
+        "outputs",
+        "pool_balances",
+        "request_digest",
+        "request_id",
+        "required_signatures",
+        "resource_usage",
+        "review_hash",
+        "schema_version",
+        "scope",
+        "shielded_sighash",
+        "transaction_version",
+    ];
+
     #[test]
     fn companion_account_vectors_reproduce_both_public_accounts() {
         let directory = tempfile::tempdir().unwrap();
@@ -573,6 +710,131 @@ mod tests {
                 assert_eq!(recovered.as_deref(), Some(original));
             }
         }
+    }
+
+    #[test]
+    fn native_corpus_request_fixtures_cover_all_eight_exact_inputs_and_reviews() {
+        use crate::native_producer_corpus::{NativeCorpusCase, validate_case};
+
+        let root = tempfile::tempdir().unwrap();
+        for case in NativeCorpusCase::ALL {
+            let destination = root.path().join(case.label());
+            write_native_corpus_request_fixture(&destination, case)
+                .unwrap_or_else(|error| panic!("{}: {error:#}", case.label()));
+            assert_eq!(
+                fs::read(destination.join("account-pairing.cbor")).unwrap(),
+                case.pairing_bytes()
+            );
+            assert_eq!(
+                fs::read(destination.join("request.cbor")).unwrap(),
+                case.request_bytes()
+            );
+            assert_eq!(
+                fs::read(destination.join("source-manifest.json")).unwrap(),
+                case.source_manifest()
+            );
+            verify_pairing_frames(
+                &destination.join("pairing-qr/frames.json"),
+                case.pairing_bytes(),
+            )
+            .unwrap();
+            verify_frames(
+                &destination.join("request-qr/frames.json"),
+                case.request_bytes(),
+                128,
+            )
+            .unwrap();
+
+            let review_bytes = fs::read(destination.join("expected-review.json")).unwrap();
+            assert!(review_bytes.len() <= 128 * 1024);
+            let review: serde_json::Value = serde_json::from_slice(&review_bytes).unwrap();
+            let keys = review
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>();
+            assert_eq!(keys, REVIEW_KEYS);
+            let validated = validate_case(case).unwrap();
+            assert_eq!(review["schema_version"], 2);
+            assert_eq!(review["network"], network(case.network()));
+            assert_eq!(
+                review["review_hash"],
+                hex::encode(validated.validated.review_hash().as_bytes())
+            );
+            assert_eq!(review["scope"], json!({"kind": "single"}));
+
+            let manifest: serde_json::Value =
+                serde_json::from_slice(&fs::read(destination.join("manifest.json")).unwrap())
+                    .unwrap();
+            assert_eq!(manifest["case"], case.label());
+            assert_eq!(manifest["network"], network(case.network()));
+            assert_eq!(
+                manifest["source"]["producer_commit"],
+                NATIVE_CORPUS_PRODUCER_COMMIT
+            );
+            assert_eq!(
+                manifest["source"]["corpus_index_sha256"],
+                NATIVE_CORPUS_INDEX_SHA256
+            );
+            assert_eq!(manifest["proof_or_finalization_verified"], false);
+            assert!(write_native_corpus_request_fixture(&destination, case).is_err());
+        }
+    }
+
+    #[test]
+    fn native_corpus_response_fixtures_verify_authorization_and_exact_transport() {
+        use crate::native_producer_corpus::NativeCorpusCase;
+
+        let root = tempfile::tempdir().unwrap();
+        for case in NativeCorpusCase::ALL {
+            let destination = root.path().join(case.label());
+            write_native_corpus_response_fixture(&destination, case, case.response_bytes())
+                .unwrap_or_else(|error| panic!("{}: {error:#}", case.label()));
+            assert_eq!(
+                fs::read(destination.join("response.cbor")).unwrap(),
+                case.response_bytes()
+            );
+            let frames = destination.join("response-qr/frames.json");
+            verify_native_corpus_response_frames(&frames, case, case.response_bytes()).unwrap();
+            let matrices: serde_json::Value = serde_json::from_slice(
+                &fs::read(destination.join("response-qr/expected-matrices.json")).unwrap(),
+            )
+            .unwrap();
+            let entries = matrices["frames"].as_array().unwrap();
+            assert!(!entries.is_empty() && entries.len() <= 12);
+            for (index, entry) in entries.iter().enumerate() {
+                let size = entry["size"].as_u64().unwrap() as usize;
+                assert!(size <= 117);
+                assert_eq!(entry["index"], index);
+                assert_eq!(entry["count"], entries.len());
+                let modules = entry["modules"].as_str().unwrap();
+                assert_eq!(modules.len(), size * size);
+                assert!(modules.bytes().all(|byte| matches!(byte, b'0' | b'1')));
+            }
+            assert!(
+                write_native_corpus_response_fixture(&destination, case, case.response_bytes())
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn native_corpus_response_transport_rejects_case_substitution() {
+        use crate::native_producer_corpus::NativeCorpusCase;
+
+        let case = NativeCorpusCase::MainnetOrdinary;
+        let directory = tempfile::tempdir().unwrap();
+        let destination = directory.path().join("response");
+        write_native_corpus_response_fixture(&destination, case, case.response_bytes()).unwrap();
+        assert!(
+            verify_native_corpus_response_frames(
+                &destination.join("response-qr/frames.json"),
+                NativeCorpusCase::MainnetSelfPayment,
+                case.response_bytes(),
+            )
+            .is_err()
+        );
     }
 
     #[test]
