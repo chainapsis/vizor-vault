@@ -148,6 +148,8 @@ class StorageScreen extends StatelessWidget {
     final loading =
         controller.stage == AppStage.loading || controller.inventoryBusy;
     final problem = controller.storageProblem;
+    final authenticationRequired =
+        problem.kind == VaultProblemKind.authenticationRequired;
     return Scaffold(
       body: SafeArea(
         child: HazePage(
@@ -181,14 +183,21 @@ class StorageScreen extends StatelessWidget {
                   if (loading)
                     const CircularProgressIndicator()
                   else ...[
-                    if (problem.canInspect)
+                    if (problem.canInspect && !authenticationRequired)
                       OutlinedButton(
                         onPressed: controller.canOpenRecoveryGuide
                             ? controller.openRecoveryGuide
                             : null,
                         child: const Text('Review recovery steps'),
                       ),
-                    if (controller.canOpenRetirement) ...[
+                    if (authenticationRequired &&
+                        controller.canOpenRecoveryGuide)
+                      TextButton(
+                        onPressed: controller.openRecoveryGuide,
+                        child: const Text('Trouble unlocking?'),
+                      ),
+                    if (!authenticationRequired &&
+                        controller.canOpenRetirement) ...[
                       const SizedBox(height: 24),
                       _RemoveWalletButton(onPressed: controller.openRetirement),
                     ],
@@ -209,7 +218,7 @@ class StorageScreen extends StatelessWidget {
                           ? null
                           : controller.inspectStorage,
                       child: Text(
-                        problem.kind == VaultProblemKind.authenticationRequired
+                        authenticationRequired
                             ? 'Unlock vault'
                             : 'Inspect storage again',
                       ),

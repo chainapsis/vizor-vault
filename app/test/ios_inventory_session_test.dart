@@ -63,14 +63,13 @@ void main() {
 
   Future<void> unlock() async {
     await app.refreshInventory();
-    expect(app.stage, AppStage.storageBlocked);
-    expect(app.hasLockedVault, isFalse);
-    await app.inspectStorage();
     expect(app.stage, AppStage.shell);
     expect(app.hasLockedVault, isTrue);
+    expect(vault.inspections, 1);
+    expect(vault.authenticatedInspections, 1);
   }
 
-  test('returning from basic routes reuses verified public metadata', () async {
+  test('returning from basic routes reuses the verified entry session', () async {
     await unlock();
     app.openAccountReveal();
     await app.closeAccountReveal();
@@ -120,7 +119,7 @@ void main() {
   );
 
   test(
-    'temporary inactivity preserves metadata but actual background clears it',
+    'temporary inactivity preserves the entry session but background reauthenticates',
     () async {
       await unlock();
       app.onLifecycle(AppLifecycleState.inactive);
@@ -128,17 +127,93 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(app.stage, AppStage.shell);
       expect(vault.inspections, 1);
+      expect(vault.authenticatedInspections, 1);
       app.onLifecycle(AppLifecycleState.hidden);
       app.onLifecycle(AppLifecycleState.paused);
       app.onLifecycle(AppLifecycleState.resumed);
       await Future<void>.delayed(Duration.zero);
       expect(vault.inspections, 2);
+      expect(app.stage, AppStage.shell);
+      expect(app.hasLockedVault, isTrue);
+      expect(vault.authenticatedInspections, 2);
+    },
+  );
+
+  test(
+    'automatic entry denial stays locked until an explicit retry succeeds',
+    () async {
+      var attempts = 0;
+      vault.onInspect = () async {
+        attempts++;
+        if (attempts == 1) throw const NativeFailure('vault_denied');
+        return VaultInventory.fromNative({
+          'version': 1,
+          'state': 'locked',
+          'profile': 'ios-keychain-user-presence',
+        });
+      };
+
+      await app.refreshInventory();
       expect(app.stage, AppStage.storageBlocked);
       expect(app.hasLockedVault, isFalse);
-      expect(app.storageProblem.title, 'Vault locked');
+      expect(app.requiresInventoryAuthentication, isTrue);
+      expect(vault.inspections, 1);
+      expect(vault.authenticatedInspections, 1);
+      await Future<void>.delayed(Duration.zero);
+      expect(vault.authenticatedInspections, 1);
+
       await app.inspectStorage();
       expect(app.stage, AppStage.shell);
+      expect(app.hasLockedVault, isTrue);
+      expect(app.requiresInventoryAuthentication, isFalse);
+      expect(vault.inspections, 1);
       expect(vault.authenticatedInspections, 2);
+    },
+  );
+
+  test(
+    'background discards stale authentication before a fresh entry succeeds',
+    () async {
+      final first = Completer<VaultInventory>();
+      final second = Completer<VaultInventory>();
+      var attempts = 0;
+      vault.onInspect = () => ++attempts == 1 ? first.future : second.future;
+
+      final initial = app.refreshInventory();
+      await Future<void>.delayed(Duration.zero);
+      expect(app.stage, AppStage.storageBlocked);
+      expect(vault.authenticatedInspections, 1);
+
+      app.onLifecycle(AppLifecycleState.paused);
+      first.complete(
+        VaultInventory.fromNative({
+          'version': 1,
+          'state': 'locked',
+          'profile': 'ios-keychain-user-presence',
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(app.stage, AppStage.storageBlocked);
+      expect(app.hasLockedVault, isFalse);
+
+      app.onLifecycle(AppLifecycleState.resumed);
+      await initial;
+      await Future<void>.delayed(Duration.zero);
+      expect(vault.inspections, 2);
+      expect(vault.authenticatedInspections, 2);
+      expect(app.stage, AppStage.storageBlocked);
+      expect(app.hasLockedVault, isFalse);
+
+      second.complete(
+        VaultInventory.fromNative({
+          'version': 1,
+          'state': 'locked',
+          'profile': 'ios-keychain-user-presence',
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(app.stage, AppStage.shell);
+      expect(app.hasLockedVault, isTrue);
     },
   );
 

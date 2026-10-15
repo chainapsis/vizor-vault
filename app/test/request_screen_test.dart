@@ -313,7 +313,8 @@ void main() {
         expect(service.acknowledgements, [id]);
         await tester.scrollUntilVisible(find.text('Scan request'), 180);
         expect(find.text('Scan request'), findsOneWidget);
-        expect(vault.inspections, 2);
+        expect(vault.inspections, 1);
+        expect(vault.authenticatedInspections, 1);
         expect(tester.takeException(), isNull);
         await tester.ensureVisible(find.text('Scan request'));
         await tester.pumpAndSettle();

@@ -240,7 +240,7 @@ void main() {
   );
 
   test(
-    'only a deliberate inspection authenticates after a passive iOS rejection',
+    'startup automatically authenticates after a passive iOS rejection',
     () async {
       vault.onInventory = () async => VaultInventory.fromNative({
         'version': 1,
@@ -253,18 +253,15 @@ void main() {
         'profile': 'ios-keychain-user-presence',
       });
       await app.refreshInventory();
-      expect(app.stage, AppStage.storageBlocked);
-      expect(app.storageProblem.title, 'Vault locked');
-      expect(vault.authenticatedInspections, 0);
-      await app.inspectStorage();
       expect(vault.authenticatedInspections, 1);
       expect(app.stage, AppStage.shell);
+      expect(app.hasLockedVault, isTrue);
       expect(native.calls, isEmpty);
       expect(recovery.calls, isEmpty);
     },
   );
 
-  test('inspection authentication survives only temporary inactivity without duplicate queries', () async {
+  test('automatic entry authentication survives temporary inactivity without duplicate queries', () async {
     vault.onInventory = () async => VaultInventory.fromNative({
       'version': 1,
       'state': 'unavailable',
@@ -272,8 +269,11 @@ void main() {
     });
     final completion = Completer<VaultInventory>();
     vault.onInspect = () => completion.future;
-    await app.refreshInventory();
-    final task = app.inspectStorage();
+    final task = app.refreshInventory();
+    await Future<void>.delayed(Duration.zero);
+    expect(app.stage, AppStage.storageBlocked);
+    expect(vault.inspections, 1);
+    expect(vault.authenticatedInspections, 1);
     app.onLifecycle(AppLifecycleState.inactive);
     completion.complete(
       VaultInventory.fromNative({
@@ -291,18 +291,21 @@ void main() {
     expect(vault.authenticatedInspections, 1);
   });
 
-  test('actual background discards a late healthy inspection and preserves blocked custody', () async {
+  test('actual background discards late authentication and requires a fresh result', () async {
     vault.onInventory = () async => VaultInventory.fromNative({
       'version': 1,
       'state': 'unavailable',
       'inspectionCode': 'IOS-K03',
     });
-    final completion = Completer<VaultInventory>();
-    vault.onInspect = () => completion.future;
-    await app.refreshInventory();
-    final task = app.inspectStorage();
+    final first = Completer<VaultInventory>();
+    final second = Completer<VaultInventory>();
+    var attempts = 0;
+    vault.onInspect = () => ++attempts == 1 ? first.future : second.future;
+    final task = app.refreshInventory();
+    await Future<void>.delayed(Duration.zero);
+    expect(vault.authenticatedInspections, 1);
     app.onLifecycle(AppLifecycleState.paused);
-    completion.complete(
+    first.complete(
       VaultInventory.fromNative({
         'version': 1,
         'state': 'locked',
@@ -314,8 +317,19 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(app.stage, AppStage.storageBlocked);
     expect(app.hasLockedVault, isFalse);
-    expect(vault.authenticatedInspections, 1);
+    expect(vault.authenticatedInspections, 2);
     expect(vault.inspections, 2);
+
+    second.complete(
+      VaultInventory.fromNative({
+        'version': 1,
+        'state': 'locked',
+        'profile': 'ios-keychain-user-presence',
+      }),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(app.stage, AppStage.shell);
+    expect(app.hasLockedVault, isTrue);
   });
 
   test(
@@ -339,7 +353,6 @@ void main() {
               'profile': 'ios-keychain-user-presence',
             });
       await app.refreshInventory();
-      await app.inspectStorage();
       expect(app.stage, AppStage.storageBlocked);
       expect(app.requiresInventoryAuthentication, isTrue);
       await app.inspectStorage();

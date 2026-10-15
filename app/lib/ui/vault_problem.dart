@@ -45,16 +45,14 @@ class VaultProblem {
   };
 
   String get description =>
-      inspectionCode == null ||
-          (kind == VaultProblemKind.authenticationRequired &&
-              inspectionCode == VaultInspectionCode.iosInteractionRequired)
+      inspectionCode == null || kind == VaultProblemKind.authenticationRequired
       ? _description
       : '$_description\n\nStorage inspection code: ${inspectionCode!.wireId}.';
 
   String get _description => switch (kind) {
     VaultProblemKind.networkMismatch => 'This app and its native signing library use different networks. Install a matching build before continuing.',
     VaultProblemKind.authenticationRequired =>
-      'Use Face ID or your device passcode to open your vault.',
+      'Use device biometrics or your device passcode to open your vault.',
     VaultProblemKind.unavailable => 'Return to this app and inspect storage again. This check does not access recovery words or sign a transaction.',
     VaultProblemKind.missing => 'The protected vault needed by this app could not be found. Keep your recovery backup. Do not overwrite storage or reinstall the app to repair it.',
     VaultProblemKind.corrupt =>

@@ -44,8 +44,12 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Vault locked'), findsOneWidget);
         expect(find.text('Unlock vault').hitTestable(), findsOneWidget);
+        expect(find.text('Trouble unlocking?').hitTestable(), findsOneWidget);
+        expect(find.text('Review recovery steps'), findsNothing);
+        expect(find.text('Remove wallet from this phone'), findsNothing);
         expect(find.textContaining('Inspect'), findsNothing);
         expect(find.textContaining('Storage inspection code'), findsNothing);
+        expect(vault.authenticatedInspections, 1);
         await captureDesignSurface(
           tester,
           boundaryKey: boundary,
@@ -61,7 +65,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Vault locked'), findsOneWidget);
         expect(find.text('Unlock vault').hitTestable(), findsOneWidget);
-        expect(vault.authenticatedInspections, 1);
+        expect(vault.authenticatedInspections, 2);
         expect(find.text('Sign a payment'), findsNothing);
 
         vault.onInspect = () async => VaultInventory.fromNative({
@@ -81,15 +85,16 @@ void main() {
         await tester.tap(find.byTooltip('Back'));
         await tester.pumpAndSettle();
         expect(find.text('Scan request').hitTestable(), findsOneWidget);
-        expect(vault.authenticatedInspections, 2);
+        expect(vault.authenticatedInspections, 3);
         expect(vault.inspections, 1);
 
+        vault.onInspect = () async => throw const NativeFailure('vault_denied');
         app.onLifecycle(AppLifecycleState.paused);
         app.onLifecycle(AppLifecycleState.resumed);
         await tester.pumpAndSettle();
         expect(find.text('Vault locked'), findsOneWidget);
         expect(find.text('Scan request'), findsNothing);
-        expect(vault.authenticatedInspections, 2);
+        expect(vault.authenticatedInspections, 4);
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );

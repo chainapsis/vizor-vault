@@ -77,6 +77,55 @@ internal class E2EVaultAuthenticator(private val activity: E2EMainActivity) : Va
     }
 }
 
+// Separate from E2EVaultAuthenticator so a synthetic entry admission can
+// never be mistaken for per-key Cipher authorization.
+internal class E2EEntryAuthenticator : EntryAuthenticator {
+    private class Pending(val success: () -> Unit, val failure: (VaultFailureCode) -> Unit)
+    private val handler = Handler(Looper.getMainLooper())
+    private val lock = Any()
+    private var pending: Pending? = null
+    val attempts = AtomicInteger()
+    @Volatile var autoPermit = true
+
+    override fun authenticate(
+        success: () -> Unit,
+        failure: (VaultFailureCode) -> Unit,
+    ): AutoCloseable {
+        val request = Pending(success, failure)
+        synchronized(lock) {
+            check(pending == null)
+            pending = request
+            attempts.incrementAndGet()
+        }
+        if (autoPermit) handler.post { succeed(request) }
+        return AutoCloseable { synchronized(lock) {
+            if (pending === request) pending = null
+        } }
+    }
+
+    fun succeed(): Boolean = synchronized(lock) { pending }?.let(::succeed) ?: false
+
+    private fun succeed(request: Pending): Boolean {
+        val callback = synchronized(lock) {
+            if (pending !== request) return false
+            pending = null
+            request.success
+        }
+        callback()
+        return true
+    }
+
+    fun fail(code: VaultFailureCode): Boolean {
+        val callback = synchronized(lock) {
+            val request = pending ?: return false
+            pending = null
+            { request.failure(code) }
+        }
+        callback()
+        return true
+    }
+}
+
 private class E2EVaultScheduler : VaultScheduler {
     private val handler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
@@ -203,6 +252,7 @@ class E2EMainActivity : MainActivity() {
         syncVaultDirectory(noBackupFilesDir.toPath())
     } }
     internal val testAuth by lazy { E2EVaultAuthenticator(this) }
+    internal val testEntryAuth by lazy { E2EEntryAuthenticator() }
     internal val testKeys by lazy { E2EVaultKeys(testRoot.resolve("key-marker")) }
     internal var recoveryResult: Result<Unit>? = null
     internal var fileFailure: String? = null
@@ -216,6 +266,17 @@ class E2EMainActivity : MainActivity() {
         val keys = testKeys
         return AndroidVaultRemoval(AndroidVaultStorageGate.process, keys) { NativeVaultRemovalFiles.open(directory) }
     }
+
+    internal override fun createEntryAuthCoordinator(
+        admission: AndroidRustAdmission,
+        scheduler: VaultScheduler,
+        inventory: () -> AndroidVaultInventory,
+        isForeground: () -> Boolean,
+        foregroundEpoch: () -> Long,
+    ) = AndroidEntryAuthCoordinator(
+        AndroidVaultStorageGate.process, admission, testEntryAuth, scheduler,
+        inventory, isForeground, foregroundEpoch,
+    )
 
     internal override fun inspectNativeInventory(): AndroidVaultInventory {
         inventoryReads.incrementAndGet()

@@ -686,6 +686,11 @@ void main() {
     );
     expect(find.text('Create a wallet'), findsNothing);
     expect(find.text('Scan request'), findsNothing);
+    expect(find.text('Review recovery steps').hitTestable(), findsOneWidget);
+    expect(
+      find.text('Remove wallet from this phone').hitTestable(),
+      findsOneWidget,
+    );
     await tester.tap(find.text('Inspect storage again'));
     await tester.pumpAndSettle();
     expect(vault.inspections, 2);
@@ -708,20 +713,35 @@ void main() {
         'state': 'unavailable',
         'inspectionCode': 'IOS-K03',
       });
-      vault.onInspect = () async => VaultInventory.fromNative({
-        'version': 1,
-        'state': 'locked',
-        'profile': 'ios-keychain-user-presence',
-      });
+      var attempt = 0;
+      vault.onInspect = () async {
+        attempt++;
+        if (attempt == 1) throw const NativeFailure('vault_denied');
+        return VaultInventory.fromNative({
+          'version': 1,
+          'state': 'locked',
+          'profile': 'ios-keychain-user-presence',
+        });
+      };
       await tester.pumpWidget(SealApp(controller: signer, vaultService: vault));
       await tester.pumpAndSettle();
       expect(find.text('Vault locked'), findsOneWidget);
       expect(find.text('Vault setup is unverified'), findsNothing);
       expect(find.textContaining('Storage inspection code:'), findsNothing);
-      expect(vault.authenticatedInspections, 0);
+      expect(find.text('Unlock vault').hitTestable(), findsOneWidget);
+      expect(find.text('Trouble unlocking?').hitTestable(), findsOneWidget);
+      expect(find.text('Review recovery steps'), findsNothing);
+      expect(find.text('Remove wallet from this phone'), findsNothing);
+      expect(vault.authenticatedInspections, 1);
+      await tester.tap(find.text('Trouble unlocking?'));
+      await tester.pumpAndSettle();
+      expect(find.text('Recover on another signer'), findsOneWidget);
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(find.text('Vault locked'), findsOneWidget);
       await tester.tap(find.text('Unlock vault'));
       await tester.pumpAndSettle();
-      expect(vault.authenticatedInspections, 1);
+      expect(vault.authenticatedInspections, 2);
       expect(find.text('Sign a payment'), findsOneWidget);
       expect(native.calls, isEmpty);
     },

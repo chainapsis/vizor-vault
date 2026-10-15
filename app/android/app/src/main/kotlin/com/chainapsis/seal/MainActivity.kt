@@ -75,6 +75,17 @@ open class MainActivity : FlutterActivity() {
         onAdmission: () -> Unit,
     ): AndroidVaultCoordinator = AndroidVaultCoordinator.forActivity(this, admission, owner, onAdmission)
 
+    internal open fun createEntryAuthCoordinator(
+        admission: AndroidRustAdmission,
+        scheduler: VaultScheduler,
+        inventory: () -> AndroidVaultInventory,
+        isForeground: () -> Boolean,
+        foregroundEpoch: () -> Long,
+    ): AndroidEntryAuthCoordinator = AndroidEntryAuthCoordinator.forActivity(
+        this, AndroidVaultStorageGate.process, admission, scheduler, inventory,
+        isForeground, foregroundEpoch,
+    )
+
     internal open fun inspectNativeInventory(): AndroidVaultInventory = AndroidVaultStore.inventoryForApp(this)
     internal open fun createRetirementRemoval(): AndroidVaultRemoval = AndroidVaultStore.removalForApp(applicationContext)
     internal open fun inspectCapabilities(): Map<String, Any> = CapabilityProbe(applicationContext).probe()
@@ -103,9 +114,14 @@ open class MainActivity : FlutterActivity() {
     private var reviewPrivacyCover: android.view.View? = null
     private val custodyFault get() = AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || phraseFault || nativeVault.hasCleanupFault || reviewScans.hasCleanupFault || addressScans.hasCleanupFault
     private val custodyUnavailable get() = AndroidVaultStorageGate.process.hasForeignOwner(nativeScope?.owner) || AndroidVaultStorageGate.process.removalPending || AndroidVaultStorageGate.process.hasCleanupFault || nativeVault.isBusy || recoveryStarting || recoveryOverlay != null || phraseStarting || phraseOverlay != null || accountRevealId != null || accountDisplayId != null || recoveryFault || phraseFault || nativeVault.hasCleanupFault
-    private val custodyBusy get() = custodyUnavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || reviewPrivacyId != null ||
+    private val custodyBusy get() = custodyUnavailable || entryAuth.isBusy || reviewScans.hasOwner || reviewScans.hasCleanupFault || reviewPrivacyId != null ||
         addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null
     @Volatile private var isForeground = false
+    @Volatile private var foregroundEpoch = 0L
+    private val entryAuth by lazy { createEntryAuthCoordinator(
+        rustAdmission, SystemVaultScheduler(), ::inspectNativeInventory,
+        { isForeground }, { foregroundEpoch },
+    ) }
     private val cameraPermission = AndroidCameraPermissionGate(AndroidVaultStorageGate.process)
 
     private fun startOwnedScan(kind: ScopeKind, id: String, result: MethodChannel.Result,
@@ -616,6 +632,21 @@ open class MainActivity : FlutterActivity() {
                             }
                         }
                     }
+                    "vaultInspect" -> {
+                        when {
+                            call.arguments != null -> result.error("invalid_argument", "Vault inspection takes no arguments.", null)
+                            custodyFault -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
+                            !isForeground -> result.error("vault_inactive", "Vault inspection is unavailable now.", null)
+                            custodyBusy -> result.error("vault_busy", "Vault inspection is unavailable now.", null)
+                            else -> entryAuth.inspect { completion -> completion.fold(
+                                { inventory -> result.success(inventory.wire()) },
+                                { failure ->
+                                    val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.UNAVAILABLE
+                                    result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Vault inspection did not complete.", null)
+                                },
+                            ) }
+                        }
+                    }
                     "nativeCall" -> {
                         val payload = call.arguments as? ByteArray
                         result.success(nativeCall(payload))
@@ -758,6 +789,7 @@ open class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
+        foregroundEpoch++
         isForeground = true
         nativeVault.resume()
         // Inactivity discards every review, camera and key-access intent.
@@ -766,6 +798,8 @@ open class MainActivity : FlutterActivity() {
 
     override fun onPause() {
         isForeground = false
+        foregroundEpoch++
+        entryAuth.background()
         retirementFlow?.cancel {}
         val ownedReview = reviewScans.hasOwner || reviewScans.hasCleanupFault || reviewPrivacyId != null || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || phraseOverlay != null || phraseStarting || phraseFault
         reviewScans.interrupt()
@@ -784,6 +818,8 @@ open class MainActivity : FlutterActivity() {
 
     override fun onStop() {
         isForeground = false
+        foregroundEpoch++
+        entryAuth.background()
         retirementFlow?.cancel {}
         val ownedReview = reviewScans.hasOwner || reviewScans.hasCleanupFault || reviewPrivacyId != null || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || phraseOverlay != null || phraseStarting || phraseFault
         reviewScans.interrupt()
@@ -799,6 +835,9 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        isForeground = false
+        foregroundEpoch++
+        entryAuth.destroy()
         retirementFlow?.cancel {}
         accountExpiry?.let(accountHandler::removeCallbacks)
         accountExpiry = null

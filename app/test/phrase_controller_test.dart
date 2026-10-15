@@ -86,7 +86,8 @@ void main() {
     expect(vault.inspections, inspections);
     result.complete(PhraseOutcome.closed);
     await viewing;
-    expect(vault.inspections, greaterThan(inspections));
+    expect(vault.inspections, inspections);
+    expect(vault.authenticatedInspections, 1);
     expect(app.busy, isFalse);
   });
 

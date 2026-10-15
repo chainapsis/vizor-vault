@@ -42,12 +42,16 @@ class MemoryVaultService implements VaultService {
   @override
   Future<VaultInventory> inspect() async {
     authenticatedInspections++;
-    return onInspect == null ? await inventory() : await onInspect!();
+    return onInspect == null ? await _snapshot() : await onInspect!();
   }
 
   @override
   Future<VaultInventory> inventory() async {
     inspections++;
+    return _snapshot();
+  }
+
+  Future<VaultInventory> _snapshot() async {
     if (onInventory != null) return onInventory!();
     return VaultInventory.fromNative({
       'version': 1,

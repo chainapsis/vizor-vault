@@ -49,10 +49,17 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.bySemanticsLabel('Your own path.'), findsOneWidget);
+      final omitsDisplayHeading = viewport.textScale > 1.5;
+      expect(
+        find.bySemanticsLabel('Your own path.'),
+        omitsDisplayHeading ? findsNothing : findsOneWidget,
+      );
       expect(find.bySemanticsLabel('Vizor Vault'), findsOneWidget);
       expect(find.text('Haze'), findsNothing);
-      expect(find.text('Your own\npath.'), findsOneWidget);
+      expect(
+        find.text('Your own\npath.'),
+        omitsDisplayHeading ? findsNothing : findsOneWidget,
+      );
       expect(
         find.text('Offline QR signer. Keys stay on this phone.'),
         findsOneWidget,

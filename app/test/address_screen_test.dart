@@ -346,7 +346,7 @@ void main() {
   }
 
   testWidgets(
-    'locked Home opens address camera result and returns only after hidden ACK plus fresh inventory',
+    'locked Home opens address camera result and returns only after hidden ACK',
     (tester) async {
       final native = CustodyObservationNative();
       final signer = SealController(native);
@@ -412,7 +412,8 @@ void main() {
       expect(app.stage, AppStage.shell);
       expect(result.isClosed, isTrue);
       expect(service.acknowledgements, hasLength(1));
-      expect(vault.inspections, 2);
+      expect(vault.inspections, 1);
+      expect(vault.authenticatedInspections, 1);
       expect(native.calls, isEmpty);
     },
   );
