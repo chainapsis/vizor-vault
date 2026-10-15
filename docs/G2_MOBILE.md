@@ -28,6 +28,53 @@ Android production Release requires the ignored `app/android/key.properties` and
 
 The tracked Gradle 9.3.1 Wrapper JAR and distribution checksum match the [official checksum list](https://gradle.org/release-checksums/). Strict [dependency verification](https://docs.gradle.org/current/userguide/dependency_verification.html) covers artifact bytes and metadata through `app/android/gradle/verification-metadata.xml`, including build plugins and the Flutter included build. The initial checksum baseline uses the existing resolved cache and has no trusted-artifact exemptions. It must be reviewed when dependencies change; recording cached checksums does not independently authenticate every upstream publisher.
 
+### Android release artifact inspection
+
+`scripts/inspect-android-artifact.py` inspects either the unsigned inspection
+profile or a release APK with an explicit expected publisher-certificate SHA-256.
+Manifest, backup resources, signature, native-library and test-exclusion checks
+all read one private temporary regular-file copy. Source and copy identities bind
+SHA-256, byte size and filesystem identity before and after inspection; observed
+replacement or mutation fails the collection. Input symlinks and special files
+are rejected without blocking on a FIFO.
+
+The report records the original selected APK path and the inspected copy's hash
+and size. Its report and pending paths are checked for lexical/resolved overlap,
+leaf symlinks and hard links to the input before any mutation. Once those paths
+are safe, a failed source check, SDK lookup or inspection removes stale success
+reports; a fresh complete report is published through an atomic replacement.
+These checks preserve the exact profile, permission, backup, library and publisher
+pin policy. The copy is not an atomic filesystem snapshot. Neither a matching
+copy nor a valid signature establishes official provenance, reproducible source
+correspondence, signing-key custody, installation, update or physical acceptance.
+
+### iOS release artifact inspection
+
+`scripts/inspect-ios-artifact.py` defaults to unsigned inspection. Explicit
+`--mode signed` requires independently established public expectations for the
+production bundle, Team ID, application ID, leaf signing authority and certificate
+SHA-256, effective app and provisioning-profile entitlement plists, distribution
+class, and the code-signature identifiers of App.framework and Flutter.framework.
+`--help` lists the required flags. Never derive the expected identity from the
+artifact being accepted, and never supply private signing keys to this tool.
+
+Signed mode separately verifies the app and both approved frameworks, binds each
+to the exact expected identity and certificate, and checks profile authorization,
+certificate membership, distribution flags and validity dates. Both modes retain
+the exact production plist, Mach-O/linkage and test-exclusion policy. Inspection
+runs against one private temporary copy; source and copy identities include every
+directory's path/type/mode and every regular file's path/type/mode/content hash.
+Before/after comparisons reject observed changes. This copy is not an atomic
+filesystem snapshot and does not observe transient source states between checks.
+
+The report and its pending file must be outside the source bundle and cannot
+overlap its ancestors or use leaf symlinks. Lexical and resolved paths are checked
+before any write or deletion. The source bundle is never an output destination.
+Signature/profile consistency and caller-supplied pins do not establish official
+distribution, current Apple trust or revocation, offline launch lifetime,
+installation, key custody, backup or update continuity. Those remain separate
+platform acceptance requirements.
+
 ## Native boundary
 
 The Flutter channel is `com.chainapsis.seal/native`. It exposes `nativeCall` (raw UTF-8 JSON typed bytes), `probeCapabilities` and `vaultInventory` (both take no arguments), `launchRecovery`, `revealAccount` and `cancelAccountReveal` (exact bounded maps below). Protected request start, approval, revoke and hidden acknowledgement have their separate bounded methods below. Secret bytes must never cross this channel. Account QR matrices, request and review data contain no spending seed but remain private wallet data outside synthetic fixtures.
