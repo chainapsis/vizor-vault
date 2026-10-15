@@ -153,6 +153,8 @@ internal class AndroidVaultCoordinator(
     private val sessions: VaultNativeSessions,
     private val owner: () -> AndroidVaultStorageGate.Owner,
     private val onCustodyAdmission: () -> Unit,
+    private val sharedSpendLeaseStatus: (ByteArray) -> Int = NativeBridge::spendStatus,
+    private val sharedSpendLeaseAbort: (ByteArray) -> Int = NativeBridge::spendAbort,
 ) : SharedSpendProtectedAccess {
     private enum class Phase { PREPARING, AUTHENTICATING, RUNNING, RESPONDED, RENDERING, DISPLAY_READY, FINISHED }
     private sealed interface Intent {
@@ -567,7 +569,7 @@ internal class AndroidVaultCoordinator(
         val leaseStatus = try {
             when (val intent = current.intent) {
                 is Intent.Sign -> sessions.status(intent.lease)
-                is Intent.SharedSpendSign -> NativeBridge.spendStatus(intent.lease)
+                is Intent.SharedSpendSign -> sharedSpendLeaseStatus(intent.lease)
                 else -> null
             }
         }
@@ -625,6 +627,14 @@ internal class AndroidVaultCoordinator(
                 }
                 val failure = result.exceptionOrNull()
                 if (failure != null) { retire(current, stableFailure(failure)); return@main }
+                // A shared-spend review has copied all public review data out
+                // of the protected read. Release this Android custody before
+                // the final, freshly authenticated signing read. The Rust
+                // request handle remains owned by AndroidSharedSpendCoordinator.
+                if (current.intent is Intent.SharedSpendReview) {
+                    complete(current, result)
+                    return@main
+                }
                 if (result.getOrNull() != null) {
                     current.phase = Phase.RESPONDED
                     current.response = result.getOrNull()
@@ -755,7 +765,7 @@ internal class AndroidVaultCoordinator(
             return@transition true
         }
         if (intent is Intent.SharedSpendSign) {
-            return@transition runCatching { NativeBridge.spendAbort(intent.lease) in setOf(0, 2, 5, 6) }.getOrDefault(false)
+            return@transition runCatching { sharedSpendLeaseAbort(intent.lease) in setOf(0, 2, 5, 6) }.getOrDefault(false)
         }
         // Expired means the native owner has already removed its state. Other
         // nonzero statuses are not proof of cleanup, including a consumed draft.
