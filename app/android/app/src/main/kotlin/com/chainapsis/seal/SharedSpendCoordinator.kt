@@ -192,6 +192,14 @@ internal class AndroidSharedSpendCoordinator(
     @Synchronized fun awaitingCaptureStop(handle: String): Boolean =
         operation?.let { it.phase == Phase.CAPTURE_STOPPING && it.handle.hex() == handle } == true
 
+    /** Allows delivery of the one terminal scan response without reopening
+     * admission for another camera frame. */
+    @Synchronized fun allowsTerminalResponse(handle: String): Boolean {
+        val current = operation ?: return false
+        return current.phase == Phase.CAPTURE_STOPPING && current.handle.hex() == handle &&
+            active(current) == null
+    }
+
     @Synchronized fun cameraStopped(handle: String): Boolean {
         scheduler.requireMain()
         val current = operation?.takeIf {

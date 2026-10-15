@@ -1209,8 +1209,12 @@ open class MainActivity : FlutterActivity() {
         admission.purpose == CameraPurpose.RECEIVE_ADDRESS && addressScans.cameraStopped(admission.handle)
 
     internal fun acceptSharedSpendPreflight(admission: CameraAdmission): Boolean =
-        admission.purpose == CameraPurpose.SHARED_SPEND && isCameraActive(admission) &&
-            sharedSpends.awaitingCaptureStop(admission.handle)
+        // CAPTURE_STOPPING deliberately closes isCameraActive/new-frame
+        // admission. Only the exact still-owned camera may deliver the
+        // terminal response that starts physical-stop observation.
+        admission.purpose == CameraPurpose.SHARED_SPEND && isForeground && !custodyUnavailable &&
+            !sharedSpends.hasCleanupFault && cameraAdmissions.isActive(admission) &&
+            sharedSpends.allowsTerminalResponse(admission.handle)
 
     internal fun confirmSharedSpendCameraStopped(admission: CameraAdmission): Boolean = rustAdmission.transition {
         admission.purpose == CameraPurpose.SHARED_SPEND && cameraAdmissions.isActive(admission) &&

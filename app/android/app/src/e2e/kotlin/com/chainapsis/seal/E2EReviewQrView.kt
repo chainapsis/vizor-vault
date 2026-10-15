@@ -172,22 +172,30 @@ internal class E2EReviewQrView(
             val response = try { activity.dispatchCameraFrame(admission, payload) }
                 finally { payload.fill(0) }
             main.post {
-                if (closed || !activity.isCameraActive(admission)) {
+                if (closed || response == null) {
                     response?.fill(0)
                     return@post
                 }
-                check(response != null)
                 val parsed = JSONObject(response.toString(Charsets.UTF_8))
                 check(parsed.getBoolean("ok") && parsed.getString("handle") == admission.handle)
                 val sharedFinal = admission.purpose == CameraPurpose.SHARED_SPEND &&
                     parsed.getString("status") == "preflightComplete"
+                val admitted = if (sharedFinal) {
+                    activity.acceptSharedSpendPreflight(admission)
+                } else {
+                    activity.isCameraActive(admission)
+                }
+                if (!admitted) {
+                    response.fill(0)
+                    return@post
+                }
                 val final = parsed.has("review") || sharedFinal
                 if (sharedFinal) {
-                    check(index == frames.lastIndex && activity.acceptSharedSpendPreflight(admission))
+                    check(index == frames.lastIndex)
                     val wasRunning = syntheticCameraRunning
                     syntheticCameraRunning = false
                     main.post {
-                        if (closed || !activity.isCameraActive(admission)) {
+                        if (closed || !activity.acceptSharedSpendPreflight(admission)) {
                             response.fill(0)
                             return@post
                         }
