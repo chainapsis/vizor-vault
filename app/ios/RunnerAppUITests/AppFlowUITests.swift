@@ -946,6 +946,7 @@ final class MotionProbeUITests: XCTestCase {
 
   private func configureSystemReduceMotion(_ enabled: Bool, restoring: Bool) throws {
     let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+    settings.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
     settings.launch()
     let motion = settings.switches["Reduce Motion"].firstMatch
     for _ in 0..<8 {
