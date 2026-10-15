@@ -105,7 +105,7 @@ def verify_test_result(summary, tests, simulator):
 def verify_native_evidence(evidence, expected_review):
     required = {
         "schema", "captures", "addressCaptures", "sharedSpendEvents",
-        "sharedSpendCameraStops", "authenticationEvents", "nativeCreations",
+        "sharedSpendCameraStops", "sharedSpendRenderEvents", "authenticationEvents", "nativeCreations",
         "protectedReads", "corruptFixtureReads", "postFaultCustody",
         "cameraAuthorization", "retirementReceipts", "retirementEmptyObservations",
     }
@@ -158,6 +158,16 @@ def verify_native_evidence(evidence, expected_review):
     ]
     if auth != expected_auth:
         raise RuntimeError("Authentication denial/background/late-result ordering changed")
+
+    renders = evidence["sharedSpendRenderEvents"]
+    render_keys = {"beforeStatus", "beforePhase", "renderStatus", "displayBytes", "afterStatus", "afterPhase"}
+    if (not isinstance(renders, list) or len(renders) != 1 or
+            not isinstance(renders[0], dict) or set(renders[0]) != render_keys or
+            any(type(value) is not int for value in renders[0].values()) or
+            any(renders[0][key] != 0 for key in ("beforeStatus", "renderStatus", "afterStatus")) or
+            any(renders[0][key] != 8 for key in ("beforePhase", "afterPhase")) or
+            not 1 <= renders[0]["displayBytes"] <= 192 * 1024):
+        raise RuntimeError("The exact native response lease did not render successfully once")
 
     events = evidence["sharedSpendEvents"]
     if not isinstance(events, list):

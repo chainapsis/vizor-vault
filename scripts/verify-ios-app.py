@@ -75,9 +75,9 @@ def verify_test_result(summary, tests, simulator):
 
 
 def verify_native_evidence(evidence):
-    if set(evidence) != {"schema", "captures", "addressCaptures", "sharedSpendEvents", "sharedSpendCameraStops", "authenticationEvents", "nativeCreations", "protectedReads", "corruptFixtureReads", "postFaultCustody", "cameraAuthorization", "retirementReceipts", "retirementEmptyObservations"} or evidence["schema"] != "seal.ios-app-review.v1":
+    if set(evidence) != {"schema", "captures", "addressCaptures", "sharedSpendEvents", "sharedSpendCameraStops", "sharedSpendRenderEvents", "authenticationEvents", "nativeCreations", "protectedReads", "corruptFixtureReads", "postFaultCustody", "cameraAuthorization", "retirementReceipts", "retirementEmptyObservations"} or evidence["schema"] != "seal.ios-app-review.v1":
         raise RuntimeError("Invalid iOS app evidence schema")
-    if any(not isinstance(evidence[key], list) for key in ("sharedSpendEvents", "sharedSpendCameraStops", "authenticationEvents")):
+    if any(not isinstance(evidence[key], list) for key in ("sharedSpendEvents", "sharedSpendCameraStops", "sharedSpendRenderEvents", "authenticationEvents")):
         raise RuntimeError("Invalid iOS app shared-spend evidence")
     for key, value in {"nativeCreations": 2, "protectedReads": 14, "corruptFixtureReads": 1, "cameraAuthorization": 3}.items():
         if type(evidence[key]) is not int or evidence[key] != value:
