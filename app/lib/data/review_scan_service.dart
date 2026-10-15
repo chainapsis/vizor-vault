@@ -10,6 +10,7 @@ enum ReviewScanProfile {
   ordinary('ordinary_v1'),
   multipleRecipientV1('multiple_recipient_v1'),
   mixedPoolV1('mixed_pool_v1'),
+  linkedTexV1('linked_tex_v1'),
   independentTransactionBatchV1('independent_transaction_batch_v1');
 
   const ReviewScanProfile(this.wireName);
@@ -19,6 +20,7 @@ enum ReviewScanProfile {
     'ordinary_v1' => ordinary,
     'multiple_recipient_v1' => multipleRecipientV1,
     'mixed_pool_v1' => mixedPoolV1,
+    'linked_tex_v1' => linkedTexV1,
     'independent_transaction_batch_v1' => independentTransactionBatchV1,
     _ => null,
   };
@@ -89,6 +91,7 @@ class PlatformReviewScanService implements ReviewScanService {
           ReviewScanProfile.multipleRecipientV1 =>
             'startVaultMultipleRecipientReviewScan',
           ReviewScanProfile.mixedPoolV1 => 'startVaultMixedPoolReviewScan',
+          ReviewScanProfile.linkedTexV1 => 'startVaultLinkedTexReviewScan',
           ReviewScanProfile.independentTransactionBatchV1 =>
             'startVaultIndependentTransactionBatchReviewScan',
         },
@@ -114,6 +117,17 @@ class PlatformReviewScanService implements ReviewScanService {
         throw const NativeFailure('invalid_scan_session');
       }
       final (method, arguments) = switch (review) {
+        LinkedTexReview review => (
+          'approveVaultLinkedTexReview',
+          <String, dynamic>{
+            'version': 1,
+            'id': id,
+            'handle': review.handle,
+            'profile': LinkedTexReview.profileName,
+            'linkedDigest': review.linkedDigest,
+            'reviewHash': review.reviewHash,
+          },
+        ),
         MixedPoolReview review => (
           'approveVaultMixedPoolReview',
           <String, dynamic>{

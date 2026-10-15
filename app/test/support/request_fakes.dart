@@ -83,6 +83,22 @@ class RecordingReviewScanService implements ReviewScanService {
 
 Map<String, dynamic> responseDisplayFields(ReviewedOperation review) =>
     switch (review) {
+      LinkedTexReview review => {
+        'ok': true,
+        'kind': 'linkedTexResponse',
+        'protocolVersion': 1,
+        'profile': LinkedTexReview.profileName,
+        'requestId': 'a' * 64,
+        'accountCommitment': review.accountCommitmentHex,
+        'texContextCommitment': (jsonDecode(
+          File(
+            '../crates/haze-mobile/test-fixtures/linked-tex-native-vault/manifest.json',
+          ).readAsStringSync(),
+        ) as Map)['bindings']['tex_context_commitment'],
+        'linkedDigest': review.linkedDigest,
+        'reviewHash': review.reviewHash,
+        'frames': _responseFrames(),
+      },
       MixedPoolReview review => {
         'ok': true,
         'kind': 'signingResponse',

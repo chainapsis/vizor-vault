@@ -135,6 +135,8 @@ class AppController extends ChangeNotifier {
   bool _phraseClosing = false;
   bool accountBusy = false;
   bool accountAcknowledged = false;
+  AccountRevealProfile _accountRevealProfile = AccountRevealProfile.viewing;
+  AccountRevealProfile get accountRevealProfile => _accountRevealProfile;
   AccountDisplay? accountDisplay;
   AccountDisplay? _pendingAccountDisplay;
   String? accountMessage;
@@ -645,6 +647,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     _newPrivateRoute();
+    _accountRevealProfile = AccountRevealProfile.viewing;
     accountAcknowledged = false;
     accountMessage = null;
     stage = AppStage.accountReveal;
@@ -724,6 +727,20 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void selectAccountRevealProfile(AccountRevealProfile profile) {
+    if (busy ||
+        stage != AppStage.accountReveal ||
+        accountDisplay != null ||
+        _accountId != null ||
+        accountRevealProfile == profile) {
+      return;
+    }
+    _accountRevealProfile = profile;
+    accountAcknowledged = false;
+    accountMessage = null;
+    notifyListeners();
+  }
+
   Future<void> revealAccount() async {
     if (busy ||
         !hasLockedVault ||
@@ -734,6 +751,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     final epoch = ++_accountEpoch;
+    final profile = accountRevealProfile;
     final id = newPrivateOperationId();
     final deadline = _accountNow() + _accountLifetime;
     final read = _PrivateRead(id);
@@ -759,7 +777,11 @@ class AppController extends ChangeNotifier {
         );
         return;
       }
-      final display = await _account.reveal(id);
+      final display = await _account.reveal(id, profile: profile);
+      if (display.profile != profile) {
+        display.close();
+        throw const NativeFailure('invalid_account_display');
+      }
       if (_disposed ||
           epoch != _accountEpoch ||
           stage != AppStage.accountReveal) {

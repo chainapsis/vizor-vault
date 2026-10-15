@@ -8,6 +8,7 @@ import 'package:haze/data/vault_service.dart';
 class RecordingAccountService implements AccountService {
   final privacy = StreamController<String>.broadcast(sync: true);
   final reveals = <String>[];
+  final revealProfiles = <AccountRevealProfile>[];
   final cancellations = <String>[];
   Future<AccountDisplay> Function()? onReveal;
   Future<void> Function()? onCancel;
@@ -15,8 +16,12 @@ class RecordingAccountService implements AccountService {
   @override
   Stream<String> get privacyRevocations => privacy.stream;
   @override
-  Future<AccountDisplay> reveal(String id) async {
+  Future<AccountDisplay> reveal(
+    String id, {
+    AccountRevealProfile profile = AccountRevealProfile.viewing,
+  }) async {
     reveals.add(id);
+    revealProfiles.add(profile);
     if (onReveal == null) throw const NativeFailure('vault_denied');
     return onReveal!();
   }

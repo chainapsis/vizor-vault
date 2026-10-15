@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 part 'mixed_pool_review.dart';
+part 'linked_tex_review.dart';
 
 sealed class ReviewedOperation {
   String get handle;
@@ -9,6 +10,7 @@ sealed class ReviewedOperation {
 
 ReviewedOperation reviewedOperationFromNative(Map<String, dynamic> response) =>
     switch (response['profile']) {
+      LinkedTexReview.profileName => LinkedTexReview.fromNative(response),
       IndependentBatchReview.profileName => IndependentBatchReview.fromNative(
         response,
       ),

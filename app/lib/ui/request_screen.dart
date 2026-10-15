@@ -14,6 +14,7 @@ import 'scroll_affordance.dart';
 import 'haze_components.dart';
 import 'transaction_value_flow.dart';
 import 'mixed_pool_payment_review.dart';
+import 'linked_tex_payment_review.dart';
 
 class RequestScreen extends StatefulWidget {
   const RequestScreen({
@@ -41,6 +42,16 @@ class _RequestScreenState extends State<RequestScreen> {
   }
 
   String _approvalBinding(String operationId, ReviewedOperation review) {
+    if (review is LinkedTexReview) {
+      return [
+        operationId,
+        LinkedTexReview.profileName,
+        review.handle,
+        review.linkedDigest,
+        review.reviewHash,
+        review.accountCommitmentHex,
+      ].join(':');
+    }
     if (review is MixedPoolReview) {
       return [
         operationId,
@@ -93,6 +104,7 @@ class _RequestScreenState extends State<RequestScreen> {
   }
 
   Widget _reviewBody(ReviewedOperation review) => switch (review) {
+    LinkedTexReview review => LinkedTexPaymentReview(review: review),
     MixedPoolReview review => MixedPoolPaymentReview(review: review),
     IndependentBatchReview review => IndependentBatchPaymentReview(
       review: review,
@@ -132,6 +144,7 @@ class _RequestScreenState extends State<RequestScreen> {
     HazeScopeLine(
       labels: [
         switch (review) {
+          LinkedTexReview() => '2 linked signed transactions',
           IndependentBatchReview review =>
             '${review.items.length} signed transactions',
           TransactionReview() => '1 signed transaction',
@@ -154,7 +167,9 @@ class _RequestScreenState extends State<RequestScreen> {
       tilePadding: EdgeInsets.zero,
       childrenPadding: const EdgeInsets.only(bottom: 8),
       title: Text(
-        review is IndependentBatchReview
+        review is LinkedTexReview
+            ? 'Signed TEX payment details'
+            : review is IndependentBatchReview
             ? 'Signed batch details'
             : 'Signed payment details',
       ),
@@ -241,12 +256,15 @@ class _RequestScreenState extends State<RequestScreen> {
           ),
           title: Text(
             authorizing
-                ? 'Sign transaction'
+                ? (review is LinkedTexReview
+                      ? 'Sign both transactions'
+                      : 'Sign transaction')
                 : response != null || controller.phase == RequestPhase.handoff
                 ? 'Signed response'
                 : review == null
                 ? 'Scan request'
                 : switch (review) {
+                    LinkedTexReview() => 'Review TEX payment',
                     IndependentBatchReview() => 'Review transactions',
                     TransactionReview review when review.isMultipleRecipient =>
                       'Review recipients',
@@ -425,6 +443,10 @@ class _RequestScreenState extends State<RequestScreen> {
                                       ReviewScanProfile.mixedPoolV1,
                                       'Mixed-pool transaction',
                                     ),
+                                    (
+                                      ReviewScanProfile.linkedTexV1,
+                                      'TEX payment',
+                                    ),
                                   ])
                                     RadioListTile<ReviewScanProfile>(
                                       value: profile,
@@ -576,7 +598,8 @@ class _ReviewDecision extends StatelessWidget {
           _FeeSummary(
             key: const ValueKey('ordinary-review-fee-summary'),
             feeZat: fee,
-            plural: review is IndependentBatchReview,
+            plural:
+                review is IndependentBatchReview || review is LinkedTexReview,
           ),
           if (showAction) ...[
             const SizedBox(height: 14),
@@ -684,6 +707,7 @@ class _DecisionActions extends StatelessWidget {
 }
 
 int _totalDebit(ReviewedOperation review) => switch (review) {
+  LinkedTexReview review => review.totalDebitZat,
   MixedPoolReview review => review.totalDebitZat,
   IndependentBatchReview review => review.totalDebitZat,
   TransactionReview review when review.isMultipleRecipient =>
@@ -693,12 +717,14 @@ int _totalDebit(ReviewedOperation review) => switch (review) {
 };
 
 int _totalFee(ReviewedOperation review) => switch (review) {
+  LinkedTexReview review => review.totalFeeZat,
   MixedPoolReview review => review.feeZat,
   IndependentBatchReview review => review.totalFeeZat,
   TransactionReview review => review.feeZat,
 };
 
 List<String> _scopeLabels(ReviewedOperation review) => switch (review) {
+  LinkedTexReview() => ['2 linked transactions', 'Funding then payment'],
   MixedPoolReview() => ['One transaction', 'Orchard + Ironwood inputs'],
   IndependentBatchReview review => [
     '${review.items.length} independent transactions',
@@ -938,6 +964,7 @@ class _ApprovalSummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final totalDebit = switch (review) {
+      LinkedTexReview review => review.totalDebitZat,
       MixedPoolReview review => review.totalDebitZat,
       IndependentBatchReview review => review.totalDebitZat,
       TransactionReview review when review.isMultipleRecipient =>
@@ -968,7 +995,9 @@ class _ApprovalSummary extends StatelessWidget {
                   ),
                   _FeeSummary(
                     feeZat: _totalFee(review),
-                    plural: review is IndependentBatchReview,
+                    plural:
+                        review is IndependentBatchReview ||
+                        review is LinkedTexReview,
                   ),
                 ],
               )

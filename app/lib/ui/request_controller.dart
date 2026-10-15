@@ -253,6 +253,7 @@ class RequestController extends ChangeNotifier {
           ReviewScanProfile.multipleRecipientV1 =>
             completed is TransactionReview && completed.isMultipleRecipient,
           ReviewScanProfile.mixedPoolV1 => completed is MixedPoolReview,
+          ReviewScanProfile.linkedTexV1 => completed is LinkedTexReview,
           ReviewScanProfile.independentTransactionBatchV1 =>
             completed is IndependentBatchReview,
         };

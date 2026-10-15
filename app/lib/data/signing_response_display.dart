@@ -60,7 +60,35 @@ class SigningResponseDisplay {
         'frames',
       };
       const mixedKeys = {...ordinaryKeys, 'profile'};
+      const linkedKeys = {
+        'ok',
+        'kind',
+        'protocolVersion',
+        'profile',
+        'requestId',
+        'accountCommitment',
+        'texContextCommitment',
+        'linkedDigest',
+        'reviewHash',
+        'frames',
+      };
+      // The native owner verifies the TEX context against the committed linked
+      // request. Dart compares the immutable parent bindings and account.
       final valid = switch (review) {
+        LinkedTexReview review =>
+          source is Map<String, dynamic> &&
+              source.length == linkedKeys.length &&
+              source.keys.every(linkedKeys.contains) &&
+              source['ok'] == true &&
+              source['kind'] == 'linkedTexResponse' &&
+              source['protocolVersion'] is int &&
+              source['protocolVersion'] == 1 &&
+              source['profile'] == LinkedTexReview.profileName &&
+              isPrivateOperationId(source['requestId']) &&
+              isPrivateOperationId(source['texContextCommitment']) &&
+              source['accountCommitment'] == review.accountCommitmentHex &&
+              source['linkedDigest'] == review.linkedDigest &&
+              source['reviewHash'] == review.reviewHash,
         MixedPoolReview review =>
           source is Map<String, dynamic> &&
               source.length == mixedKeys.length &&
@@ -116,6 +144,7 @@ class SigningResponseDisplay {
         frames.add(QrFrame.fromNative(value));
       }
       return SigningResponseDisplay._(switch (review) {
+        LinkedTexReview() => source['requestId'] as String,
         MixedPoolReview() => source['requestId'] as String,
         TransactionReview() => source['requestId'] as String,
         IndependentBatchReview() => source['batchId'] as String,

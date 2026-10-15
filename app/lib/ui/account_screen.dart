@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../data/account_service.dart';
 import 'app_controller.dart';
 import 'action_dock.dart';
 import 'app_theme.dart';
@@ -14,6 +15,8 @@ class AccountScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final display = controller.accountDisplay;
+    final tex =
+        controller.accountRevealProfile == AccountRevealProfile.linkedTex;
     final compactConsent = display == null && usesCompactConsentLayout(context);
     return Scaffold(
       appBar: hazeAppBar(
@@ -23,7 +26,13 @@ class AccountScreen extends StatelessWidget {
           onPressed: controller.closeAccountReveal,
           icon: const Icon(Icons.close),
         ),
-        title: Text(compactConsent ? 'Share viewing access' : 'Account QR'),
+        title: Text(
+          tex
+              ? 'TEX connection QR'
+              : compactConsent
+              ? 'Share viewing access'
+              : 'Account QR',
+        ),
       ),
       body: SafeArea(
         child: HazePage(
@@ -39,7 +48,9 @@ class AccountScreen extends StatelessWidget {
                   if (display == null) ...[
                     if (!compactConsent) ...[
                       Text(
-                        'Share account viewing access',
+                        tex
+                            ? 'Connect linked TEX payments'
+                            : 'Share account viewing access',
                         style: Theme.of(context).textTheme.headlineMedium,
                       ),
                       const SizedBox(height: 20),
@@ -47,10 +58,19 @@ class AccountScreen extends StatelessWidget {
                     HazeNotice(
                       tone: HazeNoticeTone.caution,
                       icon: Icons.visibility_outlined,
-                      title: 'Vizor can see this account’s activity, amounts and memos. It cannot spend funds. Anyone who copies this viewing key keeps the same access.',
+                      title: tex
+                          ? 'This code shares an account public key for linked TEX payments. Anyone who copies it can derive related transparent addresses and link their activity. It cannot spend funds.'
+                          : 'Vizor can see this account’s activity, amounts and memos. It cannot spend funds. Anyone who copies this viewing key keeps the same access.',
                       titleStyle: Theme.of(context).textTheme.bodyMedium,
                     ),
                     SizedBox(height: compactConsent ? 16 : 28),
+                    if (tex) ...[
+                      const _AccountAside(
+                        icon: Icons.link,
+                        text: 'Import Account\u00A00 with its viewing-access QR first. Then scan this separate code into that same account in Vizor.',
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     const _AccountFacts(
                       rows: [
                         ('Account', 'Account\u00A00'),
@@ -61,6 +81,24 @@ class AccountScreen extends StatelessWidget {
                     const _AccountAside(
                       icon: Icons.visibility_outlined,
                       text: 'Show the code only to Vizor on your own device, where no one else can see or photograph it.',
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton(
+                        onPressed: controller.busy
+                            ? null
+                            : () => controller.selectAccountRevealProfile(
+                                tex
+                                    ? AccountRevealProfile.viewing
+                                    : AccountRevealProfile.linkedTex,
+                              ),
+                        child: Text(
+                          tex
+                              ? 'Use viewing-access QR'
+                              : 'Connect linked TEX payments',
+                        ),
+                      ),
                     ),
                     if (controller.accountMessage case final message?) ...[
                       const SizedBox(height: 16),
@@ -78,7 +116,7 @@ class AccountScreen extends StatelessWidget {
                           key: ObjectKey(display),
                           frames: display.frames,
                           isClosed: () => display.isClosed,
-                          label: 'Account QR',
+                          label: tex ? 'TEX connection QR' : 'Account QR',
                         ),
                       ),
                     ),
@@ -89,14 +127,18 @@ class AccountScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Account\u00A00 · Zcash testnet · Viewing access',
+                      tex
+                          ? 'Account\u00A00 · Zcash testnet · Linked TEX extension'
+                          : 'Account\u00A00 · Zcash testnet · Viewing access',
                       style: Theme.of(context).textTheme.bodyMedium
                           ?.copyWith(color: context.secondaryText),
                     ),
                     const SizedBox(height: 12),
-                    const _AccountAside(
+                    _AccountAside(
                       icon: Icons.info_outline,
-                      text: 'This signer cannot determine the wallet birthday. Choose it in Vizor before scanning history.',
+                      text: tex
+                          ? 'Scan into the matching imported account. This extension does not replace the viewing-access QR.'
+                          : 'This signer cannot determine the wallet birthday. Choose it in Vizor before scanning history.',
                     ),
                     const SizedBox(height: 12),
                     ExpansionTile(
@@ -108,16 +150,24 @@ class AccountScreen extends StatelessWidget {
                           value: display.accountCommitment,
                         ),
                         const SizedBox(height: 16),
-                        _Detail(
-                          label: 'Seed fingerprint',
-                          value: display.seedFingerprint,
-                        ),
+                        if (display.seedFingerprint case final fingerprint?)
+                          _Detail(
+                            label: 'Seed fingerprint',
+                            value: fingerprint,
+                          ),
+                        if (display.texContextCommitment case final commitment?)
+                          _Detail(
+                            label: 'TEX context binding',
+                            value: commitment,
+                          ),
                         const SizedBox(height: 16),
                       ],
                     ),
                     const SizedBox(height: 24),
                     Text(
-                      'Verify Account\u00A00 in Vizor before hiding this QR. Hiding it clears this screen but cannot revoke a copied viewing key.',
+                      tex
+                          ? 'Verify the account and TEX context in Vizor before hiding this QR. Hiding it cannot revoke a copied public key.'
+                          : 'Verify Account\u00A00 in Vizor before hiding this QR. Hiding it clears this screen but cannot revoke a copied viewing key.',
                       style: Theme.of(context).textTheme.bodySmall
                           ?.copyWith(color: context.secondaryText),
                     ),
@@ -133,7 +183,7 @@ class AccountScreen extends StatelessWidget {
         child: display != null
             ? FilledButton(
                 onPressed: controller.closeAccountReveal,
-                child: const Text('Hide account QR'),
+                child: Text(tex ? 'Hide TEX connection QR' : 'Hide account QR'),
               )
             : Column(
                 mainAxisSize: MainAxisSize.min,
@@ -143,7 +193,9 @@ class AccountScreen extends StatelessWidget {
                     contentPadding: EdgeInsets.zero,
                     controlAffinity: ListTileControlAffinity.leading,
                     title: Text(
-                      compactConsent
+                      tex
+                          ? 'I understand this shares a correlatable public key'
+                          : compactConsent
                           ? 'Share viewing access'
                           : 'I understand this shares viewing access',
                     ),
@@ -173,7 +225,11 @@ class AccountScreen extends StatelessWidget {
                               Flexible(child: Text('Authenticating')),
                             ],
                           )
-                        : const Text('Reveal account QR'),
+                        : Text(
+                            tex
+                                ? 'Reveal TEX connection QR'
+                                : 'Reveal account QR',
+                          ),
                   ),
                 ],
               ),

@@ -7,12 +7,22 @@ import 'custody_fault.dart';
 import 'privacy_events.dart';
 import 'qr_frame.dart';
 
+enum AccountRevealProfile { viewing, linkedTex }
+
 /// Private viewing data, never a spending key. Only mutable owned module copies
 /// are erased; garbage-collected strings/engine copies have no erasure guarantee.
 class AccountDisplay {
-  AccountDisplay._(this.accountCommitment, this.seedFingerprint, this.frames);
+  AccountDisplay._(
+    this.profile,
+    this.accountCommitment,
+    this.frames, {
+    this.seedFingerprint,
+    this.texContextCommitment,
+  });
+  final AccountRevealProfile profile;
   final String accountCommitment;
-  final String seedFingerprint;
+  final String? seedFingerprint;
+  final String? texContextCommitment;
   final List<QrFrame> frames;
   bool _closed = false;
   bool get isClosed => _closed;
@@ -20,6 +30,7 @@ class AccountDisplay {
   factory AccountDisplay.fromReply(
     Map<String, dynamic>? value, {
     required String id,
+    AccountRevealProfile profile = AccountRevealProfile.viewing,
   }) {
     final raw = value?['display'];
     if (value == null ||
@@ -40,7 +51,7 @@ class AccountDisplay {
       if (decoded is! Map<String, dynamic>) {
         throw const NativeFailure('invalid_account_display');
       }
-      return AccountDisplay.fromNative(decoded);
+      return AccountDisplay.fromNative(decoded, profile: profile);
     } catch (_) {
       throw const NativeFailure('invalid_account_display');
     } finally {
@@ -48,17 +59,25 @@ class AccountDisplay {
     }
   }
 
-  factory AccountDisplay.fromNative(Map<String, dynamic> source) {
+  factory AccountDisplay.fromNative(
+    Map<String, dynamic> source, {
+    AccountRevealProfile profile = AccountRevealProfile.viewing,
+  }) {
     final frames = <QrFrame>[];
     try {
-      const keys = {
+      final tex = profile == AccountRevealProfile.linkedTex;
+      final keys = {
         'ok',
         'kind',
         'protocolVersion',
         'network',
         'accountIndex',
         'accountCommitment',
-        'seedFingerprint',
+        if (tex) ...[
+          'texContextCommitment',
+          'capabilities',
+        ] else
+          'seedFingerprint',
         'frames',
       };
       final rawFrames = source['frames'];
@@ -66,7 +85,7 @@ class AccountDisplay {
       if (source.length != keys.length ||
           !source.keys.every(keys.contains) ||
           source['ok'] != true ||
-          source['kind'] != 'account' ||
+          source['kind'] != (tex ? 'texAccountExtension' : 'account') ||
           source['protocolVersion'] is! int ||
           source['protocolVersion'] != 1 ||
           source['network'] != 'testnet' ||
@@ -75,9 +94,15 @@ class AccountDisplay {
           source['accountCommitment'] is! String ||
           (source['accountCommitment'] as String).length != 64 ||
           !hash.hasMatch(source['accountCommitment'] as String) ||
-          source['seedFingerprint'] is! String ||
-          (source['seedFingerprint'] as String).length != 64 ||
-          !hash.hasMatch(source['seedFingerprint'] as String) ||
+          (tex
+              ? source['texContextCommitment'] is! String ||
+                    (source['texContextCommitment'] as String).length != 64 ||
+                    !hash.hasMatch(source['texContextCommitment'] as String) ||
+                    source['capabilities'] is! int ||
+                    source['capabilities'] != 1
+              : source['seedFingerprint'] is! String ||
+                    (source['seedFingerprint'] as String).length != 64 ||
+                    !hash.hasMatch(source['seedFingerprint'] as String)) ||
           rawFrames is! List ||
           rawFrames.isEmpty ||
           rawFrames.length > 6) {
@@ -87,9 +112,13 @@ class AccountDisplay {
         frames.add(QrFrame.fromNative(value));
       }
       return AccountDisplay._(
+        profile,
         source['accountCommitment'] as String,
-        source['seedFingerprint'] as String,
         List.unmodifiable(frames),
+        seedFingerprint: tex ? null : source['seedFingerprint'] as String,
+        texContextCommitment: tex
+            ? source['texContextCommitment'] as String
+            : null,
       );
     } catch (_) {
       for (final frame in frames) {
@@ -110,7 +139,10 @@ class AccountDisplay {
 
 abstract interface class AccountService {
   Stream<String> get privacyRevocations;
-  Future<AccountDisplay> reveal(String id);
+  Future<AccountDisplay> reveal(
+    String id, {
+    AccountRevealProfile profile = AccountRevealProfile.viewing,
+  });
   Future<void> cancel(String id);
 }
 
@@ -123,13 +155,18 @@ class PlatformAccountService implements AccountService {
       _privacy.forOperation(PrivateOperation.account);
 
   @override
-  Future<AccountDisplay> reveal(String id) async {
+  Future<AccountDisplay> reveal(
+    String id, {
+    AccountRevealProfile profile = AccountRevealProfile.viewing,
+  }) async {
     try {
       final value = await _channel.invokeMapMethod<String, dynamic>(
-        'revealAccount',
+        profile == AccountRevealProfile.linkedTex
+            ? 'revealTexAccount'
+            : 'revealAccount',
         {'version': 1, 'id': id},
       );
-      return AccountDisplay.fromReply(value, id: id);
+      return AccountDisplay.fromReply(value, id: id, profile: profile);
     } on NativeFailure {
       rethrow;
     } on PlatformException catch (error) {
