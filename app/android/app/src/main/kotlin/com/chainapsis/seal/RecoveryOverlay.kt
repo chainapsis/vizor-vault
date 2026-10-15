@@ -5,10 +5,13 @@ import android.content.res.Configuration
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
+import android.graphics.drawable.ShapeDrawable
+import android.graphics.drawable.shapes.PathShape
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -19,6 +22,7 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -45,7 +49,9 @@ internal class AndroidRecoveryOverlay(
     private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
     private val semibold = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-SemiBold.ttf")
     private val scroll = ScrollView(activity)
+    private val content = FrameLayout(activity)
     private val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    private var closeControl: View? = null
     private var page = 0
     private var closed = false
     private val submission = AndroidRecoverySubmission(session, profile, coordinator)
@@ -80,9 +86,11 @@ internal class AndroidRecoveryOverlay(
             insets
         }
         column.setPadding(dp(24), dp(16), dp(24), dp(32))
+        column.id = View.generateViewId()
         scroll.isSaveEnabled = false
         scroll.isFillViewport = true
-        scroll.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        content.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        scroll.addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         render()
         handler.post(expiry)
@@ -108,8 +116,8 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun render() {
-        column.removeAllViews()
-        column.addView(button("Cancel", false) { close() })
+        clearColumn()
+        addCloseControl()
         when (session.phase) {
             AndroidRecoverySession.Phase.REVEALING -> renderReveal()
             AndroidRecoverySession.Phase.ENTERING, AndroidRecoverySession.Phase.CONFIRMING -> renderInput()
@@ -145,6 +153,14 @@ internal class AndroidRecoveryOverlay(
 
     private fun renderInput() {
         val restoring = session.phase == AndroidRecoverySession.Phase.ENTERING
+        if (!restoring && session.answerCount == 3) {
+            column.addView(text("Backup confirmed", 28f, semibold, heading, 28))
+            column.addView(text("Protect your vault on this device to finish setup. Keep your written backup somewhere safe.",
+                16f, regular, body, 12))
+            column.addView(button("Protect vault", true) { mutate { protectVault() } }, rowParams(20))
+            addShowWordsAgain()
+            return
+        }
         column.addView(text(if (restoring) "Restore your vault" else "Confirm your backup", 28f, semibold, heading, 28))
         column.addView(text(if (restoring) "Enter your 24 English recovery words in their original order."
             else "Use your written backup to confirm the three requested words.", 16f, regular, body, 12))
@@ -183,15 +199,24 @@ internal class AndroidRecoveryOverlay(
                 } else protectVault()
             }
         }.also { column.addView(it, rowParams(20)) }
-        if (!restoring) column.addView(button("Show words again", false) {
+        if (!restoring) addShowWordsAgain()
+        refreshInput()
+    }
+
+    private fun addShowWordsAgain() {
+        column.addView(button("Show words again", false) {
             mutate { session.showWordsAgain(); page = 0; render(); scroll.scrollTo(0, 0) }
         }, rowParams(12))
-        refreshInput()
     }
 
     private fun refreshInput() {
         if (closed) return
         val restoring = session.phase == AndroidRecoverySession.Phase.ENTERING
+        if (!restoring && session.answerCount == 3) {
+            render()
+            scroll.scrollTo(0, 0)
+            return
+        }
         inputTitle?.text = if (restoring) {
             if (session.selectedCount == 24) "All 24 words entered" else "Enter word ${session.selectedCount + 1} of 24"
         } else session.confirmationPosition()?.let { "Enter word ${it + 1}" } ?: "Three words entered"
@@ -225,7 +250,7 @@ internal class AndroidRecoveryOverlay(
         handler.removeCallbacks(expiry)
         // Hide secret views immediately, but retain the modal and its owner
         // until native abort and prepared-key cleanup have both completed.
-        column.removeAllViews()
+        clearColumn()
         submission.cancel { cleanup ->
             (parent as? ViewGroup)?.removeView(this)
             hiddenSiblings.forEach { (view, previous) -> view.importantForAccessibility = previous }
@@ -239,6 +264,48 @@ internal class AndroidRecoveryOverlay(
         try { session.requireLive(); body() }
         catch (error: VaultFailure) { finish(Result.failure(error)) }
         catch (_: Exception) { finish(failure(VaultFailureCode.NATIVE)) }
+    }
+
+    private fun clearColumn() {
+        closeControl?.let(content::removeView)
+        closeControl = null
+        column.removeAllViews()
+        inputTitle = null
+        prefixView = null
+        matches = null
+        selectedWords = null
+        primary = null
+    }
+
+    private fun addCloseControl() {
+        column.addView(View(activity), LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
+        val cross = Path().apply {
+            moveTo(6f, 6f); lineTo(18f, 18f)
+            moveTo(18f, 6f); lineTo(6f, 18f)
+        }
+        val close = ImageButton(activity).apply {
+            contentDescription = "Cancel"
+            accessibilityTraversalBefore = column.id
+            isSaveEnabled = false
+            filterTouchesWhenObscured = true
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            backgroundTintList = null
+            imageTintList = null
+            background = nativeRecoveryControl(ground, heading, dp(24).toFloat(), dp(2))
+            setImageDrawable(ShapeDrawable(PathShape(cross, 24f, 24f)).apply {
+                intrinsicWidth = dp(24); intrinsicHeight = dp(24)
+                paint.color = heading
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 2f
+                paint.strokeCap = Paint.Cap.ROUND
+            })
+            setOnClickListener { if (!closed) close() }
+        }
+        // The full-width parent keeps the 48-dp target inside its hit bounds.
+        content.addView(close, LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END).apply {
+            topMargin = dp(16)
+        })
+        closeControl = close
     }
 
     private inner class WordView(private val position: Int) : View(activity) {

@@ -1741,6 +1741,17 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             enterWord(activity, if (position == 24) "art" else "abandon")
         }
+        mainNow {
+            val views = descendants(activity.window.decorView)
+            check(views.filterIsInstance<TextView>().count { it.text.toString() == "Backup confirmed" } == 1)
+            check(views.filterIsInstance<Button>().none {
+                it.text.toString() == "Delete" || it.text.toString().matches(Regex("[a-z]"))
+            })
+            val close = views.single { it.contentDescription?.toString() == "Cancel" && it.isClickable }
+            val minimumTarget = (48 * activity.resources.displayMetrics.density).toInt()
+            check(close.width >= minimumTarget && close.height >= minimumTarget)
+            check(close.filterTouchesWhenObscured && close.background is android.graphics.drawable.RippleDrawable)
+        }
     }
 
     private fun capture(activity: Activity, report: Bundle, key: String) {
@@ -1775,7 +1786,9 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun click(activity: E2EMainActivity, label: String) {
         mainNow {
-            val button = descendants(activity.window.decorView).filterIsInstance<Button>().single { it.text.toString() == label }
+            val button = descendants(activity.window.decorView).single {
+                it.isClickable && ((it is TextView && it.text.toString() == label) || it.contentDescription?.toString() == label)
+            }
             check(button.isEnabled)
             check(button.performClick())
         }
