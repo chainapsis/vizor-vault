@@ -36,6 +36,9 @@ class MemoryVaultService implements VaultService {
   Future<VaultInventory> Function()? onInspect;
   int inspections = 0;
   int authenticatedInspections = 0;
+  Future<void> Function()? onVerifyNetwork;
+  @override
+  Future<void> verifyNetwork() async => await onVerifyNetwork?.call();
   @override
   Future<VaultInventory> inspect() async {
     authenticatedInspections++;

@@ -1,4 +1,4 @@
-//! Native-only recovery material for the testnet account-zero custody profile.
+//! Native-only recovery material for the account-zero custody profile.
 //!
 //! Payloads are plaintext until a platform adapter protects them. They must
 //! never be serialized through Dart, logged, or stored without authentication.
@@ -54,17 +54,26 @@ pub struct VaultDraft {
 /// No Debug, Clone, serialization, or seed accessor is provided.
 pub struct VaultMaterial {
     entropy: Zeroizing<[u8; 32]>,
+    network: NetworkId,
 }
 
 impl VaultDraft {
     pub fn generate() -> Result<Self, VaultError> {
+        Self::generate_for_network(NetworkId::Testnet)
+    }
+
+    pub fn generate_for_network(network: NetworkId) -> Result<Self, VaultError> {
         let mut entropy = Zeroizing::new([0; 32]);
         getrandom::fill(entropy.as_mut()).map_err(|_| VaultError::EntropyUnavailable)?;
-        Self::new(VaultMaterial { entropy })
+        Self::new(VaultMaterial { entropy, network })
     }
 
     /// Word indices avoid building an immutable full-phrase string in an IME.
     pub fn restore(words: &[u16]) -> Result<Self, VaultError> {
+        Self::restore_for_network(words, NetworkId::Testnet)
+    }
+
+    pub fn restore_for_network(words: &[u16], network: NetworkId) -> Result<Self, VaultError> {
         if words.len() != WORD_COUNT || words.iter().any(|word| *word >= 2048) {
             return Err(VaultError::InvalidWords);
         }
@@ -82,7 +91,7 @@ impl VaultDraft {
         if (words[23] & 0xff) as u8 != checksum[0] {
             return Err(VaultError::InvalidWords);
         }
-        Self::new(VaultMaterial { entropy })
+        Self::new(VaultMaterial { entropy, network })
     }
 
     fn new(material: VaultMaterial) -> Result<Self, VaultError> {
@@ -135,6 +144,17 @@ impl VaultDraft {
 }
 
 impl VaultMaterial {
+    pub const fn network(&self) -> NetworkId {
+        self.network
+    }
+
+    /// Re-derives this already-validated entropy for a native build-selected
+    /// network without rewriting its protected record.
+    pub fn into_network(mut self, network: NetworkId) -> Self {
+        self.network = network;
+        self
+    }
+
     fn mnemonic(&self) -> Result<Mnemonic, VaultError> {
         // The pinned dependency clears its owned word indices on Drop.
         Mnemonic::from_entropy(self.entropy.as_slice()).map_err(|_| VaultError::DerivationFailed)
@@ -157,8 +177,8 @@ impl VaultMaterial {
     /// Export is private wallet data and requires an explicit native reveal.
     pub fn account_export(&self) -> Result<AccountExport, VaultError> {
         let seed = self.seed()?;
-        let params = crate::network_params(NetworkId::Testnet);
-        let key = crate::derive_spending_key(NetworkId::Testnet, seed.as_slice())
+        let params = crate::network_params(self.network);
+        let key = crate::derive_spending_key(self.network, seed.as_slice())
             .map_err(|_| VaultError::DerivationFailed)?;
         // Receiver set must not depend on Cargo feature unification with a host.
         let ufvk = Ufvk::try_from_items(vec![Fvk::Orchard(FullViewingKey::from(&key).to_bytes())])
@@ -171,7 +191,7 @@ impl VaultMaterial {
         )
         .map_err(|_| VaultError::DerivationFailed)?;
         AccountExport::new(
-            NetworkId::Testnet,
+            self.network,
             0,
             SeedFingerprint::new(fingerprint.to_bytes()),
             ufvk,
@@ -198,7 +218,7 @@ impl VaultMaterial {
         let mut payload = Zeroizing::new([0; PAYLOAD_BYTES]);
         payload[..8].copy_from_slice(MAGIC);
         payload[8..10].copy_from_slice(&VERSION.to_be_bytes());
-        payload[10] = NetworkId::Testnet as u8;
+        payload[10] = self.network as u8;
         payload[11..15].copy_from_slice(&0u32.to_be_bytes());
         payload[15] = CONFIRMED;
         payload[16..48].copy_from_slice(self.entropy.as_slice());
@@ -211,15 +231,15 @@ impl VaultMaterial {
         if payload.len() != PAYLOAD_BYTES
             || &payload[..8] != MAGIC
             || payload[8..10] != VERSION.to_be_bytes()
-            || payload[10] != NetworkId::Testnet as u8
             || payload[11..15] != [0; 4]
             || payload[15] != CONFIRMED
         {
             return Err(VaultError::InvalidPayload);
         }
+        let network = NetworkId::try_from(payload[10]).map_err(|_| VaultError::InvalidPayload)?;
         let mut entropy = Zeroizing::new([0; 32]);
         entropy.copy_from_slice(&payload[16..48]);
-        let material = Self { entropy };
+        let material = Self { entropy, network };
         if material.account_export()?.account_commitment.as_bytes() != &payload[48..] {
             return Err(VaultError::InvalidPayload);
         }
@@ -230,16 +250,16 @@ impl VaultMaterial {
         &self,
         address: &str,
     ) -> Result<crate::AddressOwnership, VaultAddressError> {
-        crate::validate_orchard_only_address_format(NetworkId::Testnet, address).map_err(
-            |error| match error {
+        crate::validate_orchard_only_address_format(self.network, address).map_err(|error| {
+            match error {
                 crate::Error::UnsupportedReceiverSet => VaultAddressError::UnsupportedReceiverSet,
                 _ => VaultAddressError::InvalidAddress,
-            },
-        )?;
+            }
+        })?;
         let seed = self
             .seed()
             .map_err(|_| VaultAddressError::DerivationFailed)?;
-        crate::validate_orchard_only_address(NetworkId::Testnet, address, seed.as_slice()).map_err(
+        crate::validate_orchard_only_address(self.network, address, seed.as_slice()).map_err(
             |error| match error {
                 crate::Error::AddressNotOwned => VaultAddressError::NotOwned,
                 crate::Error::UnsupportedReceiverSet => VaultAddressError::UnsupportedReceiverSet,
@@ -351,7 +371,11 @@ mod tests {
     }
 
     fn confirmed(words: &[u16]) -> VaultMaterial {
-        let draft = VaultDraft::restore(words).unwrap();
+        confirmed_for_network(words, NetworkId::Testnet)
+    }
+
+    fn confirmed_for_network(words: &[u16], network: NetworkId) -> VaultMaterial {
+        let draft = VaultDraft::restore_for_network(words, network).unwrap();
         let answers = Zeroizing::new(draft.positions.map(|position| words[position as usize]));
         draft.confirm(answers.as_slice()).unwrap()
     }
@@ -441,6 +465,80 @@ mod tests {
                 "byte {index}"
             );
         }
+    }
+
+    #[test]
+    fn payload_round_trips_and_validates_its_encoded_network() {
+        let words = synthetic_words();
+        let testnet = confirmed_for_network(&words, NetworkId::Testnet);
+        let mainnet = confirmed_for_network(&words, NetworkId::Mainnet);
+        let testnet_export = testnet.account_export().unwrap();
+        let mainnet_export = mainnet.account_export().unwrap();
+
+        assert_eq!(testnet.network(), NetworkId::Testnet);
+        assert_eq!(mainnet.network(), NetworkId::Mainnet);
+        assert_ne!(
+            testnet_export.account_commitment,
+            mainnet_export.account_commitment
+        );
+        assert_ne!(testnet_export.canonical_ufvk, mainnet_export.canonical_ufvk);
+
+        for vault in [testnet, mainnet] {
+            let payload = vault.protected_payload().unwrap();
+            let restored = VaultMaterial::from_protected_payload(payload.as_slice()).unwrap();
+            assert_eq!(restored.network(), vault.network());
+            assert_eq!(
+                restored.account_export().unwrap(),
+                vault.account_export().unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn validated_legacy_record_can_be_rederived_in_memory_without_rewriting_it() {
+        let legacy = confirmed_for_network(&synthetic_words(), NetworkId::Testnet);
+        let payload = legacy.protected_payload().unwrap();
+        let selected = VaultMaterial::from_protected_payload(payload.as_slice())
+            .unwrap()
+            .into_network(NetworkId::Mainnet);
+
+        assert_eq!(payload[10], NetworkId::Testnet as u8);
+        assert_eq!(selected.network(), NetworkId::Mainnet);
+        assert_eq!(
+            selected.account_export().unwrap().network,
+            NetworkId::Mainnet
+        );
+        assert_eq!(
+            VaultMaterial::from_protected_payload(payload.as_slice())
+                .unwrap()
+                .network(),
+            NetworkId::Testnet
+        );
+    }
+
+    #[test]
+    fn payload_rejects_cross_network_commitment_relabelling() {
+        let words = synthetic_words();
+        let testnet = confirmed_for_network(&words, NetworkId::Testnet);
+        let mainnet = confirmed_for_network(&words, NetworkId::Mainnet);
+        let mut relabelled = testnet.protected_payload().unwrap();
+        relabelled[10] = NetworkId::Mainnet as u8;
+        assert!(matches!(
+            VaultMaterial::from_protected_payload(relabelled.as_slice()),
+            Err(VaultError::InvalidPayload)
+        ));
+
+        let mainnet_address = crate::derive_orchard_only_address(
+            NetworkId::Mainnet,
+            mainnet.seed().unwrap().as_slice(),
+            [0; 11],
+        )
+        .unwrap();
+        assert!(mainnet.verify_address(&mainnet_address).is_ok());
+        assert_eq!(
+            testnet.verify_address(&mainnet_address),
+            Err(VaultAddressError::InvalidAddress)
+        );
     }
 
     #[test]

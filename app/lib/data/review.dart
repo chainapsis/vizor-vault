@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'signer_network.dart';
+
 sealed class ReviewedOperation {
   String get handle;
   String get reviewHash;
@@ -117,7 +119,8 @@ class TransactionReview implements ReviewedOperation {
         : _ordinaryKeys;
     if (fields.length != expectedKeys.length ||
         !fields.keys.every(expectedKeys.contains) ||
-        fields['network'] != 'testnet' ||
+        fields['network'] != kSignerNetwork ||
+        (isMultipleRecipient && !kSupportsExpandedSigningProfiles) ||
         fields['pool'] != 'ironwood' ||
         !_bytes(fields['account_commitment'], 32) ||
         !_integer(fields['transaction_version'], 6) ||
@@ -142,7 +145,7 @@ class TransactionReview implements ReviewedOperation {
   static void _validateOrdinaryFields(Map<String, dynamic> fields) {
     if (fields.length != _ordinaryKeys.length ||
         !fields.keys.every(_ordinaryKeys.contains) ||
-        fields['network'] != 'testnet' ||
+        fields['network'] != kSignerNetwork ||
         fields['pool'] != 'ironwood' ||
         !_bytes(fields['account_commitment'], 32) ||
         !_integer(fields['transaction_version'], 6) ||
@@ -454,6 +457,7 @@ class IndependentBatchReview implements ReviewedOperation {
     if (fields.length != _reviewKeys.length ||
         !fields.keys.every(_reviewKeys.contains) ||
         fields['network'] != 'testnet' ||
+        !kSupportsExpandedSigningProfiles ||
         !TransactionReview._bytes(fields['account_commitment'], 32) ||
         !TransactionReview._bytes(fields['batch_id'], 32) ||
         !TransactionReview._bytes(fields['batch_digest'], 32) ||

@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 
 import 'native_service.dart';
+import 'signer_network.dart';
 
 enum VaultState { empty, locked, missing, inconsistent, corrupt, unavailable }
 
@@ -28,7 +29,8 @@ enum VaultInspectionCode {
   channelUnavailable('APP-I05', VaultState.unavailable),
   inspectionCancelled('APP-I06', VaultState.unavailable),
   inspectionDenied('APP-I07', VaultState.unavailable),
-  inspectionExpired('APP-I08', VaultState.unavailable);
+  inspectionExpired('APP-I08', VaultState.unavailable),
+  networkMismatch('APP-I09', VaultState.unavailable);
 
   const VaultInspectionCode(this.wireId, this.state);
 
@@ -50,6 +52,7 @@ enum VaultInspectionCode {
     'vault_cancelled' => inspectionCancelled,
     'vault_denied' => inspectionDenied,
     'vault_expired' => inspectionExpired,
+    'vault_network_mismatch' => networkMismatch,
     _ => channelUnavailable,
   };
 }
@@ -102,12 +105,16 @@ class VaultInventory {
 }
 
 abstract interface class VaultService {
+  Future<void> verifyNetwork();
   Future<VaultInventory> inventory();
   Future<VaultInventory> inspect();
 }
 
 class PlatformVaultService implements VaultService {
   static const _channel = MethodChannel('com.chainapsis.seal/native');
+
+  @override
+  Future<void> verifyNetwork() => verifyNativeSignerNetwork();
 
   @override
   Future<VaultInventory> inventory() => _observe('vaultInventory');

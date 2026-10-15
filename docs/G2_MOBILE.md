@@ -67,9 +67,47 @@ distribution, current Apple trust or revocation, offline launch lifetime,
 installation, key custody, backup or update continuity. Those remain separate
 platform acceptance requirements.
 
+## Build-selected signing network
+
+`--dart-define=SEAL_SIGNER_NETWORK=mainnet|testnet` selects the signer network
+for Dart admission/presentation and the Rust native library. The default
+remains testnet for the frozen synthetic software lane. Production Release
+packaging requires an explicit network; omission fails the build. Xcode supplies `DART_DEFINES`; Gradle
+forwards Flutter's `dart-defines` property to the same strict decoder. Unknown,
+duplicate or malformed values fail the native build. Cargo selects exactly
+one `seal-mobile` feature using `--no-default-features --features mainnet`
+or `testnet`. C/JNI `seal_signer_network` returns the unchanged protocol wire
+values: mainnet 1, testnet 2. Incoming QR data never chooses the network.
+
+Before inventory, setup or unlock, Flutter checks the no-argument public
+`signerNetwork` method against its selected network. It accepts only the exact
+integer wire value and blocks custody routes when the build layers disagree
+or the constant cannot be checked. This bootstrap query reserves no custody,
+requests no authentication and returns no private wallet data.
+
+Mainnet admits ordinary account-zero V6/NU6.3 signing, account pairing and
+Orchard-only address verification. The parsed account, request and native
+context must all match the selected network. Expanded multiple-recipient and
+independent-batch profiles remain testnet-only and are omitted from the
+mainnet request selector. Both platform channels reject these profiles before
+reserving custody or requesting authentication; the Rust gate also remains.
+Network selection is not chain acceptance evidence.
+
+Vault records retain the authenticated version-1, 80-byte format. Creation
+and restoration encode the selected network. Existing records first validate
+their own encoded network and its account commitment; only then does a native
+operation re-derive the validated entropy in memory for the selected build.
+The protected record is never rewritten or relabeled, and phrase validation
+uses its encoded record unchanged. Bundle ID, Keychain identity/policy marker
+and Android wrapping AAD remain stable technical storage identifiers for
+update continuity; their historical testnet text does not select or attest the
+signing network. A changed network byte without its matching commitment is
+rejected. No entropy or seed crosses Dart, and a build change cannot silently
+replace custody.
+
 ## Native boundary
 
-The Flutter channel is `com.chainapsis.seal/native`. It exposes `nativeCall` (raw UTF-8 JSON typed bytes), `probeCapabilities`, `vaultInventory` and the iOS-only `vaultInspect` (all take no arguments), `launchRecovery`, `revealAccount` and `cancelAccountReveal` (exact bounded maps below). Protected request start, approval, revoke and hidden acknowledgement have their separate bounded methods below. Secret bytes must never cross this channel. Account QR matrices, request and review data contain no spending seed but remain private wallet data outside synthetic fixtures.
+The Flutter channel is `com.chainapsis.seal/native`. It exposes `nativeCall` (raw UTF-8 JSON typed bytes), `probeCapabilities`, `signerNetwork`, `vaultInventory` and the iOS-only `vaultInspect` (the latter four take no arguments), `launchRecovery`, `revealAccount` and `cancelAccountReveal` (exact bounded maps below). Protected request start, approval, revoke and hidden acknowledgement have their separate bounded methods below. Secret bytes must never cross this channel. Account QR matrices, request and review data contain no spending seed but remain private wallet data outside synthetic fixtures.
 
 `vaultInventory` returns only `{version:1,state:<enum>,profile?:<known profile>,inspectionCode?:<fixed code>}`. States are `empty`, `locked`, `missing`, `inconsistent`, `corrupt` and `unavailable`; only `locked` includes its exact profile. A failure code identifies a fixed inspection step and must match its failed state; it contains no item values, OS error text or wallet data. Android inspects the fixed ciphertext file header/metadata and actual key policy under the creation lock, without initializing vault storage, creating a key or decrypting a payload. iOS requests only Keychain attributes using a fresh noninteractive context, validates its fixed policy marker and public access-control/accessibility metadata, and never requests item data or skips authenticated items. Both platforms also read a fixed, non-secret installation expectation without creating storage. Empty requires absent expectation and custody; a valid expectation with absent custody is missing. Custody without an expectation or a profile/component mismatch is inconsistent. Creation publishes the expectation only after custody, and reports success only after durable publication and readback. A failed commit preserves existing custody. Protected retrieval requires the matching expectation before authentication and again before native secret use. The expectation cannot attest hardware, ACL flags, account identity, anti-rollback or uninstall/deletion. Stable key/blob mismatches are inconsistent; inspection/authentication/provider failures cannot become empty or locked. Native lifecycle/admission changes invalidate queued results. The strict Dart parser rejects unknown versions, states, profiles, failure codes, code/state mismatches and extra fields. Inventory does not establish payload integrity, actual userPresence enforcement, physical support or authorization to sign. See [SECURITY.md](SECURITY.md#bootstrap-inventory).
 

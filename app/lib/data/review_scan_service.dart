@@ -5,6 +5,7 @@ import 'custody_fault.dart';
 import 'privacy_events.dart';
 import 'review.dart';
 import 'signing_response_display.dart';
+import 'signer_network.dart';
 
 enum ReviewScanProfile {
   ordinary('ordinary_v1'),
@@ -13,6 +14,8 @@ enum ReviewScanProfile {
 
   const ReviewScanProfile(this.wireName);
   final String wireName;
+  bool get supportedInBuild =>
+      this == ordinary || kSupportsExpandedSigningProfiles;
 
   static ReviewScanProfile? fromWire(Object? value) => switch (value) {
     'ordinary_v1' => ordinary,
@@ -78,7 +81,7 @@ class PlatformReviewScanService implements ReviewScanService {
     ReviewScanProfile profile = ReviewScanProfile.ordinary,
   ]) async {
     try {
-      if (!isPrivateOperationId(id)) {
+      if (!isPrivateOperationId(id) || !profile.supportedInBuild) {
         throw const NativeFailure('invalid_scan_session');
       }
       final value = await _channel.invokeMapMethod<String, dynamic>(

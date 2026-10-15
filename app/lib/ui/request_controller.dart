@@ -144,7 +144,9 @@ class RequestController extends ChangeNotifier {
   }
 
   void selectProfile(ReviewScanProfile profile) {
-    if (!canStart || selectedProfile == profile) return;
+    if (!canStart || !profile.supportedInBuild || selectedProfile == profile) {
+      return;
+    }
     selectedProfile = profile;
     if (!hasUnconfirmedResponse) message = null;
     _notify();

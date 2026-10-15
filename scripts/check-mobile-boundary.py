@@ -2,6 +2,7 @@
 """Inspect each mobile target independently of the online proving host."""
 
 import importlib.util
+import argparse
 import json
 from pathlib import Path
 import subprocess
@@ -21,6 +22,9 @@ def validate_mobile_privileges(metadata, reachable_packages):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--network", choices=("testnet", "mainnet"), default="testnet")
+    args = parser.parse_args()
     spec = importlib.util.spec_from_file_location("signer_boundary", ROOT / "scripts/check-signer-boundary.py")
     baseline = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(baseline)
@@ -31,6 +35,7 @@ def main():
     records = []
     for target in ("aarch64-linux-android", "aarch64-apple-ios", "aarch64-apple-ios-sim"):
         command = ["cargo", "tree", "--locked", "-p", "seal-mobile", "--target", target,
+                   "--no-default-features", "--features", args.network,
                    "--edges", "normal,build", "--prefix", "none", "--format", "{p}|{f}"]
         output = subprocess.check_output(command, cwd=ROOT, text=True)
         packages = set()
@@ -51,14 +56,15 @@ def main():
         consumers = validate_mobile_privileges(metadata, packages)
         records.append({"target": target, "package_count": len(packages), "command": command,
                         "privileged_core_consumers": consumers})
-    destination = ROOT / "artifacts/mobile-boundary.json"
+    name = "mobile-boundary.json" if args.network == "testnet" else "mobile-boundary-mainnet.json"
+    destination = ROOT / "artifacts" / name
     destination.parent.mkdir(exist_ok=True)
-    destination.write_text(json.dumps({"result": "passed", "targets": records,
+    destination.write_text(json.dumps({"result": "passed", "network": args.network, "targets": records,
         "privileged_core_consumers": sorted({name for record in records
             for name in record["privileged_core_consumers"]}),
         "scope": "independent normal/build feature graphs; source and final artifacts need separate inspection",
     }, indent=2) + "\n")
-    print("Mobile graphs: all three targets exclude prover, database, network client and test authorization.")
+    print(f"{args.network} mobile graphs: all three targets exclude prover, database, network client and test authorization.")
 
 
 if __name__ == "__main__":

@@ -195,6 +195,11 @@ val buildSealMobileNative by tasks.registering(Exec::class) {
     group = "build"
     description = "Builds the arm64 Android seal_mobile native library."
     workingDir = rootProject.file("../..")
+    environment("DART_DEFINES", providers.gradleProperty("dart-defines").orNull ?: "")
+    doFirst {
+        environment("SEAL_REQUIRE_EXPLICIT_NETWORK",
+            gradle.taskGraph.hasTask(":app:preReleaseBuild").toString())
+    }
     commandLine(
         "bash",
         rootProject.file("../../scripts/build-mobile-native.sh").absolutePath,

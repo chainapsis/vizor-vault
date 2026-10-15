@@ -9,6 +9,7 @@ import 'data/retirement_service.dart';
 import 'data/phrase_service.dart';
 import 'data/review_scan_service.dart';
 import 'data/vault_service.dart';
+import 'data/signer_network.dart';
 import 'ui/app_controller.dart';
 import 'ui/app_theme.dart';
 import 'ui/product_shell.dart';
@@ -16,6 +17,7 @@ import 'ui/qr_camera.dart';
 import 'ui/seal_controller.dart';
 
 void main() {
+  validateSignerNetwork();
   WidgetsFlutterBinding.ensureInitialized();
   runApp(SealApp(controller: SealController(PlatformNativeService())));
 }

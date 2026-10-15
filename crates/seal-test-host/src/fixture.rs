@@ -21,7 +21,7 @@ use zcash_primitives::transaction::{
     txid::{TxIdDigester, to_txid},
 };
 use zcash_protocol::{
-    consensus::{NetworkConstants, Parameters, TEST_NETWORK},
+    consensus::{Network, NetworkConstants, Parameters},
     memo::{Memo, MemoBytes},
     value::Zatoshis,
 };
@@ -181,7 +181,7 @@ pub fn add_unknown_proprietary_metadata(
 pub fn inject_dummy_spending_key(pczt_bytes: &[u8], action_index: usize) -> Result<Vec<u8>> {
     let key = orchard::keys::SpendingKey::from_zip32_seed(
         &SYNTHETIC_RECIPIENT_SEED,
-        TEST_NETWORK.network_type().coin_type(),
+        Network::TestNetwork.network_type().coin_type(),
         zip32::AccountId::ZERO,
     )
     .map_err(|e| anyhow::anyhow!("derive injected dummy key: {e:?}"))?;
@@ -487,6 +487,7 @@ fn build_fixture_variant(variant: FixtureVariant, create_proof: bool) -> Result<
         create_proof,
         &SYNTHETIC_SENDER_SEED,
         false,
+        seal_protocol::NetworkId::Testnet,
         OrdinaryFixtureValues {
             ordinal: 0,
             external_value: EXTERNAL_VALUE,
@@ -497,11 +498,18 @@ fn build_fixture_variant(variant: FixtureVariant, create_proof: bool) -> Result<
 }
 
 pub fn build_vault_fixture() -> Result<FixtureBuild> {
+    build_vault_fixture_for_network(seal_protocol::NetworkId::Testnet)
+}
+
+/// Builds the ordinary native-vault fixture for an explicitly selected
+/// protocol network. Production code never links this host-only helper.
+pub fn build_vault_fixture_for_network(network: seal_protocol::NetworkId) -> Result<FixtureBuild> {
     build_for_seed(
         FixtureVariant::Normal,
         true,
         &SYNTHETIC_VAULT_SEED,
         true,
+        network,
         OrdinaryFixtureValues {
             ordinal: 0,
             external_value: EXTERNAL_VALUE,
@@ -536,6 +544,7 @@ pub fn build_independent_batch_item_for_seed(
         true,
         seed,
         native_vault,
+        seal_protocol::NetworkId::Testnet,
         OrdinaryFixtureValues {
             ordinal: u8::try_from(ordinal).context("independent batch fixture ordinal")?,
             external_value,
@@ -584,7 +593,7 @@ fn build_multiple_recipient_fixture_for_seed_inner(
         (MIN_RECIPIENTS..=MAX_RECIPIENTS).contains(&recipient_count),
         "multiple-recipient fixture count is outside the supported range"
     );
-    let params = TEST_NETWORK;
+    let params = Network::TestNetwork;
     let coin_type = params.network_type().coin_type();
     ensure!(coin_type == 1, "synthetic test-network coin type changed");
     let account = zip32::AccountId::ZERO;
@@ -825,6 +834,7 @@ fn build_for_seed(
     create_proof: bool,
     seed: &[u8],
     orchard_only: bool,
+    network: seal_protocol::NetworkId,
     values: OrdinaryFixtureValues<'_>,
 ) -> Result<FixtureBuild> {
     let OrdinaryFixtureValues {
@@ -833,9 +843,19 @@ fn build_for_seed(
         change_value,
         memo_text,
     } = values;
-    let params = TEST_NETWORK;
+    let params = match network {
+        seal_protocol::NetworkId::Mainnet => Network::MainNetwork,
+        seal_protocol::NetworkId::Testnet => Network::TestNetwork,
+    };
     let coin_type = params.network_type().coin_type();
-    ensure!(coin_type == 1, "synthetic test-network coin type changed");
+    ensure!(
+        coin_type
+            == match network {
+                seal_protocol::NetworkId::Mainnet => 133,
+                seal_protocol::NetworkId::Testnet => 1,
+            },
+        "synthetic fixture coin type changed"
+    );
     let account = zip32::AccountId::ZERO;
     let account_ufvk = if orchard_only {
         use zcash_address::unified::{Encoding, Fvk, Ufvk};

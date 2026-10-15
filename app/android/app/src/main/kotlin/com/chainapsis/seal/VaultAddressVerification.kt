@@ -7,7 +7,7 @@ internal class VaultAddressVerification private constructor(
     val ownership: Int, private val address: ByteArray,
 ) : AutoCloseable {
     fun presentation(handle: String): Map<String, Any> = mapOf(
-        "handle" to handle, "network" to "testnet", "accountIndex" to 0,
+        "handle" to handle, "network" to NativeBridge.signerNetworkName(), "accountIndex" to 0,
         "ownership" to when (ownership) { 1 -> "external"; 2 -> "internal"; else -> "notOwned" },
         "address" to address.toString(Charsets.US_ASCII),
     )

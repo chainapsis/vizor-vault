@@ -562,6 +562,7 @@ fn finish_authenticated(
         .map_err(|_| SealNativeStatus::SigningFailed)
         .and_then(|material| match operation {
             NativeSigningOperation::Ordinary(operation) => material
+                .into_network(SIGNER_NETWORK)
                 .finish(operation, &lease.bytes)
                 .map(Message::SigningResponse)
                 .map_err(|_| SealNativeStatus::SigningFailed),
@@ -695,6 +696,8 @@ pub unsafe extern "C" fn seal_native_finish(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "mainnet")]
+    use seal_protocol::{RequestId, ReviewHash, SigningRequest};
     use serde_json::{Value, json};
     use std::{
         sync::{Arc, Barrier},
@@ -895,6 +898,113 @@ mod tests {
         let owner = Arc::new(Mutex::new(owner));
         let response = finish_authenticated(&owner, lease, synthetic_payload(true)).unwrap();
         (owner, binding, lease, response)
+    }
+
+    #[cfg(feature = "mainnet")]
+    #[test]
+    fn mainnet_vault_ordinary_round_trip_preserves_v1_record() {
+        let payload = synthetic_payload(true);
+        let stored_payload = payload.to_vec();
+        assert_eq!(&payload[8..10], &1u16.to_be_bytes());
+        assert_eq!(
+            seal_core::native_vault::VaultMaterial::from_protected_payload(&payload)
+                .unwrap()
+                .network(),
+            NetworkId::Testnet,
+            "the preserved record begins as the deployed testnet v1 shape",
+        );
+
+        let exported = unsafe { super::super::seal_vault_export(payload.as_ptr(), payload.len()) };
+        assert_eq!(exported.status, SealNativeStatus::Ok);
+        let account_wire = unsafe {
+            std::slice::from_raw_parts(exported.response.data, exported.response.len).to_vec()
+        };
+        unsafe { super::super::seal_mobile_free(exported.response) };
+        assert_eq!(*payload, stored_payload);
+        let Message::AccountExport(account) = Message::decode(&account_wire).unwrap() else {
+            panic!("vault export must return an account export")
+        };
+        assert_eq!(account.network, NetworkId::Mainnet);
+
+        let fixture =
+            seal_test_host::fixture::build_vault_fixture_for_network(NetworkId::Mainnet).unwrap();
+        assert_eq!(account.canonical_ufvk, fixture.account_ufvk);
+        let request = SigningRequest::new(
+            RequestId::new([0x6d; 32]),
+            NetworkId::Mainnet,
+            account.account_commitment,
+            fixture.signer_pczt.clone(),
+        )
+        .unwrap();
+        let request_wire = Message::SigningRequest(request.clone()).encode().unwrap();
+
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let review = command(
+            &mut owner,
+            json!({
+                "op": "open",
+                "account": hex::encode(&account_wire),
+                "request": hex::encode(&request_wire),
+            }),
+            now,
+        );
+        assert_eq!(review["ok"], true);
+        assert_eq!(review["review"]["network"], "mainnet");
+        assert_eq!(review["review"]["pool"], "ironwood");
+        assert_eq!(review["review"]["external"]["amount_zat"], 200_000);
+        assert_eq!(review["review"]["change"]["amount_zat"], 790_000);
+        assert_eq!(review["review"]["fee_zat"], 10_000);
+        let field = |name: &str| -> [u8; 32] {
+            hex::decode(review[name].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap()
+        };
+        let binding = SealNativeBinding {
+            handle: SealNativeToken {
+                bytes: field("handle"),
+            },
+            request_digest: field("requestDigest"),
+            review_hash: field("reviewHash"),
+            effect_hash: field("effectHash"),
+        };
+        assert_eq!(binding.effect_hash, fixture.effect_hash);
+        let lease = owner.begin_native(binding, now).unwrap();
+        let owner = Mutex::new(owner);
+        let response_wire = finish_authenticated(&owner, lease, payload.clone()).unwrap();
+        assert_eq!(*payload, stored_payload);
+        let Message::SigningResponse(response) = Message::decode(&response_wire).unwrap() else {
+            panic!("ordinary finish must return a signing response")
+        };
+        let finalized = seal_test_host::finalization::verify_and_finalize(
+            &fixture.proven_pczt,
+            &request,
+            ReviewHash::new(binding.review_hash),
+            &response,
+        )
+        .unwrap();
+        assert_eq!(finalized.effect_hash, fixture.effect_hash);
+        assert_eq!(finalized.txid, fixture.effect_hash);
+        assert!(!finalized.bytes.is_empty());
+
+        assert!(matches!(
+            finish_authenticated(&owner, lease, payload.clone()),
+            Err(SealNativeStatus::InvalidLease)
+        ));
+        assert_eq!(*payload, stored_payload);
+
+        let mut foreign_owner = SessionOwner::default();
+        let rejected = command(
+            &mut foreign_owner,
+            json!({
+                "op": "open",
+                "account": hex::encode(include_bytes!("../../../fixtures/native-vault/account-export.cbor")),
+                "request": hex::encode(include_bytes!("../../../fixtures/native-vault/request.cbor")),
+            }),
+            now,
+        );
+        assert_eq!(rejected, json!({"ok": false, "error": "wrong_network"}));
     }
 
     #[test]

@@ -69,8 +69,14 @@ final class IOSAddressVerificationResult {
   }
   func copy() -> IOSAddressVerificationResult? { address.withBytes { IOSAddressVerificationResult(ownership, $0) } }
   func presentation(handle: String) -> [String: Any]? {
-    address.withBytes { bytes in
-      ["handle": handle, "network": "testnet", "accountIndex": 0,
+    let network: String
+    switch seal_signer_network() {
+    case 1: network = "mainnet"
+    case 2: network = "testnet"
+    default: return nil
+    }
+    return address.withBytes { bytes in
+      ["handle": handle, "network": network, "accountIndex": 0,
        "ownership": ownership == 1 ? "external" : (ownership == 2 ? "internal" : "notOwned"),
        "address": String(decoding: bytes, as: UTF8.self)]
     }

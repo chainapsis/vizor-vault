@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../data/capability.dart';
 import '../data/recovery_service.dart';
+import '../data/signer_network.dart';
 import 'account_screen.dart';
 import 'action_dock.dart';
 import 'address_screen.dart';
@@ -838,7 +839,9 @@ class _HomeAccountLine extends StatelessWidget {
         ],
       );
       final network = Text(
-        hasVault ? 'Zcash\u00A0testnet' : 'Setup\u00A0required',
+        hasVault
+            ? kSignerNetworkLabel.replaceAll(' ', '\u00A0')
+            : 'Setup\u00A0required',
         style: secondary,
       );
       return MergeSemantics(
@@ -1134,9 +1137,9 @@ class SettingsScreen extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           for (final (index, (label, value)) in const [
-            ('Network', 'Zcash testnet'),
+            ('Network', kSignerNetworkLabel),
             ('Connection', 'QR only'),
-            ('Signing profile', 'Ordinary testnet signing'),
+            ('Signing profile', 'Ordinary $kSignerNetwork signing'),
           ].indexed) ...[
             if (index > 0) const Divider(height: 1),
             Padding(

@@ -6,6 +6,13 @@ internal object NativeBridge {
     }
 
     external fun call(payload: ByteArray): ByteArray
+    external fun signerNetwork(): Int
+
+    fun signerNetworkName(): String = when (signerNetwork()) {
+        1 -> "mainnet"
+        2 -> "testnet"
+        else -> throw VaultFailure(VaultFailureCode.NATIVE)
+    }
 
     // Direct native custody entry points. Never dispatch these over a channel.
     external fun beginNativeOperation(binding: ByteArray): ByteArray

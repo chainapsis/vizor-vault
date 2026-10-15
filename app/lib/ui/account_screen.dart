@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../data/signer_network.dart';
+
 import 'app_controller.dart';
 import 'action_dock.dart';
 import 'app_theme.dart';
@@ -54,7 +56,7 @@ class AccountScreen extends StatelessWidget {
                     const _AccountFacts(
                       rows: [
                         ('Account', 'Account\u00A00'),
-                        ('Network', 'Zcash testnet'),
+                        ('Network', kSignerNetworkLabel),
                       ],
                     ),
                     SizedBox(height: compactConsent ? 16 : 28),
@@ -101,7 +103,7 @@ class AccountScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Account\u00A00 · Zcash testnet · Viewing access',
+                      'Account\u00A00 · $kSignerNetworkLabel · Viewing access',
                       style: Theme.of(context).textTheme.bodyMedium
                           ?.copyWith(color: context.secondaryText),
                     ),

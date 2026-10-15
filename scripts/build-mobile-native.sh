@@ -6,6 +6,12 @@ cd "$task_root"
 lane="${1:?Usage: build-mobile-native.sh android|ios [build|clippy]}"
 task_action="${2:-build}"
 case "$task_action" in build|clippy) ;; *) echo "Unknown native action: $task_action" >&2; exit 1 ;; esac
+task_network_require=()
+if [[ "${CONFIGURATION:-}" == Release || "${SEAL_REQUIRE_EXPLICIT_NETWORK:-false}" == true ]]; then
+  task_network_require=(--require-explicit)
+fi
+task_network="$(python3 "$task_root/scripts/read-signer-network.py" "${task_network_require[@]}")"
+task_features=(--no-default-features --features "$task_network")
 
 case "$lane" in
   android)
@@ -42,10 +48,10 @@ rustup target list --installed | grep -qx "$task_target" || {
   exit 1
 }
 if [[ "$task_action" == clippy ]]; then
-  cargo clippy --locked --release -p seal-mobile --lib --target "$task_target" --target-dir "$task_root/target" -- -D warnings
+  cargo clippy --locked --release -p seal-mobile "${task_features[@]}" --lib --target "$task_target" --target-dir "$task_root/target" -- -D warnings
   exit 0
 fi
-cargo build --locked --release -p seal-mobile --target "$task_target" --target-dir "$task_root/target"
+cargo build --locked --release -p seal-mobile "${task_features[@]}" --target "$task_target" --target-dir "$task_root/target"
 mkdir -p "$task_output"
 cp "$task_root/target/$task_target/release/$task_library" "$task_output/$task_library"
-echo "Built native session library for $task_target."
+echo "Built $task_network native session library for $task_target."

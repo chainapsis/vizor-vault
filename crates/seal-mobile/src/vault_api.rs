@@ -95,10 +95,10 @@ impl DraftOwner {
             return Err(SealNativeStatus::Pending);
         }
         let draft = match words {
-            Some(words) => {
-                VaultDraft::restore(words).map_err(|_| SealNativeStatus::InvalidInput)?
-            }
-            None => VaultDraft::generate().map_err(|_| SealNativeStatus::Unavailable)?,
+            Some(words) => VaultDraft::restore_for_network(words, SIGNER_NETWORK)
+                .map_err(|_| SealNativeStatus::InvalidInput)?,
+            None => VaultDraft::generate_for_network(SIGNER_NETWORK)
+                .map_err(|_| SealNativeStatus::Unavailable)?,
         };
         let token = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
         self.pending = Some(PendingDraft {
@@ -414,20 +414,23 @@ pub unsafe extern "C" fn seal_vault_export(input: *const u8, len: usize) -> Seal
                 return Err(SealNativeStatus::InvalidInput);
             }
             // SAFETY: Native caller's borrowed region is valid for the call.
-            let material = VaultMaterial::from_protected_payload(unsafe {
-                std::slice::from_raw_parts(input, len)
-            })
-            .map_err(|_| SealNativeStatus::InvalidInput)?;
-            let export = material
-                .account_export()
-                .map_err(|_| SealNativeStatus::Internal)?;
-            Message::AccountExport(export)
-                .encode()
-                .map(Zeroizing::new)
-                .map_err(|_| SealNativeStatus::ResponseLimit)
+            export_account(unsafe { std::slice::from_raw_parts(input, len) })
         }))
         .unwrap_or(Err(SealNativeStatus::Internal)),
     )
+}
+
+fn export_account(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+    let material = VaultMaterial::from_protected_payload(payload)
+        .map_err(|_| SealNativeStatus::InvalidInput)?
+        .into_network(SIGNER_NETWORK);
+    let export = material
+        .account_export()
+        .map_err(|_| SealNativeStatus::Internal)?;
+    Message::AccountExport(export)
+        .encode()
+        .map(Zeroizing::new)
+        .map_err(|_| SealNativeStatus::ResponseLimit)
 }
 
 fn begin_review_scan(
@@ -440,8 +443,12 @@ fn begin_review_scan(
     if !matches!(owner.state, SessionState::Idle) || has_draft(now) {
         return Err(SealNativeStatus::Pending);
     }
+    if SIGNER_NETWORK != NetworkId::Testnet && profile != SigningProfile::Ordinary {
+        return Err(SealNativeStatus::InvalidInput);
+    }
     let context = VaultMaterial::from_protected_payload(payload)
         .map_err(|_| SealNativeStatus::InvalidInput)?
+        .into_network(SIGNER_NETWORK)
         .into_review_context()
         .map_err(|_| SealNativeStatus::Internal)?;
     owner
@@ -607,6 +614,51 @@ mod tests {
             .unwrap()
             .protected_payload()
             .unwrap()
+    }
+
+    #[test]
+    fn validated_testnet_record_is_ephemerally_rederived_for_selected_network() {
+        let payload = review_payload();
+        assert_eq!(payload[10], NetworkId::Testnet as u8);
+
+        let encoded = export_account(payload.as_slice()).unwrap();
+        let Message::AccountExport(export) =
+            Message::decode(encoded.as_slice()).expect("selected account export")
+        else {
+            panic!("expected account export")
+        };
+        assert_eq!(export.network, SIGNER_NETWORK);
+        assert_eq!(payload[10], NetworkId::Testnet as u8);
+
+        let mut owner = SessionOwner::default();
+        begin_review_scan(
+            &mut owner,
+            payload.as_slice(),
+            SigningProfile::Ordinary,
+            Instant::now(),
+        )
+        .unwrap();
+        let SessionState::Scanning(scanning) = &owner.state else {
+            panic!("expected scanning owner")
+        };
+        assert_eq!(scanning.account.network(), SIGNER_NETWORK);
+        assert_eq!(payload[10], NetworkId::Testnet as u8);
+    }
+
+    #[cfg(feature = "mainnet")]
+    #[test]
+    fn mainnet_expanded_scan_is_rejected_before_record_derivation() {
+        for profile in [
+            SigningProfile::MultipleRecipientV1,
+            SigningProfile::IndependentTransactionBatchV1,
+        ] {
+            let mut owner = SessionOwner::default();
+            assert!(matches!(
+                begin_review_scan(&mut owner, &[], profile, Instant::now()),
+                Err(SealNativeStatus::InvalidInput)
+            ));
+            assert!(matches!(owner.state, SessionState::Idle));
+        }
     }
 
     #[test]
