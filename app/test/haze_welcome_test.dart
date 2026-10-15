@@ -50,6 +50,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.bySemanticsLabel('Your own path.'), findsOneWidget);
+      expect(find.bySemanticsLabel('Vizor Vault'), findsOneWidget);
+      expect(find.text('Haze'), findsNothing);
       expect(find.text('Your own\npath.'), findsOneWidget);
       expect(find.byType(Image), findsOneWidget);
       expect(find.text('Get started'), findsNothing);

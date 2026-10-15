@@ -11,8 +11,10 @@ import 'package:seal/main.dart';
 import 'package:seal/ui/action_dock.dart';
 import 'package:seal/ui/haze_components.dart';
 import 'package:seal/ui/seal_controller.dart';
+import 'package:seal/ui/product_shell.dart';
 
 import 'support/custody_fakes.dart';
+import 'support/design_capture.dart';
 
 Map<String, dynamic> _review() {
   final manifest = jsonDecode(
@@ -390,7 +392,7 @@ void main() {
         (RecoveryMode.restore, RecoveryProfile.androidStrongBox),
       ]);
       expect(find.text('Sign a payment'), findsOneWidget);
-      expect(find.text('Zcash testnet'), findsOneWidget);
+      expect(find.text('Zcash\u00A0testnet'), findsOneWidget);
       expect(find.textContaining('Zcash testnet ·'), findsNothing);
       expect(find.text('Create a wallet'), findsNothing);
     },
@@ -425,7 +427,7 @@ void main() {
     expect(find.text('Scan a payment request from Vizor.'), findsOneWidget);
     expect(find.text('Scan request'), findsOneWidget);
     expect(find.text('Keys stay on this phone'), findsNothing);
-    expect(find.text('Zcash testnet'), findsOneWidget);
+    expect(find.text('Zcash\u00A0testnet'), findsOneWidget);
     expect(find.textContaining('Zcash testnet ·'), findsNothing);
     expect(find.text('Create wallet'), findsNothing);
     await tester.tap(find.byTooltip('Settings'));
@@ -554,5 +556,182 @@ void main() {
     );
     expect(find.textContaining('Keep the OS current'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  group('Vizor Vault Home', () {
+    setUpAll(loadCaptureFonts);
+
+    Future<SealController> pumpLockedHome(
+      WidgetTester tester, {
+      Size size = const Size(390, 844),
+      double textScale = 1,
+      Brightness brightness = Brightness.light,
+    }) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = textScale;
+      tester.platformDispatcher.platformBrightnessTestValue = brightness;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      final signer = _controller(ProductNative());
+      addTearDown(signer.dispose);
+      await tester.pumpWidget(
+        SealApp(
+          controller: signer,
+          vaultService: MemoryVaultService(
+            state: VaultState.locked,
+            profile: RecoveryProfile.androidStrongBox.wireId,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return signer;
+    }
+
+    ScrollPosition homeScroll(WidgetTester tester) => tester
+        .state<ScrollableState>(
+          find.descendant(
+            of: find.byType(HomeScreen),
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position;
+
+    testWidgets('presents the Vizor Vault lockup and one account line', (
+      tester,
+    ) async {
+      await pumpLockedHome(tester);
+      expect(find.text('Haze'), findsNothing);
+      expect(find.bySemanticsLabel('Vizor Vault'), findsOneWidget);
+      expect(find.byType(HazeLockup), findsOneWidget);
+      expect(find.byTooltip('Settings'), findsOneWidget);
+      final account = tester.getRect(find.text('Account\u00A00'));
+      final network = tester.getRect(find.text('Zcash\u00A0testnet'));
+      expect(network.left, greaterThan(account.right));
+      expect((network.center.dy - account.center.dy).abs(), lessThan(2));
+      expect(find.text(' · '), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('stacks the account line at large text', (tester) async {
+      await pumpLockedHome(tester, size: const Size(320, 740), textScale: 2);
+      final account = tester.getRect(find.text('Account\u00A00'));
+      final network = tester.getRect(find.text('Zcash\u00A0testnet'));
+      expect(network.top, greaterThanOrEqualTo(account.bottom));
+      expect(find.text(' · '), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('keeps Scan request in the first large-text viewport', (
+      tester,
+    ) async {
+      await pumpLockedHome(tester, size: const Size(320, 740), textScale: 2);
+      expect(find.byIcon(Icons.qr_code_scanner), findsNothing);
+      expect(homeScroll(tester).pixels, 0);
+      final viewport = tester.getRect(
+        find.descendant(
+          of: find.byType(HomeScreen),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      final scan = tester.getRect(
+        find.widgetWithText(FilledButton, 'Scan request'),
+      );
+      expect(scan.top, greaterThanOrEqualTo(viewport.top));
+      expect(scan.bottom, lessThanOrEqualTo(viewport.bottom - 32));
+      expect(find.text('Scan request').hitTestable(), findsOneWidget);
+      expect(find.byType(HazeHorizonBand), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    for (final brightness in Brightness.values) {
+      testWidgets(
+        'rests the horizon band below content in ${brightness.name}',
+        (tester) async {
+          await pumpLockedHome(tester, brightness: brightness);
+          expect(find.byIcon(Icons.qr_code_scanner), findsOneWidget);
+          final band = find.byType(HazeHorizonBand);
+          expect(band, findsOneWidget);
+          final image = tester.widget<Image>(
+            find.descendant(of: band, matching: find.byType(Image)),
+          );
+          expect(
+            (image.image as AssetImage).assetName,
+            brightness == Brightness.dark
+                ? 'assets/artwork/home-horizon-night.webp'
+                : 'assets/artwork/home-horizon-paper.webp',
+          );
+          final position = homeScroll(tester);
+          expect(position.maxScrollExtent, 0);
+          final bandRect = tester.getRect(band);
+          expect(bandRect.left, 0);
+          expect(bandRect.right, 390);
+          expect(bandRect.height, greaterThanOrEqualTo(96));
+          expect(bandRect.height, lessThanOrEqualTo(844 * 0.22 + 0.01));
+          final viewport = tester.getRect(
+            find.descendant(
+              of: find.byType(HomeScreen),
+              matching: find.byType(Scrollable),
+            ),
+          );
+          expect(bandRect.bottom, closeTo(viewport.bottom, 0.01));
+          final lastRow = tester.getRect(
+            find
+                .ancestor(
+                  of: find.text('Check receive address'),
+                  matching: find.byType(HazeSurface),
+                )
+                .first,
+          );
+          expect(bandRect.top, greaterThanOrEqualTo(lastRow.bottom));
+          expect(
+            find.byKey(const ValueKey('scroll-bottom-fade')),
+            findsNothing,
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+
+    testWidgets('omits the horizon band at larger text', (tester) async {
+      await pumpLockedHome(tester, textScale: 1.3);
+      expect(find.byType(HazeHorizonBand), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('aligns Security notice and removal with the page inset', (
+      tester,
+    ) async {
+      await pumpLockedHome(tester);
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+      expect(find.byType(HazeFactRow), findsNWidgets(3));
+      expect(find.text('Zcash testnet'), findsOneWidget);
+      await tester.tap(find.text('Security'));
+      await tester.pumpAndSettle();
+      expect(
+        find.widgetWithText(HazeNotice, 'Physical validation pending'),
+        findsOneWidget,
+      );
+      final remove = find.text('Remove wallet from this phone');
+      await tester.scrollUntilVisible(remove.hitTestable(), 160);
+      await tester.pumpAndSettle();
+      final observation = find.text('View latest device observation');
+      expect(
+        tester.getRect(remove).left,
+        closeTo(tester.getRect(observation).left, 1),
+      );
+      expect(
+        tester
+            .getSize(
+              find.ancestor(of: remove, matching: find.byType(TextButton)),
+            )
+            .height,
+        greaterThanOrEqualTo(48),
+      );
+      expect(tester.takeException(), isNull);
+    });
   });
 }
