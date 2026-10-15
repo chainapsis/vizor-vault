@@ -1,0 +1,3401 @@
+{
+  "admission": "not established by producer measurements",
+  "children": [
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "ebcc2afbae42ec694b7c13bb79a719c92f8e28140732bee178636fc9d67611da"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 14,
+        "parent_txid": "1bbe42396991b544c1d4f75be34b55df251b4d84a6fdb92f42caa079c42a30a5",
+        "part_index": 0,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-0",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "976fa9005ecfc7f60aba340721c78e81001ee63b9394607f0cdc87c741311f88"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "b3e99652b037cb199925600a637ee18af1a69aa6a562cc821a44a5ddbeda6142"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "a69137f9ded466512838b9b6a2e9b14602dd25e81153dd4acd91a12b7829fac6"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "c2c9b1292ea4306e60f806687a7b32a50505efe43331370d1bbbd9359c7ae727"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 13,
+        "parent_txid": "1bbe42396991b544c1d4f75be34b55df251b4d84a6fdb92f42caa079c42a30a5",
+        "part_index": 1,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-1",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "5c58dae68d5908352381080c7c3e76190d65152adf1d9957998f720529685338"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "859337debc20cc184add82eac079be1ce1dcf6932cdc91b3717e9a21ef3f106a"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "cba25e7e22ccef2d3fe6624ca3f1770eb02af15f37b0c62458d1e78420fbe908"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "e59e907abf9d146601b72a3fd56e702a58ce3a4ef2bf8e73cb04eadab1306532"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 4,
+        "parent_txid": "1bbe42396991b544c1d4f75be34b55df251b4d84a6fdb92f42caa079c42a30a5",
+        "part_index": 2,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-2",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "84b9edfeb96c9d0681d025a941eb09174683cdd1ef251d7ba81ecbe18a724f6d"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "f2a80e1761272d0dcd84ef03ac7426796fb41cf8539b93335b84bfc44b123298"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "83937940062497da876513a3f3d5d2bd8ca8b7ff52822e84412f1a052a20b1b2"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "249a1a8d8f8468954e902cee1d5761b8251ee2aec68361cba92b0294184c491a"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 12,
+        "parent_txid": "1bbe42396991b544c1d4f75be34b55df251b4d84a6fdb92f42caa079c42a30a5",
+        "part_index": 3,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-3",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "3be0e079c352bf3a5484cb651bb3f386c283d42c24a5842634674b7575416f45"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "b3308f0b14aa33d76d1761ae32ef83a861141b204e3af68bfe281025424f1693"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "bccbf020a340c67da1ac2f6f41ff2cd752bed618c7aca771a6a6e4504b450a7e"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "86529dbc1c5fcfeb0d8dc51b8d8afc7ec2ed584027bfbaf28908854f5e58cb42"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 11,
+        "parent_txid": "1bbe42396991b544c1d4f75be34b55df251b4d84a6fdb92f42caa079c42a30a5",
+        "part_index": 4,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-4",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "020b119040b9f60ed5c3a7a9aed993b26a0199733b40382f729fa902b49e5d4a"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "e99c5b9e192de68c553ce5af6f3a128fdd1f6e1c83bc44208cd56dbfc3037617"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "b22937a5fc565e27827fe9f666bff013824408b5edb152cd05dac1c03176b7ce"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7052,
+        "sha256": "b78dd0bd6ea4278e1128b9bb159e73cf0c99444965e0e9624166b76c0826693a"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 5,
+        "parent_txid": "1bbe42396991b544c1d4f75be34b55df251b4d84a6fdb92f42caa079c42a30a5",
+        "part_index": 5,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-5",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "5c1cf3d56d23aca7f42e6e774f165d6f911c437fe90cab408a2534101805b6f5"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "31226fdc0897c4beae3fc7c0711fa6ad281b1c3769c031be30393868af411632"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "0bc3d0515e428937eba7e6a5e90f4d0dc779c36a7be88c3e769431a49816a56c"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "027bb9a0055c33a66269ed24988b972e202f79c58a9ab86530871f90fc51e060"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 15,
+        "parent_txid": "1bbe42396991b544c1d4f75be34b55df251b4d84a6fdb92f42caa079c42a30a5",
+        "part_index": 6,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-6",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "bdb094f86acad807cf78990334830b9015e2d6a4c0c95c9f69de27a726f40a19"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "545973382d272b512302dd22275b2d112a05dab306f91658492f3c70872dfa88"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "e5f2bf376a6e0b83f416e62800082b69602c24f6bdcf5f9af57136b6bb57a3f2"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "9bd9b40d1335cb53985eab7ad43cbc2a6be6dbbca989d31e12f66de9413be279"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 9,
+        "parent_txid": "1bbe42396991b544c1d4f75be34b55df251b4d84a6fdb92f42caa079c42a30a5",
+        "part_index": 7,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-7",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "b1deac3882d73a575dbbdf40150f146315d8c7e7e8f8ff13872dba5c913183ee"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "4daa9dee61ff8cf2f7d46db990b169bd954d118f69d19c972b78c4aa2e8483d2"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "1345fa0008839bbce1a19a8bff72ba4519b21b90ebdbd39d51456d178ef2d013"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "db4885ec724e51ca36c5b83f4f27814f2439b77b9895bdfde652dbf7fc5661e9"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 1,
+        "parent_txid": "1bbe42396991b544c1d4f75be34b55df251b4d84a6fdb92f42caa079c42a30a5",
+        "part_index": 8,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-8",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "ac52718da05b4cf7d6f51213944699d5e1a7096b610baecddc267d345af6aeea"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "1763477a2a0a49d6892bad0c22ee6734807789b769c03e5b7cef31e589617f16"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "692e95af491d2c61065295fe6c1bd44205abc237310a1d81009950afc7de2738"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "7dc581db99709ceb0060b252a6b5071c5a4660c2b5e87b8c3e1614ae36cbfae8"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 2,
+        "parent_txid": "1bbe42396991b544c1d4f75be34b55df251b4d84a6fdb92f42caa079c42a30a5",
+        "part_index": 9,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-9",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "f13fa4259baed6b322b4b603588e138c1cd0e8c9836d8d2167ccbe2fdea903b5"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "f3529fe4167452b0042a6a0d6d6197e37184cbcc160b99b86aa7a2e2337a432d"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "d857764bff305614deb28989f772f4c2a46fed7c7f39cd6cb42c7d0217229e8f"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "e30d66dc1b964640598ef3799443a11ac2d5dd1d06e18983b9703b8b09203138"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 8,
+        "parent_txid": "1bbe42396991b544c1d4f75be34b55df251b4d84a6fdb92f42caa079c42a30a5",
+        "part_index": 10,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-10",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "17027cd54e28e81200ebaeac447902d27777a478ce2c2c1e6df2903731a08b64"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "015282f8cf2bbff76514cf7b7be02747343dde79d71a402a719414dc580ee079"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "3964d4e1b14a94ac5a0d0f57fecd3f24baba4dd5fbffb05166802b5c3778ea82"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "fa81c9207daebf20aae32d1930868683781541d8246eda8ab87cca53635a8436"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 10,
+        "parent_txid": "1bbe42396991b544c1d4f75be34b55df251b4d84a6fdb92f42caa079c42a30a5",
+        "part_index": 11,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-11",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "b9cb3661a2c55f99ff13a44da1175650de77cadc8629be63925b7a908427b9ca"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "64902cc9fc0279c70102e8e645bcfcebbff8d959ac20b8f68d82669bd8835ded"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "d03c071c9cb44833df600f455cd33f58ab2ec1ef4ad2249291e8d9d0ab3ab1bd"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "95acea567d11e650a4a6f9acbb308cd2047b8d41d33a76b350d61f2523be83d3"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 0,
+        "parent_txid": "1bbe42396991b544c1d4f75be34b55df251b4d84a6fdb92f42caa079c42a30a5",
+        "part_index": 12,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-12",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "a3c8bbd047d7117d99c2dfef9ed78d8284d3dba6c2ba1b8df38acfdfa4473047"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "da8230f58e9eae36ced2e12fa5b7f524d46e04cd223394df4f8247de64169b8b"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "c0cb7594c6228dcb4e7d9dd23182ac29f4cb0ce1330437f3b98965c93374bf5c"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "5450770c89a5f27a7d5e00829a5a23bc18d918bf7b15264147dea7617c95c1f9"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 6,
+        "parent_txid": "1bbe42396991b544c1d4f75be34b55df251b4d84a6fdb92f42caa079c42a30a5",
+        "part_index": 13,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-13",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "f16cc1a64d2115e42f77e59add4645a07051f27f610c7fc5b43a2b8001194cc1"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "660914647910ecedc29b0bf4e685c74426c904f630c20a505dacaa5ab4b380b3"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "d59ed52ef14e0aaff7408971ad0a091525e95dc323ec0f4781b35dc9ba11acdc"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "99719de83d200534f92f5790f2051a3a34b14411485471a58791e6ac585edf9c"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 7,
+        "parent_txid": "e7f09175bff95314a8389a87bc43c0708716c0113e6462976b0617d68342623f",
+        "part_index": 14,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-14",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "5363b4038e9f24b2913a2146d331c788a063dca4be7f80b38d2a28e9af23b5cd"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "0e1acb499ab1af60521bc08ca3da7c9856bd285ac51ed96c41b195c41d9298c8"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "c9c63d0ce78d3722249142061e0423d148547d715a943e2881904f2b79f5c53e"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "3922fd9c7a18ca0b76683c2b18fdc05a15370ccbd6b9bd10067e58b09b11111b"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 13,
+        "parent_txid": "e7f09175bff95314a8389a87bc43c0708716c0113e6462976b0617d68342623f",
+        "part_index": 15,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-15",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "53bf15d0fd0c4f308a8886ba581ae2b4d04fd9184cd06ae243f500e7d4aaf6c8"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "a92e360d299c76678779b2b27040651178f5077f9bd84a623aaee19f8dce02c4"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "4afd184d38aedccc735307093ac27b574dffc530315b552afdf944a025734008"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "1e39ee26fbfa73a7bcf9938157e98336918c9f28293c33fa210d31ee3c4253f5"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 4,
+        "parent_txid": "e7f09175bff95314a8389a87bc43c0708716c0113e6462976b0617d68342623f",
+        "part_index": 16,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-16",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "e27af4e1834f384da33c4083d01f6f4c8263ab1dd208589e7d1972e43b14963b"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "42d434040bcf0a8e5c360549710a3cfaf712ee52a7c45d83f3f14b35eb2990aa"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "5271f2b702e64df704fa6c15c8670ea0acc8bea325391570ec89d60bc471e6dc"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "4482c4ed91364043fc074e70b9f0d6d5b35d7451b74ff2f8c441b32631fb3171"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 9,
+        "parent_txid": "e7f09175bff95314a8389a87bc43c0708716c0113e6462976b0617d68342623f",
+        "part_index": 17,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-17",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "95cdd1585eeed9218386223479c424b33c6190ff81e6eb18754e437d9c9ef4b6"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "c49206f5d6f612453fdd1a1320ddbe71a7db5f42a24a9c6cc706d91089a48a94"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "0acc5d7803fa08607f66b142acfa62fd3f4d9130782932fc1df70edf5ef269f0"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "5ac2e3801d89b813d4f55d5dac9b9fbc34bcef59a9d80d5b0c6a4ef7e681bcb0"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 8,
+        "parent_txid": "e7f09175bff95314a8389a87bc43c0708716c0113e6462976b0617d68342623f",
+        "part_index": 18,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-18",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "46c339fdea4c1d32f1b08cb63fa8ce932623c815c15d6df7bc9840c69db5edff"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "0e4c4101f0e858ec5745cc3436abfe9ebeb5929062cab95c08658cddc09811a1"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "92d7ef329f2c61d8e267ed4036e89ad3940b8cb9b2c6e02daecf0014ad528a03"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "a11f79d01f04998f056f5c35d5a4c32c715bf7951fbc4c7c37c21e6b99c8f078"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 0,
+        "parent_txid": "e7f09175bff95314a8389a87bc43c0708716c0113e6462976b0617d68342623f",
+        "part_index": 19,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-19",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "ccdd739a717beb3f10ba5145188298d710005fdd5a8de3d4f863590075a4f65c"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "7351faf2569be91562534a649e2036b724f1399d82ad02a2b23e67010d2e032d"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "c9dc7434bbf58f38d3a43ccd48d8f6b7a5551df518ea5b4909b5b75c8980084c"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "8887f54e1177572b7365793fe5349e7ad48d72c7a395723f753b552a9188a546"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 15,
+        "parent_txid": "e7f09175bff95314a8389a87bc43c0708716c0113e6462976b0617d68342623f",
+        "part_index": 20,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-20",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "4c33edf02280f7f034725c62cd3b2d1074441260e5c116e8af6a6e6cd04110f8"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "711422276feba70f852cffa1b7f16a6c0bd40fb5aa2e9c5a73c2af9a81162edc"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "aa77404e01960d7f6bd38cc1e8beede24af2540898fc26d10a035b06ebe728ab"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "99075e8938098fd283f14e9fabd8fbd8004c6601d83fec92ef7893554af5d504"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 2,
+        "parent_txid": "e7f09175bff95314a8389a87bc43c0708716c0113e6462976b0617d68342623f",
+        "part_index": 21,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-21",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "98f3303a77bc328a589545135943a6fd3397a474e24f3a1a67477ea002041608"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "2894084b1434eccee48a4a7add0d3b306ca7b902c8d5cb571eebf02f8b0819e0"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "79f90f3ef394b93745ccf450fec4f27e350cd66deff17b72f5c6d4f8c213e265"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "8b94bfe1cfc7331de820e97790848afec4e19e097011a4a4008eb82cc670b6db"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 12,
+        "parent_txid": "e7f09175bff95314a8389a87bc43c0708716c0113e6462976b0617d68342623f",
+        "part_index": 22,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-22",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "363dd95f66f2a0959abeac51e9d98211747f9ad6c56db7df9a198dc03a900f5d"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "f6168370c427ea44a58c1e6504d6e505b241fa1684b8f2ca517d2a89861e9a79"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "9e540dccc53f95fd378339a58bad1d2928c0afec48776429d1de78d0b20056d9"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "dced0aa2a23dd66309e566f77e606c3af850b458c1b06944dea7e62ad517c653"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 14,
+        "parent_txid": "e7f09175bff95314a8389a87bc43c0708716c0113e6462976b0617d68342623f",
+        "part_index": 23,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-23",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "208c901297f94659cd03404ca37633bac8d9e2617c0b1967f87bf00d15d8a69f"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "60c95cdaa7fe7350043e3f9b3c2ee62aca4c1d47c415f680554f8c1a1ca5172a"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "bf549251ee59b0749d5bd6f0561229ad426b07b06da89fe4edf0a3b12f71a1f4"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7052,
+        "sha256": "0dee6866499c2053a6316c4537a3fbfeb605e52999bc52f257172542f59be25c"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 6,
+        "parent_txid": "e7f09175bff95314a8389a87bc43c0708716c0113e6462976b0617d68342623f",
+        "part_index": 24,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-24",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "98c6c6c1ba8fc5fd595305a4414008a287c972cd3cbe0ec97b169d7c19dba3e9"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "d78afaeca74051773c4b697965c7a649cfcbbd6787b922cadd653b49698bd6dc"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "f565c3805bef2d3fef528f16a9ddb6180a933c06e6338840ddb055f194bf2149"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "00565ec5b8d3d5b380e776e7723298da517fa48024a08181dfb3ba6479b7e919"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 1,
+        "parent_txid": "e7f09175bff95314a8389a87bc43c0708716c0113e6462976b0617d68342623f",
+        "part_index": 25,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-25",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "5d7195855c3581c144258ab176019413bd616badb7d451c3fc72c82bff16bf4d"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "3ae27e03579f090cbe1666c6b223a9f31efce3ba2624cb72f0ff773b4a3ca618"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "a7130395d59e7250621877b9337dfc4b1104ed3b277ef10099ad943c5a6c713d"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "4d9ea2df1a6f1853254e2e4fede9ea88f5a589cd81c52c4dcd24148ef3e51328"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 10,
+        "parent_txid": "e7f09175bff95314a8389a87bc43c0708716c0113e6462976b0617d68342623f",
+        "part_index": 26,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-26",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "366956d90aab15aadeda1ad87e846a8575505bcc20f971f0bbd04e2dcf99078e"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "8d7899807b10d9fe1dc44f9e50db30cefcee9d4883135a1c9ac33eb252776803"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "93fb9794158eaa2c9d526a4aeaac8227b9582c8bfa15842c2209291d4aa016c5"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "79a3a053c7beaaf9b62ccb6fd7e1e0f20ba721c7fdee8076fe276bd5833e2c70"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 3,
+        "parent_txid": "e7f09175bff95314a8389a87bc43c0708716c0113e6462976b0617d68342623f",
+        "part_index": 27,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-27",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "516b0bbe0aa05b2f4f7484d29b04e7fe77d6d1ee1ecebd5511f57bcad91b0567"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "4daffe461af32153aea32753e68b61a91441975ff7debe6b07b260edd1f115bd"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "f12a8082509952ff2fb9377184bf448a732983b1cec52ab0793e331f49a6ae3c"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "fe795f7c9ba9a65ed1ad8b2527d47d12a4153894c84b57c2ccb784f145f31789"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 15,
+        "parent_txid": "b0a4f8e5eab310603e0a999684a9e6f612a278f265ebc136e0681c20c5e34dfc",
+        "part_index": 28,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-28",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "ebb6e62f6f15ffd4666af1db17365dbce7a01f7a920ebfff7fef90fd75aec025"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "279c1541eff50c277b7b8a0707f9159c7e17f53523eb02a3b869dc2da3b76950"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "7f3c235df56e46b9ec983098c0a741309824fcc82a23e43da831af8adef45b2c"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "b070684cd22743fa7831fda74de39c7100a49c21289825e0bcea87ef2c4cd4f4"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 11,
+        "parent_txid": "b0a4f8e5eab310603e0a999684a9e6f612a278f265ebc136e0681c20c5e34dfc",
+        "part_index": 29,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-29",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "4f264d0492725a4ab62997f8deeeae28df63a7b7b9b70df0f4750f75409defc2"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "501e3228ecd468c52f4821419ce82dda84d7d1b29d3efc72b269478aae7217c5"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "14485ce02788f29c174edb203987fd995472ee22db613814def024820055d09a"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7052,
+        "sha256": "6da21147b5bcd7f8cc3df02b496f50bdd0177c861d596799abce5e314a7c0b70"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 7,
+        "parent_txid": "b0a4f8e5eab310603e0a999684a9e6f612a278f265ebc136e0681c20c5e34dfc",
+        "part_index": 30,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-30",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "9cb581ad151e958afd5da0fbbc1e9ca6e30ca7e5629d0b570cfbea3ecace87c8"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "63db64347e4b1cae361298562d1ddd7fe15901e9ff2d09cf952fbfff7ecbda70"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "9949e18af5fc200ae83a8816991a3648171f49aa922e11dc9ddbf08e5133bbea"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "c4d30e21d98c7fd0cb320d564a785977717c31abdf7b40bee2bad831df2fed96"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 0,
+        "parent_txid": "b0a4f8e5eab310603e0a999684a9e6f612a278f265ebc136e0681c20c5e34dfc",
+        "part_index": 31,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-31",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "d670d58dbf86228e8ac802d4cf9f8b3d67005b2562fb272463d2b43561ac082b"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "4c4ce9d8bd093c4d7eaaa586cba508746e8868b2345255ef6c8523dadc669018"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "00990caa1f401ed506a2dc8412231735f12f07cf5d9a9e53bdcc782da689a671"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7052,
+        "sha256": "4dcbe1a500f02079ae5ad99b26a8eafa2fff283d7a1060bfa501ba7d54352875"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 5,
+        "parent_txid": "b0a4f8e5eab310603e0a999684a9e6f612a278f265ebc136e0681c20c5e34dfc",
+        "part_index": 32,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-32",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "58770544cfe3b03a9edc92af53f3f653633a8588a331535c093f1c00a7607295"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "59e8fc3c5114569fc9f2073b4e435a6e61a4c3aac0c4ec3ed4468784e3b69798"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "793e86f40df45d7c605b29c6f96575d63c09529eb483b8e2b581f455975a7227"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "1ff67654919b9e2e329b6c1bde9ae5000fc50572f9540050820e05ce3c50bcbe"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 12,
+        "parent_txid": "b0a4f8e5eab310603e0a999684a9e6f612a278f265ebc136e0681c20c5e34dfc",
+        "part_index": 33,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-33",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "fa5ebcab238277ece39cc9d726c9b40158a2513f84be725bf05b79a382034ce8"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "546cd3f16a0fe4784b3a798c048a6830515116ca1b0107012bf12902fe361a3b"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "34758d0ad515841274a04661cc8bf61e2d9de56882b08627fa4fa1eb44ebbc6b"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "3342eb85ea8e30b9741f66510e4ca309f0a4aa9edcf9819a5d90e1463e672647"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 2,
+        "parent_txid": "b0a4f8e5eab310603e0a999684a9e6f612a278f265ebc136e0681c20c5e34dfc",
+        "part_index": 34,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-34",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "1d663d0fe910aa18e46b5e3095179b3a0d91be3120c16983442b314f5e051c01"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "71eb7747cf671275605710c6588212c40272f046f78d69a8cc1d310c39b2c853"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "caf8c0a2cbb1c216c94e987710757d9c4366c43f2aad4466d33186dd0ea43ba1"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "4e8d1eb3ca171bfdaf5c31d74f12b5b526e876d486e9317fbc4c8122d678fd30"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 4,
+        "parent_txid": "b0a4f8e5eab310603e0a999684a9e6f612a278f265ebc136e0681c20c5e34dfc",
+        "part_index": 35,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-35",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "d51f7a1b762ff6356f3d8dd1c294f1630522b6eb2160fc0828ebd77da0ade774"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "75828ea18d983936857de096bd213e12538c95cdf48bec3013215eb80ba667b9"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "3be6ebb63d79f00a7c8bba5eb147650b230bec9dc3f0d8b7f272143e2db30286"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "390bb0d6cf40a801abdcbbd51ef4e5c4a5bf3e73285ecfbd4a10384d361c98c7"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 6,
+        "parent_txid": "b0a4f8e5eab310603e0a999684a9e6f612a278f265ebc136e0681c20c5e34dfc",
+        "part_index": 36,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-36",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "9ac6f22cdc78d11be2cd1bf6323b4afb663f592ce816075920b21f6338906a23"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "8b0b3c560ccbad2a3608da913c752e162d4cb020dacb626485257534a4ea3cbd"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "ee3f430224a7ed85ab816bee0e3d48f0150594886ee8325d13809a82a8a4a683"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "140dc6a8fd0c01ae03fb9870e3ff1239e3a56f5b06d62de616276971ebbdc475"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 3,
+        "parent_txid": "b0a4f8e5eab310603e0a999684a9e6f612a278f265ebc136e0681c20c5e34dfc",
+        "part_index": 37,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-37",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "56c5301116f67aed45f0bb958ae6bcf1ae353efaa36f2a53ec3d540518412bd4"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "17373f92c26234272afbf108100aa9d95c0de9574f5634035f948de5047a8ab6"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "e4ec3ee6899d54a1d1487fea8473f4a461d5010b97651dc681ab9a0f76b876bf"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "2f5b5d6d4fa5d22146b40f0d298e35e0955de460c94d08963e84ef272db15a62"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 8,
+        "parent_txid": "b0a4f8e5eab310603e0a999684a9e6f612a278f265ebc136e0681c20c5e34dfc",
+        "part_index": 38,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-38",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "80f63dbdfd959254993cd5b6a15c2ec48576bfba5dac1c2bb04aa9faa850626f"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "b9e1ff30719004211b5e1855240c5188144ec00877aa3b808d1a6d0f55d688a1"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "5cf5333e9b6f3ab186d4a234644b78cabc7c7c525098136dd0c49edc5069133b"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7052,
+        "sha256": "d2acaaf0ffd6e2fa785b7b936e0eee055f6f307a6a839602c1992aad45fb7292"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 9,
+        "parent_txid": "b0a4f8e5eab310603e0a999684a9e6f612a278f265ebc136e0681c20c5e34dfc",
+        "part_index": 39,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-39",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "887e4ceaeb05723703cfb0f591f03d48b726544a40e11b36d9e12c14bf62213e"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "3ec7d5a0074271087b875d3ab175484cc9b623e359cd84e5aa95b69641498060"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "253ba433d4510b136a4b9a0308825bb37a62f40edfa27ff6ffd39ebf83e817e2"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "c34d730ff1ce36c33836e21455de3865ddbbb899c30476a7e67d8a0aea5d6a39"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 13,
+        "parent_txid": "b0a4f8e5eab310603e0a999684a9e6f612a278f265ebc136e0681c20c5e34dfc",
+        "part_index": 40,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-40",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "a3501b21ec74a76bdcfc70440a655845f1a17686292ebaaa210ab2d975e4afdf"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "8e7dc0c702d47dd417420799b9d2ad786a0e4060fcde8fbfa98f5e724bd863ee"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "7f3df19f6efb0580c29169c4ea5d5d1fe3583235cc368ebb40bb147ab286c401"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7052,
+        "sha256": "b26185f3d4b6658f09621f504f9c84dc88bc41527120eb417cc2559eead2e07c"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 10,
+        "parent_txid": "b0a4f8e5eab310603e0a999684a9e6f612a278f265ebc136e0681c20c5e34dfc",
+        "part_index": 41,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-41",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "cc63169621f4aeb978ba4f5364499d3c4e4a8c66da3f8a1dafc329ecf4efc292"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "594342e2ffbb21d174d43242d93efa39f703297fe166b2fe33696f05ff18627f"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "4fadcde6ecf9ed0fee752f90e47e6b976353572001d3ba47941f78c4a4daf433"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "daf4a52d72345ee7b300958dccbb6bb221973bd10c5ad2510ae4e55b5bc566c5"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 4,
+        "parent_txid": "6ffe774c8da801221bde212ad5569137c24cc21b35d130ae307b517862de6af4",
+        "part_index": 42,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-42",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "12ac2e0e7b6bf9ebc91f2a73b7c96aa6f10983d8ffcfbfc3338bedcb4bf9d5ff"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "a73cb5f676cf357189e178eeb74c3ed50f487a5b87c917746c4b64669bd3787b"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "918af2507ff35a2902cde7b57e28814a27bcbba75a1e2641944d720933152aaa"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "16d9ae35267339a8efce4da5bab049ff562578302394751e27e2057d194fe18b"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 12,
+        "parent_txid": "6ffe774c8da801221bde212ad5569137c24cc21b35d130ae307b517862de6af4",
+        "part_index": 43,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-43",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "405c27eea6c62f6350fe2ce1d5851de0d61e34225ee56d763652853aa8f880be"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "ca50098a5365b2cfc8af052c36a22288ff495f6c9cc008b62c8cb27e37374d47"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "8dc894823b0a42c2d6d6e18d74fabf967aaaa45e37dcd59e6cca7ff149c43cac"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "fd50f6f2fff583ff09d6c6e9f4e8771cfe62b8fbdca6dc896b2af910e442f5ad"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 9,
+        "parent_txid": "6ffe774c8da801221bde212ad5569137c24cc21b35d130ae307b517862de6af4",
+        "part_index": 44,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-44",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "f7ff66fea6d2bd7351d9d4dba5d1c349abca88764ac03129ea8285499a89b6e7"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "a4e1c1f5b11f8f369eeceafdd5126d6f7899be8598864781f7334db749e96cca"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "70332b9af03748762110efd65b08158c75c03dd62158601c46d459f5f95a0ef3"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "14d17c43d9b1f5d216d66cda32c88acd2e4f4424bfe692bb28d6c5ac644fe7b9"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 14,
+        "parent_txid": "6ffe774c8da801221bde212ad5569137c24cc21b35d130ae307b517862de6af4",
+        "part_index": 45,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-45",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "ead5f317512c4933d7bcfd1aabdfa599cfeb0f271cc40ad9f1a924961946d0f4"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "a4ac2ba47e673f7ad160e82006ac8433b2cc0d0da778a61c28cef45c02fdde0b"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "9f7206bae5521176da9615c8aa2182d46f9567e9f9be7a214dfc32d4f3c1f9ed"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "d64cf0608eef69f00073afc9c85c989e8b8dd6070702f6e7900e9fa096d1e1d4"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 15,
+        "parent_txid": "6ffe774c8da801221bde212ad5569137c24cc21b35d130ae307b517862de6af4",
+        "part_index": 46,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-46",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "d0c61d4595cd61f7f97341c569c76d0535e0b536d7ce0505fe46ba70131d24cd"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "7f8d11d635bceb663d91d5d584f849db65c2bb29f1a0fd38df8973317986368d"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "c34210ee96606f6b611d4e7e9a87bfab5ec046d7e92a83ad1c3e91fc27c03164"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "413e68862e6a431a8b428807d2a81924a19fa0c499e2d3fca74e050af3c13eec"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 13,
+        "parent_txid": "6ffe774c8da801221bde212ad5569137c24cc21b35d130ae307b517862de6af4",
+        "part_index": 47,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-47",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "f0b141a8b520b74642d64a9b3085b06cdbb8499dd182db090a389ec12c816710"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "c36270dc499ae7154d90415092908953741f6bad0b9ec1666c6081570fe5721d"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "2c13fbf0c799f306e3acd171bd57e4cca9654abf7711b74eae027cbf9fdff3dd"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7052,
+        "sha256": "c0c4a13804c9554f5b246d8f8840fa83739cda37c968985ef8ef259362072df0"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 11,
+        "parent_txid": "6ffe774c8da801221bde212ad5569137c24cc21b35d130ae307b517862de6af4",
+        "part_index": 48,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-48",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "ebd1e3fba83cb4af10b3c7e2a7c8714ab6b14a2623a93a84145235a33cc61b28"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "db97418e7dd4afa848224e0cac228399998f157a7924a9b9802c63e68dd47c32"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "e61e18c033dd68e1981bb5627cfdf5d9acf5f5753c2c39769491c271f569bb78"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "a035574fe06f5971f200f1df4028e68e8020db8d9e7356910be68f397c628ff7"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 3,
+        "parent_txid": "6ffe774c8da801221bde212ad5569137c24cc21b35d130ae307b517862de6af4",
+        "part_index": 49,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-49",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "e226f36e6945ac0f401d646c67fd301bb432d4b918025f58252d43f4fa222cd9"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "31d5aaf3d3d9df962ef15be5e36254dbf5da939865ad369c9775263a5e6ba58f"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "601846fcc7b4d4a2f273118e43c89001bc83ac956ccec5340f3e3f47ee6316bf"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7052,
+        "sha256": "5d0b41d0e340281bd32f578ecac2851ad9102466dae9ced8a72a21171d6bda6d"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 8,
+        "parent_txid": "6ffe774c8da801221bde212ad5569137c24cc21b35d130ae307b517862de6af4",
+        "part_index": 50,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-50",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "0fec8006874c4dade966256b7705a4c5c990fc7daa5dae53bf99c00ca95ce918"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "c8c0a826f53c66b76b1de32a7407ba0db1ed5062fb57a71beb67d73b5690d716"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "e9b11858fc94c7e497156f94e071b73dedeaa0875c866b1c1a9b3b0cc671c57b"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7052,
+        "sha256": "587a744290cf1887167c288e4ae18f87f3bb7a6c1612aeb0083e6d854e761f22"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 5,
+        "parent_txid": "6ffe774c8da801221bde212ad5569137c24cc21b35d130ae307b517862de6af4",
+        "part_index": 51,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-51",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "3c5263459365b1cc9c3a3cb49a3f19c9a9f5949159332b892925f8d5813de59a"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "342203b070e02094b3a232a0eea4f49f04c946f78c325b808ea6f6e3abc37df7"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "6d5069b0fa992e44f50b941b0222d3925a655a1cab27140900f172c27833abad"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7052,
+        "sha256": "39f56d3c750540a7f64220de1eb2285925934b566858db80223c6c31b54f17d4"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 6,
+        "parent_txid": "6ffe774c8da801221bde212ad5569137c24cc21b35d130ae307b517862de6af4",
+        "part_index": 52,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-52",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "f48c332d78e6f408dccc587a0be07df7c7efac3339382dca0ead313a0b6decee"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "61e5563d86580e20a3420e1b4ee27a0b993fa0fa045ea5217087be3ca83098f2"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "02b7b5c89f361b8c3ce0fe68c41136427150e15f7ca4163b5f4e99e70b53536c"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "a4ed7fe08e3a4b8bb61511f7fb2a645efb8cf04596992f8dee934e11b0f32970"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 10,
+        "parent_txid": "6ffe774c8da801221bde212ad5569137c24cc21b35d130ae307b517862de6af4",
+        "part_index": 53,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-53",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "bcdcd1e8547f345e906527852fbcbb656cdfdfb6179017efbd3a43fc964afe2e"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "442fe230e0546acd4908cfef96f16c27e31ec60a6245089b4b98752f3d56937b"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "2313ed91fff356cdc9a4750e55581a4b26acfa3e56ba19661e55709ccef38f09"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "09d4cb5fd3d58a7932e4ddfb5c2219c519b2301e4713eb2f37b19824dc678550"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 1,
+        "parent_txid": "6ffe774c8da801221bde212ad5569137c24cc21b35d130ae307b517862de6af4",
+        "part_index": 54,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-54",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "424789d8fa12c62e63233618c5ca31e4686bbffa6f905eca06ef6fa016c45113"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "1357e751dfc004c364f413eaefd3229beb66244267303baab6358e7857990a60"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "9dbcdca10e879e3e34ce92f3420296dd74e73b977d3c46c8b7559dbc5fa26360"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "3c4a12c81f8bc3174479f40af0b00e7e0dec3c4dac6f5c828ee4589b3c6cf12c"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 0,
+        "parent_txid": "6ffe774c8da801221bde212ad5569137c24cc21b35d130ae307b517862de6af4",
+        "part_index": 55,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134020,
+        "source": "predicted preparation output",
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-multi-stage-55",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "2491c8092fdf32291ffeaaaa625f95765d7abfeb15772bdf95c125678a9f68e9"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "95dd221b3aa5994682b124fd728ce89f3c342ac44c6b4d5d6969385ee16e317d"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "9f95ea8d74c5a85fe09be84108d82bf615fb1d504511b07066fae0cac5f2b808"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    }
+  ],
+  "cumulative_child_signer_bytes": 104776,
+  "cumulative_operation_signer_bytes": 153513,
+  "cumulative_stage_signer_bytes": 48737,
+  "fixture": "preparation-multi-stage",
+  "layer_count": 2,
+  "migration_child_count": 56,
+  "operation_node_count": 61,
+  "operation_profile": "preparation graph, not independent payment batch",
+  "stage_count": 5,
+  "stages": [
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 36642,
+        "sha256": "19bf545e900915ee05af5830376a6ae0fb29ac4063315b9cbe97c5d0d388618d"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 16,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": false,
+        "depth": 0,
+        "expected_txid": "c47535eb8da9134ef3fac15eac353048694a57bc40b896581c4a651e2e7ef70f",
+        "expiry_height": 4181760,
+        "fee_zat": 80000,
+        "input_count": 1,
+        "output_count": 5,
+        "parents": [],
+        "producer": "create_padded_orchard_denomination_pczts",
+        "scheduled_height": 4134010,
+        "stage_id": "denominations",
+        "stage_index": 0,
+        "target_height": 4134011
+      },
+      "final_transaction": {
+        "bytes": 53350,
+        "sha256": "59ccea4610da7bf711ae554cf5f5167fbc3d26e1bb97365e044454b525044afb"
+      },
+      "final_txid": "c47535eb8da9134ef3fac15eac353048694a57bc40b896581c4a651e2e7ef70f",
+      "fixture": "preparation-multi-stage-0",
+      "ironwood_actions": 0,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 10418,
+        "sha256": "a5b306a8e3f8e2cd1765569f5e52c04f38898c48e610a7e344121a2f3c066ca7"
+      },
+      "network": "testnet",
+      "orchard_actions": 16,
+      "orchard_required_signatures": 6,
+      "proof_status": "synthetic fixed-anchor round trip",
+      "proven": {
+        "bytes": 75717,
+        "sha256": "5572424df320149c8b2c50d71be58acdaaac90cd54c293953fb16dc1a93c7105"
+      },
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 20043,
+        "sha256": "9a243d0017ac4d1782cbecf88bd3e2f972c5db5f280e349f3e5276e384830505"
+      },
+      "signer": {
+        "bytes": 10309,
+        "sha256": "39a9756bbbbbce161e9c51ba3c5f198ae4d19d9656d3f3cd8a7bb2cc1f794dd4"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 6,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1541,
+        "primary_fragments": 14
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 36514,
+        "sha256": "53611fb48cd6ac2b88c4f10892ed9fcf134025aded6c3745367e7cda711f0ce5"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 16,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "depth": 1,
+        "expected_txid": "1bbe42396991b544c1d4f75be34b55df251b4d84a6fdb92f42caa079c42a30a5",
+        "expiry_height": 4181760,
+        "fee_zat": 80000,
+        "input_count": 1,
+        "output_count": 14,
+        "parents": [
+          "c47535eb8da9134ef3fac15eac353048694a57bc40b896581c4a651e2e7ef70f"
+        ],
+        "producer": "create_padded_orchard_denomination_pczts",
+        "scheduled_height": 4134013,
+        "stage_id": "denominations-2",
+        "stage_index": 1,
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "preparation-multi-stage-1",
+      "ironwood_actions": 0,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 9716,
+        "sha256": "22702b3add583545c01d9c2f353a416508a33ca3aa77a61e19a754614354433e"
+      },
+      "network": "testnet",
+      "orchard_actions": 16,
+      "orchard_required_signatures": 15,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 19913,
+        "sha256": "f584dc2ab9dfe7dac217c99d41f39a32f9062cb7e48f46d584e1b2aed606b98f"
+      },
+      "signer": {
+        "bytes": 9607,
+        "sha256": "7a344c7e0c30125983c9d86715500302cd279ba69b8d95603f72815a2d0ce297"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 15,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1547,
+        "primary_fragments": 13
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 36513,
+        "sha256": "0e9f7fe2bc7ce6b837513a0ff1869000e6f80d81f572714d8b656224b457f154"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 16,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "depth": 1,
+        "expected_txid": "e7f09175bff95314a8389a87bc43c0708716c0113e6462976b0617d68342623f",
+        "expiry_height": 4181760,
+        "fee_zat": 80000,
+        "input_count": 1,
+        "output_count": 14,
+        "parents": [
+          "c47535eb8da9134ef3fac15eac353048694a57bc40b896581c4a651e2e7ef70f"
+        ],
+        "producer": "create_padded_orchard_denomination_pczts",
+        "scheduled_height": 4134013,
+        "stage_id": "denominations-3",
+        "stage_index": 2,
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "preparation-multi-stage-2",
+      "ironwood_actions": 0,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 9716,
+        "sha256": "e4e337885fc6145bb8b13a3c7472d40f6e339e6bdca58b937a7679848e89e709"
+      },
+      "network": "testnet",
+      "orchard_actions": 16,
+      "orchard_required_signatures": 15,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 19913,
+        "sha256": "293d2b42cb09670da0943b6e997c64cee6e931ae35ac7e399405ea0894d92aef"
+      },
+      "signer": {
+        "bytes": 9607,
+        "sha256": "e69b13f84c193fdaefe0b59f6021aec2a26363b66e78f391bfb07eff3c694a1d"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 15,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1547,
+        "primary_fragments": 13
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 36514,
+        "sha256": "91b8ee56961e0729653f8918ba32b687336e8a1410ba168c7cf05ccd092e4acf"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 16,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "depth": 1,
+        "expected_txid": "b0a4f8e5eab310603e0a999684a9e6f612a278f265ebc136e0681c20c5e34dfc",
+        "expiry_height": 4181760,
+        "fee_zat": 80000,
+        "input_count": 1,
+        "output_count": 14,
+        "parents": [
+          "c47535eb8da9134ef3fac15eac353048694a57bc40b896581c4a651e2e7ef70f"
+        ],
+        "producer": "create_padded_orchard_denomination_pczts",
+        "scheduled_height": 4134013,
+        "stage_id": "denominations-4",
+        "stage_index": 3,
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "preparation-multi-stage-3",
+      "ironwood_actions": 0,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 9716,
+        "sha256": "d96ab0c97ed28da5782380c8ce38b0010af8637872fe4a4bf1a1e9cdb9dd39d2"
+      },
+      "network": "testnet",
+      "orchard_actions": 16,
+      "orchard_required_signatures": 15,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 19913,
+        "sha256": "b85980b5f5507197f924c6f3d687faef789b4a946c6dfe6c957a9e5ea34d8203"
+      },
+      "signer": {
+        "bytes": 9607,
+        "sha256": "7c28528a02902e4f03aa4e626724f1ec5057ea38572b1d3ea57cb52dc7afeac5"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 15,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1547,
+        "primary_fragments": 13
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 36514,
+        "sha256": "f35415d2526310caa37707528eae494e5e6b3426b7a5eff570e94592fe2bc4c7"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 16,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "depth": 1,
+        "expected_txid": "6ffe774c8da801221bde212ad5569137c24cc21b35d130ae307b517862de6af4",
+        "expiry_height": 4181760,
+        "fee_zat": 80000,
+        "input_count": 1,
+        "output_count": 14,
+        "parents": [
+          "c47535eb8da9134ef3fac15eac353048694a57bc40b896581c4a651e2e7ef70f"
+        ],
+        "producer": "create_padded_orchard_denomination_pczts",
+        "scheduled_height": 4134013,
+        "stage_id": "denominations-5",
+        "stage_index": 4,
+        "target_height": 4134011
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "preparation-multi-stage-4",
+      "ironwood_actions": 0,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 9716,
+        "sha256": "f6e27a46214aa01dbf49b4d25ae82aa52b0c2f811bf98951916dc19d4f9a737d"
+      },
+      "network": "testnet",
+      "orchard_actions": 16,
+      "orchard_required_signatures": 15,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 19913,
+        "sha256": "b2e65bf653afc0861554309cd3b080ef0303d27c97d10b579707966288919ed1"
+      },
+      "signer": {
+        "bytes": 9607,
+        "sha256": "c49d5b10be7d3666a63f49b42414474cb72c47e1c152729649e2c63743550cc5"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 15,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1547,
+        "primary_fragments": 13
+      }
+    }
+  ],
+  "synthetic_only": true
+}
