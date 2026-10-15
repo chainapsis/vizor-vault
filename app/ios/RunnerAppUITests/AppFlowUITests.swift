@@ -263,8 +263,8 @@ final class AppFlowUITests: XCTestCase {
     authenticate("Allow")
     wait("Review send")
     for label in [
-      "0.00200000 ZEC", "Tx fee", "0.00010000 ZEC", "Change",
-      "0.00790000 ZEC", "Total leaving Account 0", "0.00210000 ZEC",
+      "0.002 ZEC", "Tx fee", "0.0001 ZEC", "Change",
+      "0.0079 ZEC", "Total leaving Account 0", "0.0021 ZEC",
       "Expires at block", "10000040", "Signing with", "Account 0 · Zcash testnet",
     ] {
       reveal(label)
@@ -790,7 +790,20 @@ final class AppFlowUITests: XCTestCase {
     if button.exists { return button }
     return app.descendants(matching: .any).matching(predicate).firstMatch
   }
-  private func wait(_ label: String) { XCTAssertTrue(element(label).waitForExistence(timeout: 15), "Missing public UI label: \(label)") }
+  private func wait(_ label: String) {
+    guard element(label).waitForExistence(timeout: 15) else {
+      let screenshot = XCTAttachment(screenshot: app.screenshot())
+      screenshot.name = "missing-public-ui-label.png"
+      screenshot.lifetime = .keepAlways
+      add(screenshot)
+      let hierarchy = XCTAttachment(string: app.debugDescription)
+      hierarchy.name = "missing-public-ui-label.txt"
+      hierarchy.lifetime = .keepAlways
+      add(hierarchy)
+      XCTFail("Missing public UI label: \(label)")
+      return
+    }
+  }
   private func captureExpandedResponse(profile: String) {
     let prefix = "Signed response QR frame "
     let frame = app.images

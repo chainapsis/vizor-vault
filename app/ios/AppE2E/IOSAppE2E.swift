@@ -566,9 +566,14 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     let data = record
     let attributes = metadata
     let inventory = values[kSecReturnAttributes as String] as? Bool == true
-    if !inventory { readCount += 1 }
+    let matchesIdentity = attributes.map { attributes in
+      IOSVaultQueries.identity().keys.allSatisfy { key in
+        (values[key] as? NSObject)?.isEqual(attributes[key]) == true
+      }
+    } ?? false
+    if matchesIdentity && !inventory { readCount += 1 }
     lock.unlock()
-    guard let data, let attributes else { return (errSecItemNotFound, nil) }
+    guard matchesIdentity, let data, let attributes else { return (errSecItemNotFound, nil) }
     if inventory {
       precondition(context.interactionNotAllowed && context.touchIDAuthenticationAllowableReuseDuration == 0)
       return (errSecSuccess, attributes as CFDictionary)
