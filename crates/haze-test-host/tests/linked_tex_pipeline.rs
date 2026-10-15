@@ -1,8 +1,8 @@
 use haze_core::{
     AccountContext, Policy,
     linked_tex::{
-        LinkedTexReview, compute_linked_tex_review_hash, sign_linked_tex_authorized,
-        validate_linked_tex_request,
+        LinkedTexError, LinkedTexReview, compute_linked_tex_review_hash,
+        sign_linked_tex_authorized, validate_linked_tex_request,
     },
 };
 use haze_protocol::{
@@ -20,7 +20,7 @@ use pczt::{
 };
 use transparent::keys::AccountPrivKey;
 use zcash_keys::address::Address;
-use zcash_protocol::consensus::TEST_NETWORK;
+use zcash_protocol::consensus::{MAIN_NETWORK, TEST_NETWORK};
 
 fn request_fixture() -> (
     Vec<u8>,
@@ -42,6 +42,9 @@ fn request_fixture() -> (
     .unwrap();
     let funding_effect = effect_hash(&fixture.funding_pczt).unwrap();
     let payment_effect = effect_hash(&fixture.payment_pczt).unwrap();
+    let recipient_tex_address = Address::Tex([4; 20])
+        .to_zcash_address(&TEST_NETWORK)
+        .encode();
     let review = LinkedTexReview {
         network: haze_core::ReviewNetwork::Testnet,
         account_commitment: *account.account_commitment().as_bytes(),
@@ -56,6 +59,7 @@ fn request_fixture() -> (
         ephemeral_index: fixture.ephemeral_index,
         ephemeral_output_index: fixture.ephemeral_output_index,
         recipient_p2pkh_hash: [4; 20],
+        recipient_tex_address: recipient_tex_address.clone(),
     };
     let review_hash = ReviewHash(compute_linked_tex_review_hash(&review).unwrap());
     let account_commitment = account.account_commitment();
@@ -94,9 +98,7 @@ fn request_fixture() -> (
         account_commitment,
         extension.tex_context_commitment,
         fixture.expiry_height,
-        Address::Tex([4; 20])
-            .to_zcash_address(&TEST_NETWORK)
-            .encode(),
+        recipient_tex_address,
         [4; 20],
         funding,
         payment,
@@ -117,6 +119,204 @@ fn validates_genuine_two_step_linked_tex_pair() {
     .unwrap();
     assert_eq!(validated.review().total_debit_zat, 100_000);
     assert_eq!(validated.review().shielded_change_zat, 0);
+    let expected = Address::Tex(request.recipient_p2pkh_hash)
+        .to_zcash_address(&TEST_NETWORK)
+        .encode();
+    assert_eq!(validated.review().recipient_tex_address, expected);
+    assert_eq!(
+        validated.review().recipient_tex_address,
+        request.original_tex_address
+    );
+    assert!(validated.review().recipient_tex_address.len() <= haze_protocol::MAX_TEX_ADDRESS_BYTES);
+    assert_ne!(
+        validated.review().recipient_tex_address,
+        Address::Tex(request.recipient_p2pkh_hash)
+            .to_zcash_address(&MAIN_NETWORK)
+            .encode()
+    );
+}
+
+#[test]
+fn rejects_cross_network_envelope_around_testnet_transactions() {
+    let (_seed, account, extension, request) = request_fixture();
+    let validated = validate_linked_tex_request(
+        Policy::nu6_3(NetworkId::Testnet),
+        &request,
+        &extension,
+        &account,
+    )
+    .unwrap();
+    let mut host_review = validated.review().clone();
+    host_review.network = haze_core::ReviewNetwork::Mainnet;
+    host_review.recipient_tex_address = Address::Tex(request.recipient_p2pkh_hash)
+        .to_zcash_address(&MAIN_NETWORK)
+        .encode();
+    let host_review_hash = ReviewHash(compute_linked_tex_review_hash(&host_review).unwrap());
+    let funding = LinkedTexFundingRequest::new(
+        request.funding.request_id,
+        NetworkId::Mainnet,
+        request.account_commitment,
+        request.funding.pczt().to_vec(),
+        host_review_hash,
+        request.funding.effect_hash,
+        request.funding.ephemeral_index,
+        request.funding.ephemeral_pubkey,
+        request.funding.ephemeral_output_index,
+        request.funding.ephemeral_value_zat,
+        request.funding.fee_zat,
+        request.funding.shielded_change_zat,
+    )
+    .unwrap();
+    let payment = LinkedTexPaymentRequest::new(
+        request.payment.request_id,
+        NetworkId::Mainnet,
+        request.account_commitment,
+        request.payment.pczt().to_vec(),
+        host_review_hash,
+        request.payment.effect_hash,
+        request.payment.parent_effect_txid,
+        request.payment.parent_output_index,
+        request.payment.input_value_zat,
+        request.payment.recipient_value_zat,
+        request.payment.fee_zat,
+    )
+    .unwrap();
+    let cross_network = LinkedTexRequest::new(
+        request.request_id,
+        NetworkId::Mainnet,
+        request.account_commitment,
+        request.tex_context_commitment,
+        request.expiry_height,
+        request.original_tex_address,
+        request.recipient_p2pkh_hash,
+        funding,
+        payment,
+    )
+    .unwrap();
+    assert!(matches!(
+        validate_linked_tex_request(
+            Policy::nu6_3(NetworkId::Testnet),
+            &cross_network,
+            &extension,
+            &account,
+        ),
+        Err(LinkedTexError::BindingMismatch("network"))
+    ));
+}
+
+#[test]
+fn rejects_extension_from_wrong_network() {
+    let (_seed, account, extension, request) = request_fixture();
+    let wrong_network = TexAccountExtension::new(
+        NetworkId::Mainnet,
+        extension.account_index,
+        extension.ordinary_account_commitment,
+        extension.transparent_account_pubkey,
+        extension.capabilities,
+    )
+    .unwrap();
+    assert!(matches!(
+        validate_linked_tex_request(
+            Policy::nu6_3(NetworkId::Testnet),
+            &request,
+            &wrong_network,
+            &account,
+        ),
+        Err(LinkedTexError::BindingMismatch("network"))
+    ));
+}
+
+#[test]
+fn rejects_account_from_wrong_network() {
+    let (seed, _account, extension, request) = request_fixture();
+    let wrong_network = AccountContext::from_synthetic_seed(NetworkId::Mainnet, &seed).unwrap();
+    assert!(matches!(
+        validate_linked_tex_request(
+            Policy::nu6_3(NetworkId::Testnet),
+            &request,
+            &extension,
+            &wrong_network,
+        ),
+        Err(LinkedTexError::BindingMismatch("network"))
+    ));
+}
+
+#[test]
+fn rejects_host_recipient_address_substitution() {
+    let (_seed, account, extension, request) = request_fixture();
+    let substituted = LinkedTexRequest::new(
+        request.request_id,
+        request.network,
+        request.account_commitment,
+        request.tex_context_commitment,
+        request.expiry_height,
+        Address::Tex([5; 20])
+            .to_zcash_address(&TEST_NETWORK)
+            .encode(),
+        request.recipient_p2pkh_hash,
+        request.funding.clone(),
+        request.payment.clone(),
+    )
+    .unwrap();
+    assert!(matches!(
+        validate_linked_tex_request(
+            Policy::nu6_3(NetworkId::Testnet),
+            &substituted,
+            &extension,
+            &account,
+        ),
+        Err(LinkedTexError::BindingMismatch("payment TEX metadata"))
+    ));
+}
+
+#[test]
+fn rejects_recipient_hash_substitution_before_presentation() {
+    let (_seed, account, extension, request) = request_fixture();
+    let substituted_hash = [5; 20];
+    let substituted = LinkedTexRequest::new(
+        request.request_id,
+        request.network,
+        request.account_commitment,
+        request.tex_context_commitment,
+        request.expiry_height,
+        Address::Tex(substituted_hash)
+            .to_zcash_address(&TEST_NETWORK)
+            .encode(),
+        substituted_hash,
+        request.funding.clone(),
+        request.payment.clone(),
+    )
+    .unwrap();
+    assert!(matches!(
+        validate_linked_tex_request(
+            Policy::nu6_3(NetworkId::Testnet),
+            &substituted,
+            &extension,
+            &account,
+        ),
+        Err(LinkedTexError::BindingMismatch("payment topology"))
+    ));
+}
+
+#[test]
+fn review_hash_binds_canonical_recipient_address() {
+    let (_seed, account, extension, request) = request_fixture();
+    let validated = validate_linked_tex_request(
+        Policy::nu6_3(NetworkId::Testnet),
+        &request,
+        &extension,
+        &account,
+    )
+    .unwrap();
+    let original_hash = compute_linked_tex_review_hash(validated.review()).unwrap();
+    let mut substituted = validated.review().clone();
+    substituted.recipient_tex_address = Address::Tex(request.recipient_p2pkh_hash)
+        .to_zcash_address(&MAIN_NETWORK)
+        .encode();
+    assert_ne!(
+        compute_linked_tex_review_hash(&substituted).unwrap(),
+        original_hash
+    );
 }
 
 #[test]

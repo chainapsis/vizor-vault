@@ -23,6 +23,7 @@ use transparent::{
     address::TransparentAddress,
     keys::{AccountPubKey, TransparentKeyScope},
 };
+use zcash_keys::address::Address;
 use zcash_primitives::transaction::txid::{TxIdDigester, to_txid};
 use zcash_protocol::{PoolType, consensus::BranchId};
 
@@ -48,6 +49,7 @@ pub struct LinkedTexReview {
     pub ephemeral_index: u32,
     pub ephemeral_output_index: u32,
     pub recipient_p2pkh_hash: [u8; 20],
+    pub recipient_tex_address: String,
 }
 
 pub struct ValidatedLinkedTexRequest {
@@ -200,6 +202,12 @@ pub fn validate_linked_tex_request(
     account: &AccountContext,
 ) -> Result<ValidatedLinkedTexRequest, LinkedTexError> {
     validate_profile(policy)?;
+    if request.network != policy.network
+        || extension.network != policy.network
+        || account.network != policy.network
+    {
+        return Err(LinkedTexError::BindingMismatch("network"));
+    }
     let canonical = LinkedTexRequest::new(
         request.request_id,
         request.network,
@@ -338,6 +346,17 @@ pub fn validate_linked_tex_request(
     {
         return Err(LinkedTexError::BindingMismatch("payment topology"));
     }
+    let recipient_tex_address = Address::Tex(request.recipient_p2pkh_hash)
+        .to_zcash_address(&network_params(policy.network))
+        .encode();
+    if recipient_tex_address.len() > haze_protocol::MAX_TEX_ADDRESS_BYTES {
+        return Err(LinkedTexError::BindingMismatch(
+            "canonical recipient address",
+        ));
+    }
+    if request.original_tex_address != recipient_tex_address {
+        return Err(LinkedTexError::BindingMismatch("payment TEX metadata"));
+    }
     let input_wire = &p_w.inputs[0];
     let derivation = input_wire
         .bip32_derivation
@@ -388,7 +407,7 @@ pub fn validate_linked_tex_request(
     }
 
     let review = LinkedTexReview {
-        network: request.network.into(),
+        network: policy.network.into(),
         account_commitment: *request.account_commitment.as_bytes(),
         expiry_height: request.expiry_height,
         funding_input_zat: funding_input,
@@ -401,6 +420,7 @@ pub fn validate_linked_tex_request(
         ephemeral_index: request.funding.ephemeral_index,
         ephemeral_output_index: request.funding.ephemeral_output_index,
         recipient_p2pkh_hash: request.recipient_p2pkh_hash,
+        recipient_tex_address,
     };
     let review_hash = compute_linked_tex_review_hash(&review)?;
     if request.funding.review_hash != ReviewHash(review_hash)
