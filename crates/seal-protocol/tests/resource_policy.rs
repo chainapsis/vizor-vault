@@ -1,9 +1,6 @@
-#[path = "../src/resource_policy.rs"]
-mod resource_policy;
-
 use std::time::Duration;
 
-use resource_policy::{PhaseBudgetPolicy, QrTransportProfile, ResourcePolicyError};
+use seal_protocol::{PhaseBudgetPolicy, QrTransportProfile, ResourcePolicyError};
 
 fn profile() -> QrTransportProfile {
     QrTransportProfile {

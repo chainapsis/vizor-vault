@@ -9,6 +9,11 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 mod linked_tex;
+mod resource_policy;
+
+pub use resource_policy::{
+    PhaseBudget, PhaseBudgetPolicy, QrTransportProfile, QrTransportShape, ResourcePolicyError,
+};
 
 pub use linked_tex::{
     LINKED_TEX_SIGHASH_ALL, LinkedTexDigest, LinkedTexFundingRequest, LinkedTexPaymentRequest,
