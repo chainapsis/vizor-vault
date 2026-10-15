@@ -786,6 +786,35 @@ class FreshReportTests(unittest.TestCase):
             self.assertEqual(sentinel.read_text(encoding="utf-8"), "preserve")
             self.assertFalse((bundle / "source-sentinel.pending").exists())
 
+    def test_two_bundle_leaf_aliases_to_external_files_fail_before_collection(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            bundle = root / "Runner.app"
+            bundle.mkdir()
+            (bundle / "Runner").write_bytes(b"public artifact bytes")
+            outside_report = root / "outside.json"
+            outside_pending = root / "outside.pending"
+            outside_report.write_text("preserve report", encoding="utf-8")
+            outside_pending.write_text("preserve pending", encoding="utf-8")
+            destination = bundle / "inspection.json"
+            pending = bundle / "inspection.json.pending"
+            destination.symlink_to(outside_report)
+            pending.symlink_to(outside_pending)
+            called = []
+
+            def collector() -> dict:
+                called.append(True)
+                return {"status": "pass"}
+
+            with self.assertRaisesRegex(inspector.InspectionError, "overlaps the source bundle"):
+                inspector.write_fresh_report(destination, bundle, collector)
+
+            self.assertEqual(called, [])
+            self.assertTrue(destination.is_symlink())
+            self.assertTrue(pending.is_symlink())
+            self.assertEqual(outside_report.read_text(encoding="utf-8"), "preserve report")
+            self.assertEqual(outside_pending.read_text(encoding="utf-8"), "preserve pending")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -880,21 +880,26 @@ def collect_report(bundle: Path, signed_expectations: SignedExpectations | None 
 
 def validate_report_destination(source_bundle: Path, destination: Path) -> None:
     pending = destination.parent / (destination.name + ".pending")
+    lexical_source = Path(os.path.abspath(os.fspath(source_bundle)))
     try:
         resolved_source = source_bundle.resolve(strict=False)
     except (OSError, RuntimeError) as error:
         raise InspectionError(f"Source bundle path could not be resolved safely: {error}") from error
     for label, candidate in (("report", destination), ("pending report", pending)):
+        lexical_candidate = Path(os.path.abspath(os.fspath(candidate)))
         try:
             resolved_candidate = candidate.resolve(strict=False)
         except (OSError, RuntimeError) as error:
             raise InspectionError(f"{label.capitalize()} path could not be resolved safely: {error}") from error
-        overlaps_source = (
-            resolved_candidate == resolved_source
-            or resolved_source in resolved_candidate.parents
-            or resolved_candidate in resolved_source.parents
+        overlaps_source = any(
+            candidate_path == source_path
+            or source_path in candidate_path.parents
+            or candidate_path in source_path.parents
+            for candidate_path in (lexical_candidate, resolved_candidate)
+            for source_path in (lexical_source, resolved_source)
         )
-        require(not overlaps_source, f"Resolved {label} path overlaps the source bundle")
+        require(not overlaps_source, f"Normalized or resolved {label} path overlaps the source bundle")
+        require(not candidate.is_symlink(), f"{label.capitalize()} path must not be a symbolic link")
 
 
 def write_fresh_report(destination: Path, source_bundle: Path, collector) -> dict:
