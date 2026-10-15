@@ -140,6 +140,10 @@ class AndroidNativeCorpusEvidenceTest(unittest.TestCase):
             camera.index('getStringExtra("sealNativeCorpusCase")'),
             camera.index('getStringExtra("sealNativeProducerProfile")'),
         )
+        self.assertIn(
+            "if (nativeProducerProfile == null && nativeCorpusCase == null)",
+            instrumentation,
+        )
 
     def test_accepts_self_payment_and_disclosed_internal_output(self):
         evidence, expected, response = fixture()

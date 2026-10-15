@@ -341,7 +341,7 @@ class RecoveryInstrumentation : Instrumentation() {
         E2EVaultKeys.protectedReads.set(0)
         mainNow { activity.testAuth.resetEvidence() }
 
-        if (nativeProducerProfile == null) {
+        if (nativeProducerProfile == null && nativeCorpusCase == null) {
             stage = "shared-spend denied review authentication"
             scrollFlutterToTop()
             clickFlutter("Scan request")
