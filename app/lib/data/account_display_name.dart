@@ -1,0 +1,141 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+
+import 'review.dart' show escapeControls;
+
+/// A display-only alias entered locally on this signer.
+///
+/// It is never an account identity, commitment, authorization input, export
+/// field, or host-provided label.
+final class AccountDisplayName {
+  factory AccountDisplayName.fromLocalInput(String input) {
+    if (escapeControls(input) != input) {
+      throw const FormatException('Invalid account display name');
+    }
+    final value = input.trim();
+    if (value.isEmpty) return defaultAccount0;
+    if (value.runes.length > maximumCodePoints ||
+        utf8.encode(value).length > maximumUtf8Bytes) {
+      throw const FormatException(tooLongFormatError);
+    }
+    return AccountDisplayName._(value);
+  }
+
+  const AccountDisplayName._(this.customLabel);
+
+  static const maximumCodePoints = 48;
+  static const maximumUtf8Bytes = 128;
+  static const tooLongFormatError = 'Account display name is too long';
+  static const defaultAccount0 = AccountDisplayName._(null);
+  static const _account0 = 'Account 0';
+
+  final String? customLabel;
+
+  bool get isDefault => customLabel == null;
+  String get homeLabel => signingLabel;
+  String get signingLabel =>
+      customLabel == null ? _account0 : '$customLabel ($_account0)';
+
+  @override
+  bool operator ==(Object other) =>
+      other is AccountDisplayName && other.customLabel == customLabel;
+
+  @override
+  int get hashCode => customLabel.hashCode;
+}
+
+/// Persistence boundary for a display-only alias of the current local vault.
+///
+/// An implementation must be explicitly bound to the currently opened vault
+/// and use reviewed device-local, backup-excluded storage. It must not use
+/// generic preferences, cloud storage, logs, analytics, or a host-provided
+/// name. The default `Account 0` value is represented by no stored alias.
+///
+/// This module deliberately provides no platform or MethodChannel adapter.
+abstract interface class AccountDisplayNameStore {
+  Future<AccountDisplayName?> load();
+
+  /// Saves a custom alias. Controllers never pass the default value here.
+  Future<void> save(AccountDisplayName name);
+
+  /// Removes only the alias bound to this store's current local vault.
+  Future<void> clear();
+}
+
+/// Coordinates display-name reads and mutations without exposing uncommitted
+/// input as the current account name.
+final class AccountDisplayNameController extends ChangeNotifier {
+  AccountDisplayNameController(this._store);
+
+  final AccountDisplayNameStore _store;
+  AccountDisplayName _committed = AccountDisplayName.defaultAccount0;
+  Future<void> _tail = Future<void>.value();
+  int _loadGeneration = 0;
+  int _pendingOperations = 0;
+  bool _disposed = false;
+
+  AccountDisplayName get value => _committed;
+  String get homeLabel => _committed.homeLabel;
+  String get signingLabel => _committed.signingLabel;
+  bool get busy => _pendingOperations != 0;
+
+  Future<void> load() {
+    final generation = ++_loadGeneration;
+    return _enqueue(() async {
+      final loaded = await _store.load() ?? AccountDisplayName.defaultAccount0;
+      if (!_disposed && generation == _loadGeneration) {
+        _publish(loaded);
+      }
+    });
+  }
+
+  Future<void> saveLocalInput(String input) {
+    final next = AccountDisplayName.fromLocalInput(input);
+    ++_loadGeneration;
+    return _enqueue(() async {
+      if (next.isDefault) {
+        await _store.clear();
+      } else {
+        await _store.save(next);
+      }
+      if (!_disposed) _publish(next);
+    });
+  }
+
+  Future<void> clear() {
+    ++_loadGeneration;
+    return _enqueue(() async {
+      await _store.clear();
+      if (!_disposed) _publish(AccountDisplayName.defaultAccount0);
+    });
+  }
+
+  Future<void> _enqueue(Future<void> Function() operation) {
+    _pendingOperations++;
+    _notify();
+    final result = _tail.then((_) => operation());
+    _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return result.whenComplete(() {
+      _pendingOperations--;
+      _notify();
+    });
+  }
+
+  void _publish(AccountDisplayName value) {
+    _committed = value;
+    _notify();
+  }
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    ++_loadGeneration;
+    super.dispose();
+  }
+}
