@@ -12,6 +12,7 @@ import 'package:seal/ui/address_controller.dart';
 import 'package:seal/ui/address_screen.dart';
 import 'package:seal/ui/app_controller.dart';
 import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/haze_components.dart';
 import 'package:seal/ui/product_shell.dart';
 import 'package:seal/ui/qr_camera.dart';
 import 'package:seal/ui/seal_controller.dart';
@@ -19,6 +20,50 @@ import 'package:seal/ui/seal_controller.dart';
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/request_fakes.dart';
+
+const _externalTitle = 'This address belongs to Account\u00A00';
+
+Finder _chunkedAddress(String address) => find.byWidgetPredicate(
+  (widget) => widget is HazeChunkedValue && widget.value == address,
+);
+
+Future<AddressController> _externalResult(
+  WidgetTester tester, {
+  required Size size,
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  final service = RecordingAddressService()
+    ..onVerify = ((id, handle) async =>
+        addressResult(id, handle, name: 'rotated_external'));
+  final controller = AddressController(
+    service,
+    camera: RequestCamera(),
+    waitForHiddenFrame: Future<void>.value,
+  );
+  addTearDown(() async {
+    await controller.close();
+    controller.dispose();
+    await service.privacy.close();
+  });
+  await controller.start();
+  final handle = controller.scanHandle!;
+  controller.acceptCameraResult(controller.operationId!, handle, {
+    'ok': true,
+    'handle': handle,
+    'status': 'addressAccepted',
+  });
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: buildAppTheme(Brightness.light),
+      home: AddressScreen(controller: controller, onExit: controller.close),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return controller;
+}
 
 void main() {
   setUpAll(() async {
@@ -35,7 +80,7 @@ void main() {
   });
   for (final theme in Brightness.values) {
     for (final (name, title) in [
-      ('rotated_external', 'This address belongs to Account 0'),
+      ('rotated_external', _externalTitle),
       ('internal_change', 'This is a change address'),
       ('other_account', 'Not from this wallet'),
     ]) {
@@ -95,10 +140,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.text(title), findsOneWidget);
           if (name != 'rotated_external') {
-            expect(
-              find.text('This address belongs to Account 0'),
-              findsNothing,
-            );
+            expect(find.text(_externalTitle), findsNothing);
           }
           expect(tester.takeException(), isNull);
           final dock = find.byKey(
@@ -132,7 +174,7 @@ void main() {
             await destination.writeAsBytes(bytes!.buffer.asUint8List());
             image.dispose();
           });
-          final fullAddress = find.text(
+          final fullAddress = _chunkedAddress(
             addressFields(name)['address'] as String,
           );
           await tester.scrollUntilVisible(
@@ -212,7 +254,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final fullAddress = find.text(address);
+      final semantics = tester.ensureSemantics();
+      final fullAddress = _chunkedAddress(address);
       expect(fullAddress, findsOneWidget);
       await tester.scrollUntilVisible(
         fullAddress,
@@ -230,12 +273,77 @@ void main() {
       }
       expect(clipboardWrites, isEmpty);
       expect(find.byType(SelectableText), findsNothing);
-      expect(find.text(address), findsOneWidget);
+      expect(fullAddress, findsOneWidget);
+      final spoken = tester.getSemantics(fullAddress).label;
+      expect(
+        spoken,
+        contains(address),
+        reason: 'Grouping is visual; assistive technology reads the value.',
+      );
+      expect(
+        spoken,
+        isNot(contains(HazeChunkedValue.groups(address).take(2).join(' '))),
+      );
+      semantics.dispose();
       expect(tester.takeException(), isNull);
       await controller.close();
       await tester.pumpAndSettle();
     },
   );
+
+  for (final (width, inset) in [(390.0, 24.0), (320.0, 20.0)]) {
+    testWidgets(
+      'receive result body shares the app-bar title edge at $width wide',
+      (tester) async {
+        final controller = await _externalResult(
+          tester,
+          size: Size(width, width == 390 ? 844 : 568),
+        );
+        final titleLeft = tester
+            .getTopLeft(find.text('Check receive address'))
+            .dx;
+        expect(titleLeft, closeTo(inset, 1));
+        final edges = <String, double>{
+          'status notice': tester.getTopLeft(find.byType(HazeNotice).first).dx,
+          'address well': tester
+              .getTopLeft(
+                find
+                    .ancestor(
+                      of: find.text('Checked address'),
+                      matching: find.byType(Container),
+                    )
+                    .first,
+              )
+              .dx,
+          'decision dock': tester
+              .getTopLeft(
+                find.ancestor(
+                  of: find.text('Hide and return home'),
+                  matching: find.byType(FilledButton),
+                ),
+              )
+              .dx,
+        };
+        await tester.scrollUntilVisible(
+          find.text('Wallet account'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        edges['first fact label'] = tester
+            .getTopLeft(find.text('Wallet account'))
+            .dx;
+        for (final MapEntry(:key, :value) in edges.entries) {
+          expect(value, closeTo(titleLeft, 1), reason: key);
+        }
+        expect(find.text('Account\u00A00'), findsOneWidget);
+        expect(find.text('Account 0'), findsNothing);
+        await controller.close();
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets(
     'locked Home opens address camera result and returns only after hidden ACK plus fresh inventory',
@@ -291,7 +399,7 @@ void main() {
       emit!({'ok': true, 'handle': handle, 'status': 'addressAccepted'});
       await tester.pumpAndSettle();
       expect(find.text('Injected camera'), findsNothing);
-      expect(find.text('This address belongs to Account 0'), findsOneWidget);
+      expect(find.text(_externalTitle), findsOneWidget);
       final result = app.addresses.verification!;
       await tester.scrollUntilVisible(
         find.text('Hide and return home'),

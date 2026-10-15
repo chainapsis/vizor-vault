@@ -90,6 +90,16 @@ void main() {
             await tester.tap(find.text('Remove wallet from this phone'));
             await tester.pumpAndSettle();
             expect(find.text('Keep access before removal'), findsOneWidget);
+            for (final edge in [
+              'Keep access before removal',
+              'Remove wallet',
+            ]) {
+              expect(
+                tester.getTopLeft(find.text(edge)).dx,
+                closeTo(compact ? 20 : 24, 1),
+                reason: '$edge starts on the shared page inset',
+              );
+            }
             expect(find.byTooltip('Keep wallet'), findsOneWidget);
             expect(find.byType(CheckboxListTile), findsNothing);
             expect(

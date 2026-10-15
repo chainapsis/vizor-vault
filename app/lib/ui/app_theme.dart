@@ -5,6 +5,7 @@ import 'design_tokens.dart';
 
 abstract final class AppColors {
   static const accent = Color(0xFFA83861);
+  static const darkSeal = Color(0xFFD9718F);
   static const darkGround = Color(0xFF151B1D);
   static const darkBase = Color(0xFF1D2527);
   static const darkRaised = Color(0xFF283235);
@@ -48,8 +49,8 @@ ThemeData buildAppTheme(Brightness brightness) {
     brightness: brightness,
     primary: primaryButton,
     onPrimary: onPrimary,
-    secondary: AppColors.accent,
-    onSecondary: Colors.white,
+    secondary: dark ? AppColors.darkSeal : AppColors.accent,
+    onSecondary: dark ? AppColors.darkGround : AppColors.lightGround,
     tertiary: dark ? AppColors.positive : AppColors.lightPositive,
     onTertiary: ground,
     error: dark ? AppColors.destructive : AppColors.lightDestructive,
@@ -238,4 +239,12 @@ extension AppThemeContext on BuildContext {
   Color get warningMark => Theme.of(this).brightness == Brightness.dark
       ? AppColors.warning
       : AppColors.lightWarning;
+
+  /// The crimson seal: hold-to-sign progress and the Signed locally seal only.
+  Color get seal => Theme.of(this).brightness == Brightness.dark
+      ? AppColors.darkSeal
+      : AppColors.accent;
+  Color get onSeal => Theme.of(this).brightness == Brightness.dark
+      ? AppColors.darkGround
+      : AppColors.lightGround;
 }

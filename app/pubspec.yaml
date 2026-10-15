@@ -22,6 +22,8 @@ flutter:
     - assets/synthetic/request.cbor
     - assets/artwork/welcome-paper.webp
     - assets/artwork/welcome-night.webp
+    - assets/artwork/home-horizon-paper.webp
+    - assets/artwork/home-horizon-night.webp
   fonts:
     - family: Geist
       fonts:
@@ -36,10 +38,6 @@ flutter:
     - family: Geist Mono
       fonts:
         - asset: assets/fonts/GeistMono-Regular.ttf
-          weight: 400
-    - family: Young Serif
-      fonts:
-        - asset: assets/fonts/YoungSerif-Regular.ttf
           weight: 400
     - family: Newsreader
       fonts:

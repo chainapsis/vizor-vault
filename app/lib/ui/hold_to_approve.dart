@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_theme.dart';
 import 'design_tokens.dart';
 
 class HoldToApprove extends StatefulWidget {
@@ -201,6 +202,37 @@ class _HoldToApproveState extends State<HoldToApprove>
     if (!_completed) _cancelIntent();
   }
 
+  /// Mirrors how [Text] resolves its style so both copies share one layout;
+  /// a [RichText] keeps the visible label a single findable [Text].
+  Widget _overlayLabel(BuildContext context, String labelText) {
+    final defaults = DefaultTextStyle.of(context);
+    var style = defaults.style.merge(
+      HazeType.action.copyWith(color: context.onSeal),
+    );
+    if (MediaQuery.boldTextOf(context)) {
+      style = style.merge(const TextStyle(fontWeight: FontWeight.bold));
+    }
+    return RichText(
+      key: const ValueKey('hold-to-approve-progress-label'),
+      text: TextSpan(text: labelText, style: style),
+      textAlign: TextAlign.center,
+      textDirection: Directionality.of(context),
+      softWrap: defaults.softWrap,
+      overflow: defaults.overflow,
+      maxLines: defaults.maxLines,
+      textScaler: MediaQuery.textScalerOf(context),
+      textWidthBasis: defaults.textWidthBasis,
+      textHeightBehavior:
+          defaults.textHeightBehavior ??
+          DefaultTextHeightBehavior.maybeOf(context),
+    );
+  }
+
+  Widget _label(Widget text) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    child: Center(heightFactor: 1, child: text),
+  );
+
   @override
   Widget build(BuildContext context) => Semantics(
     button: true,
@@ -235,6 +267,9 @@ class _HoldToApproveState extends State<HoldToApprove>
                 )..layout(maxWidth: math.max(0, constraints.maxWidth - 40));
                 final height = math.max(HazeSizing.action, label.height + 32);
                 label.dispose();
+                final labelText = _holding
+                    ? 'Release to cancel'
+                    : 'Hold to sign';
                 return AnimatedBuilder(
                   animation: _progress,
                   builder: (context, _) => Container(
@@ -274,30 +309,27 @@ class _HoldToApproveState extends State<HoldToApprove>
                                 key: const ValueKey('hold-to-approve-progress'),
                                 widthFactor: _progress.value,
                                 heightFactor: 1,
-                                child: ColoredBox(
-                                  color: Theme.of(context).colorScheme.onPrimary
-                                      .withValues(alpha: 0.22),
-                                ),
+                                child: ColoredBox(color: context.seal),
                               ),
                             ),
                           ),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 12,
-                            ),
-                            child: Center(
-                              heightFactor: 1,
-                              child: Text(
-                                _holding ? 'Release to cancel' : 'Hold to sign',
-                                textAlign: TextAlign.center,
-                                style: HazeType.action.copyWith(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onPrimary,
-                                ),
+                          _label(
+                            Text(
+                              labelText,
+                              textAlign: TextAlign.center,
+                              style: HazeType.action.copyWith(
+                                color: Theme.of(context).colorScheme.onPrimary,
                               ),
                             ),
+                          ),
+                          // The same label again, laid out identically and
+                          // clipped to the seal fill so it stays legible on it.
+                          ClipRect(
+                            key: const ValueKey(
+                              'hold-to-approve-progress-label-clip',
+                            ),
+                            clipper: _ProgressClipper(_progress.value),
+                            child: _label(_overlayLabel(context, labelText)),
                           ),
                         ],
                       ),
@@ -311,4 +343,19 @@ class _HoldToApproveState extends State<HoldToApprove>
       ),
     ),
   );
+}
+
+/// Clips from the leading physical edge to the current progress, matching the
+/// fill, which always grows from the left.
+class _ProgressClipper extends CustomClipper<Rect> {
+  const _ProgressClipper(this.progress);
+  final double progress;
+
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTWH(0, 0, size.width * progress.clamp(0.0, 1.0), size.height);
+
+  @override
+  bool shouldReclip(_ProgressClipper oldClipper) =>
+      oldClipper.progress != progress;
 }

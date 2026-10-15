@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/ui/haze_components.dart';
 import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/review.dart';
 import 'package:seal/data/review_scan_service.dart';
@@ -25,7 +26,6 @@ void main() {
     for (final (name, path) in [
       ('Geist', 'assets/fonts/Geist-Regular.ttf'),
       ('Geist Mono', 'assets/fonts/GeistMono-Regular.ttf'),
-      ('Young Serif', 'assets/fonts/YoungSerif-Regular.ttf'),
       ('MaterialIcons', 'fonts/MaterialIcons-Regular.otf'),
     ]) {
       await (FontLoader(name)..addFont(rootBundle.load(path))).load();
@@ -129,7 +129,7 @@ void main() {
         );
         expect(find.text('Recipient total'), findsNothing);
         expect(find.text('0.00600000 ZEC'), findsNothing);
-        expect(find.text('From Account 0'), findsOneWidget);
+        expect(find.text('From Account\u00A00'), findsOneWidget);
         expect(find.text('Selected input'), findsOneWidget);
         expect(find.text('Input pool · Ironwood'), findsOneWidget);
         expect(find.text('Recipient output · Ironwood'), findsOneWidget);
@@ -193,7 +193,7 @@ void main() {
           );
           await tester.pumpAndSettle();
         }
-        expect(find.text('Total leaving Account 0'), findsOneWidget);
+        expect(find.text('Total leaving Account\u00A00'), findsOneWidget);
         await tester.tap(find.text('Hold to sign'));
         await tester.pump();
         expect(service.approvals, isEmpty);
@@ -225,7 +225,8 @@ void main() {
                 .widget<Text>(
                   find.byKey(ValueKey('value-flow-recipient-number-$index')),
                 )
-                .data,
+                .textSpan!
+                .toPlainText(),
             amount.replaceFirst(' ZEC', ''),
           );
           if (index > 0) {
@@ -241,7 +242,7 @@ void main() {
             await tester.tap(role);
             await tester.pumpAndSettle();
           }
-          final address = find.text(recipient['address'] as String);
+          final address = _chunked(recipient['address'] as String);
           await tester.scrollUntilVisible(address, -220);
           expect(address, findsOneWidget);
           final memo = find.byKey(ValueKey('value-flow-recipient-memo-$index'));
@@ -374,3 +375,7 @@ Future<void> _capture(
     image.dispose();
   });
 }
+
+Finder _chunked(String value) => find.byWidgetPredicate(
+  (widget) => widget is HazeChunkedValue && widget.value == value,
+);
