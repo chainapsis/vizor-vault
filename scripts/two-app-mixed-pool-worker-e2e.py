@@ -754,8 +754,7 @@ class Run:
         app_sources = self.source_identity()
         worker = self.validate_worker_artifacts(self.args.worker_runtime_receipt)
         resources = json_object(read_regular(self.args.resources, 256 * 1024))
-        if resources.get("owner") != OWNER:
-            raise RuntimeError("Platform resources belong to another task")
+        SHARED["require_resource_owner"](resources, self.args.resource_owner)
         self.report.update({
             "head": app_head,
             "sourceHashes": app_sources,
@@ -901,6 +900,7 @@ def main():
     parser.add_argument("--platform", choices=("android", "ios"), required=True)
     parser.add_argument("--resources", type=Path,
                         default=ROOT / "artifacts/platform-test-resources.json")
+    parser.add_argument("--resource-owner", default=OWNER)
     parser.add_argument("--worker-runtime-receipt", type=Path, required=True)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()

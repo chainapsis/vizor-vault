@@ -226,6 +226,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--platform", choices=("android", "ios"), required=True)
     parser.add_argument("--resources", type=Path, default=ROOT / "artifacts/platform-test-resources.json")
+    parser.add_argument("--resource-owner", default=BASE["OWNER"])
     parser.add_argument("--worker-runtime-receipt", type=Path, required=True)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args(); runner = None

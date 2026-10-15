@@ -93,11 +93,13 @@ internal class E2EReviewQrView(
         val independentBatch = activity.intent.getBooleanExtra("sealIndependentBatch", false)
         val multipleRecipient = activity.intent.getBooleanExtra("sealMultipleRecipient", false)
         val mixedPool = activity.intent.getBooleanExtra("sealMixedPool", false)
-        check(listOf(independentBatch, multipleRecipient, mixedPool).count { it } <= 1)
+        val linkedTex = activity.intent.getBooleanExtra("sealLinkedTex", false)
+        check(listOf(independentBatch, multipleRecipient, mixedPool, linkedTex).count { it } <= 1)
         when {
             independentBatch -> "independent-batch-native-vault/request-frames.json"
             multipleRecipient -> "multiple-recipient-native-vault/request-frames.json"
             mixedPool -> "native-vault-mixed-pool/request-frames.json"
+            linkedTex -> "linked-tex-native-vault/request-frames.json"
             else -> "native-vault/request-frames.json"
         }
     }

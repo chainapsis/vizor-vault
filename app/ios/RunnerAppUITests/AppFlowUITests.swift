@@ -58,6 +58,9 @@ final class AppFlowUITests: XCTestCase {
   private var mixedPool: Bool {
     ProcessInfo.processInfo.environment["SEAL_SIGNING_PROFILE"] == "mixed_pool_v1"
   }
+  private var linkedTex: Bool {
+    ProcessInfo.processInfo.environment["SEAL_SIGNING_PROFILE"] == "linked_tex_v1"
+  }
 
   private func amount(_ value: Int64) -> String {
     String(format: "%lld.%08lld ZEC", value / 100_000_000, value % 100_000_000)
@@ -158,8 +161,8 @@ final class AppFlowUITests: XCTestCase {
     app.launchArguments = ["--seal-app-e2e"]
     if let twoAppNamespace {
       app.launchArguments += ["--seal-two-app-e2e", twoAppNamespace]
-      if mixedPool {
-        app.launchArguments += ["--seal-two-app-profile", "mixed_pool_v1"]
+      if mixedPool || linkedTex {
+        app.launchArguments += ["--seal-two-app-profile", linkedTex ? "linked_tex_v1" : "mixed_pool_v1"]
       } else {
         precondition(ProcessInfo.processInfo.environment["SEAL_SIGNING_PROFILE"] == nil,
           "Unsupported two-app signing profile")
@@ -170,6 +173,8 @@ final class AppFlowUITests: XCTestCase {
       app.launchArguments += ["--seal-independent-batch-e2e"]
     } else if mixedPool {
       app.launchArguments += ["--seal-mixed-pool-e2e"]
+    } else if linkedTex {
+      app.launchArguments += ["--seal-linked-tex-e2e"]
     }
     allowOwnedCameraPromptIfPresent()
     app.launch()
@@ -237,7 +242,7 @@ final class AppFlowUITests: XCTestCase {
     wait(for: [completed.expectation], timeout: 10)
   }
 
-  private func runTwoAppDynamicMixedPoolSigningRoundTrip(namespace: String) throws {
+  private func runTwoAppDynamicNativeWorkerSigningRoundTrip(namespace: String) throws {
     let signalPrefix = "com.chainapsis.seal.two-app.\(namespace)."
     tap("Create a wallet")
     for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
@@ -254,42 +259,47 @@ final class AppFlowUITests: XCTestCase {
     for _ in 0..<6 { app.swipeDown() }
     tap("Scan request")
     wait("Review before you sign")
-    tap("Mixed-pool transaction")
+    tap(linkedTex ? "TEX payment" : "Mixed-pool transaction")
     tap("Start scan")
     allowCameraIfPrompted()
     authenticate("Allow")
-    wait("Review mixed-pool payment")
-    for label in [
-      "2 input pools",
-      "Cross-pool amounts are public",
-      "0.00600000 ZEC leaves Orchard in this transaction. This net amount is not the recipient payment.",
-      "Orchard input, 0.00600000 ZEC",
-      "Ironwood input, 0.00400000 ZEC",
-      "Selected input, 0.01000000 ZEC",
-      "Recipient receives",
-      "0.00200000 ZEC",
-      "Recipient output · Ironwood",
-      "Network fee, 0.00020000 ZEC",
-      "Change retained, 0.00780000 ZEC",
-      "Change output · Ironwood · Account 0",
-      "Total leaving Account 0, 0.00220000 ZEC",
-    ] { reveal(label) }
-    tap("Pool balance details")
-    for label in [
-      "Orchard · Net out",
-      "+0.00600000 ZEC",
-      "Ironwood · Net in",
-      "−0.00580000 ZEC",
-      "Combined balance · network fee, 0.00020000 ZEC",
-    ] { reveal(label) }
+    if linkedTex {
+      verifyLinkedTexReview(capturePrefix: "two-app-linked-tex")
+    } else {
+      wait("Review mixed-pool payment")
+      for label in [
+        "2 input pools",
+        "Cross-pool amounts are public",
+        "0.00600000 ZEC leaves Orchard in this transaction. This net amount is not the recipient payment.",
+        "Orchard input, 0.00600000 ZEC",
+        "Ironwood input, 0.00400000 ZEC",
+        "Selected input, 0.01000000 ZEC",
+        "Recipient receives",
+        "0.00200000 ZEC",
+        "Recipient output · Ironwood",
+        "Network fee, 0.00020000 ZEC",
+        "Change retained, 0.00780000 ZEC",
+        "Change output · Ironwood · Account 0",
+        "Total leaving Account 0, 0.00220000 ZEC",
+      ] { reveal(label) }
+      tap("Pool balance details")
+      for label in [
+        "Orchard · Net out",
+        "+0.00600000 ZEC",
+        "Ironwood · Net in",
+        "−0.00580000 ZEC",
+        "Combined balance · network fee, 0.00020000 ZEC",
+      ] { reveal(label) }
+    }
 
     let handoff = DarwinSignal(test: self, name: signalPrefix + "handoff-accepted")
-    holdApproval(capture: "two-app-mixed-pool-review-approval.png")
+    let captureProfile = linkedTex ? "two-app-linked-tex" : "two-app-mixed-pool"
+    holdApproval(capture: "\(captureProfile)-review-approval.png")
     authenticate("Allow")
     wait("Signed response")
     var capturedFrameCount = 0
     var capturedFrameTotal: Int?
-    captureExpandedResponse(profile: "two-app-mixed-pool") { index, total in
+    captureExpandedResponse(profile: captureProfile) { index, total in
       XCTAssertEqual(index, capturedFrameCount + 1)
       XCTAssertTrue((1...6).contains(total))
       if let capturedFrameTotal { XCTAssertEqual(total, capturedFrameTotal) }
@@ -357,7 +367,7 @@ final class AppFlowUITests: XCTestCase {
 
   private func restorePublicFixtureForDesign() throws -> String {
     XCTAssertNil(twoAppNamespace)
-    XCTAssertFalse(multipleRecipient || independentBatch || mixedPool)
+    XCTAssertFalse(multipleRecipient || independentBatch || mixedPool || linkedTex)
     let revision = try XCTUnwrap(
       ProcessInfo.processInfo.environment["SEAL_EXPECTED_SOURCE_REVISION"]
     )
@@ -501,8 +511,8 @@ final class AppFlowUITests: XCTestCase {
 
   func testNativeRecoveryAccountSigningAndReceiveAddressOwnership() throws {
     if let twoAppNamespace {
-      if mixedPool {
-        try runTwoAppDynamicMixedPoolSigningRoundTrip(namespace: twoAppNamespace)
+      if mixedPool || linkedTex {
+        try runTwoAppDynamicNativeWorkerSigningRoundTrip(namespace: twoAppNamespace)
       } else {
         try runTwoAppDynamicOrdinarySigningRoundTrip(namespace: twoAppNamespace)
       }
@@ -534,9 +544,27 @@ final class AppFlowUITests: XCTestCase {
     wait("Scan with Vizor")
     tap("Hide account QR")
     waitForLockedHome()
+    if linkedTex { verifyLinkedTexAccountConnection() }
     for _ in 0..<6 { app.swipeDown() }
     tap("Scan request")
     wait("Review before you sign")
+    if linkedTex {
+      tap("TEX payment")
+      tap("Start scan")
+      allowCameraIfPrompted()
+      authenticate("Allow")
+      verifyLinkedTexReview(capturePrefix: "haze-linked-tex")
+      holdApproval(capture: "haze-linked-tex-review-approval.png")
+      authenticate("Allow")
+      wait("Signed response")
+      reveal("2 linked signed transactions")
+      captureExpandedResponse(profile: "linked-tex")
+      tap("Vizor scanned it")
+      wait("Signed locally")
+      tap("Back to home")
+      waitForLockedHome()
+      return
+    }
     if mixedPool {
       tap("Mixed-pool transaction")
       tap("Start scan")
@@ -871,8 +899,19 @@ final class AppFlowUITests: XCTestCase {
     allow.tap()
     return true
   }
-  private func element(_ label: String) -> XCUIElement {
-    let predicate = NSPredicate(
+  private func element(_ label: String, precise: Bool = false) -> XCUIElement {
+    if precise {
+      let exact = app.descendants(matching: .any)
+        .matching(NSPredicate(format: "label == %@", label)).firstMatch
+      if exact.exists { return exact }
+    }
+    // Flutter can group a control with its state, but an ancestor containing
+    // the whole review must never stand in for an off-screen field or action.
+    let precisePredicate = NSPredicate(
+      format: "label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@",
+      label, label + "\n", label + ", "
+    )
+    let predicate = precise ? precisePredicate : NSPredicate(
       format: "label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@ OR label ENDSWITH %@ OR label CONTAINS %@",
       label, label + "\n", label + ", ", "\n" + label, "\n" + label + "\n"
     )
@@ -881,6 +920,43 @@ final class AppFlowUITests: XCTestCase {
     return app.descendants(matching: .any).matching(predicate).firstMatch
   }
   private func wait(_ label: String) { XCTAssertTrue(element(label).waitForExistence(timeout: 15), "Missing public UI label: \(label)") }
+  private func verifyLinkedTexReview(capturePrefix: String) {
+    wait("Review TEX payment")
+    recordDesignScreen("\(capturePrefix)-review-top.png")
+    for label in [
+      "2 linked transactions", "This payment is public", "One payment, two transactions",
+      "1. Fund temporary address", "Ironwood input, 0.00100000 ZEC",
+      "Temporary output, 0.00085000 ZEC", "Funding fee, 0.00015000 ZEC",
+      "Shielded change, 0.00000000 ZEC", "2. Pay TEX recipient",
+      "Temporary input, 0.00085000 ZEC", "Recipient receives, 0.00075000 ZEC",
+      "Payment fee, 0.00010000 ZEC", "Combined network fees, 0.00025000 ZEC",
+      "Total leaving Account\u{00A0}0, 0.00100000 ZEC",
+    ] { reveal(label, precise: true) }
+    reveal("TEX recipient, textest1qszqgpqyqszqgpqyqszqgpqyqszqgpqyeujf00", precise: true)
+    recordDesignScreen("\(capturePrefix)-recipient.png")
+    tap("Technical bindings", precise: true)
+    reveal("Expiry height, 100051", precise: true)
+  }
+
+  private func verifyLinkedTexAccountConnection() {
+    tap("Show account QR")
+    tap("Connect linked TEX payments")
+    tap("I understand this shares a correlatable public key")
+    tap("Reveal TEX connection QR")
+    authenticate("Deny")
+    wait("Authentication was cancelled. Reveal the account only when you are ready.")
+    tap("I understand this shares a correlatable public key")
+    tap("Reveal TEX connection QR")
+    authenticate("Allow")
+    wait("TEX connection QR frame 1 of 1. Scan with Vizor.")
+    let screenshot = XCTAttachment(screenshot: app.screenshot())
+    screenshot.name = "linked-tex-account-frame-001.png"
+    screenshot.lifetime = .keepAlways
+    add(screenshot)
+    tap("Hide TEX connection QR")
+    waitForLockedHome()
+  }
+
   private func captureExpandedResponse(
     profile: String,
     capture: ((Int, Int) -> Void)? = nil
@@ -968,16 +1044,16 @@ final class AppFlowUITests: XCTestCase {
     return heading
   }
 
-  private func reveal(_ label: String) {
+  private func reveal(_ label: String, precise: Bool = false) {
     for _ in 0..<16 {
-      if element(label).exists && element(label).isHittable { return }
+      if element(label, precise: precise).exists && element(label, precise: precise).isHittable { return }
       app.swipeUp()
     }
     // Expanding a recipient changes the scroll geometry. A later exact field
     // can be above the viewport after a swipe; keep the same bounded search
     // in the reverse direction instead of treating that position as absence.
     for _ in 0..<16 {
-      if element(label).exists && element(label).isHittable { return }
+      if element(label, precise: precise).exists && element(label, precise: precise).isHittable { return }
       app.swipeDown(velocity: .slow)
     }
     let screenshot = XCTAttachment(screenshot: app.screenshot())
@@ -1006,33 +1082,33 @@ final class AppFlowUITests: XCTestCase {
     element(label).press(forDuration: 1.3)
   }
 
-  private func tap(_ label: String) {
+  private func tap(_ label: String, precise: Bool = false) {
     var scrolled = false
     for _ in 0..<16 {
-      let value = element(label)
+      let value = element(label, precise: precise)
       if value.exists && value.isHittable && value.isEnabled {
-        if !scrolled || waitForStableAction(label) { element(label).tap(); return }
+        if !scrolled || waitForStableAction(label, precise: precise) { element(label, precise: precise).tap(); return }
       }
       app.swipeUp()
       scrolled = true
     }
     for _ in 0..<16 {
-      let value = element(label)
+      let value = element(label, precise: precise)
       if value.exists && value.isHittable && value.isEnabled {
-        if waitForStableAction(label) { element(label).tap(); return }
+        if waitForStableAction(label, precise: precise) { element(label, precise: precise).tap(); return }
       }
       app.swipeDown()
     }
     XCTFail("Public UI action is not available: \(label)")
   }
 
-  private func waitForStableAction(_ label: String) -> Bool {
+  private func waitForStableAction(_ label: String, precise: Bool = false) -> Bool {
     let deadline = Date().addingTimeInterval(5)
     var previous: CGRect?
     var unchanged = 0
     var samples: [String] = []
     while Date() < deadline {
-      let current = element(label)
+      let current = element(label, precise: precise)
       guard current.exists && current.isHittable && current.isEnabled else { return false }
       let frame = current.frame
       samples.append("type=\(current.elementType.rawValue) " +

@@ -43,7 +43,11 @@ if enabled:
         / "fixtures/native-vault-mixed-pool/request-frames.json",
         output / "mixed-pool-request-frames.json",
     )
-    for profile in ("multiple-recipient", "independent-batch"):
+    shutil.copyfile(
+        ROOT / "crates/haze-mobile/test-fixtures/linked-tex-native-vault/request-frames.json",
+        output / "linked-tex-request-frames.json",
+    )
+    for profile in ("multiple-recipient", "independent-batch", "linked-tex"):
         fixture = ROOT / "crates/haze-mobile/test-fixtures" / f"{profile}-native-vault"
         for name in ("review.json", "manifest.json"):
             shutil.copyfile(fixture / name, output / f"{profile}-{name}")

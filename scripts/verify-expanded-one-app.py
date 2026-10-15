@@ -58,6 +58,17 @@ PROFILES = {
         "scope": {"transactions": 1, "recipients": 1, "inputPools": ["orchard", "ironwood"]},
         "manifest_constraints": {"schema": "seal-mobile-mixed-pool-native-vault-fixture-v1"},
     },
+    "linked_tex_v1": {
+        "fixture": ROOT / "crates/haze-mobile/test-fixtures/linked-tex-native-vault",
+        "request_asset": "linked-tex-native-vault/request-frames.json",
+        "ios_request_name": "linked-tex-request-frames.json",
+        "android_response": "flutterLinkedTexResponseHex",
+        "attachment_prefix": "linked-tex",
+        "verifier": "verify-vault-linked-tex-response",
+        "transport_verifier": "verify-linked-tex-response-transport",
+        "scope": {"transactions": 2, "recipients": 1, "dependency": "funding-before-payment"},
+        "manifest_constraints": {"schema": "haze-mobile-linked-tex-native-vault-fixture-v1"},
+    },
 }
 
 
@@ -91,6 +102,13 @@ def bounded_json(path: Path, maximum=96 * 1024):
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not 0 < info.st_size <= maximum:
         raise RuntimeError(f"Invalid bounded JSON file: {path}")
     return json.loads(path.read_bytes())
+
+
+def require_resource_owner(resources, expected_owner):
+    if not isinstance(expected_owner, str) or re.fullmatch(
+        r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", expected_owner
+    ) is None or not isinstance(resources, dict) or resources.get("owner") != expected_owner:
+        raise RuntimeError("Platform test resources belong to another task")
 
 
 def write_profile_test_manifest(base_test_run: Path, profile: str) -> Path:
@@ -237,16 +255,83 @@ def verify_response(profile, fixture, response, screenshots, output):
         PROFILES[profile]["transport_verifier"], merged, response,
     ], timeout=180)
     verifier = PROFILES[profile]["verifier"]
-    verification = command([
-        "cargo", "run", "--locked", "-p", "haze-test-host", "--bin", verifier,
-        "--", fixture, response,
-    ], timeout=180)
+    if profile == "linked_tex_v1":
+        report_path = output / "linked-tex-original-verification.json"
+        command([
+            "cargo", "run", "--locked", "-p", "haze-test-host", "--",
+            verifier, fixture, response, report_path,
+        ], timeout=600)
+        report = bounded_json(report_path)
+        validate_linked_verification(report, fixture, response)
+        verification = json.dumps(report, sort_keys=True)
+    else:
+        verification = command([
+            "cargo", "run", "--locked", "-p", "haze-test-host", "--bin", verifier,
+            "--", fixture, response,
+        ], timeout=180)
     (output / "host-verification.txt").write_text(verification + "\n")
     return merged, verification
 
 
-def decode_android_packets(raw: str, index: int) -> bytes:
-    key = f"expandedResponseQr{index}Part"
+def validate_linked_verification(report, fixture, response):
+    manifest = bounded_json(fixture / "manifest.json")
+    expected = manifest["bindings"]
+    if not isinstance(report, dict) or set(report) != {
+        "schema", "synthetic_only", "profile", "proofsGenerated", "actualResponse",
+        "request", "fundingFinal", "paymentFinal",
+    } or report["schema"] != "haze-mobile-linked-tex-native-response-verification-v1" \
+            or report["synthetic_only"] is not True or report["profile"] != "linked_tex_v1" \
+            or report["proofsGenerated"] is not True:
+        raise RuntimeError("Linked-TEX verification did not cover the complete public pair")
+    nested_keys = {
+        "actualResponse": {"bytes", "sha256", "provenance"},
+        "request": {"bytes", "sha256", "linkedDigest", "reviewHash"},
+        "fundingFinal": {"bytes", "sha256", "txid", "effectHash", "freshProofBytes"},
+        "paymentFinal": {"bytes", "sha256", "txid", "effectHash"},
+    }
+    if any(not isinstance(report[field], dict) or set(report[field]) != keys
+           for field, keys in nested_keys.items()):
+        raise RuntimeError("Linked-TEX verification has incomplete or unexpected nested fields")
+    if report["actualResponse"].get("bytes") != response.stat().st_size \
+            or report["actualResponse"].get("sha256") != digest(response) \
+            or report["request"].get("sha256") != digest(fixture / "request.cbor") \
+            or report["request"].get("bytes") != (fixture / "request.cbor").stat().st_size \
+            or report["request"].get("linkedDigest") != expected["linked_digest"] \
+            or report["request"].get("reviewHash") != expected["review_hash"]:
+        raise RuntimeError("Linked-TEX verification changed the actual response or immutable request")
+    for field, binding in (("fundingFinal", "funding_effect_hash"), ("paymentFinal", "payment_effect_hash")):
+        result = report[field]
+        if not isinstance(result, dict) or result.get("txid") != expected[binding] \
+                or result.get("effectHash") != expected[binding] \
+                or type(result.get("bytes")) is not int or not 1 <= result["bytes"] <= 64 * 1024 \
+                or not isinstance(result.get("sha256"), str) \
+                or re.fullmatch(r"[0-9a-f]{64}", result["sha256"]) is None:
+            raise RuntimeError("Linked-TEX verification lacks either finalized original effect")
+    if type(report["fundingFinal"].get("freshProofBytes")) is not int \
+            or not 1 <= report["fundingFinal"]["freshProofBytes"] <= 64 * 1024:
+        raise RuntimeError("Linked-TEX verification did not generate a fresh funding proof")
+
+
+def verify_tex_account_capture(fixture: Path, screenshot: Path, output: Path):
+    decoded = output / "decoded-tex-account-frame.json"
+    command(["swift", ROOT / "scripts/decode-qr-screenshot.swift", screenshot, decoded], timeout=180)
+    merged = output / "decoded-tex-account-frames.json"
+    merge_decoded_frames([decoded], merged)
+    extension = fixture / "tex-account-extension.cbor"
+    command([
+        "cargo", "run", "--locked", "-p", "haze-test-host", "--",
+        "verify-tex-account-extension-transport", merged, extension,
+    ], timeout=180)
+    return {"schema": "haze.tex-account-app-qr.v1", "syntheticOnly": True,
+            "extensionBytes": extension.stat().st_size, "extensionSha256": digest(extension),
+            "screenshotSha256": digest(screenshot), "decodedFramesSha256": digest(merged),
+            "scope": "protected public-fixture reveal and actual app pixels; no physical camera or real OS authentication"}
+
+
+def decode_android_packets(raw: str, index: int, prefix="expandedResponseQr") -> bytes:
+    if prefix not in {"expandedResponseQr", "linkedTexAccountQr"}:
+        raise RuntimeError("Unexpected expanded screenshot purpose")
+    key = f"{prefix}{index}Part"
     values = re.findall(rf"^INSTRUMENTATION_STATUS: {re.escape(key)}=([^\r\n]*)", raw, re.MULTILINE)
     if not 1 <= len(values) <= 384:
         raise RuntimeError(f"Missing expanded response screenshot {index}")
@@ -275,6 +360,7 @@ class ExpandedOneAppRun:
         self.definition = PROFILES[self.profile]
         self.fixture = self.definition["fixture"]
         self.resources_path = args.resources
+        self.resource_owner = args.resource_owner
         namespace = secrets.token_hex(8)
         self.output = (args.output or ROOT / "artifacts/expanded-one-app" /
                        f"{self.platform}-{self.profile}" / f"run-{namespace}").absolute()
@@ -302,8 +388,7 @@ class ExpandedOneAppRun:
 
     def run(self):
         self.resources = bounded_json(self.resources_path)
-        if self.resources.get("owner") != OWNER:
-            raise RuntimeError("Platform test resources belong to another task")
+        require_resource_owner(self.resources, self.resource_owner)
         head = command(["git", "rev-parse", "HEAD"])
         sources = source_identity()
         fixture_manifest = bounded_json(self.fixture / "manifest.json")
@@ -407,6 +492,15 @@ class ExpandedOneAppRun:
         if digest(installed_request) != digest(self.fixture / "request-frames.json"):
             raise RuntimeError("Installed expanded request fixture differs from pinned source")
         merged, verification = verify_response(self.profile, self.fixture, response, screenshots, self.output)
+        extra = {}
+        if self.profile == "linked_tex_v1":
+            if re.findall(r"^INSTRUMENTATION_RESULT: flutterLinkedTexAccountRevealFlow=([^\r\n]*)$",
+                          raw, re.MULTILINE) != ["true"]:
+                raise RuntimeError("Missing or ambiguous protected TEX account app flow")
+            account_screenshot = self.output / "tex-account-frame-001.png"
+            account_screenshot.write_bytes(decode_android_packets(raw, 1, "linkedTexAccountQr"))
+            extra["texAccountConnection"] = verify_tex_account_capture(
+                self.fixture, account_screenshot, self.output)
         for item in installed:
             current = command(target + ["shell", "pm", "path", item["package"]]).splitlines()
             remote_hash = command(target + ["shell", "sha256sum", item["remotePath"]]).split()[0]
@@ -417,7 +511,7 @@ class ExpandedOneAppRun:
                 "responseSha256": digest(response), "responseScreenshots": [digest(path) for path in screenshots],
                 "responseChrome": response_chrome,
                 "decodedFrames": str(merged.relative_to(ROOT)), "hostVerification": verification,
-                "result": {"instrumentationCode": -1, "lockedHomeAfterAck": True}}
+                "result": {"instrumentationCode": -1, "lockedHomeAfterAck": True}, **extra}
 
     def run_ios(self):
         simulator = self.resources["ios_simulator"]["id"]
@@ -493,6 +587,31 @@ class ExpandedOneAppRun:
                 raise RuntimeError("Expanded iOS response attachment is not PNG")
             screenshots.append(screenshot)
         merged, verification = verify_response(self.profile, self.fixture, response, screenshots, self.output)
+        extra = {}
+        if self.profile == "linked_tex_v1":
+            account_attachments = self.output / "account-attachments"
+            account_prefix = "linked-tex-account-frame-"
+            command(["xcrun", "xcresulttool", "export", "attachments", "--path", result,
+                     "--test-id", test_identifier_url, "--filter", account_prefix + "*",
+                     "--output-path", account_attachments], timeout=180)
+            manifest = bounded_json(account_attachments / "manifest.json", 256 * 1024)
+            records = [entry for group in manifest for entry in group.get("attachments", [])]
+            selected = select_ios_screenshot_attachments(records, account_prefix)
+            if len(selected) != 1 or selected[0][0] != 1:
+                raise RuntimeError("Expected one exact TEX account extension screenshot")
+            entry_name = selected[0][1]["exportedFileName"]
+            if not isinstance(entry_name, str) or Path(entry_name).name != entry_name:
+                raise RuntimeError("Unexpected TEX account attachment path")
+            source = account_attachments / entry_name
+            info = source.lstat()
+            if not stat.S_ISREG(info.st_mode) or not 1 <= info.st_size <= 8 * 1024 * 1024:
+                raise RuntimeError("Invalid bounded TEX account screenshot")
+            account_screenshot = self.output / "tex-account-frame-001.png"
+            shutil.copyfile(source, account_screenshot)
+            if not account_screenshot.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
+                raise RuntimeError("TEX account attachment is not PNG")
+            extra["texAccountConnection"] = verify_tex_account_capture(
+                self.fixture, account_screenshot, self.output)
         installed_after = Path(command(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "app"]))
         after_hashes = tree_identity(installed_after)
         if after_hashes != expected_app or tree_identity(runner) != expected_runner or digest(test_run) != test_run_hash:
@@ -503,7 +622,7 @@ class ExpandedOneAppRun:
                 "responseCapture": response_capture,
                 "responseScreenshots": [digest(path) for path in screenshots],
                 "decodedFrames": str(merged.relative_to(ROOT)), "hostVerification": verification,
-                "result": {"passedTests": 1, "failedTests": 0, "lockedHomeAfterAck": True}}
+                "result": {"passedTests": 1, "failedTests": 0, "lockedHomeAfterAck": True}, **extra}
 
 
 def main():
@@ -512,6 +631,7 @@ def main():
     parser.add_argument("--profile", choices=tuple(PROFILES), required=True)
     parser.add_argument("--resources", type=Path,
                         default=ROOT / "artifacts/platform-test-resources.json")
+    parser.add_argument("--resource-owner", default=OWNER)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     runner = None

@@ -173,7 +173,9 @@ fn run() -> Result<()> {
         Some(
             command @ ("verify-response-frames"
             | "verify-response-transport"
-            | "verify-independent-response-transport"),
+            | "verify-independent-response-transport"
+            | "verify-linked-tex-response-transport"
+            | "verify-tex-account-extension-transport"),
         ) => {
             let frames = args
                 .next()
@@ -187,7 +189,11 @@ fn run() -> Result<()> {
                 bail!("usage: haze-test-host {command} <decoded-frames.json> <response.cbor>");
             }
             let bytes = read_mobile_response(response)?;
-            if command == "verify-independent-response-transport" {
+            if command == "verify-linked-tex-response-transport" {
+                haze_test_host::qr_fixture::verify_linked_tex_response_frames(&frames, &bytes)?;
+            } else if command == "verify-tex-account-extension-transport" {
+                haze_test_host::qr_fixture::verify_tex_account_extension_frames(&frames, &bytes)?;
+            } else if command == "verify-independent-response-transport" {
                 haze_test_host::qr_fixture::verify_independent_response_frames(&frames, &bytes)?;
             } else {
                 haze_test_host::qr_fixture::verify_response_frames(&frames, &bytes)?;

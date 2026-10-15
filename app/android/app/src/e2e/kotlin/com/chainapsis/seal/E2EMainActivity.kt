@@ -239,6 +239,7 @@ class E2EMainActivity : MainActivity() {
             override fun confirm(token: ByteArray, answers: ByteArray) = NativeBridge.vaultConfirm(token, answers)
             override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
             override fun export(payload: ByteArray) = NativeBridge.vaultExport(payload)
+            override fun exportTexExtension(payload: ByteArray) = NativeBridge.vaultExportTexExtension(payload)
             override fun beginReviewScan(payload: ByteArray) = NativeBridge.vaultBeginReviewScan(payload)
             override fun beginMultipleRecipientReviewScan(payload: ByteArray) =
                 NativeBridge.vaultBeginMultipleRecipientReviewScan(payload)
@@ -246,6 +247,8 @@ class E2EMainActivity : MainActivity() {
                 NativeBridge.vaultBeginMixedPoolReviewScan(payload)
             override fun beginIndependentBatchReviewScan(payload: ByteArray) =
                 NativeBridge.vaultBeginIndependentBatchReviewScan(payload)
+            override fun beginLinkedTexReviewScan(payload: ByteArray) =
+                NativeBridge.vaultBeginLinkedTexReviewScan(payload)
             override fun validateAddressCandidate(address: ByteArray) = NativeBridge.validateAddressCandidate(address)
             override fun verifyAddress(handle: ByteArray, payload: ByteArray, address: ByteArray) = NativeBridge.verifyVaultAddress(handle, payload, address)
             override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
@@ -263,6 +266,13 @@ class E2EMainActivity : MainActivity() {
             }
             override fun beginIndependentBatch(binding: ByteArray): ByteArray {
                 val packet = NativeBridge.beginIndependentBatchOperation(binding)
+                try {
+                    check(packet.size == 36 && java.nio.ByteBuffer.wrap(packet).int == 0)
+                    return packet.copyOfRange(4, 36)
+                } finally { packet.fill(0) }
+            }
+            override fun beginLinkedTex(binding: ByteArray): ByteArray {
+                val packet = NativeBridge.beginLinkedTexOperation(binding)
                 try {
                     check(packet.size == 36 && java.nio.ByteBuffer.wrap(packet).int == 0)
                     return packet.copyOfRange(4, 36)

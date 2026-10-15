@@ -252,6 +252,35 @@ pub fn verify_response_frames(path: &Path, original: &[u8]) -> Result<()> {
     verify_frames(path, original, 6)
 }
 
+pub fn verify_linked_tex_response_frames(path: &Path, original: &[u8]) -> Result<()> {
+    ensure!(
+        original.len() <= 1536,
+        "response exceeds display input bound"
+    );
+    ensure!(
+        matches!(Message::decode(original)?, Message::LinkedTexResponse(_)),
+        "expected linked-TEX response"
+    );
+    verify_frames(path, original, 6)
+}
+
+pub fn verify_tex_account_extension_frames(path: &Path, original: &[u8]) -> Result<()> {
+    ensure!(
+        original.len() <= 1536,
+        "extension exceeds display input bound"
+    );
+    let Message::TexAccountExtension(extension) = Message::decode(original)? else {
+        anyhow::bail!("expected TEX account extension");
+    };
+    ensure!(
+        extension.network == haze_protocol::NetworkId::Testnet
+            && extension.account_index == 0
+            && extension.capabilities.0 == haze_protocol::TexCapabilities::SIGN_LINKED_TEX,
+        "unsupported TEX account extension"
+    );
+    verify_frames(path, original, 6)
+}
+
 pub fn verify_independent_response_frames(path: &Path, original: &[u8]) -> Result<()> {
     ensure!(
         original.len() <= 1536,
@@ -598,5 +627,44 @@ mod tests {
         assert!(verify_independent_response_frames(&path, original).is_err());
         fs::write(&path, vec![0; 96 * 1024 + 1]).unwrap();
         assert!(verify_independent_response_frames(&path, original).is_err());
+    }
+
+    #[test]
+    fn linked_tex_and_extension_qr_verifiers_require_distinct_complete_originals() {
+        let response =
+            include_bytes!("../../haze-mobile/test-fixtures/linked-tex-native-vault/response.cbor")
+                .as_slice();
+        let extension = include_bytes!(
+            "../../haze-mobile/test-fixtures/linked-tex-native-vault/tex-account-extension.cbor"
+        )
+        .as_slice();
+        type FrameVerifier = fn(&Path, &[u8]) -> Result<()>;
+        let cases: [(&[u8], FrameVerifier); 2] = [
+            (response, verify_linked_tex_response_frames),
+            (extension, verify_tex_account_extension_frames),
+        ];
+        for (original, verify) in cases {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("frames.json");
+            write_message(directory.path(), original, 256, "public linked-TEX vector").unwrap();
+            verify(&path, original).unwrap();
+            assert!(verify_response_frames(&path, original).is_err());
+            assert!(verify_independent_response_frames(&path, original).is_err());
+            assert!(verify(&path, ACCOUNT).is_err());
+            assert!(verify(&path, &vec![0; 1537]).is_err());
+            let report: serde_json::Value =
+                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            let mut incomplete = report.clone();
+            incomplete["frames"].as_array_mut().unwrap().pop();
+            fs::write(&path, serde_json::to_vec(&incomplete).unwrap()).unwrap();
+            assert!(verify(&path, original).is_err());
+            let mut repeated = report.clone();
+            repeated["frames"]
+                .as_array_mut()
+                .unwrap()
+                .push(report["frames"][0].clone());
+            fs::write(&path, serde_json::to_vec(&repeated).unwrap()).unwrap();
+            assert!(verify(&path, original).is_err());
+        }
     }
 }

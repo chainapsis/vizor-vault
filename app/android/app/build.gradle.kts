@@ -135,6 +135,7 @@ abstract class GenerateE2eAssets : DefaultTask() {
     @get:InputDirectory abstract val multipleRecipientSource: DirectoryProperty
     @get:InputDirectory abstract val independentBatchSource: DirectoryProperty
     @get:InputDirectory abstract val mixedPoolSource: DirectoryProperty
+    @get:InputDirectory abstract val linkedTexSource: DirectoryProperty
     @get:InputDirectory abstract val advancedAccountSource: DirectoryProperty
     @get:InputDirectory abstract val requestQr: DirectoryProperty
     @get:OutputDirectory abstract val output: DirectoryProperty
@@ -169,6 +170,12 @@ abstract class GenerateE2eAssets : DefaultTask() {
             from(advancedAccountSource) { include("account-export-advanced.cbor") }
             into(output.dir("native-vault-advanced-account"))
         }
+        files.sync {
+            from(linkedTexSource) {
+                include("request.cbor", "review.json", "request-frames.json", "manifest.json")
+            }
+            into(output.dir("linked-tex-native-vault"))
+        }
     }
 }
 
@@ -197,6 +204,7 @@ val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
     multipleRecipientSource.set(rootProject.file("../../crates/haze-mobile/test-fixtures/multiple-recipient-native-vault"))
     independentBatchSource.set(rootProject.file("../../crates/haze-mobile/test-fixtures/independent-batch-native-vault"))
     mixedPoolSource.set(rootProject.file("../../fixtures/native-vault-mixed-pool"))
+    linkedTexSource.set(rootProject.file("../../crates/haze-mobile/test-fixtures/linked-tex-native-vault"))
     advancedAccountSource.set(rootProject.file("../../fixtures/native-vault-advanced-account"))
     requestQr.set(e2eRequestQr)
     output.set(layout.buildDirectory.dir("generated/e2eAssets"))

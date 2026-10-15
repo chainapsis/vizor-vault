@@ -126,6 +126,7 @@ def verify_response_chrome(raw, profile="ordinary_send_v1"):
         "multiple_recipient_v1": "MultipleRecipient",
         "independent_transaction_batch_v1": "IndependentBatch",
         "mixed_pool_v1": "MixedPool",
+        "linked_tex_v1": "LinkedTex",
     }
     if profile not in namespaces:
         raise RuntimeError("Unsupported response chrome evidence profile")

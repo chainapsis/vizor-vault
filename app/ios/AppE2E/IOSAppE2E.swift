@@ -52,6 +52,15 @@ enum IOSAppE2E {
   private final class TwoAppContext {
     let namespace: String
     let profile: String?
+    var isNativeWorker: Bool { profile != nil }
+    var schemaStem: String {
+      switch profile {
+      case nil: return "ordinary"
+      case "mixed_pool_v1": return "mixed-pool"
+      case "linked_tex_v1": return "linked-tex"
+      default: preconditionFailure("Unsupported two-app profile")
+      }
+    }
     let directory: URL
     var readyAt: Date?
     var state = "awaiting_home"
@@ -81,10 +90,10 @@ enum IOSAppE2E {
       precondition(profileIndexes.count <= 1, "Duplicate two-app profile flag")
       if let profileIndex = profileIndexes.first {
         guard profileIndex + 1 < arguments.count,
-              arguments[profileIndex + 1] == "mixed_pool_v1" else {
+              ["mixed_pool_v1", "linked_tex_v1"].contains(arguments[profileIndex + 1]) else {
           preconditionFailure("Invalid two-app profile")
         }
-        profile = "mixed_pool_v1"
+        profile = arguments[profileIndex + 1]
       } else {
         profile = nil
       }
@@ -119,6 +128,13 @@ enum IOSAppE2E {
   static func makeBridge() -> NativeBridge {
     precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
     precondition(ProcessInfo.processInfo.arguments.contains("--seal-app-e2e"))
+    let profileFlags = ["--seal-multiple-recipient-e2e", "--seal-independent-batch-e2e",
+      "--seal-mixed-pool-e2e", "--seal-linked-tex-e2e"]
+    precondition(ProcessInfo.processInfo.arguments.filter { profileFlags.contains($0) }.count <= 1,
+      "Conflicting excluded signing profile flags")
+    precondition(!ProcessInfo.processInfo.arguments.contains("--seal-two-app-e2e") ||
+      !ProcessInfo.processInfo.arguments.contains(where: { profileFlags.contains($0) }),
+      "A dynamic two-app run cannot select a static injected fixture")
     try! FileManager.default.createDirectory(at: evidence.deletingLastPathComponent(), withIntermediateDirectories: true)
     for file in [evidence, signedResponse] {
       if FileManager.default.fileExists(atPath: file.path) { try! FileManager.default.removeItem(at: file) }
@@ -197,7 +213,7 @@ enum IOSAppE2E {
       context.notification("response-visible"), nil, .deliverImmediately)
     CFNotificationCenterAddObserver(center, nil, iosAppE2ENotificationCallback,
       context.notification("complete"), nil, .deliverImmediately)
-    if context.profile == "mixed_pool_v1" {
+    if context.isNativeWorker {
       CFNotificationCenterAddObserver(center, nil, iosAppE2ENotificationCallback,
         context.notification("capture-response"), nil, .deliverImmediately)
       CFNotificationCenterAddObserver(center, nil, iosAppE2ENotificationCallback,
@@ -229,9 +245,7 @@ enum IOSAppE2E {
     }
     twoApp.readyAt = Date()
     var ready: [String: Any] = [
-      "schema": twoApp.profile == "mixed_pool_v1"
-        ? "vizor.offline-mixed-pool-signer-ready.v1"
-        : "vizor.offline-ordinary-signer-ready.v1",
+      "schema": "vizor.offline-\(twoApp.schemaStem)-signer-ready.v1",
       "syntheticOnly": true,
       "namespace": twoApp.namespace,
     ]
@@ -258,9 +272,7 @@ enum IOSAppE2E {
         let expectedKeys: Set<String> = twoApp.profile == nil
           ? ["schema", "syntheticOnly", "namespace", "frames"]
           : ["schema", "syntheticOnly", "namespace", "profile", "frames"]
-        let expectedSchema = twoApp.profile == "mixed_pool_v1"
-          ? "vizor.offline-mixed-pool-request.v1"
-          : "vizor.offline-ordinary-request.v1"
+        let expectedSchema = "vizor.offline-\(twoApp.schemaStem)-request.v1"
         guard let object,
               Set(object.keys) == expectedKeys,
               object["schema"] as? String == expectedSchema,
@@ -365,7 +377,7 @@ enum IOSAppE2E {
     let responseCount = response.count
     let digest = sha256(responseData)
     var nativeResponseIdentity: TwoAppFileIdentity?
-    if let twoApp, twoApp.profile == "mixed_pool_v1" {
+    if let twoApp, twoApp.isNativeWorker {
       nativeResponseIdentity = writeCreateOnce(
         responseData,
         to: twoApp.directory.appendingPathComponent("native-response.cbor")
@@ -386,7 +398,7 @@ enum IOSAppE2E {
   }
 
   private static func captureTwoAppResponseFrame() {
-    guard let twoApp, twoApp.profile == "mixed_pool_v1", twoApp.state == "native_response",
+    guard let twoApp, twoApp.isNativeWorker, twoApp.state == "native_response",
           !twoApp.responseCaptureManifestFinalized, twoApp.responseCaptureSha256s.count < 6 else {
       preconditionFailure("Unexpected two-app response capture")
     }
@@ -417,17 +429,17 @@ enum IOSAppE2E {
   }
 
   private static func finalizeTwoAppResponseCaptures() {
-    guard let twoApp, twoApp.profile == "mixed_pool_v1", twoApp.state == "native_response",
+    guard let twoApp, twoApp.isNativeWorker, twoApp.state == "native_response",
           !twoApp.responseCaptureManifestFinalized,
           (1...6).contains(twoApp.responseCaptureSha256s.count),
           Set(twoApp.responseCaptureSha256s).count == twoApp.responseCaptureSha256s.count else {
       preconditionFailure("Invalid two-app response capture cycle")
     }
     writeCreateOnceJSON([
-      "schema": "seal.two-app.mixed-pool-response-captures.v1",
+      "schema": "seal.two-app.\(twoApp.schemaStem)-response-captures.v1",
       "syntheticOnly": true,
       "namespace": twoApp.namespace,
-      "profile": "mixed_pool_v1",
+      "profile": twoApp.profile!,
       "screenshotSha256s": twoApp.responseCaptureSha256s,
     ], to: twoApp.directory.appendingPathComponent("response-captures.json"))
     twoApp.responseCaptureManifestFinalized = true
@@ -442,7 +454,7 @@ enum IOSAppE2E {
     }
     twoApp.state = "signed_response"
     writeTwoAppResult()
-    if twoApp.profile == "mixed_pool_v1" { beginTwoAppHandoffPolling() }
+    if twoApp.isNativeWorker { beginTwoAppHandoffPolling() }
     postTwoApp("response-visible-written")
   }
 
@@ -462,15 +474,17 @@ enum IOSAppE2E {
         let data = try readBoundedRegularFile(handoff,
           maximum: twoApp.profile == nil ? 4096 : 96 * 1024, newerThan: responseDate)
         let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        if twoApp.profile == "mixed_pool_v1" {
+        if twoApp.isNativeWorker {
+          let linked = twoApp.profile == "linked_tex_v1"
+          let commonKeys: Set<String> = ["schema", "syntheticOnly", "namespace", "profile", "source",
+            "responseSha256", "screenshotSha256s", "frames", "finalizedReceiptSha256"]
+          let expectedKeys = commonKeys.union(linked ? ["fundingTransactionId", "paymentTransactionId"] : ["transactionId"])
           guard let object,
-                Set(object.keys) == ["schema", "syntheticOnly", "namespace", "profile", "source",
-                  "responseSha256", "screenshotSha256s", "frames", "transactionId",
-                  "finalizedReceiptSha256"],
-                object["schema"] as? String == "vizor.offline-mixed-pool-handoff-complete.v1",
+                Set(object.keys) == expectedKeys,
+                object["schema"] as? String == "vizor.offline-\(twoApp.schemaStem)-handoff-complete.v1",
                 isExactTrue(object["syntheticOnly"]),
                 object["namespace"] as? String == twoApp.namespace,
-                object["profile"] as? String == "mixed_pool_v1",
+                object["profile"] as? String == twoApp.profile,
                 object["source"] as? String == "actual-haze-app-qr-pixels",
                 object["responseSha256"] as? String == expectedHash,
                 let screenshotSha256s = object["screenshotSha256s"] as? [String],
@@ -481,11 +495,19 @@ enum IOSAppE2E {
                 let frames = object["frames"] as? [String],
                 frames.count == screenshotSha256s.count,
                 validateResponseFrameCycle(frames),
-                let transactionId = object["transactionId"] as? String,
-                isLowercaseSha256(transactionId),
                 let finalizedReceiptSha256 = object["finalizedReceiptSha256"] as? String,
                 isLowercaseSha256(finalizedReceiptSha256) else {
             throw TwoAppInputError.code("invalid_handoff")
+          }
+          if linked {
+            guard let funding = object["fundingTransactionId"] as? String,
+                  let payment = object["paymentTransactionId"] as? String,
+                  isLowercaseSha256(funding), isLowercaseSha256(payment), funding != payment else {
+              throw TwoAppInputError.code("invalid_handoff")
+            }
+          } else {
+            guard let transactionId = object["transactionId"] as? String,
+                  isLowercaseSha256(transactionId) else { throw TwoAppInputError.code("invalid_handoff") }
           }
         } else {
           guard let object,
@@ -499,7 +521,7 @@ enum IOSAppE2E {
         }
       } catch let error as TwoAppInputError { failure = error.value }
       catch { failure = "invalid_handoff" }
-      if twoApp.profile == "mixed_pool_v1" {
+      if twoApp.isNativeWorker {
         do {
           try retireTwoAppNativeResponse(twoApp, expectedSha256: expectedHash)
         } catch {
@@ -510,7 +532,7 @@ enum IOSAppE2E {
         }
       }
       DispatchQueue.main.async {
-        if twoApp.profile == "mixed_pool_v1" { twoApp.nativeResponseRetired = true }
+        if twoApp.isNativeWorker { twoApp.nativeResponseRetired = true }
         if let failure {
           twoApp.state = "handoff_rejected"; twoApp.failure = failure; writeTwoAppResult(); postTwoApp("handoff-rejected")
         } else {
@@ -762,6 +784,9 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   func beginIndependentBatch(_ binding: HazeNativeBatchBinding) -> HazeNativeLeaseResult {
     haze_native_begin_independent_batch(binding)
   }
+  func beginLinkedTex(_ binding: HazeNativeLinkedTexBinding) -> HazeNativeLeaseResult {
+    haze_native_begin_linked_tex(binding)
+  }
   func finish(_ lease: HazeNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> HazeNativeFinishResult {
     haze_native_finish(lease, protected.baseAddress, protected.count)
   }
@@ -779,6 +804,8 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
       return haze_vault_begin_mixed_pool_review_scan(protected.baseAddress, protected.count)
     case .independentTransactionBatchV1:
       return haze_vault_begin_independent_batch_review_scan(protected.baseAddress, protected.count)
+    case .linkedTexV1:
+      return haze_vault_begin_linked_tex_review_scan(protected.baseAddress, protected.count)
     }
   }
   func revealPhrase(_ handle: HazeNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
@@ -971,6 +998,8 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
           fixture = "multiple-recipient-request-frames"
         } else if ProcessInfo.processInfo.arguments.contains("--seal-mixed-pool-e2e") {
           fixture = "mixed-pool-request-frames"
+        } else if ProcessInfo.processInfo.arguments.contains("--seal-linked-tex-e2e") {
+          fixture = "linked-tex-request-frames"
         } else {
           fixture = "request-frames"
         }

@@ -8,6 +8,41 @@ import org.junit.Test
 
 class TwoAppSigningContractTest {
     @Test
+    fun `linked handoff requires its exact profile both final ids and captured frame hashes`() {
+        val profile = TwoAppSigningProfile.LINKED_TEX
+        val namespace = "0123456789abcdef"
+        val responseHash = "ab".repeat(32)
+        val hashes = listOf("11".repeat(32), "22".repeat(32), "33".repeat(32))
+        val frames = listOf("ur:bytes/1-3/lpadamcs", "ur:bytes/2-3/oeadgdst", "ur:bytes/3-3/axhdclao")
+        val keys = setOf("schema", "syntheticOnly", "namespace", "profile", "source",
+            "responseSha256", "screenshotSha256s", "frames", "fundingTransactionId",
+            "paymentTransactionId", "finalizedReceiptSha256")
+        fun validate(fields: Set<String> = keys, funding: Any? = "cc".repeat(32),
+            payment: Any? = "dd".repeat(32), selected: TwoAppSigningProfile = profile,
+            captured: List<String> = hashes) {
+            TwoAppSigningContract.validateHandoffEnvelope(fields, profile.handoffSchema, true,
+                namespace, namespace, responseHash, responseHash, profile.wireId, selected,
+                "actual-haze-app-qr-pixels", hashes, frames, captured,
+                finalizedReceiptSha256 = "ee".repeat(32), fundingTransactionId = funding,
+                paymentTransactionId = payment)
+        }
+        validate()
+        assertThrows(IllegalArgumentException::class.java) { validate(fields = keys - "paymentTransactionId") }
+        assertThrows(IllegalArgumentException::class.java) { validate(fields = keys + "transactionId") }
+        assertThrows(IllegalArgumentException::class.java) { validate(payment = "cc".repeat(32)) }
+        assertThrows(IllegalArgumentException::class.java) { validate(payment = "not-a-txid") }
+        assertThrows(IllegalArgumentException::class.java) { validate(funding = null) }
+        assertThrows(IllegalArgumentException::class.java) { validate(selected = TwoAppSigningProfile.MIXED_POOL) }
+        assertThrows(IllegalArgumentException::class.java) { validate(captured = hashes.reversed()) }
+        TwoAppSigningContract.validateRequestEnvelope(setOf("schema", "syntheticOnly", "namespace", "profile", "frames"),
+            profile.requestSchema, true, namespace, namespace, frames, profile.wireId, profile)
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateRequestEnvelope(setOf("schema", "syntheticOnly", "namespace", "profile", "frames"),
+                TwoAppSigningProfile.MIXED_POOL.requestSchema, true, namespace, namespace, frames, profile.wireId, profile)
+        }
+    }
+
+    @Test
     fun `response capture admits only the expected multipart frame pixels`() {
         val frames = listOf(
             "ur:bytes/1-3/lpadamcs",

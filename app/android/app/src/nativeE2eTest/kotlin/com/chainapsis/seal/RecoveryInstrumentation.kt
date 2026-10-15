@@ -26,6 +26,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var multipleRecipient = false
     private var independentBatch = false
     private var mixedPool = false
+    private var linkedTex = false
     private var cameraPath = false
     private var twoAppNamespace: String? = null
     override fun onCreate(arguments: Bundle?) {
@@ -39,15 +40,18 @@ class RecoveryInstrumentation : Instrumentation() {
                 "multiple_recipient_v1",
                 "independent_transaction_batch_v1",
                 "mixed_pool_v1",
+                "linked_tex_v1",
             ),
         ) { "Unsupported excluded profile" }
         multipleRecipient = requestedProfile == "multiple_recipient_v1"
         independentBatch = requestedProfile == "independent_transaction_batch_v1"
         mixedPool = requestedProfile == "mixed_pool_v1"
-        check(listOf(multipleRecipient, independentBatch, mixedPool).count { it } <= 1)
+        linkedTex = requestedProfile == "linked_tex_v1"
+        check(listOf(multipleRecipient, independentBatch, mixedPool, linkedTex).count { it } <= 1)
         check(!independentBatch || appFlow || lane == "two-app")
         check(!multipleRecipient || appFlow || lane == "two-app")
         check(!mixedPool || appFlow || lane == "two-app")
+        check(!linkedTex || appFlow || lane == "two-app")
         check(!cameraPath || requestedProfile == null)
         if (lane == "two-app") {
             twoAppNamespace = arguments.getString("namespace")
@@ -70,6 +74,7 @@ class RecoveryInstrumentation : Instrumentation() {
                         multipleRecipient -> TwoAppSigningProfile.MULTIPLE_RECIPIENT
                         independentBatch -> TwoAppSigningProfile.INDEPENDENT_BATCH
                         mixedPool -> TwoAppSigningProfile.MIXED_POOL
+                        linkedTex -> TwoAppSigningProfile.LINKED_TEX
                         else -> TwoAppSigningProfile.ORDINARY
                     },
                     report,
@@ -87,7 +92,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra("sealMultipleRecipient", multipleRecipient)
                 .putExtra("sealIndependentBatch", independentBatch)
-                .putExtra("sealMixedPool", mixedPool)) as E2EMainActivity
+                .putExtra("sealMixedPool", mixedPool)
+                .putExtra("sealLinkedTex", linkedTex)) as E2EMainActivity
             currentActivity = activity
             var accessibilitySibling: View? = null
             waitForIdleSync()
@@ -250,6 +256,7 @@ class RecoveryInstrumentation : Instrumentation() {
         .putExtra("sealMultipleRecipient", multipleRecipient)
         .putExtra("sealIndependentBatch", independentBatch)
         .putExtra("sealMixedPool", mixedPool)
+        .putExtra("sealLinkedTex", linkedTex)
 
     private fun runCameraPath(report: Bundle) {
         check(targetContext.packageName == "com.chainapsis.seal.e2e")
@@ -470,7 +477,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 .putExtra(
                     "sealMixedPool",
                     profile == TwoAppSigningProfile.MIXED_POOL,
-                ),
+                )
+                .putExtra("sealLinkedTex", profile == TwoAppSigningProfile.LINKED_TEX),
         ) as E2EMainActivity
         currentActivity = activity
         waitForIdleSync()
@@ -487,6 +495,9 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.intent.getBooleanExtra("sealMixedPool", false) ==
                 (profile == TwoAppSigningProfile.MIXED_POOL),
         )
+        check(activity.intent.getBooleanExtra("sealLinkedTex", false) ==
+            (profile == TwoAppSigningProfile.LINKED_TEX))
+        val nativeWorker = profile in setOf(TwoAppSigningProfile.MIXED_POOL, TwoAppSigningProfile.LINKED_TEX)
         fun publish(
             state: String,
             responseBytes: Int? = null,
@@ -534,6 +545,8 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter("Multiple transactions")
         } else if (profile == TwoAppSigningProfile.MIXED_POOL) {
             clickFlutter("Mixed-pool transaction")
+        } else if (profile == TwoAppSigningProfile.LINKED_TEX) {
+            clickFlutter("TEX payment")
         }
         clickFlutter("Start scan")
         allow(activity)
@@ -542,6 +555,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 TwoAppSigningProfile.MULTIPLE_RECIPIENT -> "Review recipients"
                 TwoAppSigningProfile.INDEPENDENT_BATCH -> "Review transactions"
                 TwoAppSigningProfile.MIXED_POOL -> "Review mixed-pool payment"
+                TwoAppSigningProfile.LINKED_TEX -> "Review TEX payment"
                 TwoAppSigningProfile.ORDINARY -> "Review payment"
             },
         )
@@ -559,13 +573,13 @@ class RecoveryInstrumentation : Instrumentation() {
         scrollFlutterToTop()
         val responseFrameCount = when (profile) {
             TwoAppSigningProfile.INDEPENDENT_BATCH -> 3
-            TwoAppSigningProfile.MIXED_POOL -> {
+            TwoAppSigningProfile.MIXED_POOL, TwoAppSigningProfile.LINKED_TEX -> {
                 await { currentResponseQrPosition()?.second?.let { it in 1..6 } == true }
                 currentResponseQrPosition()?.second ?: error("Missing mixed-pool response frame count")
             }
             else -> 1
         }
-        if (profile != TwoAppSigningProfile.MIXED_POOL) {
+        if (!nativeWorker) {
             awaitFlutter("Signed response QR frame 1 of $responseFrameCount. Scan with Vizor.")
         }
         check(E2EVaultKeys.protectedReads.get() == 2)
@@ -591,7 +605,7 @@ class RecoveryInstrumentation : Instrumentation() {
         try {
             if (profile == TwoAppSigningProfile.INDEPENDENT_BATCH) {
                 captureIndependentTwoAppResponse(activity, contract)
-            } else if (profile == TwoAppSigningProfile.MIXED_POOL) {
+            } else if (nativeWorker) {
                 capturedResponseHashes = captureMixedPoolTwoAppResponse(
                     activity,
                     contract,
@@ -1101,6 +1115,10 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun verifyRequestNavigation(activity: E2EMainActivity, report: Bundle) {
+        if (linkedTex) {
+            verifyLinkedTexRequestNavigation(activity, report)
+            return
+        }
         if (mixedPool) {
             verifyMixedPoolRequestNavigation(activity, report)
             return
@@ -1186,6 +1204,99 @@ class RecoveryInstrumentation : Instrumentation() {
             captures.getJSONObject(1).getString("handle"))
         report.putString("flutterReviewCaptures", captures.toString())
         report.putBoolean("flutterReviewFlow", true)
+    }
+
+    private fun verifyLinkedTexRequestNavigation(activity: E2EMainActivity, report: Bundle) {
+        verifyLinkedTexAccountConnection(activity, report)
+        val expected = targetContext.assets.open("linked-tex-native-vault/review.json").use {
+            JSONObject(it.readBytes().toString(Charsets.UTF_8))
+        }
+        val manifest = targetContext.assets.open("linked-tex-native-vault/manifest.json").use {
+            JSONObject(it.readBytes().toString(Charsets.UTF_8))
+        }
+        check(manifest.getString("profile") == "linked_tex_v1")
+        scrollFlutterToTop()
+        clickFlutter("Scan request")
+        awaitFlutter("Review before you sign")
+        clickFlutter("TEX payment")
+        clickFlutter("Start scan")
+        allow(activity)
+        awaitFlutter("Review TEX payment")
+        await { activity.requestCaptures.snapshot().length() == 1 &&
+            activity.requestCaptures.snapshot().getJSONObject(0).has("final") }
+        val final = activity.requestCaptures.snapshot().getJSONObject(0).getJSONObject("final")
+        check(final.getString("profile") == "linked_tex_v1")
+        val actual = final.getJSONObject("review")
+        for (field in expected.keys()) check(actual.get(field).toString() == expected.get(field).toString())
+        check(actual.length() == expected.length())
+        val bindings = manifest.getJSONObject("bindings")
+        check(final.getString("linkedDigest") == bindings.getString("linked_digest"))
+        check(final.getString("reviewHash") == bindings.getString("review_hash"))
+        for (label in listOf(
+            "2 linked transactions", "This payment is public", "One payment, two transactions",
+            "1. Fund temporary address", "Ironwood input, ${amount(expected.getLong("funding_input_zat"))}",
+            "Temporary output, ${amount(expected.getLong("ephemeral_value_zat"))}",
+            "Funding fee, ${amount(expected.getLong("funding_fee_zat"))}",
+            "Shielded change, ${amount(expected.getLong("shielded_change_zat"))}",
+            "2. Pay TEX recipient", "Temporary input, ${amount(expected.getLong("ephemeral_value_zat"))}",
+            "Recipient receives, ${amount(expected.getLong("recipient_value_zat"))}",
+            "Payment fee, ${amount(expected.getLong("payment_fee_zat"))}",
+            "TEX recipient, ${expected.getString("recipient_tex_address")}",
+            "Combined network fees, ${amount(expected.getLong("funding_fee_zat") + expected.getLong("payment_fee_zat"))}",
+            "Total leaving Account\u00A00, ${amount(expected.getLong("total_debit_zat"))}",
+        )) revealFlutter(label)
+        clickFlutter("Technical bindings")
+        revealFlutter("Expiry height, ${expected.getLong("expiry_height")}")
+        stage = "Flutter linked-TEX deliberate approval"
+        holdFlutterApproval()
+        allow(activity)
+        awaitFlutter("Signed response")
+        revealFlutter("2 linked signed transactions")
+        captureExpandedResponseQr(activity, report, "LinkedTex")
+        val signed = activity.signedFixtureResponse ?: error("No fresh linked-TEX response")
+        check(signed.size in 1..1536)
+        report.putString("flutterLinkedTexResponseHex", hex(signed))
+        signed.fill(0); activity.signedFixtureResponse = null
+        clickFlutter("Vizor scanned it")
+        awaitFlutter("Signed locally")
+        clickFlutter("Back to home")
+        awaitLockedHome()
+        report.putBoolean("flutterLinkedTexFlow", true)
+    }
+
+    private fun verifyLinkedTexAccountConnection(activity: E2EMainActivity, report: Bundle) {
+        stage = "Flutter deliberate TEX account extension reveal"
+        scrollFlutterToTop()
+        clickFlutter("Show account QR")
+        clickFlutter("Connect linked TEX payments")
+        clickFlutter("I understand this shares a correlatable public key")
+        clickFlutter("Reveal TEX connection QR")
+        await { activity.testAuth.dialog?.isShowing == true }
+        mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
+        awaitFlutter("Authentication was cancelled. Reveal the account only when you are ready.")
+        clickFlutter("I understand this shares a correlatable public key")
+        clickFlutter("Reveal TEX connection QR")
+        allow(activity)
+        scrollFlutterToTop()
+        awaitFlutter("TEX connection QR frame 1 of 1. Scan with Vizor.")
+        mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+        try {
+            val screen = publicScreenshot(qrPrefix = "ur:bytes/")
+            try {
+                val output = ByteArrayOutputStream()
+                check(screen.compress(Bitmap.CompressFormat.PNG, 100, output))
+                val pixels = output.toByteArray()
+                check(pixels.size in 1..8 * 1024 * 1024)
+                val packets = Base64.encodeToString(pixels, Base64.NO_WRAP).chunked(32 * 1024)
+                check(packets.size in 1..384)
+                packets.forEachIndexed { index, value -> sendStatus(2, Bundle().apply {
+                    putString("linkedTexAccountQr1Part", "$index/${packets.size}:$value")
+                }) }
+            } finally { screen.recycle() }
+        } finally { mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) } }
+        clickFlutter("Hide TEX connection QR")
+        awaitLockedHome()
+        report.putBoolean("flutterLinkedTexAccountRevealFlow", true)
     }
 
     private fun verifyMixedPoolRequestNavigation(activity: E2EMainActivity, report: Bundle) {
