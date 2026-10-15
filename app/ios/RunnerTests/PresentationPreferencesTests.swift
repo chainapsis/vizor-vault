@@ -1,0 +1,65 @@
+import XCTest
+@testable import Runner
+
+final class PresentationPreferencesTests: XCTestCase {
+  func testAccountNameRejectsControlsBidiNonNFCAndBounds() {
+    XCTAssertEqual(IOSVaultAccountName.canonical("Vault One"), "Vault One")
+    XCTAssertEqual(IOSVaultAccountName.canonical(""), "")
+    XCTAssertNil(IOSVaultAccountName.canonical(" padded "))
+    XCTAssertNil(IOSVaultAccountName.canonical("line\nbreak"))
+    XCTAssertNil(IOSVaultAccountName.canonical("left\u{202E}right"))
+    XCTAssertNil(IOSVaultAccountName.canonical("e\u{0301}"))
+    XCTAssertNil(IOSVaultAccountName.canonical(String(repeating: "a", count: 129)))
+  }
+
+  func testFreshIdentityCannotInheritOldAliasAndAdoptionPreservesCurrentAlias() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    var counter: UInt8 = 1
+    let store = IOSVaultPresentationStore(directory: root) {
+      defer { counter &+= 1 }; return Data(repeating: counter, count: 32)
+    }
+    let first = try store.bindFresh(network: .testnet)
+    XCTAssertEqual(try store.writeName(identity: first, value: "First"), "First")
+    let second = try store.bindFresh(network: .testnet)
+    XCTAssertNil(try store.readName(identity: second))
+    XCTAssertThrowsError(try store.readName(identity: first))
+    XCTAssertEqual(try store.writeName(identity: second, value: "Ronin"), "Ronin")
+    let adopted = try store.adopt(second, to: .mainnet)
+    XCTAssertEqual(try store.readName(identity: adopted), "Ronin")
+    XCTAssertThrowsError(try store.readName(identity: second))
+  }
+
+  func testStrictRequestParsersRejectExtraKeysAndBridgedBooleans() {
+    let id = String(repeating: "a", count: 64)
+    XCTAssertTrue(IOSPresentationRequest.read(["version": 1]))
+    XCTAssertFalse(IOSPresentationRequest.read(["version": true]))
+    XCTAssertFalse(IOSPresentationRequest.read(["version": 1, "extra": 1]))
+    XCTAssertEqual(IOSPresentationRequest.write(["version": 1, "name": "Local"]), "Local")
+    XCTAssertNil(IOSPresentationRequest.write(["version": 1, "name": "Local", "approved": true]))
+    XCTAssertEqual(IOSPresentationRequest.beginQR(["version": 1, "id": id, "boostBrightness": true])?.0, id)
+    XCTAssertNil(IOSPresentationRequest.beginQR(["version": 1, "id": id, "boostBrightness": 1]))
+  }
+
+  func testQrLeaseIsIdempotentAndStaleEndCannotRestoreReplacement() throws {
+    let effects = FakeEffects()
+    let controller = IOSQrPresentationController(effects: effects)
+    let first = String(repeating: "a", count: 64), second = String(repeating: "b", count: 64)
+    XCTAssertTrue(try controller.begin(id: first, boostBrightness: true) { $0 == first })
+    XCTAssertTrue(try controller.begin(id: first, boostBrightness: false) { $0 == first })
+    XCTAssertEqual(effects.begins, 1)
+    XCTAssertFalse(try controller.begin(id: second, boostBrightness: true) { _ in true })
+    XCTAssertFalse(controller.end(id: second)); XCTAssertEqual(effects.ends, 0)
+    XCTAssertTrue(controller.end(id: first)); XCTAssertEqual(effects.ends, 1)
+    XCTAssertTrue(try controller.begin(id: second, boostBrightness: false) { _ in true })
+    XCTAssertFalse(controller.end(id: first)); XCTAssertEqual(effects.ends, 1)
+    controller.revokeAll(); XCTAssertEqual(effects.ends, 2)
+  }
+}
+
+private final class FakeEffects: IOSQrPresentationEffects {
+  struct Snapshot {}
+  var begins = 0, ends = 0
+  func begin(boostBrightness: Bool) throws -> Snapshot { begins += 1; return Snapshot() }
+  func end(_ snapshot: Snapshot) { ends += 1 }
+}

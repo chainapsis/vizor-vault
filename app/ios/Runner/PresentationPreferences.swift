@@ -1,0 +1,314 @@
+import CryptoKit
+import Darwin
+import Foundation
+import Security
+import UIKit
+
+struct IOSVaultPresentationIdentity: Equatable {
+  let network: IOSVaultNetwork
+  let generation: Data
+  init(network: IOSVaultNetwork, generation: Data) throws {
+    guard generation.count == 32 else { throw IOSPresentationFailure.storage }
+    self.network = network; self.generation = generation
+  }
+}
+
+enum IOSPresentationFailure: Error, Equatable { case invalid, unavailable, storage }
+
+enum IOSVaultAccountName {
+  static let maxUTF8Bytes = 128
+  static func canonical(_ value: String) -> String? {
+    if value.isEmpty { return "" }
+    guard value == value.trimmingCharacters(in: .whitespacesAndNewlines),
+          !value.allSatisfy({ $0.isWhitespace }),
+          value.precomposedStringWithCanonicalMapping == value,
+          value.lengthOfBytes(using: .utf8) <= maxUTF8Bytes else { return nil }
+    let rejected = CharacterSet.controlCharacters
+      .union(.illegalCharacters).union(.nonBaseCharacters)
+    guard value.unicodeScalars.allSatisfy({ scalar in
+      !rejected.contains(scalar) && scalar.properties.generalCategory != .format
+        && scalar.properties.generalCategory != .privateUse
+        && scalar.properties.generalCategory != .unassigned
+    }) else { return nil }
+    return value
+  }
+}
+
+/// Display-only metadata. `bindFresh` replaces the vault generation before an
+/// old alias is removed, so interrupted cleanup cannot attach it to a new vault.
+final class IOSVaultPresentationStore {
+  private let directory: URL
+  private let random: () throws -> Data
+  private var identityURL: URL { directory.appendingPathComponent("identity.v1") }
+  private var aliasURL: URL { directory.appendingPathComponent("account-name.v1") }
+
+  init(directory: URL, random: @escaping () throws -> Data = IOSVaultPresentationStore.randomGeneration) {
+    self.directory = directory; self.random = random
+  }
+
+  static func forApp() -> IOSVaultPresentationStore {
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    return IOSVaultPresentationStore(directory: support.appendingPathComponent("vault-presentation-v1", isDirectory: true))
+  }
+
+  func bindFresh(network: IOSVaultNetwork) throws -> IOSVaultPresentationIdentity {
+    let identity = try IOSVaultPresentationIdentity(network: network, generation: random())
+    try write(identityURL, bytes: IdentityCodec.encode(identity))
+    try? FileManager.default.removeItem(at: aliasURL)
+    try syncDirectory()
+    return identity
+  }
+
+  func openExisting(network: IOSVaultNetwork) throws -> IOSVaultPresentationIdentity? {
+    guard let bytes = try read(identityURL, maximum: IdentityCodec.bytes) else { return nil }
+    let identity = try IdentityCodec.decode(bytes)
+    return identity.network == network ? identity : nil
+  }
+
+  func bootstrapExisting(network: IOSVaultNetwork) throws -> IOSVaultPresentationIdentity {
+    try openExisting(network: network) ?? bindFresh(network: network)
+  }
+
+  func adopt(_ identity: IOSVaultPresentationIdentity, to network: IOSVaultNetwork) throws -> IOSVaultPresentationIdentity {
+    guard try openExisting(network: identity.network) == identity else { throw IOSPresentationFailure.storage }
+    let adopted = try IOSVaultPresentationIdentity(network: network, generation: identity.generation)
+    try write(identityURL, bytes: IdentityCodec.encode(adopted))
+    return adopted
+  }
+
+  func readName(identity: IOSVaultPresentationIdentity) throws -> String? {
+    try requireCurrent(identity)
+    guard let bytes = try read(aliasURL, maximum: AliasCodec.maximumBytes) else { return nil }
+    return try AliasCodec.decode(bytes, identity: identity)
+  }
+
+  func writeName(identity: IOSVaultPresentationIdentity, value: String) throws -> String? {
+    try requireCurrent(identity)
+    guard let name = IOSVaultAccountName.canonical(value) else { throw IOSPresentationFailure.invalid }
+    if name.isEmpty {
+      if FileManager.default.fileExists(atPath: aliasURL.path) { try FileManager.default.removeItem(at: aliasURL) }
+      try syncDirectory(); return nil
+    }
+    try write(aliasURL, bytes: AliasCodec.encode(identity, name: name))
+    return name
+  }
+
+  func clear() throws {
+    if FileManager.default.fileExists(atPath: aliasURL.path) { try FileManager.default.removeItem(at: aliasURL) }
+    if FileManager.default.fileExists(atPath: identityURL.path) { try FileManager.default.removeItem(at: identityURL) }
+    if FileManager.default.fileExists(atPath: directory.path) { try syncDirectory() }
+  }
+
+  private func requireCurrent(_ identity: IOSVaultPresentationIdentity) throws {
+    guard try openExisting(network: identity.network) == identity else { throw IOSPresentationFailure.storage }
+  }
+
+  private func prepareDirectory() throws {
+    var directoryFlag: ObjCBool = false
+    if FileManager.default.fileExists(atPath: directory.path, isDirectory: &directoryFlag) {
+      guard directoryFlag.boolValue else { throw IOSPresentationFailure.storage }
+      var info = stat()
+      guard lstat(directory.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { throw IOSPresentationFailure.storage }
+    } else {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+        attributes: [.protectionKey: FileProtectionType.complete, .posixPermissions: 0o700])
+    }
+    try protectAndExclude(directory, permissions: 0o700)
+  }
+
+  private func protectAndExclude(_ url: URL, permissions: Int) throws {
+    try FileManager.default.setAttributes([
+      .protectionKey: FileProtectionType.complete, .posixPermissions: permissions,
+    ], ofItemAtPath: url.path)
+    var target = url
+    var values = URLResourceValues(); values.isExcludedFromBackup = true
+    try target.setResourceValues(values)
+    target.removeAllCachedResourceValues()
+    guard try target.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true else {
+      throw IOSPresentationFailure.storage
+    }
+  }
+
+  private func read(_ url: URL, maximum: Int) throws -> Data? {
+    let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    if descriptor < 0 {
+      if errno == ENOENT { return nil }
+      throw IOSPresentationFailure.storage
+    }
+    defer { close(descriptor) }
+    var info = stat()
+    guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+          info.st_uid == getuid(), info.st_nlink == 1, info.st_mode & 0o077 == 0,
+          info.st_size > 0, info.st_size <= maximum else { throw IOSPresentationFailure.storage }
+    var bytes = Data(count: Int(info.st_size))
+    let count = bytes.withUnsafeMutableBytes { pread(descriptor, $0.baseAddress, $0.count, 0) }
+    guard count == bytes.count else { throw IOSPresentationFailure.storage }
+    try protectAndExclude(url, permissions: 0o600)
+    return bytes
+  }
+
+  private func write(_ url: URL, bytes: Data) throws {
+    try prepareDirectory()
+    let temporary = directory.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
+    let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
+    guard descriptor >= 0 else { throw IOSPresentationFailure.storage }
+    defer { close(descriptor); unlink(temporary.path) }
+    try bytes.withUnsafeBytes { source in
+      var offset = 0
+      while offset < source.count {
+        let count = Darwin.write(descriptor, source.baseAddress!.advanced(by: offset), source.count - offset)
+        guard count > 0 else { throw IOSPresentationFailure.storage }
+        offset += count
+      }
+    }
+    try protectAndExclude(temporary, permissions: 0o600)
+    guard fsync(descriptor) == 0, rename(temporary.path, url.path) == 0 else { throw IOSPresentationFailure.storage }
+    try syncDirectory()
+  }
+
+  private func syncDirectory() throws {
+    let descriptor = open(directory.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    guard descriptor >= 0 else { throw IOSPresentationFailure.storage }
+    defer { close(descriptor) }
+    var info = stat()
+    guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, fsync(descriptor) == 0 else {
+      throw IOSPresentationFailure.storage
+    }
+  }
+
+  private static func randomGeneration() throws -> Data {
+    var bytes = Data(count: 32)
+    let status = bytes.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) }
+    guard status == errSecSuccess else { throw IOSPresentationFailure.storage }
+    return bytes
+  }
+
+  private enum IdentityCodec {
+    static let magic = Data("VZPREFI1".utf8), bytes = 74
+    static func encode(_ identity: IOSVaultPresentationIdentity) -> Data {
+      var body = magic + Data([1, UInt8(identity.network.rawValue)]) + identity.generation
+      body += Data(SHA256.hash(data: body)); return body
+    }
+    static func decode(_ data: Data) throws -> IOSVaultPresentationIdentity {
+      guard data.count == bytes, data.prefix(8) == magic, data[8] == 1,
+            Data(SHA256.hash(data: data.prefix(bytes - 32))) == data.suffix(32),
+            let network = IOSVaultNetwork(rawValue: UInt32(data[9])) else { throw IOSPresentationFailure.storage }
+      return try IOSVaultPresentationIdentity(network: network, generation: data.subdata(in: 10..<42))
+    }
+  }
+
+  private enum AliasCodec {
+    static let magic = Data("VZPREFA1".utf8), maximumBytes = 203
+    static func encode(_ identity: IOSVaultPresentationIdentity, name: String) -> Data {
+      let encoded = Data(name.utf8)
+      var length = UInt16(encoded.count).bigEndian
+      var body = magic + Data([1]) + identity.generation + Data(bytes: &length, count: 2) + encoded
+      body += Data(SHA256.hash(data: body)); return body
+    }
+    static func decode(_ data: Data, identity: IOSVaultPresentationIdentity) throws -> String {
+      guard data.count >= 76, data.count <= maximumBytes, data.prefix(8) == magic, data[8] == 1,
+            data.subdata(in: 9..<41) == identity.generation,
+            Data(SHA256.hash(data: data.prefix(data.count - 32))) == data.suffix(32) else {
+        throw IOSPresentationFailure.storage
+      }
+      let length = data.subdata(in: 41..<43).withUnsafeBytes { Int(UInt16(bigEndian: $0.load(as: UInt16.self))) }
+      guard length > 0, length <= IOSVaultAccountName.maxUTF8Bytes, data.count == 43 + length + 32,
+            let name = String(data: data.subdata(in: 43..<(43 + length)), encoding: .utf8),
+            IOSVaultAccountName.canonical(name) == name else { throw IOSPresentationFailure.storage }
+      return name
+    }
+  }
+}
+
+protocol IOSQrPresentationEffects {
+  associatedtype Snapshot
+  func begin(boostBrightness: Bool) throws -> Snapshot
+  func end(_ snapshot: Snapshot)
+}
+
+struct IOSSceneQrPresentationSnapshot {
+  let screen: UIScreen
+  let priorBrightness: CGFloat
+  let appliedBrightness: CGFloat?
+  let priorIdleTimerDisabled: Bool
+}
+
+final class IOSSceneQrPresentationEffects: IOSQrPresentationEffects {
+  private let window: () -> UIWindow?
+  init(window: @escaping () -> UIWindow?) { self.window = window }
+  func begin(boostBrightness: Bool) throws -> IOSSceneQrPresentationSnapshot {
+    guard let window = window(), let scene = window.windowScene, scene.activationState == .foregroundActive else {
+      throw IOSPresentationFailure.unavailable
+    }
+    let screen = scene.screen
+    let snapshot = IOSSceneQrPresentationSnapshot(screen: screen, priorBrightness: screen.brightness,
+      appliedBrightness: boostBrightness ? 1 : nil,
+      priorIdleTimerDisabled: UIApplication.shared.isIdleTimerDisabled)
+    UIApplication.shared.isIdleTimerDisabled = true
+    if boostBrightness { screen.brightness = 1 }
+    return snapshot
+  }
+  func end(_ snapshot: IOSSceneQrPresentationSnapshot) {
+    if let applied = snapshot.appliedBrightness, snapshot.screen.brightness == applied {
+      snapshot.screen.brightness = snapshot.priorBrightness
+    }
+    if !snapshot.priorIdleTimerDisabled && UIApplication.shared.isIdleTimerDisabled {
+      UIApplication.shared.isIdleTimerDisabled = false
+    }
+  }
+}
+
+final class IOSQrPresentationController<Effects: IOSQrPresentationEffects> {
+  private struct Lease { let id: String; let snapshot: Effects.Snapshot }
+  private let effects: Effects
+  private var lease: Lease?
+  init(effects: Effects) { self.effects = effects }
+
+  func begin(id: String, boostBrightness: Bool, authorized: (String) -> Bool) throws -> Bool {
+    precondition(Thread.isMainThread)
+    if let lease { return lease.id == id && authorized(id) }
+    guard authorized(id) else { return false }
+    lease = Lease(id: id, snapshot: try effects.begin(boostBrightness: boostBrightness))
+    return true
+  }
+  func end(id: String) -> Bool {
+    precondition(Thread.isMainThread)
+    guard let lease, lease.id == id else { return false }
+    self.lease = nil; effects.end(lease.snapshot); return true
+  }
+  func revokeAll() {
+    precondition(Thread.isMainThread)
+    guard let lease else { return }
+    self.lease = nil; effects.end(lease.snapshot)
+  }
+}
+
+enum IOSPresentationRequest {
+  static func read(_ value: Any?) -> Bool {
+    guard let source = value as? [String: Any], Set(source.keys) == ["version"],
+          let version = source["version"], type(of: version) == Int.self, version as? Int == 1 else { return false }
+    return true
+  }
+  static func write(_ value: Any?) -> String? {
+    guard let source = value as? [String: Any], Set(source.keys) == ["version", "name"],
+          let version = source["version"], type(of: version) == Int.self, version as? Int == 1,
+          let name = source["name"] as? String else { return nil }
+    return IOSVaultAccountName.canonical(name)
+  }
+  static func beginQR(_ value: Any?) -> (String, Bool)? {
+    guard let source = value as? [String: Any], Set(source.keys) == ["version", "id", "boostBrightness"],
+          let version = source["version"], type(of: version) == Int.self, version as? Int == 1,
+          let id = source["id"] as? String, isId(id), let rawBoost = source["boostBrightness"],
+          type(of: rawBoost) == Bool.self, let boost = rawBoost as? Bool else { return nil }
+    return (id, boost)
+  }
+  static func endQR(_ value: Any?) -> String? {
+    guard let source = value as? [String: Any], Set(source.keys) == ["version", "id"],
+          let version = source["version"], type(of: version) == Int.self, version as? Int == 1,
+          let id = source["id"] as? String, isId(id) else { return nil }
+    return id
+  }
+  private static func isId(_ id: String) -> Bool {
+    id.count == 64 && id.unicodeScalars.allSatisfy { (48...57).contains($0.value) || (97...102).contains($0.value) }
+  }
+}

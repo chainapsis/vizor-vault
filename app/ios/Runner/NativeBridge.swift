@@ -72,6 +72,10 @@ final class NativeBridge {
   private var phrasePresenter: IOSPhraseViewController?
   private var accountRevealId: String?
   private var accountDisplayId: String?
+  private var responseDisplayId: String?
+  private let presentationStore = IOSVaultPresentationStore.forApp()
+  private var presentationIdentity: IOSVaultPresentationIdentity?
+  private var qrPresentation: IOSQrPresentationController<IOSSceneQrPresentationEffects>?
   private var accountStorageOwner: IOSVaultStorageGate.Owner?
   private let accountCleanup = IOSAccountCleanup()
   private var accountDisplayExpiry: DispatchWorkItem?
@@ -89,6 +93,8 @@ final class NativeBridge {
       self.rustAdmission.transition { seal_native_cancel_handle(handle) }
     },
     revoke: { [unowned self] id in
+      _ = self.qrPresentation?.end(id: id)
+      if self.responseDisplayId == id { self.responseDisplayId = nil }
       NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
       self.channel?.invokeMethod("privacyRevoked", arguments: ["version": 1, "kind": "reviewScan", "id": id])
     })
@@ -402,6 +408,9 @@ final class NativeBridge {
 
   func configure(messenger: FlutterBinaryMessenger, presenter: @escaping () -> UIViewController?) {
     recoveryPresentationSource = presenter
+    qrPresentation = IOSQrPresentationController(effects: IOSSceneQrPresentationEffects(
+      window: { [weak self] in self?.recoveryPresentationSource().flatMap { $0.viewIfLoaded?.window } }
+    ))
     let channel = FlutterMethodChannel(
       name: Self.channelName,
       binaryMessenger: messenger
@@ -416,6 +425,7 @@ final class NativeBridge {
     // Close the admission gate before waiting on the Rust queue. A nativeCall
     // already queued for the old generation will be rejected before dispatch.
     lifecycleGate.didBecomeInactive()
+    qrPresentation?.revokeAll()
     retirements.interrupt()
     adoptions.interrupt()
     cameraPermission.interrupt()
@@ -434,6 +444,7 @@ final class NativeBridge {
 
   func willResignActive() {
     lifecycleGate.didBecomeInactive()
+    qrPresentation?.revokeAll()
     retirements.interrupt()
     adoptions.interrupt()
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
@@ -457,6 +468,7 @@ final class NativeBridge {
   func revokeAccountDisplay(cancelPending: Bool) {
     precondition(Thread.isMainThread)
     let revokedId = accountDisplayId ?? (cancelPending ? accountRevealId : nil)
+    if let revokedId { _ = qrPresentation?.end(id: revokedId) }
     if cancelPending, let id = accountRevealId { beginAccountCleanup(id) }
     if let revokedId {
       channel?.invokeMethod("privacyRevoked", arguments: ["version": 1, "kind": "account", "id": revokedId])
@@ -511,6 +523,16 @@ final class NativeBridge {
       let reply: IOSVaultRetirementFlow.Completion = { outcome in
         switch outcome {
         case .success(let status):
+          if status == .removed {
+            self.qrPresentation?.revokeAll()
+            self.responseDisplayId = nil
+            self.accountDisplayId = nil
+            self.presentationIdentity = nil
+            do { try self.presentationStore.clear() }
+            catch {
+              result(Self.flutterError(code: "vault_storage", message: "Local account settings were not cleared.")); return
+            }
+          }
           #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
           IOSAppE2E.retirementReceipt(id: id, status: status)
           #endif
@@ -678,6 +700,7 @@ final class NativeBridge {
             self.reviewScans.cancel(id: approval.id)
             result(Self.flutterError(code: "vault_native", message: "Signed response is unavailable. Scan a new request.")); return
           }
+          self.responseDisplayId = approval.id
           result(["version": 1, "id": approval.id, "display": FlutterStandardTypedData(bytes: payload)])
         }
       }
@@ -696,6 +719,7 @@ final class NativeBridge {
             self.reviewScans.cancel(id: approval.id)
             result(Self.flutterError(code: "vault_native", message: "Signed response is unavailable. Scan a new request.")); return
           }
+          self.responseDisplayId = approval.id
           result(["version": 1, "id": approval.id, "display": FlutterStandardTypedData(bytes: payload)])
         }
       }
@@ -703,12 +727,16 @@ final class NativeBridge {
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid review cancellation.")); return
       }
+      _ = qrPresentation?.end(id: id)
+      if responseDisplayId == id { responseDisplayId = nil }
       let revoked = reviewScans.cancel(id: id)
       result(["version": 1, "status": revoked ? "revoked" : "absent"])
     case "acknowledgeVaultReviewScanHidden":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid hidden acknowledgement.")); return
       }
+      _ = qrPresentation?.end(id: id)
+      if responseDisplayId == id { responseDisplayId = nil }
       reviewScans.acknowledgeHidden(id: id) { completion in
         switch completion {
         case .success(let closed):
@@ -740,6 +768,7 @@ final class NativeBridge {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid account cancellation.")); return
       }
       if accountDisplayId == id {
+        _ = qrPresentation?.end(id: id)
         let root = accountStorageOwner
         accountDisplayId = nil
         accountDisplayExpiry?.cancel()
@@ -857,11 +886,20 @@ final class NativeBridge {
           guard inventory == .empty else {
             result(Self.flutterError(code: "vault_not_empty", message: "Vault setup requires empty storage.")); return
           }
+          do {
+            try self.presentationStore.clear()
+            self.presentationIdentity = nil
+          } catch {
+            result(Self.flutterError(code: "vault_storage", message: "Local account settings could not be prepared.")); return
+          }
           guard let presenter = self.recoveryPresentationSource() else {
             result(Self.flutterError(code: "vault_inactive", message: "Recovery presentation is unavailable.")); return
           }
           self.presentRecovery(mode: launch.mode, from: presenter, storageOwner: root) { completion in
-            if let value = IOSRecoveryLaunch.completed(completion) { result(value) }
+            if let value = IOSRecoveryLaunch.completed(completion) {
+              self.presentationIdentity = try? self.presentationStore.bindFresh(network: .selected)
+              result(value)
+            }
             else {
               let failure: IOSVaultFailure
               switch completion { case .failure(let value): failure = value; case .success: failure = .native }
@@ -871,6 +909,38 @@ final class NativeBridge {
           transferred = true
         }
       }
+    case "vaultPresentationRead":
+      guard IOSPresentationRequest.read(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid presentation read.")); return
+      }
+      do { result(try presentationResponse(name: readPresentationName())) }
+      catch { result(Self.flutterError(code: "vault_storage", message: "Account name could not be read.")) }
+    case "vaultPresentationWrite":
+      guard let name = IOSPresentationRequest.write(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid account name.")); return
+      }
+      do {
+        let identity = try currentPresentationIdentity()
+        result(try presentationResponse(name: presentationStore.writeName(identity: identity, value: name)))
+      } catch let failure as IOSPresentationFailure where failure == .invalid {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid account name."))
+      } catch { result(Self.flutterError(code: "vault_storage", message: "Account name could not be saved.")) }
+    case "beginQrPresentation":
+      guard let request = IOSPresentationRequest.beginQR(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid QR presentation request.")); return
+      }
+      do {
+        guard let qrPresentation, try qrPresentation.begin(id: request.0, boostBrightness: request.1,
+          authorized: { $0 == self.accountDisplayId || $0 == self.responseDisplayId }) else {
+          result(Self.flutterError(code: "vault_unavailable", message: "QR presentation has no current native owner.")); return
+        }
+        result(["version": 1, "id": request.0, "status": "active"])
+      } catch { result(Self.flutterError(code: "vault_inactive", message: "QR presentation is unavailable now.")) }
+    case "endQrPresentation":
+      guard let id = IOSPresentationRequest.endQR(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid QR presentation closure.")); return
+      }
+      result(["version": 1, "id": id, "status": qrPresentation?.end(id: id) == true ? "ended" : "absent"])
     case "signerNetwork":
       guard call.arguments == nil else {
         result(Self.flutterError(code: "invalid_argument", message: "Network inspection takes no arguments.")); return
@@ -925,7 +995,22 @@ final class NativeBridge {
           }, disable: controller.disable, dismiss: controller.dismissVerified)
       }) { outcome in
         switch outcome {
-        case .success: result(["version": 1, "id": id, "status": "adopted"])
+        case .success:
+          do {
+            let existing = self.presentationIdentity
+              ?? self.presentationStore.openExisting(network: .testnet)
+            if let existing {
+              self.presentationIdentity = try self.presentationStore.adopt(existing, to: .mainnet)
+            } else {
+              self.presentationIdentity = try self.presentationStore.bootstrapExisting(network: .mainnet)
+            }
+            result(["version": 1, "id": id, "status": "adopted"])
+          } catch {
+            // Custody adoption is already committed. Keep the account usable
+            // with a truthful fallback rather than claiming the local alias.
+            self.presentationIdentity = nil
+            result(["version": 1, "id": id, "status": "adopted"])
+          }
         case .failure(let failure):
           result(Self.flutterError(code: failure.channelCode, message: "Vault update did not complete."))
         }
@@ -1088,6 +1173,25 @@ final class NativeBridge {
         result(["version": 1, "id": id, "display": FlutterStandardTypedData(bytes: display)])
       }
     } }
+  }
+
+  private func currentPresentationIdentity() throws -> IOSVaultPresentationIdentity {
+    guard lifecycleGate.ticketIfActive() != nil, inspectVaultInventory() == .locked else {
+      throw IOSPresentationFailure.unavailable
+    }
+    if let presentationIdentity, presentationIdentity.network == .selected { return presentationIdentity }
+    let identity = try presentationStore.bootstrapExisting(network: .selected)
+    presentationIdentity = identity
+    return identity
+  }
+
+  private func readPresentationName() throws -> String? {
+    try presentationStore.readName(identity: currentPresentationIdentity())
+  }
+
+  private func presentationResponse(name: String?) throws -> [String: Any] {
+    ["version": 1, "network": IOSVaultNetwork.selected == .mainnet ? 0 : 1,
+     "accountName": name ?? NSNull()]
   }
 
   private func resetGenericNative() -> Bool {
