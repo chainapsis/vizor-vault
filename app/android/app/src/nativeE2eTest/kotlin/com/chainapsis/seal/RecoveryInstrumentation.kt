@@ -285,11 +285,18 @@ class RecoveryInstrumentation : Instrumentation() {
 
         stage = "production camera scan"
         val cameraDeadline = SystemClock.elapsedRealtime() + 90_000
+        val diagnosticDeadline = SystemClock.elapsedRealtime() + 5_000
+        var diagnosticSent = false
         var binding: ByteArray? = null
         while (binding == null && SystemClock.elapsedRealtime() < cameraDeadline) {
             mainNow { binding = activity.cameraReviewBindingSnapshot() }
+            if (!diagnosticSent && SystemClock.elapsedRealtime() >= diagnosticDeadline) {
+                sendCameraDiagnostic(activity)
+                diagnosticSent = true
+            }
             Thread.sleep(50)
         }
+        if (!diagnosticSent) sendCameraDiagnostic(activity)
         val retainedBinding = binding ?: error("No retained production camera binding")
         val expectedRequestDigest = "27d126596f56969271be0ac200d82fa5b8910f3b89f2c7109bccfef39e240ef7"
         val expectedReviewHash = "e223c216336af69b69f1b73f1de4f9fec7ae2bda99aaac207178579fd568930a"
@@ -361,6 +368,59 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun sha256(bytes: ByteArray): String = java.security.MessageDigest.getInstance("SHA-256")
         .digest(bytes).joinToString("") { "%02x".format(it.toInt() and 255) }
+
+    private fun sendCameraDiagnostic(activity: E2EMainActivity) {
+        var preview: Bitmap? = null
+        var observation: E2ECameraRuntimeObservation? = null
+        mainNow {
+            preview = activity.cameraPreviewSnapshot()
+            observation = activity.cameraRuntimeObservation()
+        }
+        val frames = JSONObject(
+            targetContext.assets.open("native-vault/request-frames.json").use {
+                it.readBytes().toString(Charsets.UTF_8)
+            },
+        ).getJSONArray("frames")
+        val observed = observation?.lastFragment
+        val fixtureIndex = if (observed == null) -1 else (0 until frames.length()).firstOrNull {
+            frames.getString(it) == observed
+        } ?: -2
+        val diagnostic = JSONObject()
+            .put("schema", "seal.android-camera-diagnostic.v1")
+            .put("previewAvailable", preview != null)
+            .put("decodedFragmentObserved", observed != null)
+            .put("decodedFixtureIndex", fixtureIndex)
+            .put("fixtureFragmentCount", frames.length())
+            .put("cameraClosed", observation?.closed ?: false)
+            .put("cameraAnalyzing", observation?.analyzing ?: false)
+        preview?.let { source ->
+            val longest = maxOf(source.width, source.height)
+            val scale = minOf(1.0, 128.0 / longest.toDouble())
+            val width = maxOf(1, (source.width * scale).toInt())
+            val height = maxOf(1, (source.height * scale).toInt())
+            val bounded = Bitmap.createScaledBitmap(source, width, height, false)
+            try {
+                val output = ByteArrayOutputStream()
+                check(bounded.compress(Bitmap.CompressFormat.PNG, 100, output))
+                val bytes = output.toByteArray()
+                check(bytes.size in 1..80 * 1024)
+                diagnostic.put("previewWidth", width)
+                diagnostic.put("previewHeight", height)
+                diagnostic.put("previewPngSha256", sha256(bytes))
+                val parts = Base64.encodeToString(bytes, Base64.NO_WRAP).chunked(24 * 1024)
+                check(parts.size in 1..5)
+                parts.forEachIndexed { index, value ->
+                    sendStatus(2, Bundle().apply {
+                        putString("cameraPreviewPngPart", "$index/${parts.size}:$value")
+                    })
+                }
+            } finally {
+                if (bounded !== source) bounded.recycle()
+                source.recycle()
+            }
+        }
+        sendStatus(2, Bundle().apply { putString("cameraDiagnostic", diagnostic.toString()) })
+    }
 
     private fun matchesHex(bytes: ByteArray, offset: Int, value: String): Boolean =
         value.length == 64 && offset in 0..(bytes.size - 32) && (0 until 32).all { index ->

@@ -2,6 +2,7 @@
 """Verify the excluded Android CameraX QR path on one owned emulator."""
 
 import argparse
+import base64
 import binascii
 import hashlib
 import json
@@ -346,10 +347,7 @@ class InstrumentationDriver:
             if match:
                 self.stages.append(match.group(1))
 
-    def _read(self, timeout):
-        events = self.selector.select(timeout)
-        if not events:
-            return None
+    def _drain(self):
         received = False
         while True:
             try:
@@ -361,6 +359,12 @@ class InstrumentationDriver:
             received = True
             self._record(data)
         return received
+
+    def _read(self, timeout):
+        events = self.selector.select(timeout)
+        if not events:
+            return None
+        return self._drain()
 
     def wait_stage(self, expected, timeout):
         deadline = time.monotonic() + timeout
@@ -388,14 +392,7 @@ class InstrumentationDriver:
         if self.process.poll() is None:
             self.process.kill()
             raise RuntimeError("Instrumentation exceeded its bounded completion time")
-        while True:
-            try:
-                data = os.read(self.process.stdout.fileno(), 64 * 1024)
-            except BlockingIOError:
-                break
-            if not data:
-                break
-            self._record(data)
+        self._drain()
         self.selector.close()
         self.process.stdout.close()
         return self.output.decode("utf-8", errors="replace")
@@ -405,7 +402,9 @@ class InstrumentationDriver:
         if self.process.poll() is None:
             self.process.kill()
             self.process.wait(timeout=5)
+        self._drain()
         self.process.stdout.close()
+        return self.output.decode("utf-8", errors="replace")
 
 
 def present_image(target, path, expected):
@@ -516,6 +515,94 @@ def parse_camera_result(raw):
     return value
 
 
+def parse_camera_diagnostic(raw, required):
+    matches = re.findall(r"^INSTRUMENTATION_STATUS: cameraDiagnostic=([^\r\n]{1,2048})$", raw, re.MULTILINE)
+    if not matches:
+        if required:
+            raise RuntimeError("Missing bounded camera diagnostic")
+        return None, None
+    if len(matches) != 1:
+        raise RuntimeError("Ambiguous camera diagnostic")
+    value = json.loads(matches[0])
+    base_keys = {
+        "schema",
+        "previewAvailable",
+        "decodedFragmentObserved",
+        "decodedFixtureIndex",
+        "fixtureFragmentCount",
+        "cameraClosed",
+        "cameraAnalyzing",
+    }
+    preview_keys = {"previewWidth", "previewHeight", "previewPngSha256"}
+    expected_keys = set(base_keys)
+    if value.get("previewAvailable") is True:
+        expected_keys |= preview_keys
+    if (
+        set(value) != expected_keys
+        or value.get("schema") != "seal.android-camera-diagnostic.v1"
+        or type(value.get("previewAvailable")) is not bool
+        or type(value.get("decodedFragmentObserved")) is not bool
+        or type(value.get("cameraClosed")) is not bool
+        or type(value.get("cameraAnalyzing")) is not bool
+    ):
+        raise RuntimeError("Camera diagnostic schema is not exact")
+    fragment_count, fixture_index = value["fixtureFragmentCount"], value["decodedFixtureIndex"]
+    if (
+        type(fragment_count) is not int
+        or not 2 <= fragment_count <= 128
+        or type(fixture_index) is not int
+        or fixture_index not in range(-2, fragment_count)
+        or value["decodedFragmentObserved"] != (fixture_index != -1)
+    ):
+        raise RuntimeError("Camera decoded-fragment diagnostic is invalid")
+
+    part_matches = re.findall(
+        r"^INSTRUMENTATION_STATUS: cameraPreviewPngPart=([0-9]+)/([0-9]+):([A-Za-z0-9+/=]{1,24576})$",
+        raw,
+        re.MULTILINE,
+    )
+    if not value["previewAvailable"]:
+        if part_matches:
+            raise RuntimeError("Camera diagnostic included pixels without a preview")
+        return value, None
+    width, height = value["previewWidth"], value["previewHeight"]
+    if (
+        type(width) is not int
+        or type(height) is not int
+        or not 1 <= width <= 128
+        or not 1 <= height <= 128
+        or re.fullmatch(r"[0-9a-f]{64}", value["previewPngSha256"]) is None
+    ):
+        raise RuntimeError("Camera preview diagnostic dimensions are invalid")
+    if not part_matches:
+        raise RuntimeError("Camera preview diagnostic PNG is missing")
+    totals = {int(total) for _, total, _ in part_matches}
+    total = totals.pop() if len(totals) == 1 else -1
+    indexed = {int(index): payload for index, _, payload in part_matches}
+    if total not in range(1, 6) or len(indexed) != total or set(indexed) != set(range(total)):
+        raise RuntimeError("Camera preview diagnostic PNG parts are invalid")
+    try:
+        png = base64.b64decode("".join(indexed[index] for index in range(total)), validate=True)
+    except binascii.Error as error:
+        raise RuntimeError("Camera preview diagnostic PNG is not valid base64") from error
+    if not 1 <= len(png) <= 80 * 1024 or hashlib.sha256(png).hexdigest() != value["previewPngSha256"]:
+        raise RuntimeError("Camera preview diagnostic PNG identity is invalid")
+    if len(png) < 33 or not png.startswith(b"\x89PNG\r\n\x1a\n") or png[12:16] != b"IHDR":
+        raise RuntimeError("Camera preview diagnostic is not PNG")
+    if struct.unpack(">II", png[16:24]) != (width, height):
+        raise RuntimeError("Camera preview diagnostic PNG dimensions differ")
+    return value, png
+
+
+def preserve_driver_failure(driver, raw_path, preview_path):
+    raw = driver.abort()
+    atomic_bytes(raw_path, raw.encode())
+    diagnostic, png = parse_camera_diagnostic(raw, required=False)
+    if png is not None:
+        atomic_bytes(preview_path, png)
+    return diagnostic
+
+
 def inspect_installed(target, package, apk, evidence, aapt):
     expected_hash = file_identity(apk, 512 * 1024 * 1024)[0]["sha256"]
     badging = run([aapt, "dump", "badging", apk], stage="APK package inspection")
@@ -592,6 +679,15 @@ def main():
 
         request_paths = [ROOT / item["path"] for item in request_records]
         initial_wall_sha256 = prime_incomplete_wall(target, request_paths, request_records)
+        instrumentation_output = prepare_mutable_file(
+            OUTPUT / "instrumentation.txt", protected, "instrumentation output"
+        )
+        failure_output = prepare_mutable_file(
+            OUTPUT / "instrumentation-failure.txt", protected, "failed instrumentation output"
+        )
+        diagnostic_preview = prepare_mutable_file(
+            OUTPUT / "camera-preview.png", protected, "camera preview diagnostic"
+        )
 
         command = [
             *target,
@@ -621,7 +717,15 @@ def main():
         driver.wait_stage("discarded", 20)
         raw = driver.finish(30)
         driver = None
-        atomic_bytes(OUTPUT / "instrumentation.txt", raw.encode())
+        atomic_bytes(instrumentation_output, raw.encode())
+        camera_diagnostic, preview_png = parse_camera_diagnostic(raw, required=True)
+        preview_identity = None
+        if preview_png is not None:
+            atomic_bytes(diagnostic_preview, preview_png)
+            preview_identity = {
+                "path": str(diagnostic_preview.relative_to(ROOT)),
+                **file_identity(diagnostic_preview, 80 * 1024)[0],
+            }
         camera_result = parse_camera_result(raw)
 
         for item, apk in zip(installed, apks):
@@ -664,6 +768,8 @@ def main():
                 "visionDecoded": decoded_manifest,
             },
             "cameraResult": camera_result,
+            "cameraDiagnostic": camera_diagnostic,
+            "cameraPreview": preview_identity,
             "negativeBeforeFinalUniqueFragment": negative_before_final,
             "verified": [
                 "production CameraX ImageProxy YUV ZXing platform-view factory selected",
@@ -689,7 +795,10 @@ def main():
         print(f"Evidence: {REPORT}")
     except BaseException:
         if "driver" in locals() and driver is not None:
-            driver.abort()
+            try:
+                preserve_driver_failure(driver, failure_output, diagnostic_preview)
+            except (OSError, RuntimeError, ValueError):
+                pass
         pending.unlink(missing_ok=True)
         REPORT.unlink(missing_ok=True)
         raise

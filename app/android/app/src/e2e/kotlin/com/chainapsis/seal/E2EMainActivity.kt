@@ -1,8 +1,10 @@
 package com.chainapsis.seal
 
 import android.app.AlertDialog
+import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import androidx.camera.view.PreviewView
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.Executors
@@ -13,6 +15,12 @@ import javax.crypto.spec.SecretKeySpec
 
 // This entire source set is excluded from production Release. It implements no
 // Keystore/hardware authentication claim and accepts only public test fixtures.
+internal data class E2ECameraRuntimeObservation(
+    val lastFragment: String?,
+    val closed: Boolean,
+    val analyzing: Boolean,
+)
+
 internal class E2EVaultKeys(private val path: Path) : VaultKeys, VaultRemovalKeys {
     var cleanupNoop = false
     @Volatile var beforeRemoval: (() -> Unit)? = null
@@ -88,6 +96,7 @@ class E2EMainActivity : MainActivity() {
     internal val productionCameraFactorySelected = AtomicBoolean()
     internal val productionCameraViewCount = AtomicInteger()
     private val productionCameraHandles = mutableListOf<String>()
+    private var productionCameraView: io.flutter.plugin.platform.PlatformView? = null
     internal override fun createQrCameraViewFactory(
         messenger: io.flutter.plugin.common.BinaryMessenger,
     ): io.flutter.plugin.platform.PlatformViewFactory {
@@ -108,13 +117,36 @@ class E2EMainActivity : MainActivity() {
                     productionCameraHandles += handle
                 }
                 productionCameraViewCount.incrementAndGet()
-                return production.create(context, viewId, args)
+                return production.create(context, viewId, args).also { delegated ->
+                    synchronized(productionCameraHandles) {
+                        check(productionCameraView == null)
+                        productionCameraView = delegated
+                    }
+                }
             }
         }
     }
 
     internal fun productionCameraHandle(): String = synchronized(productionCameraHandles) {
         productionCameraHandles.single()
+    }
+
+    // CameraX 1.6.2 PreviewView exposes a read-only bitmap snapshot. The
+    // excluded public-fixture lane uses it only for one bounded diagnostic.
+    internal fun cameraPreviewSnapshot(): Bitmap? = synchronized(productionCameraHandles) {
+        (productionCameraView?.view as? PreviewView)?.bitmap
+    }
+
+    internal fun cameraRuntimeObservation(): E2ECameraRuntimeObservation? = synchronized(productionCameraHandles) {
+        productionCameraView
+    }?.let { delegated ->
+        fun field(name: String) = delegated.javaClass.getDeclaredField(name).apply { isAccessible = true }
+        val analyzing = (field("analyzing").get(delegated) as AtomicBoolean).get()
+        E2ECameraRuntimeObservation(
+            lastFragment = field("lastFragment").get(delegated) as? String,
+            closed = field("closed").getBoolean(delegated),
+            analyzing = analyzing,
+        )
     }
 
     // The production camera result is retained by MainActivity's native review

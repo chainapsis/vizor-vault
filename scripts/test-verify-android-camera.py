@@ -211,6 +211,47 @@ class CameraInputTests(unittest.TestCase):
 
 
 class CameraReportTests(unittest.TestCase):
+    def camera_diagnostic_raw(self):
+        png = camera.png_from_pgm(b"P5\n1 1\n255\n\x00")[0]
+        diagnostic = {
+            "schema": "seal.android-camera-diagnostic.v1",
+            "previewAvailable": True,
+            "decodedFragmentObserved": False,
+            "decodedFixtureIndex": -1,
+            "fixtureFragmentCount": 6,
+            "cameraClosed": False,
+            "cameraAnalyzing": False,
+            "previewWidth": 1,
+            "previewHeight": 1,
+            "previewPngSha256": camera.hashlib.sha256(png).hexdigest(),
+        }
+        encoded = camera.base64.b64encode(png).decode()
+        return (
+            f"INSTRUMENTATION_STATUS: cameraPreviewPngPart=0/1:{encoded}\n"
+            f"INSTRUMENTATION_STATUS: cameraDiagnostic={json.dumps(diagnostic, separators=(',', ':'))}\n"
+        ), diagnostic, png
+
+    def test_camera_diagnostic_reconstructs_exact_bounded_preview(self):
+        raw, expected, png = self.camera_diagnostic_raw()
+        diagnostic, reconstructed = camera.parse_camera_diagnostic(raw, required=True)
+        self.assertEqual(diagnostic, expected)
+        self.assertEqual(reconstructed, png)
+
+    def test_failed_driver_output_and_public_preview_are_preserved(self):
+        raw, expected, png = self.camera_diagnostic_raw()
+        driver = mock.Mock()
+        driver.abort.return_value = raw
+        with tempfile.TemporaryDirectory(dir=camera.ROOT / "artifacts") as temporary:
+            root = Path(temporary)
+            diagnostic = camera.preserve_driver_failure(
+                driver,
+                root / "instrumentation-failure.txt",
+                root / "camera-preview.png",
+            )
+            self.assertEqual(diagnostic, expected)
+            self.assertEqual((root / "instrumentation-failure.txt").read_text(), raw)
+            self.assertEqual((root / "camera-preview.png").read_bytes(), png)
+
     def test_driver_reads_all_buffered_stage_lines_from_one_selector_event(self):
         command = [
             sys.executable,
@@ -227,7 +268,9 @@ class CameraReportTests(unittest.TestCase):
             driver.wait_stage("second", 0.25)
             self.assertEqual(driver.stages, ["first", "second"])
         finally:
-            driver.abort()
+            retained = driver.abort()
+        self.assertIn("cameraStage=first", retained)
+        self.assertIn("cameraStage=second", retained)
 
     def test_driver_bounds_output_that_remains_after_process_exit(self):
         driver = camera.InstrumentationDriver(
