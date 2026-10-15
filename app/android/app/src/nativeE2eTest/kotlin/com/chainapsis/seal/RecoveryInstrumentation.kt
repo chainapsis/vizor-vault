@@ -400,23 +400,21 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun verifyNativeProducerPairing(activity: E2EMainActivity, profile: String) {
         stage = "native producer authenticated pairing identity"
-        var displayReady = false
-        mainNow {
-            activity.nativeVault.exportPairingContext { result ->
-                result.getOrThrow()
-                displayReady = true
-            }
-        }
+        scrollFlutterToTop()
+        clickFlutter("Connect a wallet app")
+        awaitFlutter("Share account viewing access")
+        clickFlutter("I understand this shares viewing access")
+        clickFlutter("Reveal account QR")
         allow(activity)
-        await { displayReady }
+        awaitFlutter("Scan with your wallet app")
         val expected = targetContext.assets.open(
             "native-vault-producer/$profile/account-pairing.cbor",
         ).use { it.readBytes() }
         val exported = activity.pairingContextExport
             ?: error("Missing authenticated pairing context")
         check(exported.contentEquals(expected))
-        mainNow { activity.nativeVault.discardResponse { check(it.isSuccess) } }
-        await { !activity.nativeVault.isBusy }
+        clickFlutter("Hide account QR")
+        awaitSharedSpendHome()
         exported.fill(0)
         check(exported.all { it == 0.toByte() })
         activity.pairingContextExport = null
