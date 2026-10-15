@@ -16,6 +16,7 @@ import stat
 import subprocess
 import sys
 import time
+import zipfile
 
 from cargo_native_cache import prepare_companion_cache
 
@@ -963,11 +964,13 @@ class SharedSpendRun:
     @staticmethod
     def source_identity():
         paths = []
+        generated_library = ROOT / "app/android/app/src/main/jniLibs/arm64-v8a/libseal_mobile.so"
         for name in (
             "app/android/app/src/main", "app/android/app/src/e2e",
             "app/android/app/src/nativeE2eTest", "app/lib", "crates",
         ):
-            paths.extend(path for path in (ROOT / name).rglob("*") if path.is_file())
+            paths.extend(path for path in (ROOT / name).rglob("*")
+                         if path.is_file() and path != generated_library)
         paths.extend(ROOT / name for name in (
             "Cargo.toml", "Cargo.lock", "app/pubspec.yaml", "app/pubspec.lock",
             "app/android/app/build.gradle.kts", "fixtures/native-vault/request.cbor",
@@ -1090,6 +1093,15 @@ class SharedSpendRun:
         test_apk = ROOT / "app/build/app/outputs/apk/androidTest/e2e/app-e2e-androidTest.apk"
         if not app_apk.is_file() or not test_apk.is_file():
             raise RuntimeError("Focused Android E2E APKs were not produced")
+        app_hash, test_hash = digest(app_apk), digest(test_apk)
+        native_library = ROOT / "app/android/app/src/main/jniLibs/arm64-v8a/libseal_mobile.so"
+        native_hash = digest(native_library)
+        with zipfile.ZipFile(app_apk) as archive:
+            packaged_native_hash = hashlib.sha256(
+                archive.read("lib/arm64-v8a/libseal_mobile.so")
+            ).hexdigest()
+        if packaged_native_hash != native_hash:
+            raise RuntimeError("Packaged native signer differs from its built artifact")
         subprocess.run([str(item) for item in self.adb_target + ["uninstall", SIGNER_PACKAGE]],
                        capture_output=True, timeout=60)
         subprocess.run([str(item) for item in self.adb_target + ["uninstall", SIGNER_TEST_PACKAGE]],
@@ -1141,9 +1153,13 @@ class SharedSpendRun:
         if self.source_identity() != source or subprocess.check_output(
                 ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() != head:
             raise RuntimeError("Source identity changed during the focused Android run")
+        if (digest(app_apk) != app_hash or digest(test_apk) != test_hash or
+                digest(native_library) != native_hash):
+            raise RuntimeError("Built Android artifacts changed during the focused run")
         self.report.update(
             status="pass", head=head, sourceHashes=source,
-            appSha256=digest(app_apk), testApkSha256=digest(test_apk),
+            appSha256=app_hash, testApkSha256=test_hash,
+            nativeLibrarySha256=native_hash,
             evidenceSha256=digest(evidence_path), responseSha256=digest(response_path),
             decodedFramesSha256=digest(decoded_frames),
             verified=[
