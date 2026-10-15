@@ -6103,8 +6103,8 @@ private enum TestPairingQr {
             decode: nil, shouldInterpolate: false, intent: .defaultIntent
           ) else { throw TestPairingDecodeError.rasterCreation(index: index, size: size) }
     let request = VNDetectBarcodesRequest()
-    request.symbologies = [.qr]
     try configureSimulatorVision(for: request)
+    request.symbologies = [.qr]
     try VNImageRequestHandler(cgImage: image).perform([request])
     guard request.results?.count == 1 else {
       throw TestPairingDecodeError.visionResultCount(
