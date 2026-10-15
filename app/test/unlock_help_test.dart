@@ -139,6 +139,44 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('denied help authentication remains locked and can retry', (
+    tester,
+  ) async {
+    var attempts = 0;
+    final rig = await _UnlockHelpRig.create(
+      openHelp: true,
+      onInspect: () async {
+        if (++attempts == 1) throw const NativeFailure('vault_denied');
+        return _lockedInventory;
+      },
+    );
+    addTearDown(rig.dispose);
+    await _pumpShell(tester, rig);
+
+    await tester.tap(find.text('Unlock vault'));
+    await tester.pumpAndSettle();
+    expect(rig.app.stage, AppStage.storageBlocked);
+    expect(
+      rig.app.storageProblem.kind,
+      VaultProblemKind.authenticationRequired,
+    );
+    expect(find.text('Vault locked'), findsOneWidget);
+    expect(find.textContaining('Storage inspection code:'), findsNothing);
+    expect(find.text('Review recovery steps'), findsNothing);
+    expect(find.text('Remove wallet from this phone'), findsNothing);
+
+    await tester.tap(find.text('Trouble unlocking?'));
+    await tester.pumpAndSettle();
+    expect(rig.app.recoveryTopic, RecoveryTopic.unlockHelp);
+    expect(rig.app.canOpenRetirement, isFalse);
+    await tester.tap(find.text('Unlock vault'));
+    await tester.pumpAndSettle();
+    expect(attempts, 2);
+    expect(rig.app.stage, AppStage.shell);
+    expect(find.text('Sign a payment'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Back returns to the locked screen without authentication', (
     tester,
   ) async {
