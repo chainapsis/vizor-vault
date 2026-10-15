@@ -38,78 +38,107 @@ class WelcomeScreen extends StatelessWidget {
             ),
           ),
           SafeArea(
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 520),
-                child: ScrollAffordance(
-                  builder: (scroll) => CustomScrollView(
-                    controller: scroll,
-                    slivers: [
-                      SliverFillRemaining(
-                        hasScrollBody: false,
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(24, 36, 24, 12),
-                          child: Column(
-                            children: [
-                              const _HazeSignature(),
-                              const SizedBox(height: 32),
-                              Semantics(
-                                header: true,
-                                label: 'Your own path.',
-                                excludeSemantics: true,
-                                child: Text(
-                                  'Your own\npath.',
-                                  textAlign: TextAlign.center,
-                                  style: HazeType.brand.copyWith(
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .onSurface,
-                                  ),
+            child: Column(
+              children: [
+                Expanded(
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 520),
+                      child: ScrollAffordance(
+                        builder: (scroll) => CustomScrollView(
+                          controller: scroll,
+                          slivers: [
+                            SliverFillRemaining(
+                              hasScrollBody: false,
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  24,
+                                  36,
+                                  24,
+                                  24,
+                                ),
+                                child: Column(
+                                  children: [
+                                    const _HazeSignature(),
+                                    const SizedBox(height: 32),
+                                    Semantics(
+                                      header: true,
+                                      label: 'Your own path.',
+                                      excludeSemantics: true,
+                                      child: Text(
+                                        'Your own\npath.',
+                                        textAlign: TextAlign.center,
+                                        style: HazeType.brand.copyWith(
+                                          color: Theme.of(
+                                            context,
+                                          ).colorScheme.onSurface,
+                                        ),
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    if (notice case final message?) ...[
+                                      const SizedBox(height: 24),
+                                      HazeSurface(
+                                        child: Semantics(
+                                          liveRegion: true,
+                                          child: Text(message),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
                                 ),
                               ),
-                              const SizedBox(height: 96),
-                              const Spacer(),
-                              if (notice case final message?) ...[
-                                HazeSurface(
-                                  child: Semantics(
-                                    liveRegion: true,
-                                    child: Text(message),
-                                  ),
-                                ),
-                                const SizedBox(height: 16),
-                              ],
-                              SizedBox(
-                                width: double.infinity,
-                                child: FilledButton(
-                                  key: const ValueKey('welcome-create'),
-                                  onPressed: onCreate,
-                                  style: FilledButton.styleFrom(
-                                    shape: const StadiumBorder(),
-                                    textStyle: HazeType.action,
-                                  ),
-                                  child: const Text('Create a wallet'),
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              SizedBox(
-                                width: double.infinity,
-                                child: TextButton(
-                                  key: const ValueKey('welcome-restore'),
-                                  onPressed: onRestore,
-                                  style: TextButton.styleFrom(
-                                    textStyle: HazeType.action,
-                                  ),
-                                  child: const Text('Restore a wallet'),
-                                ),
-                              ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
+                    ),
                   ),
                 ),
-              ),
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 520),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 12, 24, 12),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Offline QR signer. Keys stay on this phone.',
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                          const SizedBox(height: 12),
+                          SizedBox(
+                            width: double.infinity,
+                            child: FilledButton(
+                              key: const ValueKey('welcome-create'),
+                              onPressed: onCreate,
+                              style: FilledButton.styleFrom(
+                                shape: const StadiumBorder(),
+                                textStyle: HazeType.action,
+                              ),
+                              child: const Text('Create a wallet'),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          SizedBox(
+                            width: double.infinity,
+                            child: TextButton(
+                              key: const ValueKey('welcome-restore'),
+                              onPressed: onRestore,
+                              style: TextButton.styleFrom(
+                                textStyle: HazeType.action,
+                              ),
+                              child: const Text('Restore a wallet'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ],

@@ -53,24 +53,27 @@ void main() {
       expect(find.bySemanticsLabel('Vizor Vault'), findsOneWidget);
       expect(find.text('Haze'), findsNothing);
       expect(find.text('Your own\npath.'), findsOneWidget);
+      expect(
+        find.text('Offline QR signer. Keys stay on this phone.'),
+        findsOneWidget,
+      );
       expect(find.byType(Image), findsOneWidget);
       expect(find.text('Get started'), findsNothing);
       final create = find.byKey(const ValueKey('welcome-create'));
       final restore = find.byKey(const ValueKey('welcome-restore'));
+      final createRect = tester.getRect(create);
+      final restoreRect = tester.getRect(restore);
+      expect(createRect.top, greaterThanOrEqualTo(47));
+      expect(restoreRect.bottom, lessThanOrEqualTo(viewport.size.height - 34));
+      expect(tester.getSize(create).height, greaterThanOrEqualTo(48));
+      expect(tester.getSize(restore).height, greaterThanOrEqualTo(48));
+      var brandScrolled = false;
       if (viewport.textScale == 1) {
         expect(
-          tester.getRect(create).top,
+          createRect.top,
           greaterThan(viewport.size.height * .7),
         );
-        expect(
-          tester.getRect(restore).bottom,
-          lessThanOrEqualTo(viewport.size.height - 34),
-        );
       } else {
-        expect(
-          find.byKey(const ValueKey('scroll-bottom-fade')),
-          findsOneWidget,
-        );
         await captureDesignSurface(
           tester,
           boundaryKey: boundary,
@@ -81,16 +84,22 @@ void main() {
             'scrollOffset': 0,
             'safeAreaTop': 47,
             'safeAreaBottom': 34,
+            'actionsVisibleWithoutScroll': true,
           },
         );
-        await tester.ensureVisible(create);
-        await tester.pumpAndSettle();
+        final scrollable = tester.state<ScrollableState>(
+          find.byType(Scrollable).first,
+        );
+        if (scrollable.position.maxScrollExtent > 0) {
+          scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+          await tester.pumpAndSettle();
+          brandScrolled = true;
+          expect(tester.getRect(create), createRect);
+          expect(tester.getRect(restore), restoreRect);
+        }
       }
-      expect(tester.getSize(create).height, greaterThanOrEqualTo(56));
       await tester.tap(create);
       expect(choices, ['create']);
-      await tester.ensureVisible(restore);
-      await tester.pumpAndSettle();
       await tester.tap(restore);
       expect(choices, ['create', 'restore']);
       await captureDesignSurface(
@@ -99,10 +108,13 @@ void main() {
         scenario: 'haze-welcome',
         viewport: viewport,
         primaryControls: const ['Create a wallet', 'Restore a wallet'],
-        evidence: const {
+        evidence: {
           'safeAreaTop': 47,
           'safeAreaBottom': 34,
           'bundledFonts': true,
+          'capturePosition': brandScrolled
+              ? 'brand content scrolled; actions remain pinned'
+              : 'initial viewport; actions remain pinned',
         },
       );
     });

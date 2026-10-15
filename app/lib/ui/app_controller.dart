@@ -1031,6 +1031,7 @@ class AppController extends ChangeNotifier {
       stage == AppStage.retirement &&
       _retirementAttempt != null &&
       _retirementCleanupSafe;
+  bool get hasUnresolvedRetirement => _retirementAttempt != null;
 
   void openRetirement() {
     if (!canOpenRetirement) return;

@@ -15,6 +15,7 @@ import 'package:seal/ui/product_shell.dart';
 import 'package:seal/ui/seal_controller.dart';
 
 import 'support/custody_fakes.dart';
+import 'support/design_capture.dart';
 import 'support/retirement_fakes.dart';
 
 void main() {
@@ -200,18 +201,33 @@ void main() {
             await tester.pump();
             expect(service.launches, hasLength(1));
             expect(app.retirementBusy, isTrue);
-            expect(find.byTooltip('Close removal'), findsOneWidget);
+            expect(find.byTooltip('Close removal'), findsNothing);
             expect(find.byTooltip('Keep wallet'), findsNothing);
+            expect(find.text('Keep wallet'), findsNothing);
+            expect(find.text('Checking removal status'), findsOneWidget);
             expect(
-              find.ancestor(
-                of: find.widgetWithText(
-                  TextButton,
-                  'Close removal',
-                  skipOffstage: false,
-                ),
-                matching: find.byType(HazeActionDock),
+              tester
+                  .widget<FilledButton>(
+                    find.widgetWithText(
+                      FilledButton,
+                      'Checking removal status',
+                    ),
+                  )
+                  .onPressed,
+              isNull,
+            );
+            await captureDesignSurface(
+              tester,
+              boundaryKey: boundary,
+              scenario: 'removal-pending',
+              viewport: (
+                name: '${compact ? '320-200' : '390'}-${brightness.name}',
+                size: tester.view.physicalSize,
+                textScale: compact ? 2 : 1,
+                brightness: brightness,
               ),
-              compact ? findsNothing : findsOneWidget,
+              primaryControls: const [],
+              evidence: const {'fixture': 'public synthetic pending removal'},
             );
             receipt.complete(RetirementStatus.cancelled);
             await tester.pumpAndSettle();

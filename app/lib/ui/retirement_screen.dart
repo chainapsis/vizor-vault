@@ -15,13 +15,13 @@ class RetirementScreen extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
     appBar: hazeAppBar(
       context,
-      trailing: IconButton(
-        tooltip: controller.retirementBusy || controller.canCheckRetirement
-            ? 'Close removal'
-            : 'Keep wallet',
-        onPressed: controller.closeRetirement,
-        icon: const Icon(Icons.close),
-      ),
+      trailing: controller.hasUnresolvedRetirement
+          ? null
+          : IconButton(
+              tooltip: 'Keep wallet',
+              onPressed: controller.closeRetirement,
+              icon: const Icon(Icons.close),
+            ),
       title: const Text('Remove wallet'),
     ),
     body: SafeArea(
@@ -60,7 +60,7 @@ class RetirementScreen extends StatelessWidget {
                     const LinearProgressIndicator(),
                     const SizedBox(height: 16),
                     const Text(
-                      'Finish on this phone. Once removal starts, closing the screen waits for it to finish.',
+                      'Finish in the native confirmation on this phone, then wait for the result. Leaving cannot undo a confirmed removal.',
                     ),
                   ],
                   if (controller.retirementMessage case final message?) ...[
@@ -68,7 +68,8 @@ class RetirementScreen extends StatelessWidget {
                     Semantics(liveRegion: true, child: Text(message)),
                   ],
 
-                  if (_largeText(context)) ...[
+                  if (_largeText(context) &&
+                      !controller.hasUnresolvedRetirement) ...[
                     const SizedBox(height: 16),
                     _keepWallet(),
                   ],
@@ -86,7 +87,13 @@ class RetirementScreen extends StatelessWidget {
           : Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [_primary(), const SizedBox(height: 8), _keepWallet()],
+              children: [
+                _primary(),
+                if (!controller.hasUnresolvedRetirement) ...[
+                  const SizedBox(height: 8),
+                  _keepWallet(),
+                ],
+              ],
             ),
     ),
   );
@@ -102,18 +109,18 @@ class RetirementScreen extends StatelessWidget {
         ? controller.launchRetirement
         : null,
     child: Text(
-      controller.canCheckRetirement
+      controller.retirementBusy
+          ? 'Checking removal status'
+          : controller.canCheckRetirement
           ? 'Check removal again'
+          : controller.hasUnresolvedRetirement
+          ? 'Removal status unconfirmed'
           : 'Review removal on this phone',
     ),
   );
 
   Widget _keepWallet() => TextButton(
     onPressed: controller.closeRetirement,
-    child: Text(
-      controller.retirementBusy || controller.canCheckRetirement
-          ? 'Close removal'
-          : 'Keep wallet',
-    ),
+    child: const Text('Keep wallet'),
   );
 }
