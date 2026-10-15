@@ -12,6 +12,7 @@ use crate::independent_batch::{
     ValidatedIndependentBatchRequest, sign_independent_batch_authorized,
 };
 use crate::linked_tex::{ValidatedLinkedTexRequest, sign_linked_tex_authorized};
+use crate::mixed_pool::{ValidatedMixedPoolRequest, sign_mixed_pool_authorized};
 use crate::multiple_recipient::{
     ValidatedMultipleRecipientRequest, sign_multiple_recipient_authorized,
 };
@@ -44,6 +45,12 @@ impl ReviewBinding {
     }
 
     fn matches_multiple(&self, validated: &ValidatedMultipleRecipientRequest) -> bool {
+        self.request_digest == *validated.request_digest().as_bytes()
+            && self.review_hash == *validated.review_hash().as_bytes()
+            && self.effect_hash == *validated.effect_hash()
+    }
+
+    fn matches_mixed_pool(&self, validated: &ValidatedMixedPoolRequest) -> bool {
         self.request_digest == *validated.request_digest().as_bytes()
             && self.review_hash == *validated.review_hash().as_bytes()
             && self.effect_hash == *validated.effect_hash()
@@ -139,6 +146,7 @@ pub struct NativeLinkedTexOperation {
 enum NativeRequest {
     Ordinary(ValidatedRequest),
     MultipleRecipient(ValidatedMultipleRecipientRequest),
+    MixedPool(ValidatedMixedPoolRequest),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -174,6 +182,18 @@ impl NativeOperation {
         Self::begin_validated(NativeRequest::MultipleRecipient(validated))
     }
 
+    /// Begins only the closed Orchard-plus-Ironwood authority. It cannot
+    /// reinterpret an ordinary or multiple-recipient validation result.
+    pub fn begin_mixed_pool(
+        validated: ValidatedMixedPoolRequest,
+        observed: ReviewBinding,
+    ) -> Result<Self, BeginError> {
+        if !observed.matches_mixed_pool(&validated) {
+            return Err(BeginError::BindingMismatch);
+        }
+        Self::begin_validated(NativeRequest::MixedPool(validated))
+    }
+
     fn begin_validated(request: NativeRequest) -> Result<Self, BeginError> {
         let mut lease = NativeLease([0; 32]);
         for _ in 0..3 {
@@ -198,6 +218,7 @@ impl NativeOperation {
         match &self.request {
             NativeRequest::Ordinary(validated) => validated.account_commitment,
             NativeRequest::MultipleRecipient(validated) => validated.account_commitment(),
+            NativeRequest::MixedPool(validated) => validated.account_commitment(),
         }
     }
 
@@ -219,6 +240,9 @@ impl NativeOperation {
                 validated.authorize_native(),
                 authenticated_bytes,
             ),
+            NativeRequest::MixedPool(validated) => {
+                sign_mixed_pool_authorized(validated.authorize_native(), authenticated_bytes)
+            }
         }
         .map_err(|_| FinishError::SigningFailed)
     }

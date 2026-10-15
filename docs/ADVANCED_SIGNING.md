@@ -53,6 +53,9 @@ ordinary native/app path until its separate acceptance is complete.
   memo bytes, fee, expiry and the complete required signature locations.
 - Recompute total value and each pool's contribution. Display publicly visible
   pool-crossing amounts and transparent effects without inventing privacy claims.
+  The fee is the positive actual input/output difference bound to review and
+  authorization. A conventional fee in a host fixture is not a hidden signer
+  cap; the online wallet selects its fee policy.
 - Verify padding/dummy rules separately from real-input ownership. Unknown or
   unsupported pools, combinations and versions fail closed.
 - Revalidate after fresh native protected access. One-use authorization must

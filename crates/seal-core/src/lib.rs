@@ -7,6 +7,7 @@
 mod bounded;
 pub mod independent_batch;
 pub mod linked_tex;
+pub mod mixed_pool;
 pub mod multiple_recipient;
 
 use orchard::{
