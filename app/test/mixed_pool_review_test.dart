@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/review.dart';
+import 'package:haze/data/review.dart';
 
 import 'support/mixed_pool_fakes.dart';
 

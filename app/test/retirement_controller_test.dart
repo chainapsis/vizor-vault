@@ -2,18 +2,18 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/account_service.dart';
-import 'package:seal/data/address_service.dart';
-import 'package:seal/data/custody_fault.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/phrase_service.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/data/retirement_service.dart';
-import 'package:seal/data/review_scan_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/seal_controller.dart';
-import 'package:seal/ui/vault_problem.dart';
+import 'package:haze/data/account_service.dart';
+import 'package:haze/data/address_service.dart';
+import 'package:haze/data/custody_fault.dart';
+import 'package:haze/data/native_service.dart';
+import 'package:haze/data/phrase_service.dart';
+import 'package:haze/data/recovery_service.dart';
+import 'package:haze/data/retirement_service.dart';
+import 'package:haze/data/review_scan_service.dart';
+import 'package:haze/data/vault_service.dart';
+import 'package:haze/ui/app_controller.dart';
+import 'package:haze/ui/haze_controller.dart';
+import 'package:haze/ui/vault_problem.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
@@ -76,7 +76,7 @@ class RetirementRig {
       addressCameraService: RequestCamera(),
     );
   }
-  final signer = SealController(CustodyObservationNative());
+  final signer = HazeController(CustodyObservationNative());
   final vault = MemoryVaultService(
     state: VaultState.locked,
     profile: 'android-strongbox',

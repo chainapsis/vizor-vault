@@ -5,11 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/phrase_screen.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:haze/data/vault_service.dart';
+import 'package:haze/ui/app_controller.dart';
+import 'package:haze/ui/app_theme.dart';
+import 'package:haze/ui/phrase_screen.dart';
+import 'package:haze/ui/haze_controller.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
@@ -38,7 +38,7 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
         final phrase = RecordingPhraseService();
-        final signer = SealController(CustodyObservationNative());
+        final signer = HazeController(CustodyObservationNative());
         final app = AppController(
           signer,
           phraseService: phrase,

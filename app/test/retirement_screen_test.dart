@@ -6,12 +6,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/retirement_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/product_shell.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:haze/data/retirement_service.dart';
+import 'package:haze/data/vault_service.dart';
+import 'package:haze/ui/app_controller.dart';
+import 'package:haze/ui/app_theme.dart';
+import 'package:haze/ui/product_shell.dart';
+import 'package:haze/ui/haze_controller.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/retirement_fakes.dart';
@@ -38,7 +38,7 @@ void main() {
               : const Size(390, 844);
           addTearDown(tester.view.resetDevicePixelRatio);
           addTearDown(tester.view.resetPhysicalSize);
-          final signer = SealController(CustodyObservationNative());
+          final signer = HazeController(CustodyObservationNative());
           final service = RecordingRetirementService();
           final app = AppController(
             signer,

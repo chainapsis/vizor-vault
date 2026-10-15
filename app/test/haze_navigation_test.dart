@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/main.dart';
-import 'package:seal/ui/seal_controller.dart';
-import 'package:seal/ui/product_shell.dart';
+import 'package:haze/data/recovery_service.dart';
+import 'package:haze/data/vault_service.dart';
+import 'package:haze/main.dart';
+import 'package:haze/ui/haze_controller.dart';
+import 'package:haze/ui/product_shell.dart';
 
 import 'support/custody_fakes.dart';
 
@@ -22,10 +22,10 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      final signer = SealController(CustodyObservationNative());
+      final signer = HazeController(CustodyObservationNative());
       addTearDown(signer.dispose);
       await tester.pumpWidget(
-        SealApp(
+        HazeApp(
           controller: signer,
           vaultService: MemoryVaultService(
             state: VaultState.locked,

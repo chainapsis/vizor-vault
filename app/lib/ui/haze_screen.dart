@@ -2,25 +2,25 @@ import 'package:flutter/material.dart';
 
 import '../data/review.dart';
 import 'app_theme.dart';
-import 'seal_controller.dart';
+import 'haze_controller.dart';
 import 'qr_camera.dart';
 
-class SealScreen extends StatefulWidget {
-  const SealScreen({
+class HazeScreen extends StatefulWidget {
+  const HazeScreen({
     super.key,
     required this.controller,
     this.cameraBuilder,
     this.onExit,
   });
-  final SealController controller;
+  final HazeController controller;
   final CameraBuilder? cameraBuilder;
   final Future<void> Function()? onExit;
 
   @override
-  State<SealScreen> createState() => _SealScreenState();
+  State<HazeScreen> createState() => _HazeScreenState();
 }
 
-class _SealScreenState extends State<SealScreen> with WidgetsBindingObserver {
+class _HazeScreenState extends State<HazeScreen> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();

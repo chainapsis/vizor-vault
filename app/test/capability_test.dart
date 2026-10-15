@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/capability.dart';
-import 'package:seal/data/recovery_service.dart';
+import 'package:haze/data/capability.dart';
+import 'package:haze/data/recovery_service.dart';
 
 Map<String, dynamic> androidObservation({
   String status = 'available',

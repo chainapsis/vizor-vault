@@ -1,9 +1,9 @@
 import 'dart:async';
 
-import 'package:seal/data/account_service.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/data/vault_service.dart';
+import 'package:haze/data/account_service.dart';
+import 'package:haze/data/native_service.dart';
+import 'package:haze/data/recovery_service.dart';
+import 'package:haze/data/vault_service.dart';
 
 class RecordingAccountService implements AccountService {
   final privacy = StreamController<String>.broadcast(sync: true);

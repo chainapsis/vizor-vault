@@ -5,14 +5,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/data/review.dart';
-import 'package:seal/data/review_scan_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/main.dart';
-import 'package:seal/ui/qr_camera.dart';
-import 'package:seal/ui/hold_to_approve.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:haze/data/recovery_service.dart';
+import 'package:haze/data/review.dart';
+import 'package:haze/data/review_scan_service.dart';
+import 'package:haze/data/vault_service.dart';
+import 'package:haze/main.dart';
+import 'package:haze/ui/qr_camera.dart';
+import 'package:haze/ui/hold_to_approve.dart';
+import 'package:haze/ui/haze_controller.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/multiple_recipient_fakes.dart';
@@ -54,7 +54,7 @@ void main() {
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
         final service = RecordingReviewScanService();
-        final signer = SealController(
+        final signer = HazeController(
           CustodyObservationNative(),
           fixtureLoader: () async =>
               throw StateError('The real route must not load a fixture'),
@@ -67,7 +67,7 @@ void main() {
         await tester.pumpWidget(
           RepaintBoundary(
             key: captureKey,
-            child: SealApp(
+            child: HazeApp(
               controller: signer,
               vaultService: MemoryVaultService(
                 state: VaultState.locked,

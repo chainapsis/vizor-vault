@@ -5,13 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/account_service.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/main.dart';
-import 'package:seal/ui/action_dock.dart';
-import 'package:seal/ui/qr_frame_player.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:haze/data/account_service.dart';
+import 'package:haze/data/recovery_service.dart';
+import 'package:haze/data/vault_service.dart';
+import 'package:haze/main.dart';
+import 'package:haze/ui/action_dock.dart';
+import 'package:haze/ui/qr_frame_player.dart';
+import 'package:haze/ui/haze_controller.dart';
 
 import 'account_service_test.dart' show fixture;
 import 'support/custody_fakes.dart';
@@ -116,12 +116,12 @@ void main() {
         final account = RecordingAccountService();
         final display = AccountDisplay.fromNative(fixture());
         account.onReveal = () async => display;
-        final signer = SealController(CustodyObservationNative());
+        final signer = HazeController(CustodyObservationNative());
         addTearDown(signer.dispose);
         await tester.pumpWidget(
           RepaintBoundary(
             key: captureKey,
-            child: SealApp(
+            child: HazeApp(
               controller: signer,
               accountService: account,
               vaultService: MemoryVaultService(

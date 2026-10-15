@@ -5,12 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/review.dart';
-import 'package:seal/data/review_scan_service.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/request_controller.dart';
-import 'package:seal/ui/request_screen.dart';
-import 'package:seal/ui/hold_to_approve.dart';
+import 'package:haze/data/review.dart';
+import 'package:haze/data/review_scan_service.dart';
+import 'package:haze/ui/app_theme.dart';
+import 'package:haze/ui/request_controller.dart';
+import 'package:haze/ui/request_screen.dart';
+import 'package:haze/ui/hold_to_approve.dart';
 
 import 'support/independent_batch_fakes.dart';
 import 'support/request_fakes.dart';
@@ -60,9 +60,7 @@ void main() {
                   child: ListView(
                     key: const ValueKey('batch-review-scroll'),
                     padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-                    children: [
-                      IndependentBatchPaymentReview(review: review),
-                    ],
+                    children: [IndependentBatchPaymentReview(review: review)],
                   ),
                 ),
               ),
@@ -103,9 +101,7 @@ void main() {
             tester
                 .widget<Semantics>(
                   find
-                      .byKey(
-                        const ValueKey('value-flow-recipient-summary-0'),
-                      )
+                      .byKey(const ValueKey('value-flow-recipient-summary-0'))
                       .at(item.index),
                 )
                 .properties
@@ -116,9 +112,7 @@ void main() {
             tester
                 .widget<Text>(
                   find
-                      .byKey(
-                        const ValueKey('value-flow-recipient-number-0'),
-                      )
+                      .byKey(const ValueKey('value-flow-recipient-number-0'))
                       .at(item.index),
                 )
                 .data,

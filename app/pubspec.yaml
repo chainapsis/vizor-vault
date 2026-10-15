@@ -1,4 +1,4 @@
-name: seal
+name: haze
 description: "QR-only offline signer prototype with native vault setup."
 publish_to: 'none'
 version: 0.1.0+1

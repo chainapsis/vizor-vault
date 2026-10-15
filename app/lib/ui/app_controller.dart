@@ -14,7 +14,7 @@ import '../data/review_scan_service.dart';
 import '../data/vault_service.dart';
 import '../data/custody_fault.dart';
 import 'vault_problem.dart';
-import 'seal_controller.dart';
+import 'haze_controller.dart';
 import 'request_controller.dart';
 import 'address_controller.dart';
 
@@ -100,7 +100,7 @@ class AppController extends ChangeNotifier {
     });
   }
 
-  final SealController signer;
+  final HazeController signer;
   final RequestController requests;
   final AddressController addresses;
   final VaultService _vault;

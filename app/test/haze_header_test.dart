@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/design_tokens.dart';
-import 'package:seal/ui/haze_components.dart';
+import 'package:haze/ui/app_theme.dart';
+import 'package:haze/ui/design_tokens.dart';
+import 'package:haze/ui/haze_components.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -28,31 +28,30 @@ void main() {
           MaterialApp(
             theme: buildAppTheme(brightness),
             home: Builder(
-              builder:
-                  (context) => Scaffold(
-                    appBar: hazeAppBar(
-                      context,
-                      title: const Text(
-                        'Check receive address',
-                        key: ValueKey('task-title'),
-                      ),
-                      trailing: IconButton(
-                        key: const ValueKey('close-action'),
-                        tooltip: 'Close address check',
-                        onPressed: () => closeCount += 1,
-                        icon: const Icon(Icons.close),
-                      ),
-                    ),
-                    body: const HazePage(
-                      child: Align(
-                        alignment: Alignment.topLeft,
-                        child: SizedBox.square(
-                          key: ValueKey('body-start'),
-                          dimension: 1,
-                        ),
-                      ),
+              builder: (context) => Scaffold(
+                appBar: hazeAppBar(
+                  context,
+                  title: const Text(
+                    'Check receive address',
+                    key: ValueKey('task-title'),
+                  ),
+                  trailing: IconButton(
+                    key: const ValueKey('close-action'),
+                    tooltip: 'Close address check',
+                    onPressed: () => closeCount += 1,
+                    icon: const Icon(Icons.close),
+                  ),
+                ),
+                body: const HazePage(
+                  child: Align(
+                    alignment: Alignment.topLeft,
+                    child: SizedBox.square(
+                      key: ValueKey('body-start'),
+                      dimension: 1,
                     ),
                   ),
+                ),
+              ),
             ),
           ),
         );
@@ -66,10 +65,9 @@ void main() {
         final close = tester.getRect(
           find.byKey(const ValueKey('close-action')),
         );
-        final expectedInset =
-            size.width < HazeSizing.compactWidth
-                ? HazeSpacing.compactInset
-                : HazeSpacing.lg;
+        final expectedInset = size.width < HazeSizing.compactWidth
+            ? HazeSpacing.compactInset
+            : HazeSpacing.lg;
 
         expect(title.left, closeTo(body.left, 0.1));
         expect(title.left, closeTo(expectedInset, 0.1));
@@ -104,22 +102,18 @@ void main() {
           MaterialApp(
             theme: buildAppTheme(brightness),
             home: Builder(
-              builder:
-                  (context) => Scaffold(
-                    appBar: hazeAppBar(
-                      context,
-                      title: const Text(
-                        'Security',
-                        key: ValueKey('back-title'),
-                      ),
-                      leading: IconButton(
-                        key: const ValueKey('back-action'),
-                        tooltip: 'Back',
-                        onPressed: () => backCount += 1,
-                        icon: const Icon(Icons.arrow_back),
-                      ),
-                    ),
+              builder: (context) => Scaffold(
+                appBar: hazeAppBar(
+                  context,
+                  title: const Text('Security', key: ValueKey('back-title')),
+                  leading: IconButton(
+                    key: const ValueKey('back-action'),
+                    tooltip: 'Back',
+                    onPressed: () => backCount += 1,
+                    icon: const Icon(Icons.arrow_back),
                   ),
+                ),
+              ),
             ),
           ),
         );

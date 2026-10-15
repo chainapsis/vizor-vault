@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/ui/scroll_affordance.dart';
+import 'package:haze/ui/scroll_affordance.dart';
 
 void main() {
   testWidgets('scan surfaces keep the fade disabled through scrolling', (

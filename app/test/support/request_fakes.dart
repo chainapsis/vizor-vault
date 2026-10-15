@@ -3,10 +3,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:seal/data/camera_service.dart';
-import 'package:seal/data/review_scan_service.dart';
-import 'package:seal/data/review.dart';
-import 'package:seal/data/signing_response_display.dart';
+import 'package:haze/data/camera_service.dart';
+import 'package:haze/data/review_scan_service.dart';
+import 'package:haze/data/review.dart';
+import 'package:haze/data/signing_response_display.dart';
 
 class RequestCamera implements CameraService {
   int permissions = 0;

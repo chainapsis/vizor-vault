@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/review_scan_service.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/hold_to_approve.dart';
-import 'package:seal/ui/qr_frame_player.dart';
-import 'package:seal/ui/request_controller.dart';
-import 'package:seal/ui/request_screen.dart';
+import 'package:haze/data/review_scan_service.dart';
+import 'package:haze/ui/app_theme.dart';
+import 'package:haze/ui/hold_to_approve.dart';
+import 'package:haze/ui/qr_frame_player.dart';
+import 'package:haze/ui/request_controller.dart';
+import 'package:haze/ui/request_screen.dart';
 
 import 'support/design_capture.dart';
 import 'support/independent_batch_fakes.dart';

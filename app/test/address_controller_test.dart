@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/address_service.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/ui/address_controller.dart';
+import 'package:haze/data/address_service.dart';
+import 'package:haze/data/native_service.dart';
+import 'package:haze/ui/address_controller.dart';
 
 import 'support/address_fakes.dart';
 import 'support/request_fakes.dart' show RequestCamera;

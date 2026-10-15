@@ -2,10 +2,10 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/review.dart';
-import 'package:seal/data/review_scan_service.dart';
-import 'package:seal/data/signing_response_display.dart';
+import 'package:haze/data/native_service.dart';
+import 'package:haze/data/review.dart';
+import 'package:haze/data/review_scan_service.dart';
+import 'package:haze/data/signing_response_display.dart';
 
 import 'support/request_fakes.dart';
 import 'support/independent_batch_fakes.dart';

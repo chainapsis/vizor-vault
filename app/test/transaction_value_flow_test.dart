@@ -3,9 +3,9 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/review.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/transaction_value_flow.dart';
+import 'package:haze/data/review.dart';
+import 'package:haze/ui/app_theme.dart';
+import 'package:haze/ui/transaction_value_flow.dart';
 
 import 'support/design_capture.dart';
 import 'support/independent_batch_fakes.dart';

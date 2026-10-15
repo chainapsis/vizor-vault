@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/qr_frame.dart';
-import 'package:seal/ui/qr_frame_player.dart';
+import 'package:haze/data/qr_frame.dart';
+import 'package:haze/ui/qr_frame_player.dart';
 
 void main() {
   testWidgets(

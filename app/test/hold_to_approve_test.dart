@@ -5,7 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/ui/hold_to_approve.dart';
+import 'package:haze/ui/hold_to_approve.dart';
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();

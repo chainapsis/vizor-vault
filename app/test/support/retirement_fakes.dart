@@ -1,4 +1,4 @@
-import 'package:seal/data/retirement_service.dart';
+import 'package:haze/data/retirement_service.dart';
 
 class RecordingRetirementService implements RetirementService {
   final launches = <String>[];

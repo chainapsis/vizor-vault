@@ -13,15 +13,15 @@ import 'ui/app_controller.dart';
 import 'ui/app_theme.dart';
 import 'ui/product_shell.dart';
 import 'ui/qr_camera.dart';
-import 'ui/seal_controller.dart';
+import 'ui/haze_controller.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(SealApp(controller: SealController(PlatformNativeService())));
+  runApp(HazeApp(controller: HazeController(PlatformNativeService())));
 }
 
-class SealApp extends StatefulWidget {
-  const SealApp({
+class HazeApp extends StatefulWidget {
+  const HazeApp({
     super.key,
     required this.controller,
     this.cameraBuilder,
@@ -37,7 +37,7 @@ class SealApp extends StatefulWidget {
     this.addressCameraService,
   });
 
-  final SealController controller;
+  final HazeController controller;
   final CameraBuilder? cameraBuilder;
   final bool startInSyntheticReview;
   final VaultService? vaultService;
@@ -51,10 +51,10 @@ class SealApp extends StatefulWidget {
   final CameraService? addressCameraService;
 
   @override
-  State<SealApp> createState() => _SealAppState();
+  State<HazeApp> createState() => _HazeAppState();
 }
 
-class _SealAppState extends State<SealApp> with WidgetsBindingObserver {
+class _HazeAppState extends State<HazeApp> with WidgetsBindingObserver {
   late final AppController _appController = AppController(
     widget.controller,
     vaultService: widget.vaultService,

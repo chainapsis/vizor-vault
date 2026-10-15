@@ -4,13 +4,13 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/main.dart';
-import 'package:seal/ui/action_dock.dart';
-import 'package:seal/ui/haze_components.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:haze/data/native_service.dart';
+import 'package:haze/data/recovery_service.dart';
+import 'package:haze/data/vault_service.dart';
+import 'package:haze/main.dart';
+import 'package:haze/ui/action_dock.dart';
+import 'package:haze/ui/haze_components.dart';
+import 'package:haze/ui/haze_controller.dart';
 
 import 'support/custody_fakes.dart';
 
@@ -81,7 +81,7 @@ class DelayedResetNative extends ProductNative {
   }
 }
 
-SealController _controller(ProductNative native) => SealController(
+HazeController _controller(ProductNative native) => HazeController(
   native,
   fixtureLoader: () async => {'account': '00', 'request': '00'},
 );
@@ -156,7 +156,7 @@ void main() {
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(
-      SealApp(controller: controller, vaultService: MemoryVaultService()),
+      HazeApp(controller: controller, vaultService: MemoryVaultService()),
     );
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
@@ -224,7 +224,7 @@ void main() {
       });
 
       await tester.pumpWidget(
-        SealApp(controller: controller, vaultService: MemoryVaultService()),
+        HazeApp(controller: controller, vaultService: MemoryVaultService()),
       );
       await tester.pumpAndSettle();
       await _reachProtection(tester);
@@ -275,7 +275,7 @@ void main() {
       controller.dispose();
     });
     await tester.pumpWidget(
-      SealApp(controller: controller, vaultService: MemoryVaultService()),
+      HazeApp(controller: controller, vaultService: MemoryVaultService()),
     );
     await tester.pumpAndSettle();
     await _reachProtection(tester);
@@ -299,7 +299,7 @@ void main() {
       controller.dispose();
     });
     await tester.pumpWidget(
-      SealApp(controller: controller, vaultService: MemoryVaultService()),
+      HazeApp(controller: controller, vaultService: MemoryVaultService()),
     );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Create a wallet'));
@@ -341,7 +341,7 @@ void main() {
     });
 
     await tester.pumpWidget(
-      SealApp(controller: controller, startInSyntheticReview: true),
+      HazeApp(controller: controller, startInSyntheticReview: true),
     );
     await tester.tap(find.byTooltip('Back to preview'));
     await native.resetStarted.future;
@@ -369,7 +369,7 @@ void main() {
         };
       addTearDown(signer.dispose);
       await tester.pumpWidget(
-        SealApp(
+        HazeApp(
           controller: signer,
           vaultService: vault,
           recoveryService: recovery,
@@ -406,7 +406,7 @@ void main() {
       profile: RecoveryProfile.androidStrongBox.wireId,
     );
     await tester.pumpWidget(
-      SealApp(
+      HazeApp(
         key: const ValueKey('locked'),
         controller: signer,
         vaultService: vault,
@@ -471,7 +471,7 @@ void main() {
     vault.profile = null;
     vault.state = VaultState.inconsistent;
     await tester.pumpWidget(
-      SealApp(
+      HazeApp(
         key: const ValueKey('inconsistent'),
         controller: signer,
         vaultService: vault,
@@ -483,7 +483,7 @@ void main() {
     expect(find.text('Create a wallet'), findsNothing);
     vault.state = VaultState.missing;
     await tester.pumpWidget(
-      SealApp(
+      HazeApp(
         key: const ValueKey('missing'),
         controller: signer,
         vaultService: vault,
@@ -511,7 +511,7 @@ void main() {
     final signer = _controller(ProductNative());
     addTearDown(signer.dispose);
     await tester.pumpWidget(
-      SealApp(
+      HazeApp(
         controller: signer,
         vaultService: MemoryVaultService(
           state: VaultState.locked,

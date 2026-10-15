@@ -1,10 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:haze/data/recovery_service.dart';
+import 'package:haze/data/vault_service.dart';
+import 'package:haze/ui/app_controller.dart';
+import 'package:haze/ui/haze_controller.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
@@ -13,7 +13,7 @@ import 'support/request_fakes.dart';
 
 void main() {
   late CustodyObservationNative native;
-  late SealController signer;
+  late HazeController signer;
   late MemoryVaultService vault;
   late RecordingRecoveryService recovery;
   late RecordingAccountService account;
@@ -26,7 +26,7 @@ void main() {
 
   setUp(() {
     native = CustodyObservationNative();
-    signer = SealController(native);
+    signer = HazeController(native);
     vault = MemoryVaultService();
     recovery = RecordingRecoveryService();
     account = RecordingAccountService();

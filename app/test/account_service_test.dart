@@ -3,8 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/account_service.dart';
-import 'package:seal/data/native_service.dart';
+import 'package:haze/data/account_service.dart';
+import 'package:haze/data/native_service.dart';
 
 Map<String, dynamic> fixture() =>
     jsonDecode(File('test/fixtures/account-display.json').readAsStringSync())

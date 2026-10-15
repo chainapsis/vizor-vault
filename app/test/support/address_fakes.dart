@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:seal/data/address_service.dart';
+import 'package:haze/data/address_service.dart';
 
 Map<String, dynamic> addressFields([String name = 'rotated_external']) {
   final fixture = jsonDecode(

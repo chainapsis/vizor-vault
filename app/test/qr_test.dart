@@ -5,11 +5,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/camera_service.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/ui/qr_camera.dart';
-import 'package:seal/ui/seal_controller.dart';
-import 'package:seal/ui/seal_screen.dart';
+import 'package:haze/data/camera_service.dart';
+import 'package:haze/data/native_service.dart';
+import 'package:haze/ui/qr_camera.dart';
+import 'package:haze/ui/haze_controller.dart';
+import 'package:haze/ui/haze_screen.dart';
 
 String handle(int generation) => List.filled(64, '$generation').join();
 Map<String, dynamic> completed(String id) {
@@ -56,7 +56,7 @@ class ScanNative implements NativeService {
   Future<Map<String, dynamic>> probe() async => {'physicalValidation': false};
 }
 
-SealController create(ScanNative native, CameraStub camera) => SealController(
+HazeController create(ScanNative native, CameraStub camera) => HazeController(
   native,
   cameraService: camera,
   fixtureLoader: () async => {'account': 'aabb', 'request': 'ccdd'},
@@ -298,7 +298,7 @@ void main() {
                 .copyWith(textScaler: const TextScaler.linear(1.6)),
             child: child!,
           ),
-          home: SealScreen(
+          home: HazeScreen(
             controller: controller,
             cameraBuilder: (_, onResult) =>
                 const ColoredBox(color: Colors.black),

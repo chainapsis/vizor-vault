@@ -7,14 +7,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/capability.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/review.dart';
-import 'package:seal/main.dart';
+import 'package:haze/data/capability.dart';
+import 'package:haze/data/native_service.dart';
+import 'package:haze/data/review.dart';
+import 'package:haze/main.dart';
 
 import 'support/custody_fakes.dart';
 
-import 'package:seal/ui/seal_controller.dart';
+import 'package:haze/ui/haze_controller.dart';
 
 Map<String, dynamic> nativeReview({String? handle}) {
   final manifest = jsonDecode(
@@ -76,7 +76,7 @@ class FakeNative implements NativeService {
   };
 }
 
-SealController controllerFor(FakeNative native) => SealController(
+HazeController controllerFor(FakeNative native) => HazeController(
   native,
   fixtureLoader: () async => {'account': '00', 'request': '00'},
 );
@@ -215,7 +215,7 @@ void main() {
     final controller = controllerFor(native);
     addTearDown(controller.dispose);
     await tester.pumpWidget(
-      SealApp(controller: controller, startInSyntheticReview: true),
+      HazeApp(controller: controller, startInSyntheticReview: true),
     );
     final opening = controller.loadRequest();
     await tester.pump();
@@ -235,7 +235,7 @@ void main() {
     addTearDown(controller.dispose);
     await controller.loadRequest();
     await tester.pumpWidget(
-      SealApp(controller: controller, startInSyntheticReview: true),
+      HazeApp(controller: controller, startInSyntheticReview: true),
     );
     await tester.pump(const Duration(seconds: 120));
     expect(controller.review, isNull);
@@ -262,7 +262,7 @@ void main() {
       tester.platformDispatcher.textScaleFactorTestValue = 2;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await tester.pumpWidget(
-        SealApp(controller: controller, startInSyntheticReview: true),
+        HazeApp(controller: controller, startInSyntheticReview: true),
       );
       expect(
         MediaQuery.textScalerOf(tester.element(find.byType(ListView)))
@@ -337,7 +337,7 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: boundary,
-        child: SealApp(
+        child: HazeApp(
           controller: controller,
           vaultService: MemoryVaultService(),
         ),

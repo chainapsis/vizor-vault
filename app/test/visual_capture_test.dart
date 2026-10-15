@@ -4,20 +4,20 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/account_service.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/data/signing_response_display.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/action_dock.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/hold_to_approve.dart';
-import 'package:seal/ui/product_shell.dart';
-import 'package:seal/ui/qr_frame_player.dart';
-import 'package:seal/ui/request_controller.dart';
-import 'package:seal/ui/request_screen.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:haze/data/account_service.dart';
+import 'package:haze/data/native_service.dart';
+import 'package:haze/data/recovery_service.dart';
+import 'package:haze/data/signing_response_display.dart';
+import 'package:haze/data/vault_service.dart';
+import 'package:haze/ui/app_controller.dart';
+import 'package:haze/ui/action_dock.dart';
+import 'package:haze/ui/app_theme.dart';
+import 'package:haze/ui/hold_to_approve.dart';
+import 'package:haze/ui/product_shell.dart';
+import 'package:haze/ui/qr_frame_player.dart';
+import 'package:haze/ui/request_controller.dart';
+import 'package:haze/ui/request_screen.dart';
+import 'package:haze/ui/haze_controller.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
@@ -26,7 +26,7 @@ import 'support/request_fakes.dart';
 
 typedef _ProductRig = ({
   AppController app,
-  SealController signer,
+  HazeController signer,
   RecordingAccountService accounts,
   RecordingAddressService addresses,
 });
@@ -36,7 +36,7 @@ Map<String, dynamic> _accountFixture() =>
         as Map<String, dynamic>;
 
 Future<_ProductRig> _productRig(String scenario) async {
-  final signer = SealController(CustodyObservationNative());
+  final signer = HazeController(CustodyObservationNative());
   final accounts = RecordingAccountService();
   final addresses = RecordingAddressService();
   accounts.onReveal = () async => AccountDisplay.fromNative(_accountFixture());

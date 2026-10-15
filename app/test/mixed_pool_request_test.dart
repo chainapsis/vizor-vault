@@ -3,11 +3,11 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/review.dart';
-import 'package:seal/data/review_scan_service.dart';
-import 'package:seal/data/signing_response_display.dart';
-import 'package:seal/ui/request_controller.dart';
+import 'package:haze/data/native_service.dart';
+import 'package:haze/data/review.dart';
+import 'package:haze/data/review_scan_service.dart';
+import 'package:haze/data/signing_response_display.dart';
+import 'package:haze/ui/request_controller.dart';
 
 import 'support/mixed_pool_fakes.dart';
 import 'support/request_fakes.dart';

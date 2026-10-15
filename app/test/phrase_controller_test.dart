@@ -1,11 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/native_service.dart';
-import 'package:seal/data/phrase_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:haze/data/native_service.dart';
+import 'package:haze/data/phrase_service.dart';
+import 'package:haze/data/vault_service.dart';
+import 'package:haze/ui/app_controller.dart';
+import 'package:haze/ui/haze_controller.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/phrase_fakes.dart';
@@ -15,13 +15,13 @@ import 'support/request_fakes.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late AppController app;
-  late SealController signer;
+  late HazeController signer;
   late RecordingPhraseService phrase;
   late MemoryVaultService vault;
   var disposed = false;
   setUp(() {
     disposed = false;
-    signer = SealController(CustodyObservationNative());
+    signer = HazeController(CustodyObservationNative());
     phrase = RecordingPhraseService();
     vault = MemoryVaultService(
       state: VaultState.locked,

@@ -23,8 +23,8 @@ Future<Map<String, String>> loadSyntheticFixture() async {
   };
 }
 
-class SealController extends ChangeNotifier {
-  SealController(
+class HazeController extends ChangeNotifier {
+  HazeController(
     this._native, {
     FixtureLoader? fixtureLoader,
     CameraService? cameraService,

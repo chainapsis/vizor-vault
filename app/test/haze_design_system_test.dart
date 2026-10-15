@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/design_tokens.dart';
-import 'package:seal/ui/haze_components.dart';
+import 'package:haze/ui/app_theme.dart';
+import 'package:haze/ui/design_tokens.dart';
+import 'package:haze/ui/haze_components.dart';
 
 double contrast(Color a, Color b) {
   final l1 = a.computeLuminance();

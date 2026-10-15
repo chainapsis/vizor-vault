@@ -2,8 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/probes/motion_probe.dart';
-import 'package:seal/ui/app_theme.dart';
+import 'package:haze/probes/motion_probe.dart';
+import 'package:haze/ui/app_theme.dart';
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();

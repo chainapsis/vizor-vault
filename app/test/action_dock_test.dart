@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/data/recovery_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/ui/action_dock.dart';
-import 'package:seal/ui/app_controller.dart';
-import 'package:seal/ui/app_theme.dart';
-import 'package:seal/ui/product_shell.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:haze/data/recovery_service.dart';
+import 'package:haze/data/vault_service.dart';
+import 'package:haze/ui/action_dock.dart';
+import 'package:haze/ui/app_controller.dart';
+import 'package:haze/ui/app_theme.dart';
+import 'package:haze/ui/product_shell.dart';
+import 'package:haze/ui/haze_controller.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
@@ -53,7 +53,7 @@ void main() {
         addTearDown(tester.view.resetViewPadding);
         final setup = scenario == 'preparation' || scenario == 'protection';
         final native = CustodyObservationNative();
-        final signer = SealController(native);
+        final signer = HazeController(native);
         final accounts = RecordingAccountService();
         final app = AppController(
           signer,

@@ -1,7 +1,7 @@
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:seal/probes/frame_window.dart';
+import 'package:haze/probes/frame_window.dart';
 
 FrameTiming frame(
   int at, {

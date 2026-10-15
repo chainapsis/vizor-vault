@@ -1,4 +1,4 @@
-import 'package:seal/data/phrase_service.dart';
+import 'package:haze/data/phrase_service.dart';
 
 class RecordingPhraseService implements PhraseService {
   final launches = <String>[];
