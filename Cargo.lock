@@ -1987,6 +1987,7 @@ dependencies = [
  "qrcode",
  "seal-core",
  "seal-protocol",
+ "seal-test-host",
  "serde",
  "serde_json",
  "sha2 0.10.9",

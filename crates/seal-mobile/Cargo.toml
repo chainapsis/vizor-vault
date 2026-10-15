@@ -31,6 +31,7 @@ libc = "=0.2.189"
 
 [dev-dependencies]
 libc = "=0.2.189"
+seal-test-host = { path = "../seal-test-host" }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
