@@ -318,6 +318,28 @@ Earlier unsigned Release artifact results and fixed-revision security scans do
 not extend to this revision; signed distribution, physical custody,
 update/recovery and named-chain acceptance remain outstanding.
 
+The ordinary/basic build at
+`53aebe1af772c55d7be21705000699159c064558` separately passes current Android
+and iOS Release artifact inspection. Android uses the unsigned `.inspection`
+identity and an offline, strict-dependency-verification Release/AOT build. All
+17 packaged-artifact checks pass, including the exact permission/library sets,
+absence of INTERNET/Bluetooth/NFC/microphone permissions, backup exclusions,
+and exclusion of test custody components and fixtures. The APK SHA-256 is
+`067affbc73a34b2879eeaa73ca5c74656099dbd1d4b72403731dc2b1eb99b382`.
+
+iOS is built with `fvm flutter build ios --release --no-codesign --no-pub`.
+The unsigned device bundle passes plist, Mach-O, linkage and test-custody/
+fixture exclusion checks. Its directory-aware tree SHA-256 is
+`deae3217099c338158492077a6acc7ad483cd8beb39e14fc2e15951f358b63ac`.
+Both builders and inspectors exit successfully with their selected sources and
+HEAD unchanged. Artifact inspection uses private stable copies and records its
+copy/source identity limits. System and Flutter linkage can still perform
+networking; this does not prove runtime API non-use or network isolation.
+Neither unsigned artifact establishes publisher identity, effective signed
+provisioning, physical installation or update continuity. These exact-source
+results retain the preceding display labels and do not cover the separately
+approved Vizor Vault design or later namespace/profile changes.
+
 ## Supported transaction and trust contract
 
 Ordinary single-transaction signing is the primary functional slice. Creation/restoration, backup and protected phrase access, locked Home, pairing, address verification, complete review, approval, response QR, cancellation and recovery are core tasks. Multiple-recipient and independent-batch profiles retain separate acceptance; linked TEX is a lower-priority extension and does not block delivery of the ordinary/basic slice. Final security/privacy and platform acceptance remain required.
