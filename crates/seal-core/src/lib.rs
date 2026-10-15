@@ -8,6 +8,7 @@ mod bounded;
 pub mod independent_batch;
 pub mod linked_tex;
 pub mod multiple_recipient;
+pub mod spend_v2;
 
 use orchard::{
     keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey},
@@ -255,6 +256,7 @@ pub struct AccountContext {
     network: NetworkId,
     account_commitment: AccountCommitment,
     orchard_fvk: FullViewingKey,
+    sapling_fvk: sapling::zip32::DiversifiableFullViewingKey,
 }
 
 impl AccountContext {
@@ -292,10 +294,14 @@ impl AccountContext {
         let orchard_fvk = ufvk.orchard().cloned().ok_or(Error::InvalidAccountContext(
             "UFVK has no Orchard key".to_owned(),
         ))?;
+        let sapling_fvk = ufvk.sapling().cloned().ok_or(Error::InvalidAccountContext(
+            "UFVK has no Sapling key".to_owned(),
+        ))?;
         Ok(Self {
             network,
             account_commitment: actual,
             orchard_fvk,
+            sapling_fvk,
         })
     }
 

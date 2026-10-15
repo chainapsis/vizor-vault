@@ -15,6 +15,7 @@ use crate::linked_tex::{ValidatedLinkedTexRequest, sign_linked_tex_authorized};
 use crate::multiple_recipient::{
     ValidatedMultipleRecipientRequest, sign_multiple_recipient_authorized,
 };
+use crate::spend_v2::{ValidatedSpendV2, sign_spend_v2};
 use crate::{AuthorizedRequest, ValidatedRequest, sign_authorized};
 
 #[derive(Clone, Copy)]
@@ -134,6 +135,51 @@ pub struct NativeIndependentBatchOperation {
 pub struct NativeLinkedTexOperation {
     request: ValidatedLinkedTexRequest,
     lease: NativeLease,
+}
+
+/// A one-use native owner for the versioned shared spend contract.
+///
+/// The binding includes the shielded sighash in addition to the effects and
+/// review hash. Raw PCZT signing is not exposed by this operation.
+#[allow(dead_code)] // Root owns the platform adapter seam that constructs and finishes this.
+pub struct NativeSpendOperation {
+    request: ValidatedSpendV2,
+    lease: NativeLease,
+}
+
+#[derive(Clone, Copy)]
+pub struct SpendReviewBinding {
+    request_id: [u8; 32],
+    request_digest: [u8; 32],
+    review_hash: [u8; 32],
+    effect_hash: [u8; 32],
+    shielded_sighash: [u8; 32],
+}
+
+impl SpendReviewBinding {
+    pub const fn from_bytes(
+        request_id: [u8; 32],
+        request_digest: [u8; 32],
+        review_hash: [u8; 32],
+        effect_hash: [u8; 32],
+        shielded_sighash: [u8; 32],
+    ) -> Self {
+        Self {
+            request_id,
+            request_digest,
+            review_hash,
+            effect_hash,
+            shielded_sighash,
+        }
+    }
+
+    fn matches(&self, validated: &ValidatedSpendV2) -> bool {
+        self.request_id == *validated.request_id().as_bytes()
+            && self.request_digest == *validated.request_digest().as_bytes()
+            && self.review_hash == *validated.review_hash().as_bytes()
+            && self.effect_hash == *validated.effect_hash()
+            && self.shielded_sighash == *validated.shielded_sighash()
+    }
 }
 
 enum NativeRequest {
@@ -322,6 +368,58 @@ impl NativeLinkedTexOperation {
     }
 }
 
+#[allow(dead_code)] // Root owns the platform adapter seam that calls the crate-private methods.
+impl NativeSpendOperation {
+    /// Consumes the exact validated spend even when the observed review binding
+    /// is stale or substituted.
+    pub fn begin(
+        validated: ValidatedSpendV2,
+        observed: SpendReviewBinding,
+    ) -> Result<Self, BeginError> {
+        if !observed.matches(&validated) {
+            return Err(BeginError::BindingMismatch);
+        }
+        let mut lease = NativeLease([0; 32]);
+        for _ in 0..3 {
+            getrandom::fill(&mut lease.0).map_err(|_| BeginError::EntropyUnavailable)?;
+            if lease.0 != [0; 32] {
+                return Ok(Self {
+                    request: validated,
+                    lease,
+                });
+            }
+        }
+        Err(BeginError::EntropyUnavailable)
+    }
+
+    pub fn lease_bytes(&self) -> &[u8; 32] {
+        &self.lease.0
+    }
+
+    pub fn matches_lease(&self, candidate: &[u8; 32]) -> bool {
+        self.lease.0 == *candidate
+    }
+
+    #[cfg(feature = "native-vault")]
+    pub(crate) fn account_commitment(&self) -> seal_protocol::AccountCommitment {
+        self.request.account_commitment()
+    }
+
+    /// Consumes the operation for every terminal outcome. Platform custody owns
+    /// the borrowed secret lifetime and must clear it after this returns.
+    pub(crate) fn finish(
+        self,
+        candidate: &[u8; 32],
+        authenticated_bytes: &[u8],
+    ) -> Result<SigningResponse, FinishError> {
+        if !self.matches_lease(candidate) {
+            return Err(FinishError::LeaseMismatch);
+        }
+        sign_spend_v2(self.request.authorize_native(), authenticated_bytes)
+            .map_err(|_| FinishError::SigningFailed)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,8 +427,9 @@ mod tests {
     use crate::multiple_recipient::{
         MultipleRecipientPolicy, validate_multiple_recipient_signing_request,
     };
+    use crate::spend_v2::{SpendPolicyV2, SpendScopeV2, validate_spend_v2};
     use crate::{AccountContext, Policy, validate_signing_request};
-    use seal_protocol::{Message, NetworkId};
+    use seal_protocol::{Message, NetworkId, RequestId, SigningRequest};
 
     fn reviewed() -> ValidatedRequest {
         let Message::AccountExport(account) = Message::decode(include_bytes!(
@@ -359,6 +458,40 @@ mod tests {
             *request.request_digest().as_bytes(),
             *request.review_hash().as_bytes(),
             *request.effect_hash(),
+        )
+    }
+
+    fn reviewed_spend() -> crate::spend_v2::ValidatedSpendV2 {
+        let bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/producer-contract/v6-both-input-pools/signer.pczt"),
+        )
+        .unwrap();
+        let seed = [0; 32];
+        let account = AccountContext::from_synthetic_seed(NetworkId::Testnet, &seed).unwrap();
+        let request = SigningRequest::new(
+            RequestId::new([0x61; 32]),
+            NetworkId::Testnet,
+            account.account_commitment(),
+            bytes,
+        )
+        .unwrap();
+        validate_spend_v2(
+            SpendPolicyV2::provisional(NetworkId::Testnet),
+            &request,
+            &account,
+            SpendScopeV2::Single,
+        )
+        .unwrap()
+    }
+
+    fn spend_binding(request: &crate::spend_v2::ValidatedSpendV2) -> SpendReviewBinding {
+        SpendReviewBinding::from_bytes(
+            *request.request_id().as_bytes(),
+            *request.request_digest().as_bytes(),
+            *request.review_hash().as_bytes(),
+            *request.effect_hash(),
+            *request.shielded_sighash(),
         )
     }
 
@@ -559,6 +692,34 @@ mod tests {
         assert!(matches!(
             operation.finish(&lease, &[0x54; 32]),
             Err(FinishError::SigningFailed)
+        ));
+    }
+
+    #[test]
+    fn shared_spend_operation_is_review_bound_and_single_use() {
+        let request = reviewed_spend();
+        let observed = spend_binding(&request);
+        let operation = NativeSpendOperation::begin(request, observed).unwrap();
+        let lease = *operation.lease_bytes();
+        let response = operation.finish(&lease, &[0; 32]).unwrap();
+        assert_eq!(response.signatures.len(), 3);
+
+        let request = reviewed_spend();
+        let mut observed = spend_binding(&request);
+        observed.request_id[0] ^= 1;
+        assert!(matches!(
+            NativeSpendOperation::begin(request, observed),
+            Err(BeginError::BindingMismatch)
+        ));
+
+        let request = reviewed_spend();
+        let observed = spend_binding(&request);
+        let operation = NativeSpendOperation::begin(request, observed).unwrap();
+        let mut wrong_lease = *operation.lease_bytes();
+        wrong_lease[0] ^= 1;
+        assert!(matches!(
+            operation.finish(&wrong_lease, &[0; 32]),
+            Err(FinishError::LeaseMismatch)
         ));
     }
 }

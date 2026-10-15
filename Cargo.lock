@@ -1971,7 +1971,10 @@ dependencies = [
  "zakura-pczt",
  "zakura-primitives",
  "zakura-protocol",
+ "zakura-sapling-crypto",
  "zakura-transparent",
+ "zcash_note_encryption",
+ "zcash_script",
  "zeroize",
  "zip32",
 ]

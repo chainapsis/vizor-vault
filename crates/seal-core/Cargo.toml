@@ -19,6 +19,7 @@ bip39 = { version = "=2.2.2", default-features = false, features = ["zeroize"], 
 getrandom = { version = "0.3", optional = true }
 minicbor = { version = "=0.19.1", features = ["alloc"] }
 orchard = { package = "zakura-orchard", version = "=2.0.0", default-features = false }
+sapling = { package = "zakura-sapling-crypto", version = "=2.0.0", default-features = false }
 pczt = { package = "zakura-pczt", version = "=0.1.0-rc4", default-features = false, features = ["signer"] }
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 ripemd = "0.1"
@@ -29,9 +30,11 @@ sha2 = "=0.10.9"
 thiserror = "2"
 zcash_address = { package = "zakura-address", version = "=2.0.0", default-features = false }
 transparent = { package = "zakura-transparent", version = "=2.0.0", default-features = false, features = ["transparent-inputs"] }
-zcash_keys = { package = "zakura-keys", version = "=2.0.0", default-features = false, features = ["orchard", "std", "transparent-inputs"] }
+zcash_keys = { package = "zakura-keys", version = "=2.0.0", default-features = false, features = ["orchard", "sapling", "std", "transparent-inputs"] }
+zcash_note_encryption = "=0.4.2"
 zcash_protocol = { package = "zakura-protocol", version = "=2.0.0", default-features = false, features = ["std"] }
 zcash_primitives = { package = "zakura-primitives", version = "=2.0.0", default-features = false }
+zcash_script = { version = "=0.4.5", default-features = false }
 zip32 = { version = "=0.2.1", default-features = false }
 zeroize = { version = "1", optional = true }
 

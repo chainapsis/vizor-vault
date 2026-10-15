@@ -9,10 +9,12 @@ use serde::de::{
     VariantAccess, Visitor,
 };
 
-use crate::{Error, MAX_ACTIONS};
+use crate::Error;
 
 const HEADER_LEN: usize = 8;
 const MAX_COLLECTION_ITEMS: usize = 1024;
+// Allocation ceiling only. Each validator applies its own lower semantic action policy.
+const MAX_PREFLIGHT_ACTIONS: usize = 64;
 
 pub(crate) fn preflight(bytes: &[u8], max_bytes: usize) -> Result<(), Error> {
     if bytes.len() > max_bytes {
@@ -460,7 +462,7 @@ where
             check_limit::<A::Error>(self.seen.saturating_add(1), self.limit)?;
         }
         let sequence_limit = if self.action_field == Some(self.seen) {
-            MAX_ACTIONS
+            MAX_PREFLIGHT_ACTIONS
         } else {
             MAX_COLLECTION_ITEMS
         };
@@ -656,25 +658,25 @@ mod tests {
     }
 
     #[test]
-    fn rejects_actions_length_above_policy_before_elements() {
+    fn rejects_actions_length_above_allocation_ceiling_before_elements() {
         // `actions` is the first Orchard-v2 Bundle field. A postcard Vec
         // starts with its declared length, so this deliberately omits every
-        // element: the field-aware wrapper must reject 17 from the length
+        // element: the field-aware wrapper must reject 65 from the length
         // prefix itself, before the Vec can reserve or read an action.
-        let mut bytes = vec![u8::try_from(MAX_ACTIONS + 1).expect("small limit")];
-        bytes.resize(MAX_ACTIONS + 2, 0);
+        let mut bytes = vec![u8::try_from(MAX_PREFLIGHT_ACTIONS + 1).expect("small limit")];
+        bytes.resize(MAX_PREFLIGHT_ACTIONS + 2, 0);
         let mut deserializer = postcard::Deserializer::from_bytes(&bytes);
         let error = Bundle::deserialize(Limited::new(&mut deserializer))
-            .expect_err("17 actions must exceed the frozen G1 cap");
+            .expect_err("65 actions must exceed the allocation ceiling");
         assert_eq!(error, postcard::Error::SerdeDeCustom);
     }
 
     #[test]
-    fn allows_actions_length_at_policy_limit() {
+    fn allows_actions_length_at_allocation_ceiling() {
         // With no encoded elements, the parse must fail as input exhaustion,
-        // rather than as a collection-limit violation at the inclusive cap.
-        let mut bytes = vec![u8::try_from(MAX_ACTIONS).expect("small limit")];
-        bytes.resize(MAX_ACTIONS + 1, 0);
+        // rather than as a collection-limit violation at the inclusive ceiling.
+        let mut bytes = vec![u8::try_from(MAX_PREFLIGHT_ACTIONS).expect("small limit")];
+        bytes.resize(MAX_PREFLIGHT_ACTIONS + 1, 0);
         let mut deserializer = postcard::Deserializer::from_bytes(&bytes);
         let error = Bundle::deserialize(Limited::new(&mut deserializer))
             .expect_err("elements are intentionally omitted");
