@@ -271,7 +271,7 @@ enum IOSAppE2E {
     writePresentationEvidence()
   }
 
-  static func recordPresentationSnapshot(action: String) {
+  static func recordPresentationSnapshot(action: String, boostBrightnessRequested: Bool? = nil) {
     guard iosPresentationE2EEnabled else { return }
     precondition(Thread.isMainThread)
     let scenes = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
@@ -279,13 +279,15 @@ enum IOSAppE2E {
           let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first else {
       preconditionFailure("Presentation evidence requires the app scene")
     }
-    presentationEvents.append([
+    var event: [String: Any] = [
       "kind": "qr", "action": action,
       "brightness": Double(scene.screen.brightness),
       "idleTimerDisabled": UIApplication.shared.isIdleTimerDisabled,
       "activationState": scene.activationState.rawValue,
       "windowVisible": !window.isHidden,
-    ])
+    ]
+    if let boostBrightnessRequested { event["boostBrightnessRequested"] = boostBrightnessRequested }
+    presentationEvents.append(event)
     if action == "inactive" { presentationBackgroundPending = true }
     else if action == "background" { presentationBackgroundPending = false }
     writePresentationEvidence()

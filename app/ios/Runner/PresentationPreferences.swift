@@ -233,9 +233,19 @@ struct IOSSceneQrPresentationSnapshot {
   let priorIdleTimerDisabled: Bool
 }
 
+enum IOSSceneQrPresentationObservation: Equatable {
+  case began(boostBrightness: Bool)
+  case ended
+}
+
 final class IOSSceneQrPresentationEffects: IOSQrPresentationEffects {
   private let window: () -> UIWindow?
-  init(window: @escaping () -> UIWindow?) { self.window = window }
+  private let observe: (IOSSceneQrPresentationObservation) -> Void
+  init(window: @escaping () -> UIWindow?,
+       observe: @escaping (IOSSceneQrPresentationObservation) -> Void = { _ in }) {
+    self.window = window
+    self.observe = observe
+  }
   func begin(boostBrightness: Bool) throws -> IOSSceneQrPresentationSnapshot {
     guard let window = window(), let scene = window.windowScene, scene.activationState == .foregroundActive else {
       throw IOSPresentationFailure.unavailable
@@ -246,6 +256,7 @@ final class IOSSceneQrPresentationEffects: IOSQrPresentationEffects {
       priorIdleTimerDisabled: UIApplication.shared.isIdleTimerDisabled)
     UIApplication.shared.isIdleTimerDisabled = true
     if boostBrightness { screen.brightness = 1 }
+    observe(.began(boostBrightness: boostBrightness))
     return snapshot
   }
   func end(_ snapshot: IOSSceneQrPresentationSnapshot) {
@@ -255,6 +266,7 @@ final class IOSSceneQrPresentationEffects: IOSQrPresentationEffects {
     if !snapshot.priorIdleTimerDisabled && UIApplication.shared.isIdleTimerDisabled {
       UIApplication.shared.isIdleTimerDisabled = false
     }
+    observe(.ended)
   }
 }
 

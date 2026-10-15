@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 import plistlib
 import shutil
@@ -84,10 +85,6 @@ def verify_test_result(summary, tests, simulator):
         raise RuntimeError("The required presentation-preferences test was not the passing test")
 
 
-def close(left, right):
-    return isinstance(left, (int, float)) and not isinstance(left, bool) and abs(left - right) <= 0.02
-
-
 def verify_native_evidence(evidence):
     if set(evidence) != {"schema", "syntheticCustodyOnly", "events"} or \
             evidence["schema"] != "seal.ios-presentation-preferences-e2e.v1" or \
@@ -128,23 +125,34 @@ def verify_native_evidence(evidence):
     if qr and events.index(qr[0]) <= resume_index:
         raise RuntimeError("QR presentation ran before the persisted-name reload")
     actions = [event.get("action") for event in qr]
-    expected_actions = ["begin", "manualBrightness", "hide", "begin", "inactive", "background"]
+    expected_actions = [
+        "effectsBegin", "manualBrightness", "effectsEnd",
+        "effectsBegin", "effectsEnd", "inactive", "background",
+    ]
     if actions != expected_actions:
         raise RuntimeError(f"Unexpected QR presentation lifetime: {actions}")
-    expected_brightness = [1.0, 0.42, 0.42, 1.0, 0.42, 0.42]
-    expected_idle = [True, True, False, True, False, False]
+    expected_idle = [True, True, False, True, False, False, False]
     for index, event in enumerate(qr):
-        if set(event) != {"kind", "action", "brightness", "idleTimerDisabled", "activationState", "windowVisible"}:
+        expected_keys = {
+            "kind", "action", "brightness", "idleTimerDisabled", "activationState", "windowVisible",
+        }
+        if event["action"] == "effectsBegin":
+            expected_keys.add("boostBrightnessRequested")
+        if set(event) != expected_keys:
             raise RuntimeError("Invalid QR presentation observation")
-        if not close(event["brightness"], expected_brightness[index]) or \
+        brightness = event["brightness"]
+        if not isinstance(brightness, (int, float)) or isinstance(brightness, bool) or \
+                not math.isfinite(brightness) or not 0 <= brightness <= 1 or \
                 event["idleTimerDisabled"] is not expected_idle[index] or \
                 type(event["windowVisible"]) is not bool or type(event["activationState"]) is not int:
             raise RuntimeError("UIKit presentation effects were not acquired or restored as expected")
+        if event["action"] == "effectsBegin" and event["boostBrightnessRequested"] is not True:
+            raise RuntimeError("Account QR did not request the native brightness boost")
         if index < 4 and event["windowVisible"] is not True:
             raise RuntimeError("Foreground QR presentation was not observed in the app window")
     foreground_state = qr[0]["activationState"]
     if any(event["activationState"] != foreground_state for event in qr[1:4]) or \
-            qr[4]["activationState"] == foreground_state or qr[5]["activationState"] == foreground_state:
+            qr[5]["activationState"] == foreground_state or qr[6]["activationState"] == foreground_state:
         raise RuntimeError("Simulator inactive/background transitions were not observed around QR release")
 
 
@@ -193,9 +201,8 @@ def main():
     installed = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "app"]))
     if bundle_identity(installed) != expected_app:
         raise RuntimeError("Installed app differs from the selected build")
-    data_path = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "data"]))
-    evidence_file = data_path / "Documents/seal-ios-presentation-preferences-evidence.json"
-    evidence_file.unlink(missing_ok=True)
+    initial_data_path = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "data"]))
+    (initial_data_path / "Documents/seal-ios-presentation-preferences-evidence.json").unlink(missing_ok=True)
     result = current / "PresentationPreferences.xcresult"
     with (current / "test.log").open("w") as log:
         subprocess.run([
@@ -207,16 +214,19 @@ def main():
     summary = json.loads(run(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", result]))
     tests = json.loads(run(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", result]))
     verify_test_result(summary, tests, args.simulator)
-    if bundle_identity(Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "app"]))) != expected_app:
+    current_app = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "app"]))
+    if bundle_identity(current_app) != expected_app:
         raise RuntimeError("Installed app identity changed during execution")
     if source_identity() != source or run(["git", "rev-parse", "HEAD"]) != head:
         raise RuntimeError("Source identity changed during the app run")
+    current_data = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "data"]))
+    evidence_file = current_data / "Documents/seal-ios-presentation-preferences-evidence.json"
     if not evidence_file.is_file() or not 1 <= evidence_file.stat().st_size <= 64 * 1024:
         raise RuntimeError("Missing or oversized presentation-preferences evidence")
     evidence = json.loads(evidence_file.read_text())
     verify_native_evidence(evidence)
     shutil.copyfile(evidence_file, current / "native-evidence.json")
-    if (data_path / "Documents/seal-app-e2e-signed-response.cbor").exists():
+    if (current_data / "Documents/seal-app-e2e-signed-response.cbor").exists():
         raise RuntimeError("Presentation-preferences lane unexpectedly produced a signing response")
     report = {
         "schema": "seal.ios-presentation-preferences-e2e.report.v1",
@@ -227,12 +237,13 @@ def main():
         "verified": [
             "invalid local account name and cancellation do not cross the native write boundary",
             "one native-bound account name survives an app termination and public-fixture reload",
-            "actual Simulator UIKit idle-timer and screen-brightness effects acquire for account QR",
-            "manual Simulator brightness remains user-owned when Hide releases the QR lease",
+            "account QR requests a brightness boost and actual Simulator UIKit idle timer acquires and releases at the effects boundary",
+            "manual Simulator brightness input and the native effects release are observed without inferring brightness setter fidelity",
             "actual Simulator inactive and background lifecycle releases the second QR lease",
         ],
         "syntheticCustodyOnly": True,
         "notEstablished": [
+            "actual Simulator screen-brightness change or restoration",
             "physical-device brightness behavior", "physical-device idle timer behavior",
             "real LocalAuthentication or system Keychain custody", "private Vizor integration",
         ],

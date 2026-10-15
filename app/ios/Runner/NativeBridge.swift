@@ -503,9 +503,23 @@ final class NativeBridge {
 
   func configure(messenger: FlutterBinaryMessenger, presenter: @escaping () -> UIViewController?) {
     recoveryPresentationSource = presenter
-    qrPresentation = IOSQrPresentationController(effects: IOSSceneQrPresentationEffects(
-      window: { [weak self] in self?.recoveryPresentationSource().flatMap { $0.viewIfLoaded?.window } }
-    ))
+    let window: () -> UIWindow? = { [weak self] in
+      self?.recoveryPresentationSource().flatMap { $0.viewIfLoaded?.window }
+    }
+    #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+    let effects = IOSSceneQrPresentationEffects(window: window) { observation in
+      switch observation {
+      case .began(let boostBrightness):
+        IOSAppE2E.recordPresentationSnapshot(
+          action: "effectsBegin", boostBrightnessRequested: boostBrightness)
+      case .ended:
+        IOSAppE2E.recordPresentationSnapshot(action: "effectsEnd")
+      }
+    }
+    #else
+    let effects = IOSSceneQrPresentationEffects(window: window)
+    #endif
+    qrPresentation = IOSQrPresentationController(effects: effects)
     let channel = FlutterMethodChannel(
       name: Self.channelName,
       binaryMessenger: messenger
@@ -1151,9 +1165,6 @@ final class NativeBridge {
           authorized: { $0 == self.accountDisplayId || $0 == self.responseDisplayId }) else {
           result(Self.flutterError(code: "vault_unavailable", message: "QR presentation has no current native owner.")); return
         }
-        #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
-        IOSAppE2E.recordPresentationSnapshot(action: "begin")
-        #endif
         result(["version": 1, "id": request.0, "status": "active"])
       } catch { result(Self.flutterError(code: "vault_inactive", message: "QR presentation is unavailable now.")) }
     case "endQrPresentation":
@@ -1161,9 +1172,6 @@ final class NativeBridge {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid QR presentation closure.")); return
       }
       let ended = qrPresentation?.end(id: id) == true
-      #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
-      if ended { IOSAppE2E.recordPresentationSnapshot(action: "hide") }
-      #endif
       result(["version": 1, "id": id, "status": ended ? "ended" : "absent"])
     case "signerNetwork":
       guard call.arguments == nil else {
