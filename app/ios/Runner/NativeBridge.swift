@@ -183,6 +183,7 @@ final class NativeBridge {
   private var testPresentationSafe: (() -> Bool)?
   private var testCameraAuthorized: (() -> Bool)?
   private var testInventory: (() -> IOSVaultInventory)?
+  private var testInventoryObservation: (() -> IOSVaultInventoryObservation)?
   private var testCapabilities: (() -> [String: Any])?
   private var testBeforeGenericDispatch: (() -> Void)?
   private var testGenericResult: ((Data?) -> Data?)?
@@ -190,6 +191,7 @@ final class NativeBridge {
   init(testVault: IOSVaultCoordinator, admission: IOSRustAdmission,
        testPresentationSafe: (() -> Bool)? = nil, testCameraAuthorized: (() -> Bool)? = nil,
        testInventory: (() -> IOSVaultInventory)? = nil, testCapabilities: (() -> [String: Any])? = nil,
+       testInventoryObservation: (() -> IOSVaultInventoryObservation)? = nil,
        testBeforeGenericDispatch: (() -> Void)? = nil, testGenericResult: ((Data?) -> Data?)? = nil,
        testGenericReset: (() -> Bool)? = nil,
        testRetirements: IOSVaultRetirementRegistry = IOSVaultRetirementRegistry()) {
@@ -199,6 +201,7 @@ final class NativeBridge {
     self.testPresentationSafe = testPresentationSafe
     self.testCameraAuthorized = testCameraAuthorized
     self.testInventory = testInventory
+    self.testInventoryObservation = testInventoryObservation
     self.testCapabilities = testCapabilities
     self.testBeforeGenericDispatch = testBeforeGenericDispatch
     self.testGenericResult = testGenericResult
@@ -212,6 +215,7 @@ final class NativeBridge {
 
   private func inspectVaultObservation() -> IOSVaultInventoryObservation {
     #if DEBUG
+    if let testInventoryObservation { return testInventoryObservation() }
     if let testInventory { return IOSVaultInventoryObservation(testInventory()) }
     #endif
     return IOSVaultInventory.observe()

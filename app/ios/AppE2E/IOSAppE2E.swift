@@ -137,8 +137,14 @@ enum IOSAppE2E {
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: expectations, admission: admission, sessions: IOSAppE2ESessions())
     return NativeBridge(testVault: coordinator, admission: admission,
-      testInventory: {
-        let inventory = IOSVaultInventory.inspect(keychain: keychain, expectations: expectations)
+      testCapabilities: {
+        ["platform": "ios", "status": "available", "physicalValidation": false,
+         "details": ["Synthetic test Keychain only. No OS custody evidence."],
+         "profiles": [["id": "ios-keychain-user-presence", "status": "available",
+                       "reason": "Excluded Simulator test adapter."]]]
+      }, testInventoryObservation: {
+        let observation = IOSVaultInventory.observe(keychain: keychain, expectations: expectations)
+        let inventory = observation.state
         let removals = keychain.removals
         if inventory == .empty, removals > 0 {
           let receipt: [String: Any] = ["removals": removals, "protectedReads": keychain.reads,
@@ -151,12 +157,7 @@ enum IOSAppE2E {
             }
           }
         }
-        return inventory
-      }, testCapabilities: {
-        ["platform": "ios", "status": "available", "physicalValidation": false,
-         "details": ["Synthetic test Keychain only. No OS custody evidence."],
-         "profiles": [["id": "ios-keychain-user-presence", "status": "available",
-                       "reason": "Excluded Simulator test adapter."]]]
+        return observation
       })
   }
 

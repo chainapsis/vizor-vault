@@ -293,8 +293,8 @@ class RecoveryInstrumentation : Instrumentation() {
         allow(activity)
         awaitFlutter("Review send")
         for (label in listOf(
-            "0.00200000 ZEC", "Tx fee", "0.00010000 ZEC", "Change",
-            "0.00790000 ZEC", "Total leaving Account 0", "0.00210000 ZEC",
+            "0.002 ZEC", "Tx fee", "0.0001 ZEC", "Change",
+            "0.0079 ZEC", "Total leaving Account 0", "0.0021 ZEC",
             "Expires at block", "10000040", "Signing with", "Account 0 · Zcash testnet",
         )) revealFlutter(label)
         val reviewPacket = activity.sharedSpendReviewPacket ?: error("Missing native shared-spend review")
