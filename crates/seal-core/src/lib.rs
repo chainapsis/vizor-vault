@@ -10,6 +10,9 @@ pub mod linked_tex;
 pub mod multiple_recipient;
 pub mod spend_v2;
 
+#[cfg(test)]
+mod operation_prototype;
+
 use orchard::{
     keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey},
     pczt::{Bundle as OrchardBundle, VerifyError},
