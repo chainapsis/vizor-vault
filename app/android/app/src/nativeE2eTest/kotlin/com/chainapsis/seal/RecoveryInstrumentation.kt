@@ -538,23 +538,30 @@ class RecoveryInstrumentation : Instrumentation() {
                 else -> error("Unknown schema-2 output role")
             }
         }
-        revealFlutter("Tx fee")
-        revealFlutter("${formatZat(review.getLong("fee_zat"))} ZEC")
-        revealFlutter("Signing with")
-        revealFlutter("Account 0 · Zcash ${review.getString("network")}")
-
         if (payments.isEmpty()) {
             revealFlutter("Within this account")
             revealFlutter("No payment leaves this account.")
+            revealFlutter("Tx fee")
+            revealFlutter("${formatZat(review.getLong("fee_zat"))} ZEC")
         } else {
+            if (payments.size > 1) {
+                revealFlutter("Amount")
+                revealFlutter("${formatZat(review.getLong("external_payment_zat"))} ZEC")
+                revealFlutter("Tx fee")
+                revealFlutter("${formatZat(review.getLong("fee_zat"))} ZEC")
+            }
             payments.forEachIndexed { index, payment ->
                 if (payments.size > 1) revealFlutter("Recipient ${index + 1} of ${payments.size}")
                 revealFlutter("${formatZat(payment.getLong("amount_zat"))} ZEC")
-                revealFlutter(payment.getString("address"))
-                revealFlutter("Output pool · ${poolLabel(payment.getString("pool"))}")
                 if (payment.getString("role") == "owned_external_payment") {
                     revealFlutter("This address belongs to Account 0")
                 }
+                revealFlutter(payment.getString("address"))
+                revealFlutter("Output pool · ${poolLabel(payment.getString("pool"))}")
+            }
+            if (payments.size == 1) {
+                revealFlutter("Tx fee")
+                revealFlutter("${formatZat(review.getLong("fee_zat"))} ZEC")
             }
         }
 
@@ -579,6 +586,12 @@ class RecoveryInstrumentation : Instrumentation() {
                 revealFlutter(output.getString("address"))
             }
         }
+        revealFlutter("Total leaving Account 0")
+        revealFlutter("${formatZat(review.getLong("external_debit_zat"))} ZEC")
+        revealFlutter("Signing with")
+        revealFlutter("Account 0 · Zcash ${review.getString("network")}")
+        revealFlutter("Expires at block")
+        revealFlutter(review.getLong("expiry_height").toString())
 
         return JSONObject()
             .put("expectedReviewSha256", sha256(expectedBytes))
@@ -1602,12 +1615,13 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun revealFlutter(label: String) {
+        stage = "Flutter review field: $label"
         repeat(40) {
             if (flutterNode(label)?.isVisibleToUser == true) return
-            if (!scrollFlutterForward()) error("Review field unavailable")
+            if (!scrollFlutterForward()) error("Review field unavailable: $label")
             Thread.sleep(150)
         }
-        error("Review field deadline exceeded")
+        error("Review field deadline exceeded: $label")
     }
 
     private fun verifyAddressNavigation(activity: E2EMainActivity, report: Bundle) {

@@ -148,6 +148,11 @@ class AndroidNativeCorpusEvidenceTest(unittest.TestCase):
             "project.delete(e2eNativeCorpusQr.get().dir(case))",
             gradle,
         )
+        visibility = instrumentation.index("private fun verifyNativeCorpusReviewVisibility")
+        payment_group = instrumentation.index("if (payments.isEmpty())", visibility)
+        signing_group = instrumentation.index('revealFlutter("Signing with")', payment_group)
+        self.assertLess(payment_group, signing_group)
+        self.assertIn('stage = "Flutter review field: $label"', instrumentation)
 
     def test_accepts_self_payment_and_disclosed_internal_output(self):
         evidence, expected, response = fixture()
