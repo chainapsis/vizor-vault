@@ -1,6 +1,8 @@
 # Offline Signer Security and Operations Baseline
 
-Naming: the product name is undecided. Seal was a tentative working title; `vizor-offline` is a proposed development label. Existing `seal-*` identifiers are technical PoC names.
+Haze is the current working name. A naming change must preserve verified custody
+and protocol boundaries. Installation identities, protected-storage namespaces
+and wire values require their own continuity and paired-endpoint validation.
 
 This document defines design and verification requirements alongside the Rust reference and [synthetic mobile prototype](G2_MOBILE.md). Native recovery, one-use signing and platform protected-store/coordinator components exist. Ordinary, multiple-recipient and independent-batch software lanes have synthetic-custody evidence at their recorded revisions; actual QR pixels and retained PCZT material are independently verified. The earlier bounded PoC source review and separate partial-range private-companion scan do not establish repository-wide audit closure. Runtime, final-artifact, release, distribution and physical acceptance remain outstanding.
 

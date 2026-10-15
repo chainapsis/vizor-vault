@@ -1,4 +1,4 @@
-//! Canonical wire messages and bounded UR transport for the Seal proof of concept.
+//! Canonical wire messages and bounded UR transport for the Haze proof of concept.
 //!
 //! The UR layer uses the registered `ur:bytes` type. Product and vendor identity
 //! live outside the UR type; the decoded CBOR message carries this protocol's

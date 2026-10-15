@@ -2,7 +2,7 @@
 
 Repository: [chainapsis/vizor-offline-wallet-poc](https://github.com/chainapsis/vizor-offline-wallet-poc) (private). Local workspace: `/Users/rowan/keplr-workspace/vizor-offline-wallet-poc`.
 
-This PoC explores a separate offline Zcash signing app that communicates with Vizor through QR codes. **Haze** is the current working name and design direction: a ronin within mist, with an authored Welcome and a restrained operational interface. The final product name remains undecided. The earlier Seal and signet-ring studies are historical; repository, bundle and protocol identifiers remain technical PoC names. [DESIGN.md](DESIGN.md) defines the current visual system and preserved signing contracts.
+This PoC explores a separate offline Zcash signing app that communicates with Vizor through QR codes. **Haze** is the current working name and design direction: a ronin within mist, with an authored Welcome and a restrained operational interface. The final product name remains undecided. [DESIGN.md](DESIGN.md) defines the current visual system and signing contracts. Internal names follow Haze; installation identities and protocol values require their own verified migration rather than a prose substitution.
 
 The latest private companion checkpoint adds direct account connection,
 sequential QR signing handoff and safe camera recovery while preserving the
@@ -98,4 +98,7 @@ The host CLI uses only synthetic fixtures; `generate` writes or overwrites its g
 
 Conversation is in Korean. Repository documentation, code, and commit messages are in English.
 
-Existing `seal-*` crate names and other prototype identifiers are technical names, not confirmation of a product brand. Naming documentation does not change the frozen G1 protocol or transaction fixtures.
+Internal crate and code names are separate from protocol identities. Changing a
+wire value requires regenerated canonical vectors and paired-endpoint checks;
+changing an installation or custody namespace requires its own continuity
+validation. A documentation change alone does not establish either result.

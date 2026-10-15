@@ -14,7 +14,15 @@ The Android/iOS app provides storage-aware bootstrap, profile selection, native 
 
 Flutter 3.47.2 is pinned in `.fvmrc`; Rust 1.95.0 is pinned in `rust-toolchain.toml`. Use `fvm flutter` and `fvm dart`. The small app uses Flutter `ChangeNotifier` and platform channels without third-party runtime Dart packages. It does not inherit Vizor's form-factor build contract.
 
-The current prototype package/bundle identifier is `com.chainapsis.seal` on both platforms; it does not establish a final product name. Seal was tentative, and `vizor-offline` is a proposed development label. This build profile supports arm64 Android, arm64 iOS and arm64 iOS Simulator on an Apple Silicon macOS host. Android min SDK is 30; actual `KeyInfo.securityLevel` inspection requires API 31, so API 30 is explicitly unverified for custody capability. The native build script defaults to NDK 28.2.13676358 and accepts an explicit `ANDROID_NDK_HOME`. SDK/NDK/Xcode availability is a build prerequisite, not a device-support claim.
+Haze is the current working name. The current prototype package/bundle identifier
+is `com.chainapsis.seal` on both platforms. It is an installation identity, and
+changing it requires coherent native, test and custody validation. This build
+profile supports arm64 Android, arm64 iOS and arm64 iOS Simulator on an Apple
+Silicon macOS host. Android min SDK is 30; actual `KeyInfo.securityLevel`
+inspection requires API 31, so API 30 is explicitly unverified for custody
+capability. The native build script defaults to NDK 28.2.13676358 and accepts an
+explicit `ANDROID_NDK_HOME`. SDK/NDK/Xcode availability is a build prerequisite,
+not a device-support claim.
 
 Android production Release requires the ignored `app/android/key.properties` and its external keystore. Missing signing inputs stop both APK and App Bundle builds. The separate `inspection` build is unsigned, uses the `.inspection` application ID and release/AOT code, and excludes synthetic custody. The installable `.e2e` build uses the Android debug identity and debug Flutter engine. Release artifact inspection requires an explicitly supplied publisher certificate SHA-256. iOS release verification uses `--no-codesign`. These build lanes do not establish official distribution, reproducibility or a production signing-key process.
 
