@@ -334,15 +334,21 @@ class _RequestScreenState extends State<RequestScreen> {
                             message: message,
                           ),
                           const SizedBox(height: 32),
-                        ] else
+                        ] else ...[
+                          // One restrained mark: a returned status replaces
+                          // the decorative intro icon.
                           const SizedBox(height: 36),
-                        Icon(
-                          controller.phase == RequestPhase.blocked
-                              ? Icons.gpp_maybe_outlined
-                              : Icons.qr_code_scanner,
-                          size: 48,
-                        ),
-                        const SizedBox(height: 24),
+                          Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: Icon(
+                              controller.phase == RequestPhase.blocked
+                                  ? Icons.gpp_maybe_outlined
+                                  : Icons.qr_code_scanner,
+                              size: 48,
+                            ),
+                          ),
+                          const SizedBox(height: 24),
+                        ],
                         Text(switch (controller.phase) {
                           RequestPhase.permission => 'Allow camera access',
                           RequestPhase.authenticating =>
