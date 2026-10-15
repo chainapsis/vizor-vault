@@ -355,21 +355,26 @@ pub fn build_linked_tex_fixture_for_network(
         *inputs[0].prevout_index() == u32::try_from(output_index)?,
         "payment prevout index"
     );
+    let funding_pczt = first_pczt
+        .serialize()
+        .map_err(|error| anyhow::anyhow!("serialize funding PCZT: {error:?}"))?;
+    let payment_pczt = second_pczt
+        .serialize()
+        .map_err(|error| anyhow::anyhow!("serialize payment PCZT: {error:?}"))?;
+    let (funding_pczt, payment_pczt) = if profile_network == NetworkId::Mainnet {
+        let coin_type = presentation_network.network_type().coin_type();
+        (
+            set_v2_pczt_coin_type(funding_pczt, coin_type)?,
+            set_v2_pczt_coin_type(payment_pczt, coin_type)?,
+        )
+    } else {
+        (funding_pczt, payment_pczt)
+    };
 
     Ok(LinkedTexFixtureBuild {
         seed,
-        funding_pczt: set_v2_pczt_coin_type(
-            first_pczt
-                .serialize()
-                .map_err(|error| anyhow::anyhow!("serialize funding PCZT: {error:?}"))?,
-            presentation_network.network_type().coin_type(),
-        )?,
-        payment_pczt: set_v2_pczt_coin_type(
-            second_pczt
-                .serialize()
-                .map_err(|error| anyhow::anyhow!("serialize payment PCZT: {error:?}"))?,
-            presentation_network.network_type().coin_type(),
-        )?,
+        funding_pczt,
+        payment_pczt,
         expiry_height: u32::from(expiry),
         ephemeral_output_index: u32::try_from(output_index)?,
         ephemeral_index: ephemeral_index.index(),
