@@ -60,6 +60,10 @@ private class SharedSpendProtectedFake : SharedSpendProtectedAccess {
     var reviewResult: Result<ByteArray> = Result.success(binding.copyOf())
     var finishResult: Result<ByteArray> = Result.success(byteArrayOf(7, 8, 9))
     var onReview: () -> Unit = {}
+    var delayFinish = false
+    var delayCancel = false
+    private var finishCompletion: ((Result<ByteArray>) -> Unit)? = null
+    private var cancelCompletion: ((Result<Unit>) -> Unit)? = null
     override fun review(handle: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit) {
         reviews++
         handle.fill(0)
@@ -69,12 +73,14 @@ private class SharedSpendProtectedFake : SharedSpendProtectedAccess {
     override fun finish(lease: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit) {
         finishes++
         lease.fill(0)
-        completion(finishResult)
+        if (delayFinish) finishCompletion = completion else completion(finishResult)
     }
     override fun cancel(completion: ((Result<Unit>) -> Unit)?) {
         cancels++
-        completion?.invoke(Result.success(Unit))
+        if (delayCancel) cancelCompletion = completion else completion?.invoke(Result.success(Unit))
     }
+    fun completeFinish() { finishCompletion!!.also { finishCompletion = null }.invoke(finishResult) }
+    fun completeCancel() { cancelCompletion!!.also { cancelCompletion = null }.invoke(Result.success(Unit)) }
 
     companion object {
         val binding = listOf("01", "11", "22", "44", "33", "55", "66")
@@ -173,6 +179,63 @@ class SharedSpendCoordinatorTest {
         assertFalse(timeout.coordinator.hasOwner)
         assertEquals("error", timeout.events.last()["phase"])
         assertEquals("expired", (timeout.events.last()["result"] as Map<*, *>)["code"])
+    }
+
+    @Test fun cancelledResponseAcceptsOnlyItsExactDisplayAcknowledgementWhileCleanupDrains() {
+        val f = Fixture()
+        f.coordinator.start(f.id).getOrThrow()
+        f.coordinator.scanFrame(f.handle, byteArrayOf(1)).getOrThrow()
+        assertTrue(f.coordinator.cameraStopped(f.handle))
+        assertTrue(f.coordinator.acknowledgeCaptureHidden(f.id))
+        @Suppress("UNCHECKED_CAST")
+        val binding = (f.events.last()["result"] as Map<String, Any?>)["binding"] as Map<String, String>
+        var finished: Result<SharedSpendResponse>? = null
+        f.coordinator.finish(f.id, binding) { finished = it }
+        val displayId = finished!!.getOrThrow().displayId
+        f.protected.delayCancel = true
+
+        assertTrue(f.coordinator.cancel(f.id))
+        assertEquals(displayId, f.coordinator.displayId(f.id))
+        assertFalse(f.coordinator.matchesDisplay("cd".repeat(32), displayId))
+        assertFalse(f.coordinator.matchesDisplay(f.id, "ef".repeat(32)))
+        assertTrue(f.coordinator.matchesDisplay(f.id, displayId))
+        var stale: Result<Boolean>? = null
+        assertFalse(f.coordinator.acknowledgeHidden("cd".repeat(32), displayId) { stale = it })
+        assertFalse(stale!!.getOrThrow())
+        assertEquals(displayId, f.coordinator.displayId(f.id))
+        var wrong: Result<Boolean>? = null
+        assertFalse(f.coordinator.acknowledgeHidden(f.id, "ef".repeat(32)) { wrong = it })
+        assertTrue(wrong!!.isFailure)
+        assertEquals(displayId, f.coordinator.displayId(f.id))
+        var hidden: Result<Boolean>? = null
+        assertTrue(f.coordinator.acknowledgeHidden(f.id, displayId) { hidden = it })
+        assertNull(hidden)
+
+        f.protected.completeCancel()
+        assertTrue(hidden!!.getOrThrow())
+        assertNull(f.coordinator.displayId(f.id))
+        assertFalse(f.coordinator.hasOwner)
+    }
+
+    @Test fun cancellationCompletesPendingFinishExactlyOnce() {
+        val f = Fixture()
+        f.coordinator.start(f.id).getOrThrow()
+        f.coordinator.scanFrame(f.handle, byteArrayOf(1)).getOrThrow()
+        assertTrue(f.coordinator.cameraStopped(f.handle))
+        assertTrue(f.coordinator.acknowledgeCaptureHidden(f.id))
+        @Suppress("UNCHECKED_CAST")
+        val binding = (f.events.last()["result"] as Map<String, Any?>)["binding"] as Map<String, String>
+        f.protected.delayFinish = true
+        f.protected.delayCancel = true
+        val finishes = mutableListOf<Result<SharedSpendResponse>>()
+        f.coordinator.finish(f.id, binding, finishes::add)
+        assertTrue(f.coordinator.cancel(f.id))
+        f.protected.completeFinish()
+        assertEquals(1, finishes.size)
+        assertEquals(VaultFailureCode.CANCELLED, (finishes.single().exceptionOrNull() as VaultFailure).code)
+        f.protected.completeCancel()
+        assertEquals(1, finishes.size)
+        assertFalse(f.coordinator.hasOwner)
     }
 
 }

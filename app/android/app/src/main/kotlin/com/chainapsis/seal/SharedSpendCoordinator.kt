@@ -285,6 +285,7 @@ internal class AndroidSharedSpendCoordinator(
             synchronized(this) {
                 if (operation !== current || current.phase != Phase.SIGN_AUTH) {
                     result.getOrNull()?.fill(0)
+                    completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
                     return@synchronized
                 }
                 val failure = active(current) ?: result.exceptionOrNull()?.let(::failureCode)
@@ -325,6 +326,14 @@ internal class AndroidSharedSpendCoordinator(
             it.id == id && it.phase == Phase.RESPONSE && it.displayId == displayId && active(it) == null
         }?.frames?.getOrNull(index)
 
+    @Synchronized fun displayId(id: String): String? =
+        operation?.takeIf { it.id == id }?.displayId
+
+    @Synchronized fun matchesDisplay(id: String, displayId: String?): Boolean {
+        val current = operation?.takeIf { it.id == id } ?: return false
+        return current.displayId?.let { it == displayId } ?: (displayId == null)
+    }
+
     @Synchronized fun cancel(id: String): Boolean {
         scheduler.requireMain()
         val current = operation?.takeIf { it.id == id } ?: return false
@@ -343,20 +352,20 @@ internal class AndroidSharedSpendCoordinator(
         id: String,
         displayId: String?,
         completion: (Result<Boolean>) -> Unit,
-    ) {
+    ): Boolean {
         scheduler.requireMain()
         val current = operation?.takeIf { it.id == id }
         if (current == null) {
             completion(if (cleanupFault) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else Result.success(false))
-            return
+            return false
         }
-        val displayMatches = if (current.phase == Phase.RESPONSE) current.displayId == displayId else displayId == null
-        if (!displayMatches) {
+        if (!(current.displayId?.let { it == displayId } ?: (displayId == null))) {
             completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
-            return
+            return false
         }
         current.cleanupWaiters.add(completion)
         retire(current, VaultFailureCode.CANCELLED)
+        return true
     }
 
     @Synchronized fun interrupt() {

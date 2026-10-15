@@ -555,9 +555,13 @@ open class MainActivity : FlutterActivity() {
                         val id = VaultReviewScanRequest.parse(call.arguments)
                         if (id == null) result.error("invalid_argument", "Invalid signing cancellation.", null)
                         else {
-                            qrPresentation.revoke(sharedDisplayId ?: id)
-                            sharedDisplayId = null
-                            result.success(mapOf("version" to 1, "id" to id, "status" to if (sharedSpends.cancel(id)) "revoked" else "absent"))
+                            val ownedDisplay = sharedSpends.displayId(id)
+                            val cancelled = sharedSpends.cancel(id)
+                            if (cancelled && ownedDisplay != null && sharedDisplayId == ownedDisplay) {
+                                qrPresentation.revoke(ownedDisplay)
+                                sharedDisplayId = null
+                            }
+                            result.success(mapOf("version" to 1, "id" to id, "status" to if (cancelled) "revoked" else "absent"))
                         }
                     }
                     "acknowledgeSharedSpendHidden" -> {
@@ -569,15 +573,21 @@ open class MainActivity : FlutterActivity() {
                         val validDisplay = rawDisplay == null ||
                             (displayId != null && CameraFramePolicy.isValidHandle(displayId))
                         if (id == null || !validDisplay) result.error("invalid_argument", "Invalid signing closure.", null)
+                        else if (!sharedSpends.matchesDisplay(id, displayId)) result.success(
+                            mapOf("version" to 1, "id" to id, "status" to "absent")
+                        )
                         else {
-                            displayId?.let(qrPresentation::revoke)
-                            if (sharedDisplayId == displayId) sharedDisplayId = null
-                            sharedSpends.acknowledgeHidden(id, displayId) { cleanup ->
+                            val accepted = sharedSpends.acknowledgeHidden(id, displayId) { cleanup ->
                                 if (cleanup.isFailure) finishScope(ScopeKind.SHARED_SPEND, id, false) {
                                     result.error("vault_storage", "Signing closure was not confirmed.", null)
                                 } else finishScope(ScopeKind.SHARED_SPEND, id, true) {
                                     result.success(mapOf("version" to 1, "id" to id, "status" to if (cleanup.getOrThrow()) "closed" else "absent"))
                                 }
+                            }
+                            check(accepted)
+                            if (accepted && displayId != null && sharedDisplayId == displayId) {
+                                qrPresentation.revoke(displayId)
+                                sharedDisplayId = null
                             }
                         }
                     }
