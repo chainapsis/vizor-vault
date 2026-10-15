@@ -106,7 +106,7 @@ void main() {
             viewport.textScale == 2) {
           final warning = find.textContaining(
             scenario == 'account'
-                ? 'Vizor can see this account'
+                ? 'The wallet app that scans this code can see'
                 : 'Your recovery words give full access',
           );
           expect(warning, findsOneWidget);
@@ -154,7 +154,26 @@ void main() {
         expect(before.height, greaterThanOrEqualTo(56));
         expect(before.center.dy, greaterThan(viewport.size.height * .75));
         expect(viewport.size.height - before.bottom, greaterThanOrEqualTo(24));
-        expect(viewport.size.height - before.bottom, lessThanOrEqualTo(72));
+        // Removal docks Keep wallet under its primary at ordinary text; the
+        // lowest docked control, not the primary, sits in the thumb zone.
+        final keepInDock = find.descendant(
+          of: find.byType(HazeActionDock),
+          matching: find.text('Keep wallet'),
+        );
+        final lowest = scenario == 'removal' && keepInDock.evaluate().isNotEmpty
+            ? tester.getRect(
+                find
+                    .ancestor(
+                      of: keepInDock.first,
+                      matching: find.bySubtype<ButtonStyleButton>(),
+                    )
+                    .first,
+              )
+            : before;
+        if (lowest != before) {
+          expect(lowest.top, greaterThanOrEqualTo(before.bottom - 0.5));
+        }
+        expect(viewport.size.height - lowest.bottom, lessThanOrEqualTo(72));
         final scrollable = find.byType(Scrollable).first;
         await tester.drag(scrollable, const Offset(0, -240));
         await tester.pumpAndSettle();

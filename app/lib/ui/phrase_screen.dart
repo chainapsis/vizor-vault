@@ -43,14 +43,14 @@ class PhraseScreen extends StatelessWidget {
                   children: [
                     if (compactConsent)
                       Text(
-                        'Your recovery words give full access to your funds. Never share them with Vizor, a support agent or anyone asking you to scan a QR.',
+                        'Your recovery words give full access to your funds. Never share them with any app, a support agent or anyone asking you to scan a QR.',
                         style: Theme.of(context).textTheme.bodyLarge,
                       )
                     else
                       const TaskHeading(
                         icon: Icons.key_outlined,
                         title: 'View in private',
-                        description: 'Your recovery words give full access to your funds. Never share them with Vizor, a support agent or anyone asking you to scan a QR.',
+                        description: 'Your recovery words give full access to your funds. Never share them with any app, a support agent or anyone asking you to scan a QR.',
                       ),
                     SizedBox(height: compactConsent ? 16 : 24),
                     HazeNotice(

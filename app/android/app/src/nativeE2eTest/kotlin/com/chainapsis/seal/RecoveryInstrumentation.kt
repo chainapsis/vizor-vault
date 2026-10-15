@@ -540,7 +540,7 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("Signed response")
         scrollFlutterToTop()
         val responseFrameCount = if (profile == TwoAppSigningProfile.INDEPENDENT_BATCH) 3 else 1
-        awaitFlutter("Signed response QR frame 1 of $responseFrameCount. Scan with Vizor.")
+        awaitFlutter("Signed response QR frame 1 of $responseFrameCount. Scan with your wallet app.")
         check(E2EVaultKeys.protectedReads.get() == 2)
         val nativeResponse = activity.signedFixtureResponse?.copyOf()
             ?: error("No fresh two-app native response")
@@ -577,9 +577,9 @@ class RecoveryInstrumentation : Instrumentation() {
             contract.retireNativeResponse(responseSha256)
         }
         publish("handoff_accepted", responseBytes = responseSize, responseSha256 = responseSha256)
-        clickFlutter("Vizor scanned it")
+        clickFlutter("My wallet scanned it")
         awaitFlutter("Signed locally")
-        check(flutterNode("Signed response QR frame 1 of $responseFrameCount. Scan with Vizor.") == null)
+        check(flutterNode("Signed response QR frame 1 of $responseFrameCount. Scan with your wallet app.") == null)
         clickFlutter("Back to home")
         awaitLockedHome()
         publish("complete", responseBytes = responseSize, responseSha256 = responseSha256)
@@ -599,7 +599,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Pause QR")
         val hashes = mutableListOf<String>()
         for (index in 1..3) {
-            awaitFlutter("Signed response QR frame $index of 3. Scan with Vizor.")
+            awaitFlutter("Signed response QR frame $index of 3. Scan with your wallet app.")
             Thread.sleep(100)
             val screen = publicScreenshot(
                 qrTextPredicate = { frame ->
@@ -927,19 +927,19 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun verifyAccountNavigation(activity: E2EMainActivity, report: Bundle) {
         stage = "Flutter viewing-key acknowledgement and denied authentication"
-        clickFlutter("Show account QR")
+        clickFlutter("Connect a wallet app")
         awaitFlutter("Share account viewing access")
         clickFlutter("I understand this shares viewing access")
         clickFlutter("Reveal account QR")
         await { activity.testAuth.dialog?.isShowing == true }
         mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
         awaitFlutter("Authentication was cancelled. Reveal the account only when you are ready.")
-        check(flutterNode("Scan with Vizor") == null)
+        check(flutterNode("Scan with your wallet app") == null)
         stage = "Flutter protected account QR display"
         clickFlutter("I understand this shares viewing access")
         clickFlutter("Reveal account QR")
         allow(activity)
-        awaitFlutter("Scan with Vizor")
+        awaitFlutter("Scan with your wallet app")
         clickFlutter("Pause QR")
         awaitFlutter("Play QR")
         // Only this excluded test target, after restoring the fixed public
@@ -947,7 +947,7 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
         try {
             for (index in 1..2) {
-                val label = "Account QR frame $index of 2. Scan with Vizor."
+                val label = "Account QR frame $index of 2. Scan with your wallet app."
                 if (flutterNode(label) == null) clickFlutter("Next frame")
                 scrollFlutterToTop()
                 awaitFlutter(label)
@@ -977,11 +977,11 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitLockedHome()
         // A second fresh protected reveal must succeed. A stale-id hide could
         // otherwise return absent while the first native display stays busy.
-        clickFlutter("Show account QR")
+        clickFlutter("Connect a wallet app")
         clickFlutter("I understand this shares viewing access")
         clickFlutter("Reveal account QR")
         allow(activity)
-        awaitFlutter("Scan with Vizor")
+        awaitFlutter("Scan with your wallet app")
         clickFlutter("Hide account QR")
         awaitLockedHome()
         report.putBoolean("flutterAccountFlow", true)
@@ -1051,7 +1051,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 allow(activity)
                 awaitFlutter("Signed response")
                 scrollFlutterToTop()
-                awaitFlutter("Signed response QR frame 1 of 1. Scan with Vizor.")
+                awaitFlutter("Signed response QR frame 1 of 1. Scan with your wallet app.")
                 val signed = activity.signedFixtureResponse ?: error("No fresh app signing response")
                 check(signed.size in 1..1536)
                 report.putString("flutterSignedResponseHex", hex(signed))
@@ -1082,9 +1082,9 @@ class RecoveryInstrumentation : Instrumentation() {
                     mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
                     recordResponseStatusBarAppearance(activity, report, "Ordinary", "AfterCapture")
                 }
-                clickFlutter("Vizor scanned it")
+                clickFlutter("My wallet scanned it")
                 awaitFlutter("Signed locally")
-                check(flutterNode("Signed response QR frame 1 of 1. Scan with Vizor.") == null)
+                check(flutterNode("Signed response QR frame 1 of 1. Scan with your wallet app.") == null)
                 clickFlutter("Back to home")
                 awaitLockedHome()
                 report.putBoolean("flutterSigningFlow", true)
@@ -1173,7 +1173,7 @@ class RecoveryInstrumentation : Instrumentation() {
         report.putString("flutterMultipleRecipientResponseHex", hex(signed))
         signed.fill(0)
         activity.signedFixtureResponse = null
-        clickFlutter("Vizor scanned it")
+        clickFlutter("My wallet scanned it")
         awaitFlutter("Signed locally")
         clickFlutter("Back to home")
         awaitLockedHome()
@@ -1218,7 +1218,7 @@ class RecoveryInstrumentation : Instrumentation() {
         report.putString("flutterIndependentBatchResponseHex", hex(signed))
         signed.fill(0)
         activity.signedFixtureResponse = null
-        clickFlutter("Vizor scanned it")
+        clickFlutter("My wallet scanned it")
         awaitFlutter("Signed locally")
         clickFlutter("Back to home")
         awaitLockedHome()
@@ -1226,7 +1226,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun captureExpandedResponseQr(activity: E2EMainActivity, report: Bundle, profile: String) {
         scrollFlutterToTop()
-        val labelPattern = Regex("Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with Vizor\\.")
+        val labelPattern = Regex("Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with your wallet app\\.")
         fun current(): Pair<Int, Int>? {
             val root = uiAutomation.rootInActiveWindow ?: return null
             fun visit(node: AccessibilityNodeInfo): Pair<Int, Int>? {
@@ -1262,7 +1262,7 @@ class RecoveryInstrumentation : Instrumentation() {
         try {
             recordResponseStatusBarAppearance(activity, report, profile, "DuringCapture")
             for (index in 1..total) {
-                awaitFlutter("Signed response QR frame $index of $total. Scan with Vizor.")
+                awaitFlutter("Signed response QR frame $index of $total. Scan with your wallet app.")
                 Thread.sleep(100)
                 val screen = publicScreenshot(qrPrefix = "ur:bytes/", checkStatusContrast = true)
                 try {
@@ -1598,7 +1598,7 @@ class RecoveryInstrumentation : Instrumentation() {
             Thread.sleep(50)
         }
         // Only known public UI labels and structural test state enter diagnostics.
-        val visible = listOf("Vault locked", "Vault storage needs attention", "Device protection", "Share account viewing access", "Scan with Vizor", "Create wallet", "Use a recovery phrase instead",
+        val visible = listOf("Vault locked", "Vault storage needs attention", "Device protection", "Share account viewing access", "Scan with your wallet app", "Create wallet", "Use a recovery phrase instead",
             "View in private", "View recovery words", "Recovery words hidden.", "Phrase viewing cancelled.",
             "Phrase viewing did not complete. Try again while this app is active.",
             "The account could not be revealed. Keep your recovery backup and inspect this device before retrying.",

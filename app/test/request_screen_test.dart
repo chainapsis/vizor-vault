@@ -12,12 +12,17 @@ import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/signing_response_display.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/main.dart';
+import 'package:seal/ui/action_dock.dart';
+import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/hold_to_approve.dart';
 import 'package:seal/ui/qr_camera.dart';
 import 'package:seal/ui/qr_frame_player.dart';
 import 'package:seal/ui/seal_controller.dart';
+import 'package:seal/ui/request_controller.dart';
+import 'package:seal/ui/request_screen.dart';
 
 import 'support/custody_fakes.dart';
+import 'support/design_capture.dart';
 import 'support/request_fakes.dart';
 
 void main() {
@@ -109,7 +114,55 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('Start scan'));
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
+        final camera = find.byKey(const ValueKey('request-camera'));
+        if (size == const Size(320, 568) && scale == 2) {
+          // The compact camera-first layout must expose the complete preview
+          // before any scrolling, while keeping cancellation available.
+          final cameraRect = tester.getRect(camera);
+          expect(cameraRect.left, greaterThanOrEqualTo(0));
+          expect(cameraRect.top, greaterThanOrEqualTo(0));
+          expect(cameraRect.right, lessThanOrEqualTo(size.width));
+          expect(cameraRect.bottom, lessThanOrEqualTo(size.height));
+          expect(cameraRect.height, greaterThan(0));
+          expect(camera.hitTestable(), findsOneWidget);
+          final cancel = find.byKey(const ValueKey('request-cancel-scan-dock'));
+          expect(find.text('Cancel scan').hitTestable(), findsOneWidget);
+          expect(
+            cameraRect.bottom,
+            lessThanOrEqualTo(tester.getRect(cancel).top),
+          );
+          final dockRect = tester.getRect(cancel);
+          await captureDesignSurface(
+            tester,
+            boundaryKey: key,
+            scenario: 'ordinary-scan-initial',
+            viewport: (
+              name: '320-short-200-light',
+              size: size,
+              textScale: scale,
+              brightness: brightness,
+            ),
+            primaryControls: ['Cancel scan'],
+            evidence: {
+              'initialViewport': true,
+              'scrollPerformedBeforeCapture': false,
+              'cameraRect': {
+                'left': cameraRect.left,
+                'top': cameraRect.top,
+                'right': cameraRect.right,
+                'bottom': cameraRect.bottom,
+              },
+              'cancelDockRect': {
+                'top': dockRect.top,
+                'bottom': dockRect.bottom,
+              },
+              'cameraInput': 'test-only solid preview; no sensor execution',
+            },
+          );
+        } else {
+          await tester.scrollUntilVisible(camera, 120);
+        }
+        expect(camera, findsOneWidget);
         expect(service.starts, hasLength(1));
         final id = service.starts.single;
         final handle = RecordingReviewScanService.session(id, 1).handle;
@@ -337,7 +390,7 @@ void main() {
         expect(qrRect.top, greaterThanOrEqualTo(qrViewport.top));
         expect(qrRect.bottom, lessThanOrEqualTo(qrViewport.bottom));
         final responseInstruction = find.text(
-          'Scan with Vizor. Keep this screen open until Vizor has received every part.',
+          'Scan it with your wallet app. Keep this screen open until the app has received every part.',
         );
         if (responseInstruction.evaluate().isNotEmpty) {
           expect(
@@ -346,12 +399,14 @@ void main() {
           );
         } else {
           await tester.scrollUntilVisible(responseInstruction, 180);
+          await tester.ensureVisible(responseInstruction);
+          await tester.pumpAndSettle();
           expect(responseInstruction.hitTestable(), findsOneWidget);
         }
         expect(
           scale == 1.0
-              ? find.text('Vizor scanned it').hitTestable()
-              : find.text('Vizor scanned it', skipOffstage: false),
+              ? find.text('My wallet scanned it').hitTestable()
+              : find.text('My wallet scanned it', skipOffstage: false),
           findsOneWidget,
         );
         expect(
@@ -361,7 +416,10 @@ void main() {
           ),
           findsOneWidget,
         );
-        await Scrollable.ensureVisible(tester.element(qrPlate), alignment: .3);
+        await Scrollable.ensureVisible(
+          tester.element(find.byType(QrFramePlayer, skipOffstage: false)),
+          alignment: .3,
+        );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         await tester.runAsync(() async {
@@ -377,10 +435,10 @@ void main() {
         service.onAcknowledge = (_) async {
           expect(find.byType(QrFramePlayer), findsNothing);
         };
-        await tester.scrollUntilVisible(find.text('Vizor scanned it'), 220);
-        await tester.ensureVisible(find.text('Vizor scanned it'));
+        await tester.scrollUntilVisible(find.text('My wallet scanned it'), 220);
+        await tester.ensureVisible(find.text('My wallet scanned it'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Vizor scanned it'));
+        await tester.tap(find.text('My wallet scanned it'));
         await tester.pumpAndSettle();
         expect(service.cancellations, [id, signedId]);
         expect(service.acknowledgements, [id, signedId]);
@@ -422,6 +480,217 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'scan names its direction, caps progress below full and docks Cancel scan',
+    (tester) async {
+      final (controller, service) = await _pumpRequestScreen(tester);
+      await controller.start();
+      await tester.pump();
+      final id = controller.operationId!;
+      final handle = controller.scanHandle!;
+
+      final direction = find.byType(HazeDirectionLabel);
+      expect(direction, findsOneWidget);
+      expect(
+        tester.widget<HazeDirectionLabel>(direction).direction,
+        HazeDirection.fromWalletApp,
+      );
+      expect(find.bySemanticsLabel('From your wallet app'), findsOneWidget);
+      final heading = find.text('Scan the request shown in your wallet app');
+      expect(
+        tester.widget<Text>(heading).style,
+        Theme.of(tester.element(heading)).textTheme.titleLarge,
+      );
+      expect(
+        tester.getRect(direction).bottom,
+        lessThanOrEqualTo(tester.getRect(heading).top),
+      );
+      expect(
+        tester.getRect(direction).left,
+        closeTo(tester.getRect(heading).left, 0.5),
+      );
+
+      expect(find.text('Receiving request…'), findsOneWidget);
+      // Speech keeps the exact frame counts with the bar's label and value.
+      SemanticsNode progressNode() => tester.getSemantics(
+        find.byKey(const ValueKey('request-scan-progress')),
+      );
+      expect(progressNode().label, 'Waiting for QR frames…\nReceiving request');
+      expect(progressNode().value, '0%');
+      HazeProgressBar bar() =>
+          tester.widget<HazeProgressBar>(find.byType(HazeProgressBar));
+      expect(bar().label, 'Receiving request');
+      expect(bar().value, 0);
+      expect(
+        tester.getRect(find.byType(HazeProgressBar)).top,
+        greaterThan(tester.getRect(find.text('Receiving request…')).bottom),
+      );
+
+      Future<void> progress(int unique, int expected) async {
+        controller.acceptCameraResult(id, handle, {
+          'ok': true,
+          'handle': handle,
+          'status': 'incomplete',
+          'uniqueFragments': unique,
+          'expectedFragments': expected,
+        });
+        await tester.pump();
+      }
+
+      await progress(2, 4);
+      expect(bar().value, 0.5);
+      expect(
+        progressNode().label,
+        '2 unique frames · 4 source parts\nReceiving request',
+      );
+      expect(progressNode().value, '50%');
+
+      // Every source part counted, but the request is not complete yet.
+      await progress(4, 4);
+      expect(controller.phase, RequestPhase.scanning);
+      expect(controller.scanHandle, handle);
+      expect(bar().value, 0.95);
+      expect(progressNode().value, '95%');
+      expect(
+        progressNode().label,
+        '4 unique frames · 4 source parts\nReceiving request',
+      );
+      await progress(6, 4);
+      expect(bar().value, 0.95);
+      expect(progressNode().value, '95%');
+      expect(
+        progressNode().label,
+        '6 unique frames · 4 source parts\nReceiving request',
+      );
+
+      final cancel = find.text('Cancel scan');
+      expect(cancel, findsOneWidget);
+      expect(
+        find.ancestor(
+          of: cancel,
+          matching: find.byKey(const ValueKey('request-cancel-scan-dock')),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.ancestor(of: cancel, matching: find.byType(HazeActionDock)),
+        findsOneWidget,
+      );
+      expect(
+        find.ancestor(of: cancel, matching: find.byType(Scrollable)),
+        findsNothing,
+      );
+      expect(cancel.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(cancel);
+      await tester.pumpAndSettle();
+      expect(controller.scanHandle, isNull);
+      expect(controller.hasOwner, isFalse);
+      expect(service.cancellations, [id]);
+      expect(find.text('Cancel scan'), findsNothing);
+      expect(find.text('Start scan'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+    },
+  );
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('signed response names its direction under the QR at $scale', (
+      tester,
+    ) async {
+      final (controller, _) = await _pumpRequestScreen(
+        tester,
+        textScale: scale,
+      );
+      await controller.start();
+      final handle = controller.scanHandle!;
+      controller.acceptCameraResult(
+        controller.operationId!,
+        handle,
+        requestReviewFixture(handle),
+      );
+      await controller.approve();
+      await tester.pumpAndSettle();
+      expect(controller.response, isNotNull);
+
+      final direction = find.byType(HazeDirectionLabel);
+      expect(direction, findsOneWidget);
+      expect(
+        tester.widget<HazeDirectionLabel>(direction).direction,
+        HazeDirection.toWalletApp,
+      );
+      expect(find.bySemanticsLabel('To your wallet app'), findsOneWidget);
+      final qrPlate = find.descendant(
+        of: find.byType(QrFramePlayer),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is CustomPaint && widget.painter is QrMatrixPainter,
+        ),
+      );
+      final heading = find.text(
+        'Return this to your wallet app',
+        skipOffstage: false,
+      );
+      final label = tester.getRect(direction);
+      expect(label.top, greaterThanOrEqualTo(tester.getRect(qrPlate).bottom));
+      expect(label.bottom, lessThanOrEqualTo(tester.getRect(heading).top));
+      expect(
+        tester.getRect(find.byType(QrFramePlayer)).overlaps(label),
+        isFalse,
+      );
+      expect(tester.getRect(qrPlate).width, tester.getRect(qrPlate).height);
+
+      // Large text keeps the acknowledgement alone in the dock.
+      final acknowledge = find.text('My wallet scanned it');
+      final discard = find.text('Discard response', skipOffstage: false);
+      expect(
+        find.ancestor(of: acknowledge, matching: find.byType(HazeActionDock)),
+        scale == 2.0 ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.ancestor(of: discard, matching: find.byType(Scrollable)),
+        scale == 2.0 ? findsOneWidget : findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+    });
+  }
+}
+
+Future<(RequestController, RecordingReviewScanService)> _pumpRequestScreen(
+  WidgetTester tester, {
+  double textScale = 1,
+}) async {
+  tester.view.physicalSize = const Size(390, 844);
+  tester.view.devicePixelRatio = 1;
+  tester.platformDispatcher.textScaleFactorTestValue = textScale;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  final service = RecordingReviewScanService();
+  addTearDown(service.privacy.close);
+  final controller = RequestController(
+    service,
+    camera: RequestCamera(),
+    waitForHiddenFrame: Future<void>.value,
+  );
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: buildAppTheme(Brightness.light),
+      home: RequestScreen(
+        controller: controller,
+        onExit: Future<void>.value,
+        cameraBuilder: (_, _) => const ColoredBox(
+          key: ValueKey('request-camera'),
+          color: Colors.black,
+        ),
+      ),
+    ),
+  );
+  return (controller, service);
 }
 
 Finder _chunked(String value) => find.byWidgetPredicate(

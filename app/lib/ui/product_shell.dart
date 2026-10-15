@@ -364,40 +364,12 @@ class ProtectionScreen extends StatelessWidget {
                       body: 'Vault setup needs an observed native protection profile on this phone.',
                     )
                   else
-                    _RecoveryControls(
-                      controller: controller,
-                      setupMode: setupMode,
-                    ),
-                  const SizedBox(height: 20),
-                  ExpansionTile(
-                    tilePadding: EdgeInsets.zero,
-                    title: const Text('Device observation'),
-                    children: [_CapabilityReport(assessment: result)],
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                if (capability != null) ...[
-                  TextButton.icon(
-                    onPressed: controller.busy
-                        ? null
-                        : controller.runCapabilityProbe,
-                    icon: const Icon(Icons.refresh),
-                    label: const Text('Check again'),
-                  ),
-                  const SizedBox(height: 12),
-                  if (controller.recoveryProfiles.isNotEmpty)
-                    OutlinedButton(
-                      onPressed: controller.busy
-                          ? null
-                          : controller.openLimitedShell,
-                      child: const Text('Open limited preview'),
-                    ),
-                  const SizedBox(height: 10),
-                  Text(
-                    'The preview contains no active vault and cannot sign.',
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: context.secondaryText),
+                    _RecoveryControls(controller: controller),
+                  const SizedBox(height: 28),
+                  _ProtectionOptions(
+                    controller: controller,
+                    setupMode: setupMode,
+                    assessment: result,
                   ),
                 ],
               ],
@@ -447,9 +419,8 @@ class ProtectionScreen extends StatelessWidget {
 }
 
 class _RecoveryControls extends StatelessWidget {
-  const _RecoveryControls({required this.controller, required this.setupMode});
+  const _RecoveryControls({required this.controller});
   final AppController controller;
-  final RecoveryMode setupMode;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -479,27 +450,127 @@ class _RecoveryControls extends StatelessWidget {
         style: Theme.of(context).textTheme.bodySmall
             ?.copyWith(color: context.secondaryText),
       ),
-      const SizedBox(height: 20),
-      TextButton(
-        onPressed: controller.canAttemptRecovery
-            ? () => controller.launchRecovery(
-                setupMode == RecoveryMode.create
-                    ? RecoveryMode.restore
-                    : RecoveryMode.create,
-              )
-            : null,
-        child: Text(
-          setupMode == RecoveryMode.create
-              ? 'Use a recovery phrase instead'
-              : 'Create a new wallet instead',
-        ),
-      ),
       if (controller.recoveryMessage case final message?) ...[
         const SizedBox(height: 16),
         Text(message, style: Theme.of(context).textTheme.bodyMedium),
       ],
     ],
   );
+}
+
+/// Every secondary protection action as one grouped list, so the docked
+/// create or restore action reads as the single next step.
+class _ProtectionOptions extends StatelessWidget {
+  const _ProtectionOptions({
+    required this.controller,
+    required this.setupMode,
+    required this.assessment,
+  });
+
+  final AppController controller;
+  final RecoveryMode setupMode;
+  final CapabilityAssessment assessment;
+
+  static const _previewCaption =
+      'The preview contains no active vault and cannot sign.';
+
+  @override
+  Widget build(BuildContext context) {
+    final hasProfiles = controller.recoveryProfiles.isNotEmpty;
+    final rows = <Widget>[
+      if (hasProfiles)
+        _ActionRow(
+          title: setupMode == RecoveryMode.create
+              ? 'Use a recovery phrase instead'
+              : 'Create a new wallet instead',
+          minTileHeight: 48,
+          verticalPadding: 4,
+          onTap: controller.canAttemptRecovery
+              ? () => controller.launchRecovery(
+                  setupMode == RecoveryMode.create
+                      ? RecoveryMode.restore
+                      : RecoveryMode.create,
+                )
+              : null,
+        ),
+      _ActionRow(
+        title: 'Check protection again',
+        trailingIcon: Icons.refresh,
+        minTileHeight: 48,
+        verticalPadding: 4,
+        onTap: controller.busy ? null : controller.runCapabilityProbe,
+      ),
+      if (hasProfiles)
+        _ActionRow(
+          title: 'Open limited preview',
+          detail: _previewCaption,
+          minTileHeight: 48,
+          verticalPadding: 4,
+          onTap: controller.busy ? null : controller.openLimitedShell,
+        ),
+      _ObservationRow(assessment: assessment),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Other options', style: Theme.of(context).textTheme.labelMedium),
+        const SizedBox(height: 10),
+        HazeSurface(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (index, row) in rows.indexed) ...[
+                if (index > 0) const Divider(height: 1),
+                row,
+              ],
+            ],
+          ),
+        ),
+        // Without a protection profile the preview is the docked action; its
+        // limit stays stated next to the group.
+        if (!hasProfiles) ...[
+          const SizedBox(height: 10),
+          Text(
+            _previewCaption,
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: context.secondaryText),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// The device observation as an expandable row of the options group.
+class _ObservationRow extends StatelessWidget {
+  const _ObservationRow({required this.assessment});
+
+  final CapabilityAssessment assessment;
+
+  @override
+  Widget build(BuildContext context) {
+    final tile = ExpansionTile(
+      tilePadding: const EdgeInsets.symmetric(vertical: 4),
+      minTileHeight: 48,
+      shape: const Border(),
+      collapsedShape: const Border(),
+      expandedAlignment: AlignmentDirectional.centerStart,
+      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+      childrenPadding: const EdgeInsets.only(bottom: 16),
+      title: Text(
+        'Device observation',
+        style: Theme.of(context).textTheme.titleMedium,
+      ),
+      children: [_CapabilityReport(assessment: assessment, framed: false)],
+    );
+    if (!_ActionRow.largeText(context)) return tile;
+    // Match the action rows: the expand mark stays on the title's first line.
+    return ListTileTheme.merge(
+      titleAlignment: ListTileTitleAlignment.top,
+      child: tile,
+    );
+  }
 }
 
 AppSection _parentSection(AppSection section) =>
@@ -646,7 +717,7 @@ class HomeScreen extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              'Scan a payment request from Vizor.',
+              'Scan a payment request from your wallet app.',
               style: Theme.of(context).textTheme.bodyLarge,
             ),
             const SizedBox(height: 24),
@@ -664,8 +735,8 @@ class HomeScreen extends StatelessWidget {
           children: [
             _ActionRow(
               icon: Icons.qr_code_2,
-              title: 'Show account QR',
-              detail: 'Connect this account to Vizor',
+              title: 'Connect a wallet app',
+              detail: 'Your wallet app scans this account’s QR',
               onTap: controller.busy ? null : controller.openAccountReveal,
             ),
             const Divider(height: 1),
@@ -1049,7 +1120,7 @@ class SettingsScreen extends StatelessWidget {
           const SizedBox(height: 10),
           for (final (index, (label, value)) in const [
             ('Network', 'Zcash testnet'),
-            ('Connection', 'Vizor · QR only'),
+            ('Connection', 'QR only'),
             ('Signing profile', 'Ordinary testnet signing'),
           ].indexed) ...[
             if (index > 0) const Divider(height: 1),
@@ -1156,8 +1227,19 @@ class _StatusLead extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Icon(icon, size: 42, color: context.secondaryText),
-      const SizedBox(height: 22),
+      // The same bordered tile as TaskHeading: this is a task page, not a
+      // fault status.
+      Container(
+        key: const ValueKey('protection-heading-mark'),
+        width: 48,
+        height: 48,
+        decoration: BoxDecoration(
+          border: Border.all(color: Theme.of(context).colorScheme.outline),
+          borderRadius: BorderRadius.circular(HazeRadii.control),
+        ),
+        child: Icon(icon, size: 22, color: context.secondaryText),
+      ),
+      const SizedBox(height: 24),
       Text(eyebrow, style: Theme.of(context).textTheme.labelMedium),
       const SizedBox(height: 8),
       Text(title, style: Theme.of(context).textTheme.headlineMedium),
@@ -1168,66 +1250,72 @@ class _StatusLead extends StatelessWidget {
 }
 
 class _CapabilityReport extends StatelessWidget {
-  const _CapabilityReport({required this.assessment});
+  const _CapabilityReport({required this.assessment, this.framed = true});
 
   final CapabilityAssessment assessment;
 
+  /// False inside a surface that already groups the report.
+  final bool framed;
+
   @override
-  Widget build(BuildContext context) => HazeSurface(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            const Icon(Icons.phonelink_lock_outlined, size: 20),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                assessment.platformLabel,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
+  Widget build(BuildContext context) {
+    final report = _content(context);
+    return framed ? HazeSurface(child: report) : report;
+  }
+
+  Widget _content(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Row(
+        children: [
+          const Icon(Icons.phonelink_lock_outlined, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              assessment.platformLabel,
+              style: Theme.of(context).textTheme.titleMedium,
             ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Text(
-          assessment.physicalValidation
-              ? 'Physically checked'
-              : 'Software observation',
-          style: Theme.of(context).textTheme.labelMedium,
-        ),
-        if (assessment.profiles.isNotEmpty) ...[
-          const Divider(height: 30),
-          for (final profile in assessment.profiles) ...[
-            Text(profile.name, style: Theme.of(context).textTheme.labelLarge),
+          ),
+        ],
+      ),
+      const SizedBox(height: 6),
+      Text(
+        assessment.physicalValidation
+            ? 'Physically checked'
+            : 'Software observation',
+        style: Theme.of(context).textTheme.labelMedium,
+      ),
+      if (assessment.profiles.isNotEmpty) ...[
+        const Divider(height: 30),
+        for (final profile in assessment.profiles) ...[
+          Text(profile.name, style: Theme.of(context).textTheme.labelLarge),
+          const SizedBox(height: 4),
+          Text(
+            profile.statusLabel,
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            profile.reason,
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: context.secondaryText),
+          ),
+          if (profile.securityLevel case final level?) ...[
             const SizedBox(height: 4),
             Text(
-              profile.statusLabel,
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              profile.reason,
+              'Reported level: ${level.replaceAll('_', ' ')} · hardware authentication: ${profile.hardwareAuthentication == true ? 'yes' : 'no'}',
               style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(color: context.secondaryText),
             ),
-            if (profile.securityLevel case final level?) ...[
-              const SizedBox(height: 4),
-              Text(
-                'Reported level: ${level.replaceAll('_', ' ')} · hardware authentication: ${profile.hardwareAuthentication == true ? 'yes' : 'no'}',
-                style: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(color: context.secondaryText),
-              ),
-            ],
-            const SizedBox(height: 14),
           ],
-        ],
-        for (final detail in assessment.details) ...[
-          Text('• $detail', style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(height: 6),
+          const SizedBox(height: 14),
         ],
       ],
-    ),
+      for (final detail in assessment.details) ...[
+        Text('• $detail', style: Theme.of(context).textTheme.bodySmall),
+        const SizedBox(height: 6),
+      ],
+    ],
   );
 }
 
@@ -1258,28 +1346,62 @@ class _UnavailableNotice extends StatelessWidget {
 
 class _ActionRow extends StatelessWidget {
   const _ActionRow({
-    required this.icon,
     required this.title,
-    required this.detail,
     required this.onTap,
+    this.icon,
+    this.detail,
+    this.trailingIcon = Icons.chevron_right,
+    this.minTileHeight = 72,
+    this.verticalPadding = 12,
   });
 
-  final IconData icon;
+  final IconData? icon;
   final String title;
-  final String detail;
+  final String? detail;
+  final IconData trailingIcon;
+  final double minTileHeight;
+  final double verticalPadding;
   final VoidCallback? onTap;
 
+  /// The large-text threshold shared with fact rows and the account line.
+  static bool largeText(BuildContext context) =>
+      MediaQuery.textScalerOf(context).scale(14) >= 21;
+
   @override
-  Widget build(BuildContext context) => ListTile(
-    contentPadding: const EdgeInsets.symmetric(vertical: 12),
-    minTileHeight: 72,
-    leading: Icon(icon),
-    title: Text(title, style: Theme.of(context).textTheme.titleMedium),
-    subtitle: Text(detail),
-    trailing: const Icon(Icons.chevron_right),
-    enabled: onTap != null,
-    onTap: onTap,
-  );
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final titleStyle = text.titleMedium!;
+    final large = largeText(context);
+    Widget trailing = Icon(trailingIcon, size: HazeSizing.icon);
+    if (large) {
+      // Rows wrap at large text: the leading glyph yields its width to the
+      // title, and the trailing mark centres on the title's first line.
+      final firstLine =
+          MediaQuery.textScalerOf(context).scale(titleStyle.fontSize!) *
+          titleStyle.height!;
+      final top = (firstLine - HazeSizing.icon) / 2;
+      trailing = Padding(
+        padding: EdgeInsets.only(top: top > 0 ? top : 0),
+        child: trailing,
+      );
+    }
+    return ListTile(
+      contentPadding: EdgeInsets.symmetric(vertical: verticalPadding),
+      minTileHeight: minTileHeight,
+      titleAlignment: large ? ListTileTitleAlignment.top : null,
+      leading: icon == null || large ? null : Icon(icon),
+      title: Text(title, style: titleStyle),
+      subtitle: detail == null
+          ? null
+          : Text(
+              detail!,
+              style: text.bodyMedium?.copyWith(color: context.secondaryText),
+            ),
+      trailing: trailing,
+      enabled: onTap != null,
+      onTap: onTap,
+    );
+  }
 }
 
 /// A quiet destructive entry whose label aligns with the page inset.

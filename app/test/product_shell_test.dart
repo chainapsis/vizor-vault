@@ -9,6 +9,7 @@ import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/main.dart';
 import 'package:seal/ui/action_dock.dart';
+import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/haze_components.dart';
 import 'package:seal/ui/seal_controller.dart';
 import 'package:seal/ui/product_shell.dart';
@@ -252,7 +253,7 @@ void main() {
 
       expect(find.text('Set up your signer.'), findsOneWidget);
       expect(find.text('Scan request'), findsNothing);
-      expect(find.text('Show account QR'), findsNothing);
+      expect(find.text('Connect a wallet app'), findsNothing);
       expect(find.text('Open synthetic review'), findsNothing);
       expect(find.text('Set up your signer.'), findsOneWidget);
       expect(controller.review, isNull);
@@ -289,8 +290,188 @@ void main() {
       findsOneWidget,
     );
     expect(controller.capability!.recoveryProfiles, isEmpty);
+    // Without a profile only the re-check and the observation stay grouped;
+    // the preview is the docked action and keeps its stated limit.
+    expect(find.text('Use a recovery phrase instead'), findsNothing);
+    expect(find.text('Check protection again'), findsOneWidget);
+    expect(find.text('Device observation'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(HazeActionDock),
+        matching: find.text('Open limited preview'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Open limited preview'), findsOneWidget);
+    expect(
+      find.text('The preview contains no active vault and cannot sign.'),
+      findsOneWidget,
+    );
     await controller.cancel();
   });
+
+  testWidgets('unobserved protection shows its task mark in a tile', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = _controller(ProductNative());
+    addTearDown(() async {
+      await controller.cancel();
+      controller.dispose();
+    });
+    await tester.pumpWidget(
+      SealApp(controller: controller, vaultService: MemoryVaultService()),
+    );
+    await _reachProtection(tester);
+
+    expect(find.text('Check this phone before continuing'), findsOneWidget);
+    final mark = find.byKey(const ValueKey('protection-heading-mark'));
+    expect(tester.getSize(mark), const Size(48, 48));
+    final decoration =
+        tester.widget<Container>(mark).decoration! as BoxDecoration;
+    expect(decoration.border, isNotNull);
+    expect(decoration.borderRadius, BorderRadius.circular(14));
+    expect(
+      find.descendant(of: mark, matching: find.byIcon(Icons.shield_outlined)),
+      findsOneWidget,
+    );
+    expect(find.text('Other options'), findsNothing);
+    expect(find.text('Check protection again'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final restoring in [false, true]) {
+    testWidgets(
+      'groups secondary protection options for ${restoring ? 'restore' : 'create'}',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final controller = _controller(ProductNative());
+        addTearDown(() async {
+          await controller.cancel();
+          controller.dispose();
+        });
+        await tester.pumpWidget(
+          SealApp(controller: controller, vaultService: MemoryVaultService()),
+        );
+        await _reachProtection(tester, restoring: restoring);
+        await tester.tap(find.text('Inspect protection'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Protected storage available'), findsOneWidget);
+        final mark = find.byKey(const ValueKey('protection-heading-mark'));
+        expect(tester.getSize(mark), const Size(48, 48));
+        expect(find.text('StrongBox'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(HazeActionDock),
+            matching: find.text(restoring ? 'Restore wallet' : 'Create wallet'),
+          ),
+          findsOneWidget,
+        );
+        final body = find.byType(ProtectionScreen);
+        expect(
+          find.descendant(of: body, matching: find.byType(OutlinedButton)),
+          findsNothing,
+        );
+        expect(
+          find.descendant(of: body, matching: find.byType(TextButton)),
+          findsNothing,
+        );
+        expect(find.text('Check again'), findsNothing);
+
+        final titles = [
+          restoring
+              ? 'Create a new wallet instead'
+              : 'Use a recovery phrase instead',
+          'Check protection again',
+          'Open limited preview',
+          'Device observation',
+        ];
+        await tester.scrollUntilVisible(
+          find.text('Device observation').hitTestable(),
+          200,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Other options'), findsOneWidget);
+        final group = find.ancestor(
+          of: find.text(titles.first),
+          matching: find.byType(HazeSurface),
+        );
+        expect(group, findsOneWidget);
+        final contentLeft = tester
+            .getRect(
+              find.descendant(of: group, matching: find.byType(Column)).first,
+            )
+            .left;
+        for (final title in titles) {
+          final label = find.text(title);
+          expect(
+            tester.element(
+              find.ancestor(of: label, matching: find.byType(HazeSurface)),
+            ),
+            same(tester.element(group)),
+            reason: title,
+          );
+          final row = find.ancestor(of: label, matching: find.byType(ListTile));
+          expect(
+            tester.getSize(row.first).height,
+            greaterThanOrEqualTo(48),
+            reason: title,
+          );
+          expect(
+            tester.getRect(label).left,
+            closeTo(contentLeft, 0.5),
+            reason: title,
+          );
+          // The ExpansionTile header keeps its own disclosure semantics.
+          if (title != 'Device observation') {
+            expect(
+              tester.getSemantics(label),
+              isSemantics(
+                isButton: true,
+                isEnabled: true,
+                hasTapAction: true,
+              ),
+              reason: title,
+            );
+          }
+        }
+        expect(
+          find.descendant(
+            of: find.ancestor(
+              of: find.text('Check protection again'),
+              matching: find.byType(ListTile),
+            ),
+            matching: find.byIcon(Icons.refresh),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.text('The preview contains no active vault and cannot sign.'),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.text('Device observation'));
+        await tester.pumpAndSettle();
+        final report = find.byIcon(Icons.phonelink_lock_outlined);
+        await tester.scrollUntilVisible(report.hitTestable(), 120);
+        expect(
+          tester.element(
+            find.ancestor(of: report, matching: find.byType(HazeSurface)),
+          ),
+          same(tester.element(group)),
+        );
+        expect(tester.getRect(report).left, closeTo(contentLeft, 0.5));
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets('setup and limited preview preserve their back path', (
     tester,
@@ -424,7 +605,10 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('Scan a payment request from Vizor.'), findsOneWidget);
+    expect(
+      find.text('Scan a payment request from your wallet app.'),
+      findsOneWidget,
+    );
     expect(find.text('Scan request'), findsOneWidget);
     expect(find.text('Keys stay on this phone'), findsNothing);
     expect(find.text('Zcash\u00A0testnet'), findsOneWidget);
@@ -465,7 +649,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('App information'), findsOneWidget);
     expect(find.text('Connection'), findsOneWidget);
-    expect(find.text('Vizor · QR only'), findsOneWidget);
+    expect(find.text('QR only'), findsOneWidget);
     expect(find.text('Signing profile'), findsOneWidget);
     expect(find.text('Vault status'), findsNothing);
     expect(find.text('Protection'), findsNothing);
@@ -555,6 +739,69 @@ void main() {
       180,
     );
     expect(find.textContaining('Keep the OS current'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Security rows drop leading icons at large text', (tester) async {
+    tester.view.physicalSize = const Size(320, 740);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final signer = _controller(ProductNative());
+    addTearDown(signer.dispose);
+    await tester.pumpWidget(
+      SealApp(
+        controller: signer,
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: RecoveryProfile.androidStrongBox.wireId,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Security'));
+    await tester.pumpAndSettle();
+
+    final title = find.text('View recovery words');
+    await tester.scrollUntilVisible(title.hitTestable(), 160);
+    await tester.pumpAndSettle();
+    // Rows are built lazily; check the icons once both rows are laid out.
+    await tester.ensureVisible(find.text('My recovery words may be exposed'));
+    await tester.pumpAndSettle();
+    final security = find.byType(SecurityScreen);
+    for (final icon in [Icons.key_outlined, Icons.warning_amber_outlined]) {
+      expect(
+        find.descendant(of: security, matching: find.byIcon(icon)),
+        findsNothing,
+      );
+    }
+    await tester.ensureVisible(title);
+    await tester.pumpAndSettle();
+    final titleRect = tester.getRect(title);
+    final firstLine = 16 * 2 * 1.3;
+    final chevron = tester.getRect(
+      find.descendant(
+        of: find.ancestor(of: title, matching: find.byType(ListTile)),
+        matching: find.byIcon(Icons.chevron_right),
+      ),
+    );
+    expect(chevron.top, greaterThanOrEqualTo(titleRect.top - 0.5));
+    expect(chevron.bottom, lessThanOrEqualTo(titleRect.top + firstLine + 0.5));
+    final card = find.ancestor(of: title, matching: find.byType(HazeSurface));
+    final contentLeft = tester
+        .getRect(find.descendant(of: card, matching: find.byType(Column)).first)
+        .left;
+    expect(titleRect.left, closeTo(contentLeft, 0.5));
+    final titleStyle = tester.widget<Text>(title).style!;
+    final detailStyle = tester
+        .widget<Text>(find.text('Compare with your paper backup'))
+        .style!;
+    expect(detailStyle.color, tester.element(title).secondaryText);
+    expect(detailStyle.fontSize, lessThan(titleStyle.fontSize!));
     expect(tester.takeException(), isNull);
   });
 
@@ -713,6 +960,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         find.widgetWithText(HazeNotice, 'Physical validation pending'),
+        findsOneWidget,
+      );
+      // Ordinary text keeps the leading row icons.
+      expect(
+        find.descendant(
+          of: find.byType(SecurityScreen),
+          matching: find.byIcon(Icons.key_outlined),
+        ),
         findsOneWidget,
       );
       final remove = find.text('Remove wallet from this phone');

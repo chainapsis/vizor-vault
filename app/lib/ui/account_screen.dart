@@ -47,7 +47,7 @@ class AccountScreen extends StatelessWidget {
                     HazeNotice(
                       tone: HazeNoticeTone.caution,
                       icon: Icons.visibility_outlined,
-                      title: 'Vizor can see this account’s activity, amounts and memos. It cannot spend funds. Anyone who copies this viewing key keeps the same access.',
+                      title: 'The wallet app that scans this code can see this account’s activity, amounts and memos. It cannot spend funds. Anyone who copies this viewing key keeps the same access.',
                       titleStyle: Theme.of(context).textTheme.bodyMedium,
                     ),
                     SizedBox(height: compactConsent ? 16 : 28),
@@ -59,8 +59,13 @@ class AccountScreen extends StatelessWidget {
                     ),
                     SizedBox(height: compactConsent ? 16 : 28),
                     const _AccountAside(
+                      icon: Icons.info_outline,
+                      text: 'In your wallet app, choose to connect Vizor Vault, then scan this code.',
+                    ),
+                    const SizedBox(height: 12),
+                    const _AccountAside(
                       icon: Icons.visibility_outlined,
-                      text: 'Show the code only to Vizor on your own device, where no one else can see or photograph it.',
+                      text: 'Show the code only to your own wallet app, on a device where no one else can see or photograph it.',
                     ),
                     if (controller.accountMessage case final message?) ...[
                       const SizedBox(height: 16),
@@ -83,8 +88,10 @@ class AccountScreen extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 20),
+                    const HazeDirectionLabel(HazeDirection.toWalletApp),
+                    const SizedBox(height: 8),
                     Text(
-                      'Scan with Vizor',
+                      'Scan with your wallet app',
                       style: Theme.of(context).textTheme.headlineMedium,
                     ),
                     const SizedBox(height: 8),
@@ -96,7 +103,7 @@ class AccountScreen extends StatelessWidget {
                     const SizedBox(height: 12),
                     const _AccountAside(
                       icon: Icons.info_outline,
-                      text: 'This signer cannot determine the wallet birthday. Choose it in Vizor before scanning history.',
+                      text: 'This signer cannot determine the wallet birthday. Choose it in your wallet app before it scans history.',
                     ),
                     const SizedBox(height: 12),
                     ExpansionTile(
@@ -117,7 +124,7 @@ class AccountScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 24),
                     Text(
-                      'Verify Account\u00A00 in Vizor before hiding this QR. Hiding it clears this screen but cannot revoke a copied viewing key.',
+                      'Check that Account\u00A00 appears in your wallet app before hiding this QR. Hiding it clears this screen but cannot revoke a copied viewing key.',
                       style: Theme.of(context).textTheme.bodySmall
                           ?.copyWith(color: context.secondaryText),
                     ),

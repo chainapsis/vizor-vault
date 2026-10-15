@@ -89,6 +89,22 @@ class _RequestScreenState extends State<RequestScreen> {
     TransactionReview review => PaymentReview(review: review),
   };
 
+  /// The live camera preview, sized to what the body can show (at most 300).
+  Widget _scanCamera(String handle, String id, double extent) => SizedBox(
+    height: extent,
+    child:
+        widget.cameraBuilder?.call(
+          handle,
+          (result) => widget.controller.acceptCameraResult(id, handle, result),
+        ) ??
+        QrCamera(
+          key: ValueKey(handle),
+          handle: handle,
+          onResult: (result) =>
+              widget.controller.acceptCameraResult(id, handle, result),
+        ),
+  );
+
   List<Widget> _responseChildren({
     required ReviewedOperation review,
     required SigningResponseDisplay response,
@@ -106,14 +122,16 @@ class _RequestScreenState extends State<RequestScreen> {
         ),
       ),
     ),
-    const SizedBox(height: 20),
+    const SizedBox(height: HazeSpacing.md),
+    const HazeDirectionLabel(HazeDirection.toWalletApp),
+    const SizedBox(height: HazeSpacing.xs),
     Text(
-      'Return this to Vizor',
+      'Return this to your wallet app',
       style: Theme.of(context).textTheme.titleMedium,
     ),
     const SizedBox(height: 8),
     const Text(
-      'Scan with Vizor. Keep this screen open until Vizor has received every part.',
+      'Scan it with your wallet app. Keep this screen open until the app has received every part.',
     ),
     const SizedBox(height: 12),
     HazeScopeLine(
@@ -149,7 +167,7 @@ class _RequestScreenState extends State<RequestScreen> {
     const Padding(
       padding: EdgeInsets.only(top: 8, bottom: 12),
       child: Text(
-        'Hiding this QR does not erase a response already copied to Vizor. Check Vizor before you sign again.',
+        'Hiding this QR does not erase a response already copied to your wallet app. Check that app before you sign again.',
       ),
     ),
   ];
@@ -196,6 +214,7 @@ class _RequestScreenState extends State<RequestScreen> {
       final ordinary =
           review is TransactionReview && !review.isMultipleRecipient;
       final largeText = MediaQuery.textScalerOf(context).scale(14) >= 21;
+      final cameraFirst = usesCompactConsentLayout(context);
       final canDecide =
           review != null && response == null && controller.canApprove;
       final hasResponse = review != null && response != null;
@@ -216,6 +235,10 @@ class _RequestScreenState extends State<RequestScreen> {
           _scrollController.jumpTo(0);
         });
       }
+      final canCancelScan =
+          controller.hasOwner &&
+          controller.phase != RequestPhase.closing &&
+          review == null;
       final inset = HazeSpacing.pageInset(MediaQuery.sizeOf(context).width);
       return Scaffold(
         appBar: hazeAppBar(
@@ -290,11 +313,25 @@ class _RequestScreenState extends State<RequestScreen> {
                         ),
                         const SizedBox(height: 12),
                         const Text(
-                          'You confirmed Vizor scanned the response. Check Vizor for submission and confirmation.',
+                          'You confirmed your wallet app scanned the response. That app submits the payment and shows its confirmation.',
                         ),
                       ] else if (handle != null && id != null) ...[
+                        // Small viewports per unit of text scale put the camera first so
+                        // the preview stays in the first view; it never grows past 300.
+                        if (cameraFirst) ...[
+                          _scanCamera(
+                            handle,
+                            id,
+                            (bodyBounds.maxHeight - (cameraFirst ? 32 : 170))
+                                .clamp(160.0, 300.0)
+                                .toDouble(),
+                          ),
+                          const SizedBox(height: 20),
+                        ],
+                        const HazeDirectionLabel(HazeDirection.fromWalletApp),
+                        const SizedBox(height: HazeSpacing.xs),
                         Text(
-                          'Scan the request shown in Vizor',
+                          'Scan the request shown in your wallet app',
                           style: Theme.of(context).textTheme.titleLarge,
                         ),
                         const SizedBox(height: 10),
@@ -302,30 +339,19 @@ class _RequestScreenState extends State<RequestScreen> {
                           'Keep the full QR in view until this signer has received every part.',
                         ),
                         const SizedBox(height: 20),
-                        SizedBox(
-                          height: 300,
-                          child:
-                              widget.cameraBuilder?.call(
-                                handle,
-                                (result) => controller.acceptCameraResult(
-                                  id,
-                                  handle,
-                                  result,
-                                ),
-                              ) ??
-                              QrCamera(
-                                key: ValueKey(handle),
-                                handle: handle,
-                                onResult: (result) => controller
-                                    .acceptCameraResult(id, handle, result),
-                              ),
-                        ),
+                        if (!cameraFirst) ...[
+                          _scanCamera(
+                            handle,
+                            id,
+                            (bodyBounds.maxHeight - (cameraFirst ? 32 : 170))
+                                .clamp(160.0, 300.0)
+                                .toDouble(),
+                          ),
+                        ],
                         const SizedBox(height: 16),
-                        Text(
-                          controller.expectedFragments == 0
-                              ? 'Waiting for QR frames…'
-                              : '${controller.uniqueFragments} unique frames · ${controller.expectedFragments} source parts',
-                          style: Theme.of(context).textTheme.bodyMedium,
+                        _ScanProgress(
+                          uniqueFragments: controller.uniqueFragments,
+                          expectedFragments: controller.expectedFragments,
                         ),
                       ] else ...[
                         if (controller.message case final message?) ...[
@@ -361,7 +387,7 @@ class _RequestScreenState extends State<RequestScreen> {
                         Text(
                           controller.phase == RequestPhase.authenticating
                               ? 'Confirm the native authentication prompt to open this account. This does not sign a transaction.'
-                              : 'Open a signing request in Vizor, then scan its QR here. Check the full recipient, amount and fee on this phone.',
+                              : 'Create the payment in your wallet app, then scan its request QR here. Check the full recipient, amount and fee on this phone.',
                         ),
                         const SizedBox(height: 24),
                       ],
@@ -427,15 +453,6 @@ class _RequestScreenState extends State<RequestScreen> {
                             onApprove: () => _approveBound(id, review),
                             showAction: false,
                           ),
-                        if (controller.hasOwner &&
-                            controller.phase != RequestPhase.closing &&
-                            review == null) ...[
-                          const SizedBox(height: 12),
-                          OutlinedButton(
-                            onPressed: controller.close,
-                            child: const Text('Cancel scan'),
-                          ),
-                        ],
                       ],
                     ],
                   ),
@@ -461,6 +478,14 @@ class _RequestScreenState extends State<RequestScreen> {
                         ? 'Back to home'
                         : 'Start scan',
                   ),
+                ),
+              )
+            : canCancelScan
+            ? HazeActionDock(
+                key: const ValueKey('request-cancel-scan-dock'),
+                child: OutlinedButton(
+                  onPressed: controller.close,
+                  child: const Text('Cancel scan'),
                 ),
               )
             : canDecide && largeText
@@ -491,7 +516,7 @@ class _RequestScreenState extends State<RequestScreen> {
                 ),
                 child: FilledButton(
                   onPressed: controller.acknowledgeResponse,
-                  child: const Text('Vizor scanned it'),
+                  child: const Text('My wallet scanned it'),
                 ),
               )
             : hasResponse
@@ -504,6 +529,49 @@ class _RequestScreenState extends State<RequestScreen> {
             : null,
       );
     },
+  );
+}
+
+/// Scan progress as one continuous bar. It stops short of full while frames
+/// are still arriving; a complete request moves straight to review. Speech
+/// keeps the exact frame and part counts.
+class _ScanProgress extends StatelessWidget {
+  const _ScanProgress({
+    required this.uniqueFragments,
+    required this.expectedFragments,
+  });
+
+  final int uniqueFragments;
+  final int expectedFragments;
+
+  static const maxWhileScanning = 0.95;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    key: const ValueKey('request-scan-progress'),
+    container: true,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Receiving request…',
+          semanticsLabel: expectedFragments == 0
+              ? 'Waiting for QR frames…'
+              : '$uniqueFragments unique frames · $expectedFragments source parts',
+          style: Theme.of(context).textTheme.bodyMedium,
+        ),
+        const SizedBox(height: HazeSpacing.xs),
+        HazeProgressBar(
+          label: 'Receiving request',
+          value: expectedFragments == 0
+              ? 0
+              : (uniqueFragments / expectedFragments).clamp(
+                  0.0,
+                  maxWhileScanning,
+                ),
+        ),
+      ],
+    ),
   );
 }
 
@@ -599,7 +667,7 @@ class _ResponseDecision extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _DecisionActions(
-          primaryLabel: 'Vizor scanned it',
+          primaryLabel: 'My wallet scanned it',
           onPrimary: onAcknowledge,
           secondaryLabel: 'Discard response',
           onSecondary: onDiscard,
@@ -734,7 +802,7 @@ class _TransactionDetails extends StatelessWidget {
       ),
       const SizedBox(height: 8),
       const Text(
-        'The scan and signing session lasts up to 120 seconds. If it closes, scan a fresh request from Vizor.',
+        'The scan and signing session lasts up to 120 seconds. If it closes, scan a fresh request from your wallet app.',
       ),
       const SizedBox(height: 12),
       ExpansionTile(
@@ -802,7 +870,7 @@ class IndependentBatchPaymentReview extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           const Text(
-            'The scan and signing session lasts up to 120 seconds. If it closes, scan a fresh request from Vizor.',
+            'The scan and signing session lasts up to 120 seconds. If it closes, scan a fresh request from your wallet app.',
           ),
           const SizedBox(height: 12),
           ExpansionTile(
@@ -1073,11 +1141,12 @@ class _ReturnedStatus extends StatelessWidget {
           'The request could not be opened',
           'Keep your recovery backup and retry while active.',
         ),
-    'Signed response unavailable. Check Vizor before starting a new request.': (
-      Icons.error_outline,
-      'Signed response unavailable',
-      'Check Vizor before starting a new request.',
-    ),
+    'Signed response unavailable. Check your wallet app before starting a new request.':
+        (
+          Icons.error_outline,
+          'Signed response unavailable',
+          'Check your wallet app before starting a new request.',
+        ),
     'Camera permission is required. Allow it in settings and retry.': (
       Icons.no_photography_outlined,
       'Camera permission is required',
