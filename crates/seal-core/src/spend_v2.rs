@@ -1482,6 +1482,22 @@ fn analyze_transparent_outputs(
     Ok(result)
 }
 
+fn sapling_owned_scope(
+    fvk: &sapling::zip32::DiversifiableFullViewingKey,
+    recipient: &sapling::PaymentAddress,
+) -> Option<Zip32Scope> {
+    // Compare the exact receiver under each IVK. The pinned DFVK
+    // `decrypt_diversifier` checks its internal index with the external IVK.
+    let diversifier = *recipient.diversifier();
+    if fvk.diversified_address(diversifier).as_ref() == Some(recipient) {
+        Some(Zip32Scope::External)
+    } else if fvk.diversified_change_address(diversifier).as_ref() == Some(recipient) {
+        Some(Zip32Scope::Internal)
+    } else {
+        None
+    }
+}
+
 fn analyze_sapling_outputs(
     network: NetworkId,
     pczt: &Pczt,
@@ -1523,10 +1539,11 @@ fn analyze_sapling_outputs(
                         "output {index}: missing recipient"
                     ))
                 })?;
-                let owned_scope = fvk
-                    .expect("non-empty Sapling bundle checked above")
-                    .decrypt_diversifier(&recipient);
-                let (role, address, address_kind) = match owned_scope.map(|(_, scope)| scope) {
+                let owned_scope = sapling_owned_scope(
+                    fvk.expect("non-empty Sapling bundle checked above"),
+                    &recipient,
+                );
+                let (role, address, address_kind) = match owned_scope {
                     Some(Zip32Scope::External) => (
                         OutputRoleV2::OwnedExternalPayment,
                         ZcashAddress::Sapling(recipient).encode(&network_params(network)),
@@ -2004,7 +2021,7 @@ mod tests {
     use zcash_address::unified::{Encoding, Fvk, Ufvk};
     use zcash_keys::keys::UnifiedSpendingKey;
     use zcash_protocol::consensus::Parameters as _;
-    use zip32::AccountId;
+    use zip32::{AccountId, DiversifierIndex};
 
     const SEED: [u8; 32] = [0; 32];
 
@@ -2314,6 +2331,84 @@ mod tests {
             .expect("Sapling output without a private review key must fail"),
             SpendError::MissingSaplingViewingKey
         );
+    }
+
+    #[test]
+    fn sapling_ownership_uses_the_exact_external_and_internal_receivers() {
+        let (_, account) = paired_context(NetworkId::Testnet, &SEED);
+        let fvk = account.sapling_fvk.as_ref().unwrap();
+        let (_, external_default) = fvk.default_address();
+        let (_, internal_default) = fvk.change_address();
+        let (_, diversified_external) = fvk.find_address(DiversifierIndex::from(123u32)).unwrap();
+        let diversified_internal = fvk
+            .diversified_change_address(*diversified_external.diversifier())
+            .unwrap();
+
+        assert_eq!(
+            sapling_owned_scope(fvk, &external_default),
+            Some(Zip32Scope::External)
+        );
+        assert_eq!(
+            sapling_owned_scope(fvk, &diversified_external),
+            Some(Zip32Scope::External)
+        );
+        assert_eq!(
+            sapling_owned_scope(fvk, &internal_default),
+            Some(Zip32Scope::Internal)
+        );
+        assert_eq!(
+            sapling_owned_scope(fvk, &diversified_internal),
+            Some(Zip32Scope::Internal)
+        );
+        assert_ne!(diversified_external, diversified_internal);
+
+        let (_, foreign) = paired_context(NetworkId::Testnet, &[0x77; 32]);
+        let foreign_fvk = foreign.sapling_fvk.as_ref().unwrap();
+        for recipient in [
+            external_default,
+            diversified_external,
+            internal_default,
+            diversified_internal,
+        ] {
+            assert_eq!(sapling_owned_scope(foreign_fvk, &recipient), None);
+        }
+    }
+
+    #[test]
+    fn sapling_foreign_output_does_not_trust_a_false_owned_address_annotation() {
+        let (request, account, envelope) = context_fixture_request("v5-orchard-to-sapling");
+        let owned_address = account.sapling_fvk.as_ref().unwrap().default_address().1;
+        let false_annotation =
+            ZcashAddress::Sapling(owned_address).encode(&network_params(NetworkId::Testnet));
+        let mutated = pczt::roles::updater::Updater::new(Pczt::parse(request.pczt()).unwrap())
+            .update_sapling_with(|mut bundle| {
+                bundle.update_output_with(0, |mut output| {
+                    output.set_user_address(false_annotation);
+                    Ok(())
+                })
+            })
+            .unwrap()
+            .finish()
+            .serialize()
+            .unwrap();
+        let context = envelope.review_context.unwrap();
+        let substituted = ContextSigningRequest::new(
+            request.request_id,
+            request.network,
+            request.account_commitment,
+            context.review_context_commitment,
+            mutated,
+        )
+        .unwrap();
+        assert!(matches!(
+            validate_context_spend_v2(
+                SpendPolicyV2::provisional(NetworkId::Testnet),
+                &substituted,
+                &account,
+                SpendScopeV2::Single,
+            ),
+            Err(SpendError::InvalidCommitment(_))
+        ));
     }
 
     #[test]
