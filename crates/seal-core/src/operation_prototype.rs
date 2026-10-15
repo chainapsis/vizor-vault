@@ -17,7 +17,10 @@ use sha2::{Digest as _, Sha256};
 
 use crate::{
     AccountContext, NetworkId,
-    spend_v2::{ReviewPoolV2, SignatureLocationV2, SpendPolicyV2, SpendScopeV2, validate_spend_v2},
+    spend_v2::{
+        OutputRoleV2, ReviewPoolV2, SignatureLocationV2, SpendPolicyV2, SpendScopeV2,
+        validate_spend_v2,
+    },
     transaction_effect_hash,
 };
 
@@ -61,6 +64,7 @@ struct OutputFact {
     rho: [u8; 32],
     rseed: [u8; 32],
     commitment: [u8; 32],
+    owned: bool,
     counted_external_payment: bool,
 }
 
@@ -79,6 +83,8 @@ struct ProjectedNode {
     external_payment_zat: u64,
     orchard_output_zat: u64,
     ironwood_output_zat: u64,
+    ironwood_positive_outputs: usize,
+    ironwood_owned_positive_outputs: usize,
     other_output_zat: u64,
 }
 
@@ -106,6 +112,16 @@ struct InternalEdge {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ExternalOwnedRoot {
     pool: PoolId,
+    node: [u8; 32],
+    action: u32,
+    value: u64,
+    receiver: [u8; 43],
+    note_commitment: [u8; 32],
+    nullifier: [u8; 32],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RetainedOrchardOutput {
     node: [u8; 32],
     action: u32,
     value: u64,
@@ -156,6 +172,17 @@ struct CanonicalTopology {
     depth: BTreeMap<[u8; 32], u32>,
 }
 
+struct GraphReviewParts<'a> {
+    network: NetworkId,
+    account_commitment: [u8; 32],
+    nodes: &'a [GraphNodeReview],
+    edges: &'a [InternalEdge],
+    roots: &'a [ExternalOwnedRoot],
+    retained_orchard_outputs: &'a [RetainedOrchardOutput],
+    selectors: &'a [DeferredSelector],
+    totals: &'a GraphTotals,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct OperationProjection {
     network: NetworkId,
@@ -163,6 +190,7 @@ struct OperationProjection {
     nodes: Vec<GraphNodeReview>,
     edges: Vec<InternalEdge>,
     roots: Vec<ExternalOwnedRoot>,
+    retained_orchard_outputs: Vec<RetainedOrchardOutput>,
     deferred_selectors: Vec<DeferredSelector>,
     totals: GraphTotals,
     digest: [u8; 32],
@@ -176,10 +204,12 @@ enum ProjectionError {
     ForeignOrMalformedSpend(String),
     AmbiguousInternalEdge,
     DuplicateInternalOutput,
+    DuplicateOwnedSpend,
     DuplicateNode,
+    InvalidNodeBinding,
     Cycle,
     OrphanNode,
-    InvalidRole,
+    InvalidProfile,
     Overflow,
 }
 
@@ -279,14 +309,31 @@ fn project_node(
         .pool_balances
         .iter()
         .find(|balance| balance.pool == ReviewPoolV2::Orchard)
-        .ok_or(ProjectionError::InvalidRole)?
+        .ok_or(ProjectionError::InvalidProfile)?
         .output_zat;
     let ironwood_output_zat = review
         .pool_balances
         .iter()
         .find(|balance| balance.pool == ReviewPoolV2::Ironwood)
-        .ok_or(ProjectionError::InvalidRole)?
+        .ok_or(ProjectionError::InvalidProfile)?
         .output_zat;
+    let ironwood_positive_outputs = review
+        .outputs
+        .iter()
+        .filter(|output| output.pool == ReviewPoolV2::Ironwood && output.amount_zat > 0)
+        .count();
+    let ironwood_owned_positive_outputs = review
+        .outputs
+        .iter()
+        .filter(|output| {
+            output.pool == ReviewPoolV2::Ironwood
+                && output.amount_zat > 0
+                && matches!(
+                    output.role,
+                    OutputRoleV2::OwnedExternalPayment | OutputRoleV2::OwnedInternal
+                )
+        })
+        .count();
     let other_output_zat = review
         .pool_balances
         .iter()
@@ -417,6 +464,7 @@ fn project_node(
                         rho: rho.to_bytes(),
                         rseed: *rseed.as_bytes(),
                         commitment,
+                        owned: account.orchard_fvk.scope_for_address(&recipient).is_some(),
                         counted_external_payment: matches!(
                             account.orchard_fvk.scope_for_address(&recipient),
                             Some(Scope::External)
@@ -441,6 +489,8 @@ fn project_node(
         external_payment_zat: review.external_payment_zat,
         orchard_output_zat,
         ironwood_output_zat,
+        ironwood_positive_outputs,
+        ironwood_owned_positive_outputs,
         other_output_zat,
     })
 }
@@ -506,6 +556,35 @@ fn assemble_projection(
     nodes: Vec<ProjectedNode>,
     account: &AccountContext,
 ) -> Result<OperationProjection, ProjectionError> {
+    let mut owned_spends = BTreeSet::new();
+    for node in &nodes {
+        let mut required = node.required.clone();
+        required.sort_by_key(|location| (location.pool as u8, location.action_index));
+        if required != node.required
+            || required.windows(2).any(|pair| pair[0] == pair[1])
+            || hash_node(node.effecting_txid, node.shielded_sighash, &node.required) != node.node_id
+        {
+            return Err(ProjectionError::InvalidNodeBinding);
+        }
+        let expected = required
+            .iter()
+            .map(|location| (location.pool as u8, location.action_index))
+            .collect::<Vec<_>>();
+        let mut actual = node
+            .required_inputs
+            .iter()
+            .map(|(pool, action, _)| (*pool as u8, *action))
+            .collect::<Vec<_>>();
+        actual.sort_unstable();
+        if actual != expected || actual.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(ProjectionError::InvalidNodeBinding);
+        }
+        for (pool, _, nullifier) in &node.required_inputs {
+            if !owned_spends.insert((*pool as u8, *nullifier)) {
+                return Err(ProjectionError::DuplicateOwnedSpend);
+            }
+        }
+    }
     let mut unique_nodes = BTreeSet::new();
     if nodes.iter().any(|node| !unique_nodes.insert(node.node_id)) {
         return Err(ProjectionError::DuplicateNode);
@@ -568,6 +647,7 @@ fn assemble_projection(
     }
 
     let topology = canonical_topological_order(&nodes, &edges)?;
+    validate_plan_first_profiles(&nodes, &edges)?;
     reject_orphans(&nodes, &edges)?;
     edges.sort_by_key(|edge| {
         (
@@ -577,7 +657,25 @@ fn assemble_projection(
             edge.child_action,
         )
     });
-    roots.sort_by_key(|root| (root.node, root.pool as u8, root.action));
+    roots.sort_by_key(|root| (root.pool as u8, root.nullifier, root.node, root.action));
+    let mut retained_orchard_outputs = nodes
+        .iter()
+        .filter(|node| node.role == NodeRole::Preparation)
+        .flat_map(|node| {
+            node.outputs
+                .iter()
+                .filter(|output| !consumed.contains(&(node.node_id, output.action)))
+                .map(|output| RetainedOrchardOutput {
+                    node: node.node_id,
+                    action: output.action,
+                    value: output.value,
+                    receiver: output.recipient,
+                    note_commitment: output.commitment,
+                    nullifier: output.nullifier,
+                })
+        })
+        .collect::<Vec<_>>();
+    retained_orchard_outputs.sort_by_key(|output| (output.node, output.action));
     let by_id = nodes
         .iter()
         .map(|node| (node.node_id, node))
@@ -594,7 +692,7 @@ fn assemble_projection(
                     .find(|(pool, action, _)| {
                         *pool == location.pool && *action == location.action_index
                     })
-                    .ok_or(ProjectionError::InvalidRole)?;
+                    .ok_or(ProjectionError::InvalidNodeBinding)?;
                 deferred_selectors.push(DeferredSelector {
                     node: *node_id,
                     pool: location.pool,
@@ -653,7 +751,7 @@ fn assemble_projection(
         .and_then(|value| value.checked_add(fee_zat))
         .ok_or(ProjectionError::Overflow)?;
     if balanced != external_root_zat {
-        return Err(ProjectionError::InvalidRole);
+        return Err(ProjectionError::InvalidProfile);
     }
     let totals = GraphTotals {
         required_signatures: reviews
@@ -673,21 +771,23 @@ fn assemble_projection(
         terminal_other_output_zat,
     };
     let account_commitment = *account.account_commitment().as_bytes();
-    let digest = hash_operation(
-        account.network(),
+    let digest = hash_operation(GraphReviewParts {
+        network: account.network(),
         account_commitment,
-        &reviews,
-        &edges,
-        &roots,
-        &deferred_selectors,
-        &totals,
-    );
+        nodes: &reviews,
+        edges: &edges,
+        roots: &roots,
+        retained_orchard_outputs: &retained_orchard_outputs,
+        selectors: &deferred_selectors,
+        totals: &totals,
+    });
     Ok(OperationProjection {
         network: account.network(),
         account_commitment,
         nodes: reviews,
         edges,
         roots,
+        retained_orchard_outputs,
         deferred_selectors,
         totals,
         digest,
@@ -700,6 +800,65 @@ fn assemble_projection(
             ],
         },
     })
+}
+
+fn validate_plan_first_profiles(
+    nodes: &[ProjectedNode],
+    edges: &[InternalEdge],
+) -> Result<(), ProjectionError> {
+    let outgoing = edges
+        .iter()
+        .map(|edge| edge.parent)
+        .collect::<BTreeSet<_>>();
+    for node in nodes {
+        if node
+            .required_inputs
+            .iter()
+            .any(|(pool, _, _)| *pool != ReviewPoolV2::Orchard)
+        {
+            return Err(ProjectionError::InvalidProfile);
+        }
+        match node.role {
+            NodeRole::Preparation => {
+                if node.ironwood_output_zat != 0
+                    || node.other_output_zat != 0
+                    || node.outputs.iter().any(|output| !output.owned)
+                {
+                    return Err(ProjectionError::InvalidProfile);
+                }
+            }
+            NodeRole::MigrationChild => {
+                if outgoing.contains(&node.node_id)
+                    || node.inputs.len() != 1
+                    || node.orchard_output_zat != 0
+                    || node.other_output_zat != 0
+                    || node.ironwood_positive_outputs != 1
+                    || node.ironwood_owned_positive_outputs != 1
+                    || node.ironwood_output_zat == 0
+                    || node.inputs[0].value
+                        != node
+                            .ironwood_output_zat
+                            .checked_add(node.fee_zat)
+                            .ok_or(ProjectionError::Overflow)?
+                {
+                    return Err(ProjectionError::InvalidProfile);
+                }
+                let funding = &node.inputs[0];
+                if !node
+                    .required_inputs
+                    .iter()
+                    .any(|(pool, action, nullifier)| {
+                        *pool == ReviewPoolV2::Orchard
+                            && *action == funding.action
+                            && *nullifier == funding.nullifier
+                    })
+                {
+                    return Err(ProjectionError::InvalidProfile);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn checked_sum(mut values: impl Iterator<Item = u64>) -> Result<u64, ProjectionError> {
@@ -754,6 +913,7 @@ fn canonical_topological_order(
     if order.len() != nodes.len() {
         return Err(ProjectionError::Cycle);
     }
+    order.sort_by_key(|node_id| (depth[node_id], *node_id));
     Ok(CanonicalTopology { order, depth })
 }
 
@@ -778,43 +938,40 @@ fn reject_orphans(nodes: &[ProjectedNode], edges: &[InternalEdge]) -> Result<(),
     Ok(())
 }
 
-fn hash_operation(
-    network: NetworkId,
-    account_commitment: [u8; 32],
-    nodes: &[GraphNodeReview],
-    edges: &[InternalEdge],
-    roots: &[ExternalOwnedRoot],
-    selectors: &[DeferredSelector],
-    totals: &GraphTotals,
-) -> [u8; 32] {
+fn hash_operation(review: GraphReviewParts<'_>) -> [u8; 32] {
     let mut hash = Sha256::new();
     hash.update(OPERATION_DOMAIN);
-    hash.update([network as u8]);
-    hash.update(account_commitment);
-    hash.update((nodes.len() as u32).to_be_bytes());
-    hash.update(totals.required_signatures.to_be_bytes());
-    hash.update(totals.fee_zat.to_be_bytes());
-    hash.update(totals.external_payment_zat.to_be_bytes());
-    hash.update(totals.internal_edge_zat.to_be_bytes());
-    hash.update(totals.external_root_zat.to_be_bytes());
-    hash.update(totals.terminal_orchard_output_zat.to_be_bytes());
-    hash.update(totals.terminal_ironwood_output_zat.to_be_bytes());
-    hash.update(totals.terminal_other_output_zat.to_be_bytes());
-    for node in nodes {
+    hash.update([review.network as u8]);
+    hash.update(review.account_commitment);
+    hash.update((review.nodes.len() as u32).to_be_bytes());
+    hash.update(review.totals.required_signatures.to_be_bytes());
+    hash.update(review.totals.fee_zat.to_be_bytes());
+    hash.update(review.totals.external_payment_zat.to_be_bytes());
+    hash.update(review.totals.internal_edge_zat.to_be_bytes());
+    hash.update(review.totals.external_root_zat.to_be_bytes());
+    hash.update(review.totals.terminal_orchard_output_zat.to_be_bytes());
+    hash.update(review.totals.terminal_ironwood_output_zat.to_be_bytes());
+    hash.update(review.totals.terminal_other_output_zat.to_be_bytes());
+    for node in review.nodes {
         hash.update(node.node_id);
         hash.update([node.role as u8]);
         hash.update(node.topological_depth.to_be_bytes());
         hash.update(node.effect_hash);
         hash.update(node.shielded_sighash);
+        hash.update((node.required.len() as u32).to_be_bytes());
+        for location in &node.required {
+            hash.update([location.pool as u8]);
+            hash.update(location.action_index.to_be_bytes());
+        }
         hash.update(node.fee_zat.to_be_bytes());
         hash.update(node.external_payment_zat.to_be_bytes());
     }
-    hash.update((edges.len() as u32).to_be_bytes());
-    for edge in edges {
+    hash.update((review.edges.len() as u32).to_be_bytes());
+    for edge in review.edges {
         hash.update(edge.spend_link);
     }
-    hash.update((roots.len() as u32).to_be_bytes());
-    for root in roots {
+    hash.update((review.roots.len() as u32).to_be_bytes());
+    for root in review.roots {
         hash.update(root.node);
         hash.update([root.pool as u8]);
         hash.update(root.action.to_be_bytes());
@@ -823,8 +980,17 @@ fn hash_operation(
         hash.update(root.note_commitment);
         hash.update(root.nullifier);
     }
-    hash.update((selectors.len() as u32).to_be_bytes());
-    for selector in selectors {
+    hash.update((review.retained_orchard_outputs.len() as u32).to_be_bytes());
+    for output in review.retained_orchard_outputs {
+        hash.update(output.node);
+        hash.update(output.action.to_be_bytes());
+        hash.update(output.value.to_be_bytes());
+        hash.update(output.receiver);
+        hash.update(output.note_commitment);
+        hash.update(output.nullifier);
+    }
+    hash.update((review.selectors.len() as u32).to_be_bytes());
+    for selector in review.selectors {
         hash.update(selector.node);
         hash.update([selector.pool as u8]);
         hash.update(selector.action_index.to_be_bytes());
@@ -836,12 +1002,19 @@ fn hash_operation(
 #[test]
 fn projects_all_four_actual_producer_graphs_from_pczt_facts() {
     let cases = [
-        ("preparation-direct-canonical-graph.json", 1, 0, 1),
-        ("preparation-consolidation-graph.json", 3, 2, 2),
-        ("preparation-fanout-graph.json", 15, 14, 14),
-        ("preparation-multi-stage-graph.json", 61, 60, 60),
+        ("preparation-direct-canonical-graph.json", 1, 0, 1, 0),
+        ("preparation-consolidation-graph.json", 3, 2, 2, 1),
+        ("preparation-fanout-graph.json", 15, 14, 14, 1),
+        ("preparation-multi-stage-graph.json", 61, 60, 60, 1),
     ];
-    for (graph, expected_nodes, expected_edges, expected_deferred_nodes) in cases {
+    for (
+        graph,
+        expected_nodes,
+        expected_edges,
+        expected_deferred_nodes,
+        expected_retained_outputs,
+    ) in cases
+    {
         let projection = project_graph(graph).unwrap_or_else(|error| panic!("{graph}: {error:?}"));
         assert_eq!(projection.nodes.len(), expected_nodes, "{graph}");
         assert_eq!(projection.edges.len(), expected_edges, "{graph}");
@@ -857,14 +1030,19 @@ fn projects_all_four_actual_producer_graphs_from_pczt_facts() {
             "{graph}"
         );
         assert_eq!(projection.schedule.missing.len(), 4, "{graph}");
+        assert_eq!(
+            projection.retained_orchard_outputs.len(),
+            expected_retained_outputs,
+            "{graph}"
+        );
         assert_ne!(projection.digest, [0; 32], "{graph}");
         if graph == "preparation-fanout-graph.json" {
             assert_eq!(
                 projection.digest,
                 [
-                    0x38, 0x6f, 0x49, 0x2d, 0x60, 0xe7, 0x41, 0xe0, 0xbc, 0x3b, 0x29, 0x66, 0x56,
-                    0x9a, 0xf7, 0x12, 0x24, 0xd7, 0x57, 0xc5, 0x28, 0x03, 0xdc, 0x40, 0x57, 0x28,
-                    0x58, 0xe6, 0xc5, 0xa7, 0x3a, 0xf0,
+                    0x18, 0x23, 0xc6, 0x93, 0x62, 0x35, 0x4d, 0xb1, 0x0f, 0x18, 0x25, 0xce, 0xb9,
+                    0x19, 0x8d, 0x8d, 0xbc, 0x5a, 0xb2, 0x5c, 0x58, 0xe6, 0xee, 0x83, 0x62, 0x53,
+                    0x29, 0x4d, 0x2c, 0x18, 0x24, 0x2c,
                 ],
                 "protected aggregate review golden changed"
             );
@@ -924,6 +1102,7 @@ fn rejects_ambiguous_consumption_cycles_orphans_and_foreign_custody() {
         rho: root_input.rho,
         rseed: root_input.rseed,
         commitment: root_input.commitment,
+        owned: true,
         counted_external_payment: true,
     });
     assert_eq!(
@@ -951,54 +1130,32 @@ fn rejects_ambiguous_consumption_cycles_orphans_and_foreign_custody() {
 #[test]
 fn immutable_review_binds_node_identity_and_checked_totals() {
     let custody = SyntheticProtectedAccount::open();
-    let baseline = project_graph("preparation-fanout-graph.json").unwrap();
     let mut nodes = projected_nodes("preparation-fanout-graph.json", custody.context());
     nodes[0].effecting_txid[0] ^= 1;
-    nodes[0].node_id = hash_node(
-        nodes[0].effecting_txid,
-        nodes[0].shielded_sighash,
-        &nodes[0].required,
-    );
-    assert_ne!(
-        assemble_projection(nodes, custody.context())
-            .unwrap()
-            .digest,
-        baseline.digest
+    assert_eq!(
+        assemble_projection(nodes, custody.context()),
+        Err(ProjectionError::InvalidNodeBinding)
     );
 
     let mut nodes = projected_nodes("preparation-fanout-graph.json", custody.context());
     nodes[0].shielded_sighash[0] ^= 1;
-    nodes[0].node_id = hash_node(
-        nodes[0].effecting_txid,
-        nodes[0].shielded_sighash,
-        &nodes[0].required,
-    );
-    assert_ne!(
-        assemble_projection(nodes, custody.context())
-            .unwrap()
-            .digest,
-        baseline.digest
+    assert_eq!(
+        assemble_projection(nodes, custody.context()),
+        Err(ProjectionError::InvalidNodeBinding)
     );
 
     let mut nodes = projected_nodes("preparation-fanout-graph.json", custody.context());
     nodes[0].required[0].action_index ^= 1;
-    nodes[0].node_id = hash_node(
-        nodes[0].effecting_txid,
-        nodes[0].shielded_sighash,
-        &nodes[0].required,
-    );
-    assert_ne!(
-        assemble_projection(nodes, custody.context())
-            .unwrap()
-            .digest,
-        baseline.digest
+    assert_eq!(
+        assemble_projection(nodes, custody.context()),
+        Err(ProjectionError::InvalidNodeBinding)
     );
 
     let mut nodes = projected_nodes("preparation-fanout-graph.json", custody.context());
     nodes[0].fee_zat += 1;
     assert_eq!(
         assemble_projection(nodes, custody.context()),
-        Err(ProjectionError::InvalidRole)
+        Err(ProjectionError::InvalidProfile)
     );
 }
 
@@ -1025,8 +1182,137 @@ fn rejects_note_and_role_mutations_that_break_the_exact_graph() {
     role[2].role = NodeRole::Preparation;
     assert_eq!(
         assemble_projection(role, custody.context()),
-        Err(ProjectionError::OrphanNode)
+        Err(ProjectionError::InvalidProfile)
     );
+}
+
+#[test]
+fn rejects_duplicate_spends_and_stale_required_bindings_before_value_accounting() {
+    let custody = SyntheticProtectedAccount::open();
+    let mut nodes = projected_nodes("preparation-direct-canonical-graph.json", custody.context());
+    let mut duplicate = nodes[0].clone();
+    duplicate.effecting_txid[0] ^= 1;
+    duplicate.node_id = hash_node(
+        duplicate.effecting_txid,
+        duplicate.shielded_sighash,
+        &duplicate.required,
+    );
+    nodes.push(duplicate);
+    assert_eq!(
+        assemble_projection(nodes, custody.context()),
+        Err(ProjectionError::DuplicateOwnedSpend)
+    );
+
+    let mut nodes = projected_nodes("preparation-fanout-graph.json", custody.context());
+    let positive_actions = nodes[0]
+        .inputs
+        .iter()
+        .map(|input| input.action)
+        .collect::<BTreeSet<_>>();
+    let zero_spend_nullifier = nodes[0]
+        .required_inputs
+        .iter()
+        .find(|(_, action, _)| !positive_actions.contains(action))
+        .expect("padded preparation has owned zero-valued spends")
+        .2;
+    nodes[1].required_inputs[0].2 = zero_spend_nullifier;
+    assert_eq!(
+        assemble_projection(nodes, custody.context()),
+        Err(ProjectionError::DuplicateOwnedSpend)
+    );
+
+    let mut nodes = projected_nodes("preparation-fanout-graph.json", custody.context());
+    nodes[0].required.remove(0);
+    assert_eq!(
+        assemble_projection(nodes, custody.context()),
+        Err(ProjectionError::InvalidNodeBinding)
+    );
+
+    let mut nodes = projected_nodes("preparation-fanout-graph.json", custody.context());
+    nodes[0].required_inputs.remove(0);
+    assert_eq!(
+        assemble_projection(nodes, custody.context()),
+        Err(ProjectionError::InvalidNodeBinding)
+    );
+
+    let mut nodes = projected_nodes("preparation-fanout-graph.json", custody.context());
+    nodes[0].node_id[0] ^= 1;
+    assert_eq!(
+        assemble_projection(nodes, custody.context()),
+        Err(ProjectionError::InvalidNodeBinding)
+    );
+}
+
+#[test]
+fn enforces_preparation_and_terminal_migration_profiles() {
+    let custody = SyntheticProtectedAccount::open();
+    let nodes = projected_nodes("preparation-consolidation-graph.json", custody.context());
+
+    let mut two_funding_notes = nodes.clone();
+    let mut second = two_funding_notes[2].inputs[0].clone();
+    second.action = 99;
+    second.nullifier[0] ^= 1;
+    second.commitment[0] ^= 1;
+    two_funding_notes[2].inputs.push(second);
+    assert_eq!(
+        assemble_projection(two_funding_notes, custody.context()),
+        Err(ProjectionError::InvalidProfile)
+    );
+
+    let mut nonterminal = nodes.clone();
+    nonterminal[1].role = NodeRole::MigrationChild;
+    assert_eq!(
+        assemble_projection(nonterminal, custody.context()),
+        Err(ProjectionError::InvalidProfile)
+    );
+
+    let mut mixed_child = nodes.clone();
+    mixed_child[2].orchard_output_zat = 1;
+    assert_eq!(
+        assemble_projection(mixed_child, custody.context()),
+        Err(ProjectionError::InvalidProfile)
+    );
+
+    let mut foreign_terminal = nodes.clone();
+    foreign_terminal[2].ironwood_owned_positive_outputs = 0;
+    assert_eq!(
+        assemble_projection(foreign_terminal, custody.context()),
+        Err(ProjectionError::InvalidProfile)
+    );
+
+    let mut side_payment = nodes;
+    side_payment[0].outputs[0].owned = false;
+    assert_eq!(
+        assemble_projection(side_payment, custody.context()),
+        Err(ProjectionError::InvalidProfile)
+    );
+}
+
+#[test]
+fn canonical_order_is_depth_then_identity_and_roots_follow_plan_order() {
+    let custody = SyntheticProtectedAccount::open();
+    let mut nodes = projected_nodes("preparation-consolidation-graph.json", custody.context());
+    nodes.extend(projected_nodes(
+        "preparation-direct-canonical-graph.json",
+        custody.context(),
+    ));
+    let projection = assemble_projection(nodes, custody.context()).unwrap();
+    assert!(projection.nodes.windows(2).all(|pair| {
+        (pair[0].topological_depth, pair[0].node_id) <= (pair[1].topological_depth, pair[1].node_id)
+    }));
+    assert!(projection.roots.windows(2).all(|pair| {
+        (
+            pair[0].pool as u8,
+            pair[0].nullifier,
+            pair[0].node,
+            pair[0].action,
+        ) <= (
+            pair[1].pool as u8,
+            pair[1].nullifier,
+            pair[1].node,
+            pair[1].action,
+        )
+    }));
 }
 
 fn projected_nodes(graph: &str, account: &AccountContext) -> Vec<ProjectedNode> {
