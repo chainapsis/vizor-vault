@@ -1,0 +1,339 @@
+#!/usr/bin/env python3
+"""Pure fail-closed tests for the iOS native-producer host verifier."""
+import argparse
+import copy
+import hashlib
+import json
+from pathlib import Path
+import plistlib
+import runpy
+import shutil
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[1]
+LANE = runpy.run_path(str(ROOT / "scripts/verify-ios-native-producer-e2e.py"))
+SIMULATOR = "owned-simulator"
+
+
+def ui_receipt(profile="maximum-no-change"):
+    return {
+        "schema": LANE["UI_SCHEMA"], "syntheticOnly": True, "profile": profile,
+        "actions": [{"sequence": index, "kind": "ui", "label": label}
+                    for index, label in enumerate(LANE["EXPECTED_ACTIONS"], start=1)],
+        "accountQrFrames": 2, "responseQrFrames": 3, "terminalRoute": "locked-home",
+    }
+
+
+def native_case(profile="maximum-no-change"):
+    packaged = {
+        "manifestSha256": LANE["MANIFESTS"][profile][1],
+        "accountPairingBytes": 481,
+        "accountPairingSha256": LANE["FIXTURE_FILES"][profile]["account-pairing.cbor"][1],
+        "requestFramesSha256": "1" * 64,
+        "requestFrameCount": 2,
+    }
+    canonical = {"version": 1, "frames": [{
+        "index": 0, "count": 1, "size": 21, "modules": "0" * (21 * 21),
+    }]}
+    matrix = [{
+        "index": 0, "count": 1, "size": 21,
+        "modulesSha256": hashlib.sha256(("0" * (21 * 21)).encode()).hexdigest(),
+    }]
+    manifest = json.loads((LANE["FIXTURE_ROOT"] / profile / "manifest.json").read_text())
+    facts = copy.deepcopy(manifest["single_review_diagnostic"])
+    facts.update({
+        "request_id": "2" * 64, "request_digest": "3" * 64,
+        "account_commitment": manifest["base_account_commitment"], "review_hash": "5" * 64,
+        "action_counts": [], "consensus_branch_id": 1, "conventional_fee_zat": 10_000,
+        "expiry_height": 1, "fee_overpay_zat": 0, "inputs": [], "network": "testnet",
+        "pool_balances": [], "resource_usage": {}, "schema_version": 2, "scope": {"kind": "single"},
+    })
+    pool_names = {"Ironwood": "ironwood", "Orchard": "orchard", "Sapling": "sapling"}
+    role_names = {"ExternalPayment": "external_payment", "OwnedInternal": "owned_internal"}
+    facts["outputs"] = [{
+        "action_index": index, "address": output["address"], "address_kind": "synthetic",
+        "amount_zat": output["amount_zat"], "memo_hex": "", "memo_kind": "empty",
+        "pool": pool_names[output["pool"]], "receiver_hex": "00", "receiver_kind": "synthetic",
+        "role": role_names[output["role"]],
+    } for index, output in enumerate(facts["outputs"])]
+    facts["required_signatures"] = [
+        {"action_index": item["action_index"], "pool": pool_names[item["pool"]]}
+        for item in facts["required_signatures"]]
+    binding = {
+        "handle": "1" * 64, "requestId": facts["request_id"],
+        "requestDigest": facts["request_digest"], "accountCommitment": facts["account_commitment"],
+        "reviewHash": facts["review_hash"], "effectHash": facts["effect_hash"],
+        "shieldedSighash": facts["shielded_sighash"],
+    }
+    events = []
+    def add(kind, label, **fields):
+        events.append({"sequence": len(events) + 1, "kind": kind, "label": label, **fields})
+    add("process", "prepared")
+    add("authentication", "presented", authenticationSequence=1)
+    add("authentication", "resolved", authenticationSequence=1, source="allow")
+    add("pairing", "exported", bytes=481)
+    add("pairing", "rendered", frameCount=2)
+    add("capture", "account")
+    add("scan", "started")
+    operation_id = "8" * 64
+    for index in range(2):
+        add("scan", "response", ok=True, status="sharedSpendAccepted" if index == 1 else "incomplete")
+        if index == 0:
+            add("runtime", "scanProgress", id=operation_id,
+                result={"uniqueFragments": 1, "expectedFragments": 2, "remainingMs": 100_000})
+    add("camera", "stopped", wasRunning=True, confirmed=True)
+    add("runtime", "scanReady", id=operation_id,
+        result={"handle": binding["handle"], "remainingMs": 90_000})
+    add("authentication", "presented", authenticationSequence=2)
+    add("authentication", "resolved", authenticationSequence=2, source="allow")
+    add("review", "native", bindingBytes=224, reviewJsonBytes=400)
+    add("runtime", "review", id=operation_id,
+        result={"review": facts, "binding": binding, "remainingMs": 80_000})
+    add("capture", "review")
+    add("spend", "begun", status=0)
+    add("authentication", "presented", authenticationSequence=3)
+    add("authentication", "resolved", authenticationSequence=3, source="allow")
+    add("spend", "finished", bytes=500)
+    add("spend", "rendered", frameCount=1)
+    add("capture", "response")
+    add("runtime", "revoked", id=operation_id, result={})
+    add("capture", "complete")
+    def snapshot(label, reads, auths, runtime, render):
+        return {"label": label, "protectedReads": reads, "nativeCreations": 1,
+                "authPresented": auths, "authResolved": auths, "scanCaptureCount": 2 if auths > 1 else 0,
+                "cameraStopCount": 1 if auths > 1 else 0, "runtimeEventCount": runtime,
+                "renderCount": render}
+    evidence = {
+        "schema": "seal.ios-native-producer-app-e2e.v1", "syntheticCustodyOnly": True,
+        "network": "testnet", "profile": profile,
+        "fixture": {key: packaged[key] for key in (
+            "manifestSha256", "accountPairingBytes", "accountPairingSha256", "requestFramesSha256")},
+        "events": events,
+        "snapshots": [snapshot("account", 1, 1, 0, 0), snapshot("review", 2, 2, 3, 0),
+                      snapshot("response", 3, 3, 3, 1), snapshot("complete", 3, 3, 4, 1)],
+        "pairing": {"status": 0, "bytes": 481, "sha256": packaged["accountPairingSha256"],
+                    "fixtureBytes": 481, "fixtureSha256": packaged["accountPairingSha256"],
+                    "exactMatch": True, "renderStatus": 0, "displayBytes": 100,
+                    "frameCount": 2, "matrices": [
+                        {"index": index, "count": 2, "size": 21, "modulesSha256": "6" * 64}
+                        for index in range(2)]},
+        "review": {"status": 0, "bindingBytes": 224, "reviewJsonBytes": 400,
+                   "packetBytes": 624, "binding": binding, "json": facts},
+        "response": {"bytes": 500, "sha256": "7" * 64,
+                     "render": {"beforeStatus": 0, "beforePhase": 8, "renderStatus": 0,
+                                "displayBytes": 100, "afterStatus": 0, "afterPhase": 8},
+                     "frameCount": 1, "matrices": matrix,
+                     "cleanup": {"phaseBeforeStatus": 0, "phaseBefore": 8,
+                                 "phaseAfterStatus": 2, "phaseAfter": 0}},
+        "authentication": {"presented": 3, "resolved": 3, "events": [item for sequence in range(1, 4)
+            for item in ({"sequence": sequence, "event": "presented"},
+                         {"sequence": sequence, "event": "resolved", "source": "allow"})]},
+    }
+    return evidence, packaged, canonical
+
+
+class NativeProducerVerifierTests(unittest.TestCase):
+    def test_frozen_fixture_contract_is_exact(self):
+        identity = LANE["verify_fixture_contract"]()
+        self.assertEqual(set(identity), {
+            "INDEX.json", "README.md",
+            *{f"{profile}/{name}" for profile in LANE["PROFILES"]
+              for name in ("manifest.json", *LANE["FIXTURE_FILES"][profile])},
+        })
+
+    def test_missing_wrong_profile_and_extra_fixture_fail_closed(self):
+        with tempfile.TemporaryDirectory(prefix="seal-native-producer-fixtures-") as temporary:
+            copied = Path(temporary) / "native-vault-producer"
+            shutil.copytree(LANE["FIXTURE_ROOT"], copied)
+            shutil.rmtree(copied / LANE["PROFILES"][0])
+            with self.assertRaisesRegex(RuntimeError, "inventory"):
+                LANE["verify_fixture_contract"](copied)
+        with tempfile.TemporaryDirectory(prefix="seal-native-producer-fixtures-") as temporary:
+            copied = Path(temporary) / "native-vault-producer"
+            shutil.copytree(LANE["FIXTURE_ROOT"], copied)
+            (copied / "unexpected").write_text("x")
+            with self.assertRaisesRegex(RuntimeError, "inventory"):
+                LANE["verify_fixture_contract"](copied)
+
+    def test_manifest_and_fixture_hash_mutations_fail_closed(self):
+        for relative in ("INDEX.json", "README.md", "maximum-no-change/manifest.json",
+                         "v5-external-sapling/request.cbor"):
+            with self.subTest(relative=relative), tempfile.TemporaryDirectory(
+                    prefix="seal-native-producer-fixtures-") as temporary:
+                copied = Path(temporary) / "native-vault-producer"
+                shutil.copytree(LANE["FIXTURE_ROOT"], copied)
+                path = copied / relative
+                path.write_bytes(path.read_bytes() + b"x")
+                with self.assertRaises(RuntimeError):
+                    LANE["verify_fixture_contract"](copied)
+
+    def test_ui_receipt_requires_exact_profile_actions_counts_and_cleanup(self):
+        self.assertEqual(LANE["verify_ui_receipt"](ui_receipt(), "maximum-no-change"), (2, 3))
+        mutations = [
+            lambda value: value.__setitem__("profile", "foreign"),
+            lambda value: value["actions"].pop(),
+            lambda value: value["actions"][-1].__setitem__("label", "owner-left-open"),
+            lambda value: value.__setitem__("responseQrFrames", 0),
+            lambda value: value.__setitem__("terminalRoute", "response"),
+            lambda value: value.__setitem__("extra", True),
+        ]
+        for mutate in mutations:
+            altered = copy.deepcopy(ui_receipt())
+            mutate(altered)
+            with self.subTest(mutate=mutate), self.assertRaises(RuntimeError):
+                LANE["verify_ui_receipt"](altered, "maximum-no-change")
+
+    def test_sorted_binding_and_full_lowercase_output_shape_are_accepted(self):
+        evidence, packaged, canonical = native_case()
+        evidence = json.loads(json.dumps(evidence, sort_keys=True))
+        LANE["verify_native_evidence"](evidence, "maximum-no-change", packaged, canonical)
+
+    def test_wrong_binding_matrix_and_owner_cleanup_fail_closed(self):
+        for mutate in (
+            lambda value: value["review"]["binding"].__setitem__("effectHash", "0" * 64),
+            lambda value: value["response"]["matrices"][0].__setitem__("modulesSha256", "0" * 64),
+            lambda value: value["response"]["cleanup"].__setitem__("phaseAfterStatus", 0),
+            lambda value: value["review"]["json"]["outputs"][0].__setitem__("pool", "Ironwood"),
+            lambda value: value["events"].pop(),
+        ):
+            evidence, packaged, canonical = native_case()
+            mutate(evidence)
+            with self.subTest(mutate=mutate), self.assertRaises(RuntimeError):
+                LANE["verify_native_evidence"](evidence, "maximum-no-change", packaged, canonical)
+
+    def test_screenshot_selection_rejects_missing_duplicate_failed_and_wrong_profile(self):
+        def row(profile, kind, index, *, failed=False):
+            return {
+                "suggestedHumanReadableName":
+                    f"native-producer-{profile}-{kind}-frame-{index:03}_0_12345678-1234-1234-1234-123456789ABC.png",
+                "isAssociatedWithFailure": failed,
+            }
+        rows = [row("maximum-no-change", "account", 1), row("maximum-no-change", "account", 2)]
+        self.assertEqual(len(LANE["screenshot_rows"](rows, "maximum-no-change", "account", 2)), 2)
+        for altered in (rows[:1], rows + [copy.deepcopy(rows[-1])],
+                        [rows[0], row("maximum-no-change", "account", 2, failed=True)],
+                        [row("v5-external-sapling", "account", 1), rows[1]]):
+            with self.assertRaises(RuntimeError):
+                LANE["screenshot_rows"](altered, "maximum-no-change", "account", 2)
+
+    def test_skipped_failed_extra_and_wrong_xctest_results_are_rejected(self):
+        counts = {"failedTests": 0, "passedTests": 1, "skippedTests": 0, "expectedFailures": 0}
+        device = {"deviceId": SIMULATOR, "platform": "iOS Simulator"}
+        summary = {"result": "Passed", "totalTestCount": 1, **counts,
+                   "devicesAndConfigurations": [{**counts, "device": device}]}
+        tests = {"devices": [device], "testNodes": [{
+            "nodeType": "Test Case", "nodeIdentifier": LANE["TEST_ID"], "result": "Passed",
+            "nodeIdentifierURL": "test://com.apple.xcode/native-producer",
+        }]}
+        LANE["verify_test_result"](summary, tests, SIMULATOR)
+        for mutate_summary, mutate_tests in (
+            (lambda value: value.__setitem__("skippedTests", 1), None),
+            (lambda value: value.__setitem__("failedTests", 1), None),
+            (None, lambda value: value["testNodes"][0].__setitem__("nodeIdentifier", "Other/test()")),
+            (None, lambda value: value["testNodes"].append(copy.deepcopy(value["testNodes"][0]))),
+        ):
+            changed_summary, changed_tests = copy.deepcopy(summary), copy.deepcopy(tests)
+            if mutate_summary:
+                mutate_summary(changed_summary)
+            if mutate_tests:
+                mutate_tests(changed_tests)
+            with self.assertRaises(RuntimeError):
+                LANE["verify_test_result"](changed_summary, changed_tests, SIMULATOR)
+
+    def test_manifest_scrubs_foreign_profiles_and_fixes_no_launch_arguments(self):
+        with tempfile.TemporaryDirectory(prefix="seal-native-producer-xctestrun-") as temporary:
+            root = Path(temporary)
+            source = root / "base.xctestrun"
+            source.write_bytes(plistlib.dumps({
+                "RunnerAppUITests": {
+                    "TestBundlePath": "__TESTROOT__/RunnerAppUITests.xctest",
+                    "EnvironmentVariables": {"SEAL_SIGNING_PROFILE": "stale"},
+                    "TestingEnvironmentVariables": {"SEAL_ADOPTION_NETWORK": "stale"},
+                    "UITargetAppEnvironmentVariables": {"SEAL_TWO_APP_NAMESPACE": "stale"},
+                    "UITargetAppCommandLineArguments": ["--stale"],
+                },
+                "__xctestrun_metadata__": {"FormatVersion": 1},
+            }))
+            destination = root / "selected.xctestrun"
+            target = LANE["inject_test_manifest"](source, destination)
+            self.assertEqual(target["EnvironmentVariables"], {})
+            self.assertEqual(target["TestingEnvironmentVariables"], {})
+            self.assertEqual(target["UITargetAppEnvironmentVariables"], {})
+            self.assertEqual(target["UITargetAppCommandLineArguments"], [])
+            self.assertNotIn("__TESTROOT__", target["TestBundlePath"])
+
+    def test_source_or_fixture_drift_is_rejected(self):
+        check = LANE["require_source_unchanged"]
+        globals_ = check.__globals__
+        with patch.dict(globals_, command=lambda *_: "head"), \
+                patch.dict(globals_, source_identity=lambda: {"source": "same"}), \
+                patch.dict(globals_, verify_fixture_contract=lambda: {"fixture": "changed"}):
+            with self.assertRaisesRegex(RuntimeError, "identity changed"):
+                check("head", {"source": "same"}, {"fixture": "original"}, "test")
+
+    def test_installed_bundle_runner_and_xctestrun_drift_are_rejected(self):
+        with tempfile.TemporaryDirectory(prefix="seal-native-producer-artifacts-") as temporary:
+            root = Path(temporary)
+            app, installed, runner = root / "Runner.app", root / "Installed.app", root / "RunnerTests.app"
+            for bundle in (app, installed):
+                bundle.mkdir()
+                (bundle / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": LANE["PACKAGE"]}))
+                (bundle / "payload").write_text("same")
+            runner.mkdir()
+            (runner / "runner").write_text("same")
+            test_run = root / "selected.xctestrun"
+            test_run.write_text("same")
+            expected_app = LANE["app_identity"](app)
+            expected_runner = LANE["tree_identity"](runner)
+            expected_test = LANE["sha256"](test_run)
+            LANE["require_artifact_identity"](
+                app, installed, runner, test_run, expected_app, expected_runner, expected_test)
+            for target in (installed / "payload", runner / "runner", test_run):
+                original = target.read_text()
+                target.write_text("drift")
+                with self.subTest(target=target), self.assertRaisesRegex(RuntimeError, "identity changed"):
+                    LANE["require_artifact_identity"](
+                        app, installed, runner, test_run, expected_app, expected_runner, expected_test)
+                target.write_text(original)
+
+    def test_build_only_is_generic_one_lane_and_never_resolves_a_device(self):
+        calls = []
+        def fake_build(build, current, destination):
+            calls.append((build, destination))
+            return {
+                "appPath": Path("app"), "runnerPath": Path("runner"), "testRunPath": Path("run"),
+                "baseTestRunSha256": "base", "testRunSha256": "selected",
+                "installedAppHashes": {"Info.plist": "app"}, "testRunnerHashes": {"runner": "runner"},
+                "testBundlePath": "bundle",
+            }
+        args = argparse.Namespace(build_only=True, simulator=None, output=None)
+        with tempfile.TemporaryDirectory(prefix="seal-native-producer-build-only-") as temporary:
+            args.output = Path(temporary) / "output"
+            globals_ = LANE["verify"].__globals__
+            with patch.dict(globals_, command=lambda *_: "a" * 40), \
+                    patch.dict(globals_, source_identity=lambda: {"source": "hash"}), \
+                    patch.dict(globals_, verify_fixture_contract=lambda: {"fixture": "hash"}), \
+                    patch.dict(globals_, require_source_unchanged=lambda *_: None), \
+                    patch.dict(globals_, build_lane=fake_build), \
+                    patch.dict(globals_, owned_simulator=lambda _: self.fail("build-only inspected a Simulator")), \
+                    patch.dict(globals_, run_lane=lambda *_: self.fail("build-only ran the app")):
+                report = json.loads(LANE["verify"](args).read_text())
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], args.output / "build")
+        self.assertEqual(calls[0][1], "generic/platform=iOS Simulator")
+        self.assertEqual(report["status"], "built")
+        self.assertTrue(report["buildOnly"])
+        self.assertIn("application UI/runtime native-producer scenarios were not executed", report["notEstablished"])
+
+    def test_build_only_rejects_supplied_simulator_and_runtime_requires_one(self):
+        with self.assertRaisesRegex(RuntimeError, "does not accept"):
+            LANE["verify"](argparse.Namespace(build_only=True, simulator=SIMULATOR, output=Path("unused")))
+        with self.assertRaisesRegex(RuntimeError, "required"):
+            LANE["verify"](argparse.Namespace(build_only=False, simulator=None, output=Path("unused")))
+
+
+if __name__ == "__main__":
+    unittest.main()
