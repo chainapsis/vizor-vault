@@ -3,7 +3,7 @@
 use super::*;
 use seal_core::{
     AddressScope, MAX_RECEIVE_ADDRESS_BYTES,
-    native_vault::{PAYLOAD_BYTES, VaultAddressError, VaultMaterial},
+    native_vault::{PAYLOAD_BYTES, VaultAddressError},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,9 +169,7 @@ fn compute(
     payload: &[u8],
     address: &str,
 ) -> Result<SealAddressVerificationResult, SealNativeStatus> {
-    let material = VaultMaterial::from_protected_payload(payload)
-        .map_err(|_| SealNativeStatus::InvalidInput)?
-        .into_network(SIGNER_NETWORK);
+    let material = vault_api::selected_material(payload)?;
     match material.verify_address(address) {
         Ok(mut owned) => {
             let ownership = match owned.scope {
@@ -351,6 +349,54 @@ mod tests {
         }
     }
 
+    fn network_payload(network: NetworkId) -> Zeroizing<[u8; PAYLOAD_BYTES]> {
+        let mut words = Zeroizing::new([0u16; WORD_COUNT]);
+        words[23] = 102;
+        let draft = VaultDraft::restore_for_network(words.as_slice(), network).unwrap();
+        let answers = Zeroizing::new(draft.confirmation_positions().map(|i| words[i as usize]));
+        draft
+            .confirm(answers.as_slice())
+            .unwrap()
+            .protected_payload()
+            .unwrap()
+    }
+
+    #[test]
+    fn foreign_network_record_is_rejected_before_ownership_derivation() {
+        // Published BIP39 entropy-zero seed with an empty passphrase.
+        let seed: [u8; 64] = [
+            0x40, 0x8b, 0x28, 0x5c, 0x12, 0x38, 0x36, 0x00, 0x4f, 0x4b, 0x88, 0x42, 0xc8, 0x93,
+            0x24, 0xc1, 0xf0, 0x13, 0x82, 0x45, 0x0c, 0x0d, 0x43, 0x9a, 0xf3, 0x45, 0xba, 0x7f,
+            0xc4, 0x9a, 0xcf, 0x70, 0x54, 0x89, 0xc6, 0xfc, 0x77, 0xdb, 0xd4, 0xe3, 0xdc, 0x1d,
+            0xd8, 0xcc, 0x6b, 0xc9, 0xf0, 0x43, 0xdb, 0x8a, 0xda, 0x1e, 0x24, 0x3c, 0x4a, 0x0e,
+            0xaf, 0xb2, 0x90, 0xd3, 0x99, 0x48, 0x08, 0x40,
+        ];
+        let address =
+            seal_core::derive_orchard_only_address(SIGNER_NETWORK, &seed, [0; 11]).unwrap();
+        candidate(address.as_bytes()).unwrap();
+        let own = network_payload(SIGNER_NETWORK);
+        let result = compute(own.as_slice(), &address).unwrap();
+        assert_eq!(result.ownership, 1);
+
+        let (foreign, expected) = match SIGNER_NETWORK {
+            NetworkId::Mainnet => (NetworkId::Testnet, SealNativeStatus::AdoptionRequired),
+            NetworkId::Testnet => (NetworkId::Mainnet, SealNativeStatus::NetworkMismatch),
+        };
+        let foreign = network_payload(foreign);
+        assert_eq!(compute(foreign.as_slice(), &address).err(), Some(expected));
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let token = owner.address_begin(now).unwrap();
+        owner.address_claim(token, now).unwrap();
+        assert_eq!(
+            owner
+                .address_commit(token, compute(foreign.as_slice(), &address), now)
+                .err(),
+            Some(expected)
+        );
+        assert!(matches!(owner.state, SessionState::Idle));
+    }
+
     #[test]
     fn candidate_preflight_rejects_uri_case_whitespace_nonutf8_and_bounds() {
         let address = address();
@@ -368,9 +414,18 @@ mod tests {
             serde_json::from_slice(include_bytes!("../../../fixtures/receive-addresses.json"))
                 .unwrap();
         for case in original["invalid"].as_array().unwrap() {
-            if case["expected_error"] != "address_not_owned" {
+            // The frozen "invalid_address" case is a valid mainnet address, i.e.
+            // another network's address only for a testnet build.
+            let other_network = case["expected_error"] == "invalid_address";
+            if case["expected_error"] != "address_not_owned"
+                && !(other_network && SIGNER_NETWORK == NetworkId::Mainnet)
+            {
                 inputs.push(case["address"].as_str().unwrap().as_bytes().to_vec());
             }
+        }
+        if SIGNER_NETWORK == NetworkId::Mainnet {
+            // The equivalent other-network input: the vault's own testnet address.
+            inputs.push(address.as_bytes().to_vec());
         }
         for input in inputs {
             assert_eq!(candidate(&input), Err(SealNativeStatus::InvalidInput));

@@ -6,6 +6,7 @@ compile_error!("seal-mobile supports exactly one signing network");
 compile_error!("seal-mobile requires either the mainnet or testnet feature");
 
 mod address_api;
+mod adoption_api;
 mod display;
 mod native_api;
 mod phrase_api;
@@ -18,6 +19,10 @@ pub use address_api::{
     SealAddressVerificationResult, seal_address_scan_begin, seal_address_validate_candidate,
     seal_vault_verify_address,
 };
+pub use adoption_api::{
+    SealAdoptionBeginResult, seal_vault_adopt_network, seal_vault_adoption_begin,
+    seal_vault_adoption_verify,
+};
 pub use native_api::{
     SealNativeBatchBinding, SealNativeBinding, SealNativeDisplayResult, SealNativeFinishResult,
     SealNativeLeaseResult, SealNativeStatus, SealNativeToken, seal_native_abort, seal_native_begin,
@@ -29,7 +34,8 @@ pub use vault_api::{
     SealVaultScanResult, seal_vault_abort, seal_vault_begin_independent_batch_review_scan,
     seal_vault_begin_multiple_recipient_review_scan, seal_vault_begin_review_scan,
     seal_vault_challenge, seal_vault_confirm, seal_vault_create, seal_vault_dictionary,
-    seal_vault_export, seal_vault_restore, seal_vault_validate, seal_vault_words,
+    seal_vault_export, seal_vault_network_status, seal_vault_restore, seal_vault_validate,
+    seal_vault_words,
 };
 
 use std::{
@@ -178,6 +184,7 @@ enum SessionState {
     Idle,
     Phrase(phrase_api::PhraseSession),
     Address(address_api::AddressSession),
+    Adoption(adoption_api::AdoptionSession),
     Scanning(ScanningSession),
     Reviewing(PendingSession),
     Authorizing(native_api::AuthorizingSession),
@@ -598,6 +605,9 @@ impl SessionOwner {
             SessionState::Address(address) => {
                 now.saturating_duration_since(address.opened_at) >= SESSION_TIMEOUT
             }
+            SessionState::Adoption(adoption) => {
+                now.saturating_duration_since(adoption.opened_at) >= SESSION_TIMEOUT
+            }
             SessionState::Scanning(scanning) => {
                 now.saturating_duration_since(scanning.opened_at) >= SESSION_TIMEOUT
             }
@@ -627,6 +637,7 @@ impl SessionOwner {
             SessionState::Idle => None,
             SessionState::Phrase(phrase) => Some(phrase.handle),
             SessionState::Address(address) => Some(address.handle),
+            SessionState::Adoption(adoption) => Some(adoption.handle),
             SessionState::Scanning(scanning) => Some(scanning.handle),
             SessionState::Reviewing(pending) => Some(pending.handle),
             SessionState::Authorizing(pending) => Some(pending.handle),
@@ -1148,6 +1159,62 @@ mod tests {
         ));
     }
 
+    /// Mainnet has no checked-in ordinary pair. The host builder derives the
+    /// public BIP39 vault account and an ordinary request with the same
+    /// transaction policy and values as the frozen testnet native-vault pair,
+    /// once per test run. Frozen testnet goldens are not rewritten.
+    pub(crate) fn mainnet_vault_wires() -> &'static (Vec<u8>, Vec<u8>) {
+        static WIRES: OnceLock<(Vec<u8>, Vec<u8>)> = OnceLock::new();
+        WIRES.get_or_init(|| {
+            let account = account_for(NetworkId::Mainnet);
+            let fixture =
+                seal_test_host::fixture::build_vault_fixture_for_network(NetworkId::Mainnet)
+                    .unwrap();
+            assert_eq!(account.canonical_ufvk, fixture.account_ufvk);
+            let request = SigningRequest::new(
+                RequestId::new([0x6d; 32]),
+                NetworkId::Mainnet,
+                account.account_commitment,
+                fixture.signer_pczt,
+            )
+            .unwrap();
+            (
+                Message::AccountExport(account).encode().unwrap(),
+                Message::SigningRequest(request).encode().unwrap(),
+            )
+        })
+    }
+
+    /// The public native-vault account export and ordinary request for this
+    /// build's network: the frozen checked-in testnet pair, or the mainnet pair
+    /// above. Module tests use it wherever the network is not under test.
+    pub(crate) fn selected_vault_wires() -> &'static (Vec<u8>, Vec<u8>) {
+        static WIRES: OnceLock<(Vec<u8>, Vec<u8>)> = OnceLock::new();
+        WIRES.get_or_init(|| match SIGNER_NETWORK {
+            NetworkId::Testnet => (
+                include_bytes!("../../../fixtures/native-vault/account-export.cbor").to_vec(),
+                include_bytes!("../../../fixtures/native-vault/request.cbor").to_vec(),
+            ),
+            NetworkId::Mainnet => mainnet_vault_wires().clone(),
+        })
+    }
+
+    /// Ordinary account/request used by the scan and owner lifecycle tests:
+    /// the frozen raw-seed testnet pair, or the mainnet pair above.
+    fn account() -> &'static [u8] {
+        match SIGNER_NETWORK {
+            NetworkId::Testnet => ACCOUNT,
+            NetworkId::Mainnet => &mainnet_vault_wires().0,
+        }
+    }
+
+    fn request() -> &'static [u8] {
+        match SIGNER_NETWORK {
+            NetworkId::Testnet => REQUEST,
+            NetworkId::Mainnet => &mainnet_vault_wires().1,
+        }
+    }
+
     fn call(owner: &mut SessionOwner, value: Value, now: Instant) -> Value {
         serde_json::from_slice(&dispatch_with_owner(
             owner,
@@ -1162,8 +1229,8 @@ mod tests {
             owner,
             json!({
                 "op": "open",
-                "account": hex::encode(ACCOUNT),
-                "request": hex::encode(REQUEST),
+                "account": hex::encode(account()),
+                "request": hex::encode(request()),
             }),
             now,
         )
@@ -1174,14 +1241,14 @@ mod tests {
             owner,
             json!({
                 "op": "scanbegin",
-                "account": hex::encode(ACCOUNT),
+                "account": hex::encode(account()),
             }),
             now,
         )
     }
 
     fn request_fragments() -> Vec<String> {
-        encode_ur_fragments(&Message::decode(REQUEST).unwrap()).unwrap()
+        encode_ur_fragments(&Message::decode(request()).unwrap()).unwrap()
     }
 
     fn scan_frame(owner: &mut SessionOwner, handle: &Value, fragment: &str, now: Instant) -> Value {
@@ -1332,7 +1399,7 @@ mod tests {
         );
         let (second, reviewed) = scan_message(
             &mut owner,
-            Message::decode(REQUEST).unwrap(),
+            Message::decode(request()).unwrap(),
             now + Duration::from_secs(1),
         );
         assert_eq!(reviewed["ok"], true);
@@ -1397,7 +1464,7 @@ mod tests {
 
         let (second, reviewed) = scan_message(
             &mut owner,
-            Message::decode(REQUEST).unwrap(),
+            Message::decode(request()).unwrap(),
             now + Duration::from_secs(1),
         );
         assert_eq!(reviewed["ok"], true);
@@ -1747,8 +1814,8 @@ mod tests {
         let barrier = Arc::new(Barrier::new(3));
         let payload = serde_json::to_vec(&json!({
             "op": "open",
-            "account": hex::encode(ACCOUNT),
-            "request": hex::encode(REQUEST),
+            "account": hex::encode(account()),
+            "request": hex::encode(request()),
         }))
         .unwrap();
         let now = Instant::now();

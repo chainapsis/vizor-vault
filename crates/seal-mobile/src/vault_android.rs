@@ -362,6 +362,22 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultValidate<'loca
     .unwrap_or(SealNativeStatus::Internal) as jint
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultNetworkStatus<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    payload: JByteArray<'local>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        match fixed_bytes::<PAYLOAD_BYTES>(&env, &payload) {
+            // SAFETY: The zeroizing array remains valid for the borrowed call.
+            Ok(bytes) => unsafe { seal_vault_network_status(bytes.as_ptr(), bytes.len()) },
+            Err(status) => status,
+        }
+    }))
+    .unwrap_or(SealNativeStatus::Internal) as jint
+}
+
 fn buffer_packet(env: &JNIEnv<'_>, result: SealNativeFinishResult) -> jbyteArray {
     let result = NativeBuffer(result);
     let bytes = if result.0.status == SealNativeStatus::Ok {

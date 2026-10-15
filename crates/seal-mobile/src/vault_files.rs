@@ -21,6 +21,20 @@ fn invalid() -> io::Error {
 fn same(a: &Metadata, b: &Metadata) -> bool {
     a.dev() == b.dev() && a.ino() == b.ino()
 }
+/// Exact Android expectation forms that explicit removal may retire: the
+/// historical unbound version 1 and the network-bound version 2. Removal
+/// never needs the protected record, so a foreign or legacy installation is
+/// removable only through this same explicit final intent.
+fn known_marker(bytes: &[u8; 16]) -> bool {
+    const DOMAIN: [u8; 9] = [83, 69, 65, 76, 69, 88, 80, 0, 0];
+    bytes[..9] == DOMAIN
+        && [1, 2].contains(&bytes[10])
+        && match bytes[9] {
+            1 => bytes[11..] == [0; 5],
+            2 => [1, 2].contains(&bytes[11]) && bytes[12..] == [0; 4],
+            _ => false,
+        }
+}
 fn private_file(meta: &Metadata) -> bool {
     // SAFETY: getuid has no pointer or ownership arguments.
     meta.is_file()
@@ -68,10 +82,7 @@ impl VaultFiles {
         }
         let mut marker_bytes = [0; 16];
         marker.read_exact_at(&mut marker_bytes, 0)?;
-        if marker_bytes[..10] != [83, 69, 65, 76, 69, 88, 80, 0, 0, 1]
-            || ![1, 2].contains(&marker_bytes[10])
-            || marker_bytes[11..] != [0; 5]
-        {
+        if !known_marker(&marker_bytes) {
             return Err(invalid());
         }
         let value = Self {
@@ -453,6 +464,23 @@ mod tests {
     }
 
     #[test]
+    fn legacy_and_network_bound_markers_are_both_removable() {
+        for marker in [
+            [83, 69, 65, 76, 69, 88, 80, 0, 0, 1, 2, 0, 0, 0, 0, 0],
+            [83, 69, 65, 76, 69, 88, 80, 0, 0, 2, 1, 1, 0, 0, 0, 0],
+            [83, 69, 65, 76, 69, 88, 80, 0, 0, 2, 2, 2, 0, 0, 0, 0],
+        ] {
+            let f = Fixture::new();
+            f.write("vault.expected", &marker);
+            let files = f.open();
+            files.remove_ciphertext().unwrap();
+            files.remove_marker().unwrap();
+            assert!(!f.directory.join("vault.expected").exists());
+            f.neighbor();
+        }
+    }
+
+    #[test]
     fn expectation_preconditions_never_create_or_modify_storage() {
         let f = Fixture::new();
         let absent = f.root.join("absent");
@@ -463,6 +491,11 @@ mod tests {
             vec![0; 16],
             vec![0; 17],
             vec![83, 69, 65, 76, 69, 88, 80, 0, 0, 1, 3, 0, 0, 0, 0, 0],
+            vec![83, 69, 65, 76, 69, 88, 80, 0, 0, 1, 1, 1, 0, 0, 0, 0],
+            vec![83, 69, 65, 76, 69, 88, 80, 0, 0, 2, 1, 0, 0, 0, 0, 0],
+            vec![83, 69, 65, 76, 69, 88, 80, 0, 0, 2, 1, 3, 0, 0, 0, 0],
+            vec![83, 69, 65, 76, 69, 88, 80, 0, 0, 2, 1, 1, 1, 0, 0, 0],
+            vec![83, 69, 65, 76, 69, 88, 80, 0, 0, 3, 1, 1, 0, 0, 0, 0],
         ] {
             f.write("vault.expected", &bytes);
             assert!(VaultFiles::open(f.path()).is_err());

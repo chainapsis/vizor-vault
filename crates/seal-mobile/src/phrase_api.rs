@@ -349,9 +349,7 @@ mod tests {
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let phrase = owner.phrase_begin(now).unwrap();
-        let account = hex::encode(include_bytes!(
-            "../../../fixtures/native-vault/account-export.cbor"
-        ));
+        let account = hex::encode(&crate::tests::selected_vault_wires().0);
         assert!(matches!(
             owner.scan_begin(&account, now),
             Err(StableError::SessionPending)

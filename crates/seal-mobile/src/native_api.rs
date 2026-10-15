@@ -145,6 +145,11 @@ pub enum SealNativeStatus {
     SigningFailed = 8,
     Internal = 9,
     ResponseLimit = 10,
+    /// A valid protected record for another network; never corrupt custody.
+    NetworkMismatch = 11,
+    /// A valid testnet record under a mainnet build: only the separate
+    /// bounded adoption intent may use it, never a normal operation.
+    AdoptionRequired = 12,
 }
 
 #[repr(C)]
@@ -553,16 +558,32 @@ fn finish_authenticated(
     lease: SealNativeToken,
     mut authenticated: Zeroizing<Vec<u8>>,
 ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+    // A record for another network ends this exact lease before the
+    // operation is taken; no signing key is derived for either network.
+    let material = vault_api::selected_material(&authenticated);
+    if let Err(status @ (SealNativeStatus::NetworkMismatch | SealNativeStatus::AdoptionRequired)) =
+        material
+    {
+        authenticated.zeroize();
+        let aborted = owner
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)?
+            .abort_native(lease, Instant::now());
+        return Err(if aborted == SealNativeStatus::Ok {
+            status
+        } else {
+            aborted
+        });
+    }
     let operation = owner
         .lock()
         .map_err(|_| SealNativeStatus::Internal)?
         .take_native_operation(lease, Instant::now())?;
     // Signing does not hold the owner lock: background/reset can invalidate it.
-    let response = seal_core::native_vault::VaultMaterial::from_protected_payload(&authenticated)
+    let response = material
         .map_err(|_| SealNativeStatus::SigningFailed)
         .and_then(|material| match operation {
             NativeSigningOperation::Ordinary(operation) => material
-                .into_network(SIGNER_NETWORK)
                 .finish(operation, &lease.bytes)
                 .map(Message::SigningResponse)
                 .map_err(|_| SealNativeStatus::SigningFailed),
@@ -704,14 +725,23 @@ mod tests {
         thread,
     };
 
+    /// The public synthetic vault encoded for this build's network, the form
+    /// fresh custody and adopted records take on the device.
     fn synthetic_vault(correct: bool) -> seal_core::native_vault::VaultMaterial {
+        synthetic_vault_for(correct, SIGNER_NETWORK)
+    }
+
+    fn synthetic_vault_for(
+        correct: bool,
+        network: NetworkId,
+    ) -> seal_core::native_vault::VaultMaterial {
         use seal_core::native_vault::{VaultDraft, WORD_COUNT};
         let draft = if correct {
             let mut words = Zeroizing::new([0; WORD_COUNT]);
             words[23] = 102;
-            VaultDraft::restore(words.as_slice()).unwrap()
+            VaultDraft::restore_for_network(words.as_slice(), network).unwrap()
         } else {
-            VaultDraft::generate().unwrap()
+            VaultDraft::generate_for_network(network).unwrap()
         };
         let words = draft.word_indices().unwrap();
         let answers = Zeroizing::new(
@@ -731,6 +761,21 @@ mod tests {
         )
     }
 
+    /// The deployed legacy shape: the public vault as a testnet-encoded record.
+    #[cfg(feature = "mainnet")]
+    fn legacy_testnet_payload() -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(
+            synthetic_vault_for(true, NetworkId::Testnet)
+                .protected_payload()
+                .unwrap()
+                .to_vec(),
+        )
+    }
+
+    fn ordinary_wires() -> &'static (Vec<u8>, Vec<u8>) {
+        crate::tests::selected_vault_wires()
+    }
+
     fn command(owner: &mut SessionOwner, command: Value, now: Instant) -> Value {
         serde_json::from_slice(&dispatch_with_owner(
             owner,
@@ -741,12 +786,13 @@ mod tests {
     }
 
     fn reviewed(owner: &mut SessionOwner, now: Instant) -> SealNativeBinding {
+        let (account, request) = ordinary_wires();
         let value = command(
             owner,
             json!({
                 "op": "open",
-                "account": hex::encode(include_bytes!("../../../fixtures/native-vault/account-export.cbor")),
-                "request": hex::encode(include_bytes!("../../../fixtures/native-vault/request.cbor")),
+                "account": hex::encode(account),
+                "request": hex::encode(request),
             }),
             now,
         );
@@ -900,19 +946,78 @@ mod tests {
         (owner, binding, lease, response)
     }
 
+    #[cfg(feature = "testnet")]
+    #[test]
+    fn testnet_signing_rejects_a_mainnet_record_and_ends_only_its_lease() {
+        use seal_core::native_vault::{VaultDraft, WORD_COUNT};
+        let mut words = Zeroizing::new([0; WORD_COUNT]);
+        words[23] = 102;
+        let draft = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet).unwrap();
+        let answers = Zeroizing::new(
+            draft
+                .confirmation_positions()
+                .map(|position| words[position as usize]),
+        );
+        let foreign = Zeroizing::new(
+            draft
+                .confirm(answers.as_slice())
+                .unwrap()
+                .protected_payload()
+                .unwrap()
+                .to_vec(),
+        );
+        let stored = foreign.to_vec();
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let (_, lease) = begin(&mut owner, now);
+        let owner = Mutex::new(owner);
+        assert!(matches!(
+            finish_authenticated(&owner, lease, foreign.clone()),
+            Err(SealNativeStatus::NetworkMismatch)
+        ));
+        let mut owner = owner.into_inner().unwrap();
+        assert_eq!(
+            owner.native_status(lease, now),
+            SealNativeStatus::InvalidLease
+        );
+        assert!(matches!(owner.state, SessionState::Idle));
+        assert_eq!(*foreign, stored);
+        // A stale lease is not retired by a later mismatched record.
+        let (_, current) = begin(&mut owner, now);
+        let owner = Mutex::new(owner);
+        assert!(matches!(
+            finish_authenticated(&owner, lease, foreign.clone()),
+            Err(SealNativeStatus::InvalidLease)
+        ));
+        assert_eq!(
+            owner.lock().unwrap().native_status(current, now),
+            SealNativeStatus::Ok
+        );
+        // The same entropy as a testnet record still signs on testnet.
+        assert!(finish_authenticated(&owner, current, synthetic_payload(true)).is_ok());
+    }
+
     #[cfg(feature = "mainnet")]
     #[test]
-    fn mainnet_vault_ordinary_round_trip_preserves_v1_record() {
-        let payload = synthetic_payload(true);
+    fn mainnet_round_trip_requires_the_adopted_record_and_keeps_the_paired_account() {
+        // The deployed shape: a valid testnet-encoded version-1 record.
+        let legacy = legacy_testnet_payload();
+        let stored_legacy = legacy.to_vec();
+        assert_eq!(&legacy[8..10], &1u16.to_be_bytes());
+        assert_eq!(legacy[10], NetworkId::Testnet as u8);
+        let rejected = unsafe { super::super::seal_vault_export(legacy.as_ptr(), legacy.len()) };
+        assert_eq!(rejected.status, SealNativeStatus::AdoptionRequired);
+        assert!(rejected.response.data.is_null());
+        assert_eq!(*legacy, stored_legacy);
+
+        let payload = Zeroizing::new(
+            seal_core::native_vault::VaultMaterial::adopt_testnet_record_for_mainnet(&legacy)
+                .unwrap()
+                .to_vec(),
+        );
         let stored_payload = payload.to_vec();
         assert_eq!(&payload[8..10], &1u16.to_be_bytes());
-        assert_eq!(
-            seal_core::native_vault::VaultMaterial::from_protected_payload(&payload)
-                .unwrap()
-                .network(),
-            NetworkId::Testnet,
-            "the preserved record begins as the deployed testnet v1 shape",
-        );
+        assert_eq!(payload[10], NetworkId::Mainnet as u8);
 
         let exported = unsafe { super::super::seal_vault_export(payload.as_ptr(), payload.len()) };
         assert_eq!(exported.status, SealNativeStatus::Ok);
@@ -993,6 +1098,46 @@ mod tests {
             Err(SealNativeStatus::InvalidLease)
         ));
         assert_eq!(*payload, stored_payload);
+
+        // The unadopted record cannot sign the same reviewed request: the exact
+        // lease ends before the operation is taken and nothing is returned.
+        let mut legacy_owner = SessionOwner::default();
+        let review = command(
+            &mut legacy_owner,
+            json!({
+                "op": "open",
+                "account": hex::encode(&account_wire),
+                "request": hex::encode(&request_wire),
+            }),
+            now,
+        );
+        let field = |name: &str| -> [u8; 32] {
+            hex::decode(review[name].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap()
+        };
+        let binding = SealNativeBinding {
+            handle: SealNativeToken {
+                bytes: field("handle"),
+            },
+            request_digest: field("requestDigest"),
+            review_hash: field("reviewHash"),
+            effect_hash: field("effectHash"),
+        };
+        let lease = legacy_owner.begin_native(binding, now).unwrap();
+        let legacy_owner = Mutex::new(legacy_owner);
+        assert!(matches!(
+            finish_authenticated(&legacy_owner, lease, legacy.clone()),
+            Err(SealNativeStatus::AdoptionRequired)
+        ));
+        let mut legacy_owner = legacy_owner.into_inner().unwrap();
+        assert_eq!(
+            legacy_owner.native_status(lease, now),
+            SealNativeStatus::InvalidLease
+        );
+        assert!(matches!(legacy_owner.state, SessionState::Idle));
+        assert_eq!(*legacy, stored_legacy);
 
         let mut foreign_owner = SessionOwner::default();
         let rejected = command(
@@ -1499,18 +1644,16 @@ mod tests {
     fn approval_and_signing_keep_the_original_scan_deadline() {
         let now = Instant::now();
         let mut owner = SessionOwner::default();
+        let (account, request) = ordinary_wires();
         let start = command(
             &mut owner,
             json!({
                 "op":"scanbegin",
-                "account":hex::encode(include_bytes!("../../../fixtures/native-vault/account-export.cbor")),
+                "account":hex::encode(account),
             }),
             now,
         );
-        let message = Message::decode(include_bytes!(
-            "../../../fixtures/native-vault/request.cbor"
-        ))
-        .unwrap();
+        let message = Message::decode(request).unwrap();
         for fragment in seal_protocol::encode_ur_fragments(&message).unwrap() {
             command(
                 &mut owner,

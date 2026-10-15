@@ -2,7 +2,8 @@
 
 use super::*;
 use seal_core::native_vault::{
-    CONFIRMATION_COUNT, PAYLOAD_BYTES, VaultDraft, VaultMaterial, WORD_COUNT, english_word,
+    CONFIRMATION_COUNT, PAYLOAD_BYTES, VaultDraft, VaultError, VaultMaterial, WORD_COUNT,
+    english_word,
 };
 
 const DRAFT_TIMEOUT: Duration = Duration::from_secs(300);
@@ -420,10 +421,37 @@ pub unsafe extern "C" fn seal_vault_export(input: *const u8, len: usize) -> Seal
     )
 }
 
+/// The single network guard for normal custody consumers: export, review
+/// admission, address verification and signing. Integrity is checked under
+/// the record's own network first, so corruption stays `InvalidInput`; a valid
+/// record for another network is never converted for this build.
+pub(super) fn selected_material(payload: &[u8]) -> Result<VaultMaterial, SealNativeStatus> {
+    VaultMaterial::from_protected_payload_for_network(payload, SIGNER_NETWORK).map_err(|error| {
+        match error {
+            VaultError::NetworkMismatch => network_mismatch_status(),
+            _ => SealNativeStatus::InvalidInput,
+        }
+    })
+}
+
+/// With exactly two networks, a mismatched record on a mainnet build is a
+/// testnet record: the bounded adoption intent is its only admissible use.
+const fn network_mismatch_status() -> SealNativeStatus {
+    match SIGNER_NETWORK {
+        NetworkId::Mainnet => SealNativeStatus::AdoptionRequired,
+        NetworkId::Testnet => SealNativeStatus::NetworkMismatch,
+    }
+}
+
+fn network_status(payload: &[u8]) -> SealNativeStatus {
+    match selected_material(payload) {
+        Ok(_) => SealNativeStatus::Ok,
+        Err(status) => status,
+    }
+}
+
 fn export_account(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
-    let material = VaultMaterial::from_protected_payload(payload)
-        .map_err(|_| SealNativeStatus::InvalidInput)?
-        .into_network(SIGNER_NETWORK);
+    let material = selected_material(payload)?;
     let export = material
         .account_export()
         .map_err(|_| SealNativeStatus::Internal)?;
@@ -446,9 +474,7 @@ fn begin_review_scan(
     if SIGNER_NETWORK != NetworkId::Testnet && profile != SigningProfile::Ordinary {
         return Err(SealNativeStatus::InvalidInput);
     }
-    let context = VaultMaterial::from_protected_payload(payload)
-        .map_err(|_| SealNativeStatus::InvalidInput)?
-        .into_network(SIGNER_NETWORK)
+    let context = selected_material(payload)?
         .into_review_context()
         .map_err(|_| SealNativeStatus::Internal)?;
     owner
@@ -558,7 +584,30 @@ pub unsafe extern "C" fn seal_vault_begin_independent_batch_review_scan(
     }
 }
 
-/// Validates an authenticated payload without disclosing a viewing key.
+/// Checks an authenticated, already integrity-validated payload against the
+/// build network before purpose dispatch: 0 selected network, 1 invalid,
+/// 11 another network, 12 adoption required (testnet record, mainnet build).
+/// It discloses nothing else and grants no operation or adoption authority.
+/// # Safety
+/// `input` must be readable for `len` bytes and cleared by the native caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seal_vault_network_status(
+    input: *const u8,
+    len: usize,
+) -> SealNativeStatus {
+    catch_unwind(AssertUnwindSafe(|| {
+        if input.is_null() || len != PAYLOAD_BYTES {
+            return SealNativeStatus::InvalidInput;
+        }
+        // SAFETY: Native caller's borrowed region is valid for the call.
+        network_status(unsafe { std::slice::from_raw_parts(input, len) })
+    }))
+    .unwrap_or(SealNativeStatus::Internal)
+}
+
+/// Validates the authenticated record's integrity under its own encoded
+/// network. A valid record for another network still returns 0 here; callers
+/// type that separately with `seal_vault_network_status`.
 /// # Safety
 /// `input` must be readable for `len` bytes and cleared by the native caller.
 #[unsafe(no_mangle)]
@@ -600,8 +649,12 @@ mod tests {
     }
 
     fn review_payload() -> Zeroizing<[u8; PAYLOAD_BYTES]> {
+        network_payload(SIGNER_NETWORK)
+    }
+
+    fn network_payload(network: NetworkId) -> Zeroizing<[u8; PAYLOAD_BYTES]> {
         let words = words();
-        let draft = VaultDraft::restore(&words).unwrap();
+        let draft = VaultDraft::restore_for_network(&words, network).unwrap();
         let answers = Zeroizing::new(
             draft
                 .confirmation_positions()
@@ -616,19 +669,31 @@ mod tests {
             .unwrap()
     }
 
-    #[test]
-    fn validated_testnet_record_is_ephemerally_rederived_for_selected_network() {
-        let payload = review_payload();
-        assert_eq!(payload[10], NetworkId::Testnet as u8);
+    fn foreign_network() -> NetworkId {
+        match SIGNER_NETWORK {
+            NetworkId::Mainnet => NetworkId::Testnet,
+            NetworkId::Testnet => NetworkId::Mainnet,
+        }
+    }
 
+    fn expected_mismatch() -> SealNativeStatus {
+        match SIGNER_NETWORK {
+            NetworkId::Mainnet => SealNativeStatus::AdoptionRequired,
+            NetworkId::Testnet => SealNativeStatus::NetworkMismatch,
+        }
+    }
+
+    #[test]
+    fn selected_network_record_exports_and_opens_its_own_review_context() {
+        let payload = network_payload(SIGNER_NETWORK);
         let encoded = export_account(payload.as_slice()).unwrap();
-        let Message::AccountExport(export) =
-            Message::decode(encoded.as_slice()).expect("selected account export")
-        else {
+        let Message::AccountExport(export) = Message::decode(encoded.as_slice()).unwrap() else {
             panic!("expected account export")
         };
         assert_eq!(export.network, SIGNER_NETWORK);
-        assert_eq!(payload[10], NetworkId::Testnet as u8);
+        // SAFETY: Exact readable payload region.
+        let status = unsafe { seal_vault_network_status(payload.as_ptr(), payload.len()) };
+        assert_eq!(status, SealNativeStatus::Ok);
 
         let mut owner = SessionOwner::default();
         begin_review_scan(
@@ -642,7 +707,61 @@ mod tests {
             panic!("expected scanning owner")
         };
         assert_eq!(scanning.account.network(), SIGNER_NETWORK);
-        assert_eq!(payload[10], NetworkId::Testnet as u8);
+    }
+
+    #[test]
+    fn foreign_network_record_is_rejected_by_export_review_and_typing_abi() {
+        let payload = network_payload(foreign_network());
+        let stored = *payload;
+        assert_eq!(
+            export_account(payload.as_slice()).err(),
+            Some(expected_mismatch())
+        );
+        // SAFETY: Exact readable payload regions for every direct ABI call.
+        unsafe {
+            let exported = seal_vault_export(payload.as_ptr(), payload.len());
+            assert_eq!(exported.status, expected_mismatch());
+            assert!(exported.response.data.is_null() && exported.response.len == 0);
+            // Integrity validation is separate: the record is valid, not corrupt.
+            assert_eq!(
+                seal_vault_validate(payload.as_ptr(), payload.len()),
+                SealNativeStatus::Ok
+            );
+            assert_eq!(
+                seal_vault_network_status(payload.as_ptr(), payload.len()),
+                expected_mismatch()
+            );
+        }
+        let mut corrupt = Zeroizing::new(*payload);
+        corrupt[48] ^= 1;
+        // SAFETY: Exact readable payload regions.
+        unsafe {
+            assert_eq!(
+                seal_vault_network_status(corrupt.as_ptr(), corrupt.len()),
+                SealNativeStatus::InvalidInput
+            );
+            assert_eq!(
+                seal_vault_network_status(ptr::null(), PAYLOAD_BYTES),
+                SealNativeStatus::InvalidInput
+            );
+        }
+        for profile in [
+            SigningProfile::Ordinary,
+            SigningProfile::MultipleRecipientV1,
+            SigningProfile::IndependentTransactionBatchV1,
+        ] {
+            let mut owner = SessionOwner::default();
+            let rejected =
+                begin_review_scan(&mut owner, payload.as_slice(), profile, Instant::now());
+            if SIGNER_NETWORK == NetworkId::Mainnet && profile != SigningProfile::Ordinary {
+                // The derivation-free expanded-profile gate runs first.
+                assert_eq!(rejected.err(), Some(SealNativeStatus::InvalidInput));
+            } else {
+                assert_eq!(rejected.err(), Some(expected_mismatch()));
+            }
+            assert!(matches!(owner.state, SessionState::Idle));
+        }
+        assert_eq!(*payload, stored);
     }
 
     #[cfg(feature = "mainnet")]
@@ -675,10 +794,7 @@ mod tests {
         .unwrap();
         assert_ne!(token.bytes, [0; HANDLE_BYTES]);
         assert!(matches!(owner.state, SessionState::Scanning(_)));
-        let request = Message::decode(include_bytes!(
-            "../../../fixtures/native-vault/request.cbor"
-        ))
-        .unwrap();
+        let request = Message::decode(&crate::tests::selected_vault_wires().1).unwrap();
         let mut encoder = seal_protocol::UrFragmentEncoder::new(&request, 250).unwrap();
         for _ in 0..encoder.fragment_count() {
             owner
@@ -695,7 +811,56 @@ mod tests {
         let expected: serde_json::Value =
             serde_json::from_str(include_str!("../../../fixtures/native-vault/review.json"))
                 .unwrap();
-        assert_eq!(review["review"], expected);
+        match SIGNER_NETWORK {
+            NetworkId::Testnet => assert_eq!(review["review"], expected),
+            NetworkId::Mainnet => {
+                // Keys, receivers, nullifiers and encodings are network-derived;
+                // the transaction policy and values match the frozen pair.
+                let actual = &review["review"];
+                assert_eq!(actual["network"], "mainnet");
+                let account = VaultMaterial::from_protected_payload(payload.as_slice())
+                    .unwrap()
+                    .account_export()
+                    .unwrap();
+                assert_eq!(
+                    actual["account_commitment"],
+                    serde_json::json!(account.account_commitment.as_bytes())
+                );
+                for pointer in [
+                    "/transaction_version",
+                    "/consensus_branch_id",
+                    "/pool",
+                    "/inputs/0/action_index",
+                    "/inputs/0/value_zat",
+                    "/external/action_index",
+                    "/external/amount_zat",
+                    "/external/memo",
+                    "/external/memo_kind",
+                    "/change/action_index",
+                    "/change/amount_zat",
+                    "/change/memo_kind",
+                    "/fee_zat",
+                    "/expiry_height",
+                    "/action_count",
+                ] {
+                    assert_eq!(
+                        actual.pointer(pointer),
+                        expected.pointer(pointer),
+                        "{pointer}"
+                    );
+                }
+                for pointer in ["/external/address", "/change/address"] {
+                    assert!(
+                        actual
+                            .pointer(pointer)
+                            .unwrap()
+                            .as_str()
+                            .unwrap()
+                            .starts_with("u1")
+                    );
+                }
+            }
+        }
         assert_eq!(review["handle"], hex::encode(token.bytes));
     }
 

@@ -35,6 +35,9 @@ pub enum VaultError {
     InvalidPayload,
     DerivationFailed,
     SigningFailed,
+    /// A structurally valid record whose own encoded network and commitment
+    /// differ from the network required by the caller. It is not corrupt.
+    NetworkMismatch,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -148,13 +151,6 @@ impl VaultMaterial {
         self.network
     }
 
-    /// Re-derives this already-validated entropy for a native build-selected
-    /// network without rewriting its protected record.
-    pub fn into_network(mut self, network: NetworkId) -> Self {
-        self.network = network;
-        self
-    }
-
     fn mnemonic(&self) -> Result<Mnemonic, VaultError> {
         // The pinned dependency clears its owned word indices on Drop.
         Mnemonic::from_entropy(self.entropy.as_slice()).map_err(|_| VaultError::DerivationFailed)
@@ -244,6 +240,62 @@ impl VaultMaterial {
             return Err(VaultError::InvalidPayload);
         }
         Ok(material)
+    }
+
+    /// The only constructor for normal custody use. The record is first
+    /// validated under its own encoded network and commitment, so a corrupt
+    /// record is `InvalidPayload`; a valid record for another network is
+    /// `NetworkMismatch` and is never re-derived for `network`.
+    /// Call only after protected retrieval; this is not an authentication API.
+    pub fn from_protected_payload_for_network(
+        payload: &[u8],
+        network: NetworkId,
+    ) -> Result<Self, VaultError> {
+        let material = Self::from_protected_payload(payload)?;
+        if material.network != network {
+            return Err(VaultError::NetworkMismatch);
+        }
+        Ok(material)
+    }
+
+    /// Bounded transition for the deployed testnet-encoded record that a
+    /// mainnet build already exported ephemerally. Returns the persistent
+    /// mainnet-encoded record for the same entropy; it returns no usable
+    /// material, so it cannot serve as a consumer conversion.
+    ///
+    /// Only a valid testnet record is accepted. The output keeps every byte
+    /// except the network and its commitment, re-validates strictly for
+    /// mainnet, and must export exactly the account (canonical UFVK,
+    /// commitment, fingerprint, capabilities, index) that the removed
+    /// in-memory conversion exported for this entropy.
+    /// Call only after protected retrieval; this is not an authentication API.
+    pub fn adopt_testnet_record_for_mainnet(
+        payload: &[u8],
+    ) -> Result<Zeroizing<[u8; PAYLOAD_BYTES]>, VaultError> {
+        let legacy = Self::from_protected_payload_for_network(payload, NetworkId::Testnet)?;
+        // Mirrors the historical ephemeral derivation: same entropy, mainnet.
+        let historical = Self {
+            entropy: Zeroizing::new(*legacy.entropy),
+            network: NetworkId::Mainnet,
+        }
+        .account_export()?;
+        let adopted = Self {
+            entropy: Zeroizing::new(*legacy.entropy),
+            network: NetworkId::Mainnet,
+        }
+        .protected_payload()?;
+        let reparsed =
+            Self::from_protected_payload_for_network(adopted.as_slice(), NetworkId::Mainnet)
+                .map_err(|_| VaultError::DerivationFailed)?;
+        if reparsed.account_export()? != historical
+            || *reparsed.entropy != *legacy.entropy
+            || adopted[..10] != payload[..10]
+            || adopted[11..48] != payload[11..48]
+            || adopted[10] != NetworkId::Mainnet as u8
+        {
+            return Err(VaultError::DerivationFailed);
+        }
+        Ok(adopted)
     }
 
     pub fn verify_address(
@@ -495,24 +547,163 @@ mod tests {
     }
 
     #[test]
-    fn validated_legacy_record_can_be_rederived_in_memory_without_rewriting_it() {
-        let legacy = confirmed_for_network(&synthetic_words(), NetworkId::Testnet);
-        let payload = legacy.protected_payload().unwrap();
-        let selected = VaultMaterial::from_protected_payload(payload.as_slice())
-            .unwrap()
-            .into_network(NetworkId::Mainnet);
+    fn selected_network_accepts_only_its_own_valid_records() {
+        let words = synthetic_words();
+        for (encoded, other) in [
+            (NetworkId::Testnet, NetworkId::Mainnet),
+            (NetworkId::Mainnet, NetworkId::Testnet),
+        ] {
+            let payload = confirmed_for_network(&words, encoded)
+                .protected_payload()
+                .unwrap();
+            let accepted =
+                VaultMaterial::from_protected_payload_for_network(payload.as_slice(), encoded)
+                    .unwrap();
+            assert_eq!(accepted.network(), encoded);
+            assert_eq!(
+                VaultMaterial::from_protected_payload_for_network(payload.as_slice(), other).err(),
+                Some(VaultError::NetworkMismatch)
+            );
+            // Integrity failures stay corrupt for either requested network.
+            for index in 0..PAYLOAD_BYTES {
+                let mut corrupt = Zeroizing::new(*payload);
+                corrupt[index] ^= 1;
+                for network in [encoded, other] {
+                    assert_eq!(
+                        VaultMaterial::from_protected_payload_for_network(
+                            corrupt.as_slice(),
+                            network
+                        )
+                        .err(),
+                        Some(VaultError::InvalidPayload),
+                        "byte {index}"
+                    );
+                }
+            }
+        }
+    }
 
-        assert_eq!(payload[10], NetworkId::Testnet as u8);
-        assert_eq!(selected.network(), NetworkId::Mainnet);
+    fn entropy_record(fill: u8, network: NetworkId) -> Zeroizing<[u8; PAYLOAD_BYTES]> {
+        VaultMaterial {
+            entropy: Zeroizing::new([fill; 32]),
+            network,
+        }
+        .protected_payload()
+        .unwrap()
+    }
+
+    fn decode_hex(value: &str) -> Vec<u8> {
+        (0..value.len())
+            .step_by(2)
+            .map(|index| u8::from_str_radix(&value[index..index + 2], 16).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn adopted_record_exports_the_historical_ephemeral_mainnet_account() {
+        let vectors: serde_json::Value = serde_json::from_slice(include_bytes!(
+            "../test-fixtures/network-adoption-historical.json"
+        ))
+        .unwrap();
+        let vectors = vectors["vectors"].as_array().unwrap();
+        assert_eq!(vectors.len(), 4);
+        for vector in vectors {
+            let fill = vector["entropyByte"].as_u64().unwrap() as u8;
+            let historical = decode_hex(vector["accountExport"].as_str().unwrap());
+            let legacy = entropy_record(fill, NetworkId::Testnet);
+            let adopted =
+                VaultMaterial::adopt_testnet_record_for_mainnet(legacy.as_slice()).unwrap();
+
+            let material = VaultMaterial::from_protected_payload_for_network(
+                adopted.as_slice(),
+                NetworkId::Mainnet,
+            )
+            .unwrap();
+            let export = material.account_export().unwrap();
+            let encoded = seal_protocol::Message::AccountExport(export.clone())
+                .encode()
+                .unwrap();
+            assert_eq!(encoded, historical, "entropy byte {fill}");
+            assert_eq!(export.network, NetworkId::Mainnet);
+            assert_eq!(export.account_index, 0);
+            // Every byte but the network and its commitment is preserved.
+            assert_eq!(adopted[..10], legacy[..10]);
+            assert_eq!(adopted[10], NetworkId::Mainnet as u8);
+            assert_eq!(adopted[11..48], legacy[11..48]);
+            assert_ne!(adopted[48..], legacy[48..]);
+            assert_eq!(*material.entropy, [fill; 32]);
+            // The adopted record is canonical: the same as a mainnet creation.
+            assert_eq!(*adopted, *entropy_record(fill, NetworkId::Mainnet));
+            // The original record still validates only as testnet.
+            assert_eq!(
+                VaultMaterial::from_protected_payload_for_network(
+                    legacy.as_slice(),
+                    NetworkId::Mainnet
+                )
+                .err(),
+                Some(VaultError::NetworkMismatch)
+            );
+        }
+    }
+
+    #[test]
+    fn adoption_of_the_public_vault_matches_the_mainnet_recovery_account() {
+        let words = synthetic_words();
+        let legacy = confirmed_for_network(&words, NetworkId::Testnet)
+            .protected_payload()
+            .unwrap();
+        let adopted = VaultMaterial::adopt_testnet_record_for_mainnet(legacy.as_slice()).unwrap();
+        let restored = confirmed_for_network(&words, NetworkId::Mainnet);
+        assert_eq!(*adopted, *restored.protected_payload().unwrap());
         assert_eq!(
-            selected.account_export().unwrap().network,
-            NetworkId::Mainnet
+            VaultMaterial::from_protected_payload_for_network(
+                adopted.as_slice(),
+                NetworkId::Mainnet
+            )
+            .unwrap()
+            .account_export()
+            .unwrap(),
+            restored.account_export().unwrap()
         );
+    }
+
+    #[test]
+    fn adoption_rejects_every_record_except_a_valid_testnet_record() {
+        let mainnet = entropy_record(0x42, NetworkId::Mainnet);
         assert_eq!(
-            VaultMaterial::from_protected_payload(payload.as_slice())
-                .unwrap()
-                .network(),
-            NetworkId::Testnet
+            VaultMaterial::adopt_testnet_record_for_mainnet(mainnet.as_slice()).err(),
+            Some(VaultError::NetworkMismatch)
+        );
+        let legacy = entropy_record(0x42, NetworkId::Testnet);
+        for index in 0..PAYLOAD_BYTES {
+            let mut corrupt = Zeroizing::new(*legacy);
+            corrupt[index] ^= 1;
+            assert_eq!(
+                VaultMaterial::adopt_testnet_record_for_mainnet(corrupt.as_slice()).err(),
+                Some(VaultError::InvalidPayload),
+                "byte {index}"
+            );
+        }
+        let mut relabelled = Zeroizing::new(*legacy);
+        relabelled[10] = NetworkId::Mainnet as u8;
+        assert_eq!(
+            VaultMaterial::adopt_testnet_record_for_mainnet(relabelled.as_slice()).err(),
+            Some(VaultError::InvalidPayload)
+        );
+        for length in [0, 79, 81] {
+            let mut sized = Zeroizing::new(vec![0; length]);
+            let count = length.min(PAYLOAD_BYTES);
+            sized[..count].copy_from_slice(&legacy[..count]);
+            assert_eq!(
+                VaultMaterial::adopt_testnet_record_for_mainnet(&sized).err(),
+                Some(VaultError::InvalidPayload)
+            );
+        }
+        // Adoption is not idempotent: the adopted mainnet record is rejected.
+        let adopted = VaultMaterial::adopt_testnet_record_for_mainnet(legacy.as_slice()).unwrap();
+        assert_eq!(
+            VaultMaterial::adopt_testnet_record_for_mainnet(adopted.as_slice()).err(),
+            Some(VaultError::NetworkMismatch)
         );
     }
 
