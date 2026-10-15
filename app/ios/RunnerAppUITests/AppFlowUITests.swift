@@ -973,11 +973,25 @@ final class MotionProbeUITests: XCTestCase {
     let rawBefore = String(describing: motion.value ?? NSNull())
     let selectedBefore = motion.isSelected
     if !restoring { try persistSystemMotionJournal(phase: "pending") }
-    if before != enabled { motion.tap() }
+    let switchFrame = motion.frame
+    if before != enabled {
+      // Settings can expose the whole row as the switch. Hit its trailing
+      // control rather than the row's label or unused center.
+      motion.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+    }
     let deadline = Date().addingTimeInterval(5)
     while UIAccessibility.isReduceMotionEnabled != enabled && Date() < deadline {
       RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     }
+    addJSON([
+      "schema": "haze.system-motion-setting-attempt.v1",
+      "sourceRevision": expectedRevision, "restoring": restoring,
+      "requested": enabled, "nativeBefore": before,
+      "nativeAfter": UIAccessibility.isReduceMotionEnabled,
+      "switchValueBefore": rawBefore,
+      "switchValueAfter": motion.exists ? String(describing: motion.value ?? NSNull()) : "missing",
+      "switchFrame": [switchFrame.minX, switchFrame.minY, switchFrame.width, switchFrame.height],
+    ], name: restoring ? "motion-os-restore-attempt.json" : "motion-os-setting-attempt.json")
     guard motion.exists && UIAccessibility.isReduceMotionEnabled == enabled else {
       throw NSError(domain: "MotionProbeUITests", code: 104)
     }
