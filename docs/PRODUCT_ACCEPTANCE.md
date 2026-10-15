@@ -210,10 +210,14 @@ The same source passes a scheduled native Home interruption during the normal
 transition. All 27 observed engine frames have matching timing records, the
 transition was active before backgrounding, and the first resumed frame has no
 reveal. A separate persisted-setup case completes public-fixture restoration,
-Home, Settings, Back and background/resume with an original SDK video. Execution
-and video collection are verified; normal-speed visual and continuous no-replay
-review remain separate, pending observations. Debug Simulator timings do not
-establish physical release performance.
+Home, Settings, Back and background/resume with an original SDK video. A separate
+review plays that unchanged original at 1x, inspects timestamped visible states
+and checks the entry control region across all recorded frames. The recorded
+Simulator design scope is accepted, including no second recorded reveal after
+Settings/Back or background return. Sampled visual review and variable recording
+timestamps do not establish continuous human perception, every display refresh
+or physical release performance. The execution receipt retains its original
+unreviewed flags; the subsequent visual verdict is recorded separately.
 
 Public native recovery also executes separately under light/default-large and
 dark/accessibility-medium OS settings. Both cases complete restoration, backup
@@ -221,9 +225,31 @@ confirmation, four six-word viewing pages, their navigation and hidden locked
 Home. Each explicit word capture first checks the public fixture; native random
 generation is not invoked, automatic video is disabled, and automatic screenshots
 are discarded. The runner records actual OS appearance/text readback and restores
-the original settings. Native visual review, including large-text heading layout,
-remains open. These synthetic-custody cases do not establish real authentication,
-capture prevention or physical-device recovery.
+the original settings. Independent review of all twenty-eight original images
+accepts the page/action/hidden states, including the large-text completion
+heading within its content bounds. These synthetic-custody cases do not establish
+real authentication, capture prevention or physical-device recovery.
+
+Android ordinary/basic application execution passes at
+`905c72ac6e01bfcaff8300eb46336ebec773b8a9`. Native recovery uses a trailing close
+control with a full 48-dp target, spoken cancellation label, obscured-touch
+filtering and focus ripple. Backup confirmation replaces the word keypad with
+completion actions. The actual lane checks these controls and completes ordinary
+signing, independent original-PCZT verification of fresh response pixels, address
+checking, phrase access, fault handling and removal. Strict offline APK builds
+and 230 JVM cases across fifteen suites pass. The app lane explicitly reuses
+those selected build artifacts after the owned emulator was restarted without a
+data reset; installed APK identities and source remain checked. The prior
+absent-target preflight remains a failed attempt, not an application pass.
+
+The iOS artifact inspector additionally has an explicit signed mode with exact
+public app/profile/framework identity expectations. Thirty-seven host policy
+cases and adversarial path/snapshot checks pass. Both nested frameworks are
+individually bound to the expected Team ID and leaf certificate; all artifact
+inspection uses one private copy with directory-aware before/after identities.
+Report path aliases cannot modify the input bundle. An actual signed bundle and
+independently established public expectations remain unverified external inputs;
+host checks do not complete signed distribution or physical acceptance.
 
 ## Supported transaction and trust contract
 

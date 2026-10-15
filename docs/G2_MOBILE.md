@@ -16,9 +16,36 @@ Flutter 3.47.2 is pinned in `.fvmrc`; Rust 1.95.0 is pinned in `rust-toolchain.t
 
 The current prototype package/bundle identifier is `com.chainapsis.seal` on both platforms; it does not establish a final product name. Seal was tentative, and `vizor-offline` is a proposed development label. This build profile supports arm64 Android, arm64 iOS and arm64 iOS Simulator on an Apple Silicon macOS host. Android min SDK is 30; actual `KeyInfo.securityLevel` inspection requires API 31, so API 30 is explicitly unverified for custody capability. The native build script defaults to NDK 28.2.13676358 and accepts an explicit `ANDROID_NDK_HOME`. SDK/NDK/Xcode availability is a build prerequisite, not a device-support claim.
 
-Android production Release requires the ignored `app/android/key.properties` and its external keystore. Missing signing inputs stop both APK and App Bundle builds. The separate `inspection` build is unsigned, uses the `.inspection` application ID and release/AOT code, and excludes synthetic custody. The installable `.e2e` build uses the Android debug identity and debug Flutter engine. Release artifact inspection requires an explicitly supplied publisher certificate SHA-256. iOS release verification uses `--no-codesign`. These build lanes do not establish official distribution, reproducibility or a production signing-key process.
+Android production Release requires the ignored `app/android/key.properties` and its external keystore. Missing signing inputs stop both APK and App Bundle builds. The separate `inspection` build is unsigned, uses the `.inspection` application ID and release/AOT code, and excludes synthetic custody. The installable `.e2e` build uses the Android debug identity and debug Flutter engine. Release artifact inspection requires an explicitly supplied publisher certificate SHA-256. The iOS unsigned build uses `--no-codesign`; signed artifacts have a separate explicit inspection mode below. These build lanes do not establish official distribution, reproducibility or a production signing-key process.
 
 The tracked Gradle 9.3.1 Wrapper JAR and distribution checksum match the [official checksum list](https://gradle.org/release-checksums/). Strict [dependency verification](https://docs.gradle.org/current/userguide/dependency_verification.html) covers artifact bytes and metadata through `app/android/gradle/verification-metadata.xml`, including build plugins and the Flutter included build. The initial checksum baseline uses the existing resolved cache and has no trusted-artifact exemptions. It must be reviewed when dependencies change; recording cached checksums does not independently authenticate every upstream publisher.
+
+### iOS release artifact inspection
+
+`scripts/inspect-ios-artifact.py` defaults to unsigned inspection. Explicit
+`--mode signed` requires independently established public expectations for the
+production bundle, Team ID, application ID, leaf signing authority and certificate
+SHA-256, effective app and provisioning-profile entitlement plists, distribution
+class, and the code-signature identifiers of App.framework and Flutter.framework.
+`--help` lists the required flags. Never derive the expected identity from the
+artifact being accepted, and never supply private signing keys to this tool.
+
+Signed mode separately verifies the app and both approved frameworks, binds each
+to the exact expected identity and certificate, and checks profile authorization,
+certificate membership, distribution flags and validity dates. Both modes retain
+the exact production plist, Mach-O/linkage and test-exclusion policy. Inspection
+runs against one private temporary copy; source and copy identities include every
+directory's path/type/mode and every regular file's path/type/mode/content hash.
+Before/after comparisons reject observed changes. This copy is not an atomic
+filesystem snapshot and does not observe transient source states between checks.
+
+The report and its pending file must be outside the source bundle and cannot
+overlap its ancestors or use leaf symlinks. Lexical and resolved paths are checked
+before any write or deletion. The source bundle is never an output destination.
+Signature/profile consistency and caller-supplied pins do not establish official
+distribution, current Apple trust or revocation, offline launch lifetime,
+installation, key custody, backup or update continuity. Those remain separate
+platform acceptance requirements.
 
 ## Native boundary
 
