@@ -528,6 +528,7 @@ void main() {
         isLiveRegion: true,
       ),
     );
+    expect(find.bySemanticsLabel('Review payment'), findsOneWidget);
 
     final pendingApproval = Completer<SigningResponseDisplay>();
     service.onApprove = (_, _) => pendingApproval.future;
@@ -551,6 +552,7 @@ void main() {
         isLiveRegion: true,
       ),
     );
+    expect(find.bySemanticsLabel('Signed response'), findsOneWidget);
 
     await controller.acknowledgeResponse();
     await tester.pump();

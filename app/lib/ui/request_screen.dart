@@ -673,7 +673,7 @@ class _RequestPhaseLiveSemantics extends StatelessWidget {
       container: true,
       liveRegion: true,
       label: announcement,
-      excludeSemantics: true,
+      explicitChildNodes: true,
       child: child,
     );
   }
