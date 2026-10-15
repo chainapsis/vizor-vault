@@ -98,7 +98,7 @@ private func loadEvidence(from bundle: URL) throws -> Data {
   defer { try? FileManager.default.removeItem(at: temporary) }
   _ = try run("/usr/bin/xcrun", [
     "xcresulttool", "export", "attachments", "--path", bundle.path,
-    "--test-id", requiredTest, "--filter", "*\(evidenceName)*",
+    "--test-id", requiredTest, "--filter", "*native-pairing-qr-evidence*.json",
     "--output-path", temporary.path,
   ])
   let manifest = try JSONSerialization.jsonObject(
