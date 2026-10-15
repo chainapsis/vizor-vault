@@ -2,7 +2,7 @@
 
 This specification defines the proposed product experience of the Android/iOS offline signer and its QR relationship with Vizor. It is design-approval material. It does not authorize implementation, define a TEX authorization protocol or establish support for real funds. The clickable wireframe is [design/wireframes/index.html](../design/wireframes/index.html); every screen ID below is one of its routes. The product is presented to people as **Vizor Vault**; Haze is the project codename and does not appear in the product UI. [PRODUCT_ACCEPTANCE.md](PRODUCT_ACCEPTANCE.md) owns acceptance and [SECURITY.md](SECURITY.md) owns threat assumptions.
 
-Ordinary single-transaction signing and basic wallet tasks are the primary implementation scope. Apply their shared hierarchy and components first; multiple-recipient, independent-batch and linked TEX examples remain separate support profiles, with TEX lower priority. Prototype routes never grant native capabilities or establish app acceptance.
+Ordinary single-transaction signing and basic wallet tasks are primary. [CORE_TRANSACTION_CONTRACT.md](CORE_TRANSACTION_CONTRACT.md) includes native ZIP-317 Max, self payments, multiple inputs, zero/multiple change, Orchard splitting and Ironwood migration. Multiple recipients share that transaction contract. Independent batches and linked TEX remain separate, with TEX lower priority. Prototype routes never grant native capabilities or establish app acceptance.
 
 ## Experience principles
 
@@ -228,7 +228,7 @@ The current single-request schema, singular external-output review, mobile owner
 
 ## Assumptions
 
-- Account 0 and testnet remain the bounded initial scope. The current core profile is Ironwood-only. Orchard fixture layouts are future design examples pending a separate supported-profile decision.
+- Account 0 remains the current account scope. Historical testnet/Ironwood-only reference results retain their own evidence; mainnet and the existing Orchard/Ironwood producer shapes are now core requirements under CORE_TRANSACTION_CONTRACT.md. Render self payments, every internal output and pool movement distinctly. No-change review must not claim knowledge of the online wallet's entire balance. These requirements await unified implementation and acceptance.
 - Fixture fees, heights, addresses and txids are synthetic and are not a fee oracle.
 - The wireframe's 5-minute review value is a placeholder. Native requests and protected account reveal expire after 120 seconds; native recovery drafts after 300 seconds. The native recovery profile uses 24 English BIP39 words with no passphrase; dedicated create/restore/confirmation and protected phrase-viewing screens are connected. Phrase viewing has a separate 120-second original deadline including authentication; page changes never renew it.
 

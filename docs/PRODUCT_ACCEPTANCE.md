@@ -4,6 +4,31 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+### Core scope and physical checkpoint, 2026-10-15
+
+[CORE_TRANSACTION_CONTRACT.md](CORE_TRANSACTION_CONTRACT.md) defines the
+revised core requirements: existing-producer ordinary payments, native ZIP-317
+MaxSpendable, self payments, multiple inputs and zero/multiple change,
+Orchard denomination splitting and Ironwood migration. These requirements are
+not yet implemented by the unified contract. Earlier one-input Ironwood
+fixture results do not establish this scope.
+
+The human confirmed an actual reduced-amount mainnet transaction was signed
+on iPhone 12 mini Release 4 (`56aed4d`) and broadcast from Samsung SM-A536N
+Companion Release 103 (`1fdd63c8`). Full-amount preparation still failed before
+signing. Self-send is separately rejected by the current validator. No mining
+or chain-confirmation result was reported. Release 104 (`ef215009`) installs
+the terminal Done-to-Home correction; its physical retest is outstanding.
+Pairing and foreground returns without repeated authentication were separately
+confirmed. Custody/privacy, Android signer, recovery, distribution and update
+acceptance remain open.
+
+The unified implementation must also fix explicit network custody binding and
+verify a deliberate authenticated transition for the already installed legacy
+record without losing its seed. Do not install that transition until native,
+app and interrupted-commit checks pass. Existing source and platform results
+below retain their recorded revisions and narrower evidence boundaries.
+
 | Capability | Current state | Evidence boundary |
 | --- | --- | --- |
 | Independent PCZT validation, review, signatures and host verification | Synthetic Rust reference implemented | Frozen vectors and host tests; no mobile authorization |
@@ -428,11 +453,11 @@ source. A missing counter or changed identity cannot establish that window.
 
 ## Supported transaction and trust contract
 
-Ordinary single-transaction signing is the primary functional slice. Creation/restoration, backup and protected phrase access, locked Home, pairing, address verification, complete review, approval, response QR, cancellation and recovery are core tasks. Multiple-recipient and independent-batch profiles retain separate acceptance; linked TEX is a lower-priority extension and does not block delivery of the ordinary/basic slice. Final security/privacy and platform acceptance remain required.
+Ordinary single-transaction signing and basic wallet behavior are primary. Core transaction acceptance includes native ZIP-317 MaxSpendable, self payments, multiple inputs, zero/multiple change, Orchard denomination splitting and Ironwood migration through the existing Vizor producers. Creation/restoration, backup and protected phrase access, locked Home, pairing, address verification, complete review, approval, response QR, cancellation and recovery are core tasks. Multiple recipients share the unified single-transaction validation contract. Independent batches and linked TEX retain separate acceptance; linked TEX does not delay core delivery. Final security/privacy and both-platform acceptance remain required.
 
-The first product slice retains the reference testnet ordinary-send policy, account 0 and Ironwood/version constraints. Network activation and upstream protocol compatibility must be checked before selecting a live test chain or expanding policy. Mainnet, more accounts, other pools and additional product flows require explicit support criteria. There is no blind signing, hash signing, protocol downgrade or automatic weaker custody fallback.
+The historical first reference was testnet/account 0 with narrow Ironwood constraints. Current requirements are defined by [CORE_TRANSACTION_CONTRACT.md](CORE_TRANSACTION_CONTRACT.md), including mainnet, the existing V5 Orchard and V6 Orchard/Ironwood producer shapes, and independently validated ordinary output pools. Account 0 remains the current account scope. Network activation, exact consensus/version combinations and resource limits need producer-backed tests before enabling them. There is no blind signing, hash signing, automatic version downgrade in the signer, or weaker custody fallback.
 
-The product design also covers multiple recipients in one transaction, independent ordinary-transaction batches and linked TEX plans. These remain separate support profiles. At `86d0eabbd29d1001b2ba5fedc78481c77ce5c353`, Android and iOS each pass the actual one-app multiple-recipient and independent-batch lanes. Multiple-recipient execution signs one transaction with four recipients and a 209-byte response. Independent execution signs three separate transactions and a 730-byte response through a complete three-frame QR cycle. Each lane requires deliberate approval, fresh synthetic protected retrieval, native signatures, actual response-pixel decoding, verification against every original proven PCZT, response acknowledgement and locked Home. Test-only custody and decoded camera input remain explicit substitutes.
+Historical implementations use separate multiple-recipient, independent-batch and linked TEX profiles; the revised target unifies multiple recipients under single-transaction validation. At `86d0eabbd29d1001b2ba5fedc78481c77ce5c353`, Android and iOS each pass the actual one-app multiple-recipient and independent-batch lanes. Multiple-recipient execution signs one transaction with four recipients and a 209-byte response. Independent execution signs three separate transactions and a 730-byte response through a complete three-frame QR cycle. Each lane requires deliberate approval, fresh synthetic protected retrieval, native signatures, actual response-pixel decoding, verification against every original proven PCZT, response acknowledgement and locked Home. Test-only custody and decoded camera input remain explicit substitutes.
 
 The same iOS revision has six original review captures: each profile's upper review, fee/change or batch totals, and stable approval viewport before the hold gesture. Exact independent section headings prevent a merged accessibility ancestor from satisfying a scroll check. The light OS appearance and default large text category are recorded; this does not establish dark, accessibility-size, physical-camera or motion acceptance. QR-image labels retain separate frame-counter semantics. Earlier failed runs remain failed evidence.
 

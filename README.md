@@ -21,7 +21,15 @@ distribution gates; this remains a software PoC.
 
 The project contains the **G1 Rust core and protocol reference** using synthetic fixtures: independent transaction review and signing, bounded CBOR/UR transport, receiving-address verification, and a host that verifies signatures against the original PCZT and generates real proofs and final transactions. G2.1 adds a Flutter Android/iOS app, one native Rust session owner and disposable platform capability probes. The subsequent QR software milestone adds native camera adapters and a bounded scan-to-review path with an online-only synthetic QR display. Native vault, recovery controls and signing components have separate emulator/simulator verification. The ordinary app signing flow has Android/iOS software E2E with synthetic custody and independent verification of actual response QR pixels. Private ordinary companion integration is connected, and two-app software E2E has passed with an Android signer/iOS companion, two separate iOS apps and an iOS signer/Android companion. Dedicated multiple-recipient and independent-batch Android-signer/iOS-companion software lanes also pass at their recorded revisions. TEX application acceptance, physical-device acceptance, security/privacy audit closure and verified distribution remain outstanding.
 
-Ordinary single-transaction signing and basic wallet behavior are the primary delivery: create/restore, backup and phrase access, locked Home, account pairing, address verification, complete review, approval, response QR and safe cancellation/recovery. Multiple-recipient and independent-batch support have separate acceptance; linked TEX is a lower-priority extension. Expanded examples and source implementations do not establish application or physical support.
+Ordinary single-transaction signing and basic wallet behavior are the primary delivery: create/restore, backup and phrase access, locked Home, account pairing, address verification, complete review, approval, response QR and safe cancellation/recovery. The historical multiple-recipient and independent-batch profiles retain their recorded acceptance; the revised target unifies multiple recipients under single-transaction validation. Linked TEX is a lower-priority extension. Expanded examples and source implementations do not establish application or physical support.
+
+The revised [core transaction requirements](docs/CORE_TRANSACTION_CONTRACT.md)
+include existing-producer ZIP-317 MaxSpendable, self payments, multiple inputs,
+zero/multiple change, Orchard note splitting and Ironwood migration. The current
+narrow validator does not implement this unified contract. A human-confirmed
+reduced-amount mainnet signing/broadcast result is recorded in
+[product acceptance](docs/PRODUCT_ACCEPTANCE.md); it does not establish those
+missing flows or final MVP acceptance.
 
 The adopted Flutter interface centers Home on scanning, keeps exact payment/debit/fee and validated-pool details in review, and requires a continuous 1200ms ordinary approval hold or deliberate assistive-technology activation before fresh native authentication. Interrupted input and changed owners cancel pending intent. QR-first response presentation, quiet content fades and readable narrow/large-text layouts preserve the existing one-use and cleanup boundaries. Both ordinary two-app software lanes pass; final basic iOS presentation and protected-setup navigation have separate synthetic UI evidence. [Product acceptance](docs/PRODUCT_ACCEPTANCE.md) records the remaining physical and audit requirements.
 
@@ -36,6 +44,9 @@ acceptance. Existing vault entropy and protected storage are preserved across
 the network build change; native operations validate the original record
 before deriving the selected network in memory. See the
 [mobile network contract](docs/G2_MOBILE.md#build-selected-signing-network).
+This describes current implementation, not the revised custody requirement:
+automatic cross-network re-derivation must be replaced by explicit network
+binding and a bounded authenticated adoption for the observed installed record.
 Software mainnet PCZT/signature/finalization tests do not establish a physical
 camera exchange or a live-chain transaction.
 
