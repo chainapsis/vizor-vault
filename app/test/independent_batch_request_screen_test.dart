@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:haze/ui/haze_components.dart';
+import 'package:haze/data/native_service.dart';
 import 'package:haze/data/review.dart';
 import 'package:haze/data/review_scan_service.dart';
 import 'package:haze/ui/app_theme.dart';
@@ -22,7 +24,6 @@ void main() {
     for (final (name, path) in [
       ('Geist', 'assets/fonts/Geist-Regular.ttf'),
       ('Geist Mono', 'assets/fonts/GeistMono-Regular.ttf'),
-      ('Young Serif', 'assets/fonts/YoungSerif-Regular.ttf'),
       ('MaterialIcons', 'fonts/MaterialIcons-Regular.otf'),
     ]) {
       await (FontLoader(name)..addFont(rootBundle.load(path))).load();
@@ -69,7 +70,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Total leaving Account 0'), findsNWidgets(4));
+        expect(find.text('Total leaving Account\u00A00'), findsNWidgets(4));
         expect(find.text('Recipients receive'), findsOneWidget);
         expect(find.text('Recipient total'), findsNothing);
         expect(find.text('0.00650000 ZEC'), findsOneWidget);
@@ -115,10 +116,11 @@ void main() {
                       .byKey(const ValueKey('value-flow-recipient-number-0'))
                       .at(item.index),
                 )
-                .data,
+                .textSpan!
+                .toPlainText(),
             amount.replaceFirst(' ZEC', ''),
           );
-          final address = find.text(item.external['address'] as String);
+          final address = _chunked(item.external['address'] as String);
           await _ensureVisible(tester, address);
           expect(address, findsOneWidget);
           final memo = find
@@ -155,7 +157,7 @@ void main() {
           await _ensureVisible(tester, memoTitle);
           await tester.tap(memoTitle);
           await tester.pumpAndSettle();
-          final changeAddress = find.text(item.change['address'] as String);
+          final changeAddress = _chunked(item.change['address'] as String);
           await _ensureVisible(tester, changeAddress);
           expect(changeAddress, findsOneWidget);
         }
@@ -239,7 +241,7 @@ void main() {
         find.byKey(const ValueKey('expanded-review-decision-dock')),
         findsOneWidget,
       );
-      expect(find.text('Total leaving Account 0'), findsNWidgets(5));
+      expect(find.text('Total leaving Account\u00A00'), findsNWidgets(5));
       expect(find.text('Approve and sign'), findsNothing);
       expect(find.text('More below'), findsNothing);
       expect(service.approvals, isEmpty);
@@ -261,6 +263,95 @@ void main() {
       await tester.pump();
     },
   );
+
+  testWidgets('a stopped signing leads the scan intro as a status', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final semantics = tester.ensureSemantics();
+    final service = RecordingReviewScanService()
+      ..onApprove = (id, review) async =>
+          throw const NativeFailure('vault_cancelled');
+    final controller = RequestController(
+      service,
+      camera: RequestCamera(),
+      waitForHiddenFrame: () async {},
+    );
+    addTearDown(() async {
+      await controller.close();
+      controller.dispose();
+      await service.privacy.close();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: RequestScreen(controller: controller, onExit: () async {}),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Multiple transactions'));
+    await tester.pump();
+    await tester.tap(find.text('Start scan'));
+    await tester.pumpAndSettle();
+    final id = controller.operationId!;
+    final handle = controller.scanHandle!;
+    controller.acceptCameraResult(
+      id,
+      handle,
+      independentBatchReview()..['handle'] = handle,
+    );
+    await tester.pumpAndSettle();
+    final held = await tester.startGesture(
+      tester.getCenter(find.byType(HoldToApprove)),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1200));
+    await held.up();
+    await tester.pumpAndSettle();
+
+    expect(service.approvals, [id]);
+    expect(
+      controller.message,
+      'Signing stopped. Scan a new request when you are ready.',
+    );
+    final status = find.byKey(const ValueKey('request-message'));
+    expect(status, findsOneWidget);
+    expect(find.byType(HazeStatusBlock), findsOneWidget);
+    expect(
+      find.descendant(of: status, matching: find.text('Signing stopped')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: status,
+        matching: find.text('Scan a new request when you are ready.'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: status,
+        matching: find.byIcon(Icons.do_not_disturb_on_outlined),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Signing stopped. Scan a new request when you are ready.'),
+      findsNothing,
+    );
+    expect(
+      tester.getTopLeft(status).dy,
+      lessThan(tester.getTopLeft(find.text('Review before you sign')).dy),
+    );
+    expect(tester.getSemantics(status), isSemantics(isLiveRegion: true));
+    expect(tester.takeException(), isNull);
+    semantics.dispose();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
 }
 
 Future<void> _ensureVisible(WidgetTester tester, Finder finder) async {
@@ -288,3 +379,7 @@ Future<void> _capture(
     image.dispose();
   });
 }
+
+Finder _chunked(String value) => find.byWidgetPredicate(
+  (widget) => widget is HazeChunkedValue && widget.value == value,
+);

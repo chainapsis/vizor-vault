@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'app_controller.dart';
 import 'action_dock.dart';
 import 'design_tokens.dart';
-import 'app_theme.dart';
 import 'scroll_affordance.dart';
 import 'haze_components.dart';
 import 'task_heading.dart';
@@ -31,48 +30,46 @@ class PhraseScreen extends StatelessWidget {
             constraints: const BoxConstraints(
               maxWidth: HazeSizing.contentWidth,
             ),
-            child: ScrollAffordance(
-              builder: (scroll) => ListView(
-                controller: scroll,
-                padding: EdgeInsets.fromLTRB(
-                  MediaQuery.sizeOf(context).width <= 350 ? 20 : 24,
-                  compactConsent ? 4 : 24,
-                  MediaQuery.sizeOf(context).width <= 350 ? 20 : 24,
-                  compactConsent ? 16 : 32,
-                ),
-                children: [
-                  if (compactConsent)
-                    Text(
-                      'Your recovery words give full access to your funds. Never share them with Vizor, a support agent or anyone asking you to scan a QR.',
-                      style: Theme.of(context).textTheme.bodyLarge,
-                    )
-                  else
-                    const TaskHeading(
-                      icon: Icons.key_outlined,
-                      title: 'View in private',
-                      description: 'Your recovery words give full access to your funds. Never share them with Vizor, a support agent or anyone asking you to scan a QR.',
-                    ),
-                  SizedBox(height: compactConsent ? 16 : 24),
-                  Container(
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                      color: context.groupedSurface,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Text(
-                      compactConsent
-                          ? 'View only in a private place and keep these words secret. Do not take screenshots or record the words. Screen capture protection depends on your operating system.'
-                          : 'Check who can see your screen. Do not take screenshots or record the words. Screen capture protection depends on your operating system.',
-                    ),
+            child: LayoutBuilder(
+              builder: (context, bounds) => ScrollAffordance(
+                builder: (scroll) => ListView(
+                  controller: scroll,
+                  padding: EdgeInsets.fromLTRB(
+                    HazeSpacing.pageInset(bounds.maxWidth),
+                    compactConsent ? 4 : 24,
+                    HazeSpacing.pageInset(bounds.maxWidth),
+                    compactConsent ? 16 : 32,
                   ),
-                  const SizedBox(height: 16),
-                  if (controller.phraseBusy)
-                    const Text(
-                      'Finish viewing on this phone before continuing.',
+                  children: [
+                    if (compactConsent)
+                      Text(
+                        'Your recovery words give full access to your funds. Never share them with Vizor, a support agent or anyone asking you to scan a QR.',
+                        style: Theme.of(context).textTheme.bodyLarge,
+                      )
+                    else
+                      const TaskHeading(
+                        icon: Icons.key_outlined,
+                        title: 'View in private',
+                        description: 'Your recovery words give full access to your funds. Never share them with Vizor, a support agent or anyone asking you to scan a QR.',
+                      ),
+                    SizedBox(height: compactConsent ? 16 : 24),
+                    HazeNotice(
+                      tone: HazeNoticeTone.caution,
+                      showIcon: !compactConsent,
+                      title: compactConsent
+                          ? 'View only in a private place and keep these words secret'
+                          : 'Check who can see your screen',
+                      body: 'Do not take screenshots or record the words. Screen capture protection depends on your operating system.',
                     ),
-                  if (controller.phraseMessage case final String message)
-                    Semantics(liveRegion: true, child: Text(message)),
-                ],
+                    const SizedBox(height: 16),
+                    if (controller.phraseBusy)
+                      const Text(
+                        'Finish viewing on this phone before continuing.',
+                      ),
+                    if (controller.phraseMessage case final String message)
+                      Semantics(liveRegion: true, child: Text(message)),
+                  ],
+                ),
               ),
             ),
           ),

@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:haze/ui/app_theme.dart';
 import 'package:haze/ui/hold_to_approve.dart';
 
 void main() {
@@ -62,6 +63,75 @@ void main() {
             find.byKey(const ValueKey('hold-to-approve-progress')),
           )
           .widthFactor,
+      0,
+    );
+  });
+
+  testWidgets('fills with the seal and draws the held label on it', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      subject(reviewBinding: 'review-a', onCompleted: () {}),
+    );
+    final context = tester.element(find.byType(HoldToApprove));
+    const clipKey = ValueKey('hold-to-approve-progress-label-clip');
+    const overlayKey = ValueKey('hold-to-approve-progress-label');
+    final idleHeight = tester
+        .getSize(find.byKey(const ValueKey('hold-to-approve-control')))
+        .height;
+    final idleClip = tester.widget<ClipRect>(find.byKey(clipKey));
+    expect(
+      idleClip.clipper!.getClip(tester.getSize(find.byKey(clipKey))).width,
+      0,
+    );
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(HoldToApprove)),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+
+    final fill = tester.widget<ColoredBox>(
+      find.descendant(
+        of: find.byKey(const ValueKey('hold-to-approve-progress')),
+        matching: find.byType(ColoredBox),
+      ),
+    );
+    expect(fill.color, context.seal);
+    final overlay = tester.widget<RichText>(find.byKey(overlayKey));
+    expect(overlay.text.toPlainText(), 'Release to cancel');
+    expect(overlay.text.style?.color, context.onSeal);
+    final base = tester.widget<Text>(find.text('Release to cancel'));
+    expect(base.style?.color, Theme.of(context).colorScheme.onPrimary);
+    expect(
+      tester.getRect(find.byKey(overlayKey)),
+      tester.getRect(find.text('Release to cancel')),
+    );
+    final clipSize = tester.getSize(find.byKey(clipKey));
+    final clip = tester
+        .widget<ClipRect>(find.byKey(clipKey))
+        .clipper!
+        .getClip(clipSize);
+    final progress = tester.getRect(
+      find.byKey(const ValueKey('hold-to-approve-progress')),
+    );
+    expect(clip.width, closeTo(progress.width, 1));
+    expect(clip.width, closeTo(clipSize.width / 2, 2));
+    expect(
+      tester
+          .getSize(find.byKey(const ValueKey('hold-to-approve-control')))
+          .height,
+      idleHeight,
+    );
+
+    await gesture.up();
+    await tester.pump();
+    expect(
+      tester
+          .widget<ClipRect>(find.byKey(clipKey))
+          .clipper!
+          .getClip(tester.getSize(find.byKey(clipKey)))
+          .width,
       0,
     );
   });

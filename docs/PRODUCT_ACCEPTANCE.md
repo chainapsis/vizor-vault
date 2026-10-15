@@ -1,6 +1,6 @@
 # Offline Signer Product Acceptance
 
-This specification defines observable acceptance requirements for the Android/iOS offline signer. It does not schedule work, start a goal or establish support for real funds. The product name is undecided. [SECURITY.md](SECURITY.md) defines the threat assumptions and platform candidates; [COMPANION_INTEGRATION.md](COMPANION_INTEGRATION.md) defines private Vizor storage and testing.
+This specification defines observable acceptance requirements for the Android/iOS offline signer. It does not schedule work, start a goal or establish support for real funds. The user-facing product name is Vizor Vault; Haze is the internal codename. Recorded revisions retain their original display labels until the separate design changes are implemented and verified. [SECURITY.md](SECURITY.md) defines the threat assumptions and platform candidates; [COMPANION_INTEGRATION.md](COMPANION_INTEGRATION.md) defines private Vizor storage and testing.
 
 ## Current capability and evidence
 
@@ -15,7 +15,7 @@ This specification defines observable acceptance requirements for the Android/iO
 | Deliberate wallet removal | Both native storage/admission/final-intent flows and shared Flutter receipt/fresh-empty flow implemented | Held-file, marker-last and provider-absence tests; exact iOS coordinator/presentation roots, queued dispatch, permission callback, detached camera shutdown, worker drain and terminal reentry tests; Android native component lifecycle/replay cases; strict Flutter service/controller and narrow/large-text widget checks. Both actual app lanes verify healthy cancellation, corrupt-vault removal, exact receipt/fresh-empty state clearing, restoration in the same engine and healthy removal with synthetic custody and no protected read during removal. iOS additionally verifies actual preconfirm Home/background/return, native UIKit attachment/dismissal, real-storage close/identity uncertainty, committed worker drain and immutable channel replay. Physical deletion acceptance remains outstanding |
 | Operation-bound platform authorization | Native coordinators and immutable ordinary approval connected through a continuous 1200ms hold or deliberate assistive-technology activation | Short release, secondary pointer, scroll drag, covered route, focus/lifecycle and changed-binding interruption checks; fresh synthetic protected retrieval/signing in both actual app lanes. Actual OS authentication and physical acceptance remain outstanding |
 | Account QR reveal | Explicit warning, protected export and bounded transient display connected | Exact-owner/lifecycle tests and actual Android/iOS app reveal/denial/hide; independent account QR pixel decoding is Android-only. No physical capture or camera acceptance |
-| Protected account scan ownership | Native transfer, camera/review owners and shared Flutter presentation connected on both platforms | Native and widget tests plus actual Android/iOS app review/discard/replacement with synthetic custody and injected UR input, exact original review/bindings and installed-artifact checks. Sensor acquisition, request camera pixel decoding and physical acceptance remain outstanding |
+| Protected account scan ownership | Native transfer, camera/review owners and shared Flutter presentation connected on both platforms | Native/widget and both app lanes verify review/discard/replacement with synthetic custody. The separate Android virtual-scene lane uses production CameraX/YUV/ZXing with no injected captures and verifies the exact original immutable review. iOS camera acquisition and physical acceptance remain outstanding |
 | Mobile signing response and response QR | Native exact-lease conversion, platform buffer transfer and strict Flutter display connected | Native ownership/erasure/deadline/cleanup tests, actual Flutter response screenshots independently decoded to fresh canonical CBOR and original-PCZT signatures/effects on both platforms. Synthetic custody only; the mobile graph excludes test authorization |
 | Receive-address ownership | Native-only candidate capture, fresh protected verification and Flutter result connected | Six original-vault vectors in Rust/C-ABI/iOS native tests; both app lanes require denial, rotated external, internal/change and not-owned results with full addresses, distinct owners and hidden ACK before Home. Plain QR inputs are Vision-decoded host rasters injected by excluded test views; real camera acquisition and OS authentication remain unverified |
 | Real account pairing and Vizor companion flow | Native account import/storage, dedicated onboarding and scoped ordinary transaction UI implemented | Actual iOS import/locked restart with public synthetic input; Android-signer/iOS-companion, two-iOS and iOS-signer/Android-companion ordinary software lanes pass. Physical camera acceptance remains outstanding |
@@ -26,8 +26,9 @@ This specification defines observable acceptance requirements for the Android/iO
 | Native ordinary durable checkpoint | Exact native publication and application lost-reply recovery implemented | Required native SQL/COMMIT/deadline/family/foreign-file cases and both ordinary two-app software lanes through checkpoint/submission/adoption/ACK. Full grouped-profile and physical acceptance remain required |
 | Ordinary app signing software E2E | Ordinary software vertical verified with synthetic custody | Both actual app lanes drive restoration, review, deliberate approval, fresh synthetic authentication, native signing, response QR and cleanup/handoff. Broader fault/profile/restart/rotation/private-companion acceptance remains incomplete |
 | Expanded two-app software E2E | Multiple-recipient and independent-batch verticals verified at their recorded revisions | Actual QR pixels, fresh native signatures, immutable-request and signed/proven checkpoint verification, one submission per transaction, native history adoption and complete ACK/cleanup. Synthetic custody, injected camera input, Debug artifacts and loopback RPC; physical and release acceptance remain unverified |
-| Android emulator and iOS simulator signing acceptance | Ordinary synthetic software flow verified on both | Fresh app/test/installed-artifact evidence and independent response-pixel verification; real OS custody, camera sensor exchange and physical signing acceptance remain unverified |
-| Security and privacy audit status | Complete PoC source scan recorded at `31ab7d5`, with artifact-inspection remediation; closure pending | Ten source surfaces have complete coverage and no deferred surface. The single medium Android artifact-inspection finding has a separately reviewed correction. This does not extend source coverage to later patches or the private companion; complete companion, runtime, final-artifact, release and physical acceptance remain separate requirements |
+| Android emulator and iOS simulator signing acceptance | Ordinary synthetic software flow verified on both | Fresh app/test/installed-artifact evidence and independent response-pixel verification; Android additionally passes virtual-scene camera request intake. Real OS custody, iOS camera acquisition, physical camera exchange and physical signing acceptance remain unverified |
+| Android app-UID network observation | Read-only test-emulator observer implemented and exercised | Two idle observations bind the same boot, unique package UID and installed E2E APK. Both report an absent target row as unavailable, with null counters and exit code 2. This is observer validation, not a measured signing-flow window or network-isolation evidence |
+| Security and privacy audit status | Separate complete source scans recorded at PoC `31ab7d5` and companion `352db2f5`; full product closure pending | PoC coverage completes ten surfaces with no deferred surface; its single medium Android artifact-inspection finding has a separately reviewed correction. Companion coverage completes eight surfaces with no deferred surface or reportable finding. Neither scan covers later source changes, runtime, final-artifact, release or physical acceptance |
 | Supported-device, offline distribution and update continuity | Unverified | Development APK and unsigned iOS artifact are build evidence only |
 
 Acceptance is recorded separately for Android and iOS. Shared code or a pass on one platform does not complete the other platform. Reports identify the exact source revision, build/profile, device model, OS/security patch, commands and observed result. Software-only evidence must be labeled accordingly.
@@ -192,12 +193,64 @@ Shared Flutter checks pass all 455 cases at `010d85e`; the later protection-them
 change passes fourteen affected cases and analysis at `4609f21`. The final
 native close refinements change no Dart signing or custody policy. Reviewed
 original iOS images cover setup, Home and all three signing profiles under
-light appearance. Identical captures count as one visual state. Persisted-entry
-motion, actual OS Reduce Motion, interruption during the transition and native
-dark/accessibility recovery still require their separate observations. These
-software results retain synthetic custody and injected decoded camera input;
-they do not establish protected OS authentication, physical camera usability,
-runtime network isolation or release distribution.
+light appearance. Identical captures count as one visual state. These software
+results retain synthetic custody and injected decoded camera input; they do not
+establish protected OS authentication, physical camera usability, runtime network
+isolation or release distribution.
+
+At `6ce6e0c628ad238ac0d64001049890673bbde400`, the entry transition also honors
+the pinned Flutter engine's distinct `AccessibilityFeatures.reduceMotion` flag,
+including a change during an active transition. Twenty affected widget cases
+and analysis pass. A separate native test changes the actual iOS Settings
+control, observes UIKit and engine values, executes two input-capable transitions
+with no diagnostic override or reveal, and restores the original OS setting.
+`disableAnimations` remains false in this iOS observation; it is not used as a
+substitute for the actual Reduce Motion flag.
+
+The same source passes a scheduled native Home interruption during the normal
+transition. All 27 observed engine frames have matching timing records, the
+transition was active before backgrounding, and the first resumed frame has no
+reveal. A separate persisted-setup case completes public-fixture restoration,
+Home, Settings, Back and background/resume with an original SDK video. A separate
+review plays that unchanged original at 1x, inspects timestamped visible states
+and checks the entry control region across all recorded frames. The recorded
+Simulator design scope is accepted, including no second recorded reveal after
+Settings/Back or background return. Sampled visual review and variable recording
+timestamps do not establish continuous human perception, every display refresh
+or physical release performance. The execution receipt retains its original
+unreviewed flags; the subsequent visual verdict is recorded separately.
+
+Public native recovery also executes separately under light/default-large and
+dark/accessibility-medium OS settings. Both cases complete restoration, backup
+confirmation, four six-word viewing pages, their navigation and hidden locked
+Home. Each explicit word capture first checks the public fixture; native random
+generation is not invoked, automatic video is disabled, and automatic screenshots
+are discarded. The runner records actual OS appearance/text readback and restores
+the original settings. Independent review of all twenty-eight original images
+accepts the page/action/hidden states, including the large-text completion
+heading within its content bounds. These synthetic-custody cases do not establish
+real authentication, capture prevention or physical-device recovery.
+
+Android ordinary/basic application execution passes at
+`905c72ac6e01bfcaff8300eb46336ebec773b8a9`. Native recovery uses a trailing close
+control with a full 48-dp target, spoken cancellation label, obscured-touch
+filtering and focus ripple. Backup confirmation replaces the word keypad with
+completion actions. The actual lane checks these controls and completes ordinary
+signing, independent original-PCZT verification of fresh response pixels, address
+checking, phrase access, fault handling and removal. Strict offline APK builds
+and 230 JVM cases across fifteen suites pass. The app lane explicitly reuses
+those selected build artifacts after the owned emulator was restarted without a
+data reset; installed APK identities and source remain checked. The prior
+absent-target preflight remains a failed attempt, not an application pass.
+
+The iOS artifact inspector additionally has an explicit signed mode with exact
+public app/profile/framework identity expectations. Thirty-seven host policy
+cases and adversarial path/snapshot checks pass. Both nested frameworks are
+individually bound to the expected Team ID and leaf certificate; all artifact
+inspection uses one private copy with directory-aware before/after identities.
+Report path aliases cannot modify the input bundle. An actual signed bundle and
+independently established public expectations remain unverified external inputs;
+host checks do not complete signed distribution or physical acceptance.
 
 At `31ab7d5e9bbccaf75bc25d232081651e88b1c259`, all 458 Flutter tests and analysis
 pass, and both actual unsigned Release/AOT artifact builds pass their static
@@ -207,6 +260,102 @@ subsequent correction binds every check to the same private APK copy and rejects
 source/snapshot changes. Fourteen host regressions, ten existing build-hardening
 cases and independent full-CLI failure/path probes pass. Mocked checks do not
 establish actual release certificates or signed distribution.
+
+The separate full-source companion review at
+`352db2f5af1e4f407262d190751bcf6266eeaa1f` is complete across eight security
+surfaces, with no deferred surface or reportable finding. It covers original-PCZT
+binding, bounded QR/CBOR, native authority, account import/storage, durable
+submission/replay/ACK, lifecycle, logging and production/test separation in their
+reachable source context. It excludes runtime behavior, physical camera and
+authentication, separate offline-signer platform custody, installation/update,
+signed distribution and named-chain acceptance. This fixed-revision result does
+not cover subsequent implementation or naming changes.
+
+The bottom-action and consent presentation is verified at signer revision
+`b310c2a646dab4e31c5a8dbbf6ab5fe726234838`. Home retains its centered Scan action;
+consent stays immediately above its decision button. Compact layouts retain
+readable warning lines above the action group at 320x568 and twice the normal
+text size, with the full warning available by scrolling. The exact Flutter
+inputs pass 488 tests, clean analysis and 114 capture cases producing 127
+widget images. These results preserve native authentication, immutable review,
+one-use approval and hidden-display cleanup boundaries.
+
+Both actual Android and iOS basic app lanes pass at that signer revision. They
+exercise recovery, account and phrase access, address ownership, request review,
+ordinary signing, response and wallet removal. Actual response pixels are
+decoded and checked against the fresh native response and original PCZT. The
+Android build uses offline strict dependency verification and includes native
+JVM checks; the iOS run records and restores the owned Simulator's light/default
+text settings. Custody and decoded request input remain explicit test-only
+substitutes. These runs do not establish real key-access authentication or
+physical camera exchange.
+
+The separate Android camera lane passes at
+`6cfd3588ffc73102f5e04b954f3c2db80f1b0738`. It selects the production CameraX
+platform view, reads actual ImageProxy YUV through ZXing and records zero
+injected request captures. An incomplete original fragment set cannot open
+review; supplying its final unique fragment opens the exact original request,
+review and effect hashes. Late unrelated and original QR images cannot replace
+that review. Discard and the rendered-hidden acknowledgement return locked Home
+with the native owner idle. The installed and post-run APK identities agree.
+This lane verifies request intake and review; ordinary signing and response
+verification retain their separate app evidence above.
+
+The pinned test pose shows the complete public QR without the earlier scene
+occlusion. It follows the emulator's version-2
+[automation format](https://android.googlesource.com/platform/external/qemu/+/emu-35-4-release/android/emu/protos/automation.proto)
+and [camera transform](https://android.googlesource.com/platform/external/qemu/+/emu-35-4-release/android/android-emu/android/virtualscene/SceneCamera.cpp).
+The verifier rejects changed installed poster geometry, unsupported console
+commands and active instrumentation before positioning, then records the pose
+and resource hashes. Twenty-seven Python checks and a separate source review
+pass. The full native lane passes at unchanged source and HEAD; its public
+preview, command output and generated request PNGs are retained. Earlier failed
+placements remain failed evidence. Production camera/decoder code, original QR
+fragments, cadence and deadlines are unchanged.
+
+Virtual-scene decoding does not establish physical screen-to-camera usability,
+real OS authentication, iOS camera acquisition or runtime network isolation.
+Earlier unsigned Release artifact results and fixed-revision security scans do
+not extend to this revision; signed distribution, physical custody,
+update/recovery and named-chain acceptance remain outstanding.
+
+The ordinary/basic build at
+`53aebe1af772c55d7be21705000699159c064558` separately passes current Android
+and iOS Release artifact inspection. Android uses the unsigned `.inspection`
+identity and an offline, strict-dependency-verification Release/AOT build. All
+17 packaged-artifact checks pass, including the exact permission/library sets,
+absence of INTERNET/Bluetooth/NFC/microphone permissions, backup exclusions,
+and exclusion of test custody components and fixtures. The APK SHA-256 is
+`067affbc73a34b2879eeaa73ca5c74656099dbd1d4b72403731dc2b1eb99b382`.
+
+iOS is built with `fvm flutter build ios --release --no-codesign --no-pub`.
+The unsigned device bundle passes plist, Mach-O, linkage and test-custody/
+fixture exclusion checks. Its directory-aware tree SHA-256 is
+`deae3217099c338158492077a6acc7ad483cd8beb39e14fc2e15951f358b63ac`.
+Both builders and inspectors exit successfully with their selected sources and
+HEAD unchanged. Artifact inspection uses private stable copies and records its
+copy/source identity limits. System and Flutter linkage can still perform
+networking; this does not prove runtime API non-use or network isolation.
+Neither unsigned artifact establishes publisher identity, effective signed
+provisioning, physical installation or update continuity. These exact-source
+results retain the preceding display labels and do not cover the separately
+approved Vizor Vault design or later namespace/profile changes.
+
+The Android UID observer at
+`4b2ed72` is separate host test tooling, not an application transport or
+telemetry component. Thirteen Python checks cover exact package selection,
+counter bounds, unavailable/error handling and comparable snapshot identities.
+Actual emulator execution reads the current BPF map twice without installing,
+launching or stopping an app, changing radios or forcing a network-statistics
+poll. Both observations identify the same installed E2E APK, user-zero UID and
+boot, but the target UID has no map row. The collector therefore returns
+`unavailable`, null counters and exit code 2; it never substitutes zero.
+
+These idle observations do not measure a signing flow, attempted or blocked
+network calls, iOS traffic, physical radios or device integrity. Runtime
+privacy acceptance remains open. A usable measured window must retain its
+scenario, ordered timestamps, exact artifact/boot/UID identity and observer
+source. A missing counter or changed identity cannot establish that window.
 
 ## Supported transaction and trust contract
 

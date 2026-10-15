@@ -18,7 +18,7 @@ import java.io.ByteArrayOutputStream
 import org.json.JSONObject
 
 /// Separate actual Flutter recovery/account/review and native component lanes.
-/// Synthetic custody does not establish OS authentication or camera behavior.
+/// Synthetic custody and a virtual scene do not establish OS authentication or physical camera behavior.
 class RecoveryInstrumentation : Instrumentation() {
     private var stage = "startup"
     private var currentActivity: E2EMainActivity? = null
@@ -26,11 +26,13 @@ class RecoveryInstrumentation : Instrumentation() {
     private var multipleRecipient = false
     private var independentBatch = false
     private var mixedPool = false
+    private var cameraPath = false
     private var twoAppNamespace: String? = null
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         val lane = arguments?.getString("lane")
         appFlow = lane == "app"
+        cameraPath = lane == "camera"
         val requestedProfile = arguments?.getString("profile")
         check(
             requestedProfile == null || requestedProfile in setOf(
@@ -46,6 +48,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(!independentBatch || appFlow || lane == "two-app")
         check(!multipleRecipient || appFlow || lane == "two-app")
         check(!mixedPool || appFlow) { "Mixed-pool profile is unavailable in the two-app lane" }
+        check(!cameraPath || requestedProfile == null)
         if (lane == "two-app") {
             twoAppNamespace = arguments.getString("namespace")
                 ?: error("Two-app lane requires an explicit namespace")
@@ -56,6 +59,10 @@ class RecoveryInstrumentation : Instrumentation() {
     override fun onStart() {
         val report = Bundle()
         try {
+            if (cameraPath) {
+                runCameraPath(report)
+                return
+            }
             twoAppNamespace?.let { namespace ->
                 runTwoAppSigning(
                     namespace,
@@ -243,6 +250,195 @@ class RecoveryInstrumentation : Instrumentation() {
         .putExtra("sealMultipleRecipient", multipleRecipient)
         .putExtra("sealIndependentBatch", independentBatch)
         .putExtra("sealMixedPool", mixedPool)
+
+    private fun runCameraPath(report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
+        Files.deleteIfExists(root.resolve("vault/vault.bin"))
+        Files.deleteIfExists(root.resolve("vault/vault.expected"))
+        Files.deleteIfExists(root.resolve("key-marker"))
+        val activity = startActivitySync(
+            fixtureIntent()
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra("sealCameraPath", true),
+        ) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+        check(activity.intent.getBooleanExtra("sealCameraPath", false))
+
+        stage = "camera-path synthetic restoration"
+        verifyAppNavigation(activity)
+        enterAndConfirm(activity)
+        click(activity, "Protect vault")
+        allow(activity)
+        awaitLockedHome()
+        mainNow {
+            check(!activity.nativeVault.isBusy)
+            check(activity.lastInventoryState == VaultInventoryState.LOCKED)
+        }
+
+        stage = "production camera request start"
+        scrollFlutterToTop()
+        clickFlutter("Scan request")
+        awaitFlutter("Review before you sign")
+        clickFlutter("Start scan")
+        allow(activity)
+        await {
+            activity.productionCameraFactorySelected.get() &&
+                activity.productionCameraViewCount.get() == 1
+        }
+        check(activity.requestCaptures.snapshot().length() == 0)
+        val cameraDeadline = SystemClock.elapsedRealtime() + 90_000
+        stage = "production camera stream start"
+        var streaming = false
+        while (!streaming && SystemClock.elapsedRealtime() < cameraDeadline) {
+            mainNow {
+                val runtime = activity.cameraRuntimeObservation()?.runtime
+                streaming = runtime != null && runtime.optString("cameraState") == "OPEN" &&
+                    runtime.optString("streamState") == "STREAMING"
+            }
+            if (!streaming) Thread.sleep(50)
+        }
+        sendCameraDiagnostic(activity)
+        check(streaming) { "Production camera did not begin streaming" }
+        sendStatus(2, Bundle().apply { putString("cameraStage", "awaiting_prefix") })
+
+        stage = "production camera scan"
+        var binding: ByteArray? = null
+        while (binding == null && SystemClock.elapsedRealtime() < cameraDeadline) {
+            mainNow { binding = activity.cameraReviewBindingSnapshot() }
+            Thread.sleep(50)
+        }
+        val retainedBinding = binding ?: error("No retained production camera binding")
+        val expectedRequestDigest = "27d126596f56969271be0ac200d82fa5b8910f3b89f2c7109bccfef39e240ef7"
+        val expectedReviewHash = "e223c216336af69b69f1b73f1de4f9fec7ae2bda99aaac207178579fd568930a"
+        val expectedEffectHash = "39a4ff422ce3923269901f4e65b2d3717ac924acc55d84c9ba0a0d466d92b130"
+        try {
+            sendStatus(2, Bundle().apply { putString("cameraStage", "native_review_observed") })
+            awaitFlutter("Review payment")
+            val expectedReview = targetContext.assets.open("native-vault/review.json").use {
+                JSONObject(it.readBytes().toString(Charsets.UTF_8))
+            }
+            verifyTransactionValueFlow(expectedReview, listOf(expectedReview.getJSONObject("external")))
+            scrollFlutterToTop()
+            revealFlutter("Zcash testnet")
+            revealFlutter("Memo")
+            clickFlutter("Memo")
+            revealFlutter("Seal G1 synthetic external memo")
+            revealFlutter("Technical bindings")
+            clickFlutter("Technical bindings")
+            revealFlutter(expectedRequestDigest)
+            revealFlutter(expectedReviewHash)
+            revealFlutter(expectedEffectHash)
+            check(flutterNode("Signed") == null)
+            check(matchesHex(retainedBinding, 0, activity.productionCameraHandle()))
+            check(matchesHex(retainedBinding, 32, expectedRequestDigest))
+            check(matchesHex(retainedBinding, 64, expectedReviewHash))
+            check(matchesHex(retainedBinding, 96, expectedEffectHash))
+            check(activity.requestCaptures.snapshot().length() == 0)
+            sendStatus(2, Bundle().apply { putString("cameraStage", "review_ready") })
+
+            // The host presents late original and unrelated public QR pixels
+            // during this fixed window. The completed production view has
+            // already closed admission, so the retained review must not move.
+            Thread.sleep(3_000)
+            var frozen: ByteArray? = null
+            mainNow { frozen = activity.cameraReviewBindingSnapshot() }
+            val frozenBinding = frozen ?: error("Production camera review was not retained")
+            try { check(frozenBinding.contentEquals(retainedBinding)) } finally { frozenBinding.fill(0) }
+            check(flutterNode("Review payment") != null && flutterNode("Signed") == null)
+        } finally { retainedBinding.fill(0) }
+
+        stage = "camera review discard and hidden acknowledgement"
+        clickFlutter("Close request")
+        awaitLockedHome()
+        await { !activity.hasCameraReviewOwner() && !activity.nativeVault.isBusy }
+        check(!AndroidVaultStorageGate.process.hasForeignOwner(null))
+        check(activity.requestCaptures.snapshot().length() == 0)
+        check(activity.productionCameraFactorySelected.get() && activity.productionCameraViewCount.get() == 1)
+
+        report.putString(
+            "cameraPathReport",
+            JSONObject()
+                .put("schema", "seal.android-camera-path.v1")
+                .put("syntheticOnly", true)
+                .put("productionFactorySelected", true)
+                .put("productionViewCount", 1)
+                .put("injectedRequestCaptures", 0)
+                .put("requestDigest", expectedRequestDigest)
+                .put("reviewHash", expectedReviewHash)
+                .put("effectHash", expectedEffectHash)
+                .put("reviewFixtureSha256", sha256(targetContext.assets.open("native-vault/review.json").use { it.readBytes() }))
+                .put("frozenAfterLateFrames", true)
+                .put("discardedToLockedHome", true)
+                .put("nativeIdle", true)
+                .toString(),
+        )
+        sendStatus(2, Bundle().apply { putString("cameraStage", "discarded") })
+        finish(Activity.RESULT_OK, report)
+    }
+
+    private fun sha256(bytes: ByteArray): String = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(bytes).joinToString("") { "%02x".format(it.toInt() and 255) }
+
+    private fun sendCameraDiagnostic(activity: E2EMainActivity) {
+        var preview: Bitmap? = null
+        var observation: E2ECameraRuntimeObservation? = null
+        mainNow {
+            preview = activity.cameraPreviewSnapshot()
+            observation = activity.cameraRuntimeObservation()
+        }
+        val frames = JSONObject(
+            targetContext.assets.open("native-vault/request-frames.json").use {
+                it.readBytes().toString(Charsets.UTF_8)
+            },
+        ).getJSONArray("frames")
+        val observed = observation?.lastFragment
+        val fixtureIndex = if (observed == null) -1 else (0 until frames.length()).firstOrNull {
+            frames.getString(it) == observed
+        } ?: -2
+        val diagnostic = JSONObject()
+            .put("schema", "seal.android-camera-diagnostic.v2")
+            .put("previewAvailable", preview != null)
+            .put("decodedFragmentObserved", observed != null)
+            .put("decodedFixtureIndex", fixtureIndex)
+            .put("fixtureFragmentCount", frames.length())
+            .put("cameraClosed", observation?.closed ?: false)
+            .put("cameraAnalyzing", observation?.analyzing ?: false)
+            .put("runtime", checkNotNull(observation).runtime)
+        preview?.let { source ->
+            val longest = maxOf(source.width, source.height)
+            val scale = minOf(1.0, 128.0 / longest.toDouble())
+            val width = maxOf(1, (source.width * scale).toInt())
+            val height = maxOf(1, (source.height * scale).toInt())
+            val bounded = Bitmap.createScaledBitmap(source, width, height, false)
+            try {
+                val output = ByteArrayOutputStream()
+                check(bounded.compress(Bitmap.CompressFormat.PNG, 100, output))
+                val bytes = output.toByteArray()
+                check(bytes.size in 1..80 * 1024)
+                diagnostic.put("previewWidth", width)
+                diagnostic.put("previewHeight", height)
+                diagnostic.put("previewPngSha256", sha256(bytes))
+                val parts = Base64.encodeToString(bytes, Base64.NO_WRAP).chunked(24 * 1024)
+                check(parts.size in 1..5)
+                parts.forEachIndexed { index, value ->
+                    sendStatus(2, Bundle().apply {
+                        putString("cameraPreviewPngPart", "$index/${parts.size}:$value")
+                    })
+                }
+            } finally {
+                if (bounded !== source) bounded.recycle()
+                source.recycle()
+            }
+        }
+        sendStatus(2, Bundle().apply { putString("cameraDiagnostic", diagnostic.toString()) })
+    }
+
+    private fun matchesHex(bytes: ByteArray, offset: Int, value: String): Boolean =
+        value.length == 64 && offset in 0..(bytes.size - 32) && (0 until 32).all { index ->
+            bytes[offset + index] == value.substring(index * 2, index * 2 + 2).toInt(16).toByte()
+        }
 
     private fun runTwoAppSigning(
         namespace: String,
@@ -1235,13 +1431,13 @@ class RecoveryInstrumentation : Instrumentation() {
                 await { activity.testAuth.dialog?.isShowing == true }
                 mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
                 awaitFlutter("Authentication was cancelled. Start a new scan when you are ready.")
-                check(flutterNode("This address belongs to Account 0") == null)
+                check(flutterNode("This address belongs to Account\u00a00") == null)
                 clickFlutter("Close address check")
             } else {
                 stage = "Flutter receive-address ownership $name"
                 allow(activity)
                 val title = when (name) {
-                    "rotated_external" -> "This address belongs to Account 0"
+                    "rotated_external" -> "This address belongs to Account\u00a00"
                     "internal_change" -> "This is a change address"
                     else -> "Not from this wallet"
                 }
@@ -1254,8 +1450,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 }
                 val item = (0 until cases.length()).map { cases.getJSONObject(it) }.single { it.getString("name") == name }
                 revealFlutter(item.getString("address"))
-                for (fact in listOf("Wallet account", "Account 0", "Wallet network", "Zcash testnet", "Shielded pool", "Orchard")) revealFlutter(fact)
-                if (index != 1) check(flutterNode("This address belongs to Account 0") == null)
+                for (fact in listOf("Wallet account", "Account\u00a00", "Wallet network", "Zcash testnet", "Shielded pool", "Orchard")) revealFlutter(fact)
+                if (index != 1) check(flutterNode("This address belongs to Account\u00a00") == null)
                 mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
                 try {
                     // Wait for the excluded test window's public-fixture
@@ -1848,6 +2044,17 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             enterWord(activity, if (position == 24) "art" else "abandon")
         }
+        mainNow {
+            val views = descendants(activity.window.decorView)
+            check(views.filterIsInstance<TextView>().count { it.text.toString() == "Backup confirmed" } == 1)
+            check(views.filterIsInstance<Button>().none {
+                it.text.toString() == "Delete" || it.text.toString().matches(Regex("[a-z]"))
+            })
+            val close = views.single { it.contentDescription?.toString() == "Cancel" && it.isClickable }
+            val minimumTarget = (48 * activity.resources.displayMetrics.density).toInt()
+            check(close.width >= minimumTarget && close.height >= minimumTarget)
+            check(close.filterTouchesWhenObscured && close.background is android.graphics.drawable.RippleDrawable)
+        }
     }
 
     private fun capture(activity: Activity, report: Bundle, key: String) {
@@ -1882,7 +2089,9 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun click(activity: E2EMainActivity, label: String) {
         mainNow {
-            val button = descendants(activity.window.decorView).filterIsInstance<Button>().single { it.text.toString() == label }
+            val button = descendants(activity.window.decorView).single {
+                it.isClickable && ((it is TextView && it.text.toString() == label) || it.contentDescription?.toString() == label)
+            }
             check(button.isEnabled)
             check(button.performClick())
         }

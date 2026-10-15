@@ -1,8 +1,12 @@
 # Offline Signer Security and Operations Baseline
 
-Haze is the current working name. A naming change must preserve verified custody
-and protocol boundaries. Installation identities, protected-storage namespaces
-and wire values require their own continuity and paired-endpoint validation.
+Naming: the user-facing product name is Vizor Vault and the internal codename is
+Haze. Seal was a tentative working title. Existing `com.chainapsis.seal`
+installation, channel and protected-storage values are historical technical
+identifiers, while native crates and ABI symbols use the Haze namespace. A
+display-label change does not change application identifiers, custody identities
+or QR wire values. Namespace changes require their own continuity, build, linkage
+and paired-endpoint validation.
 
 This document defines design and verification requirements alongside the Rust reference and [synthetic mobile prototype](G2_MOBILE.md). Native recovery, one-use signing and platform protected-store/coordinator components exist. Ordinary, multiple-recipient and independent-batch software lanes have synthetic-custody evidence at their recorded revisions; actual QR pixels and retained PCZT material are independently verified. The earlier bounded PoC source review and separate partial-range private-companion scan do not establish repository-wide audit closure. Runtime, final-artifact, release, distribution and physical acceptance remain outstanding.
 
@@ -192,6 +196,18 @@ The iOS build removes unneeded capabilities, background modes, URL handlers, net
 `scripts/inspect-ios-artifact.py` separately checks the unsigned release/AOT bundle. It requires the production executable/identity, camera and Face ID purposes, no microphone/photo purposes, explicit file-sharing/document-opening exclusions, and no URL handlers, background modes, ATS overrides or document declarations. The exact Runner, App and Flutter image/linkage inventory must match the reviewed baseline; test custody/fixtures and duplicate Rust definitions are rejected. The checker records bundle and observed-source hashes and publishes a fresh report atomically after all checks pass. A stale success cannot survive failed collection.
 
 Unsigned status requires the exact codesign diagnostic and absence of a top-level signature container/provisioning profile. Nested App/Flutter signature containers are inventory, not proof of authenticity. The current artifact gate passes at `aed1d2f0d027758a2595f4b1b0be3e07c1a50f3b`; its application sources are the previously verified `86d0eab` graph. Observed checkout hashes do not independently prove compile-source correspondence or reproducibility. System/Flutter linkage includes network-capable APIs, so this static result does not establish runtime isolation, signed entitlements, provisioning or distribution acceptance.
+
+Runtime network observations must identify the exact artifact, process or app
+UID, device boot, scenario, observation source and time window. The Android
+test-emulator tool `scripts/capture-android-uid-network.py` reads cumulative
+BPF app-UID counters without changing device or application state. It accepts
+only task-owned test packages, rejects shared or changed UID/APK identities,
+and retains only the selected UID counters and the complete dump's digest.
+An absent UID is unavailable, not zero traffic. Compared snapshots must have
+the same artifact, boot, UID and collector source, ordered nonoverlapping
+windows and monotonic counters. Even a zero observed delta does not detect
+attempted or blocked calls, prove physical radio isolation or establish trust
+in the OS. This host test tooling does not add ADB or USB product transport.
 
 On both platforms, nonessential components are not exposed, and the offline signer does not provide arbitrary deep-link, browser, share, or file-import paths. These restrictions define the app boundary. They do not block communication by the OS or other apps.
 

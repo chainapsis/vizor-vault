@@ -1,6 +1,6 @@
 # Offline Signer Product UX
 
-This specification defines the proposed product experience of the Android/iOS offline signer and its QR relationship with Vizor. It is design-approval material. It does not authorize implementation, define a TEX authorization protocol or establish support for real funds. The clickable wireframe is [design/wireframes/index.html](../design/wireframes/index.html); every screen ID below is one of its routes. "Offline signer" is a working label. The signet-ring concept is confirmed; final naming and branding are not. [PRODUCT_ACCEPTANCE.md](PRODUCT_ACCEPTANCE.md) owns acceptance and [SECURITY.md](SECURITY.md) owns threat assumptions.
+This specification defines the proposed product experience of the Android/iOS offline signer and its QR relationship with Vizor. It is design-approval material. It does not authorize implementation, define a TEX authorization protocol or establish support for real funds. The clickable wireframe is [design/wireframes/index.html](../design/wireframes/index.html); every screen ID below is one of its routes. The product is presented to people as **Vizor Vault**; Haze is the project codename and does not appear in the product UI. [PRODUCT_ACCEPTANCE.md](PRODUCT_ACCEPTANCE.md) owns acceptance and [SECURITY.md](SECURITY.md) owns threat assumptions.
 
 Ordinary single-transaction signing and basic wallet tasks are the primary implementation scope. Apply their shared hierarchy and components first; multiple-recipient, independent-batch and linked TEX examples remain separate support profiles, with TEX lower priority. Prototype routes never grant native capabilities or establish app acceptance.
 
@@ -17,7 +17,7 @@ Ordinary single-transaction signing and basic wallet tasks are the primary imple
 
 ## Presentation
 
-The prototype uses Vizor's semantic colors and locally bundled Geist, Geist Mono and Young Serif fonts. Geist carries interface text, Geist Mono carries addresses and transaction identifiers, and Young Serif is limited to the welcome and locked covers. The signet-ring motif remains a concept, not an approved logo.
+The shipped presentation follows the Haze design system in [DESIGN.md](../DESIGN.md): locally bundled Newsreader for the Welcome headline and threshold status headlines, Geist for interface text and Geist Mono for addresses and identifiers, the Vizor Vault lockup, the crimson seal for signing, and the Welcome ink scene limited to threshold screens and Home's horizon band. The clickable wireframe predates that system; its Vizor colors, Young Serif covers and signet-ring motif are historical references only.
 
 Home has one focal action: scan a signing request. Account export and address verification are secondary rows. Payment review leads with the amount and recipient, then groups fees, total debit and change. TEX uses a connected funding-to-payment rail so the temporary wallet address and the final recipient are distinct. Step details remain available before approval.
 

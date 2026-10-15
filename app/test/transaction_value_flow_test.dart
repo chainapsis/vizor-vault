@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:haze/ui/haze_components.dart';
 import 'package:haze/data/review.dart';
 import 'package:haze/ui/app_theme.dart';
 import 'package:haze/ui/transaction_value_flow.dart';
@@ -31,7 +33,7 @@ void main() {
 
     await _pumpFlow(tester, TransactionValueFlow.transaction(review: review));
 
-    expect(find.text('From Account 0'), findsOneWidget);
+    expect(find.text('From Account\u00A00'), findsOneWidget);
     expect(find.text('Selected input'), findsOneWidget);
     expect(find.text(formatZat(inputTotal)), findsOneWidget);
     expect(find.text(_zatNumber(recipient)), findsOneWidget);
@@ -49,8 +51,8 @@ void main() {
     expect(find.text('Input pool · Ironwood'), findsOneWidget);
     expect(find.text('Recipient output · Ironwood'), findsOneWidget);
     expect(find.text('Change output · Ironwood'), findsOneWidget);
-    expect(find.text(review.external['address'] as String), findsOneWidget);
-    expect(find.text(review.change['address'] as String), findsOneWidget);
+    expect(_chunked(review.external['address'] as String), findsOneWidget);
+    expect(_chunked(review.change['address'] as String), findsOneWidget);
     expect(find.text('Memo'), findsOneWidget);
     expect(find.text('Memo contents'), findsNothing);
     expect(find.textContaining('balance', findRichText: true), findsNothing);
@@ -88,7 +90,7 @@ void main() {
         await tester.tap(disclosure);
         await tester.pumpAndSettle();
       }
-      expect(find.text(recipient['address'] as String), findsOneWidget);
+      expect(_chunked(recipient['address'] as String), findsOneWidget);
       expect(
         _semanticsLabel(
           tester,
@@ -132,11 +134,11 @@ void main() {
     );
     await _pumpFlow(tester, TransactionValueFlow.batchItem(item: item));
 
-    expect(find.text(item.external['address'] as String), findsOneWidget);
+    expect(_chunked(item.external['address'] as String), findsOneWidget);
     expect(find.text(_zatNumber(item.recipientZat)), findsOneWidget);
     expect(find.text(formatZat(item.feeZat)), findsOneWidget);
     for (final other in [batch.items.first, batch.items.last]) {
-      expect(find.text(other.external['address'] as String), findsNothing);
+      expect(_chunked(other.external['address'] as String), findsNothing);
     }
   });
 
@@ -155,7 +157,7 @@ void main() {
         );
       }
       expect(
-        find.text(review.recipients[index]['address'] as String),
+        _chunked(review.recipients[index]['address'] as String),
         findsOneWidget,
       );
       await _expand(tester, ValueKey('value-flow-recipient-memo-$index'));
@@ -173,11 +175,11 @@ void main() {
     for (final item in batch.items) {
       await _pumpFlow(tester, TransactionValueFlow.batchItem(item: item));
 
-      expect(find.text(item.external['address'] as String), findsOneWidget);
+      expect(_chunked(item.external['address'] as String), findsOneWidget);
       for (final other in batch.items.where(
         (candidate) => candidate.index != item.index,
       )) {
-        expect(find.text(other.external['address'] as String), findsNothing);
+        expect(_chunked(other.external['address'] as String), findsNothing);
       }
       await _expand(tester, const ValueKey('value-flow-recipient-memo-0'));
       expect(find.text(item.memoText), findsOneWidget);
@@ -187,6 +189,127 @@ void main() {
       );
       expect(find.text(item.memoHex), findsOneWidget);
     }
+  });
+
+  testWidgets('shows trimmed zeros in the secondary colour', (tester) async {
+    final review = TransactionReview.fromNative(requestReviewFixture('c' * 64));
+    await _pumpFlow(tester, TransactionValueFlow.transaction(review: review));
+
+    final finder = find.byKey(const ValueKey('value-flow-recipient-number-0'));
+    final context = tester.element(finder);
+    final number = tester.widget<Text>(finder);
+    final inherited = number.style!.color;
+    expect(inherited, Theme.of(context).colorScheme.onSurface);
+    expect(_colouredRuns(number.textSpan!, inherited), [
+      ('0.002', inherited),
+      ('00000', context.secondaryText),
+    ]);
+    expect(
+      _semanticsLabel(tester, const ValueKey('value-flow-recipient-summary-0')),
+      'To recipient, 0.00200000 ZEC',
+    );
+
+    final fee = find.descendant(
+      of: find.byKey(const ValueKey('value-flow-fee')),
+      matching: find.byType(Text),
+    );
+    final feeText = tester.widget<Text>(fee.at(fee.evaluate().length - 1));
+    expect(feeText.semanticsLabel, '0.00010000 ZEC');
+    expect(feeText.textSpan!.toPlainText(), '0.00010000 ZEC');
+    final feeColour = feeText.textSpan!.style?.color;
+    expect(feeColour, isNotNull);
+    expect(_colouredRuns(feeText.textSpan!, null), [
+      ('0.0001', feeColour),
+      ('0000', context.secondaryText),
+      (' ZEC', feeColour),
+    ]);
+    expect(
+      _semanticsLabel(tester, const ValueKey('value-flow-fee')),
+      'Network fee, 0.00010000 ZEC',
+    );
+  });
+
+  testWidgets('keeps retained change neutral rather than verified green', (
+    tester,
+  ) async {
+    for (final brightness in Brightness.values) {
+      final review = TransactionReview.fromNative(
+        requestReviewFixture('c' * 64),
+      );
+      await _pumpFlow(
+        tester,
+        TransactionValueFlow.transaction(review: review),
+        brightness: brightness,
+      );
+      final changeAmount = find.descendant(
+        of: find.byKey(const ValueKey('value-flow-change')),
+        matching: find.byType(HazeAmountText),
+      );
+      final context = tester.element(changeAmount);
+      final color = tester.widget<HazeAmountText>(changeAmount).style?.color;
+      expect(color, Theme.of(context).colorScheme.onSurface);
+      expect(color, isNot(context.positiveMark));
+      expect(find.text('Returns to Account 0'), findsOneWidget);
+      expect(
+        _semanticsLabel(tester, const ValueKey('value-flow-change')),
+        startsWith('Change retained, 0.00790000 ZEC, Returns to Account 0,'),
+      );
+    }
+  });
+
+  testWidgets('groups full addresses and breaks only between groups', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final review = TransactionReview.fromNative(requestReviewFixture('c' * 64));
+    await _pumpFlow(tester, TransactionValueFlow.transaction(review: review));
+
+    final recipient = review.external['address'] as String;
+    final change = review.change['address'] as String;
+    for (final address in [recipient, change]) {
+      final chunked = _chunked(address);
+      expect(chunked, findsOneWidget);
+      final text = tester.widget<Text>(
+        find.descendant(of: chunked, matching: find.byType(Text)),
+      );
+      expect(text.semanticsLabel, address);
+      final plain = text.textSpan!.toPlainText();
+      expect(plain.replaceAll(' ', ''), address);
+      expect(plain.split(' ').first, 'utest1');
+      expect(
+        plain.split(' ').skip(1).every((group) => group.length <= 4),
+        isTrue,
+      );
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: chunked, matching: find.byType(RichText)),
+      );
+      var lines = 1;
+      var top = paragraph
+          .getOffsetForCaret(const TextPosition(offset: 0), Rect.zero)
+          .dy;
+      for (var offset = 1; offset < plain.length; offset++) {
+        final next = paragraph
+            .getOffsetForCaret(TextPosition(offset: offset), Rect.zero)
+            .dy;
+        if (next > top) {
+          lines++;
+          top = next;
+          expect(plain[offset - 1], ' ', reason: 'line break at $offset');
+        }
+      }
+      expect(lines, greaterThan(1));
+    }
+    expect(
+      _semanticsLabel(tester, const ValueKey('value-flow-recipient-address-0')),
+      'Recipient address, $recipient',
+    );
+    expect(
+      _semanticsLabel(tester, const ValueKey('value-flow-change')),
+      endsWith('address $change'),
+    );
   });
 
   testWidgets('keeps a validated zero change output explicit', (tester) async {
@@ -206,7 +329,7 @@ void main() {
 
     expect(find.text('0.00000000 ZEC'), findsOneWidget);
     expect(find.text('No value returned'), findsOneWidget);
-    expect(find.text(review.change['address'] as String), findsOneWidget);
+    expect(_chunked(review.change['address'] as String), findsOneWidget);
     expect(
       _semanticsLabel(tester, const ValueKey('value-flow-change')),
       contains('No value returned to Account 0'),
@@ -367,7 +490,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
         }
-        expect(find.text(recipient['address'] as String), findsOneWidget);
+        expect(_chunked(recipient['address'] as String), findsOneWidget);
       }
       final firstRecipientAmount = tester.widget<Text>(
         find.byKey(const ValueKey('value-flow-recipient-number-0')),
@@ -474,4 +597,24 @@ IndependentBatchReview _canonicalIndependentBatchReview() {
     'reviewHash': manifest['review_hash'],
     'review': review,
   });
+}
+
+Finder _chunked(String value) => find.byWidgetPredicate(
+  (widget) => widget is HazeChunkedValue && widget.value == value,
+);
+
+/// Each run of text with the colour it paints in, inheriting from parents.
+List<(String, Color?)> _colouredRuns(InlineSpan root, Color? inherited) {
+  final runs = <(String, Color?)>[];
+  void visit(InlineSpan span, Color? colour) {
+    if (span is! TextSpan) return;
+    final own = span.style?.color ?? colour;
+    if (span.text case final text? when text.isNotEmpty) runs.add((text, own));
+    for (final child in span.children ?? const <InlineSpan>[]) {
+      visit(child, own);
+    }
+  }
+
+  visit(root, inherited);
+  return runs;
 }

@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:haze/ui/design_tokens.dart';
+import 'package:haze/ui/haze_components.dart';
 import 'package:haze/data/recovery_service.dart';
 import 'package:haze/data/signing_response_display.dart';
 import 'package:haze/data/vault_service.dart';
@@ -24,7 +26,6 @@ void main() {
     for (final (name, path) in [
       ('Geist', 'assets/fonts/Geist-Regular.ttf'),
       ('Geist Mono', 'assets/fonts/GeistMono-Regular.ttf'),
-      ('Young Serif', 'assets/fonts/YoungSerif-Regular.ttf'),
       ('MaterialIcons', 'fonts/MaterialIcons-Regular.otf'),
     ]) {
       await (FontLoader(name)..addFont(rootBundle.load(path))).load();
@@ -132,11 +133,12 @@ void main() {
               .widget<Text>(
                 find.byKey(const ValueKey('value-flow-recipient-number-0')),
               )
-              .data,
+              .textSpan!
+              .toPlainText(),
           '0.00200000',
         );
         expect(
-          find.text('From Account 0', skipOffstage: false),
+          find.text('From Account\u00A00', skipOffstage: false),
           findsOneWidget,
         );
         expect(
@@ -216,8 +218,9 @@ void main() {
         expect(service.approvals, isEmpty);
         expect(service.cancellations, isEmpty);
         expect(service.acknowledgements, isEmpty);
-        final address = find.text(
-          (reviewFields['external'] as Map<String, dynamic>)['address'],
+        final address = _chunked(
+          (reviewFields['external'] as Map<String, dynamic>)['address']
+              as String,
         );
         await tester.scrollUntilVisible(address, 200);
         expect(address, findsOneWidget);
@@ -236,8 +239,8 @@ void main() {
           find.text('Seal G1 synthetic external memo', skipOffstage: false),
           findsOneWidget,
         );
-        final changeAddress = find.text(
-          (reviewFields['change'] as Map<String, dynamic>)['address'],
+        final changeAddress = _chunked(
+          (reviewFields['change'] as Map<String, dynamic>)['address'] as String,
         );
         await tester.scrollUntilVisible(changeAddress, 200);
         expect(changeAddress, findsOneWidget);
@@ -277,10 +280,10 @@ void main() {
         cameraResult!(requestReviewFixture(signedHandle));
         await tester.pumpAndSettle();
         await tester.scrollUntilVisible(
-          find.text('Total leaving Account 0'),
+          find.text('Total leaving Account\u00A00'),
           220,
         );
-        expect(find.text('Total leaving Account 0'), findsOneWidget);
+        expect(find.text('Total leaving Account\u00A00'), findsOneWidget);
         expect(find.text('Discard request'), findsNothing);
         await tester.ensureVisible(find.text('Hold to sign'));
         await tester.pumpAndSettle();
@@ -383,6 +386,29 @@ void main() {
         expect(service.acknowledgements, [id, signedId]);
         expect(find.text('Signed locally'), findsOneWidget);
         expect(find.byType(QrFramePlayer), findsNothing);
+        expect(find.byType(HazeSeal), findsOneWidget);
+        expect(find.byIcon(Icons.check_circle_outline), findsNothing);
+        final signedHeading = tester.widget<Text>(find.text('Signed locally'));
+        expect(signedHeading.style?.fontFamily, HazeType.status.fontFamily);
+        expect(signedHeading.style?.fontSize, HazeType.status.fontSize);
+        expect(
+          signedHeading.style?.color,
+          Theme.of(tester.element(find.text('Signed locally')))
+              .colorScheme
+              .onSurface,
+        );
+        expect(
+          tester.getTopLeft(find.byType(HazeSeal)).dx,
+          closeTo(tester.getTopLeft(find.text('Signed locally')).dx, 0.5),
+        );
+        expect(
+          tester.getTopLeft(find.byType(HazeSeal)).dy,
+          lessThan(tester.getTopLeft(find.text('Signed locally')).dy),
+        );
+        expect(
+          tester.getSemantics(find.text('Signed locally')),
+          isSemantics(label: 'Signed locally', isHeader: true),
+        );
         await tester.ensureVisible(find.text('Back to home'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Back to home'));
@@ -397,3 +423,7 @@ void main() {
     );
   }
 }
+
+Finder _chunked(String value) => find.byWidgetPredicate(
+  (widget) => widget is HazeChunkedValue && widget.value == value,
+);

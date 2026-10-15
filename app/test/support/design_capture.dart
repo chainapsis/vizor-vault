@@ -49,8 +49,6 @@ Future<void> loadCaptureFonts() async {
     ..addFont(rootBundle.load('assets/fonts/Geist-Bold.ttf'));
   final geistMono = FontLoader('Geist Mono')
     ..addFont(rootBundle.load('assets/fonts/GeistMono-Regular.ttf'));
-  final youngSerif = FontLoader('Young Serif')
-    ..addFont(rootBundle.load('assets/fonts/YoungSerif-Regular.ttf'));
   final newsreader = FontLoader('Newsreader')
     ..addFont(rootBundle.load('assets/fonts/Newsreader72pt-Regular.ttf'));
   final materialIcons = FontLoader('MaterialIcons')
@@ -58,7 +56,6 @@ Future<void> loadCaptureFonts() async {
   await Future.wait([
     geist.load(),
     geistMono.load(),
-    youngSerif.load(),
     newsreader.load(),
     materialIcons.load(),
   ]);
@@ -91,6 +88,7 @@ Future<void> captureDesignSurface(
   Map<String, Object?> evidence = const {},
 }) async {
   expect(tester.takeException(), isNull);
+  await precacheVisibleImages(tester);
   final boundary =
       boundaryKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
   await tester.runAsync(() async {
@@ -125,6 +123,17 @@ Future<void> captureDesignSurface(
     });
     File('${directory.path}/$stem.json').writeAsStringSync('$metadata\n');
   });
+}
+
+/// Decodes every on-screen asset image so captures show artwork, not gaps.
+Future<void> precacheVisibleImages(WidgetTester tester) async {
+  final images = find.byType(Image).evaluate().toList();
+  if (images.isEmpty) return;
+  for (final element in images) {
+    final image = element.widget as Image;
+    await tester.runAsync(() => precacheImage(image.image, element));
+  }
+  await tester.pump();
 }
 
 bool isInScrollableFlow(WidgetTester tester, Finder finder) {

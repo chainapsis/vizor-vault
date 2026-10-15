@@ -129,7 +129,7 @@ class _RequestScreenState extends State<RequestScreen> {
       'Scan with Vizor. Keep this screen open until Vizor has received every part.',
     ),
     const SizedBox(height: 12),
-    _ReviewScope(
+    HazeScopeLine(
       labels: [
         switch (review) {
           IndependentBatchReview review =>
@@ -137,7 +137,7 @@ class _RequestScreenState extends State<RequestScreen> {
           TransactionReview() => '1 signed transaction',
           MixedPoolReview() => '1 signed transaction',
         },
-        'Account 0',
+        'Account\u00A00',
         'Zcash testnet',
       ],
     ),
@@ -215,6 +215,12 @@ class _RequestScreenState extends State<RequestScreen> {
       final hasResponse = review != null && response != null;
       final authorizing =
           review != null && controller.phase == RequestPhase.authorizing;
+      final showsIntro =
+          !hasResponse &&
+          !authorizing &&
+          review == null &&
+          controller.phase != RequestPhase.handoff &&
+          !(handle != null && id != null);
       final contentIdentity =
           '${controller.phase.name}:${review?.handle ?? ''}:${response != null}';
       if (contentIdentity != _contentIdentity) {
@@ -224,9 +230,7 @@ class _RequestScreenState extends State<RequestScreen> {
           _scrollController.jumpTo(0);
         });
       }
-      final inset = MediaQuery.sizeOf(context).width < HazeSizing.compactWidth
-          ? HazeSpacing.compactInset
-          : HazeSpacing.lg;
+      final inset = HazeSpacing.pageInset(MediaQuery.sizeOf(context).width);
       return Scaffold(
         appBar: hazeAppBar(
           context,
@@ -280,11 +284,24 @@ class _RequestScreenState extends State<RequestScreen> {
                       else if (review != null)
                         _reviewBody(review)
                       else if (controller.phase == RequestPhase.handoff) ...[
-                        const Icon(Icons.check_circle_outline, size: 48),
                         const SizedBox(height: 24),
-                        Text(
-                          'Signed locally',
-                          style: Theme.of(context).textTheme.headlineSmall,
+                        const Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: HazeSeal(
+                            key: ValueKey('signed-locally-seal'),
+                            size: 88,
+                          ),
+                        ),
+                        const SizedBox(height: 28),
+                        Semantics(
+                          header: true,
+                          child: Text(
+                            'Signed locally',
+                            key: const ValueKey('signed-locally-heading'),
+                            style: HazeType.status.copyWith(
+                              color: Theme.of(context).colorScheme.onSurface,
+                            ),
+                          ),
                         ),
                         const SizedBox(height: 12),
                         const Text(
@@ -326,14 +343,27 @@ class _RequestScreenState extends State<RequestScreen> {
                           style: Theme.of(context).textTheme.bodyMedium,
                         ),
                       ] else ...[
-                        const SizedBox(height: 36),
-                        Icon(
-                          controller.phase == RequestPhase.blocked
-                              ? Icons.gpp_maybe_outlined
-                              : Icons.qr_code_scanner,
-                          size: 48,
-                        ),
-                        const SizedBox(height: 24),
+                        if (controller.message case final message?) ...[
+                          _ReturnedStatus(
+                            key: const ValueKey('request-message'),
+                            message: message,
+                          ),
+                          const SizedBox(height: 32),
+                        ] else ...[
+                          // One restrained mark: a returned status replaces
+                          // the decorative intro icon.
+                          const SizedBox(height: 36),
+                          Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: Icon(
+                              controller.phase == RequestPhase.blocked
+                                  ? Icons.gpp_maybe_outlined
+                                  : Icons.qr_code_scanner,
+                              size: 48,
+                            ),
+                          ),
+                          const SizedBox(height: 24),
+                        ],
                         Text(switch (controller.phase) {
                           RequestPhase.permission => 'Allow camera access',
                           RequestPhase.authenticating =>
@@ -350,7 +380,8 @@ class _RequestScreenState extends State<RequestScreen> {
                         ),
                         const SizedBox(height: 24),
                       ],
-                      if (controller.message case final message?) ...[
+                      if (controller.message case final message?
+                          when !showsIntro) ...[
                         const SizedBox(height: 16),
                         Text(message, key: const ValueKey('request-message')),
                       ],
@@ -533,19 +564,19 @@ class _ReviewDecision extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (!ordinary) ...[
-            _ReviewScope(labels: _scopeLabels(review)),
+            HazeScopeLine(labels: _scopeLabels(review)),
             const SizedBox(height: 8),
           ],
           _LedgerRow(
-            label: 'Total leaving Account 0',
-            value: formatZat(totalDebit),
+            label: 'Total leaving Account\u00A00',
+            amountZat: totalDebit,
             emphasized: true,
             compact: true,
           ),
-          Text(
-            'Includes ${formatZat(fee)} ${review is IndependentBatchReview ? 'network fees' : 'network fee'}',
+          _FeeSummary(
             key: const ValueKey('ordinary-review-fee-summary'),
-            style: Theme.of(context).textTheme.bodySmall,
+            feeZat: fee,
+            plural: review is IndependentBatchReview,
           ),
           if (showAction) ...[
             const SizedBox(height: 14),
@@ -609,6 +640,7 @@ class _DecisionSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final inset = HazeSpacing.pageInset(MediaQuery.sizeOf(context).width);
     final content = Material(
       color: Theme.of(context).scaffoldBackgroundColor,
       child: DecoratedBox(
@@ -618,16 +650,7 @@ class _DecisionSurface extends StatelessWidget {
           ),
         ),
         child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            MediaQuery.sizeOf(context).width < HazeSizing.compactWidth
-                ? HazeSpacing.compactInset
-                : HazeSpacing.lg,
-            14,
-            MediaQuery.sizeOf(context).width < HazeSizing.compactWidth
-                ? HazeSpacing.compactInset
-                : HazeSpacing.lg,
-            16,
-          ),
+          padding: EdgeInsets.fromLTRB(inset, 14, inset, 16),
           child: child,
         ),
       ),
@@ -687,31 +710,6 @@ List<String> _scopeLabels(ReviewedOperation review) => switch (review) {
   TransactionReview() => ['One transaction'],
 };
 
-/// Keeps each scope fact intact when a narrow viewport needs another row.
-class _ReviewScope extends StatelessWidget {
-  const _ReviewScope({required this.labels});
-  final List<String> labels;
-
-  @override
-  Widget build(BuildContext context) => Wrap(
-    spacing: 8,
-    runSpacing: 8,
-    children: [
-      for (final label in labels)
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: context.groupedSurface,
-            borderRadius: BorderRadius.circular(HazeRadii.pill),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            child: Text(label, style: Theme.of(context).textTheme.labelMedium),
-          ),
-        ),
-    ],
-  );
-}
-
 /// All amounts, addresses, memos and pool roles come from the frozen native review.
 class PaymentReview extends StatelessWidget {
   const PaymentReview({super.key, required this.review});
@@ -723,7 +721,7 @@ class PaymentReview extends StatelessWidget {
     children: [
       Text('Zcash testnet', style: Theme.of(context).textTheme.bodySmall),
       const SizedBox(height: 8),
-      _ReviewScope(labels: _scopeLabels(review)),
+      HazeScopeLine(labels: _scopeLabels(review)),
       const SizedBox(height: 24),
       TransactionValueFlow.transaction(review: review),
       const SizedBox(height: 24),
@@ -788,10 +786,11 @@ class IndependentBatchPaymentReview extends StatelessWidget {
     children: [
       Text('Zcash testnet', style: Theme.of(context).textTheme.bodySmall),
       const SizedBox(height: 8),
-      _ReviewScope(labels: _scopeLabels(review)),
+      HazeScopeLine(labels: _scopeLabels(review)),
       const SizedBox(height: 24),
       Text(
-        'Total leaving Account 0',
+        'Total leaving Account\u00A00',
+        semanticsLabel: 'Total leaving Account 0',
         style: Theme.of(context).textTheme.labelMedium,
       ),
       const SizedBox(height: 8),
@@ -802,12 +801,12 @@ class IndependentBatchPaymentReview extends StatelessWidget {
       const SizedBox(height: 16),
       _LedgerRow(
         label: 'Recipients receive',
-        value: formatZat(review.totalRecipientZat),
+        amountZat: review.totalRecipientZat,
         compact: true,
       ),
       _LedgerRow(
         label: 'Network fees',
-        value: formatZat(review.totalFeeZat),
+        amountZat: review.totalFeeZat,
         compact: true,
       ),
       const SizedBox(height: 12),
@@ -856,12 +855,14 @@ class _ReviewAmount extends StatelessWidget {
   final int amount;
 
   @override
-  Widget build(BuildContext context) => Text(
-    formatZat(amount),
+  Widget build(BuildContext context) => Directionality(
     textDirection: TextDirection.ltr,
-    style: HazeType.amount.copyWith(
-      fontSize: MediaQuery.textScalerOf(context).scale(14) >= 21 ? 22 : 34,
-      color: Theme.of(context).colorScheme.onSurface,
+    child: HazeAmountText(
+      amount,
+      style: HazeType.amount.copyWith(
+        fontSize: MediaQuery.textScalerOf(context).scale(14) >= 21 ? 22 : 34,
+        color: Theme.of(context).colorScheme.onSurface,
+      ),
     ),
   );
 }
@@ -877,8 +878,8 @@ class _IndependentBatchItemSection extends StatelessWidget {
       TransactionValueFlow.batchItem(item: item),
       const SizedBox(height: 16),
       _LedgerRow(
-        label: 'Total leaving Account 0',
-        value: formatZat(item.totalDebitZat),
+        label: 'Total leaving Account\u00A00',
+        amountZat: item.totalDebitZat,
         compact: true,
       ),
       _DetailField(
@@ -958,16 +959,16 @@ class _ApprovalSummary extends StatelessWidget {
             ? Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _ReviewScope(labels: _scopeLabels(review)),
+                  HazeScopeLine(labels: _scopeLabels(review)),
                   const SizedBox(height: 4),
                   _LedgerRow(
-                    label: 'Total leaving Account 0',
-                    value: formatZat(totalDebit),
+                    label: 'Total leaving Account\u00A00',
+                    amountZat: totalDebit,
                     emphasized: true,
                   ),
-                  Text(
-                    'Includes ${formatZat(_totalFee(review))} ${review is IndependentBatchReview ? 'network fees' : 'network fee'}',
-                    style: Theme.of(context).textTheme.bodySmall,
+                  _FeeSummary(
+                    feeZat: _totalFee(review),
+                    plural: review is IndependentBatchReview,
                   ),
                 ],
               )
@@ -980,15 +981,12 @@ class _ApprovalSummary extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   _LedgerRow(
-                    label: 'Total leaving Account 0',
-                    value: formatZat(totalDebit),
+                    label: 'Total leaving Account\u00A00',
+                    amountZat: totalDebit,
                     emphasized: true,
                     compact: true,
                   ),
-                  Text(
-                    'Includes ${formatZat(ordinary.feeZat)} network fee',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
+                  _FeeSummary(feeZat: ordinary.feeZat, plural: false),
                 ],
               ),
       ),
@@ -1031,16 +1029,124 @@ class _AddressWell extends StatelessWidget {
   );
 }
 
+/// The included network fee(s) as an exact amount; speech reads the full value.
+class _FeeSummary extends StatelessWidget {
+  const _FeeSummary({super.key, required this.feeZat, required this.plural});
+
+  final int feeZat;
+  final bool plural;
+
+  @override
+  Widget build(BuildContext context) {
+    final noun = plural ? 'network fees' : 'network fee';
+    return Text.rich(
+      TextSpan(
+        children: [
+          const TextSpan(text: 'Includes '),
+          ...hazeAmountSpans(context, feeZat),
+          TextSpan(text: ' $noun'),
+        ],
+      ),
+      semanticsLabel: 'Includes ${formatZat(feeZat)} $noun',
+      style: Theme.of(context).textTheme.bodySmall,
+    );
+  }
+}
+
+/// A returned outcome shown before the scan intro so it is read first.
+class _ReturnedStatus extends StatelessWidget {
+  const _ReturnedStatus({super.key, required this.message});
+
+  final String message;
+
+  static const _known = <String, (IconData, String, String)>{
+    'Signing stopped. Scan a new request when you are ready.': (
+      Icons.do_not_disturb_on_outlined,
+      'Signing stopped',
+      'Scan a new request when you are ready.',
+    ),
+    'Request closed. Start a new scan when you are ready.': (
+      Icons.do_not_disturb_on_outlined,
+      'Request closed',
+      'Start a new scan when you are ready.',
+    ),
+    'Authentication was cancelled. Start a new scan when you are ready.': (
+      Icons.do_not_disturb_on_outlined,
+      'Authentication was cancelled',
+      'Start a new scan when you are ready.',
+    ),
+    RequestController.expiredMessage: (
+      Icons.timer_off_outlined,
+      'Request expired',
+      'Scan it again to start a new review.',
+    ),
+    'Review changed. Scan the request again.': (
+      Icons.sync_problem_outlined,
+      'Review changed',
+      'Scan the request again.',
+    ),
+    'QR request rejected or camera unavailable. Start a new scan.': (
+      Icons.error_outline,
+      'QR request rejected or camera unavailable',
+      'Start a new scan.',
+    ),
+    'The request could not be opened. Keep your recovery backup and retry while active.':
+        (
+          Icons.error_outline,
+          'The request could not be opened',
+          'Keep your recovery backup and retry while active.',
+        ),
+    'Signed response unavailable. Check Vizor before starting a new request.': (
+      Icons.error_outline,
+      'Signed response unavailable',
+      'Check Vizor before starting a new request.',
+    ),
+    'Camera permission is required. Allow it in settings and retry.': (
+      Icons.no_photography_outlined,
+      'Camera permission is required',
+      'Allow it in settings and retry.',
+    ),
+    'Camera access is unavailable. Return to this app and retry.': (
+      Icons.no_photography_outlined,
+      'Camera access is unavailable',
+      'Return to this app and retry.',
+    ),
+    'Protected vault access failed. Review recovery steps before another protected action.':
+        (
+          Icons.gpp_maybe_outlined,
+          'Protected vault access failed',
+          'Review recovery steps before another protected action.',
+        ),
+    RequestController.cleanupMessage: (
+      Icons.gpp_maybe_outlined,
+      'Private request cleanup could not be confirmed',
+      'Close and reopen the app before continuing.',
+    ),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final (icon, title, body) =
+        _known[message] ?? (Icons.info_outline, 'Request status', message);
+    return HazeStatusBlock(
+      icon: icon,
+      title: title,
+      body: body,
+      liveRegion: true,
+    );
+  }
+}
+
 class _LedgerRow extends StatelessWidget {
   const _LedgerRow({
     required this.label,
-    required this.value,
+    required this.amountZat,
     this.emphasized = false,
     this.compact = false,
   });
 
   final String label;
-  final String value;
+  final int amountZat;
   final bool emphasized;
   final bool compact;
 
@@ -1055,12 +1161,19 @@ class _LedgerRow extends StatelessWidget {
       final stack =
           constraints.maxWidth < 320 ||
           MediaQuery.textScalerOf(context).scale(14) >= 21;
-      final labelText = Text(label, style: style);
-      final valueText = Text(
-        value,
-        textAlign: stack ? TextAlign.start : TextAlign.end,
-        textDirection: TextDirection.ltr,
+      // Visible copy keeps Account and its number together; speech is unchanged.
+      final labelText = Text(
+        label,
+        semanticsLabel: label.replaceAll('\u00A0', ' '),
         style: style,
+      );
+      final valueText = Directionality(
+        textDirection: TextDirection.ltr,
+        child: HazeAmountText(
+          amountZat,
+          textAlign: stack ? TextAlign.start : TextAlign.end,
+          style: style,
+        ),
       );
       return Padding(
         padding: EdgeInsets.symmetric(vertical: compact ? 4 : 14),

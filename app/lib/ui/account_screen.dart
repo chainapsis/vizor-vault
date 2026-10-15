@@ -44,14 +44,16 @@ class AccountScreen extends StatelessWidget {
                       ),
                       const SizedBox(height: 20),
                     ],
-                    const _AccountNotice(
+                    HazeNotice(
+                      tone: HazeNoticeTone.caution,
                       icon: Icons.visibility_outlined,
-                      text: 'Vizor can see this account’s activity, amounts and memos. It cannot spend funds. Anyone who copies this viewing key keeps the same access.',
+                      title: 'Vizor can see this account’s activity, amounts and memos. It cannot spend funds. Anyone who copies this viewing key keeps the same access.',
+                      titleStyle: Theme.of(context).textTheme.bodyMedium,
                     ),
                     SizedBox(height: compactConsent ? 16 : 28),
                     const _AccountFacts(
                       rows: [
-                        ('Account', 'Account 0'),
+                        ('Account', 'Account\u00A00'),
                         ('Network', 'Zcash testnet'),
                       ],
                     ),
@@ -87,7 +89,7 @@ class AccountScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Account 0 · Zcash testnet · Viewing access',
+                      'Account\u00A00 · Zcash testnet · Viewing access',
                       style: Theme.of(context).textTheme.bodyMedium
                           ?.copyWith(color: context.secondaryText),
                     ),
@@ -115,7 +117,7 @@ class AccountScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 24),
                     Text(
-                      'Verify Account 0 in Vizor before hiding this QR. Hiding it clears this screen but cannot revoke a copied viewing key.',
+                      'Verify Account\u00A00 in Vizor before hiding this QR. Hiding it clears this screen but cannot revoke a copied viewing key.',
                       style: Theme.of(context).textTheme.bodySmall
                           ?.copyWith(color: context.secondaryText),
                     ),
@@ -180,30 +182,6 @@ class AccountScreen extends StatelessWidget {
   }
 }
 
-class _AccountNotice extends StatelessWidget {
-  const _AccountNotice({required this.icon, required this.text});
-  final IconData icon;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      border: Border(left: BorderSide(color: context.warningMark, width: 2)),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.only(left: 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 18),
-          const SizedBox(width: 10),
-          Expanded(child: Text(text)),
-        ],
-      ),
-    ),
-  );
-}
-
 class _AccountAside extends StatelessWidget {
   const _AccountAside({required this.icon, required this.text});
   final IconData icon;
@@ -236,35 +214,7 @@ class _AccountFacts extends StatelessWidget {
       for (var index = 0; index < rows.length; index++) ...[
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final stacked =
-                  MediaQuery.textScalerOf(context).scale(14) >= 21 ||
-                  constraints.maxWidth < 280;
-              final value = Text(
-                rows[index].$2,
-                textAlign: stacked ? TextAlign.start : TextAlign.end,
-                style: Theme.of(context).textTheme.labelLarge,
-              );
-              return stacked
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(rows[index].$1),
-                        const SizedBox(height: 6),
-                        value,
-                      ],
-                    )
-                  : Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(child: Text(rows[index].$1)),
-                        const SizedBox(width: 16),
-                        Flexible(child: value),
-                      ],
-                    );
-            },
-          ),
+          child: HazeFactRow(label: rows[index].$1, value: rows[index].$2),
         ),
         if (index != rows.length - 1) const Divider(height: 1),
       ],
