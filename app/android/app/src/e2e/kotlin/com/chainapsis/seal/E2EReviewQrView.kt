@@ -36,6 +36,16 @@ internal class E2EReviewCaptures {
     @Synchronized fun snapshot() = JSONArray(records.map { JSONObject(it.toString()) })
 }
 
+internal class E2ESharedSpendStops {
+    private val records = mutableListOf<JSONObject>()
+    @Synchronized fun stopped(handle: String, wasRunning: Boolean, confirmed: Boolean) {
+        check(records.size < 8)
+        records.add(JSONObject().put("handle", handle).put("wasRunning", wasRunning)
+            .put("confirmed", confirmed))
+    }
+    @Synchronized fun snapshot() = JSONArray(records.map { JSONObject(it.toString()) })
+}
+
 internal class E2EAddressCaptures {
     private val records = mutableListOf<JSONObject>()
     private val sequence = listOf("rotated_external", "rotated_external", "internal_change", "other_account")
@@ -86,7 +96,8 @@ internal class E2EReviewQrView(
     private val channel = MethodChannel(messenger, "com.chainapsis.seal/qr-camera/$viewId")
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
-    private val capture = if (admission.purpose == CameraPurpose.REQUEST_REVIEW) captures.begin(admission.handle) else -1
+    private val capture = if (admission.purpose in setOf(CameraPurpose.REQUEST_REVIEW, CameraPurpose.SHARED_SPEND))
+        captures.begin(admission.handle) else -1
     private val addressInput = if (admission.purpose == CameraPurpose.RECEIVE_ADDRESS)
         activity.addressCaptures.begin(activity, admission.handle) else null
     private val frames: List<String> = if (addressInput != null) emptyList() else
@@ -108,6 +119,7 @@ internal class E2EReviewQrView(
             } }
         }
     private var started = false
+    private var syntheticCameraRunning = false
     @Volatile private var closed = false
 
     init {
@@ -118,6 +130,7 @@ internal class E2EReviewQrView(
                     result.success(null)
                     if (!started && !closed) {
                         started = true
+                        syntheticCameraRunning = true
                         submit(0)
                     }
                 }
@@ -165,8 +178,35 @@ internal class E2EReviewQrView(
                 check(response != null)
                 val parsed = JSONObject(response.toString(Charsets.UTF_8))
                 check(parsed.getBoolean("ok") && parsed.getString("handle") == admission.handle)
-                val final = parsed.has("review")
-                if (final) {
+                val sharedFinal = admission.purpose == CameraPurpose.SHARED_SPEND &&
+                    parsed.getString("status") == "preflightComplete"
+                val final = parsed.has("review") || sharedFinal
+                if (sharedFinal) {
+                    check(index == frames.lastIndex && activity.acceptSharedSpendPreflight(admission))
+                    val wasRunning = syntheticCameraRunning
+                    syntheticCameraRunning = false
+                    main.post {
+                        if (closed || !activity.isCameraActive(admission)) {
+                            response.fill(0)
+                            return@post
+                        }
+                        val confirmed = activity.confirmSharedSpendCameraStopped(admission)
+                        activity.sharedSpendStops.stopped(admission.handle, wasRunning, confirmed)
+                        check(confirmed)
+                        closed = true
+                        worker.shutdown()
+                        val accepted = JSONObject(response.toString(Charsets.UTF_8))
+                            .put("status", "sharedSpendAccepted").toString().encodeToByteArray()
+                        response.fill(0)
+                        captures.response(capture, accepted, false)
+                        channel.invokeMethod("result", accepted, object : MethodChannel.Result {
+                            override fun success(result: Any?) { accepted.fill(0) }
+                            override fun error(code: String, message: String?, details: Any?) { accepted.fill(0); stop() }
+                            override fun notImplemented() { accepted.fill(0); stop() }
+                        })
+                    }
+                    return@post
+                } else if (final) {
                     check(index == frames.lastIndex && activity.completeCamera(admission, response))
                     closed = true
                     worker.shutdown()
@@ -189,6 +229,7 @@ internal class E2EReviewQrView(
 
     fun closeForLifecycle() {
         closed = true
+        syntheticCameraRunning = false
         worker.shutdown()
     }
 

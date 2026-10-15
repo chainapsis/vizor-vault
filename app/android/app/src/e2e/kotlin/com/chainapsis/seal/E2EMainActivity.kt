@@ -7,6 +7,7 @@ import android.os.Looper
 import androidx.camera.view.PreviewView
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -60,20 +61,44 @@ internal class E2EVaultKeys(private val path: Path) : VaultKeys, VaultRemovalKey
 
 internal class E2EVaultAuthenticator(private val activity: E2EMainActivity) : VaultAuthenticator {
     var dialog: AlertDialog? = null
+    private var sequence = 0
+    private val events = mutableListOf<org.json.JSONObject>()
+    @Synchronized fun snapshot() = org.json.JSONArray(events.map { org.json.JSONObject(it.toString()) })
+    @Synchronized fun resetEvidence() { sequence = 0; events.clear() }
+    @Synchronized private fun record(sequence: Int, event: String, source: String? = null) {
+        val value = org.json.JSONObject().put("sequence", sequence).put("event", event)
+        if (source != null) value.put("source", source)
+        events.add(value)
+    }
     override fun authenticate(cipher: Cipher, reason: String, success: (Cipher?) -> Unit,
         failure: (VaultFailureCode) -> Unit): AutoCloseable {
         var completed = false
+        val current = synchronized(this) { ++sequence }
+        record(current, "presented")
+        fun resolve(source: String, allowed: Boolean) {
+            if (completed) { record(current, "lateIgnored", source); return }
+            completed = true
+            record(current, "resolved", source)
+            if (allowed) success(cipher) else failure(VaultFailureCode.DENIED)
+        }
         val prompt = AlertDialog.Builder(activity)
             .setTitle("Synthetic key access")
             .setMessage("Test adapter. This does not verify Android authentication.")
-            .setPositiveButton("Allow") { _, _ -> if (!completed) { completed = true; success(cipher) } }
-            .setNegativeButton("Deny") { _, _ -> if (!completed) { completed = true; failure(VaultFailureCode.DENIED) } }
-            .setOnCancelListener { if (!completed) { completed = true; failure(VaultFailureCode.CANCELLED) } }
+            .setPositiveButton("Allow") { _, _ -> resolve("allow", true) }
+            .setNeutralButton("Allow after delay") { _, _ ->
+                Handler(Looper.getMainLooper()).postDelayed({ resolve("delayedAllow", true) }, 1500)
+            }
+            .setNegativeButton("Deny") { _, _ -> resolve("deny", false) }
+            .setOnCancelListener { resolve("cancel", false) }
             .create()
         dialog = prompt
         prompt.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         prompt.show()
-        return AutoCloseable { completed = true; prompt.dismiss(); if (dialog === prompt) dialog = null }
+        return AutoCloseable {
+            if (!completed) resolve("background", false)
+            prompt.dismiss()
+            if (dialog === prompt) dialog = null
+        }
     }
 }
 
@@ -94,6 +119,7 @@ private class E2EVaultScheduler : VaultScheduler {
 class E2EMainActivity : MainActivity() {
     internal val requestCaptures = E2EReviewCaptures()
     internal val addressCaptures = E2EAddressCaptures()
+    internal val sharedSpendStops = E2ESharedSpendStops()
     internal val productionCameraFactorySelected = AtomicBoolean()
     internal val productionCameraViewCount = AtomicInteger()
     private val productionCameraHandles = mutableListOf<String>()
@@ -198,6 +224,23 @@ class E2EMainActivity : MainActivity() {
         }
     }
 
+    internal fun sharedSpendFrameSnapshot(): org.json.JSONObject? {
+        val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate").apply {
+            isAccessible = true
+        }.get(this) as Lazy<*>
+        val coordinator = delegate.value ?: return null
+        val operation = coordinator.javaClass.getDeclaredField("operation").apply { isAccessible = true }
+            .get(coordinator) ?: return null
+        val frames = operation.javaClass.getDeclaredField("frames").apply { isAccessible = true }
+            .get(operation) as? List<*> ?: return null
+        return org.json.JSONObject().put("version", 1).put("frames", org.json.JSONArray(frames.map { frame ->
+            checkNotNull(frame)
+            fun value(name: String) = frame.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(frame)
+            org.json.JSONObject().put("index", value("index")).put("count", value("count"))
+                .put("size", value("size")).put("modules", value("modules"))
+        }))
+    }
+
     internal val testRoot by lazy { noBackupFilesDir.toPath().resolve("e2e-recovery").also {
         Files.createDirectories(it)
         syncVaultDirectory(noBackupFilesDir.toPath())
@@ -208,6 +251,8 @@ class E2EMainActivity : MainActivity() {
     internal var fileFailure: String? = null
     internal val inventoryReads = java.util.concurrent.atomic.AtomicInteger()
     @Volatile internal var signedFixtureResponse: ByteArray? = null
+    @Volatile internal var sharedSpendReviewPacket: ByteArray? = null
+    @Volatile internal var sharedSpendResponse: ByteArray? = null
     @Volatile internal var twoAppRequestFrames: List<String>? = null
     @Volatile internal var lastInventoryState: VaultInventoryState? = null
 
@@ -248,6 +293,22 @@ class E2EMainActivity : MainActivity() {
             override fun validateAddressCandidate(address: ByteArray) = NativeBridge.validateAddressCandidate(address)
             override fun verifyAddress(handle: ByteArray, payload: ByteArray, address: ByteArray) = NativeBridge.verifyVaultAddress(handle, payload, address)
             override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
+            override fun spendReview(handle: ByteArray, payload: ByteBuffer): ByteArray {
+                val packet = NativeBridge.vaultSpendReview(handle, payload)
+                if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
+                    sharedSpendReviewPacket?.fill(0)
+                    sharedSpendReviewPacket = packet.copyOfRange(4, packet.size)
+                }
+                return packet
+            }
+            override fun spendFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
+                val packet = NativeBridge.vaultSpendFinish(lease, payload)
+                if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
+                    sharedSpendResponse?.fill(0)
+                    sharedSpendResponse = packet.copyOfRange(4, packet.size)
+                }
+                return packet
+            }
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
             override fun finish(lease: ByteArray, payload: ByteArray) = NativeBridge.finishNativeOperation(lease, payload)
         }

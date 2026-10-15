@@ -26,12 +26,14 @@ class RecoveryInstrumentation : Instrumentation() {
     private var multipleRecipient = false
     private var independentBatch = false
     private var cameraPath = false
+    private var sharedSpendPath = false
     private var twoAppNamespace: String? = null
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         val lane = arguments?.getString("lane")
         appFlow = lane == "app"
         cameraPath = lane == "camera"
+        sharedSpendPath = lane == "shared-spend"
         val requestedProfile = arguments?.getString("profile")
         check(
             requestedProfile == null || requestedProfile in setOf(
@@ -55,6 +57,10 @@ class RecoveryInstrumentation : Instrumentation() {
     override fun onStart() {
         val report = Bundle()
         try {
+            if (sharedSpendPath) {
+                runSharedSpendPath(report)
+                return
+            }
             if (cameraPath) {
                 runCameraPath(report)
                 return
@@ -243,6 +249,85 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun fixtureIntent() = Intent(targetContext, E2EMainActivity::class.java)
         .putExtra("sealMultipleRecipient", multipleRecipient)
         .putExtra("sealIndependentBatch", independentBatch)
+
+    private fun runSharedSpendPath(report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
+        Files.deleteIfExists(root.resolve("vault/vault.bin"))
+        Files.deleteIfExists(root.resolve("vault/vault.expected"))
+        Files.deleteIfExists(root.resolve("key-marker"))
+        var activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+
+        stage = "shared-spend public fixture restoration"
+        verifyAppNavigation(activity)
+        enterAndConfirm(activity)
+        click(activity, "Protect vault")
+        allow(activity)
+        awaitLockedHome()
+        E2EVaultKeys.protectedReads.set(0)
+        mainNow { activity.testAuth.resetEvidence() }
+
+        stage = "shared-spend denied review authentication"
+        clickFlutter("Scan request")
+        await { activity.testAuth.dialog?.isShowing == true }
+        mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
+        awaitFlutter("Authentication was cancelled. Start a new scan when you are ready.")
+        clickFlutter("Try again")
+
+        stage = "shared-spend background cancellation and late callback"
+        await { activity.testAuth.dialog?.isShowing == true }
+        mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).performClick() }
+        mainNow { activity.moveTaskToBack(true) }
+        Thread.sleep(2200)
+        activity = startActivitySync(fixtureIntent().addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+        )) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+        awaitLockedHome()
+
+        stage = "shared-spend schema-2 review"
+        clickFlutter("Scan request")
+        allow(activity)
+        awaitFlutter("Review send")
+        for (label in listOf(
+            "0.00200000 ZEC", "Tx fee", "0.00010000 ZEC", "Change",
+            "0.00790000 ZEC", "Total leaving Account 0", "0.00210000 ZEC",
+            "Expires at block", "10000040", "Signing with", "Account 0 · Zcash testnet",
+        )) revealFlutter(label)
+        val reviewPacket = activity.sharedSpendReviewPacket ?: error("Missing native shared-spend review")
+        check(reviewPacket.size > SharedSpendBinding.BYTES)
+
+        stage = "shared-spend assistive approval and fresh signing authentication"
+        activateFlutterAssistive("Slide to sign")
+        allow(activity)
+        awaitFlutter("Show to Vizor")
+        val response = activity.sharedSpendResponse ?: error("Missing native shared-spend response")
+        check(response.size in 1..1536)
+        var matrices: JSONObject? = null
+        mainNow { matrices = activity.sharedSpendFrameSnapshot() }
+        val responseMatrices = matrices ?: error("Missing shared-spend response matrices")
+        clickFlutter("Done")
+        awaitLockedHome()
+
+        val evidence = JSONObject()
+            .put("schema", "seal.android-shared-spend-e2e.v1")
+            .put("syntheticOnly", true)
+            .put("captures", activity.requestCaptures.snapshot())
+            .put("cameraStops", activity.sharedSpendStops.snapshot())
+            .put("authenticationEvents", activity.testAuth.snapshot())
+            .put("protectedReads", E2EVaultKeys.protectedReads.get())
+            .put("reviewPacketHex", hex(reviewPacket))
+            .put("responseHex", hex(response))
+            .put("responseMatrices", responseMatrices)
+            .put("assistiveApproval", true)
+        reviewPacket.fill(0); activity.sharedSpendReviewPacket = null
+        response.fill(0); activity.sharedSpendResponse = null
+        report.putString("sharedSpendEvidence", evidence.toString())
+        finish(Activity.RESULT_OK, report)
+    }
 
     private fun runCameraPath(report: Bundle) {
         check(targetContext.packageName == "com.chainapsis.seal.e2e")
@@ -1646,6 +1731,21 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun clickFlutter(label: String) = clickFlutter(listOf(label))
+
+    private fun activateFlutterAssistive(label: String) {
+        stage = "Flutter assistive action: $label"
+        val node = flutterNode(label, action = true) ?: error("Missing assistive Flutter action")
+        var target: AccessibilityNodeInfo? = node
+        while (target != null) {
+            if (target.isVisibleToUser && target.isEnabled && target.isClickable) {
+                check(target.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                Thread.sleep(150)
+                return
+            }
+            target = target.parent
+        }
+        error("Flutter assistive action unavailable")
+    }
 
     private fun clickFlutter(labels: List<String>) {
         stage = "Flutter action: ${labels.joinToString(" or ")}"
