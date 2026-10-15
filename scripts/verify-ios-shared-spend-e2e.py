@@ -180,11 +180,21 @@ def verify_native_evidence(evidence, expected_review):
     if len(by_id) != 3:
         raise RuntimeError("Expected three distinct shared-spend operation owners")
     sequences = [list(map(lambda event: event["phase"], group)) for group in by_id.values()]
-    if sequences[0][-2:] != ["scanReady", "error"] or sequences[1][-2:] != ["scanReady", "revoked"]:
+    progress_prefix = ["scanProgress"] * 5
+    if sequences[:2] != [progress_prefix + ["scanReady", "revoked"]] * 2:
         raise RuntimeError("Denial or background cancellation did not retire the exact owner")
-    if sequences[2][-2:] != ["scanReady", "review"]:
+    if sequences[2] != progress_prefix + ["scanReady", "review", "revoked"]:
         raise RuntimeError("Successful owner did not publish a schema-2 review")
-    review_event = list(by_id.values())[2][-1]["result"]
+    for index, group in enumerate(by_id.values()):
+        if group[-1]["result"] != {} or group[5]["result"].get("handle") != handles[index]:
+            raise RuntimeError("Camera-stop and exact terminal owner evidence diverged")
+        for part, event in enumerate(group[:5], 1):
+            result = event["result"]
+            if (set(result) != {"uniqueFragments", "expectedFragments", "remainingMs"} or
+                    result["uniqueFragments"] != part or result["expectedFragments"] != 6 or
+                    type(result["remainingMs"]) is not int or not 1 <= result["remainingMs"] <= 120_000):
+                raise RuntimeError("Fixed request progress did not match bounded source parts")
+    review_event = list(by_id.values())[2][-2]["result"]
     if set(review_event) != {"review", "binding", "remainingMs"}:
         raise RuntimeError("Invalid shared-spend review event")
     review = review_event["review"]
