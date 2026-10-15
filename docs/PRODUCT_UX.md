@@ -63,6 +63,18 @@ The current reference core accepts one bounded Ironwood-only testnet transaction
 
 The current Flutter presentation follows the Haze system in [DESIGN.md](../DESIGN.md). The earlier wireframe remains a historical reference for screen IDs. Welcome offers create and restore separately; both choices retain the preparation checklist, observed protection profile and native recovery gates. A locked Home does not create a reusable unlocked session.
 
+### Operational journey
+
+- **Return:** a healthy iOS vault requiring user presence shows **Vault locked**, invokes native authentication from **Unlock vault**, and enters Home after success. Cancellation permits a calm retry. Foreground navigation reuses verified public metadata; actual backgrounding invalidates it. No metadata snapshot authorizes key use. Missing/corrupt storage and cleanup faults retain separate recovery guidance.
+- **Set up:** the preparation page explains the online wallet and offline signer roles. **Check device protection** starts one check and shows progress on the next page. An unsupported phone can retry or go Back; there is no production preview detour. Android TEE remains an explicit choice distinct from StrongBox. iOS displays its single available method without a redundant selector.
+- **Recover:** enter words in native controls, review all 24 numbered positions, and replace one position without re-entering unaffected words. **Keep current word** leaves the saved index unchanged. Confirmation requires a complete, non-editing phrase and native checksum validation. Words, prefixes and answers stay native and retain their original expiry and cleanup boundaries.
+- **Connect:** explain viewing access before revealing the account QR. Export does not prove that the wallet app imported or connected the account. The signer never claims online wallet state.
+- **Sign:** present the immutable native review and require deliberate approval followed by native protected access. The signed response returns to the wallet app; it is not a broadcast receipt. Positive **My wallet scanned it** acknowledgement completes the local handoff.
+- **Interrupt after signing:** immediately hide and erase the response, complete exact-owner cleanup, and retain only a fixed public warning on Home and before another scan. The wallet app may already hold a copy. This warning is process-scoped; it does not retain transaction content or prove whether a payment was submitted.
+- **Understand protection:** Security separates the stored vault profile, authentication on key access, a fresh phone-capability check, and the user's responsibility for system radios. Capability checks never certify a device or rewrite the saved vault profile. Development acceptance labels belong in engineering records. Actual unsupported protection and the build's network restriction remain visible.
+
+These choices draw on [AirGap's setup and recovery guidance](https://support.airgap.it/guides/step-by-step-guide/), [Polkadot Vault's offline signing model](https://wiki.polkadot.com/general/polkadot-vault/), and [Cupcake's companion flow](https://docs.cakewallet.com/cupcake/getting-started). References establish comparison patterns, not interchangeable custody guarantees or evidence that their released apps were executed here.
+
 ## Screen and state map
 
 | ID | Purpose and content | Actions | Back / cancel | States |

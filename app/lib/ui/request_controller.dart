@@ -76,6 +76,8 @@ class RequestController extends ChangeNotifier {
       'Request expired. Scan it again to start a new review.';
   static const cleanupMessage =
       'Private request cleanup could not be confirmed. Close and reopen the app before continuing.';
+  static const wrongNetworkMessage =
+      'This request uses a different network. Check the network in your wallet app, then scan a matching request.';
 
   /// Public, non-sensitive status that a route owner may carry to Home after
   /// hiding an unacknowledged signed response. No request or response content
@@ -248,6 +250,10 @@ class RequestController extends ChangeNotifier {
     }
     if (_now() >= current!.deadline) {
       unawaited(close(message: expiredMessage));
+      return;
+    }
+    if (result['ok'] == false && result['error'] == 'wrong_network') {
+      unawaited(close(message: wrongNetworkMessage));
       return;
     }
     try {

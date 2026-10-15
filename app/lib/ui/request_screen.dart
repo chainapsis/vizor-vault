@@ -90,20 +90,24 @@ class _RequestScreenState extends State<RequestScreen> {
   };
 
   /// The live camera preview, sized to what the body can show (at most 300).
-  Widget _scanCamera(String handle, String id, double extent) => SizedBox(
-    height: extent,
-    child:
-        widget.cameraBuilder?.call(
-          handle,
-          (result) => widget.controller.acceptCameraResult(id, handle, result),
-        ) ??
-        QrCamera(
-          key: ValueKey(handle),
-          handle: handle,
-          onResult: (result) =>
-              widget.controller.acceptCameraResult(id, handle, result),
-        ),
-  );
+  Widget _scanCamera(String handle, String id, double extent) {
+    final builder = widget.cameraBuilder;
+    final camera = builder?.call(
+      handle,
+      (result) => widget.controller.acceptCameraResult(id, handle, result),
+    );
+    return SizedBox(
+      height: extent,
+      child: camera == null
+          ? QrCamera(
+              key: ValueKey(handle),
+              handle: handle,
+              onResult: (result) =>
+                  widget.controller.acceptCameraResult(id, handle, result),
+            )
+          : QrCameraPreviewSemantics(child: camera),
+    );
+  }
 
   List<Widget> _responseChildren({
     required ReviewedOperation review,
@@ -214,6 +218,10 @@ class _RequestScreenState extends State<RequestScreen> {
           (controller.hasUnconfirmedResponse
               ? RequestController.unconfirmedResponseMessage
               : null);
+      final phaseAnnouncement = _requestPhaseAnnouncement(
+        controller.phase,
+        returnedMessage,
+      );
       final handle = controller.scanHandle;
       final id = controller.operationId;
       final ordinary =
@@ -253,19 +261,25 @@ class _RequestScreenState extends State<RequestScreen> {
             onPressed: widget.onExit,
             icon: const Icon(Icons.close),
           ),
-          title: Text(
-            authorizing
-                ? 'Sign transaction'
-                : response != null || controller.phase == RequestPhase.handoff
-                ? 'Signed response'
-                : review == null
-                ? 'Scan request'
-                : switch (review) {
-                    IndependentBatchReview() => 'Review transactions',
-                    TransactionReview review when review.isMultipleRecipient =>
-                      'Review recipients',
-                    TransactionReview() => 'Review payment',
-                  },
+          title: _RequestPhaseLiveSemantics(
+            phase: controller.phase,
+            announcement: phaseAnnouncement,
+            child: Text(
+              authorizing
+                  ? 'Sign transaction'
+                  : response != null ||
+                        controller.phase == RequestPhase.handoff
+                  ? 'Signed response'
+                  : review == null
+                  ? 'Scan request'
+                  : switch (review) {
+                      IndependentBatchReview() => 'Review transactions',
+                      TransactionReview review
+                          when review.isMultipleRecipient =>
+                        'Review recipients',
+                      TransactionReview() => 'Review payment',
+                    },
+            ),
           ),
         ),
         body: SafeArea(
@@ -538,8 +552,8 @@ class _RequestScreenState extends State<RequestScreen> {
 }
 
 /// Scan progress as one continuous bar. It stops short of full while frames
-/// are still arriving; a complete request moves straight to review. Speech
-/// keeps the exact frame and part counts.
+/// are still arriving; a complete request moves straight to review. Focused
+/// semantics keep exact counts while live announcements use coarse milestones.
 class _ScanProgress extends StatelessWidget {
   const _ScanProgress({
     required this.uniqueFragments,
@@ -551,33 +565,99 @@ class _ScanProgress extends StatelessWidget {
 
   static const maxWhileScanning = 0.95;
 
+  /// Keep live speech bounded even when the camera reports many unique frames.
+  /// The exact counts remain available on the focused progress container.
+  String get _announcement {
+    if (expectedFragments == 0) return 'Waiting for QR frames.';
+    final ratio = uniqueFragments / expectedFragments;
+    if (ratio >= 1) return 'Request scan progress, 95 percent.';
+    if (ratio >= .75) return 'Request scan progress, 75 percent.';
+    if (ratio >= .5) return 'Request scan progress, 50 percent.';
+    if (ratio >= .25) return 'Request scan progress, 25 percent.';
+    return 'Receiving request started.';
+  }
+
   @override
-  Widget build(BuildContext context) => Semantics(
-    key: const ValueKey('request-scan-progress'),
-    container: true,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          'Receiving request…',
-          semanticsLabel: expectedFragments == 0
-              ? 'Waiting for QR frames…'
-              : '$uniqueFragments unique frames · $expectedFragments source parts',
-          style: Theme.of(context).textTheme.bodyMedium,
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Semantics(
+        key: const ValueKey('request-scan-progress-announcement'),
+        container: true,
+        liveRegion: true,
+        label: _announcement,
+        excludeSemantics: true,
+        child: const SizedBox.shrink(),
+      ),
+      Semantics(
+        key: const ValueKey('request-scan-progress'),
+        container: true,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Receiving request…',
+              semanticsLabel: expectedFragments == 0
+                  ? 'Waiting for QR frames…'
+                  : '$uniqueFragments unique frames · $expectedFragments source parts',
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            const SizedBox(height: HazeSpacing.xs),
+            HazeProgressBar(
+              label: 'Receiving request',
+              value: expectedFragments == 0
+                  ? 0
+                  : (uniqueFragments / expectedFragments).clamp(
+                      0.0,
+                      maxWhileScanning,
+                    ),
+            ),
+          ],
         ),
-        const SizedBox(height: HazeSpacing.xs),
-        HazeProgressBar(
-          label: 'Receiving request',
-          value: expectedFragments == 0
-              ? 0
-              : (uniqueFragments / expectedFragments).clamp(
-                  0.0,
-                  maxWhileScanning,
-                ),
-        ),
-      ],
-    ),
+      ),
+    ],
   );
+}
+
+String? _requestPhaseAnnouncement(RequestPhase phase, String? returnedMessage) {
+  if (returnedMessage != null) return null;
+  return switch (phase) {
+    RequestPhase.authenticating => 'Authentication requested. Confirm the system prompt to open the request.',
+    RequestPhase.reviewing =>
+      'Request ready for review. Check the payment details before signing.',
+    RequestPhase.authorizing =>
+      'Signing authentication requested. Confirm the system prompt to sign.',
+    RequestPhase.responded =>
+      'Signed response ready. Scan it with your wallet app.',
+    RequestPhase.handoff => 'Signed response handoff confirmed.',
+    _ => null,
+  };
+}
+
+class _RequestPhaseLiveSemantics extends StatelessWidget {
+  const _RequestPhaseLiveSemantics({
+    required this.phase,
+    required this.announcement,
+    required this.child,
+  });
+
+  final RequestPhase phase;
+  final String? announcement;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final announcement = this.announcement;
+    if (announcement == null) return child;
+    return Semantics(
+      key: ValueKey('request-phase-${phase.name}'),
+      container: true,
+      liveRegion: true,
+      label: announcement,
+      excludeSemantics: true,
+      child: child,
+    );
+  }
 }
 
 class _ReviewDecision extends StatelessWidget {
@@ -1139,6 +1219,11 @@ class _ReturnedStatus extends StatelessWidget {
       Icons.error_outline,
       'QR request rejected or camera unavailable',
       'Start a new scan.',
+    ),
+    RequestController.wrongNetworkMessage: (
+      Icons.public_off_outlined,
+      'Different network',
+      'Check the network in your wallet app, then scan a matching request.',
     ),
     'The request could not be opened. Keep your recovery backup and retry while active.':
         (

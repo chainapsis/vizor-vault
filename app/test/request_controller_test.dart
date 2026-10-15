@@ -48,6 +48,29 @@ void main() {
     expect(controller.canApprove, isTrue);
   }
 
+  for (final error in ['wrong_network', 'unknown_private_payload']) {
+    test('$error rejects before review with bounded public guidance', () async {
+      await controller.start();
+      final id = controller.operationId!;
+      final handle = controller.scanHandle!;
+      controller.acceptCameraResult(id, handle, {'ok': false, 'error': error});
+      await settle();
+      expect(controller.review, isNull);
+      expect(controller.response, isNull);
+      expect(controller.canApprove, isFalse);
+      expect(service.approvals, isEmpty);
+      expect(service.cancellations, [id]);
+      expect(service.acknowledgements, [id]);
+      expect(
+        controller.message,
+        error == 'wrong_network'
+            ? RequestController.wrongNetworkMessage
+            : 'QR request rejected or camera unavailable. Start a new scan.',
+      );
+      expect(controller.message, isNot(contains(error)));
+    });
+  }
+
   test('selected profile is frozen for one owner and rejects a cross-profile review', () async {
     controller.selectProfile(ReviewScanProfile.multipleRecipientV1);
     await controller.start();

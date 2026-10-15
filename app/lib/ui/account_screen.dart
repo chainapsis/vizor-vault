@@ -69,7 +69,12 @@ class AccountScreen extends StatelessWidget {
                     ),
                     if (controller.accountMessage case final message?) ...[
                       const SizedBox(height: 16),
-                      Text(message),
+                      Semantics(
+                        key: const ValueKey('account-reveal-status'),
+                        container: true,
+                        liveRegion: true,
+                        child: Text(message),
+                      ),
                     ],
                   ] else ...[
                     Center(

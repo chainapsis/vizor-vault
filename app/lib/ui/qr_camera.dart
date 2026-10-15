@@ -7,6 +7,25 @@ import 'package:flutter/services.dart';
 typedef CameraResult = void Function(Map<String, dynamic> response);
 typedef CameraBuilder = Widget Function(String handle, CameraResult onResult);
 
+/// Gives the native preview one stable, payload-free accessibility surface.
+/// Native camera implementations must not expose decoded QR contents.
+class QrCameraPreviewSemantics extends StatelessWidget {
+  const QrCameraPreviewSemantics({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    key: const ValueKey('qr-camera-preview-semantics'),
+    container: true,
+    image: true,
+    label: 'QR scanner camera preview',
+    hint: 'Keep the full QR code inside the camera frame.',
+    excludeSemantics: true,
+    child: child,
+  );
+}
+
 Map<String, dynamic> decodeCameraResult(Object? payload) {
   if (payload is! Uint8List || payload.isEmpty || payload.length > 128 * 1024) {
     throw const FormatException('Invalid camera result');
@@ -67,23 +86,21 @@ class _QrCameraState extends State<QrCamera> {
   Widget build(BuildContext context) {
     const viewType = 'com.chainapsis.seal/qr-camera';
     final parameters = {'handle': widget.handle};
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.android:
-        return AndroidView(
-          viewType: viewType,
-          creationParams: parameters,
-          creationParamsCodec: const StandardMessageCodec(),
-          onPlatformViewCreated: _created,
-        );
-      case TargetPlatform.iOS:
-        return UiKitView(
-          viewType: viewType,
-          creationParams: parameters,
-          creationParamsCodec: const StandardMessageCodec(),
-          onPlatformViewCreated: _created,
-        );
-      default:
-        return const Center(child: Text('Camera requires Android or iOS.'));
-    }
+    final preview = switch (defaultTargetPlatform) {
+      TargetPlatform.android => AndroidView(
+        viewType: viewType,
+        creationParams: parameters,
+        creationParamsCodec: const StandardMessageCodec(),
+        onPlatformViewCreated: _created,
+      ),
+      TargetPlatform.iOS => UiKitView(
+        viewType: viewType,
+        creationParams: parameters,
+        creationParamsCodec: const StandardMessageCodec(),
+        onPlatformViewCreated: _created,
+      ),
+      _ => const Center(child: Text('Camera requires Android or iOS.')),
+    };
+    return QrCameraPreviewSemantics(child: preview);
   }
 }

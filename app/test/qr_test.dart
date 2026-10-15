@@ -282,6 +282,34 @@ void main() {
     );
     expect(await PlatformCameraService().requestPermission(), isFalse);
   });
+  testWidgets('camera preview semantics are descriptive and payload-free', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: QrCameraPreviewSemantics(
+          child: Semantics(
+            label: 'secret request payload',
+            child: const ColoredBox(color: Colors.black),
+          ),
+        ),
+      ),
+    );
+
+    expect(
+      tester.getSemantics(
+        find.byKey(const ValueKey('qr-camera-preview-semantics')),
+      ),
+      isSemantics(
+        label: 'QR scanner camera preview',
+        hint: 'Keep the full QR code inside the camera frame.',
+        isImage: true,
+      ),
+    );
+    expect(find.bySemanticsLabel('secret request payload'), findsNothing);
+    semantics.dispose();
+  });
   testWidgets(
     'narrow large-text scanner supports cancellation and background cover',
     (tester) async {

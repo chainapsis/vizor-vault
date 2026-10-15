@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/ui/design_tokens.dart';
 import 'package:seal/ui/haze_components.dart';
 import 'package:seal/data/recovery_service.dart';
+import 'package:seal/data/review_scan_service.dart';
 import 'package:seal/data/signing_response_display.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/main.dart';
@@ -481,6 +482,126 @@ void main() {
     );
   }
 
+  testWidgets('announces private request phases and returned status', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final (controller, service) = await _pumpRequestScreen(tester);
+    final pendingStart = Completer<ReviewScanSession>();
+    service.onStart = (_) => pendingStart.future;
+    expect(
+      find.byKey(const ValueKey('request-profile-choice')),
+      findsOneWidget,
+    );
+
+    SemanticsNode phaseNode(RequestPhase phase) => tester.getSemantics(
+      find.byKey(ValueKey('request-phase-${phase.name}')),
+    );
+
+    final starting = controller.start();
+    await tester.pump();
+    await tester.pump();
+    expect(controller.phase, RequestPhase.authenticating);
+    expect(
+      phaseNode(RequestPhase.authenticating),
+      isSemantics(
+        label: 'Authentication requested. Confirm the system prompt to open the request.',
+        isLiveRegion: true,
+      ),
+    );
+
+    final id = controller.operationId!;
+    final session = RecordingReviewScanService.session(id, 1);
+    pendingStart.complete(session);
+    await starting;
+    await tester.pump();
+    controller.acceptCameraResult(
+      id,
+      session.handle,
+      requestReviewFixture(session.handle),
+    );
+    await tester.pump();
+    expect(
+      phaseNode(RequestPhase.reviewing),
+      isSemantics(
+        label: 'Request ready for review. Check the payment details before signing.',
+        isLiveRegion: true,
+      ),
+    );
+
+    final pendingApproval = Completer<SigningResponseDisplay>();
+    service.onApprove = (_, _) => pendingApproval.future;
+    final approving = controller.approve();
+    await tester.pump();
+    expect(
+      phaseNode(RequestPhase.authorizing),
+      isSemantics(
+        label: 'Signing authentication requested. Confirm the system prompt to sign.',
+        isLiveRegion: true,
+      ),
+    );
+
+    pendingApproval.complete(responseDisplayFixture(id, controller.review!));
+    await approving;
+    await tester.pump();
+    expect(
+      phaseNode(RequestPhase.responded),
+      isSemantics(
+        label: 'Signed response ready. Scan it with your wallet app.',
+        isLiveRegion: true,
+      ),
+    );
+
+    await controller.acknowledgeResponse();
+    await tester.pump();
+    expect(
+      phaseNode(RequestPhase.handoff),
+      isSemantics(
+        label: 'Signed response handoff confirmed.',
+        isLiveRegion: true,
+      ),
+    );
+
+    await controller.close(
+      message: 'Request closed. Start a new scan when you are ready.',
+    );
+    await tester.pump();
+    final returnedStatus = find.byType(HazeStatusBlock);
+    expect(returnedStatus, findsOneWidget);
+    expect(
+      tester.getSemantics(returnedStatus),
+      isSemantics(isLiveRegion: true),
+    );
+    expect(find.byKey(const ValueKey('request-phase-idle')), findsNothing);
+
+    service.onStart = null;
+    await controller.start();
+    await tester.pump();
+    final mismatchedId = controller.operationId!;
+    final mismatchedHandle = controller.scanHandle!;
+    controller.acceptCameraResult(mismatchedId, mismatchedHandle, {
+      'ok': false,
+      'handle': mismatchedHandle,
+      'error': 'wrong_network',
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Different network'), findsOneWidget);
+    expect(
+      find.text(
+        'Check the network in your wallet app, then scan a matching request.',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      tester.getSemantics(find.byType(HazeStatusBlock)),
+      isSemantics(isLiveRegion: true),
+    );
+
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+    semantics.dispose();
+  });
+
   testWidgets(
     'scan names its direction, caps progress below full and docks Cancel scan',
     (tester) async {
@@ -512,12 +633,20 @@ void main() {
       );
 
       expect(find.text('Receiving request…'), findsOneWidget);
-      // Speech keeps the exact frame counts with the bar's label and value.
+      // Focus exposes exact counts, while live speech changes only at bounded
+      // milestones instead of once per camera frame.
       SemanticsNode progressNode() => tester.getSemantics(
         find.byKey(const ValueKey('request-scan-progress')),
       );
+      SemanticsNode announcementNode() => tester.getSemantics(
+        find.byKey(const ValueKey('request-scan-progress-announcement')),
+      );
       expect(progressNode().label, 'Waiting for QR frames…\nReceiving request');
       expect(progressNode().value, '0%');
+      expect(
+        announcementNode(),
+        isSemantics(label: 'Waiting for QR frames.', isLiveRegion: true),
+      );
       HazeProgressBar bar() =>
           tester.widget<HazeProgressBar>(find.byType(HazeProgressBar));
       expect(bar().label, 'Receiving request');
@@ -538,31 +667,46 @@ void main() {
         await tester.pump();
       }
 
-      await progress(2, 4);
+      await progress(1, 100);
+      expect(
+        announcementNode(),
+        isSemantics(label: 'Receiving request started.', isLiveRegion: true),
+      );
+      await progress(2, 100);
+      expect(announcementNode().label, 'Receiving request started.');
+      await progress(25, 100);
+      expect(announcementNode().label, 'Request scan progress, 25 percent.');
+      await progress(50, 100);
       expect(bar().value, 0.5);
       expect(
         progressNode().label,
-        '2 unique frames · 4 source parts\nReceiving request',
+        '50 unique frames · 100 source parts\nReceiving request',
       );
       expect(progressNode().value, '50%');
+      expect(announcementNode().label, 'Request scan progress, 50 percent.');
+
+      await progress(75, 100);
+      expect(announcementNode().label, 'Request scan progress, 75 percent.');
 
       // Every source part counted, but the request is not complete yet.
-      await progress(4, 4);
+      await progress(100, 100);
       expect(controller.phase, RequestPhase.scanning);
       expect(controller.scanHandle, handle);
       expect(bar().value, 0.95);
       expect(progressNode().value, '95%');
       expect(
         progressNode().label,
-        '4 unique frames · 4 source parts\nReceiving request',
+        '100 unique frames · 100 source parts\nReceiving request',
       );
-      await progress(6, 4);
+      expect(announcementNode().label, 'Request scan progress, 95 percent.');
+      await progress(101, 100);
       expect(bar().value, 0.95);
       expect(progressNode().value, '95%');
       expect(
         progressNode().label,
-        '6 unique frames · 4 source parts\nReceiving request',
+        '101 unique frames · 100 source parts\nReceiving request',
       );
+      expect(announcementNode().label, 'Request scan progress, 95 percent.');
 
       final cancel = find.text('Cancel scan');
       expect(cancel, findsOneWidget);
