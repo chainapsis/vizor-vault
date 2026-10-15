@@ -77,6 +77,32 @@ private class ManualVaultAuthenticator : VaultAuthenticator {
     }
 }
 
+private class RecordingAccountChannelResult : io.flutter.plugin.common.MethodChannel.Result {
+    var successCalls = 0
+    var serializedDisplay: ByteArray? = null
+    var borrowedDisplay: ByteArray? = null
+    var publishedId: String? = null
+    var errorCode: String? = null
+    var errorDetails: Any? = null
+
+    override fun success(result: Any?) {
+        successCalls++
+        val value = result as Map<*, *>
+        assertEquals(setOf("version", "id", "display"), value.keys)
+        assertEquals(1, value["version"])
+        publishedId = value["id"] as String
+        borrowedDisplay = value["display"] as ByteArray
+        serializedDisplay = borrowedDisplay!!.copyOf()
+    }
+
+    override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+        this.errorCode = errorCode
+        this.errorDetails = errorDetails
+    }
+
+    override fun notImplemented() = error("Unexpected notImplemented")
+}
+
 private class SyntheticVaultSessions : VaultNativeSessions {
     var phraseBegins = 0
     var phraseBeginRejection: Int? = null
@@ -123,13 +149,12 @@ private class SyntheticVaultSessions : VaultNativeSessions {
     val pairingRenderedCopies = mutableListOf<ByteArray>()
     var pairingRenderStatus = 0
     var pairingRenderThrows = false
+    var pairingDisplay = "{\"ok\":true,\"kind\":\"account\",\"frames\":[]}".encodeToByteArray()
     override fun renderPairingContext(pairing: ByteArray): ByteArray {
         pairingRenderedSources.add(pairing)
         pairingRenderedCopies.add(pairing.copyOf())
         if (pairingRenderThrows) throw IllegalStateException()
-        val payload = if (pairingRenderStatus == 0) {
-            "{\"ok\":true,\"kind\":\"account\",\"frames\":[]}".encodeToByteArray()
-        } else byteArrayOf()
+        val payload = if (pairingRenderStatus == 0) pairingDisplay.copyOf() else byteArrayOf()
         return ByteBuffer.allocate(4 + payload.size).putInt(pairingRenderStatus).put(payload).array()
     }
     override fun begin(binding: ByteArray): ByteArray {
@@ -230,9 +255,13 @@ class VaultCoordinatorTest {
 
     private fun fixture() = Fixture(temporary.newFolder().toPath())
 
-    @Test fun protectedPairingContextIsRenderedNativelyAndErasedAfterDisplayCloses() {
+    @Test fun accountChannelSerializesIndependentPairingDisplayAfterNativeRetirement() {
         val f = fixture()
         f.existingVault()
+        f.sessions.pairingDisplay = (
+            "{\"ok\":true,\"kind\":\"account\",\"frames\":[\"ur:bytes/1-2/${"a".repeat(8000)}\"," +
+                "\"ur:bytes/2-2/${"b".repeat(8000)}\"]}"
+        ).encodeToByteArray()
         var result: Result<ByteArray?>? = null
         f.coordinator.exportPairingContext { result = it }
         f.scheduler.drain()
@@ -240,20 +269,98 @@ class VaultCoordinatorTest {
         f.auth.prompts.single().let { it.success(it.cipher) }
         f.scheduler.drain()
 
-        val display = result!!.getOrThrow()!!
-        assertEquals("{\"ok\":true,\"kind\":\"account\",\"frames\":[]}", display.toString(Charsets.UTF_8))
+        val nativeDisplay = result!!.getOrThrow()!!
+        val expected = f.sessions.pairingDisplay
+        assertArrayEquals(expected, nativeDisplay)
         assertEquals(0, f.native.exports)
         assertEquals(1, f.native.pairingExports)
         assertArrayEquals(byteArrayOf(0xa1.toByte(), 0x09), f.sessions.pairingRenderedCopies.single())
         assertTrue(f.sessions.pairingRenderedSources.single().all { it == 0.toByte() })
         assertTrue(f.coordinator.isBusy)
 
-        var discarded: Result<Unit>? = null
-        f.coordinator.discardResponse { discarded = it }
+        val channel = RecordingAccountChannelResult()
+        var published = 0
+        var channelFailures = 0
+        val failures = mutableListOf<VaultFailureCode>()
+        val id = "ab".repeat(32)
+        publishAccountDisplayAfterRetirement(
+            nativeDisplay, id, f.coordinator::discardResponse, { null }, channel,
+            { published++ }, { channelFailures++ }, failures::add,
+        )
+        assertNull(channel.serializedDisplay)
         f.scheduler.drain()
-        assertTrue(discarded!!.isSuccess)
-        assertTrue(display.all { it == 0.toByte() })
+
+        assertArrayEquals(expected, channel.serializedDisplay)
+        assertEquals(1, channel.successCalls)
+        assertEquals(id, channel.publishedId)
+        assertEquals(1, published)
+        assertEquals(0, channelFailures)
+        assertTrue(failures.isEmpty())
+        assertTrue(nativeDisplay.all { it == 0.toByte() })
+        assertTrue(channel.borrowedDisplay!!.all { it == 0.toByte() })
         assertFalse(f.coordinator.isBusy)
+
+        var fresh: Result<ByteArray?>? = null
+        f.coordinator.exportPairingContext { fresh = it }
+        f.scheduler.drain()
+        assertEquals(2, f.auth.prompts.size)
+        f.auth.prompts.last().let { it.success(it.cipher) }
+        f.scheduler.drain()
+        assertArrayEquals(expected, fresh!!.getOrThrow())
+        f.coordinator.discardResponse { assertTrue(it.isSuccess) }
+        f.scheduler.drain()
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun accountChannelPublishesNoDisplayAfterLifecycleInvalidationOrCleanupFailure() {
+        for (cleanupFailure in listOf(false, true)) {
+            val f = fixture()
+            f.existingVault()
+            var result: Result<ByteArray?>? = null
+            f.coordinator.exportPairingContext { result = it }
+            f.scheduler.drain()
+            f.auth.prompts.single().let { it.success(it.cipher) }
+            f.scheduler.drain()
+            val nativeDisplay = result!!.getOrThrow()!!
+            val channel = RecordingAccountChannelResult()
+            val failures = mutableListOf<VaultFailureCode>()
+            if (cleanupFailure) f.scheduler.rejectNextWorker = true
+
+            publishAccountDisplayAfterRetirement(
+                nativeDisplay,
+                "cd".repeat(32),
+                f.coordinator::discardResponse,
+                { if (cleanupFailure) null else VaultFailureCode.CANCELLED },
+                channel,
+                { fail("Invalid display must not be published") },
+                { fail("Channel was never called") },
+                { code -> failures.add(code); channel.error("vault_${code.name.lowercase()}", null, null) },
+            )
+            f.scheduler.drain()
+
+            assertNull(channel.serializedDisplay)
+            assertNull(channel.borrowedDisplay)
+            assertEquals(0, channel.successCalls)
+            assertNull(channel.errorDetails)
+            assertEquals(listOf(if (cleanupFailure) VaultFailureCode.STORAGE else VaultFailureCode.CANCELLED), failures)
+            assertEquals("vault_${failures.single().name.lowercase()}", channel.errorCode)
+            assertTrue(nativeDisplay.all { it == 0.toByte() })
+            assertFalse(f.coordinator.isBusy)
+
+            var fresh: Result<ByteArray?>? = null
+            f.coordinator.exportPairingContext { fresh = it }
+            if (cleanupFailure) {
+                assertEquals(VaultFailureCode.STORAGE, (fresh!!.exceptionOrNull() as VaultFailure).code)
+            } else {
+                f.scheduler.drain()
+                assertEquals(2, f.auth.prompts.size)
+                f.auth.prompts.last().let { it.success(it.cipher) }
+                f.scheduler.drain()
+                assertTrue(fresh!!.isSuccess)
+                f.coordinator.discardResponse { assertTrue(it.isSuccess) }
+                f.scheduler.drain()
+            }
+        }
     }
 
     @Test fun cancelledPairingAuthenticationCannotPublishOrRenderLateContext() {

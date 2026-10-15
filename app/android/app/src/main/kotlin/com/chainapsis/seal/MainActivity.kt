@@ -16,6 +16,45 @@ import io.flutter.plugin.platform.PlatformViewFactory
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
+internal fun publishAccountDisplayAfterRetirement(
+    nativeDisplay: ByteArray,
+    id: String,
+    discardResponse: (((Result<Unit>) -> Unit) -> Unit),
+    deliveryFailure: () -> VaultFailureCode?,
+    result: MethodChannel.Result,
+    beforePublish: () -> Unit,
+    channelFailure: () -> Unit,
+    failed: (VaultFailureCode) -> Unit,
+) {
+    // The coordinator owns nativeDisplay and erases it during retirement. Only
+    // the final public QR display DTO is copied across the synchronous channel.
+    val display = nativeDisplay.copyOf()
+    var callbackEntered = false
+    try {
+        discardResponse { cleanup ->
+            callbackEntered = true
+            try {
+                val failure = if (cleanup.isFailure) VaultFailureCode.STORAGE else deliveryFailure()
+                if (failure != null) {
+                    failed(failure)
+                } else {
+                    beforePublish()
+                    if (runCatching {
+                            result.success(mapOf("version" to 1, "id" to id, "display" to display))
+                        }.isFailure) {
+                        channelFailure()
+                    }
+                }
+            } finally {
+                display.fill(0)
+            }
+        }
+    } catch (failure: Throwable) {
+        if (!callbackEntered) display.fill(0)
+        throw failure
+    }
+}
+
 open class MainActivity : FlutterActivity() {
     private enum class ScopeKind { RECOVERY, PHRASE, ACCOUNT, REVIEW, SHARED_SPEND, ADDRESS, GENERIC }
     private class NativeScope(val kind: ScopeKind, val id: String, val owner: AndroidVaultStorageGate.Owner) {
@@ -912,25 +951,29 @@ open class MainActivity : FlutterActivity() {
                 nativeVault.cancel { cleanup -> failed(if (cleanup.isFailure) VaultFailureCode.STORAGE else (display.exceptionOrNull() as? VaultFailure)?.code ?: VaultFailureCode.NATIVE) }
                 return@exportPairingContext
             }
-            val bytes = display.getOrThrow()
-            nativeVault.discardResponse { cleanup ->
-                try {
+            publishAccountDisplayAfterRetirement(
+                nativeDisplay = display.getOrThrow(),
+                id = id,
+                discardResponse = nativeVault::discardResponse,
+                deliveryFailure = {
                     when {
-                        cleanup.isFailure -> failed(VaultFailureCode.STORAGE)
-                        accountRevealId != id || !isForeground -> failed(VaultFailureCode.CANCELLED)
-                        android.os.SystemClock.elapsedRealtime() >= deadline -> failed(VaultFailureCode.EXPIRED)
-                        else -> {
-                            accountRevealId = null
-                            accountDisplayId = id
-                            expireAccountDisplay(id, deadline)
-                            if (runCatching { result.success(mapOf("version" to 1, "id" to id, "display" to bytes)) }.isFailure) {
-                                scope.owner.block()
-                                coverAccountDisplay()
-                            }
-                        }
+                        accountRevealId != id || !isForeground -> VaultFailureCode.CANCELLED
+                        android.os.SystemClock.elapsedRealtime() >= deadline -> VaultFailureCode.EXPIRED
+                        else -> null
                     }
-                } finally { bytes.fill(0) }
-            }
+                },
+                result = result,
+                beforePublish = {
+                    accountRevealId = null
+                    accountDisplayId = id
+                    expireAccountDisplay(id, deadline)
+                },
+                channelFailure = {
+                    scope.owner.block()
+                    coverAccountDisplay()
+                },
+                failed = ::failed,
+            )
         }
     }
 
