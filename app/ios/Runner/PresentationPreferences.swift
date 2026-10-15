@@ -286,27 +286,38 @@ final class IOSQrPresentationController<Effects: IOSQrPresentationEffects> {
 enum IOSPresentationRequest {
   static func read(_ value: Any?) -> Bool {
     guard let source = value as? [String: Any], Set(source.keys) == ["version"],
-          let version = source["version"], type(of: version) == Int.self, version as? Int == 1 else { return false }
+          isVersionOne(source["version"]) else { return false }
     return true
   }
   static func write(_ value: Any?) -> String? {
     guard let source = value as? [String: Any], Set(source.keys) == ["version", "name"],
-          let version = source["version"], type(of: version) == Int.self, version as? Int == 1,
+          isVersionOne(source["version"]),
           let name = source["name"] as? String else { return nil }
     return IOSVaultAccountName.canonical(name)
   }
   static func beginQR(_ value: Any?) -> (String, Bool)? {
     guard let source = value as? [String: Any], Set(source.keys) == ["version", "id", "boostBrightness"],
-          let version = source["version"], type(of: version) == Int.self, version as? Int == 1,
-          let id = source["id"] as? String, isId(id), let rawBoost = source["boostBrightness"],
-          type(of: rawBoost) == Bool.self, let boost = rawBoost as? Bool else { return nil }
+          isVersionOne(source["version"]),
+          let id = source["id"] as? String, isId(id),
+          let boost = strictBoolean(source["boostBrightness"]) else { return nil }
     return (id, boost)
   }
   static func endQR(_ value: Any?) -> String? {
     guard let source = value as? [String: Any], Set(source.keys) == ["version", "id"],
-          let version = source["version"], type(of: version) == Int.self, version as? Int == 1,
+          isVersionOne(source["version"]),
           let id = source["id"] as? String, isId(id) else { return nil }
     return id
+  }
+  private static func isVersionOne(_ value: Any?) -> Bool {
+    guard let number = value as? NSNumber,
+          CFGetTypeID(number) != CFBooleanGetTypeID(),
+          !CFNumberIsFloatType(number) else { return false }
+    return number.int64Value == 1
+  }
+  private static func strictBoolean(_ value: Any?) -> Bool? {
+    guard let number = value as? NSNumber,
+          CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+    return number.boolValue
   }
   private static func isId(_ id: String) -> Bool {
     id.count == 64 && id.unicodeScalars.allSatisfy { (48...57).contains($0.value) || (97...102).contains($0.value) }

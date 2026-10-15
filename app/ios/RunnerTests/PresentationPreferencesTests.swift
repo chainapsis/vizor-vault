@@ -1,3 +1,4 @@
+import Flutter
 import XCTest
 @testable import Runner
 
@@ -30,15 +31,39 @@ final class PresentationPreferencesTests: XCTestCase {
     XCTAssertThrowsError(try store.readName(identity: second))
   }
 
-  func testStrictRequestParsersRejectExtraKeysAndBridgedBooleans() {
+  func testStrictRequestParsersAcceptFoundationCodecTypesWithoutCoercion() {
     let id = String(repeating: "a", count: 64)
     XCTAssertTrue(IOSPresentationRequest.read(["version": 1]))
     XCTAssertFalse(IOSPresentationRequest.read(["version": true]))
+    XCTAssertFalse(IOSPresentationRequest.read(["version": 1.0]))
     XCTAssertFalse(IOSPresentationRequest.read(["version": 1, "extra": 1]))
     XCTAssertEqual(IOSPresentationRequest.write(["version": 1, "name": "Local"]), "Local")
     XCTAssertNil(IOSPresentationRequest.write(["version": 1, "name": "Local", "approved": true]))
     XCTAssertEqual(IOSPresentationRequest.beginQR(["version": 1, "id": id, "boostBrightness": true])?.0, id)
     XCTAssertNil(IOSPresentationRequest.beginQR(["version": 1, "id": id, "boostBrightness": 1]))
+
+    let native = NSDictionary(dictionary: [
+      "version": NSNumber(value: 1), "id": id, "boostBrightness": NSNumber(value: true),
+    ])
+    XCTAssertEqual(IOSPresentationRequest.beginQR(native)?.0, id)
+    XCTAssertEqual(IOSPresentationRequest.beginQR(native)?.1, true)
+
+    let codec = FlutterStandardMessageCodec.sharedInstance()
+    func roundTrip(_ value: Any) -> Any? { codec.decode(codec.encode(value)) }
+    XCTAssertTrue(IOSPresentationRequest.read(roundTrip(["version": 1])))
+    XCTAssertEqual(IOSPresentationRequest.write(roundTrip(["version": 1, "name": "Local"])), "Local")
+    XCTAssertEqual(
+      IOSPresentationRequest.beginQR(roundTrip([
+        "version": 1, "id": id, "boostBrightness": true,
+      ]))?.0,
+      id
+    )
+    XCTAssertEqual(IOSPresentationRequest.endQR(roundTrip(["version": 1, "id": id])), id)
+    XCTAssertFalse(IOSPresentationRequest.read(roundTrip(["version": true])))
+    XCTAssertFalse(IOSPresentationRequest.read(roundTrip(["version": 1.0])))
+    XCTAssertNil(IOSPresentationRequest.beginQR(roundTrip([
+      "version": 1, "id": id, "boostBrightness": 1,
+    ])))
   }
 
   func testQrLeaseIsIdempotentAndStaleEndCannotRestoreReplacement() throws {
