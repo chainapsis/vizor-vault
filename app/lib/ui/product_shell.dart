@@ -247,7 +247,7 @@ class _PreparationScreenState extends State<PreparationScreen> {
     ),
     (
       'Turn off radios',
-      'Disable Wi-Fi, Bluetooth, cellular service, and NFC in system settings.',
+      'Turn off Wi-Fi, Bluetooth and mobile data in system settings. Remove or disable SIMs.',
     ),
     (
       'Prepare a private space',
@@ -262,6 +262,8 @@ class _PreparationScreenState extends State<PreparationScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _focusNodes[errorIndex].requestFocus();
       });
+    } else if (widget.controller.stage == AppStage.protection) {
+      unawaited(widget.controller.runCapabilityProbe());
     }
   }
 
@@ -292,7 +294,7 @@ class _PreparationScreenState extends State<PreparationScreen> {
             padding: const EdgeInsets.only(bottom: 32),
             children: [
               Text(
-                'Complete these steps before this phone stores recovery words. They reduce exposure, but do not prove the phone is air-gapped.',
+                'Your wallet app creates and submits payments. This phone keeps recovery words and signs by QR. Complete these steps before storing words here; they do not prove the phone is air-gapped.',
                 style: Theme.of(context).textTheme.bodyLarge,
               ),
               const SizedBox(height: 24),
@@ -355,23 +357,19 @@ class ProtectionScreen extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 32),
               children: [
                 _StatusLead(
-                  icon: capability == null
+                  icon: capability == null || capability.primitivesObserved
                       ? Icons.shield_outlined
                       : Icons.gpp_maybe_outlined,
                   eyebrow: 'Protection status',
-                  title:
-                      capability?.observationTitle ??
-                      'Check this phone before continuing',
+                  title: signer.busy
+                      ? 'Checking device protection'
+                      : capability?.observationTitle ??
+                            'Check this phone before continuing',
                   body: capability?.custodyMessage ?? 'The check uses a temporary key. It does not create a wallet or read recovery words.',
                 ),
                 const SizedBox(height: 28),
                 if (capability case final result?) ...[
-                  if (controller.recoveryProfiles.isEmpty)
-                    const _UnavailableNotice(
-                      title: 'Required protection unavailable',
-                      body: 'Vault setup needs an observed native protection profile on this phone.',
-                    )
-                  else
+                  if (controller.recoveryProfiles.isNotEmpty)
                     _RecoveryControls(controller: controller),
                   const SizedBox(height: 28),
                   _ProtectionOptions(
@@ -401,10 +399,10 @@ class ProtectionScreen extends StatelessWidget {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           ),
                           SizedBox(width: 12),
-                          Flexible(child: Text('Inspect protection')),
+                          Flexible(child: Text('Checking protection')),
                         ],
                       )
-                    : const Text('Inspect protection'),
+                    : const Text('Check this phone'),
               )
             : controller.recoveryProfiles.isNotEmpty
             ? FilledButton(
@@ -418,8 +416,12 @@ class ProtectionScreen extends StatelessWidget {
                 ),
               )
             : FilledButton(
-                onPressed: controller.busy ? null : controller.openLimitedShell,
-                child: const Text('Open limited preview'),
+                onPressed: controller.busy
+                    ? null
+                    : controller.runCapabilityProbe,
+                child: Text(
+                  controller.busy ? 'Checking protection' : 'Try again',
+                ),
               ),
       ),
     );
@@ -436,31 +438,45 @@ class _RecoveryControls extends StatelessWidget {
     children: [
       Text('Protection method', style: Theme.of(context).textTheme.titleMedium),
       const SizedBox(height: 12),
-      Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          for (final profile in controller.recoveryProfiles)
-            ChoiceChip(
-              label: Text(profile.label),
-              selected: controller.selectedProfile == profile,
-              onSelected: controller.busy
-                  ? null
-                  : (_) => controller.selectRecoveryProfile(profile),
-            ),
-        ],
-      ),
+      if (controller.recoveryProfiles.length == 1 &&
+          controller.selectedProfile == RecoveryProfile.iosKeychain)
+        Text(
+          RecoveryProfile.iosKeychain.label,
+          style: Theme.of(context).textTheme.titleMedium,
+        )
+      else
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final profile in controller.recoveryProfiles)
+              ChoiceChip(
+                label: Text(profile.label),
+                selected: controller.selectedProfile == profile,
+                onSelected: controller.busy
+                    ? null
+                    : (_) => controller.selectRecoveryProfile(profile),
+              ),
+          ],
+        ),
       const SizedBox(height: 12),
       Text(
         controller.selectedProfile == RecoveryProfile.androidTee
-            ? 'The app checks the trusted environment again before saving the wallet. It is evaluated separately from StrongBox.'
-            : 'The app checks ${controller.selectedProfile?.label ?? 'this method'} again before saving the wallet.',
+            ? 'The trusted environment protects keys within the phone’s processor. It is separate from StrongBox. Select it only if you want to use this method.'
+            : controller.selectedProfile == null
+            ? 'Select a protection method to continue. The trusted environment uses the phone’s processor; it is separate from dedicated StrongBox hardware.'
+            : controller.selectedProfile == RecoveryProfile.iosKeychain
+            ? 'Device-only Keychain requires device authentication when keys are accessed.'
+            : 'StrongBox uses dedicated security hardware. The app checks it again before saving your wallet.',
         style: Theme.of(context).textTheme.bodySmall
             ?.copyWith(color: context.secondaryText),
       ),
       if (controller.recoveryMessage case final message?) ...[
         const SizedBox(height: 16),
-        Text(message, style: Theme.of(context).textTheme.bodyMedium),
+        Semantics(
+          liveRegion: true,
+          child: Text(message, style: Theme.of(context).textTheme.bodyMedium),
+        ),
       ],
     ],
   );
@@ -479,12 +495,10 @@ class _ProtectionOptions extends StatelessWidget {
   final RecoveryMode setupMode;
   final CapabilityAssessment assessment;
 
-  static const _previewCaption =
-      'The preview contains no active vault and cannot sign.';
-
   @override
   Widget build(BuildContext context) {
     final hasProfiles = controller.recoveryProfiles.isNotEmpty;
+    if (!hasProfiles) return _ObservationRow(assessment: assessment);
     final rows = <Widget>[
       if (hasProfiles)
         _ActionRow(
@@ -508,14 +522,6 @@ class _ProtectionOptions extends StatelessWidget {
         verticalPadding: 4,
         onTap: controller.busy ? null : controller.runCapabilityProbe,
       ),
-      if (hasProfiles)
-        _ActionRow(
-          title: 'Open limited preview',
-          detail: _previewCaption,
-          minTileHeight: 48,
-          verticalPadding: 4,
-          onTap: controller.busy ? null : controller.openLimitedShell,
-        ),
       _ObservationRow(assessment: assessment),
     ];
     return Column(
@@ -535,16 +541,6 @@ class _ProtectionOptions extends StatelessWidget {
             ],
           ),
         ),
-        // Without a protection profile the preview is the docked action; its
-        // limit stays stated next to the group.
-        if (!hasProfiles) ...[
-          const SizedBox(height: 10),
-          Text(
-            _previewCaption,
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: context.secondaryText),
-          ),
-        ],
       ],
     );
   }
@@ -567,7 +563,7 @@ class _ObservationRow extends StatelessWidget {
       expandedCrossAxisAlignment: CrossAxisAlignment.start,
       childrenPadding: const EdgeInsets.only(bottom: 16),
       title: Text(
-        'Device observation',
+        'Protection details',
         style: Theme.of(context).textTheme.titleMedium,
       ),
       children: [_CapabilityReport(assessment: assessment, framed: false)],
@@ -1298,12 +1294,7 @@ class _CapabilityReport extends StatelessWidget {
         ],
       ),
       const SizedBox(height: 6),
-      Text(
-        assessment.physicalValidation
-            ? 'Physically checked'
-            : 'Software observation',
-        style: Theme.of(context).textTheme.labelMedium,
-      ),
+      Text('Storage methods', style: Theme.of(context).textTheme.labelMedium),
       if (assessment.profiles.isNotEmpty) ...[
         const Divider(height: 30),
         for (final profile in assessment.profiles) ...[
@@ -1315,51 +1306,21 @@ class _CapabilityReport extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            profile.reason,
+            profile.status == CapabilityStatus.available
+                ? switch (profile.id) {
+                    'android-strongbox' => 'Dedicated security hardware protects the storage key. Device authentication is required on access.',
+                    'android-tee' => 'The phone’s trusted environment protects the storage key. This is separate from StrongBox.',
+                    'ios-keychain-user-presence' => 'Device-only Keychain requires device authentication when keys are accessed.',
+                    _ => 'This storage method is available.',
+                  }
+                : 'This method could not be used. Check the phone’s screen lock and try again, or use another phone.',
             style: Theme.of(context).textTheme.bodySmall
                 ?.copyWith(color: context.secondaryText),
           ),
-          if (profile.securityLevel case final level?) ...[
-            const SizedBox(height: 4),
-            Text(
-              'Reported level: ${level.replaceAll('_', ' ')} · hardware authentication: ${profile.hardwareAuthentication == true ? 'yes' : 'no'}',
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: context.secondaryText),
-            ),
-          ],
           const SizedBox(height: 14),
         ],
       ],
-      for (final detail in assessment.details) ...[
-        Text('• $detail', style: Theme.of(context).textTheme.bodySmall),
-        const SizedBox(height: 6),
-      ],
     ],
-  );
-}
-
-class _UnavailableNotice extends StatelessWidget {
-  const _UnavailableNotice({required this.title, required this.body});
-
-  final String title;
-  final String body;
-
-  @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      border: Border(left: BorderSide(color: context.warningMark, width: 3)),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(14, 3, 0, 3),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 6),
-          Text(body),
-        ],
-      ),
-    ),
   );
 }
 

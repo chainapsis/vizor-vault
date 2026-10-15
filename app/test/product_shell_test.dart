@@ -9,6 +9,7 @@ import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/main.dart';
 import 'package:seal/ui/action_dock.dart';
+import 'package:seal/ui/app_controller.dart';
 import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/haze_components.dart';
 import 'package:seal/ui/seal_controller.dart';
@@ -57,6 +58,7 @@ class ProductNative implements NativeService {
 
   final Map<String, dynamic> observation;
   final calls = <Map<String, dynamic>>[];
+  int probes = 0;
 
   @override
   Future<Map<String, dynamic>> call(Map<String, dynamic> command) async {
@@ -66,7 +68,10 @@ class ProductNative implements NativeService {
   }
 
   @override
-  Future<Map<String, dynamic>> probe() async => observation;
+  Future<Map<String, dynamic>> probe() async {
+    probes++;
+    return observation;
+  }
 }
 
 class DelayedResetNative extends ProductNative {
@@ -205,15 +210,15 @@ void main() {
       findsNothing,
     );
     await tester.scrollUntilVisible(
-      find.text('Inspect protection').hitTestable(),
+      find.text('Create wallet').hitTestable(),
       180,
     );
     await tester.pumpAndSettle();
-    expect(find.text('Inspect protection').hitTestable(), findsOneWidget);
+    expect(find.text('Create wallet').hitTestable(), findsOneWidget);
   });
 
   testWidgets(
-    'observed protection enables setup while signing integration remains disabled',
+    'one protection check enables native setup without a preview escape',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
@@ -231,8 +236,6 @@ void main() {
       );
       await tester.pumpAndSettle();
       await _reachProtection(tester);
-      await tester.tap(find.text('Inspect protection'));
-      await tester.pumpAndSettle();
 
       expect(find.text('Protected storage available'), findsOneWidget);
       expect(find.text('Protection method'), findsOneWidget);
@@ -242,20 +245,11 @@ void main() {
       );
       await tester.scrollUntilVisible(find.text('Create wallet'), 200);
       expect(find.text('Create wallet'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('Open limited preview').hitTestable(),
-        200,
-      );
-      await tester.ensureVisible(find.text('Open limited preview'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Open limited preview'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Set up your signer.'), findsOneWidget);
+      expect(find.text('Open limited preview'), findsNothing);
       expect(find.text('Scan request'), findsNothing);
       expect(find.text('Connect a wallet app'), findsNothing);
-      expect(find.text('Open synthetic review'), findsNothing);
-      expect(find.text('Set up your signer.'), findsOneWidget);
+      expect(find.textContaining('Use test accounts only'), findsNothing);
+      expect(native.probes, 1);
       expect(controller.review, isNull);
       await controller.cancel();
     },
@@ -282,29 +276,24 @@ void main() {
     );
     await tester.pumpAndSettle();
     await _reachProtection(tester);
-    await tester.tap(find.text('Inspect protection'));
-    await tester.pumpAndSettle();
 
     expect(
       find.text('Protection result could not be verified'),
       findsOneWidget,
     );
     expect(controller.capability!.recoveryProfiles, isEmpty);
-    // Without a profile only the re-check and the observation stay grouped;
-    // the preview is the docked action and keeps its stated limit.
     expect(find.text('Use a recovery phrase instead'), findsNothing);
-    expect(find.text('Check protection again'), findsOneWidget);
-    expect(find.text('Device observation'), findsOneWidget);
+    expect(find.text('Check protection again'), findsNothing);
+    expect(find.text('Protection details'), findsOneWidget);
+    expect(find.text('Try again').hitTestable(), findsOneWidget);
+    expect(find.text('Open limited preview'), findsNothing);
+    expect(find.text('Create wallet'), findsNothing);
+    expect(find.text('Restore wallet'), findsNothing);
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(native.probes, 2);
     expect(
-      find.descendant(
-        of: find.byType(HazeActionDock),
-        matching: find.text('Open limited preview'),
-      ),
-      findsOneWidget,
-    );
-    expect(find.text('Open limited preview'), findsOneWidget);
-    expect(
-      find.text('The preview contains no active vault and cannot sign.'),
+      find.text('Protection result could not be verified'),
       findsOneWidget,
     );
     await controller.cancel();
@@ -322,10 +311,20 @@ void main() {
       await controller.cancel();
       controller.dispose();
     });
-    await tester.pumpWidget(
-      SealApp(controller: controller, vaultService: MemoryVaultService()),
+    final app = AppController(
+      controller,
+      vaultService: MemoryVaultService(),
+      initialStage: AppStage.protection,
     );
-    await _reachProtection(tester);
+    addTearDown(app.dispose);
+    await app.refreshInventory();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: app),
+      ),
+    );
+    await tester.pumpAndSettle();
 
     expect(find.text('Check this phone before continuing'), findsOneWidget);
     final mark = find.byKey(const ValueKey('protection-heading-mark'));
@@ -360,8 +359,6 @@ void main() {
           SealApp(controller: controller, vaultService: MemoryVaultService()),
         );
         await _reachProtection(tester, restoring: restoring);
-        await tester.tap(find.text('Inspect protection'));
-        await tester.pumpAndSettle();
 
         expect(find.text('Protected storage available'), findsOneWidget);
         final mark = find.byKey(const ValueKey('protection-heading-mark'));
@@ -390,11 +387,10 @@ void main() {
               ? 'Create a new wallet instead'
               : 'Use a recovery phrase instead',
           'Check protection again',
-          'Open limited preview',
-          'Device observation',
+          'Protection details',
         ];
         await tester.scrollUntilVisible(
-          find.text('Device observation').hitTestable(),
+          find.text('Protection details').hitTestable(),
           200,
         );
         await tester.pumpAndSettle();
@@ -430,7 +426,7 @@ void main() {
             reason: title,
           );
           // The ExpansionTile header keeps its own disclosure semantics.
-          if (title != 'Device observation') {
+          if (title != 'Protection details') {
             expect(
               tester.getSemantics(label),
               isSemantics(isButton: true, isEnabled: true, hasTapAction: true),
@@ -448,12 +444,9 @@ void main() {
           ),
           findsOneWidget,
         );
-        expect(
-          find.text('The preview contains no active vault and cannot sign.'),
-          findsOneWidget,
-        );
+        expect(find.text('Open limited preview'), findsNothing);
 
-        await tester.tap(find.text('Device observation'));
+        await tester.tap(find.text('Protection details'));
         await tester.pumpAndSettle();
         final report = find.byIcon(Icons.phonelink_lock_outlined);
         await tester.scrollUntilVisible(report.hitTestable(), 120);
@@ -469,7 +462,7 @@ void main() {
     );
   }
 
-  testWidgets('setup and limited preview preserve their back path', (
+  testWidgets('setup preserves its back path without a preview escape', (
     tester,
   ) async {
     final controller = _controller(ProductNative());
@@ -494,19 +487,10 @@ void main() {
     await tester.scrollUntilVisible(find.text('Check device protection'), 200);
     await tester.tap(find.text('Check device protection'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Inspect protection'));
-    await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.text('Open limited preview').hitTestable(),
-      200,
-    );
-    await tester.ensureVisible(find.text('Open limited preview'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Open limited preview'));
-    await tester.pumpAndSettle();
+    expect(find.text('Open limited preview'), findsNothing);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('Device protection'), findsOneWidget);
+    expect(find.text('Prepare this phone'), findsOneWidget);
   });
 
   testWidgets('unmount ignores a delayed synthetic-review reset completion', (
@@ -555,8 +539,6 @@ void main() {
         ),
       );
       await _reachProtection(tester, restoring: true);
-      await tester.tap(find.text('Inspect protection'));
-      await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.text('Restore wallet').hitTestable(),
         180,

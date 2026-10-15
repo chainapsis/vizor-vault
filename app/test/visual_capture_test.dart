@@ -60,12 +60,14 @@ Future<_ProductRig> _productRig(String scenario) async {
     addressCameraService: RequestCamera(),
     initialStage: scenario == 'storage-fault'
         ? AppStage.loading
+        : scenario == 'restore'
+        ? AppStage.welcome
         : empty
         ? AppStage.protection
         : AppStage.shell,
   );
   await app.refreshInventory();
-  if (scenario != 'protection' && scenario != 'storage-fault') {
+  if (!const {'protection', 'storage-fault', 'restore'}.contains(scenario)) {
     await app.runCapabilityProbe();
   }
   switch (scenario) {
@@ -470,9 +472,9 @@ void main() {
   }
 
   const productScenarios = {
-    'protection': ['Inspect protection'],
+    'protection': ['Check this phone'],
     'create': ['Create wallet'],
-    'restore': ['Use a recovery phrase instead'],
+    'restore': ['Restore wallet'],
     'locked-home': ['Scan request'],
     'account-reveal': ['Hide account QR'],
     'receive-verified': ['Hide and return home'],
@@ -496,6 +498,21 @@ void main() {
         await tester.pumpWidget(
           _captureShell(boundary, viewport, ProductShell(controller: rig.app)),
         );
+        if (entry.key == 'restore') {
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Restore a wallet'));
+          await tester.pumpAndSettle();
+          for (var index = 0; index < 4; index++) {
+            rig.app.setPreparationItem(index, checked: true);
+          }
+          await tester.tap(find.text('Check device protection'));
+          await tester.pumpAndSettle();
+          await tester.scrollUntilVisible(
+            find.text('Create a new wallet instead').hitTestable(),
+            160,
+          );
+          expect(find.text('Create a new wallet instead'), findsOneWidget);
+        }
         await _renderStableFrame(tester);
         if (entry.value.isNotEmpty) {
           await _makeVisible(tester, entry.value.first);

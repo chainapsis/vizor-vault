@@ -914,7 +914,7 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter(title)
         }
         clickFlutter("Check device protection")
-        clickFlutter(listOf("Inspect protection", "Check protection again"))
+        awaitFlutter("Protected storage available")
         stage = "Flutter creation launch and native cancellation"
         clickFlutter("Create wallet")
         await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }

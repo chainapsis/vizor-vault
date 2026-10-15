@@ -169,7 +169,7 @@ final class AppFlowUITests: XCTestCase {
     tap("Create a wallet")
     for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
     tap("Check device protection")
-    tap("Inspect protection")
+    wait("Protected storage available")
     restoreFixture()
 
     let ready = DarwinSignal(test: self, name: signalPrefix + "ready-written")
@@ -238,7 +238,7 @@ final class AppFlowUITests: XCTestCase {
     tap("Create a wallet")
     for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
     tap("Check device protection")
-    tap("Inspect protection")
+    wait("Protected storage available")
     restoreFixture()
     recordDesignScreen("basic-home.png")
     tap("Settings")
@@ -270,7 +270,7 @@ final class AppFlowUITests: XCTestCase {
     tap("Create a wallet")
     for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
     tap("Check device protection")
-    tap("Inspect protection")
+    wait("Protected storage available")
     restoreFixture(captureDesign: true)
     return revision
   }
@@ -413,7 +413,7 @@ final class AppFlowUITests: XCTestCase {
     recordDesignScreen("haze-preparation.png")
     for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
     tap("Check device protection")
-    tap("Inspect protection")
+    wait("Protected storage available")
     wait("Create wallet")
     recordDesignScreen("haze-protection.png")
     tap("Create wallet")
