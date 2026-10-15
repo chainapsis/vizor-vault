@@ -27,7 +27,7 @@ submitted and confirmed.
 | Ordinary | Testnet, ZIP 32 account zero, V6/NU6.3, Ironwood only; one real input, one external recipient and owned change |
 | Multiple recipients | Same testnet/account/version baseline; one real Ironwood input, two to four external recipients and one owned internal change output |
 | Independent batch | Explicit separate profile; two to four ordinary transactions and one complete response |
-| Mixed pool | Dedicated Rust/native owner implemented; platform, app and paired software acceptance pending |
+| Mixed pool | Dedicated Rust/native owner and Android/iOS one-app software lanes pass; dynamic private-companion application acceptance remains pending |
 | Linked TEX | Protocol/core implementation exists; full native/app/companion admission is unfinished |
 
 The account export's current UFVK is Orchard-only. A protocol `PoolId` variant
@@ -40,11 +40,12 @@ The first closed mixed-pool implementation target is one real Orchard input
 and one real Ironwood input, with two actions per pool, zero-valued Orchard
 outputs, and one external recipient plus internal change in Ironwood. The same
 local Orchard FVK verifies both pools; this target does not require an expanded
-UFVK or advertise a new account capability. Sapling and general transparent
-input combinations remain unsupported. The ordinary path rejects this target;
-the dedicated mixed-pool native owner retains its separate profile. Product
-selection and account-capability advertisement remain closed until separate
-platform, app and paired acceptance is complete.
+UFVK. Sapling and general transparent input combinations remain unsupported.
+The ordinary path rejects this target;
+the dedicated mixed-pool native owner retains its separate profile. The manual
+request chooser exposes this explicit profile and native account export declares
+its capability. These development paths do not establish paired application
+availability or physical acceptance.
 
 ## Mixed-pool capability agreement
 
@@ -67,10 +68,74 @@ account index and canonical UFVK, independently of capabilities. Adding the bit
 changes account-export bytes and QR frames, but not the same account commitment
 or transaction PCZT, effects, signatures or proofs.
 
-The native export still declares the established bits while mixed application
-acceptance is unfinished. Recognizing the protocol bit is separate from enabling
-the product selector, advertising support or accepting a paired software run.
-The immutable baseline fixtures and private baseline pairing remain unchanged.
+The native vault now exports capability bits `7`. Its separate advanced account
+golden preserves the baseline account's network, index, fingerprint, UFVK and
+commitment; only its declared bits and encoded bytes change. The immutable
+capability-`3` fixtures and private baseline pairing remain unchanged. An explicit
+advanced account-QR verifier checks the new golden without rewriting historical
+ordinary vectors. A capability declaration does not establish paired application
+acceptance.
+
+## Mobile mixed-profile ownership
+
+Both platform bridges admit `startVaultMixedPoolReviewScan` with exactly
+`{version:1,id}` and return the same id, a native viewing handle and
+`profile:"mixed_pool_v1"`. Camera permission, active private presentation and
+exclusive custody admission precede protected retrieval. The dedicated
+`haze_vault_begin_mixed_pool_review_scan` primitive derives the account from the
+protected vault and retains the mixed profile in the shared immutable owner.
+
+`approveVaultMixedPoolReview` requires exactly `version`, `id`, `handle`,
+`profile`, `requestDigest`, `reviewHash` and `effectHash`, with the exact mixed
+profile name. Generic ordinary approval rejects this profile. Native approval
+must match the stored profile and every original binding before fresh protected
+access. It uses the fixed ordinary-shaped 128-byte C binding; the retained
+validated request selects the signing implementation. The caller cannot replace
+its transaction or widen its pool policy.
+
+The original 120-second deadline, one-use completion, native-only protected
+material, response conversion and exact-owner hidden acknowledgement apply
+unchanged. The Flutter review derives both input pools, recipient, change, fee,
+total debit and public cross-pool balances from that native result.
+
+At code checkpoint `ead2b87`, both one-app lanes pass using the public synthetic
+vault and injected decoded camera input. Each captures both actual response QR
+frames, decodes their pixels and independently verifies the complete signature
+set against the pinned proven original PCZT before final extraction. These app
+lanes reuse the fixture's existing proofs; fresh proof generation from a dynamic
+private-companion request remains a separate acceptance step.
+The Android lane also passes its common basic application regressions; the
+separate iOS native lane passes 227 cases. These results do not establish sensor
+acquisition, operating-system authentication, physical custody, distribution or
+dynamic private-companion application acceptance.
+
+## Companion mixed request verification
+
+The private companion's typed mixed request adapter reads account source, UFVK,
+account commitment and declared capability bits in the same native database
+snapshot. Only an admitted testnet account-zero Offline binding with the mixed
+bit can prepare this profile. Persisted Flutter account flags do not supply this
+authority, and a capability-`3` account cannot enter mixed preparation.
+
+Preparation retains the wallet's original PCZT privately and derives the compact
+signer request from it. The core validates the closed mixed shape. The companion
+then checks the exact unsigned Orchard and Ironwood locations and randomized
+keys against the reviewed real inputs. Restoring the original anchors to the
+compact view must reproduce both the original transaction effects and shielded
+sighash. Missing anchors, extra inputs or outputs, unsupported pools and a
+different required signature set fail closed.
+
+Response verification consumes the retained request on success or failure. It
+revalidates the original digest, immutable review and request binding, requires
+the complete canonical signature set, applies every signature against the
+original PCZT and checks the resulting effects again. Only this verified value
+can enter the existing one-use proof and finalization pipeline. Request IDs and
+QR equality alone cannot authorize a response.
+
+This adapter supplies no proposal selection, online QR session, application
+availability, durable mixed operation or broadcast route. The existing ordinary
+proposal owner rejects mixed requests explicitly. Native adapter tests and
+canonical fixtures do not establish mixed application or paired acceptance.
 
 ## Default limits and background privacy
 

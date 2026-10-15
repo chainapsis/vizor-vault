@@ -147,6 +147,17 @@ Open/review return `ok`, `handle`, the G1-derived `review`, `reviewHash`, `reque
 
 The JSON C ABI uses `haze_mobile_call` and `haze_mobile_free`, with a pointer/length owned-response structure in `crates/haze-mobile/include/haze_mobile.h`. Swift copies the bounded result before freeing it exactly once. Android's JNI dispatches through the same Rust owner. The separate fixed-layout direct-native interface below is never a Flutter channel operation. Each app links one `haze-mobile` image; no separately linked handle registry exists. Rust catches unwinding panics at the FFI boundary and zeroizes owned working/output buffers where explicitly implemented. This does not promise perfect memory erasure or protection from a compromised process/OS.
 
+All active Rust packages use the Haze namespace: `haze-core`, `haze-protocol`,
+`haze-test-host` and `haze-mobile`. Native C types use `Haze*`; functions use
+`haze_*`; platform artifacts use `libhaze_mobile`. Build inputs, the public
+header and every consumer change together without a legacy ABI alias. The
+existing installation identifiers, JNI package prefix, platform channels,
+Keychain/Keystore identities and frozen wire/test schemas retain their exact
+bytes. Renaming those identities would require a separate verified migration.
+
+The explicit mixed-pool scan and approval methods, capability declaration and
+software evidence are specified in [Advanced signing](ADVANCED_SIGNING.md#mobile-mixed-profile-ownership).
+
 The selected mobile graph excludes the proving host, database, network client and `test-authorization` feature. Only `haze-mobile` enables the privileged `haze-core/native-vault` feature; the independently selected core has no authorization feature. Its consuming `VaultMaterial` completion requires a confirmed canonical vault record; the raw-seed operation completion is crate-private. There is no public generic authorization constructor or signing/hash-signing command. The synthetic test-authorization capability remains unavailable through the app.
 
 ## Direct native ordinary-signing boundary
