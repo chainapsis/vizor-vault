@@ -254,7 +254,7 @@ void main() {
       });
       await app.refreshInventory();
       expect(app.stage, AppStage.storageBlocked);
-      expect(app.storageProblem.title, 'Verify vault protection');
+      expect(app.storageProblem.title, 'Vault locked');
       expect(vault.authenticatedInspections, 0);
       await app.inspectStorage();
       expect(vault.authenticatedInspections, 1);

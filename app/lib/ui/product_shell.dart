@@ -157,7 +157,11 @@ class StorageScreen extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    loading ? Icons.lock_outline : Icons.gpp_maybe_outlined,
+                    loading ||
+                            problem.kind ==
+                                VaultProblemKind.authenticationRequired
+                        ? Icons.lock_outline
+                        : Icons.gpp_maybe_outlined,
                     size: 36,
                   ),
                   const SizedBox(height: 24),
@@ -205,7 +209,7 @@ class StorageScreen extends StatelessWidget {
                           : controller.inspectStorage,
                       child: Text(
                         problem.kind == VaultProblemKind.authenticationRequired
-                            ? 'Authenticate to inspect'
+                            ? 'Unlock vault'
                             : 'Inspect storage again',
                       ),
                     )

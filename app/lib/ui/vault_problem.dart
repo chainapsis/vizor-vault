@@ -32,7 +32,7 @@ class VaultProblem {
   final VaultInspectionCode? inspectionCode;
 
   String get title => switch (kind) {
-    VaultProblemKind.authenticationRequired => 'Verify vault protection',
+    VaultProblemKind.authenticationRequired => 'Vault locked',
     VaultProblemKind.unavailable => 'Storage could not be checked',
     VaultProblemKind.missing => 'Protected storage is missing',
     VaultProblemKind.corrupt => 'Vault data could not be validated',
@@ -42,12 +42,16 @@ class VaultProblem {
     VaultProblemKind.cleanupUncertain => 'Private cleanup is unconfirmed',
   };
 
-  String get description => inspectionCode == null
+  String get description =>
+      inspectionCode == null ||
+          (kind == VaultProblemKind.authenticationRequired &&
+              inspectionCode == VaultInspectionCode.iosInteractionRequired)
       ? _description
       : '$_description\n\nStorage inspection code: ${inspectionCode!.wireId}.';
 
   String get _description => switch (kind) {
-    VaultProblemKind.authenticationRequired => 'iOS requires device authentication to inspect this vault’s protection. Authenticate to continue. This inspection does not return recovery words or sign a transaction.',
+    VaultProblemKind.authenticationRequired =>
+      'Use Face ID or your device passcode to open your vault.',
     VaultProblemKind.unavailable => 'Return to this app and inspect storage again. This check does not access recovery words or sign a transaction.',
     VaultProblemKind.missing => 'The protected vault needed by this app could not be found. Keep your recovery backup. Do not overwrite storage or reinstall the app to repair it.',
     VaultProblemKind.corrupt =>

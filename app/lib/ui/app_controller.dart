@@ -124,6 +124,9 @@ class AppController extends ChangeNotifier {
   bool get requiresInventoryAuthentication => _inventoryRequiresAuthentication;
   int? _inventoryAuthenticationEpoch;
   bool get _inventoryAuthenticating => _inventoryAuthenticationEpoch != null;
+  // Public metadata only; every protected key operation still authenticates
+  // through its own native owner and fresh access-control context.
+  bool _verifiedIOSInventorySession = false;
   RecoveryProfile? selectedProfile;
   String? recoveryMessage;
   bool inventoryBusy = false;
@@ -245,6 +248,7 @@ class AppController extends ChangeNotifier {
         _setupCleanupFault ||
         requests.hasCleanupFault ||
         addresses.hasCleanupFault) {
+      _verifiedIOSInventorySession = false;
       ++_inventoryEpoch;
       inventoryBusy = false;
       phraseAcknowledged = false;
@@ -349,7 +353,7 @@ class AppController extends ChangeNotifier {
           stage != AppStage.accountReveal &&
           stage != AppStage.recoveryGuide &&
           stage != AppStage.retirement) {
-        unawaited(refreshInventory());
+        unawaited(_refreshSessionInventory());
       }
     }
     notifyListeners();
@@ -357,10 +361,16 @@ class AppController extends ChangeNotifier {
 
   Future<void> refreshInventory() => _refreshInventory(authenticate: false);
 
+  Future<void> _refreshSessionInventory() =>
+      _refreshInventory(authenticate: false, reuseVerifiedSession: true);
+
   Future<void> inspectStorage() =>
       _refreshInventory(authenticate: _inventoryRequiresAuthentication);
 
-  Future<void> _refreshInventory({required bool authenticate}) async {
+  Future<void> _refreshInventory({
+    required bool authenticate,
+    bool reuseVerifiedSession = false,
+  }) async {
     if (_disposed ||
         !_active ||
         inventoryBusy ||
@@ -379,10 +389,33 @@ class AppController extends ChangeNotifier {
         addresses.hasCleanupFault) {
       return;
     }
-    await _readInventory(authenticate: authenticate);
+    await _readInventory(
+      authenticate: authenticate,
+      reuseVerifiedSession: reuseVerifiedSession,
+    );
   }
 
-  Future<bool> _readInventory({bool authenticate = false}) async {
+  Future<bool> _readInventory({
+    bool authenticate = false,
+    bool reuseVerifiedSession = false,
+  }) async {
+    if (!authenticate &&
+        reuseVerifiedSession &&
+        _active &&
+        !_disposed &&
+        _verifiedIOSInventorySession &&
+        !_establishedInventoryFault &&
+        !_inventoryRequiresAuthentication &&
+        hasLockedVault &&
+        inventory?.profile == RecoveryProfile.iosKeychain.wireId) {
+      if (stage == AppStage.loading) {
+        stage = AppStage.shell;
+        _returnToPreviewAfterInventory = false;
+      }
+      notifyListeners();
+      return true;
+    }
+    _verifiedIOSInventorySession = false;
     final epoch = ++_inventoryEpoch;
     final routeOnLoad =
         stage == AppStage.loading || stage == AppStage.storageBlocked;
@@ -432,7 +465,7 @@ class AppController extends ChangeNotifier {
         recoveryMessage = _setupCompletedMessage;
       } else {
         stage = AppStage.storageBlocked;
-        recoveryMessage = 'Vault setup could not be verified. Keep your recovery backup. Inspect storage again before continuing.';
+        recoveryMessage = _inventoryRequiresAuthentication ? null : 'Vault setup could not be verified. Keep your recovery backup. Inspect storage again before continuing.';
       }
     } else if (_establishedProfile != null &&
         (observed?.state != VaultState.locked ||
@@ -469,6 +502,10 @@ class AppController extends ChangeNotifier {
       _establishedProfile = observed!.profile;
       if (_establishedInventoryFault) recoveryMessage = null;
       _establishedInventoryFault = false;
+      _verifiedIOSInventorySession =
+          observed.profile == RecoveryProfile.iosKeychain.wireId &&
+          !requests.hasCleanupFault &&
+          !addresses.hasCleanupFault;
     }
     notifyListeners();
     return true;
@@ -492,6 +529,7 @@ class AppController extends ChangeNotifier {
     if (!canAttemptRecovery) return;
     _newPrivateRoute();
     final profile = selectedProfile!;
+    _verifiedIOSInventorySession = false;
     recoveryBusy = true;
     recoveryMessage = null;
     notifyListeners();
@@ -630,7 +668,9 @@ class AppController extends ChangeNotifier {
             _resume ??= Completer<void>();
             await _resume!.future;
           }
-          if (_disposed || epoch != _phraseEpoch || await _readInventory()) {
+          if (_disposed ||
+              epoch != _phraseEpoch ||
+              await _readInventory(reuseVerifiedSession: true)) {
             break;
           }
         }
@@ -676,7 +716,7 @@ class AppController extends ChangeNotifier {
         if (_setupCleanupFault) recoveryMessage = 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.';
         notifyListeners();
       }
-      if (!_disposed && epoch == _phraseEpoch) await refreshInventory();
+      if (!_disposed && epoch == _phraseEpoch) await _refreshSessionInventory();
       done.complete();
     }());
     return done.future;
@@ -702,14 +742,16 @@ class AppController extends ChangeNotifier {
   void onLifecycle(AppLifecycleState state) {
     requests.onLifecycle(state);
     addresses.onLifecycle(state);
-    if (_inventoryAuthenticating &&
-        const {
-          AppLifecycleState.hidden,
-          AppLifecycleState.paused,
-          AppLifecycleState.detached,
-        }.contains(state)) {
-      ++_inventoryEpoch;
-      inventoryBusy = false;
+    if (const {
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.detached,
+    }.contains(state)) {
+      _verifiedIOSInventorySession = false;
+      if (_inventoryAuthenticating) {
+        ++_inventoryEpoch;
+        inventoryBusy = false;
+      }
     }
     setActive(state == AppLifecycleState.resumed);
   }
@@ -754,7 +796,7 @@ class AppController extends ChangeNotifier {
     }
     stage = AppStage.loading;
     notifyListeners();
-    await refreshInventory();
+    await _refreshSessionInventory();
   }
 
   Future<void> closeRequestReview() async {
@@ -770,7 +812,7 @@ class AppController extends ChangeNotifier {
     }
     stage = AppStage.loading;
     notifyListeners();
-    await refreshInventory();
+    await _refreshSessionInventory();
   }
 
   void acknowledgeAccount(bool value) {
@@ -934,7 +976,7 @@ class AppController extends ChangeNotifier {
       if (!_disposed &&
           epoch == _accountEpoch &&
           _accountReturnHomeAfterCleanup) {
-        await refreshInventory();
+        await _refreshSessionInventory();
       }
       done.complete();
     }());
@@ -997,6 +1039,7 @@ class AppController extends ChangeNotifier {
       return attempt.task ?? Future<void>.value();
     }
     if (!canLaunchRetirement) return Future<void>.value();
+    _verifiedIOSInventorySession = false;
     final attempt = _RetirementAttempt(newPrivateOperationId());
     _retirementAttempt = attempt;
     final task = _awaitRetirement(attempt);
@@ -1205,7 +1248,7 @@ class AppController extends ChangeNotifier {
       stage = AppStage.loading;
       _blockAfterCleanup();
       notifyListeners();
-      if (stage != AppStage.storageBlocked) await refreshInventory();
+      if (stage != AppStage.storageBlocked) await _refreshSessionInventory();
     }
   }
 
@@ -1289,7 +1332,7 @@ class AppController extends ChangeNotifier {
     _returnToPreviewAfterInventory = true;
     stage = AppStage.loading;
     notifyListeners();
-    await refreshInventory();
+    await _refreshSessionInventory();
   }
 
   Future<void> goBack() async {
