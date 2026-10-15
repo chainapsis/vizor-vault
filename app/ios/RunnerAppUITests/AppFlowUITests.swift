@@ -42,6 +42,9 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private var app: XCUIApplication!
+  private static let nativeProducerProfiles = [
+    "maximum-no-change", "v5-external-sapling", "v5-owned-internal-sapling",
+  ]
   private var twoAppNamespace: String? {
     guard let value = ProcessInfo.processInfo.environment["SEAL_TWO_APP_NAMESPACE"] else { return nil }
     precondition(value.count == 16 &&
@@ -155,6 +158,9 @@ final class AppFlowUITests: XCTestCase {
     app.launchArguments = ["--seal-app-e2e"]
     if name.contains("testAccountNameAndQrPresentationLifetime") {
       app.launchArguments += ["--seal-presentation-preferences-e2e", "--seal-presentation-fresh"]
+    }
+    if name.contains("testNativeProducerSigningProfiles") {
+      app.launchArguments += ["--seal-native-producer-profile", Self.nativeProducerProfiles[0]]
     }
     if name.contains("testNetworkAdoptionFlow") {
       let network = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_ADOPTION_NETWORK"])
@@ -298,6 +304,182 @@ final class AppFlowUITests: XCTestCase {
     add(screenshot)
     tap("Done")
     waitForLockedHome()
+  }
+
+  func testNativeProducerSigningProfiles() throws {
+    XCTAssertNil(twoAppNamespace)
+    XCTAssertFalse(multipleRecipient || independentBatch)
+    for (index, profile) in Self.nativeProducerProfiles.enumerated() {
+      if index > 0 {
+        app.terminate()
+        app.launchArguments = ["--seal-app-e2e", "--seal-native-producer-profile", profile]
+        app.launch()
+      }
+      var actions: [[String: Any]] = []
+      func observed(_ label: String) {
+        actions.append(["sequence": actions.count + 1, "kind": "ui", "label": label])
+      }
+      tap("Create a wallet")
+      for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
+        tap(label)
+      }
+      tap("Check device protection")
+      tap("Inspect protection")
+      restoreFixture()
+      observed("restored-public-vault")
+
+      // The native ACCOUNT scope belongs to this actual reveal flow.
+      tap("Connect a wallet app")
+      tap("I understand this shares viewing access")
+      observed("account-consent")
+      tap("Reveal account QR")
+      authenticate("Allow")
+      observed("account-authenticated")
+      wait("Scan with your wallet app")
+      let accountFrames = captureNativeProducerQr(profile: profile, label: "Account QR", suffix: "account")
+      observed("account-qr-visible")
+      captureNativeProducer(profile, "account")
+      tap("Hide account QR")
+      waitForLockedHome()
+      observed("account-hidden-home")
+
+      tap("Scan request")
+      observed("request-scanned")
+      allowCameraIfPrompted()
+      authenticate("Allow")
+      observed("review-authenticated")
+      wait("Review send")
+      verifyNativeProducerReview(profile)
+      observed("review-visible")
+      captureNativeProducer(profile, "review")
+      reveal("Slide to sign")
+      let slide = element("Slide to sign")
+      XCTAssertTrue(slide.isEnabled && waitForStableAction("Slide to sign"))
+      slide.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+        .press(forDuration: 0.15, thenDragTo:
+          slide.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)))
+      observed("slide-approved")
+      authenticate("Allow")
+      observed("finish-authenticated")
+      wait("Show to Vizor")
+      let responseFrames = captureNativeProducerQr(
+        profile: profile, label: "Signed response QR", suffix: "signed-response")
+      observed("response-visible")
+      captureNativeProducer(profile, "response")
+      tap("Done")
+      waitForLockedHome()
+      XCTAssertFalse(element("Show to Vizor").exists)
+      observed("response-hidden-home")
+      captureNativeProducer(profile, "complete")
+      observed("native-cleanup-captured")
+      try recordPublicDesignReceipt([
+        "schema": "seal.ios-native-producer-ui.v1", "syntheticOnly": true,
+        "profile": profile, "actions": actions, "accountQrFrames": accountFrames,
+        "responseQrFrames": responseFrames, "terminalRoute": "locked-home",
+      ], name: "seal-ios-native-producer-ui-\(profile).json")
+    }
+  }
+
+  private func captureNativeProducer(_ profile: String, _ label: String) {
+    let prefix = "com.chainapsis.seal.native-producer-e2e.\(profile)."
+    let written = DarwinSignal(test: self, name: prefix + label + "-written")
+    DarwinSignal.post(prefix + "capture-" + label)
+    wait(for: [written.expectation], timeout: 10)
+  }
+
+  private func captureNativeProducerQr(profile: String, label: String, suffix: String) -> Int {
+    let frame = app.images.matching(NSPredicate(format: "label BEGINSWITH %@", label + " frame ")).firstMatch
+    XCTAssertTrue(frame.waitForExistence(timeout: 15))
+    func position() -> (Int, Int)? {
+      let expression = try! NSRegularExpression(pattern:
+        "^" + NSRegularExpression.escapedPattern(for: label) +
+        #" frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with your wallet app\.$"#)
+      let text = frame.label
+      guard let match = expression.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)),
+            let first = Range(match.range(at: 1), in: text),
+            let second = Range(match.range(at: 2), in: text) else { return nil }
+      return (Int(text[first])!, Int(text[second])!)
+    }
+    guard let initial = position(), (1...12).contains(initial.1) else {
+      XCTFail("Missing bounded native-producer QR frame position")
+      return 0
+    }
+    let count = initial.1
+    if count > 1 {
+      tap("Pause QR")
+      wait("Play QR")
+      for _ in 0..<count where position()?.0 != 1 { tap("Next frame") }
+    }
+    for index in 1...count {
+      wait("\(label) frame \(index) of \(count). Scan with your wallet app.")
+      XCTAssertEqual(position()?.0, index)
+      XCTAssertEqual(position()?.1, count)
+      recordDesignScreen(String(format: "native-producer-%@-%@-frame-%03d.png", profile, suffix, index))
+      if index < count { tap("Next frame") }
+    }
+    return count
+  }
+
+  private func verifyNativeProducerReview(_ profile: String) {
+    if profile == "v5-owned-internal-sapling" {
+      reveal("Within this account")
+      reveal("No payment leaves this account.")
+      reveal("Tx fee")
+      reveal("0.0002 ZEC")
+      verifyNativeProducerInternalOutput(
+        heading: "Internal output 1 of 2", pool: "Orchard", amount: "0.0007 ZEC",
+        address: "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f")
+      verifyNativeProducerInternalOutput(
+        heading: "Internal output 2 of 2", pool: "Sapling", amount: "0.0001 ZEC",
+        address: "ztestsapling1pyvu0z4ekjxuas5r3l63cxqhfadesfpff63yau8xe5cwl3e5dmcpjuklpql506yezn0qkdrrm0a")
+    } else {
+      reveal(profile == "maximum-no-change" ? "0.00105 ZEC" : "0.0001 ZEC")
+      reveal(profile == "maximum-no-change"
+        ? "utest193cp07fx3zftz4vaq6aks7c7n96e70fqmmtwwa2vzjq0xhk5pjx64ezxf29erqq29ayjatenuwdvc6l8a364p8dxprvhkh7vputva6ry"
+        : "ztestsapling15u6f5k0637kx0n8q5lcauxadjl0ey99d35c9c76jf8v8knvyk3h83qx8g7yferxk58emq8fh94t")
+      reveal(profile == "maximum-no-change" ? "Output pool · Ironwood" : "Output pool · Sapling")
+      reveal("Tx fee")
+      reveal(profile == "maximum-no-change" ? "0.00015 ZEC" : "0.0002 ZEC")
+      reveal(profile == "maximum-no-change" ? "No change returned" : "Change")
+      if profile != "maximum-no-change" {
+        verifyNativeProducerInternalOutput(
+          heading: "Change", pool: "Orchard", amount: "0.0007 ZEC",
+          address: "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f")
+      }
+    }
+    reveal("Total leaving Account 0")
+    reveal(profile == "maximum-no-change" ? "0.0012 ZEC"
+      : profile == "v5-external-sapling" ? "0.0003 ZEC" : "0.0002 ZEC")
+    reveal("Signing with")
+    reveal("Account 0 · Zcash testnet")
+    recordDesignScreen("native-producer-\(profile)-review.png")
+  }
+
+  private func verifyNativeProducerInternalOutput(
+    heading: String, pool: String, amount: String, address: String
+  ) {
+    reveal(amount)
+    let title = revealHeadingForCapture(heading)
+    let candidates = app.descendants(matching: .any).matching(NSPredicate(
+      format: "label == %@ OR label BEGINSWITH %@", "Full address", "Full address\n"))
+      .allElementsBoundByIndex.filter { $0.isHittable && $0.frame.minY >= title.frame.maxY }
+      .sorted { $0.frame.minY < $1.frame.minY }
+    guard let expand = candidates.first(where: { $0.elementType == .button }) ?? candidates.first else {
+      XCTFail("Missing full-address action under native-producer internal output")
+      return
+    }
+    let pools = app.staticTexts.matching(NSPredicate(format: "label == %@", pool)).allElementsBoundByIndex
+    XCTAssertTrue(pools.contains { $0.isHittable && $0.frame.minY >= title.frame.maxY &&
+      $0.frame.maxY <= expand.frame.minY })
+    let ownershipLabel = heading == "Change"
+      ? "Back to Account 0 · verified by this phone"
+      : "Belongs to Account 0 · verified by this phone"
+    let ownership = app.staticTexts.matching(NSPredicate(format: "label == %@", ownershipLabel))
+      .allElementsBoundByIndex
+    XCTAssertTrue(ownership.contains { $0.isHittable && $0.frame.minY >= title.frame.maxY &&
+      $0.frame.maxY <= expand.frame.minY })
+    expand.tap()
+    reveal(address)
   }
 
   func testBasicNavigationAvoidsKeyAccessPrompt() throws {

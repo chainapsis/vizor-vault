@@ -48,4 +48,20 @@ if enabled:
         ROOT / "crates/seal-mobile/test-fixtures/spend-v2-review.json",
         output / "shared-spend-v2-review.json",
     )
+    for profile in ("maximum-no-change", "v5-external-sapling", "v5-owned-internal-sapling"):
+        generated_profile = generated / "native-producer" / profile
+        subprocess.run(
+            [
+                "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+                "native-producer-request-qr-fixture", profile, str(generated_profile),
+            ],
+            cwd=ROOT,
+            check=True,
+        )
+        source_profile = ROOT / "fixtures/native-vault-producer" / profile
+        output_profile = output / "native-producer" / profile
+        output_profile.mkdir(parents=True)
+        shutil.copyfile(generated_profile / "frames.json", output_profile / "request-frames.json")
+        shutil.copyfile(source_profile / "account-pairing.cbor", output_profile / "account-pairing.cbor")
+        shutil.copyfile(source_profile / "manifest.json", output_profile / "manifest.json")
     print(json.dumps({"testFixtures": "public native-vault QR/review only", "isolatedSimulatorApp": True}))

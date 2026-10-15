@@ -154,6 +154,11 @@ enum IOSAppE2E {
     postFaultCustody = [:]
     retirementSnapshots = [:]; retirementTerminals = [:]
     retirementReceipts = []; retirementEmptyObservations = []
+    if IOSNativeProducerE2E.isEnabled {
+      IOSNativeProducerE2E.prepare(
+        protectedReads: { keychain.reads },
+        nativeCreations: { keychain.creations })
+    }
     if iosPresentationE2EEnabled {
       preparePresentationEvidence()
       installPresentationObservers()
@@ -205,6 +210,10 @@ enum IOSAppE2E {
   }
 
   static func begin(_ handle: String) -> Int {
+    if IOSNativeProducerE2E.isEnabled {
+      IOSNativeProducerE2E.recordScanStarted(handle: handle)
+      return -1
+    }
     precondition(Thread.isMainThread && captures.count < 4)
     captures.append(["handle": handle, "responses": [[String: Any]]()])
     return captures.count - 1
@@ -396,6 +405,10 @@ enum IOSAppE2E {
   }
 
   static func recordSharedSpendEvent(_ event: [String: Any]) {
+    if IOSNativeProducerE2E.isEnabled {
+      IOSNativeProducerE2E.recordSharedSpendEvent(event)
+      return
+    }
     precondition(Thread.isMainThread && sharedSpendEvents.count < 32)
     guard event["kind"] as? String == "sharedSpend",
           let id = event["id"] as? String,
@@ -411,6 +424,10 @@ enum IOSAppE2E {
   }
 
   static func recordSharedSpendCameraStop(handle: String, wasRunning: Bool, confirmed: Bool) {
+    if IOSNativeProducerE2E.isEnabled {
+      IOSNativeProducerE2E.recordCameraStop(wasRunning: wasRunning, confirmed: confirmed)
+      return
+    }
     precondition(Thread.isMainThread && sharedSpendCameraStops.count < 8)
     sharedSpendCameraStops.append([
       "handle": handle, "wasRunning": wasRunning, "confirmed": confirmed,
@@ -419,6 +436,9 @@ enum IOSAppE2E {
   }
 
   static func beginAuthentication() -> Int {
+    if IOSNativeProducerE2E.isEnabled {
+      return IOSNativeProducerE2E.beginAuthentication()
+    }
     precondition(Thread.isMainThread)
     authenticationSequence += 1
     let sequence = authenticationSequence
@@ -428,6 +448,10 @@ enum IOSAppE2E {
   }
 
   static func recordAuthentication(sequence: Int, source: String, accepted: Bool) {
+    if IOSNativeProducerE2E.isEnabled {
+      IOSNativeProducerE2E.recordAuthentication(sequence: sequence, source: source, accepted: accepted)
+      return
+    }
     let append = {
       precondition(authenticationEvents.count < 24)
       authenticationEvents.append([
@@ -439,7 +463,10 @@ enum IOSAppE2E {
     if Thread.isMainThread { append() } else { DispatchQueue.main.async(execute: append) }
   }
 
-  static func flushEvidence() { writeEvidence() }
+  static func flushEvidence() {
+    if IOSNativeProducerE2E.isEnabled { IOSNativeProducerE2E.flush() }
+    else { writeEvidence() }
+  }
 
   /// Presents the existing public-fixture authentication stand-in for an
   /// isolated AppE2E lane. It never evaluates or represents OS authentication.
@@ -479,6 +506,10 @@ enum IOSAppE2E {
   }
 
   static func record(_ data: Data, index: Int) {
+    if IOSNativeProducerE2E.isEnabled {
+      IOSNativeProducerE2E.recordCameraResponse(data)
+      return
+    }
     precondition(Thread.isMainThread && data.count <= 128 * 1024)
     let response = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
     precondition(response["ok"] as? Bool == true && response["handle"] as? String == captures[index]["handle"] as? String)
@@ -495,6 +526,10 @@ enum IOSAppE2E {
   }
 
   static func recordSigningResponse(_ response: UnsafeBufferPointer<UInt8>) {
+    if IOSNativeProducerE2E.isEnabled {
+      IOSNativeProducerE2E.recordCanonicalResponse(response)
+      return
+    }
     precondition(!Thread.isMainThread && (1...1536).contains(response.count))
     // This public-fixture response is evidence from the real C signer. The
     // production coordinator still exclusively owns and clears its raw buffer.
@@ -516,6 +551,10 @@ enum IOSAppE2E {
   static func recordSharedSpendRender(
     before: SealSpendPhaseResult, result: SealNativeDisplayResult, after: SealSpendPhaseResult
   ) {
+    if IOSNativeProducerE2E.isEnabled {
+      IOSNativeProducerE2E.recordSpendRender(before: before, result: result, after: after)
+      return
+    }
     precondition(!Thread.isMainThread)
     let event: [String: Any] = [
       "beforeStatus": before.status, "beforePhase": before.phase,
@@ -627,6 +666,10 @@ enum IOSAppE2E {
   }
 
   private static func writeEvidence() {
+    if IOSNativeProducerE2E.isEnabled {
+      IOSNativeProducerE2E.flush()
+      return
+    }
     precondition(Thread.isMainThread)
     let bytes = try! JSONSerialization.data(withJSONObject: [
       "schema": "seal.ios-app-review.v1", "captures": captures, "addressCaptures": addressCaptures,
@@ -657,11 +700,45 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     return seal_native_render_response(lease, response.baseAddress, response.count)
   }
   func renderSpend(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
-    IOSAppE2E.recordSigningResponse(response)
     let before = seal_spend_phase(lease)
     let result = seal_spend_render_response(lease, response.baseAddress, response.count)
     IOSAppE2E.recordSharedSpendRender(before: before, result: result, after: seal_spend_phase(lease))
+    IOSAppE2E.recordSigningResponse(response)
     return result
+  }
+  func reviewSpend(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealSpendReviewResult {
+    let result = seal_vault_spend_review(handle, protected.baseAddress, protected.count)
+    IOSNativeProducerE2E.recordSpendReview(result)
+    return result
+  }
+  func beginSpend(_ binding: SealSpendBinding) -> SealNativeLeaseResult {
+    let result = seal_spend_begin(binding)
+    IOSNativeProducerE2E.recordSpendBegin(result)
+    return result
+  }
+  func finishSpend(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
+    let result = seal_vault_spend_finish(lease, protected.baseAddress, protected.count)
+    IOSNativeProducerE2E.recordSpendFinish(lease: lease, result: result)
+    return result
+  }
+  func exportPairingContext(_ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
+    let result = seal_vault_export_pairing_context(protected.baseAddress, protected.count)
+    IOSNativeProducerE2E.recordPairingExport(result)
+    return result
+  }
+  func renderPairingContext(_ pairing: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
+    let result = seal_vault_render_pairing_context(pairing.baseAddress, pairing.count)
+    IOSNativeProducerE2E.recordPairingRender(result)
+    return result
+  }
+  func phaseSpend(_ token: SealNativeToken) -> SealSpendPhaseResult { seal_spend_phase(token) }
+  func statusSpend(_ lease: SealNativeToken) -> UInt32 { seal_spend_status(lease) }
+  func abortSpend(_ lease: SealNativeToken) -> UInt32 {
+    guard IOSNativeProducerE2E.isEnabled else { return seal_spend_abort(lease) }
+    let before = seal_spend_phase(lease)
+    let status = seal_spend_abort(lease)
+    IOSNativeProducerE2E.recordSpendAbort(before: before, status: status, after: seal_spend_phase(lease))
+    return status
   }
   func beginPhrase() -> SealPhraseBeginResult { seal_phrase_reveal_begin() }
   func beginReviewScan(_ profile: IOSVaultReviewProfile, _ protected: UnsafeBufferPointer<UInt8>) -> SealVaultScanResult {
@@ -973,14 +1050,21 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       capture = IOSAppE2E.begin(handle)
       if !ProcessInfo.processInfo.arguments.contains("--seal-two-app-e2e") {
         let fixture: String
-        if ProcessInfo.processInfo.arguments.contains("--seal-independent-batch-e2e") {
+        let subdirectory: String
+        if let producerFixture = IOSNativeProducerE2E.requestFramesResource {
+          fixture = producerFixture.name
+          subdirectory = producerFixture.subdirectory
+        } else if ProcessInfo.processInfo.arguments.contains("--seal-independent-batch-e2e") {
           fixture = "independent-batch-request-frames"
+          subdirectory = "seal-app-e2e"
         } else if ProcessInfo.processInfo.arguments.contains("--seal-multiple-recipient-e2e") {
           fixture = "multiple-recipient-request-frames"
+          subdirectory = "seal-app-e2e"
         } else {
           fixture = "request-frames"
+          subdirectory = "seal-app-e2e"
         }
-        let data = try! Data(contentsOf: Bundle.main.url(forResource: fixture, withExtension: "json", subdirectory: "seal-app-e2e")!)
+        let data = try! Data(contentsOf: Bundle.main.url(forResource: fixture, withExtension: "json", subdirectory: subdirectory)!)
         precondition(data.count <= 96 * 1024)
         frames = (try! JSONSerialization.jsonObject(with: data) as! [String: Any])["frames"] as! [String]
         precondition((1...128).contains(frames.count) && frames.allSatisfy(IOSQrFrameValidator.isValidFragment))

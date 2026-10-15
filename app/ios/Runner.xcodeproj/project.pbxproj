@@ -47,6 +47,7 @@
 		7D5345414C00000100000020 /* VaultAddressVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000020 /* VaultAddressVerification.swift */; };
 		2C5CB1987BB4702DCAD33DB5 /* IOSAppE2E.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86B51BC9965DFE35BBBAE3CF /* IOSAppE2E.swift */; };
 		91D6DA35C4A648CC82EAC1D0 /* IOSNetworkAdoptionE2E.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71F2566232AC4B1FA31E7AE1 /* IOSNetworkAdoptionE2E.swift */; };
+		5E42D5E3A99244338E654370 /* IOSNativeProducerE2E.swift in Sources */ = {isa = PBXBuildFile; fileRef = F36230187BBC4712880A4187 /* IOSNativeProducerE2E.swift */; };
 		3119BCDBB3BD3C60EBF7D6DE /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 296FE114B6694136E308B737 /* Foundation.framework */; };
 		88BD74AF2A7A04B158B9E05E /* AppFlowUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B68C8B7E6A55D4154AF9DE94 /* AppFlowUITests.swift */; };
 		F822E40A280C87C415E05493 /* review.json in Resources */ = {isa = PBXBuildFile; fileRef = 01FFDF511171A56F4325DDBC /* review.json */; };
@@ -137,6 +138,7 @@
 		43BBF3AD228E5AA87021AF11 /* RunnerAppUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerAppUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		86B51BC9965DFE35BBBAE3CF /* IOSAppE2E.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IOSAppE2E.swift; sourceTree = "<group>"; };
 		71F2566232AC4B1FA31E7AE1 /* IOSNetworkAdoptionE2E.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IOSNetworkAdoptionE2E.swift; sourceTree = "<group>"; };
+		F36230187BBC4712880A4187 /* IOSNativeProducerE2E.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IOSNativeProducerE2E.swift; sourceTree = "<group>"; };
 		B68C8B7E6A55D4154AF9DE94 /* AppFlowUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppFlowUITests.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000023 /* VaultPhrase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultPhrase.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000024 /* PhraseViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhraseViewController.swift; sourceTree = "<group>"; };
@@ -187,6 +189,7 @@
 			children = (
 				86B51BC9965DFE35BBBAE3CF /* IOSAppE2E.swift */,
 				71F2566232AC4B1FA31E7AE1 /* IOSNetworkAdoptionE2E.swift */,
+				F36230187BBC4712880A4187 /* IOSNativeProducerE2E.swift */,
 			);
 			name = AppE2E;
 			path = AppE2E;
@@ -548,6 +551,7 @@
 				7D5345414C00000100000007 /* RecoverySession.swift in Sources */,
 				2C5CB1987BB4702DCAD33DB5 /* IOSAppE2E.swift in Sources */,
 				91D6DA35C4A648CC82EAC1D0 /* IOSNetworkAdoptionE2E.swift in Sources */,
+				5E42D5E3A99244338E654370 /* IOSNativeProducerE2E.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
