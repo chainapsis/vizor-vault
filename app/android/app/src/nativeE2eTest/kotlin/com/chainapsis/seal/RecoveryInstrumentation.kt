@@ -732,7 +732,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun verifyAccountNavigation(activity: E2EMainActivity, report: Bundle) {
         stage = "Flutter viewing-key acknowledgement and denied authentication"
         clickFlutter("Show account QR")
-        awaitFlutter("Share viewing access only")
+        awaitFlutter("Share account viewing access")
         clickFlutter("I understand this shares viewing access")
         clickFlutter("Reveal account QR")
         await { activity.testAuth.dialog?.isShowing == true }
@@ -1402,7 +1402,7 @@ class RecoveryInstrumentation : Instrumentation() {
             Thread.sleep(50)
         }
         // Only known public UI labels and structural test state enter diagnostics.
-        val visible = listOf("Vault locked", "Vault storage needs attention", "Device protection", "Share viewing access only", "Scan with Vizor", "Create wallet", "Use a recovery phrase instead",
+        val visible = listOf("Vault locked", "Vault storage needs attention", "Device protection", "Share account viewing access", "Scan with Vizor", "Create wallet", "Use a recovery phrase instead",
             "View in private", "View recovery words", "Recovery words hidden.", "Phrase viewing cancelled.",
             "Phrase viewing did not complete. Try again while this app is active.",
             "The account could not be revealed. Keep your recovery backup and inspect this device before retrying.",
