@@ -14,6 +14,7 @@ private final class SyntheticVaultKeychain: IOSVaultKeychain {
   private var record: Data?
   private var recordIdentity: String?
   private(set) var additionMetadata: [[String: Any]] = []
+  private(set) var metadataContexts: [LAContext] = []
   private(set) var contexts: [LAContext] = []
   private(set) var creationPolicies: [(noninteractive: Bool, reuse: TimeInterval)] = []
   private(set) var readPolicies: [(reuse: TimeInterval, reason: String)] = []
@@ -46,14 +47,26 @@ private final class SyntheticVaultKeychain: IOSVaultKeychain {
     let values = query as! [String: Any]
     lock.lock()
     let context = values[kSecUseAuthenticationContext as String] as! LAContext
+    let snapshot = record
+    let matches = recordIdentity == identity(values)
+    if values[kSecReturnAttributes as String] as? Bool == true {
+      metadataContexts.append(context)
+      var attributes = additionMetadata.last
+      attributes?.removeValue(forKey: kSecUseAuthenticationContext as String)
+      attributes?[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
+      lock.unlock()
+      XCTAssertTrue(context.interactionNotAllowed)
+      XCTAssertNil(values[kSecReturnData as String])
+      guard matches, let attributes else { return (errSecItemNotFound, nil) }
+      return (errSecSuccess, attributes as CFDictionary)
+    }
     contexts.append(context)
     readPolicies.append((context.touchIDAuthenticationAllowableReuseDuration,
                          context.localizedReason))
     let failure = copyFailure
-    let snapshot = record
-    let matches = recordIdentity == identity(values)
     let hook = onCopy
     lock.unlock()
+    XCTAssertEqual(values[kSecReturnData as String] as? Bool, true)
     hook?()
     if !matches { return (errSecItemNotFound, nil) }
     if let failure { return (failure, nil) }
@@ -166,14 +179,18 @@ private final class InventoryKeychain: IOSVaultKeychain {
     if permitsAuthentication { XCTAssertFalse(context.localizedReason.isEmpty) }
     XCTAssertEqual(context.touchIDAuthenticationAllowableReuseDuration, 0)
     contexts.append(context)
-    onCopy?()
-    guard status == errSecSuccess else { return (status, nil) }
     let selected = NetworkVaultKeychain.key(.bound(.selected))
     let requested = "\(query[kSecAttrService as String] as! String)|\(query[kSecAttrAccount as String] as! String)"
-    let represented: String? = (result as? [String: Any]).map {
-      "\($0[kSecAttrService as String] as! String)|\($0[kSecAttrAccount as String] as! String)"
+    let represented: String? = (result as? [String: Any]).flatMap {
+      guard let service = $0[kSecAttrService as String] as? String,
+            let account = $0[kSecAttrAccount as String] as? String else { return nil }
+      return "\(service)|\(account)"
     }
-    guard requested == (represented ?? selected) else { return (errSecItemNotFound, nil) }
+    let known = Set(IOSVaultIdentity.known.map(NetworkVaultKeychain.key))
+    let item = represented.flatMap { known.contains($0) ? $0 : nil } ?? selected
+    guard requested == item else { return (errSecItemNotFound, nil) }
+    onCopy?()
+    guard status == errSecSuccess else { return (status, nil) }
     return (status, result)
   }
 }
@@ -197,17 +214,24 @@ private final class RemovalKeychain: IOSVaultKeychain {
   var observationStatuses: [OSStatus] = []
   var observationResult: CFTypeRef?
   var events: [String] = []
+  private(set) var metadataQueries: [IOSVaultIdentity] = []
   var contexts: [LAContext] = []
   var onDelete: (() throws -> Void)?
   let neighbor = Data("public-neighbor-fixture".utf8)
+  private let presentIdentity = IOSVaultIdentity.bound(.selected)
+  private var deletionAttempted = false
 
   func add(_ query: CFDictionary) -> OSStatus { XCTFail("Removal cannot create custody"); return errSecParam }
-  private func check(_ query: CFDictionary, observing: Bool) {
+  private func check(_ query: CFDictionary, observing: Bool) -> IOSVaultIdentity {
     let values = query as! [String: Any]
-    var keys = Set(IOSVaultQueries.identity().keys).union([kSecUseAuthenticationContext as String])
+    let identity = IOSVaultIdentity.known.first {
+      values[kSecAttrService as String] as? String == $0.service &&
+        values[kSecAttrAccount as String] as? String == $0.account
+    }!
+    var keys = Set(IOSVaultQueries.identity(identity).keys).union([kSecUseAuthenticationContext as String])
     if observing { keys.formUnion([kSecMatchLimit as String, kSecReturnAttributes as String]) }
     XCTAssertEqual(Set(values.keys), keys)
-    for (key, value) in IOSVaultQueries.identity() { XCTAssertEqual(values[key] as? NSObject, value as? NSObject) }
+    for (key, value) in IOSVaultQueries.identity(identity) { XCTAssertEqual(values[key] as? NSObject, value as? NSObject) }
     for key in [kSecReturnData, kSecReturnRef, kSecReturnPersistentRef, kSecValueData, kSecUseAuthenticationUI] {
       XCTAssertNil(values[key as String])
     }
@@ -216,16 +240,24 @@ private final class RemovalKeychain: IOSVaultKeychain {
     XCTAssertEqual(context.touchIDAuthenticationAllowableReuseDuration, 0)
     XCTAssertFalse(contexts.contains { $0 === context })
     contexts.append(context)
+    return identity
   }
   func delete(_ query: CFDictionary) -> OSStatus {
-    check(query, observing: false)
+    let identity = check(query, observing: false)
+    guard identity == presentIdentity, present else { return errSecItemNotFound }
+    deletionAttempted = true
     events.append("key-delete")
     if deleteStatus == errSecSuccess && !deleteNoop { present = false }
     do { try onDelete?() } catch { XCTFail("Removal fixture failed: \(error)") }
     return deleteStatus
   }
   func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
-    check(query, observing: true)
+    let identity = check(query, observing: true)
+    metadataQueries.append(identity)
+    guard identity == presentIdentity else { return (errSecItemNotFound, nil) }
+    guard deletionAttempted else {
+      return present ? (errSecSuccess, [:] as CFDictionary) : (errSecItemNotFound, nil)
+    }
     events.append("key-absence")
     if !observationStatuses.isEmpty { return (observationStatuses.removeFirst(), observationResult) }
     return present ? (errSecSuccess, [:] as CFDictionary) : (errSecItemNotFound, nil)
@@ -483,7 +515,7 @@ final class VaultTests: XCTestCase {
     }
     wait(for: [finished], timeout: 8)
     XCTAssertEqual(closes, 1); XCTAssertNotNil(held); XCTAssertTrue(gate.hasCleanupFault)
-    XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence"])
+    XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence", "key-absence"])
     XCTAssertFalse(try marker.read())
     onMain { registry.cancel(id: "uncertain") { XCTAssertEqual($0.failure, .storage) } }
     XCTAssertEqual(closes, 1); XCTAssertNotNil(held)
@@ -1154,8 +1186,10 @@ final class VaultTests: XCTestCase {
     let marker = SyntheticVaultExpectations(present: true)
     marker.onRemoval = { keychain.events.append("marker-delete"); XCTAssertFalse(keychain.present) }
     XCTAssertNil(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure)
-    XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "marker-delete", "key-absence"])
-    XCTAssertEqual(keychain.contexts.count, 3)
+    XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence", "marker-delete", "key-absence"])
+    XCTAssertEqual(keychain.contexts.count, 11)
+    XCTAssertEqual(keychain.metadataQueries,
+                   IOSVaultIdentity.known + [.bound(.selected)] + IOSVaultIdentity.known + IOSVaultIdentity.known)
     XCTAssertFalse(marker.present)
     XCTAssertEqual(keychain.neighbor, Data("public-neighbor-fixture".utf8))
     keychain.events.removeAll()
@@ -1227,13 +1261,14 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure, .storage)
       XCTAssertFalse(keychain.present)
       XCTAssertEqual(marker.present, !afterUnlink)
-      XCTAssertEqual(keychain.events, ["key-delete", "key-absence"])
+      XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence"])
     }
     let keychain = RemovalKeychain()
     let marker = SyntheticVaultExpectations(present: true)
-    keychain.observationStatuses = [errSecItemNotFound, errSecNotAvailable]
+    keychain.observationStatuses = [errSecItemNotFound, errSecItemNotFound, errSecNotAvailable]
     XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure, .storage)
     XCTAssertFalse(marker.present)
+    XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence", "key-absence"])
   }
 
   func testFileRemovalDeletesOnlyTheValidFixedMarkerAndNeverCreatesStorage() throws {
@@ -1383,7 +1418,7 @@ final class VaultTests: XCTestCase {
     }
     XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, prepared: prepared).failure, .storage)
     XCTAssertFalse(keychain.present)
-    XCTAssertEqual(keychain.events, ["key-delete", "key-absence"])
+    XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence"])
     XCTAssertTrue(try marker.read())
   }
 
@@ -1405,7 +1440,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, prepared: prepared).failure, .storage)
     XCTAssertTrue(reached)
     XCTAssertFalse(keychain.present)
-    XCTAssertEqual(keychain.events, ["key-delete", "key-absence"])
+    XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence"])
     XCTAssertTrue(try marker.read())
   }
 
@@ -1486,7 +1521,7 @@ final class VaultTests: XCTestCase {
     drain.signal()
     wait(for: [finished, cancelled], timeout: 8)
     XCTAssertFalse(marker.present)
-    XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence"])
+    XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence", "key-absence"])
     onMain { coordinator.didBecomeActive() }
     XCTAssertNil(export(coordinator, expected: .custodyMissing))
   }
@@ -1606,6 +1641,8 @@ final class VaultTests: XCTestCase {
       XCTAssertNil(words.wordIndex(at: 0)); XCTAssertFalse(coordinator.isBusy)
     }
     XCTAssertEqual(keychain.contexts.count, 2)
+    XCTAssertFalse(keychain.metadataContexts.isEmpty)
+    XCTAssertTrue(keychain.metadataContexts.allSatisfy(\.interactionNotAllowed))
     XCTAssertFalse(keychain.contexts[0] === keychain.contexts[1])
     XCTAssertTrue(keychain.readPolicies.allSatisfy { $0.reuse == 0 && $0.reason == "Authenticate to view your recovery words." })
     XCTAssertEqual(sessions.phraseBegins, 2); XCTAssertEqual(sessions.phraseWrites, 2)
@@ -2239,9 +2276,9 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(metadata[kSecAttrGeneric as String] as? Data, IOSVaultQueries.policyMarker)
     XCTAssertTrue(keychain.creationPolicies[0].noninteractive)
     XCTAssertEqual(keychain.creationPolicies[0].reuse, 0)
-    XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
+    XCTAssertEqual(export(coordinator), currentAccountExportFixture())
     create(coordinator, expected: .alreadyExists)
-    XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
+    XCTAssertEqual(export(coordinator), currentAccountExportFixture())
     XCTAssertEqual(keychain.additionMetadata.count, 1)
     XCTAssertEqual(keychain.contexts.count, 2)
     XCTAssertFalse(keychain.contexts[0] === keychain.contexts[1])
@@ -2329,7 +2366,7 @@ final class VaultTests: XCTestCase {
     let invalid = IOSVaultInventory.observe(keychain: keychain, expectations: expectations)
     XCTAssertEqual(invalid.state, .inconsistent)
     XCTAssertEqual(invalid.issue, .attributesInvalid)
-    XCTAssertEqual(keychain.copies, 67)
+    XCTAssertEqual(keychain.copies, 63)
     for context in keychain.contexts {
       var error: NSError?
       XCTAssertFalse(context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error))
@@ -2356,7 +2393,7 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(observed.issue, issue)
     }
     // An empty result proves all three fixed identities are absent.
-    XCTAssertEqual(keychain.copies, 12)
+    XCTAssertEqual(keychain.copies, 24)
     XCTAssertEqual(Set(IOSVaultInventory.empty.wire.keys), ["version", "state"])
   }
 
@@ -2514,7 +2551,7 @@ final class VaultTests: XCTestCase {
       let reopened = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
       onMain { reopened.didBecomeActive() }
       create(reopened, expected: .alreadyExists)
-      XCTAssertEqual(keychain.additionMetadata.count, afterWrite ? 1 : 2)
+      XCTAssertEqual(keychain.additionMetadata.count, 1)
       if !afterWrite { XCTAssertNil(export(reopened, expected: .custodyMissing)) }
     }
   }
@@ -2736,13 +2773,13 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(finishes, 1)
     XCTAssertFalse(coordinator.hasCleanupFault)
     XCTAssertFalse(coordinator.isBusy)
-    XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
+    XCTAssertEqual(export(coordinator), currentAccountExportFixture())
   }
 
   func testNativeAddressStatusOneDoesNotClassifyValidCustodyAsCorrupt() {
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
     onMain { coordinator.didBecomeActive() }; create(coordinator)
-    XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
+    XCTAssertEqual(export(coordinator), currentAccountExportFixture())
     let address = Array((receiveCases()[1]["address"] as! String).utf8)
     address.withUnsafeBufferPointer { candidate in
       var result = SealAddressVerificationResult()
@@ -2789,7 +2826,7 @@ final class VaultTests: XCTestCase {
     let done = expectation(description: "delivered when active")
     onMain {
       coordinator.exportAccount { result in
-        XCTAssertEqual((try? result.get())?.withBytes { Data(buffer: $0) }, self.fixture("account-export", "cbor"))
+        XCTAssertEqual((try? result.get())?.withBytes { Data(buffer: $0) }, self.currentAccountExportFixture())
         exports += 1
         done.fulfill()
       }
@@ -2833,7 +2870,7 @@ final class VaultTests: XCTestCase {
     keychain.onCopy = nil
     resume.signal()
     awaitCleanup(coordinator)
-    XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
+    XCTAssertEqual(export(coordinator), currentAccountExportFixture())
     XCTAssertEqual(cancelled, 1)
   }
 
@@ -3418,7 +3455,7 @@ final class VaultTests: XCTestCase {
     }
     if let failure { throw failure }
     wait(for: [done], timeout: 8)
-    XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
+    XCTAssertEqual(export(coordinator), currentAccountExportFixture())
     let signed = expectation(description: "restored native vault signs original PCZT")
     let reviewed = reviewedSigningOperation()
     onMain { coordinator.finishSigning(binding: reviewed.binding, deadline: reviewed.deadline) { result in
@@ -3536,7 +3573,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.resets, 1)
     XCTAssertFalse(coordinator.hasCleanupFault)
     create(coordinator)
-    XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
+    XCTAssertEqual(export(coordinator), currentAccountExportFixture())
   }
 
   func testBackgroundDuringPendingCleanupCannotStartAnUnacknowledgedSecondReset() {
@@ -4515,6 +4552,17 @@ final class VaultTests: XCTestCase {
     return try! Data(contentsOf: bundle.url(forResource: name, withExtension: ext)!)
   }
 
+  /// Keep the checked-in account fixture as the frozen capability-3 wire used
+  /// by legacy request vectors. A fresh platform export advertises the added
+  /// shared-spend bit without changing the protected vault record.
+  private func currentAccountExportFixture() -> Data {
+    var value = fixture("account-export", "cbor")
+    let capabilityIndex = value.count - 35
+    XCTAssertEqual(value[capabilityIndex], 3)
+    value[capabilityIndex] = 7
+    return value
+  }
+
   private func nativeJSON(_ object: [String: Any]) -> [String: Any] {
     let data = try! JSONSerialization.data(withJSONObject: object)
     return data.withUnsafeBytes {
@@ -4834,13 +4882,16 @@ extension VaultTests {
     let staged = h.inventory()
     XCTAssertEqual(staged.state, .adoptionRequired)
     XCTAssertFalse(staged.recoveryEligible)
-    // The testnet build cannot adopt the unbound record and never sees it empty.
-    let testnet = IOSFileVaultExpectations(testDirectory: h.directory, testProtection: h.protection, network: .testnet)
-    let foreign = IOSVaultInventory.observe(keychain: h.keychain, expectations: testnet, network: .testnet)
+    // A testnet build cannot adopt the otherwise exact unbound record and
+    // never sees it empty. Use a clean legacy-only inventory; the staged
+    // Mainnet item above is deliberately an unexpected extra on Testnet.
+    let testnetHarness = try AdoptionHarness(network: .testnet)
+    defer { testnetHarness.cleanup() }
+    let foreign = testnetHarness.inventory()
     XCTAssertEqual(foreign.state, .networkMismatch)
     XCTAssertEqual(foreign.issue, .legacyNotAdoptable)
     XCTAssertTrue(foreign.recoveryEligible)
-    XCTAssertThrowsError(try testnet.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .networkMismatch) }
+    XCTAssertThrowsError(try testnetHarness.marker.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .networkMismatch) }
     XCTAssertThrowsError(try h.marker.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .adoptionRequired) }
     // Any altered legacy attribute is inconsistent, not adoptable.
     var altered = NetworkAdoptionFixture.attributes(.legacy)
@@ -5021,7 +5072,7 @@ extension VaultTests {
     XCTAssertTrue(h.keychain.reads[0].context === h.keychain.reads[1].context)
     XCTAssertEqual(h.keychain.reads[0].reason, NetworkAdoptionFixture.reason)
     // The old item is removed only after the commit and the verified readback.
-    XCTAssertEqual(h.keychain.events, ["read:\(legacyKey)", "delete:\(boundKey)", "add:\(boundKey)",
+    XCTAssertEqual(h.keychain.events, ["read:\(legacyKey)", "add:\(boundKey)",
                                        "read:\(boundKey)", "delete:\(legacyKey)"])
     XCTAssertEqual(h.sessions.adoptions, 1); XCTAssertEqual(h.sessions.verifications, 1)
     XCTAssertEqual(h.sessions.retirements, 1); XCTAssertFalse(h.sessions.isActive)
