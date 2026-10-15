@@ -11,6 +11,7 @@ import re
 import runpy
 import secrets
 import shlex
+import shutil
 import stat
 import subprocess
 import sys
@@ -972,6 +973,7 @@ class SharedSpendRun:
             "app/android/app/build.gradle.kts", "fixtures/native-vault/request.cbor",
             "fixtures/native-vault/request-frames.json",
             "scripts/two-app-android-signer-e2e.py",
+            "scripts/verify-response-qr.py", "scripts/decode-qr-raster.swift",
         ))
         return {str(path.relative_to(ROOT)): digest(path) for path in sorted(set(paths))}
 
@@ -1057,6 +1059,13 @@ class SharedSpendRun:
                 matrices["version"] != 1 or not isinstance(matrices["frames"], list) or
                 not 1 <= len(matrices["frames"]) <= 12):
             raise RuntimeError("Invalid native response matrix evidence")
+        frames = matrices["frames"]
+        for index, frame in enumerate(frames):
+            if (not isinstance(frame, dict) or
+                    set(frame) != {"index", "count", "size", "modules"} or
+                    type(frame["index"]) is not int or type(frame["count"]) is not int or
+                    frame["index"] != index or frame["count"] != len(frames)):
+                raise RuntimeError("Invalid native response matrix geometry")
         return SharedSpendRun.hex_bytes(evidence["responseHex"], "response", 1536), matrices
 
     def execute(self):
@@ -1103,8 +1112,6 @@ class SharedSpendRun:
         evidence_path.write_text(json.dumps(evidence, indent=2) + "\n")
         response_path = self.output / "shared-spend-response.cbor"
         response_path.write_bytes(response)
-        matrices_path = self.output / "decoded-frames.json"
-        matrices_path.write_text(json.dumps(matrices, sort_keys=True) + "\n")
         self.run("verify-shared-response", [
             "cargo", "run", "--locked", "-p", "seal-test-host", "--",
             "verify-vault-shared-response", response_path,
@@ -1116,9 +1123,20 @@ class SharedSpendRun:
         ], timeout=180)
         if json.loads((qr / "expected-matrices.json").read_text()) != matrices:
             raise RuntimeError("Displayed Android QR matrices differ from the canonical response")
+        rendered = self.output / "native-response-matrices"
+        rendered.mkdir()
+        shutil.copyfile(qr / "frames.json", rendered / "frames.json")
+        raster = runpy.run_path(str(ROOT / "scripts/verify-response-qr.py"))["raster"]
+        for index, frame in enumerate(matrices["frames"]):
+            geometry = {"size": frame["size"], "modules": frame["modules"]}
+            (rendered / f"frame-{index:03}.pgm").write_bytes(raster(geometry))
+        self.run("decode-native-response-matrices", [
+            "swift", ROOT / "scripts/decode-qr-raster.swift", rendered,
+        ], timeout=180)
+        decoded_frames = rendered / "decoded-frames.json"
         self.run("verify-shared-response-frames", [
             "cargo", "run", "--locked", "-p", "seal-test-host", "--",
-            "verify-shared-response-frames", matrices_path, response_path,
+            "verify-shared-response-frames", decoded_frames, response_path,
         ], timeout=180)
         if self.source_identity() != source or subprocess.check_output(
                 ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() != head:
@@ -1127,12 +1145,13 @@ class SharedSpendRun:
             status="pass", head=head, sourceHashes=source,
             appSha256=digest(app_apk), testApkSha256=digest(test_apk),
             evidenceSha256=digest(evidence_path), responseSha256=digest(response_path),
+            decodedFramesSha256=digest(decoded_frames),
             verified=[
                 "three native owners cover denial, background cancellation, and success",
                 "camera stop acknowledgement precedes every review authentication",
                 "schema-2 review and seven identities equal the frozen public fixture",
                 "assistive activation performs a fresh protected finish read",
-                "canonical response bytes and all QR matrices pass host verification",
+                "actual native QR matrices rasterize, Vision-decode, and reassemble to the host-verified canonical response",
             ],
         )
         self.save()
