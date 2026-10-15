@@ -325,6 +325,8 @@ class E2EMainActivity : MainActivity() {
             override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
             override fun networkStatus(payload: ByteArray) = NativeBridge.vaultNetworkStatus(payload)
             override fun export(payload: ByteArray) = NativeBridge.vaultExport(payload)
+            override fun exportPairingContext(payload: ByteArray) =
+                NativeBridge.vaultExportPairingContext(payload)
             override fun beginReviewScan(payload: ByteArray) = NativeBridge.vaultBeginReviewScan(payload)
             override fun beginMultipleRecipientReviewScan(payload: ByteArray) =
                 NativeBridge.vaultBeginMultipleRecipientReviewScan(payload)
@@ -374,6 +376,8 @@ class E2EMainActivity : MainActivity() {
                 signedFixtureResponse = response.copyOf()
                 return NativeBridge.renderNativeResponse(lease, response)
             }
+            override fun renderPairingContext(pairing: ByteArray) =
+                NativeBridge.vaultRenderPairingContext(pairing)
             override fun abortSigning(lease: ByteArray, reason: Int) = NativeBridge.abortNativeOperation(lease, reason)
             override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
