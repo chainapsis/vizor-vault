@@ -177,26 +177,6 @@ class SpendReviewBody extends StatelessWidget {
                   ],
               ],
             ),
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              title: const Text('Technical bindings'),
-              children: [
-                _Fact(
-                  label: 'Transaction version',
-                  value: '${review.transactionVersion}',
-                ),
-                _Fact(
-                  label: 'Consensus branch',
-                  value: '${review.consensusBranchId}',
-                ),
-                const Text('Request digest'),
-                HazeChunkedValue(_hex(review.requestDigest)),
-                const Text('Effect hash'),
-                HazeChunkedValue(_hex(review.effectHash)),
-                const Text('Shielded sighash'),
-                HazeChunkedValue(_hex(review.shieldedSighash)),
-              ],
-            ),
           ],
         ),
       ],
@@ -392,6 +372,3 @@ String _networkLabel(SpendNetwork network) => switch (network) {
   SpendNetwork.mainnet => 'Zcash mainnet',
   SpendNetwork.testnet => 'Zcash testnet',
 };
-
-String _hex(List<int> bytes) =>
-    bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();

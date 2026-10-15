@@ -42,6 +42,36 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
 
+  testWidgets('review keeps diagnostic identities out of product copy', (
+    tester,
+  ) async {
+    final review = spendReviewFixture('ordinary');
+    await tester.pumpWidget(frame(review));
+    for (final label in [
+      'Technical bindings',
+      'Transaction version',
+      'Consensus branch',
+      'Request digest',
+      'Review hash',
+      'Effect hash',
+      'Shielded sighash',
+    ]) {
+      expect(find.text(label), findsNothing);
+    }
+    String hex(List<int> bytes) =>
+        bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+    final visibleValues = tester.widgetList<HazeChunkedValue>(
+      find.byType(HazeChunkedValue),
+    ).map((widget) => widget.value);
+    for (final identity in [
+      review.requestDigest,
+      review.effectHash,
+      review.shieldedSighash,
+    ]) {
+      expect(visibleValues, isNot(contains(hex(identity))));
+    }
+  });
+
   testWidgets('local alias supplements the fixed signing account only', (
     tester,
   ) async {
