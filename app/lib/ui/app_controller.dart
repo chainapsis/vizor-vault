@@ -1270,9 +1270,13 @@ class AppController extends ChangeNotifier {
         return;
       }
     }
-    stage = _retirementOrigin;
+    final returnsToShell = _retirementOrigin == AppStage.shell;
+    stage = returnsToShell ? AppStage.loading : _retirementOrigin;
     _blockAfterCleanup();
     notifyListeners();
+    if (returnsToShell && stage == AppStage.loading) {
+      await _refreshSessionInventory();
+    }
   }
 
   void openRecoveryGuide({RecoveryTopic topic = RecoveryTopic.deviceFault}) {

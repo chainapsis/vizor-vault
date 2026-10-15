@@ -279,6 +279,52 @@ void main() {
     expect(rig.app.retirementMessage, contains('Removal cancelled.'));
   });
 
+  test(
+    'returning from cancelled removal refreshes entry before Security',
+    () async {
+      rig.app.section = AppSection.security;
+      rig.app.openRetirement();
+      await rig.app.launchRetirement();
+      rig.app.onLifecycle(AppLifecycleState.paused);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      final inspected = Completer<VaultInventory>();
+      rig.vault.onInspect = () => inspected.future;
+      final closing = rig.app.closeRetirement();
+      await settle();
+      expect(rig.vault.authenticatedInspections, 2);
+      expect(rig.app.hasLockedVault, isFalse);
+      expect(rig.app.stage, AppStage.storageBlocked);
+      inspected.complete(
+        VaultInventory.fromNative({
+          'version': 1,
+          'state': 'locked',
+          'profile': 'android-strongbox',
+        }),
+      );
+      await closing;
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.section, AppSection.security);
+      expect(rig.app.hasLockedVault, isTrue);
+      expect(rig.app.canOpenRetirement, isTrue);
+    },
+  );
+
+  test(
+    'cancelled entry after removal cannot expose a half-locked shell',
+    () async {
+      rig.app.openRetirement();
+      await rig.app.launchRetirement();
+      rig.app.onLifecycle(AppLifecycleState.paused);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      rig.vault.onInspect = () =>
+          Future.error(const NativeFailure('vault_cancelled'));
+      await rig.app.closeRetirement();
+      expect(rig.app.stage, AppStage.storageBlocked);
+      expect(rig.app.storageProblem.title, 'Vault locked');
+      expect(rig.app.hasLockedVault, isFalse);
+    },
+  );
+
   test('background preserves native commitment and resume reconciles a missing reply before proof', () async {
     final launch = Completer<RetirementStatus>();
     rig.retirement.onLaunch = (_) => launch.future;
