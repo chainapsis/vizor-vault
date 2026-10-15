@@ -92,6 +92,14 @@ final class SharedSpendTests: XCTestCase {
     SealSpendPhaseResult(status: 0, phase: value, remaining_ms: remainingMs)
   }
 
+  private func token(_ seed: UInt8 = 9) -> SealNativeToken {
+    var value = SealNativeToken()
+    _ = withUnsafeMutableBytes(of: &value) {
+      $0.initializeMemory(as: UInt8.self, repeating: seed)
+    }
+    return value
+  }
+
   func testBindingRequiresAllSevenExactFieldsAndErasesSource() {
     var native = SealSpendBinding()
     withUnsafeMutableBytes(of: &native) { bytes in
@@ -335,5 +343,155 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertFalse(events.contains { $0["phase"] as? String == "revoked" })
       coordinator.acknowledgeConcealed(id: id, displayId: nil) { _ = try? $0.get() }
     }
+  }
+
+  func testCancellationCompletesDelayedReviewOnceAndClosesLateReview() {
+    onMain {
+      let gate = IOSVaultStorageGate()
+      var nativePhase: UInt32 = 1
+      var reviewCallback: ((Result<IOSSharedSpendReview, IOSVaultFailure>) -> Void)?
+      let coordinator = IOSSharedSpendCoordinator(
+        inspectPhase: { _ in self.phase(nativePhase) }, foreground: { true },
+        review: { _, _, _, completion in reviewCallback = completion },
+        finish: { _, _, _, _ in XCTFail("finish is outside this test") },
+        render: { _, _, _, _, _, _ in XCTFail("render is outside this test") },
+        abortHandle: { _ in 0 }, abortLease: { _ in 0 }, clearCamera: { _ in },
+        event: { _ in }
+      )
+      let id = String(repeating: "e", count: 64)
+      let adopted = try! coordinator.adopt(
+        id: id, begin: scan(), storageOwner: try! gate.reserveOwner()
+      ).get()
+      nativePhase = 2
+      _ = coordinator.acceptFrame(scan(), handle: adopted.handle)
+      nativePhase = 3
+      XCTAssertTrue(coordinator.cameraStopped(handle: adopted.handle, nativeStatus: 0) { true })
+      var outcomes: [Result<Void, IOSVaultFailure>] = []
+      coordinator.acknowledgeHidden(id: id) { outcomes.append($0) }
+      XCTAssertNotNil(reviewCallback)
+
+      XCTAssertTrue(coordinator.cancel(id: id))
+      XCTAssertEqual(outcomes.count, 1)
+      XCTAssertEqual(outcomes.first?.failure, .cancelled)
+
+      let lateBinding = binding(seed: 21)
+      let lateReview = review(lateBinding)
+      reviewCallback?(.success(lateReview))
+      XCTAssertEqual(outcomes.count, 1)
+      XCTAssertNil(lateBinding.dictionary())
+      coordinator.acknowledgeConcealed(id: id, displayId: nil) { _ = try? $0.get() }
+      XCTAssertFalse(coordinator.hasOwner)
+    }
+  }
+
+  func testCancellationCompletesDelayedFinishOnceAndAbortsLateLease() {
+    onMain {
+      let gate = IOSVaultStorageGate()
+      var nativePhase: UInt32 = 1
+      var acceptedBinding: IOSSharedSpendBinding?
+      var finishCallback: ((Result<(SealNativeToken, IOSSharedSpendCanonicalResponse), IOSVaultFailure>) -> Void)?
+      var abortedLeases = 0
+      let coordinator = IOSSharedSpendCoordinator(
+        inspectPhase: { _ in self.phase(nativePhase) }, foreground: { true },
+        review: { _, _, _, completion in
+          let value = self.binding()
+          acceptedBinding = value
+          nativePhase = 5
+          completion(.success(self.review(value)))
+        },
+        finish: { _, _, _, completion in finishCallback = completion },
+        render: { _, _, _, _, _, _ in XCTFail("render is outside this test") },
+        abortHandle: { _ in 0 },
+        abortLease: { _ in abortedLeases += 1; return 0 },
+        clearCamera: { _ in }, event: { _ in }
+      )
+      let id = String(repeating: "f", count: 64)
+      let adopted = try! coordinator.adopt(
+        id: id, begin: scan(), storageOwner: try! gate.reserveOwner()
+      ).get()
+      nativePhase = 2
+      _ = coordinator.acceptFrame(scan(), handle: adopted.handle)
+      nativePhase = 3
+      XCTAssertTrue(coordinator.cameraStopped(handle: adopted.handle, nativeStatus: 0) { true })
+      coordinator.acknowledgeHidden(id: id) { _ = try? $0.get() }
+      var outcomes: [Result<[String: Any], IOSVaultFailure>] = []
+      coordinator.finish(id: id, binding: acceptedBinding!.dictionary()!) { outcomes.append($0) }
+      XCTAssertNotNil(finishCallback)
+
+      XCTAssertTrue(coordinator.cancel(id: id))
+      XCTAssertEqual(outcomes.count, 1)
+      XCTAssertEqual(outcomes.first?.failure, .cancelled)
+
+      let allocation = seal_vault_dictionary().response
+      let response = IOSSharedSpendCanonicalResponse(
+        SealNativeFinishResult(status: 0, response: allocation)
+      )
+      finishCallback?(.success((token(41), response)))
+      XCTAssertEqual(outcomes.count, 1)
+      XCTAssertEqual(abortedLeases, 1)
+      XCTAssertNil(response.withBytes { $0.count })
+      coordinator.acknowledgeConcealed(id: id, displayId: nil) { _ = try? $0.get() }
+      XCTAssertFalse(coordinator.hasOwner)
+    }
+  }
+
+  func testCancellationCompletesDelayedRenderOnceAndErasesLateFrames() {
+    onMain {
+      let gate = IOSVaultStorageGate()
+      var nativePhase: UInt32 = 1
+      var acceptedBinding: IOSSharedSpendBinding?
+      var renderCallback: ((Result<IOSSharedSpendFrames, IOSVaultFailure>) -> Void)?
+      var abortedLeases = 0
+      let coordinator = IOSSharedSpendCoordinator(
+        inspectPhase: { _ in self.phase(nativePhase) }, foreground: { true },
+        review: { _, _, _, completion in
+          let value = self.binding()
+          acceptedBinding = value
+          nativePhase = 5
+          completion(.success(self.review(value)))
+        },
+        finish: { _, _, _, completion in
+          nativePhase = 8
+          completion(.success((self.token(61), IOSSharedSpendCanonicalResponse(
+            SealNativeFinishResult(status: 0, response: SealMobileBuffer(data: nil, len: 0))
+          ))))
+        },
+        render: { _, _, _, _, _, completion in renderCallback = completion },
+        abortHandle: { _ in 0 },
+        abortLease: { _ in abortedLeases += 1; return 0 },
+        clearCamera: { _ in }, event: { _ in }
+      )
+      let id = String(repeating: "1", count: 64)
+      let adopted = try! coordinator.adopt(
+        id: id, begin: scan(), storageOwner: try! gate.reserveOwner()
+      ).get()
+      nativePhase = 2
+      _ = coordinator.acceptFrame(scan(), handle: adopted.handle)
+      nativePhase = 3
+      XCTAssertTrue(coordinator.cameraStopped(handle: adopted.handle, nativeStatus: 0) { true })
+      coordinator.acknowledgeHidden(id: id) { _ = try? $0.get() }
+      var outcomes: [Result<[String: Any], IOSVaultFailure>] = []
+      coordinator.finish(id: id, binding: acceptedBinding!.dictionary()!) { outcomes.append($0) }
+      XCTAssertNotNil(renderCallback)
+      let lateFrames = frames(acceptedBinding!)!
+
+      XCTAssertTrue(coordinator.cancel(id: id))
+      XCTAssertEqual(outcomes.count, 1)
+      XCTAssertEqual(outcomes.first?.failure, .cancelled)
+      XCTAssertEqual(abortedLeases, 1)
+
+      renderCallback?(.success(lateFrames))
+      XCTAssertEqual(outcomes.count, 1)
+      XCTAssertNil(lateFrames.frame(at: 0)?.string())
+      coordinator.acknowledgeConcealed(id: id, displayId: nil) { _ = try? $0.get() }
+      XCTAssertFalse(coordinator.hasOwner)
+    }
+  }
+}
+
+private extension Result {
+  var failure: Failure? {
+    guard case .failure(let failure) = self else { return nil }
+    return failure
   }
 }

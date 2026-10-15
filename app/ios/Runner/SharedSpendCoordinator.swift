@@ -369,6 +369,7 @@ final class IOSSharedSpendFrames {
   }
 
   var count: Int { frames.count }
+  func close() { frames.forEach { $0.close() } }
   func frame(at index: Int) -> IOSSharedSpendFrame? {
     frames.indices.contains(index) ? frames[index] : nil
   }
@@ -418,6 +419,8 @@ final class IOSSharedSpendCoordinator {
     var frames: IOSSharedSpendFrames?
     var displayId: String?
     var responseLease: SealNativeToken?
+    var reviewCompletion: ((Result<Void, IOSVaultFailure>) -> Void)?
+    var finishCompletion: ((Result<[String: Any], IOSVaultFailure>) -> Void)?
     var cleanup: Result<Void, IOSVaultFailure>?
     var waiters: [(Result<Bool, IOSVaultFailure>) -> Void] = []
     init(id: String, handle: SealNativeToken, handleHex: String,
@@ -589,30 +592,33 @@ final class IOSSharedSpendCoordinator {
     current.deadline = deadline(remainingMs)
     current.phase = .reviewing
     current.timer?.cancel()
+    current.reviewCompletion = completion
     reviewProtected(current.handle, current.deadline, current.storageOwner) { result in
       guard self.operation === current, current.phase == .reviewing else {
         if case .success(let review) = result { review.close() }
         return
       }
       switch result {
-      case .failure(let failure): self.retire(current, failure); completion(.failure(failure))
+      case .failure(let failure): self.retire(current, failure)
       case .success(let review):
         guard review.binding.handleHex() == current.handleHex,
               let payload = review.channelResult() else {
-          self.retire(current, .native); completion(.failure(.native)); return
+          self.retire(current, .native); return
         }
         let remainingMs: UInt32
         switch self.phase(current.handle, expected: 5) {
         case .success(let value): remainingMs = value
         case .failure(let failure):
-          self.retire(current, failure); completion(.failure(failure)); return
+          self.retire(current, failure); return
         }
         current.review = review
         current.deadline = self.deadline(remainingMs)
         self.schedule(current, token: current.handle, expected: 5, remainingMs: remainingMs)
         var result = payload; result["remainingMs"] = remainingMs
         self.event(self.envelope(current, phase: "review", result: result))
-        completion(.success(()))
+        let callback = current.reviewCompletion
+        current.reviewCompletion = nil
+        callback?(.success(()))
       }
     }
   }
@@ -633,6 +639,7 @@ final class IOSSharedSpendCoordinator {
     }
     current.phase = .authorizing
     current.timer?.cancel()
+    current.finishCompletion = completion
     finishProtected(review.binding, current.deadline, current.storageOwner) { result in
       guard self.operation === current, current.phase == .authorizing else {
         if case .success(let (lease, response)) = result {
@@ -644,37 +651,42 @@ final class IOSSharedSpendCoordinator {
         return
       }
       switch result {
-      case .failure(let failure): self.retire(current, failure); completion(.failure(failure))
+      case .failure(let failure): self.retire(current, failure)
       case .success(let (lease, response)):
         let remainingMs: UInt32
         switch self.phase(lease, expected: 8) {
         case .success(let value): remainingMs = value
         case .failure(let failure):
-          response.close(); self.retire(current, failure); completion(.failure(failure)); return
+          response.close(); self.retire(current, failure); return
         }
         current.responseLease = lease
         current.deadline = self.deadline(remainingMs)
         self.render(lease, response, review.binding, current.deadline, current.storageOwner) { rendered in
           response.close()
-          guard self.operation === current, current.phase == .authorizing else { return }
+          guard self.operation === current, current.phase == .authorizing else {
+            if case .success(let frames) = rendered { frames.close() }
+            return
+          }
           switch rendered {
-          case .failure(let failure): self.retire(current, failure); completion(.failure(failure))
+          case .failure(let failure): self.retire(current, failure)
           case .success(let frames):
             let remainingMs: UInt32
             switch self.phase(lease, expected: 8) {
             case .success(let value): remainingMs = value
             case .failure(let failure):
-              self.retire(current, failure); completion(.failure(failure)); return
+              frames.close(); self.retire(current, failure); return
             }
             guard let displayId = self.makeDisplayId(), IOSSharedSpendBinding.isDigest(displayId) else {
-              self.retire(current, .native); completion(.failure(.native)); return
+              frames.close(); self.retire(current, .native); return
             }
             current.frames = frames
             current.displayId = displayId
             current.phase = .responded
             current.deadline = self.deadline(remainingMs)
             self.schedule(current, token: lease, expected: 8, remainingMs: remainingMs)
-            completion(.success([
+            let callback = current.finishCompletion
+            current.finishCompletion = nil
+            callback?(.success([
               "version": 1, "id": current.id, "phase": "response",
               "displayId": displayId, "frameCount": frames.count,
               "remainingMs": remainingMs,
@@ -783,6 +795,10 @@ final class IOSSharedSpendCoordinator {
     guard operation === current, current.phase != .retiring else { return }
     current.phase = .retiring
     current.timer?.cancel()
+    let reviewCompletion = current.reviewCompletion
+    current.reviewCompletion = nil
+    let finishCompletion = current.finishCompletion
+    current.finishCompletion = nil
     clearCamera(current.handleHex)
     if let displayId = current.displayId { concealDisplay(displayId) }
     if failure == .cancelled {
@@ -806,6 +822,8 @@ final class IOSSharedSpendCoordinator {
       current.cleanup = self.hasCleanupFault ? .failure(.storage) : .success(())
       self.finishRetirement(current)
     }
+    reviewCompletion?(.failure(failure))
+    finishCompletion?(.failure(failure))
   }
 
   private func sharedErrorCode(_ failure: IOSVaultFailure) -> String {
