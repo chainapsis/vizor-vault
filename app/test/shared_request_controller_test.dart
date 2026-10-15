@@ -6,11 +6,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/camera_service.dart';
+import 'package:seal/data/custody_fault.dart';
 import 'package:seal/data/native_service.dart';
 import 'package:seal/data/shared_spend_service.dart';
 import 'package:seal/data/spend_review.dart';
 import 'package:seal/ui/request_controller.dart';
 import 'package:seal/ui/shared_request_controller.dart';
+
+import 'support/shared_spend_fixture_service.dart';
 
 const _channel = MethodChannel('com.chainapsis.seal/native');
 const _codec = StandardMethodCodec();
@@ -21,9 +24,9 @@ const _display =
 const _foreign =
     'cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd';
 
-final _review = jsonDecode(
-  File('test/fixtures/spend_v2_review.json').readAsStringSync(),
-) as Map<String, dynamic>;
+final _review =
+    jsonDecode(File('test/fixtures/spend_v2_review.json').readAsStringSync())
+        as Map<String, dynamic>;
 
 final class _AllowedCamera implements CameraService {
   @override
@@ -211,13 +214,41 @@ final class _Rig {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final rigs = <_Rig>[];
+  final fixtureControllers = <SharedRequestController>[];
+  final fixtureServices = <RecordingSharedSpendService>[];
 
   tearDown(() async {
     for (final rig in rigs.reversed) {
       await rig.dispose();
     }
     rigs.clear();
+    for (final controller in fixtureControllers.reversed) {
+      controller.dispose();
+    }
+    fixtureControllers.clear();
+    await Future<void>.delayed(Duration.zero);
+    for (final service in fixtureServices.reversed) {
+      await service.dispose();
+    }
+    fixtureServices.clear();
   });
+
+  Future<void> flush() async {
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+  }
+
+  (RecordingSharedSpendService, SharedRequestController) fixtureController() {
+    final service = RecordingSharedSpendService()..installChannel();
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: _AllowedCamera(),
+    );
+    fixtureServices.add(service);
+    fixtureControllers.add(controller);
+    return (service, controller);
+  }
 
   _Rig rig({
     _Clock? clock,
@@ -394,8 +425,8 @@ void main() {
       final concealment = Completer<void>();
       final value = rig(
         finishReply: finish,
-        onHiddenFrame: (count) =>
-            count == 2 ? concealment.future : Future<void>.value(),
+        onHiddenFrame:
+            (count) => count == 2 ? concealment.future : Future<void>.value(),
       );
       await value.controller.start();
       await value.scanReady();
@@ -534,6 +565,231 @@ void main() {
           'vault_storage',
         ),
       ),
+    );
+  });
+
+  test(
+    'typed start fault before cleanup ACK remains blocked after cleanup',
+    () async {
+      final (service, controller) = fixtureController();
+      final opening = Completer<SharedSpendScanSession>();
+      final acknowledgement = Completer<void>();
+      service.onStart = (_) => opening.future;
+      service.onAcknowledge = (_, _) => acknowledgement.future;
+
+      final starting = controller.start();
+      await flush();
+      final closing = controller.close();
+      opening.completeError(const CustodyFault.missing());
+      await flush();
+      expect(controller.phase, RequestPhase.closing);
+
+      acknowledgement.complete();
+      await Future.wait([starting, closing]);
+
+      expect(controller.phase, RequestPhase.blocked);
+      expect(controller.custodyFault?.kind, CustodyFaultKind.missing);
+      expect(controller.hasCleanupFault, isFalse);
+      expect(controller.message, SharedRequestController.walletAccessMessage);
+    },
+  );
+
+  test(
+    'typed start fault after cleanup ACK blocks until retirement invalidates it',
+    () async {
+      final (service, controller) = fixtureController();
+      final opening = Completer<SharedSpendScanSession>();
+      service.onStart = (_) => opening.future;
+
+      final starting = controller.start();
+      await flush();
+      await controller.close();
+      expect(controller.phase, RequestPhase.idle);
+
+      opening.completeError(const CustodyFault.corrupt());
+      await starting;
+
+      expect(controller.phase, RequestPhase.blocked);
+      expect(controller.custodyFault?.kind, CustodyFaultKind.corrupt);
+      expect(controller.message, SharedRequestController.walletAccessMessage);
+    },
+  );
+
+  test('a replacement generation ignores the old typed start fault', () async {
+    final (service, controller) = fixtureController();
+    final firstOpening = Completer<SharedSpendScanSession>();
+    var starts = 0;
+    service.onStart = (id) {
+      starts++;
+      return starts == 1 ? firstOpening.future : service.session(id);
+    };
+
+    final firstStart = controller.start();
+    await flush();
+    await controller.close();
+    await controller.start();
+    expect(controller.phase, RequestPhase.scanning);
+
+    firstOpening.completeError(const CustodyFault.missing());
+    await firstStart;
+
+    expect(controller.phase, RequestPhase.scanning);
+    expect(controller.custodyFault, isNull);
+    expect(controller.operationId, service.starts.last);
+  });
+
+  test(
+    'typed finish fault before cleanup ACK remains blocked after revocation',
+    () async {
+      final (service, controller) = fixtureController();
+      final finishing = Completer<SharedSpendResponse>();
+      final acknowledgement = Completer<void>();
+      service.onFinish = (_, _) => finishing.future;
+      service.onAcknowledge = (_, _) => acknowledgement.future;
+
+      await controller.start();
+      service.emitScanReady(controller.operationId!);
+      await flush();
+      service.emitReview(controller.operationId!);
+      final approval = controller.approve();
+      await flush();
+      service.emitRevoked(controller.operationId!);
+      finishing.completeError(const CustodyFault.missing());
+      await flush();
+      expect(controller.phase, RequestPhase.closing);
+
+      acknowledgement.complete();
+      await approval;
+      while (controller.hasOwner) {
+        await flush();
+      }
+
+      expect(controller.phase, RequestPhase.blocked);
+      expect(controller.custodyFault?.kind, CustodyFaultKind.missing);
+      expect(controller.hasCleanupFault, isFalse);
+    },
+  );
+
+  test(
+    'typed finish fault after cleanup ACK still blocks the retired generation',
+    () async {
+      final (service, controller) = fixtureController();
+      final finishing = Completer<SharedSpendResponse>();
+      service.onFinish = (_, _) => finishing.future;
+
+      await controller.start();
+      service.emitScanReady(controller.operationId!);
+      await flush();
+      service.emitReview(controller.operationId!);
+      final approval = controller.approve();
+      await flush();
+      service.emitRevoked(controller.operationId!);
+      await approval;
+      while (controller.hasOwner) {
+        await flush();
+      }
+      expect(controller.phase, RequestPhase.idle);
+
+      finishing.completeError(const CustodyFault.corrupt());
+      await flush();
+
+      expect(controller.phase, RequestPhase.blocked);
+      expect(controller.custodyFault?.kind, CustodyFaultKind.corrupt);
+      expect(controller.hasCleanupFault, isFalse);
+    },
+  );
+
+  test('generic late storage failure does not become custody', () async {
+    final (service, controller) = fixtureController();
+    final finishing = Completer<SharedSpendResponse>();
+    service.onFinish = (_, _) => finishing.future;
+
+    await controller.start();
+    service.emitScanReady(controller.operationId!);
+    await flush();
+    service.emitReview(controller.operationId!);
+    final approval = controller.approve();
+    await flush();
+    service.emitRevoked(controller.operationId!);
+    await approval;
+    while (controller.hasOwner) {
+      await flush();
+    }
+
+    finishing.completeError(const NativeFailure('storage'));
+    await flush();
+
+    expect(controller.phase, RequestPhase.blocked);
+    expect(controller.custodyFault, isNull);
+    expect(controller.hasCleanupFault, isTrue);
+    expect(controller.message, SharedRequestController.cleanupMessage);
+  });
+
+  test('generic failures use stage-specific actionable copy', () async {
+    final (openingService, openingController) = fixtureController();
+    openingService.onStart = (_) async {
+      throw const NativeFailure('native');
+    };
+
+    await openingController.start();
+    expect(
+      openingController.message,
+      'The request could not be verified. Try scanning again.',
+    );
+
+    openingController.dispose();
+    fixtureControllers.remove(openingController);
+    await openingService.dispose();
+    fixtureServices.remove(openingService);
+
+    final (signingService, signingController) = fixtureController();
+    signingService.onFinish = (_, _) async {
+      throw const NativeFailure('native');
+    };
+    await signingController.start();
+    signingService.emitScanReady(signingController.operationId!);
+    await flush();
+    signingService.emitReview(signingController.operationId!);
+
+    await signingController.approve();
+
+    expect(
+      signingController.message,
+      'Signed response unavailable. Check Vizor before signing again.',
+    );
+  });
+
+  test('cancelled failures describe the stage that was cancelled', () async {
+    final (openingService, openingController) = fixtureController();
+    openingService.onStart = (_) async {
+      throw const NativeFailure('cancelled');
+    };
+
+    await openingController.start();
+    expect(
+      openingController.message,
+      'Authentication was cancelled. Start a new scan when you are ready.',
+    );
+
+    openingController.dispose();
+    fixtureControllers.remove(openingController);
+    await openingService.dispose();
+    fixtureServices.remove(openingService);
+
+    final (signingService, signingController) = fixtureController();
+    signingService.onFinish = (_, _) async {
+      throw const NativeFailure('denied');
+    };
+    await signingController.start();
+    signingService.emitScanReady(signingController.operationId!);
+    await flush();
+    signingService.emitReview(signingController.operationId!);
+
+    await signingController.approve();
+
+    expect(
+      signingController.message,
+      'Signing stopped. Scan a new request when you are ready.',
     );
   });
 }
