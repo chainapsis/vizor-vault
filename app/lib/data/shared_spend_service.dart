@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
+import 'custody_fault.dart';
 import 'native_service.dart';
 import 'native_spend_review.dart';
 import 'privacy_events.dart';
@@ -461,6 +462,8 @@ final class PlatformSharedSpendService implements SharedSpendService {
         arguments,
       );
     } on PlatformException catch (failure) {
+      final custody = CustodyFault.fromCode(failure.code);
+      if (custody != null) throw custody;
       final code = _platformErrorCode(failure.code);
       throw NativeFailure(code ?? 'shared_spend_unavailable');
     } catch (failure) {
@@ -524,7 +527,10 @@ SharedSpendError _error(String id, Object? value) {
   if (code is! String || !_stableErrorCodes.contains(code)) {
     throw const FormatException();
   }
-  return SharedSpendError._(id, NativeFailure(code));
+  return SharedSpendError._(
+    id,
+    CustodyFault.fromCode('vault_$code') ?? NativeFailure(code),
+  );
 }
 
 SharedSpendRevoked _revoked(String id, Object? value) {
@@ -538,7 +544,7 @@ void _throwMethodError(Object? value, String id) {
   if (event is! SharedSpendError || event.id != id) {
     throw const NativeFailure('invalid_shared_spend_response');
   }
-  throw NativeFailure(event.code);
+  throw event.failure;
 }
 
 Map<String, dynamic> _reply(Object? value, Set<String> keys, String code) {

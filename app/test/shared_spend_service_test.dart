@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/account_service.dart';
+import 'package:seal/data/custody_fault.dart';
 import 'package:seal/data/native_service.dart';
 import 'package:seal/data/shared_spend_service.dart';
 
@@ -257,6 +258,34 @@ void main() {
     );
   });
 
+  test('promotes only fixed custody error envelopes to typed faults', () async {
+    final service = PlatformSharedSpendService();
+    final binding = SharedSpendBinding.fromNative(_binding());
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'finishSharedSpend') {
+        return _event('error', {'code': 'custody_corrupt'});
+      }
+      throw StateError('Unexpected method');
+    });
+
+    await expectLater(
+      service.finish(_id, binding),
+      throwsA(
+        isA<CustodyFault>().having(
+          (fault) => fault.kind,
+          'kind',
+          CustodyFaultKind.corrupt,
+        ),
+      ),
+    );
+
+    final storage = SharedSpendEvent.fromNative(
+      _event('error', {'code': 'storage'}),
+    ) as SharedSpendError;
+    expect(storage.failure, isA<NativeFailure>());
+    expect(storage.failure, isNot(isA<CustodyFault>()));
+  });
+
   test(
     'multiplexes shared events without replacing privacy revocations',
     () async {
@@ -452,8 +481,6 @@ void main() {
         ('vault_unavailable', 'unavailable'),
         ('vault_missing', 'missing'),
         ('vault_corrupt', 'corrupt'),
-        ('vault_custody_missing', 'custody_missing'),
-        ('vault_custody_corrupt', 'custody_corrupt'),
         ('vault_adoption_required', 'adoption_required'),
         ('vault_adoption_incomplete', 'adoption_incomplete'),
         ('vault_adoption_uncertain', 'adoption_uncertain'),
@@ -471,6 +498,25 @@ void main() {
           ),
         );
         await expectLater(service.start(_id), _failure(expected));
+      }
+
+      for (final (native, kind) in const [
+        ('vault_custody_missing', CustodyFaultKind.missing),
+        ('vault_custody_corrupt', CustodyFaultKind.corrupt),
+      ]) {
+        messenger.setMockMethodCallHandler(
+          channel,
+          (_) => throw PlatformException(
+            code: native,
+            message: 'private provider detail must not cross the adapter',
+          ),
+        );
+        await expectLater(
+          service.start(_id),
+          throwsA(
+            isA<CustodyFault>().having((fault) => fault.kind, 'kind', kind),
+          ),
+        );
       }
 
       for (final unknown in ['invalid_argument', 'vault_provider_detail']) {
