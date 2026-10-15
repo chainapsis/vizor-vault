@@ -144,6 +144,10 @@ class AndroidNativeCorpusEvidenceTest(unittest.TestCase):
             "if (nativeProducerProfile == null && nativeCorpusCase == null)",
             instrumentation,
         )
+        self.assertIn(
+            "project.delete(e2eNativeCorpusQr.get().dir(case))",
+            gradle,
+        )
 
     def test_accepts_self_payment_and_disclosed_internal_output(self):
         evidence, expected, response = fixture()

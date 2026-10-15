@@ -242,6 +242,9 @@ val generateE2eNativeCorpusQr = nativeCorpusCases.map { case ->
         part.replaceFirstChar(Char::uppercaseChar)
     }) {
         workingDir = rootProject.file("../..")
+        doFirst {
+            project.delete(e2eNativeCorpusQr.get().dir(case))
+        }
         commandLine(
             "cargo", "run", "--locked", "-p", "seal-test-host", "--",
             "native-corpus-request-qr-fixture", case,
