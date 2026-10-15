@@ -149,7 +149,8 @@ class StorageScreen extends StatelessWidget {
         controller.stage == AppStage.loading || controller.inventoryBusy;
     final problem = controller.storageProblem;
     final authenticationRequired =
-        problem.kind == VaultProblemKind.authenticationRequired;
+        problem.kind == VaultProblemKind.authenticationRequired ||
+        problem.kind == VaultProblemKind.authenticationUnavailable;
     return Scaffold(
       body: SafeArea(
         child: HazePage(
@@ -169,13 +170,19 @@ class StorageScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 24),
                   Text(
-                    loading ? 'Checking vault storage' : problem.title,
+                    loading
+                        ? (authenticationRequired
+                              ? 'Unlocking vault'
+                              : 'Opening Vizor Vault')
+                        : problem.title,
                     style: Theme.of(context).textTheme.headlineSmall,
                   ),
                   const SizedBox(height: 12),
                   Text(
                     loading
-                        ? 'Inspecting this phone’s stored vault metadata.'
+                        ? (authenticationRequired
+                              ? 'Use the system prompt to unlock this vault.'
+                              : 'Checking local vault availability.')
                         : problem.description,
                     style: Theme.of(context).textTheme.bodyLarge,
                   ),

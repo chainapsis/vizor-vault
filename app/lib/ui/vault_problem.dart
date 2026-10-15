@@ -3,6 +3,7 @@ import '../data/vault_service.dart';
 
 enum VaultProblemKind {
   authenticationRequired,
+  authenticationUnavailable,
   networkMismatch,
   unavailable,
   missing,
@@ -35,6 +36,7 @@ class VaultProblem {
   String get title => switch (kind) {
     VaultProblemKind.networkMismatch => 'Signing network mismatch',
     VaultProblemKind.authenticationRequired => 'Vault locked',
+    VaultProblemKind.authenticationUnavailable => "Can't unlock vault",
     VaultProblemKind.unavailable => 'Storage could not be checked',
     VaultProblemKind.missing => 'Protected storage is missing',
     VaultProblemKind.corrupt => 'Vault data could not be validated',
@@ -45,7 +47,9 @@ class VaultProblem {
   };
 
   String get description =>
-      inspectionCode == null || kind == VaultProblemKind.authenticationRequired
+      inspectionCode == null ||
+          kind == VaultProblemKind.authenticationRequired ||
+          kind == VaultProblemKind.authenticationUnavailable
       ? _description
       : '$_description\n\nStorage inspection code: ${inspectionCode!.wireId}.';
 
@@ -53,6 +57,7 @@ class VaultProblem {
     VaultProblemKind.networkMismatch => 'This app and its native signing library use different networks. Install a matching build before continuing.',
     VaultProblemKind.authenticationRequired =>
       'Use device biometrics or your device passcode to open your vault.',
+    VaultProblemKind.authenticationUnavailable => 'Unlock this phone with its device passcode, then try again. If this keeps happening, review recovery help before changing security settings.',
     VaultProblemKind.unavailable => 'Return to this app and inspect storage again. This check does not access recovery words or sign a transaction.',
     VaultProblemKind.missing => 'The protected vault needed by this app could not be found. Keep your recovery backup. Do not overwrite storage or reinstall the app to repair it.',
     VaultProblemKind.corrupt =>

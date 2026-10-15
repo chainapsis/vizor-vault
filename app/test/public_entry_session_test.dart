@@ -83,6 +83,36 @@ void main() {
         },
       );
 
+      test('unavailable authentication offers a safe retry', () async {
+        vault.onInspect = () =>
+            Future.error(const NativeFailure('vault_unavailable'));
+        await app.refreshInventory();
+        expect(app.hasLockedVault, isFalse);
+        expect(app.requiresInventoryAuthentication, isTrue);
+        expect(app.storageProblem.title, "Can't unlock vault");
+        expect(app.storageProblem.description, contains('device passcode'));
+        expect(
+          app.storageProblem.description,
+          isNot(contains('inspection code')),
+        );
+        vault.onInspect = null;
+        await app.inspectStorage();
+        expect(app.hasLockedVault, isTrue);
+        expect(vault.authenticatedInspections, 2);
+      });
+
+      test(
+        'native storage failure retains storage recovery guidance',
+        () async {
+          vault.onInspect = () =>
+              Future.error(const NativeFailure('vault_storage'));
+          await app.refreshInventory();
+          expect(app.hasLockedVault, isFalse);
+          expect(app.storageProblem.title, 'Storage could not be checked');
+          expect(app.storageProblem.description, contains('APP-I03'));
+        },
+      );
+
       test('actual background covers Home and requires fresh entry', () async {
         await app.refreshInventory();
         app.onLifecycle(AppLifecycleState.paused);

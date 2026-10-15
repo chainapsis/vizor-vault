@@ -13,6 +13,51 @@ import 'support/design_capture.dart';
 void main() {
   setUpAll(loadCaptureFonts);
   for (final viewport in captureViewports) {
+    testWidgets('unavailable entry authentication at ${viewport.name}', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, viewport);
+      final signer = SealController(CustodyObservationNative());
+      final vault = MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'android-strongbox',
+      );
+      vault.onInspect = () =>
+          Future.error(const NativeFailure('vault_unavailable'));
+      final app = AppController(signer, vaultService: vault);
+      addTearDown(() {
+        app.dispose();
+        signer.dispose();
+      });
+      await app.refreshInventory();
+      final boundary = GlobalKey();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(viewport.brightness),
+          home: RepaintBoundary(
+            key: boundary,
+            child: ProductShell(controller: app),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text("Can't unlock vault"), findsOneWidget);
+      expect(find.text('Unlock vault').hitTestable(), findsOneWidget);
+      expect(find.textContaining('Inspect'), findsNothing);
+      expect(find.text('Remove wallet from this phone'), findsNothing);
+      await captureDesignSurface(
+        tester,
+        boundaryKey: boundary,
+        scenario: 'returning-vault-auth-unavailable',
+        viewport: viewport,
+        primaryControls: ['Unlock vault'],
+        evidence: const {
+          'fixture': 'synthetic native authentication unavailable',
+          'nativeOSAuthenticationExecuted': false,
+        },
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
     testWidgets(
       'returning iOS vault cancellation, retry and foreground navigation at ${viewport.name}',
       (tester) async {

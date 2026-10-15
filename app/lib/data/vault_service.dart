@@ -30,7 +30,8 @@ enum VaultInspectionCode {
   inspectionCancelled('APP-I06', VaultState.unavailable),
   inspectionDenied('APP-I07', VaultState.unavailable),
   inspectionExpired('APP-I08', VaultState.unavailable),
-  networkMismatch('APP-I09', VaultState.unavailable);
+  networkMismatch('APP-I09', VaultState.unavailable),
+  authenticationUnavailable('APP-I10', VaultState.unavailable);
 
   const VaultInspectionCode(this.wireId, this.state);
 
@@ -53,6 +54,7 @@ enum VaultInspectionCode {
     'vault_denied' => inspectionDenied,
     'vault_expired' => inspectionExpired,
     'vault_network_mismatch' => networkMismatch,
+    'vault_unavailable' => authenticationUnavailable,
     _ => channelUnavailable,
   };
 }
@@ -140,6 +142,7 @@ class PlatformVaultService implements VaultService {
               'vault_cancelled',
               'vault_denied',
               'vault_expired',
+              'vault_unavailable',
               'invalid_vault_inventory',
               'invalid_argument',
             }.contains(error.code)

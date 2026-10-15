@@ -209,6 +209,17 @@ class AppController extends ChangeNotifier {
       return const VaultProblem.observation(VaultProblemKind.networkMismatch);
     }
     if (_inventoryRequiresAuthentication) {
+      if (_inventoryFailure == VaultInspectionCode.authenticationUnavailable) {
+        return const VaultProblem.observation(
+          VaultProblemKind.authenticationUnavailable,
+        );
+      }
+      if (_inventoryFailure == VaultInspectionCode.channelStorage) {
+        return VaultProblem.observation(
+          VaultProblemKind.unavailable,
+          inspectionCode: _inventoryFailure,
+        );
+      }
       return VaultProblem.observation(
         VaultProblemKind.authenticationRequired,
         inspectionCode: _inventoryFailure ?? inventory?.inspectionCode,
