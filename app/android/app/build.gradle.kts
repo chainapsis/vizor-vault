@@ -193,7 +193,7 @@ abstract class GenerateE2eAssets : DefaultTask() {
                 from(nativeCorpusQrSource.dir(case)) {
                     include("expected-review.json", "manifest.json")
                 }
-                from(nativeCorpusQrSource.dir(case).dir("request-qr")) {
+                from(nativeCorpusQrSource.dir("$case/request-qr")) {
                     include("frames.json")
                     rename("frames.json", "request-frames.json")
                 }
