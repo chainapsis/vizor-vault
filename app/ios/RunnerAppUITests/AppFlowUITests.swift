@@ -201,7 +201,7 @@ final class AppFlowUITests: XCTestCase {
     holdApproval()
     authenticate("Allow")
     wait("Signed response")
-    let qr = "Signed response QR frame 1 of 1. Scan with Vizor."
+    let qr = "Signed response QR frame 1 of 1. Scan with your wallet app."
     reveal(qr)
     let screenshot = XCTAttachment(screenshot: app.screenshot())
     screenshot.name = "two-app-signed-response.png"
@@ -213,7 +213,7 @@ final class AppFlowUITests: XCTestCase {
     wait(for: [visible.expectation], timeout: 10)
     wait(for: [handoff.expectation], timeout: 118)
 
-    tap("Vizor scanned it")
+    tap("My wallet scanned it")
     wait("Signed locally")
     recordDesignScreen("two-app-signed-locally.png")
     XCTAssertFalse(element(qr).exists)
@@ -421,7 +421,7 @@ final class AppFlowUITests: XCTestCase {
     reveal("Vault setup cancelled.")
     recordDesignScreen("haze-create-cancelled.png")
     restoreFixture(captureDesign: true)
-    tap("Show account QR")
+    tap("Connect a wallet app")
     tap("I understand this shares viewing access")
     tap("Reveal account QR")
     authenticate("Deny")
@@ -429,7 +429,7 @@ final class AppFlowUITests: XCTestCase {
     tap("I understand this shares viewing access")
     tap("Reveal account QR")
     authenticate("Allow")
-    wait("Scan with Vizor")
+    wait("Scan with your wallet app")
     tap("Hide account QR")
     waitForLockedHome()
     for _ in 0..<6 { app.swipeDown() }
@@ -463,7 +463,7 @@ final class AppFlowUITests: XCTestCase {
       authenticate("Allow")
       wait("Signed response")
       captureExpandedResponse(profile: "independent-transaction-batch")
-      tap("Vizor scanned it")
+      tap("My wallet scanned it")
       wait("Signed locally")
       tap("Back to home")
       waitForLockedHome()
@@ -483,7 +483,7 @@ final class AppFlowUITests: XCTestCase {
       authenticate("Allow")
       wait("Signed response")
       captureExpandedResponse(profile: "multiple-recipient")
-      tap("Vizor scanned it")
+      tap("My wallet scanned it")
       wait("Signed locally")
       tap("Back to home")
       waitForLockedHome()
@@ -528,13 +528,13 @@ final class AppFlowUITests: XCTestCase {
         holdApproval(capture: "haze-ordinary-review-approval.png")
         authenticate("Allow")
         wait("Signed response")
-        let qr = "Signed response QR frame 1 of 1. Scan with Vizor."
+        let qr = "Signed response QR frame 1 of 1. Scan with your wallet app."
         reveal(qr)
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "app-signed-response.png"
         screenshot.lifetime = .keepAlways
         add(screenshot)
-        tap("Vizor scanned it")
+        tap("My wallet scanned it")
         wait("Signed locally")
         XCTAssertFalse(element(qr).exists)
         tap("Back to home")
@@ -746,7 +746,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(frame.waitForExistence(timeout: 15), "Missing expanded response QR")
     func position() -> (Int, Int)? {
       let expression = try! NSRegularExpression(
-        pattern: #"^Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with Vizor\.$"#)
+        pattern: #"^Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with your wallet app\.$"#)
       let label = frame.label
       let range = NSRange(label.startIndex..<label.endIndex, in: label)
       guard let match = expression.firstMatch(in: label, range: range), match.numberOfRanges == 3,
@@ -769,7 +769,7 @@ final class AppFlowUITests: XCTestCase {
       XCTAssertEqual(position()?.0, 1)
     }
     for index in 1...count {
-      wait("Signed response QR frame \(index) of \(count). Scan with Vizor.")
+      wait("Signed response QR frame \(index) of \(count). Scan with your wallet app.")
       Thread.sleep(forTimeInterval: 0.1)
       let screenshot = XCTAttachment(screenshot: app.screenshot())
       screenshot.name = String(format: "%@-signed-response-frame-%03d.png", profile, index)

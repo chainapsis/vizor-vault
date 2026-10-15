@@ -130,13 +130,13 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await tester.scrollUntilVisible(find.text('Show account QR'), 200);
+        await tester.scrollUntilVisible(find.text('Connect a wallet app'), 200);
         await Scrollable.ensureVisible(
-          tester.element(find.text('Show account QR')),
+          tester.element(find.text('Connect a wallet app')),
           alignment: 0.5,
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Show account QR'));
+        await tester.tap(find.text('Connect a wallet app'));
         await tester.pumpAndSettle();
         await _captureScreen(tester, captureKey, 'account-warning-$suffix');
         expect(
@@ -189,8 +189,8 @@ void main() {
         expect(qrRect.top, greaterThanOrEqualTo(qrViewport.top));
         expect(qrRect.bottom, lessThanOrEqualTo(qrViewport.bottom));
         await _captureScreen(tester, captureKey, 'account-display-$suffix');
-        await tester.scrollUntilVisible(find.text('Scan with Vizor'), 150);
-        expect(find.text('Scan with Vizor'), findsOneWidget);
+        await tester.scrollUntilVisible(find.text('Scan with your wallet app'), 150);
+        expect(find.text('Scan with your wallet app'), findsOneWidget);
         await tester.scrollUntilVisible(
           find.textContaining('cannot determine the wallet birthday'),
           150,

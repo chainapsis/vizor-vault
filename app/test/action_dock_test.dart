@@ -106,7 +106,7 @@ void main() {
             viewport.textScale == 2) {
           final warning = find.textContaining(
             scenario == 'account'
-                ? 'Vizor can see this account'
+                ? 'The wallet app that scans this code can see'
                 : 'Your recovery words give full access',
           );
           expect(warning, findsOneWidget);

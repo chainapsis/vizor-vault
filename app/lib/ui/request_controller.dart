@@ -350,7 +350,7 @@ class RequestController extends ChangeNotifier {
             NativeFailure(code: 'vault_denied' || 'vault_cancelled') =>
               'Signing stopped. Scan a new request when you are ready.',
             CustodyFault() => 'Protected vault access failed. Review recovery steps before another protected action.',
-            _ => 'Signed response unavailable. Check Vizor before starting a new request.',
+            _ => 'Signed response unavailable. Check your wallet app before starting a new request.',
           },
         );
       }

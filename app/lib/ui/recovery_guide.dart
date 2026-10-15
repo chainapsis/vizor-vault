@@ -24,15 +24,15 @@ class RecoveryGuide extends StatelessWidget {
             ),
             (
               'Connect and verify the new account',
-              'Use the new signer’s account QR to connect it to Vizor, then verify its receiving address on that signer before sending funds.',
+              'Use the new signer’s account QR to connect it to your wallet app, then verify its receiving address on that signer before sending funds.',
             ),
             (
-              'Move funds with Vizor',
-              'If protected access still works, use your existing signer to authorize the move. Otherwise, restore the old wallet on another prepared offline signer first. Keep access to the old wallet until Vizor confirms the move to the fresh wallet.',
+              'Move funds with your wallet app',
+              'If protected access still works, use your existing signer to authorize the move. Otherwise, restore the old wallet on another prepared offline signer first. Keep access to the old wallet until your wallet app confirms the move to the fresh wallet.',
             ),
             (
               'Retire the old signer last',
-              'Confirm the transfer in Vizor before removing old custody. This guide does not erase a vault.',
+              'Confirm the transfer in your wallet app before removing old custody. This guide does not erase a vault.',
             ),
           ]
         : const [
@@ -117,7 +117,7 @@ class RecoveryGuide extends StatelessWidget {
                       tone: HazeNoticeTone.caution,
                       icon: Icons.key_outlined,
                       title: 'Recovery words stay offline',
-                      body: 'Enter recovery words only in the signer’s native recovery screen. Never send them through QR or enter them in Vizor.',
+                      body: 'Enter recovery words only in the signer’s native recovery screen. Never send them through QR or type them into another app.',
                     ),
                     const SizedBox(height: 24),
                     TextButton(

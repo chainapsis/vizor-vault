@@ -37,7 +37,7 @@ void main() {
       expect(find.byType(NavigationBar), findsNothing);
       expect(find.byType(BottomNavigationBar), findsNothing);
       await tester.scrollUntilVisible(
-        find.text('Show account QR').hitTestable(),
+        find.text('Connect a wallet app').hitTestable(),
         200,
       );
       final homeOffset = tester

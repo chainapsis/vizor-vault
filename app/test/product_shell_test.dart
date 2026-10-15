@@ -252,7 +252,7 @@ void main() {
 
       expect(find.text('Set up your signer.'), findsOneWidget);
       expect(find.text('Scan request'), findsNothing);
-      expect(find.text('Show account QR'), findsNothing);
+      expect(find.text('Connect a wallet app'), findsNothing);
       expect(find.text('Open synthetic review'), findsNothing);
       expect(find.text('Set up your signer.'), findsOneWidget);
       expect(controller.review, isNull);
@@ -424,7 +424,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('Scan a payment request from Vizor.'), findsOneWidget);
+    expect(find.text('Scan a payment request from your wallet app.'), findsOneWidget);
     expect(find.text('Scan request'), findsOneWidget);
     expect(find.text('Keys stay on this phone'), findsNothing);
     expect(find.text('Zcash\u00A0testnet'), findsOneWidget);
@@ -465,7 +465,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('App information'), findsOneWidget);
     expect(find.text('Connection'), findsOneWidget);
-    expect(find.text('Vizor · QR only'), findsOneWidget);
+    expect(find.text('QR only'), findsOneWidget);
     expect(find.text('Signing profile'), findsOneWidget);
     expect(find.text('Vault status'), findsNothing);
     expect(find.text('Protection'), findsNothing);
@@ -707,7 +707,7 @@ void main() {
       await pumpLockedHome(tester);
       await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
-      expect(find.byType(HazeFactRow), findsNWidgets(3));
+      expect(find.byType(HazeFactRow), findsNWidgets(4));
       expect(find.text('Zcash testnet'), findsOneWidget);
       await tester.tap(find.text('Security'));
       await tester.pumpAndSettle();
