@@ -53,6 +53,7 @@ def signed_fixture(
     dict,
     dict,
     list[bytes],
+    dict[str, inspector.CodeSignatureEvidence],
     dt.datetime,
 ]:
     team = "TEAM123456"
@@ -79,6 +80,10 @@ def signed_fixture(
         app_entitlements=copy.deepcopy(app_entitlements),
         profile_entitlements=copy.deepcopy(profile_entitlements),
         distribution_class=distribution_class,
+        framework_identifiers={
+            "App.framework": "io.flutter.flutter.app",
+            "Flutter.framework": "io.flutter.flutter",
+        },
     )
     for relative in (
         "_CodeSignature",
@@ -114,7 +119,24 @@ def signed_fixture(
             "TeamIdentifier=TEAM123456\n"
         ),
     )
-    return expectations, verify, display, app_entitlements, profile, [leaf], now
+    framework_signatures = {}
+    for name, identifier in expectations.framework_identifiers.items():
+        framework_signatures[name] = inspector.CodeSignatureEvidence(
+            verify_result=subprocess.CompletedProcess(
+                args=["codesign", "--verify"], returncode=0, stdout="", stderr=f"{name}: valid on disk\n",
+            ),
+            display_result=subprocess.CompletedProcess(
+                args=["codesign", "--display"], returncode=0, stdout="",
+                stderr=(
+                    f"Identifier={identifier}\n"
+                    "Authority=Apple Distribution: Example (TEAM123456)\n"
+                    "Authority=Apple Worldwide Developer Relations Certification Authority\n"
+                    "TeamIdentifier=TEAM123456\n"
+                ),
+            ),
+            certificates=[leaf],
+        )
+    return expectations, verify, display, app_entitlements, profile, [leaf], framework_signatures, now
 
 
 def completed_like(
@@ -320,10 +342,10 @@ class SignedCodeSignaturePolicyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             bundle = Path(temporary) / "Runner.app"
             bundle.mkdir()
-            expectations, verify, display, app, profile, certificates, now = signed_fixture(bundle)
+            expectations, verify, display, app, profile, certificates, frameworks, now = signed_fixture(bundle)
 
             evidence = inspector.validate_signed_codesign(
-                bundle, verify, display, app, profile, certificates, expectations, now=now,
+                bundle, verify, display, app, profile, certificates, frameworks, expectations, now=now,
             )
 
             self.assertEqual(evidence["status"], "signed")
@@ -331,6 +353,10 @@ class SignedCodeSignaturePolicyTests(unittest.TestCase):
             self.assertEqual(evidence["teamIdentifier"], "TEAM123456")
             self.assertEqual(evidence["profile"]["distributionClass"], "ad-hoc")
             self.assertEqual(evidence["leafCertificateSha256"], expectations.signing_certificate_sha256)
+            self.assertEqual(
+                {name: value["identifier"] for name, value in evidence["nestedImages"].items()},
+                expectations.framework_identifiers,
+            )
             self.assertIn("does not establish the official distribution source", evidence["trustLimit"])
 
     def test_each_known_distribution_class_is_derived_from_profile_shape(self) -> None:
@@ -338,11 +364,11 @@ class SignedCodeSignaturePolicyTests(unittest.TestCase):
             with self.subTest(distribution_class=distribution_class), tempfile.TemporaryDirectory() as temporary:
                 bundle = Path(temporary) / "Runner.app"
                 bundle.mkdir()
-                expectations, verify, display, app, profile, certificates, now = signed_fixture(
+                expectations, verify, display, app, profile, certificates, frameworks, now = signed_fixture(
                     bundle, distribution_class=distribution_class,
                 )
                 evidence = inspector.validate_signed_codesign(
-                    bundle, verify, display, app, profile, certificates, expectations, now=now,
+                    bundle, verify, display, app, profile, certificates, frameworks, expectations, now=now,
                 )
                 self.assertEqual(evidence["profile"]["distributionClass"], distribution_class)
 
@@ -350,7 +376,7 @@ class SignedCodeSignaturePolicyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             bundle = Path(temporary) / "Runner.app"
             bundle.mkdir()
-            expectations, verify, display, app, profile, certificates, now = signed_fixture(bundle)
+            expectations, verify, display, app, profile, certificates, frameworks, now = signed_fixture(bundle)
             cases = (
                 (
                     "verification",
@@ -400,20 +426,20 @@ class SignedCodeSignaturePolicyTests(unittest.TestCase):
                 with self.subTest(message=message), self.assertRaisesRegex(inspector.InspectionError, message):
                     inspector.validate_signed_codesign(
                         bundle, selected_verify, selected_display, app, profile,
-                        selected_certificates, selected_expectations, now=now,
+                        selected_certificates, frameworks, selected_expectations, now=now,
                     )
 
     def test_effective_and_profile_entitlements_are_exact_and_authorized(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             bundle = Path(temporary) / "Runner.app"
             bundle.mkdir()
-            expectations, verify, display, app, profile, certificates, now = signed_fixture(bundle)
+            expectations, verify, display, app, profile, certificates, frameworks, now = signed_fixture(bundle)
 
             changed_app = copy.deepcopy(app)
             changed_app["unexpected-capability"] = True
             with self.assertRaisesRegex(inspector.InspectionError, "Effective app entitlements"):
                 inspector.validate_signed_codesign(
-                    bundle, verify, display, changed_app, profile, certificates, expectations, now=now,
+                    bundle, verify, display, changed_app, profile, certificates, frameworks, expectations, now=now,
                 )
 
             changed_profile = copy.deepcopy(profile)
@@ -424,56 +450,74 @@ class SignedCodeSignaturePolicyTests(unittest.TestCase):
             with self.assertRaisesRegex(inspector.InspectionError, "does not authorize"):
                 inspector.validate_signed_codesign(
                     bundle, verify, display, app, changed_profile, certificates,
-                    changed_expectations, now=now,
+                    frameworks, changed_expectations, now=now,
                 )
+
+    def test_each_framework_signature_is_pinned_independently(self) -> None:
+        for name in sorted(inspector.EXPECTED_FRAMEWORKS):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                bundle = Path(temporary) / "Runner.app"
+                bundle.mkdir()
+                expectations, verify, display, app, profile, certificates, frameworks, now = signed_fixture(bundle)
+                changed = dict(frameworks)
+                selected = changed[name]
+                changed[name] = selected._replace(certificates=[b"different framework signer"])
+                with self.assertRaisesRegex(
+                    inspector.InspectionError,
+                    rf"{name} leaf signing certificate SHA-256 does not match",
+                ):
+                    inspector.validate_signed_codesign(
+                        bundle, verify, display, app, profile, certificates,
+                        changed, expectations, now=now,
+                    )
 
     def test_profile_certificate_distribution_and_validity_are_enforced(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             bundle = Path(temporary) / "Runner.app"
             bundle.mkdir()
-            expectations, verify, display, app, profile, certificates, now = signed_fixture(bundle)
+            expectations, verify, display, app, profile, certificates, frameworks, now = signed_fixture(bundle)
 
             wrong_certificate = copy.deepcopy(profile)
             wrong_certificate["DeveloperCertificates"] = [b"other"]
             with self.assertRaisesRegex(inspector.InspectionError, "absent from the provisioning profile"):
                 inspector.validate_signed_codesign(
                     bundle, verify, display, app, wrong_certificate, certificates,
-                    expectations, now=now,
+                    frameworks, expectations, now=now,
                 )
 
             with self.assertRaisesRegex(inspector.InspectionError, "distribution class"):
                 inspector.validate_signed_codesign(
                     bundle, verify, display, app, profile, certificates,
-                    expectations._replace(distribution_class="app-store"), now=now,
+                    frameworks, expectations._replace(distribution_class="app-store"), now=now,
                 )
 
             expired = copy.deepcopy(profile)
             expired["ExpirationDate"] = now
             with self.assertRaisesRegex(inspector.InspectionError, "not currently valid"):
                 inspector.validate_signed_codesign(
-                    bundle, verify, display, app, expired, certificates, expectations, now=now,
+                    bundle, verify, display, app, expired, certificates, frameworks, expectations, now=now,
                 )
 
     def test_unexpected_signature_container_or_profile_location_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             bundle = Path(temporary) / "Runner.app"
             bundle.mkdir()
-            expectations, verify, display, app, profile, certificates, now = signed_fixture(bundle)
+            expectations, verify, display, app, profile, certificates, frameworks, now = signed_fixture(bundle)
             (bundle / "Unexpected.framework/_CodeSignature").mkdir(parents=True)
             with self.assertRaisesRegex(inspector.InspectionError, "signature container set"):
                 inspector.validate_signed_codesign(
-                    bundle, verify, display, app, profile, certificates, expectations, now=now,
+                    bundle, verify, display, app, profile, certificates, frameworks, expectations, now=now,
                 )
 
         with tempfile.TemporaryDirectory() as temporary:
             bundle = Path(temporary) / "Runner.app"
             bundle.mkdir()
-            expectations, verify, display, app, profile, certificates, now = signed_fixture(bundle)
+            expectations, verify, display, app, profile, certificates, frameworks, now = signed_fixture(bundle)
             nested = bundle / "Frameworks/App.framework/embedded.mobileprovision"
             nested.write_bytes(b"unexpected")
             with self.assertRaisesRegex(inspector.InspectionError, "exactly one root"):
                 inspector.validate_signed_codesign(
-                    bundle, verify, display, app, profile, certificates, expectations, now=now,
+                    bundle, verify, display, app, profile, certificates, frameworks, expectations, now=now,
                 )
 
     def test_malformed_public_expectations_are_rejected(self) -> None:
@@ -489,6 +533,7 @@ class SignedCodeSignaturePolicyTests(unittest.TestCase):
                 expectations._replace(signing_certificate_sha256="00"),
                 expectations._replace(app_entitlements={}),
                 expectations._replace(profile_entitlements={}),
+                expectations._replace(framework_identifiers={}),
             )
             for candidate in cases:
                 with self.subTest(candidate=candidate), self.assertRaises(inspector.InspectionError):
@@ -519,6 +564,39 @@ class SignedCliPolicyTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 2)
         self.assertIn("require --mode signed", result.stderr)
+
+
+class StableSnapshotPolicyTests(unittest.TestCase):
+    def test_snapshot_matches_unchanged_input(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            bundle = root / "Input.app"
+            snapshot = root / "Snapshot.app"
+            bundle.mkdir()
+            (bundle / "Runner").write_bytes(b"stable artifact")
+
+            before, after_copy, copied = inspector.create_stable_bundle_snapshot(bundle, snapshot)
+
+            self.assertEqual(before["treeSha256"], after_copy["treeSha256"])
+            self.assertEqual(before["treeSha256"], copied["treeSha256"])
+            self.assertEqual(copied["path"], str(snapshot))
+
+    def test_input_mutation_during_copy_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            bundle = root / "Input.app"
+            snapshot = root / "Snapshot.app"
+            bundle.mkdir()
+            runner = bundle / "Runner"
+            runner.write_bytes(b"before")
+
+            def copy_then_mutate(source, destination, **options):
+                result = inspector.shutil.copytree(source, destination, **options)
+                runner.write_bytes(b"after")
+                return result
+
+            with self.assertRaisesRegex(inspector.InspectionError, "changed while"):
+                inspector.create_stable_bundle_snapshot(bundle, snapshot, copy_tree=copy_then_mutate)
 
 
 class LinkagePolicyTests(unittest.TestCase):
