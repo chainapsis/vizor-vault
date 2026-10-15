@@ -176,7 +176,7 @@ private final class InventoryKeychain: IOSVaultKeychain {
     XCTAssertEqual(query[kSecAttrSynchronizable as String] as? Bool, false)
     let context = query[kSecUseAuthenticationContext as String] as! LAContext
     XCTAssertEqual(context.interactionNotAllowed, !permitsAuthentication)
-    if permitsAuthentication { XCTAssertFalse(context.localizedReason.isEmpty) }
+    let invalidatedAuthentication = permitsAuthentication && context.localizedReason.isEmpty
     XCTAssertEqual(context.touchIDAuthenticationAllowableReuseDuration, 0)
     contexts.append(context)
     let selected = NetworkVaultKeychain.key(.bound(.selected))
@@ -189,7 +189,11 @@ private final class InventoryKeychain: IOSVaultKeychain {
     let known = Set(IOSVaultIdentity.known.map(NetworkVaultKeychain.key))
     let item = represented.flatMap { known.contains($0) ? $0 : nil } ?? selected
     guard requested == item else { return (errSecItemNotFound, nil) }
-    onCopy?()
+    if invalidatedAuthentication { return (errSecUserCanceled, nil) }
+    if permitsAuthentication { XCTAssertFalse(context.localizedReason.isEmpty) }
+    let hook = onCopy
+    onCopy = nil
+    hook?()
     guard status == errSecSuccess else { return (status, nil) }
     return (status, result)
   }
@@ -1642,7 +1646,13 @@ final class VaultTests: XCTestCase {
     }
     XCTAssertEqual(keychain.contexts.count, 2)
     XCTAssertFalse(keychain.metadataContexts.isEmpty)
-    XCTAssertTrue(keychain.metadataContexts.allSatisfy(\.interactionNotAllowed))
+    for context in keychain.contexts {
+      XCTAssertFalse(context.interactionNotAllowed)
+      XCTAssertEqual(keychain.metadataContexts.filter { $0 === context }.count, 4)
+    }
+    XCTAssertTrue(keychain.metadataContexts.allSatisfy { metadata in
+      metadata.interactionNotAllowed || keychain.contexts.contains { $0 === metadata }
+    })
     XCTAssertFalse(keychain.contexts[0] === keychain.contexts[1])
     XCTAssertTrue(keychain.readPolicies.allSatisfy { $0.reuse == 0 && $0.reason == "Authenticate to view your recovery words." })
     XCTAssertEqual(sessions.phraseBegins, 2); XCTAssertEqual(sessions.phraseWrites, 2)
@@ -3918,7 +3928,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testInvalidScanResultsNeverResolveCleanupUncertainty() {
-    for (status, nonzero) in [(UInt32(0), false), (5, false), (11, false), (1, true), (9, true)] {
+    for (status, nonzero) in [(UInt32(0), false), (5, false), (1, true), (9, true)] {
       var cancelled = 0
       let owner = IOSVaultScanHandleOwner(deadline: 220) { _ in cancelled += 1; return 0 }
       XCTAssertTrue(owner.beginAdoption())
@@ -3932,12 +3942,14 @@ final class VaultTests: XCTestCase {
       XCTAssertFalse(owner.close())
       XCTAssertEqual(cancelled, nonzero ? 1 : 0)
     }
-    for status: UInt32 in [1, 4, 9] {
+    for (status, failure): (UInt32, IOSVaultFailure) in [
+      (1, .native), (4, .native), (9, .native), (11, .networkMismatch), (12, .adoptionRequired),
+    ] {
       let owner = IOSVaultScanHandleOwner(deadline: 220) { _ in XCTFail("Rejected input has no handle to cancel"); return 9 }
       XCTAssertTrue(owner.beginAdoption())
       var result = SealVaultScanResult()
       result.status = status
-      XCTAssertEqual(owner.accept(result).failure, .native)
+      XCTAssertEqual(owner.accept(result).failure, failure)
       XCTAssertTrue(owner.close())
     }
   }
