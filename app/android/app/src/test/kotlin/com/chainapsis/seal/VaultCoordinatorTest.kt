@@ -119,6 +119,19 @@ private class SyntheticVaultSessions : VaultNativeSessions {
         return (renderPacketOverride ?: ByteBuffer.allocate(4 + payload.size).putInt(renderStatus).put(payload).array())
             .also(renderPackets::add)
     }
+    val pairingRenderedSources = mutableListOf<ByteArray>()
+    val pairingRenderedCopies = mutableListOf<ByteArray>()
+    var pairingRenderStatus = 0
+    var pairingRenderThrows = false
+    override fun renderPairingContext(pairing: ByteArray): ByteArray {
+        pairingRenderedSources.add(pairing)
+        pairingRenderedCopies.add(pairing.copyOf())
+        if (pairingRenderThrows) throw IllegalStateException()
+        val payload = if (pairingRenderStatus == 0) {
+            "{\"ok\":true,\"kind\":\"account\",\"frames\":[]}".encodeToByteArray()
+        } else byteArrayOf()
+        return ByteBuffer.allocate(4 + payload.size).putInt(pairingRenderStatus).put(payload).array()
+    }
     override fun begin(binding: ByteArray): ByteArray {
         check(binding.size == 128)
         begins++
@@ -216,6 +229,51 @@ class VaultCoordinatorTest {
     }
 
     private fun fixture() = Fixture(temporary.newFolder().toPath())
+
+    @Test fun protectedPairingContextIsRenderedNativelyAndErasedAfterDisplayCloses() {
+        val f = fixture()
+        f.existingVault()
+        var result: Result<ByteArray?>? = null
+        f.coordinator.exportPairingContext { result = it }
+        f.scheduler.drain()
+        assertEquals(1, f.auth.prompts.size)
+        f.auth.prompts.single().let { it.success(it.cipher) }
+        f.scheduler.drain()
+
+        val display = result!!.getOrThrow()!!
+        assertEquals("{\"ok\":true,\"kind\":\"account\",\"frames\":[]}", display.toString(Charsets.UTF_8))
+        assertEquals(0, f.native.exports)
+        assertEquals(1, f.native.pairingExports)
+        assertArrayEquals(byteArrayOf(0xa1.toByte(), 0x09), f.sessions.pairingRenderedCopies.single())
+        assertTrue(f.sessions.pairingRenderedSources.single().all { it == 0.toByte() })
+        assertTrue(f.coordinator.isBusy)
+
+        var discarded: Result<Unit>? = null
+        f.coordinator.discardResponse { discarded = it }
+        f.scheduler.drain()
+        assertTrue(discarded!!.isSuccess)
+        assertTrue(display.all { it == 0.toByte() })
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun cancelledPairingAuthenticationCannotPublishOrRenderLateContext() {
+        val f = fixture()
+        f.existingVault()
+        var result: Result<ByteArray?>? = null
+        f.coordinator.exportPairingContext { result = it }
+        f.scheduler.drain()
+        val stalePrompt = f.auth.prompts.single()
+        var cleanup: Result<Unit>? = null
+        f.coordinator.cancel { cleanup = it }
+        stalePrompt.success(stalePrompt.cipher)
+        f.scheduler.drain()
+
+        assertEquals(VaultFailureCode.CANCELLED, (result!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(cleanup!!.isSuccess)
+        assertEquals(0, f.native.pairingExports)
+        assertTrue(f.sessions.pairingRenderedCopies.isEmpty())
+        assertFalse(f.coordinator.isBusy)
+    }
 
     @Test fun sharedSpendReviewReleasesCustodyBeforeFreshSigningRead() {
         val f = fixture()

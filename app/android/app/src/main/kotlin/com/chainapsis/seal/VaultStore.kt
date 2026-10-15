@@ -318,6 +318,8 @@ internal interface VaultNativeAccess {
     fun validate(payload: ByteArray): Int
     fun networkStatus(payload: ByteArray): Int
     fun export(payload: ByteArray): ByteArray
+    fun exportPairingContext(payload: ByteArray): ByteArray =
+        NativeBridge.vaultExportPairingContext(payload)
     fun beginReviewScan(payload: ByteArray): ByteArray
     fun beginMultipleRecipientReviewScan(payload: ByteArray): ByteArray
     fun beginIndependentBatchReviewScan(payload: ByteArray): ByteArray
@@ -335,6 +337,8 @@ private object DirectVaultNativeAccess : VaultNativeAccess {
     override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
     override fun networkStatus(payload: ByteArray) = NativeBridge.vaultNetworkStatus(payload)
     override fun export(payload: ByteArray) = NativeBridge.vaultExport(payload)
+    override fun exportPairingContext(payload: ByteArray) =
+        NativeBridge.vaultExportPairingContext(payload)
     override fun beginReviewScan(payload: ByteArray) = NativeBridge.vaultBeginReviewScan(payload)
     override fun beginMultipleRecipientReviewScan(payload: ByteArray) =
         NativeBridge.vaultBeginMultipleRecipientReviewScan(payload)
@@ -441,6 +445,7 @@ internal class AndroidVaultStore(
 
     internal enum class ReadPurpose {
         ACCOUNT_EXPORT,
+        PAIRING_CONTEXT_EXPORT,
         REVIEW_SCAN,
         MULTIPLE_RECIPIENT_REVIEW_SCAN,
         INDEPENDENT_BATCH_REVIEW_SCAN,
@@ -452,6 +457,8 @@ internal class AndroidVaultStore(
     }
 
     fun prepareAccountExport(): Read = prepareRead(ReadPurpose.ACCOUNT_EXPORT)
+
+    fun preparePairingContextExport(): Read = prepareRead(ReadPurpose.PAIRING_CONTEXT_EXPORT)
 
     fun prepareReviewScan(): Read = prepareRead(ReadPurpose.REVIEW_SCAN)
 
@@ -569,6 +576,8 @@ internal class AndroidVaultStore(
                     lifetime.requireActive(ticket)
                     val result = when (purpose) {
                         ReadPurpose.ACCOUNT_EXPORT -> nativePayload(native.export(payload))
+                        ReadPurpose.PAIRING_CONTEXT_EXPORT ->
+                            nativePayload(native.exportPairingContext(payload))
                         ReadPurpose.REVIEW_SCAN,
                         ReadPurpose.MULTIPLE_RECIPIENT_REVIEW_SCAN,
                         ReadPurpose.INDEPENDENT_BATCH_REVIEW_SCAN -> beginScan(payload, purpose)

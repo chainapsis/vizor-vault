@@ -102,6 +102,9 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     var exports = 0
     val exportPackets = mutableListOf<ByteArray>()
     var exportStatus = 0
+    var pairingExports = 0
+    val pairingExportPackets = mutableListOf<ByteArray>()
+    var pairingExportStatus = 0
     var signingStatus = 0
     var validationStatus: Int? = null
     var signatures = 0
@@ -148,6 +151,12 @@ internal class SyntheticVaultNative : VaultNativeAccess {
         return networkStatus
     }
     override fun export(payload: ByteArray): ByteArray { exports++; return packet(byteArrayOf(0xa1.toByte(), 0x01), exportStatus).also(exportPackets::add) }
+    override fun exportPairingContext(payload: ByteArray): ByteArray {
+        pairingExports++
+        secretReferences.add(payload)
+        return packet(byteArrayOf(0xa1.toByte(), 0x09), pairingExportStatus)
+            .also(pairingExportPackets::add)
+    }
     override fun validateAddressCandidate(address: ByteArray) = if (address.contentEquals(syntheticReceiveAddress())) 0 else 1
     override fun verifyAddress(handle: ByteArray, payload: ByteArray, address: ByteArray): ByteArray {
         addressVerifications++
@@ -528,6 +537,23 @@ class VaultStoreTest {
         assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
         assertTrue(lease.all { it == 9.toByte() })
         assertEquals(0, f.keys.deleted)
+    }
+
+    @Test fun pairingContextExportUsesItsOwnProtectedPurposeAndWipesPlaintext() {
+        val f = fixture()
+        f.create()
+        f.store.preparePairingContextExport().use { read ->
+            assertArrayEquals(
+                byteArrayOf(0xa1.toByte(), 0x09),
+                read.finish(read.cipher, f.lifetime, f.ticket),
+            )
+            fails(VaultFailureCode.CANCELLED) {
+                read.finish(read.cipher, f.lifetime, f.ticket)
+            }
+        }
+        assertEquals(0, f.native.exports)
+        assertEquals(1, f.native.pairingExports)
+        assertTrue(f.native.secretReferences.all { secret -> secret.all { it == 0.toByte() } })
     }
 
     @Test fun sharedSpendUsesPurposeBoundDirectBuffersAndWipesPlaintext() {

@@ -23,12 +23,24 @@ internal object AccountReveal {
         return try {
             val bytes = NativeBridge.call(input)
             output = bytes
-            if (bytes.size > 96 * 1024 || !org.json.JSONObject(bytes.toString(Charsets.UTF_8)).optBoolean("ok", false))
-                throw VaultFailure(VaultFailureCode.NATIVE)
+            validateDisplay(bytes)
             transferred = true
             bytes
         } catch (_: Exception) {
             throw VaultFailure(VaultFailureCode.NATIVE)
         } finally { input.fill(0); if (!transferred) output?.fill(0) }
+    }
+
+    fun validateDisplay(display: ByteArray): ByteArray {
+        // Rust serializes AccountDisplay deterministically with these first two
+        // fields. Keeping this check byte-exact avoids reparsing a native-owned
+        // QR frame array on the platform boundary and rejects error envelopes.
+        val prefix = "{\"ok\":true,\"kind\":\"account\",".encodeToByteArray()
+        if (display.size !in (prefix.size + 1)..(96 * 1024) ||
+            !display.copyOfRange(0, prefix.size).contentEquals(prefix) ||
+            display.last() != '}'.code.toByte()) {
+            throw VaultFailure(VaultFailureCode.NATIVE)
+        }
+        return display
     }
 }

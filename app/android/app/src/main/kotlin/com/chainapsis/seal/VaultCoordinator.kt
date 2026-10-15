@@ -82,6 +82,8 @@ internal interface VaultNativeSessions {
     fun beginIndependentBatch(binding: ByteArray): ByteArray
     fun beginPhrase(): ByteArray
     fun renderResponse(lease: ByteArray, response: ByteArray): ByteArray
+    fun renderPairingContext(pairing: ByteArray): ByteArray =
+        NativeBridge.vaultRenderPairingContext(pairing)
     fun status(lease: ByteArray): Int
     fun abortSigning(lease: ByteArray, reason: Int): Int
     fun abortDraft(token: ByteArray): Int
@@ -111,6 +113,8 @@ private object DirectVaultNativeSessions : VaultNativeSessions {
     }
     override fun status(lease: ByteArray) = NativeBridge.nativeOperationStatus(lease)
     override fun renderResponse(lease: ByteArray, response: ByteArray) = NativeBridge.renderNativeResponse(lease, response)
+    override fun renderPairingContext(pairing: ByteArray) =
+        NativeBridge.vaultRenderPairingContext(pairing)
     override fun abortSigning(lease: ByteArray, reason: Int) = NativeBridge.abortNativeOperation(lease, reason)
     override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
     override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
@@ -160,6 +164,7 @@ internal class AndroidVaultCoordinator(
     private sealed interface Intent {
         class Create(val profile: AndroidVaultProfile, val draft: ByteArray, val answers: ByteArray) : Intent
         data object AccountExport : Intent
+        data object PairingContextExport : Intent
         data object ReviewScan : Intent
         data object MultipleRecipientReviewScan : Intent
         data object IndependentBatchReviewScan : Intent
@@ -176,7 +181,8 @@ internal class AndroidVaultCoordinator(
                 is SharedSpendSign -> lease.fill(0)
                 is AddressVerify -> { handle.fill(0); address.fill(0) }
                 is PhraseReveal -> handle.fill(0)
-                AccountExport, ReviewScan, MultipleRecipientReviewScan, IndependentBatchReviewScan -> Unit
+                AccountExport, PairingContextExport, ReviewScan, MultipleRecipientReviewScan,
+                IndependentBatchReviewScan -> Unit
             }
         }
     }
@@ -359,6 +365,17 @@ internal class AndroidVaultCoordinator(
         start(Intent.AccountExport, completion)
     }
 
+    /// Explicit re-pairing only. The raw kind-9 envelope remains owned by this
+    /// coordinator and is erased after the native renderer consumes it.
+    fun exportPairingContext(completion: (Result<ByteArray?>) -> Unit) {
+        scheduler.requireMain()
+        start(Intent.PairingContextExport, { result ->
+            val failure = result.exceptionOrNull()
+            if (failure != null) completion(Result.failure(failure))
+            else renderPairingContext(completion)
+        })
+    }
+
     fun revealPhrase(id: String, deadline: Long, conceal: (VaultFailureCode) -> Unit,
         completion: (Result<ByteArray?>) -> Unit) {
         scheduler.requireMain()
@@ -497,6 +514,56 @@ internal class AndroidVaultCoordinator(
         }
     }
 
+    private fun renderPairingContext(completion: (Result<ByteArray?>) -> Unit) {
+        scheduler.requireMain()
+        val current = operation
+        if (current == null || current.intent != Intent.PairingContextExport ||
+            current.phase != Phase.RESPONDED || current.response == null) {
+            completion(Result.failure(VaultFailure(VaultFailureCode.BUSY)))
+            return
+        }
+        current.completion = completion
+        activeFailure(current.ticket)?.let { retire(current, it); return }
+        val raw = current.response!!
+        current.response = null
+        current.phase = Phase.RENDERING
+        try {
+            scheduler.worker {
+                val result = try {
+                    runCatching {
+                        lifetime.requireActive(current.ticket)
+                        AccountReveal.validateDisplay(
+                            consumeNativeDisplayPacket(sessions.renderPairingContext(raw)),
+                        )
+                    }
+                } finally { raw.fill(0) }
+                scheduler.main {
+                    if (operation !== current || current.phase != Phase.RENDERING) {
+                        result.getOrNull()?.fill(0)
+                        return@main
+                    }
+                    val failure = activeFailure(current.ticket)
+                        ?: result.exceptionOrNull()?.let(::stableFailure)
+                    if (failure != null) {
+                        result.getOrNull()?.fill(0)
+                        retire(current, failure)
+                        return@main
+                    }
+                    current.phase = Phase.DISPLAY_READY
+                    current.response = result.getOrThrow()
+                    val callback = current.completion
+                    current.completion = null
+                    if (runCatching { callback?.invoke(result) }.isFailure) {
+                        retire(current, VaultFailure(VaultFailureCode.NATIVE))
+                    }
+                }
+            }
+        } catch (failure: Exception) {
+            raw.fill(0)
+            retire(current, stableFailure(failure))
+        }
+    }
+
     private fun start(
         intent: Intent, completion: (Result<ByteArray?>) -> Unit,
         reserved: Reservation? = null,
@@ -541,6 +608,7 @@ internal class AndroidVaultCoordinator(
                     is Intent.SharedSpendReview -> store.prepareSharedSpendReview(intent.handle)
                     is Intent.SharedSpendSign -> store.prepareSharedSpendSigning(intent.lease)
                     Intent.AccountExport -> store.prepareAccountExport()
+                    Intent.PairingContextExport -> store.preparePairingContextExport()
                     Intent.ReviewScan -> store.prepareReviewScan()
                     Intent.MultipleRecipientReviewScan -> store.prepareMultipleRecipientReviewScan()
                     Intent.IndependentBatchReviewScan -> store.prepareIndependentBatchReviewScan()
@@ -746,7 +814,8 @@ internal class AndroidVaultCoordinator(
     private fun releaseNative(intent: Intent, reason: Int = 1): Boolean = admission.transition {
         // Review adoption can still be running on the serial worker. Its Read
         // retains the handle and cancels it after derivation drains in retire.
-        if (intent in setOf(Intent.ReviewScan, Intent.MultipleRecipientReviewScan, Intent.IndependentBatchReviewScan, Intent.AccountExport)) {
+        if (intent in setOf(Intent.ReviewScan, Intent.MultipleRecipientReviewScan,
+                Intent.IndependentBatchReviewScan, Intent.AccountExport, Intent.PairingContextExport)) {
             return@transition true
         }
         if (intent is Intent.AddressVerify) {
@@ -778,6 +847,7 @@ internal class AndroidVaultCoordinator(
                 is Intent.PhraseReveal -> error("Phrase viewing uses exact cleanup")
                 is Intent.Create -> sessions.abortDraft(intent.draft)
                 Intent.AccountExport,
+                Intent.PairingContextExport,
                 Intent.ReviewScan,
                 Intent.MultipleRecipientReviewScan -> error("Keyless intent was released above")
                 Intent.IndependentBatchReviewScan -> error("Keyless intent was released above")
@@ -848,6 +918,7 @@ internal class AndroidVaultCoordinator(
         is Intent.SharedSpendReview -> "Authenticate to review this transaction."
         is Intent.SharedSpendSign -> "Sign the reviewed transaction."
         Intent.AccountExport -> "Reveal this account's viewing key."
+        Intent.PairingContextExport -> "Pair this account for offline signing."
         Intent.ReviewScan -> "Authenticate to review a request for this account."
         Intent.MultipleRecipientReviewScan -> "Authenticate to review multiple recipients for this account."
         Intent.IndependentBatchReviewScan -> "Authenticate to review an independent transaction batch for this account."

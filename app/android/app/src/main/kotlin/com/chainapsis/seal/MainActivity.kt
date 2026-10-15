@@ -900,17 +900,17 @@ open class MainActivity : FlutterActivity() {
             failed(VaultFailureCode.STORAGE)
             return
         }
-        nativeVault.exportAccount { completion ->
+        nativeVault.exportPairingContext { completion ->
             val failure = completion.exceptionOrNull()
-            if (failure != null) { failed((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE); return@exportAccount }
-            if (accountRevealId != id) { failed(VaultFailureCode.CANCELLED); return@exportAccount }
+            if (failure != null) { failed((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE); return@exportPairingContext }
+            if (accountRevealId != id) { failed(VaultFailureCode.CANCELLED); return@exportPairingContext }
             val display = runCatching {
                 if (!isForeground || android.os.SystemClock.elapsedRealtime() >= deadline) throw VaultFailure(VaultFailureCode.EXPIRED)
-                AccountReveal.display(completion.getOrNull() ?: throw VaultFailure(VaultFailureCode.NATIVE))
+                completion.getOrNull() ?: throw VaultFailure(VaultFailureCode.NATIVE)
             }
             if (display.isFailure) {
                 nativeVault.cancel { cleanup -> failed(if (cleanup.isFailure) VaultFailureCode.STORAGE else (display.exceptionOrNull() as? VaultFailure)?.code ?: VaultFailureCode.NATIVE) }
-                return@exportAccount
+                return@exportPairingContext
             }
             val bytes = display.getOrThrow()
             nativeVault.discardResponse { cleanup ->

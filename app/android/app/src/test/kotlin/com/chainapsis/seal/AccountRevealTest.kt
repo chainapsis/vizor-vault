@@ -13,4 +13,24 @@ class AccountRevealTest {
             assertNull(AccountReveal.parse(invalid))
         }
     }
+
+    @Test fun pairingDisplayRequiresBoundedSuccessfulNativeJson() {
+        val valid = "{\"ok\":true,\"kind\":\"account\",\"frames\":[]}".encodeToByteArray()
+        assertSame(valid, AccountReveal.validateDisplay(valid))
+        for (invalid in listOf(
+            byteArrayOf(),
+            "{\"ok\":false}".encodeToByteArray(),
+            "{\"kind\":\"account\",\"ok\":true}".encodeToByteArray(),
+            "{\"ok\":true,\"kind\":\"account\"}".encodeToByteArray(),
+            "{}".encodeToByteArray(),
+            ByteArray(96 * 1024 + 1),
+        )) {
+            try {
+                AccountReveal.validateDisplay(invalid)
+                fail("Expected invalid native display")
+            } catch (failure: VaultFailure) {
+                assertEquals(VaultFailureCode.NATIVE, failure.code)
+            }
+        }
+    }
 }
