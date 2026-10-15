@@ -161,6 +161,40 @@ class SnapshotTests(unittest.TestCase):
                     self.verify()
                 path.write_bytes(original)
 
+    def test_operation_source_requires_the_approved_schedule_capture(self):
+        (self.poc / "crates/seal-core/src/operation_prototype.rs").write_text("// synthetic module\n")
+        fixture = self.poc / "fixtures/producer-contract/graph.json"
+        fixture.parent.mkdir(parents=True)
+        fixture.write_bytes(b"public synthetic graph")
+        GIT(["add", "."], cwd=self.poc)
+        GIT(["commit", "-qm", "test: add operation source without schedule capture"], cwd=self.poc)
+        revision = GIT(["rev-parse", "HEAD"], cwd=self.poc).stdout.strip()
+        with self.assertRaises(ERROR):
+            API["expected_snapshot"](self.poc, revision)
+
+    def test_approved_schedule_capture_is_pinned_and_tamper_checked(self):
+        (self.poc / "crates/seal-core/src/operation_prototype.rs").write_text("// synthetic module\n")
+        graph = self.poc / "fixtures/producer-contract/graph.json"
+        graph.parent.mkdir(parents=True)
+        graph.write_bytes(b"public synthetic graph")
+        name = "fixtures/approved-schedule-producer/fanout/nodes/000/compact.pczt"
+        fixture = self.poc / name
+        fixture.parent.mkdir(parents=True)
+        fixture.write_bytes(b"public frozen schedule node\x00\xff")
+        GIT(["add", "."], cwd=self.poc)
+        GIT(["commit", "-qm", "test: pin approved schedule capture"], cwd=self.poc)
+        self.revision = GIT(["rev-parse", "HEAD"], cwd=self.poc).stdout.strip()
+        _, expected = API["expected_snapshot"](self.poc, self.revision)
+        for path, data in expected.items():
+            output = self.snapshot / path
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(data)
+        self.assertEqual(expected[name], fixture.read_bytes())
+        self.verify()
+        (self.snapshot / name).write_bytes(b"substituted schedule node")
+        with self.assertRaises(ERROR):
+            self.verify()
+
     def test_missing_and_extra_files_are_rejected(self):
         path = self.snapshot / "crates/seal-core/src/lib.rs"
         original = path.read_bytes()

@@ -21,6 +21,7 @@ PREFIXES = (
     "fixtures/independent-batch",
     "fixtures/multiple-recipient",
     "fixtures/producer-contract",
+    "fixtures/approved-schedule-producer",
 )
 PACKAGE_FIELDS = {
     "version": "0.1.0", "edition": "2024", "rust-version": "1.95",
@@ -72,6 +73,10 @@ def expected_snapshot(poc: Path, revision: str) -> tuple[dict, dict[str, bytes]]
     required_fixtures = list(PREFIXES[2:5])
     if "crates/seal-core/src/spend_v2.rs" in paths:
         required_fixtures.append("fixtures/producer-contract")
+    if "crates/seal-core/src/operation_prototype.rs" in paths:
+        required_fixtures.extend((
+            "fixtures/producer-contract", "fixtures/approved-schedule-producer",
+        ))
     if not paths or not all(prefix + "/Cargo.toml" in paths for prefix in PREFIXES[:2]) or not all(
         any(name.startswith(prefix + "/") for name in paths) for prefix in required_fixtures
     ):
