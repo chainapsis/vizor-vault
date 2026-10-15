@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/native_service.dart';
 import 'package:seal/data/phrase_service.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/ui/app_controller.dart';
@@ -122,6 +125,157 @@ void main() {
     await app.adoptVaultNetwork();
     expect(adoption.launches, isEmpty);
   });
+
+  for (final (failure, finalState, message) in [
+    (
+      'vault_cancelled',
+      VaultState.adoptionRequired,
+      'Vault update cancelled. Your stored vault was not changed.',
+    ),
+    (
+      'vault_denied',
+      VaultState.adoptionRequired,
+      'Device authentication was denied. Your stored vault was not changed.',
+    ),
+    (
+      'vault_adoption_uncertain',
+      VaultState.adoptionIncomplete,
+      'The vault update needs to be checked again before signing.',
+    ),
+    (null, VaultState.locked, 'Vault update completed.'),
+  ]) {
+    test('adoption $failure waits for foreground custody inspection', () async {
+      final signer = SealController(CustodyObservationNative());
+      final vault = MemoryVaultService(
+        state: VaultState.adoptionRequired,
+        profile: 'ios-keychain-user-presence',
+        recoveryEligible: true,
+      );
+      final completed = Completer<void>();
+      final adoption = RecordingAdoptionService()
+        ..onLaunch = (_) => completed.future;
+      final app = buildApp(signer, vault, RecordingPhraseService(), adoption);
+      addTearDown(app.dispose);
+      addTearDown(signer.dispose);
+      await app.refreshInventory();
+
+      final attempt = app.adoptVaultNetwork();
+      app.onLifecycle(AppLifecycleState.paused);
+      vault.state = finalState;
+      vault.recoveryEligible = finalState != VaultState.adoptionIncomplete;
+      if (failure == null) {
+        completed.complete();
+      } else {
+        completed.completeError(NativeFailure(failure));
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(app.adoptionMessage, message);
+      expect(app.adoptionBusy, isTrue);
+      expect(app.inventoryBusy, isFalse);
+      expect(vault.inspections, 1);
+      expect(app.canAdoptVaultNetwork, isFalse);
+      expect(app.hasLockedVault, isFalse);
+
+      app.onLifecycle(AppLifecycleState.resumed);
+      await attempt;
+      expect(vault.inspections, 2);
+      expect(vault.authenticatedInspections, 0);
+      expect(app.adoptionBusy, isFalse);
+      expect(app.inventoryBusy, isFalse);
+      expect(app.inventory?.state, finalState);
+      expect(
+        app.stage,
+        finalState == VaultState.locked
+            ? AppStage.shell
+            : AppStage.storageBlocked,
+      );
+      expect(app.hasLockedVault, finalState == VaultState.locked);
+      expect(app.canAdoptVaultNetwork, finalState != VaultState.locked);
+    });
+  }
+
+  test(
+    'adoption ignores an inventory reply invalidated by background',
+    () async {
+      final signer = SealController(CustodyObservationNative());
+      final vault = MemoryVaultService(
+        state: VaultState.adoptionRequired,
+        profile: 'ios-keychain-user-presence',
+        recoveryEligible: true,
+      );
+      final adoption = RecordingAdoptionService();
+      final app = buildApp(signer, vault, RecordingPhraseService(), adoption);
+      addTearDown(app.dispose);
+      addTearDown(signer.dispose);
+      await app.refreshInventory();
+
+      final oldInspection = Completer<VaultInventory>();
+      final inspectionStarted = Completer<void>();
+      vault.onInventory = () {
+        inspectionStarted.complete();
+        return oldInspection.future;
+      };
+      final attempt = app.adoptVaultNetwork();
+      await inspectionStarted.future;
+      app.onLifecycle(AppLifecycleState.paused);
+      vault.onInventory = null;
+      vault.state = VaultState.adoptionIncomplete;
+      vault.recoveryEligible = false;
+      oldInspection.complete(
+        VaultInventory.fromNative({
+          'version': 1,
+          'state': 'locked',
+          'profile': 'ios-keychain-user-presence',
+          'recoveryEligible': true,
+        }),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(app.hasLockedVault, isFalse);
+      expect(app.adoptionBusy, isTrue);
+      expect(app.inventoryBusy, isFalse);
+
+      app.onLifecycle(AppLifecycleState.resumed);
+      await attempt;
+      expect(vault.inspections, 3);
+      expect(app.inventory?.state, VaultState.adoptionIncomplete);
+      expect(app.stage, AppStage.storageBlocked);
+      expect(app.storageProblem.kind, VaultProblemKind.adoptionIncomplete);
+      expect(app.hasLockedVault, isFalse);
+      expect(app.adoptionBusy, isFalse);
+      expect(app.inventoryBusy, isFalse);
+    },
+  );
+
+  test(
+    'disposing a background adoption wait does not inspect custody',
+    () async {
+      final signer = SealController(CustodyObservationNative());
+      final vault = MemoryVaultService(
+        state: VaultState.adoptionRequired,
+        profile: 'ios-keychain-user-presence',
+        recoveryEligible: true,
+      );
+      final completed = Completer<void>();
+      final adoption = RecordingAdoptionService()
+        ..onLaunch = (_) => completed.future;
+      final app = buildApp(signer, vault, RecordingPhraseService(), adoption);
+      addTearDown(signer.dispose);
+      await app.refreshInventory();
+
+      final attempt = app.adoptVaultNetwork();
+      app.onLifecycle(AppLifecycleState.paused);
+      completed.completeError(const NativeFailure('vault_cancelled'));
+      await Future<void>.delayed(Duration.zero);
+      expect(app.adoptionBusy, isTrue);
+      expect(vault.inspections, 1);
+
+      app.dispose();
+      await attempt;
+      expect(vault.inspections, 1);
+      expect(vault.authenticatedInspections, 0);
+      expect(adoption.cancellations, adoption.launches);
+    },
+  );
 
   testWidgets(
     'storage route explains independent backup and native adoption actions',

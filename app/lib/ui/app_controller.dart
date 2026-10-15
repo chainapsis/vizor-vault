@@ -938,10 +938,17 @@ class AppController extends ChangeNotifier {
         adoptionMessage = 'Vault update did not complete. Inspect storage before trying again.';
       }
     } finally {
+      while (!_disposed && _adoptionId == id) {
+        if (!_active) {
+          _resume ??= Completer<void>();
+          await _resume!.future;
+          continue;
+        }
+        if (await _readInventory()) break;
+      }
       if (!_disposed && _adoptionId == id) {
         _adoptionId = null;
         adoptionBusy = false;
-        await _readInventory();
         notifyListeners();
       }
     }
