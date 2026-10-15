@@ -812,6 +812,13 @@ final class AppFlowUITests: XCTestCase {
       if element(label).exists && element(label).isHittable { return }
       app.swipeUp()
     }
+    // Expanding a recipient changes the scroll geometry. A later exact field
+    // can be above the viewport after a swipe; keep the same bounded search
+    // in the reverse direction instead of treating that position as absence.
+    for _ in 0..<16 {
+      if element(label).exists && element(label).isHittable { return }
+      app.swipeDown(velocity: .slow)
+    }
     let screenshot = XCTAttachment(screenshot: app.screenshot())
     screenshot.lifetime = .keepAlways
     add(screenshot)
