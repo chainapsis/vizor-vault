@@ -94,6 +94,7 @@ REQUIRED_OWNER_TESTS = {
     "checkpoint_rejects_unverified_and_stale_tokens_without_consuming_current_owner",
     "checkpoint_shutdown_at_final_admission_rolls_back_and_retires_session_inputs",
     "submission::native_submit_stores_clean_result_until_idempotent_ack_and_replays_without_rpc",
+    "submission::independent_batch_submission_recovers_canonical_results_and_acknowledges_all_owners",
     "submission::dropped_listener_and_duplicate_submit_share_one_owned_network_attempt",
     "submission::unknown_and_storage_failed_submission_remain_unacknowledgeable_until_mined",
     "submission::retryable_route_failure_and_definite_rejection_preserve_distinct_native_results",
