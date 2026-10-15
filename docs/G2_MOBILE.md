@@ -20,6 +20,26 @@ Android production Release requires the ignored `app/android/key.properties` and
 
 The tracked Gradle 9.3.1 Wrapper JAR and distribution checksum match the [official checksum list](https://gradle.org/release-checksums/). Strict [dependency verification](https://docs.gradle.org/current/userguide/dependency_verification.html) covers artifact bytes and metadata through `app/android/gradle/verification-metadata.xml`, including build plugins and the Flutter included build. The initial checksum baseline uses the existing resolved cache and has no trusted-artifact exemptions. It must be reviewed when dependencies change; recording cached checksums does not independently authenticate every upstream publisher.
 
+### Android release artifact inspection
+
+`scripts/inspect-android-artifact.py` inspects either the unsigned inspection
+profile or a release APK with an explicit expected publisher-certificate SHA-256.
+Manifest, backup resources, signature, native-library and test-exclusion checks
+all read one private temporary regular-file copy. Source and copy identities bind
+SHA-256, byte size and filesystem identity before and after inspection; observed
+replacement or mutation fails the collection. Input symlinks and special files
+are rejected without blocking on a FIFO.
+
+The report records the original selected APK path and the inspected copy's hash
+and size. Its report and pending paths are checked for lexical/resolved overlap,
+leaf symlinks and hard links to the input before any mutation. Once those paths
+are safe, a failed source check, SDK lookup or inspection removes stale success
+reports; a fresh complete report is published through an atomic replacement.
+These checks preserve the exact profile, permission, backup, library and publisher
+pin policy. The copy is not an atomic filesystem snapshot. Neither a matching
+copy nor a valid signature establishes official provenance, reproducible source
+correspondence, signing-key custody, installation, update or physical acceptance.
+
 ### iOS release artifact inspection
 
 `scripts/inspect-ios-artifact.py` defaults to unsigned inspection. Explicit
