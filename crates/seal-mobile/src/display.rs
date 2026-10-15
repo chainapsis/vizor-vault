@@ -19,8 +19,11 @@ use zeroize::{Zeroize, Zeroizing};
 const MAX_ACCOUNT_BYTES: usize = 1536;
 const FRAGMENT_BYTES: usize = 256;
 const MAX_FRAMES: usize = 6;
+const SPEND_RESPONSE_FRAGMENT_BYTES: usize = 400;
+const MAX_SPEND_RESPONSE_FRAMES: usize = 12;
 const MAX_SIDE: usize = 117;
 pub(super) const MAX_DISPLAY_BYTES: usize = 96 * 1024;
+pub(super) const MAX_SPEND_DISPLAY_BYTES: usize = 192 * 1024;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -119,9 +122,25 @@ pub(crate) fn account_display(account_hex: &str) -> Result<Vec<u8>, StableError>
 }
 
 fn qr_frames(message: &Message) -> Result<Vec<QrFrame>, StableError> {
+    qr_frames_with(message, FRAGMENT_BYTES, MAX_FRAMES)
+}
+
+fn spend_response_qr_frames(message: &Message) -> Result<Vec<QrFrame>, StableError> {
+    qr_frames_with(
+        message,
+        SPEND_RESPONSE_FRAGMENT_BYTES,
+        MAX_SPEND_RESPONSE_FRAMES,
+    )
+}
+
+fn qr_frames_with(
+    message: &Message,
+    fragment_bytes: usize,
+    max_frames: usize,
+) -> Result<Vec<QrFrame>, StableError> {
     let mut encoder =
-        UrFragmentEncoder::new(message, FRAGMENT_BYTES).map_err(|_| StableError::TransportLimit)?;
-    if encoder.fragment_count() > MAX_FRAMES {
+        UrFragmentEncoder::new(message, fragment_bytes).map_err(|_| StableError::TransportLimit)?;
+    if encoder.fragment_count() > max_frames {
         return Err(StableError::TransportLimit);
     }
     (0..encoder.fragment_count())
@@ -257,22 +276,32 @@ pub(super) fn spend_response_display(
     {
         return Err(StableError::InvalidInput);
     }
-    bounded_output(&SigningResponseDisplay {
-        ok: true,
-        kind: "signingResponse",
-        protocol_version: PROTOCOL_VERSION,
-        request_id: hex::encode(response.request_id.0),
-        account_commitment: hex::encode(response.account_commitment.0),
-        request_digest: hex::encode(response.request_digest.0),
-        review_hash: hex::encode(response.review_hash.0),
-        effect_hash: hex::encode(binding.effect_hash),
-        frames: qr_frames(&message)?,
-    })
+    bounded_output_with_limit(
+        &SigningResponseDisplay {
+            ok: true,
+            kind: "signingResponse",
+            protocol_version: PROTOCOL_VERSION,
+            request_id: hex::encode(response.request_id.0),
+            account_commitment: hex::encode(response.account_commitment.0),
+            request_digest: hex::encode(response.request_digest.0),
+            review_hash: hex::encode(response.review_hash.0),
+            effect_hash: hex::encode(binding.effect_hash),
+            frames: spend_response_qr_frames(&message)?,
+        },
+        MAX_SPEND_DISPLAY_BYTES,
+    )
 }
 
 fn bounded_output(display: &impl Serialize) -> Result<Vec<u8>, StableError> {
+    bounded_output_with_limit(display, MAX_DISPLAY_BYTES)
+}
+
+fn bounded_output_with_limit(
+    display: &impl Serialize,
+    max_bytes: usize,
+) -> Result<Vec<u8>, StableError> {
     let mut output = serialize_json(display)?;
-    if output.len() > MAX_DISPLAY_BYTES {
+    if output.len() > max_bytes {
         output.zeroize();
         return Err(StableError::TransportLimit);
     }

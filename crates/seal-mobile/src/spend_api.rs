@@ -18,6 +18,7 @@ const REVIEW_TIMEOUT: Duration = Duration::from_secs(300);
 const AUTH_TIMEOUT: Duration = Duration::from_secs(120);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_REVIEW_JSON_BYTES: usize = 128 * 1024;
+const MAX_SPEND_RESPONSE_DISPLAY_INPUT: usize = seal_protocol::MAX_ENVELOPE_BYTES;
 
 pub(super) struct SpendScanningSession {
     pub(super) handle: [u8; HANDLE_BYTES],
@@ -1109,7 +1110,7 @@ pub unsafe extern "C" fn seal_spend_render_response(
     len: usize,
 ) -> SealNativeDisplayResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
-        if input.is_null() || len == 0 || len > native_api::MAX_RESPONSE_DISPLAY_INPUT {
+        if input.is_null() || len == 0 || len > MAX_SPEND_RESPONSE_DISPLAY_INPUT {
             return Err(SealNativeStatus::InvalidInput);
         }
         let response = Zeroizing::new(unsafe { std::slice::from_raw_parts(input, len) }.to_vec());
@@ -1142,7 +1143,9 @@ pub unsafe extern "C" fn seal_spend_render_response(
         let output = display::spend_response_display(&response, &binding, &required)
             .map_err(|_| SealNativeStatus::ResponseLimit);
         match output {
-            Ok(output) if !output.is_empty() && output.len() <= display::MAX_DISPLAY_BYTES => {
+            Ok(output)
+                if !output.is_empty() && output.len() <= display::MAX_SPEND_DISPLAY_BYTES =>
+            {
                 native_api::with_owner(|owner| {
                     let now = Instant::now();
                     if is_expired(&owner.state, now) {
@@ -1204,7 +1207,10 @@ pub unsafe extern "C" fn seal_spend_render_response(
 mod tests {
     use super::*;
     use seal_core::native_vault::{VaultDraft, WORD_COUNT};
-    use seal_protocol::{Message, encode_ur_fragments};
+    use seal_protocol::{
+        AccountCommitment, ActionSignature, MAX_ACTION_SIGNATURES, Message, PoolId, RequestDigest,
+        RequestId, ReviewHash, encode_ur_fragments,
+    };
 
     fn vault_material() -> seal_core::native_vault::VaultMaterial {
         let mut words = [0; WORD_COUNT];
@@ -1403,10 +1409,70 @@ mod tests {
         };
         assert_eq!(displayed.status, SealNativeStatus::Ok);
         assert!(!displayed.display.data.is_null());
+        assert!(displayed.display.len <= display::MAX_SPEND_DISPLAY_BYTES);
         unsafe { seal_mobile_free(displayed.display) };
         unsafe { seal_mobile_free(finished.response) };
         assert_eq!(seal_spend_abort(approved.lease), SealNativeStatus::Ok);
         native_api::with_owner(|owner| assert!(matches!(owner.state, SessionState::Idle))).unwrap();
+    }
+
+    #[test]
+    fn maximum_signature_response_reaches_qr_rendering() {
+        let lease = SealNativeToken { bytes: [0x81; 32] };
+        let binding = SealSpendBinding {
+            handle: SealNativeToken { bytes: [0x80; 32] },
+            request_id: [0x11; 32],
+            request_digest: [0x22; 32],
+            account_commitment: [0x33; 32],
+            review_hash: [0x44; 32],
+            effect_hash: [0x55; 32],
+            shielded_sighash: [0x66; 32],
+        };
+        let required: Vec<_> = (0..MAX_ACTION_SIGNATURES as u32)
+            .map(|action_index| SignatureLocationV2 {
+                pool: ReviewPoolV2::Orchard,
+                action_index,
+            })
+            .collect();
+        let signatures = required
+            .iter()
+            .map(|location| ActionSignature {
+                pool: PoolId::Orchard,
+                action_index: location.action_index,
+                signature: [location.action_index as u8; 64],
+            })
+            .collect();
+        let response = SigningResponse::new(
+            RequestId::new(binding.request_id),
+            AccountCommitment::new(binding.account_commitment),
+            RequestDigest::new(binding.request_digest),
+            ReviewHash::new(binding.review_hash),
+            signatures,
+        )
+        .unwrap();
+        let encoded = Message::SigningResponse(response).encode().unwrap();
+        assert!(encoded.len() > native_api::MAX_RESPONSE_DISPLAY_INPUT);
+        assert!(encoded.len() <= MAX_SPEND_RESPONSE_DISPLAY_INPUT);
+        native_api::with_owner(|owner| {
+            owner.state = SessionState::SpendResponded(SpendRespondedSession {
+                handle: binding.handle.bytes,
+                opened_at: Instant::now(),
+                lease: Zeroizing::new(lease.bytes),
+                binding: Zeroizing::new(binding),
+                required,
+                response_sha256: Zeroizing::new(Sha256::digest(&encoded).into()),
+                render_stage: SpendRenderStage::Ready,
+            });
+        })
+        .unwrap();
+
+        let displayed =
+            unsafe { seal_spend_render_response(lease, encoded.as_ptr(), encoded.len()) };
+        assert_eq!(displayed.status, SealNativeStatus::Ok);
+        assert!(!displayed.display.data.is_null());
+        assert!(displayed.display.len <= display::MAX_SPEND_DISPLAY_BYTES);
+        unsafe { seal_mobile_free(displayed.display) };
+        assert_eq!(seal_spend_abort(lease), SealNativeStatus::Ok);
     }
 
     #[test]
