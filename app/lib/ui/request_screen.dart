@@ -119,7 +119,9 @@ class _RequestScreenState extends State<RequestScreen> {
         ),
       ),
     ),
-    const SizedBox(height: 20),
+    const SizedBox(height: HazeSpacing.md),
+    const HazeDirectionLabel(HazeDirection.toWalletApp),
+    const SizedBox(height: HazeSpacing.xs),
     Text(
       'Return this to your wallet app',
       style: Theme.of(context).textTheme.titleMedium,
@@ -230,6 +232,10 @@ class _RequestScreenState extends State<RequestScreen> {
           _scrollController.jumpTo(0);
         });
       }
+      final canCancelScan =
+          controller.hasOwner &&
+          controller.phase != RequestPhase.closing &&
+          review == null;
       final inset = HazeSpacing.pageInset(MediaQuery.sizeOf(context).width);
       return Scaffold(
         appBar: hazeAppBar(
@@ -308,6 +314,8 @@ class _RequestScreenState extends State<RequestScreen> {
                           'You confirmed your wallet app scanned the response. That app submits the payment and shows its confirmation.',
                         ),
                       ] else if (handle != null && id != null) ...[
+                        const HazeDirectionLabel(HazeDirection.fromWalletApp),
+                        const SizedBox(height: HazeSpacing.xs),
                         Text(
                           'Scan the request shown in your wallet app',
                           style: Theme.of(context).textTheme.titleLarge,
@@ -336,11 +344,9 @@ class _RequestScreenState extends State<RequestScreen> {
                               ),
                         ),
                         const SizedBox(height: 16),
-                        Text(
-                          controller.expectedFragments == 0
-                              ? 'Waiting for QR frames…'
-                              : '${controller.uniqueFragments} unique frames · ${controller.expectedFragments} source parts',
-                          style: Theme.of(context).textTheme.bodyMedium,
+                        _ScanProgress(
+                          uniqueFragments: controller.uniqueFragments,
+                          expectedFragments: controller.expectedFragments,
                         ),
                       ] else ...[
                         if (controller.message case final message?) ...[
@@ -442,15 +448,6 @@ class _RequestScreenState extends State<RequestScreen> {
                             onApprove: () => _approveBound(id, review),
                             showAction: false,
                           ),
-                        if (controller.hasOwner &&
-                            controller.phase != RequestPhase.closing &&
-                            review == null) ...[
-                          const SizedBox(height: 12),
-                          OutlinedButton(
-                            onPressed: controller.close,
-                            child: const Text('Cancel scan'),
-                          ),
-                        ],
                       ],
                     ],
                   ),
@@ -476,6 +473,14 @@ class _RequestScreenState extends State<RequestScreen> {
                         ? 'Back to home'
                         : 'Start scan',
                   ),
+                ),
+              )
+            : canCancelScan
+            ? HazeActionDock(
+                key: const ValueKey('request-cancel-scan-dock'),
+                child: OutlinedButton(
+                  onPressed: controller.close,
+                  child: const Text('Cancel scan'),
                 ),
               )
             : canDecide && largeText
@@ -519,6 +524,49 @@ class _RequestScreenState extends State<RequestScreen> {
             : null,
       );
     },
+  );
+}
+
+/// Scan progress as one continuous bar. It stops short of full while frames
+/// are still arriving; a complete request moves straight to review. Speech
+/// keeps the exact frame and part counts.
+class _ScanProgress extends StatelessWidget {
+  const _ScanProgress({
+    required this.uniqueFragments,
+    required this.expectedFragments,
+  });
+
+  final int uniqueFragments;
+  final int expectedFragments;
+
+  static const maxWhileScanning = 0.95;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    key: const ValueKey('request-scan-progress'),
+    container: true,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Receiving request…',
+          semanticsLabel: expectedFragments == 0
+              ? 'Waiting for QR frames…'
+              : '$uniqueFragments unique frames · $expectedFragments source parts',
+          style: Theme.of(context).textTheme.bodyMedium,
+        ),
+        const SizedBox(height: HazeSpacing.xs),
+        HazeProgressBar(
+          label: 'Receiving request',
+          value: expectedFragments == 0
+              ? 0
+              : (uniqueFragments / expectedFragments).clamp(
+                  0.0,
+                  maxWhileScanning,
+                ),
+        ),
+      ],
+    ),
   );
 }
 
