@@ -60,6 +60,42 @@ class CapturePacketsTest(unittest.TestCase):
                 lane["verify_sources"](snapshot, revision)
 
 
+class BasicAuthenticationEvidenceTest(unittest.TestCase):
+    sources = [
+        "deny", "allow",
+        "deny", "allow", "allow", "allow",
+        "deny", "allow", "allow", "allow", "allow",
+    ]
+
+    def raw(self):
+        events = []
+        for sequence, source in enumerate(self.sources, start=1):
+            events += [
+                {"sequence": sequence, "event": "presented"},
+                {"sequence": sequence, "event": "resolved", "source": source},
+            ]
+        return (
+            "INSTRUMENTATION_RESULT: flutterBasicAuthenticationEvents="
+            + json.dumps(events, separators=(",", ":"))
+            + f"\nINSTRUMENTATION_RESULT: flutterBasicProtectedReads={len(self.sources)}"
+        )
+
+    def test_exact_basic_authentication_ownership_is_accepted(self):
+        self.assertEqual(len(lane["verify_basic_authentication_events"](self.raw())), 22)
+
+    def test_missing_reordered_substituted_or_duplicate_evidence_fails(self):
+        valid = self.raw()
+        for changed in (
+            valid.replace('"source":"deny"', '"source":"allow"', 1),
+            valid.replace('"sequence":2', '"sequence":1', 1),
+            valid.replace("flutterBasicProtectedReads=11", "flutterBasicProtectedReads=10"),
+            valid.splitlines()[0],
+            valid + "\n" + valid.splitlines()[0],
+        ):
+            with self.subTest(changed=changed[-80:]), self.assertRaises(RuntimeError):
+                lane["verify_basic_authentication_events"](changed)
+
+
 class RequestEvidenceTest(unittest.TestCase):
     def setUp(self):
         root = Path(__file__).resolve().parents[1]

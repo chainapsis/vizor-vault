@@ -1097,7 +1097,10 @@ class Run:
                                            "--path", self.output / "Signer.xcresult"]))
         tests = json.loads(self.capture(["xcrun", "xcresulttool", "get", "test-results", "tests",
                                         "--path", self.output / "Signer.xcresult"]))
-        checker["verify_test_result"](summary, tests, self.signer)
+        checker["verify_test_result"](
+            summary, tests, self.signer,
+            TEST.removeprefix("RunnerAppUITests/") + "()",
+        )
         validate_flutter_test_log((self.output / "companion-test.log").read_text())
         if (
             not cleanup_ownership_matches(

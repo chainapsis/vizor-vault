@@ -457,11 +457,27 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(element("Settings").isHittable)
   }
 
+  func testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning() throws {
+    XCTAssertNil(twoAppNamespace)
+    XCTAssertFalse(multipleRecipient || independentBatch)
+    try runNativeRecoveryAccountAddressPhraseAndRetirement(includeExpandedSigning: false)
+  }
+
   func testNativeRecoveryAccountSigningAndReceiveAddressOwnership() throws {
     if let twoAppNamespace {
       try runTwoAppDynamicOrdinarySigningRoundTrip(namespace: twoAppNamespace)
       return
     }
+    XCTAssertTrue(
+      multipleRecipient || independentBatch,
+      "Ordinary signing is covered by testSharedSpendV2SigningFlow"
+    )
+    try runNativeRecoveryAccountAddressPhraseAndRetirement(includeExpandedSigning: true)
+  }
+
+  private func runNativeRecoveryAccountAddressPhraseAndRetirement(
+    includeExpandedSigning: Bool
+  ) throws {
     wait("Your own path.")
     recordDesignScreen("haze-welcome.png")
     tap("Create a wallet")
@@ -488,44 +504,44 @@ final class AppFlowUITests: XCTestCase {
     wait("Scan with your wallet app")
     tap("Hide account QR")
     waitForLockedHome()
-    for _ in 0..<6 { app.swipeDown() }
-    tap("Scan request")
-    wait("Review before you sign")
-    if independentBatch {
-      tap("Multiple transactions")
-      tap("Start scan")
-      allowCameraIfPrompted()
-      authenticate("Allow")
-      wait("Review transactions")
-      recordDesignScreen("haze-independent-review-top.png")
-      let flows = independentBatchFlows()
-      let recipientTotal = flows.reduce(Int64(0)) {
-        $0 + $1.recipients.reduce(Int64(0)) { $0 + $1.amount }
+    if includeExpandedSigning {
+      for _ in 0..<6 { app.swipeDown() }
+      tap("Scan request")
+      wait("Review before you sign")
+      if independentBatch {
+        tap("Multiple transactions")
+        tap("Start scan")
+        allowCameraIfPrompted()
+        authenticate("Allow")
+        wait("Review transactions")
+        recordDesignScreen("haze-independent-review-top.png")
+        let flows = independentBatchFlows()
+        let recipientTotal = flows.reduce(Int64(0)) {
+          $0 + $1.recipients.reduce(Int64(0)) { $0 + $1.amount }
+        }
+        let feeTotal = flows.reduce(Int64(0)) { $0 + $1.fee }
+        for label in ["Total leaving Account 0", amount(recipientTotal + feeTotal),
+                      "Recipients receive", amount(recipientTotal), "Network fees", amount(feeTotal),
+                      "3 independent transactions"] { reveal(label) }
+        for (index, flow) in flows.enumerated() {
+          revealHeadingForCapture("Transaction \(index + 1)")
+          verifyTransactionValueFlow(
+            flow,
+            sharedFields: index == 0,
+            includeDecisionTotal: false,
+            capturePrefix: "haze-independent-transaction-\(index + 1)"
+          )
+        }
+        holdApproval(capture: "haze-independent-review-approval.png")
+        authenticate("Allow")
+        wait("Signed response")
+        captureExpandedResponse(profile: "independent-transaction-batch")
+        tap("My wallet scanned it")
+        wait("Signed locally")
+        tap("Back to home")
+        waitForLockedHome()
+        return
       }
-      let feeTotal = flows.reduce(Int64(0)) { $0 + $1.fee }
-      for label in ["Total leaving Account 0", amount(recipientTotal + feeTotal),
-                    "Recipients receive", amount(recipientTotal), "Network fees", amount(feeTotal),
-                    "3 independent transactions"] { reveal(label) }
-      for (index, flow) in flows.enumerated() {
-        revealHeadingForCapture("Transaction \(index + 1)")
-        verifyTransactionValueFlow(
-          flow,
-          sharedFields: index == 0,
-          includeDecisionTotal: false,
-          capturePrefix: "haze-independent-transaction-\(index + 1)"
-        )
-      }
-      holdApproval(capture: "haze-independent-review-approval.png")
-      authenticate("Allow")
-      wait("Signed response")
-      captureExpandedResponse(profile: "independent-transaction-batch")
-      tap("My wallet scanned it")
-      wait("Signed locally")
-      tap("Back to home")
-      waitForLockedHome()
-      return
-    }
-    if multipleRecipient {
       tap("Multiple recipients")
       tap("Start scan")
       allowCameraIfPrompted()
@@ -544,58 +560,6 @@ final class AppFlowUITests: XCTestCase {
       tap("Back to home")
       waitForLockedHome()
       return
-    }
-    let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "review", withExtension: "json"))
-    let review = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
-    let external = review["external"] as! [String: Any]
-    let change = review["change"] as! [String: Any]
-    let payment = (external["amount_zat"] as! NSNumber).int64Value
-    let fee = (review["fee_zat"] as! NSNumber).int64Value
-    let input = (review["inputs"] as! [[String: Any]]).reduce(Int64(0)) {
-      $0 + ($1["value_zat"] as! NSNumber).int64Value
-    }
-    let expected = ExpectedFlow(
-      input: input,
-      recipients: [ExpectedOutput(
-        amount: payment,
-        address: external["address"] as! String
-      )],
-      fee: fee,
-      change: (change["amount_zat"] as! NSNumber).int64Value,
-      changeAddress: change["address"] as! String,
-      expiryHeight: (review["expiry_height"] as! NSNumber).int64Value
-    )
-    for request in 0..<2 {
-      tap("Start scan")
-      allowCameraIfPrompted()
-      authenticate("Allow")
-      wait("Review payment")
-      if request == 1 { recordDesignScreen("haze-ordinary-review-top.png") }
-      verifyTransactionValueFlow(
-        expected, capturePrefix: request == 1 ? "haze-ordinary" : nil
-      )
-      if request == 0 {
-        tap("Close request")
-        waitForLockedHome()
-        XCTAssertFalse(element("From Account 0").exists)
-        tap("Scan request")
-        wait("Review before you sign")
-      } else {
-        holdApproval(capture: "haze-ordinary-review-approval.png")
-        authenticate("Allow")
-        wait("Signed response")
-        let qr = "Signed response QR frame 1 of 1. Scan with your wallet app."
-        reveal(qr)
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "app-signed-response.png"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
-        tap("My wallet scanned it")
-        wait("Signed locally")
-        XCTAssertFalse(element(qr).exists)
-        tap("Back to home")
-        waitForLockedHome()
-      }
     }
     let addressesURL = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "receive-addresses", withExtension: "json"))
     let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: addressesURL)) as! [String: Any]

@@ -145,10 +145,24 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(activity.inventoryReads.get() >= 5)
                 mainNow { check(!activity.nativeVault.isBusy && activity.recoveryResult == null) }
                 report.putBoolean("flutterRecoveryFlow", true)
+                if (!independentBatch && !multipleRecipient) {
+                    E2EVaultKeys.protectedReads.set(0)
+                    mainNow { activity.testAuth.resetEvidence() }
+                }
                 verifyAccountNavigation(activity, report)
-                verifyRequestNavigation(activity, report)
+                if (independentBatch || multipleRecipient) {
+                    verifyExpandedRequestNavigation(activity, report)
+                }
                 verifyAddressNavigation(activity, report)
                 verifyPhraseNavigation(activity, report)
+                if (!independentBatch && !multipleRecipient) {
+                    check(activity.requestCaptures.snapshot().length() == 0)
+                    report.putString(
+                        "flutterBasicAuthenticationEvents",
+                        activity.testAuth.snapshot().toString(),
+                    )
+                    report.putInt("flutterBasicProtectedReads", E2EVaultKeys.protectedReads.get())
+                }
                 verifyUndeliveredScanStarts(activity, report)
             } else {
                 await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
@@ -1114,7 +1128,7 @@ class RecoveryInstrumentation : Instrumentation() {
         return visit(root)
     }
 
-    private fun verifyRequestNavigation(activity: E2EMainActivity, report: Bundle) {
+    private fun verifyExpandedRequestNavigation(activity: E2EMainActivity, report: Bundle) {
         if (independentBatch) {
             verifyIndependentBatchRequestNavigation(activity, report)
             return
@@ -1123,79 +1137,7 @@ class RecoveryInstrumentation : Instrumentation() {
             verifyMultipleRecipientRequestNavigation(activity, report)
             return
         }
-        val expected = targetContext.assets.open("native-vault/review.json").use {
-            JSONObject(it.readBytes().toString(Charsets.UTF_8))
-        }
-        val external = expected.getJSONObject("external")
-        scrollFlutterToTop()
-        clickFlutter("Scan request")
-        awaitFlutter("Review before you sign")
-        repeat(2) { index ->
-            stage = "Flutter protected request ${index + 1}"
-            clickFlutter("Start scan")
-            allow(activity)
-            awaitFlutter("Review payment")
-            await { activity.requestCaptures.snapshot().length() == index + 1 &&
-                activity.requestCaptures.snapshot().getJSONObject(index).has("final") }
-            verifyTransactionValueFlow(expected, listOf(external))
-            check(flutterNode("Signed") == null)
-            if (index == 0) {
-                clickFlutter("Close request")
-                awaitLockedHome()
-                check(flutterNode("Review payment") == null && flutterNode("From Account 0") == null)
-                scrollFlutterToTop()
-                clickFlutter("Scan request")
-                awaitFlutter("Review before you sign")
-            } else {
-                stage = "Flutter deliberate approval and fresh native authentication"
-                holdFlutterApproval()
-                allow(activity)
-                awaitFlutter("Signed response")
-                scrollFlutterToTop()
-                awaitFlutter("Signed response QR frame 1 of 1. Scan with your wallet app.")
-                val signed = activity.signedFixtureResponse ?: error("No fresh app signing response")
-                check(signed.size in 1..1536)
-                report.putString("flutterSignedResponseHex", hex(signed))
-                signed.fill(0)
-                activity.signedFixtureResponse = null
-                // The excluded public-fixture lane alone can capture QR pixels.
-                recordResponseStatusBarAppearance(activity, report, "Ordinary", "BeforeCapture")
-                report.putBoolean("flutterOrdinaryResponseStatusContrastRequired", true)
-                mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
-                try {
-                    recordResponseStatusBarAppearance(activity, report, "Ordinary", "DuringCapture")
-                    Thread.sleep(150)
-                    val screen = publicScreenshot(qrPrefix = "ur:bytes/", checkStatusContrast = true)
-                    report.putBoolean("flutterOrdinaryResponseStatusContrastPassed", true)
-                    try {
-                        check(screen.width in 1..4096 && screen.height in 1..4096)
-                        val output = ByteArrayOutputStream()
-                        check(screen.compress(Bitmap.CompressFormat.PNG, 100, output))
-                        val bytes = output.toByteArray()
-                        check(bytes.size in 1..8 * 1024 * 1024)
-                        val parts = Base64.encodeToString(bytes, Base64.NO_WRAP).chunked(32 * 1024)
-                        check(parts.size in 1..384)
-                        parts.forEachIndexed { part, value -> sendStatus(2, Bundle().apply {
-                            putString("signedResponseQr1Part", "$part/${parts.size}:$value")
-                        }) }
-                    } finally { screen.recycle() }
-                } finally {
-                    mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
-                    recordResponseStatusBarAppearance(activity, report, "Ordinary", "AfterCapture")
-                }
-                clickFlutter("My wallet scanned it")
-                awaitFlutter("Signed locally")
-                check(flutterNode("Signed response QR frame 1 of 1. Scan with your wallet app.") == null)
-                clickFlutter("Back to home")
-                awaitLockedHome()
-                report.putBoolean("flutterSigningFlow", true)
-            }
-        }
-        val captures = activity.requestCaptures.snapshot()
-        check(captures.length() == 2 && captures.getJSONObject(0).getString("handle") !=
-            captures.getJSONObject(1).getString("handle"))
-        report.putString("flutterReviewCaptures", captures.toString())
-        report.putBoolean("flutterReviewFlow", true)
+        error("Expanded request navigation requires an expanded signing profile")
     }
 
     private fun amount(value: Long) = "%d.%08d ZEC".format(

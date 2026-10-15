@@ -366,7 +366,10 @@ class Run:
                                           "--path", self.output / "Signer.xcresult"]))
         tests = json.loads(self.capture(["xcrun", "xcresulttool", "get", "test-results", "tests",
                                         "--path", self.output / "Signer.xcresult"]))
-        checker["verify_test_result"](summary, tests, self.signer)
+        checker["verify_test_result"](
+            summary, tests, self.signer,
+            TEST.removeprefix("RunnerAppUITests/") + "()",
+        )
         if "All tests passed!" not in (self.output / "companion-test.log").read_text():
             raise RuntimeError("Companion integration test did not pass")
         if self.source() != initial_source:

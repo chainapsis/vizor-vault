@@ -26,6 +26,34 @@ class AppEvidenceTests(unittest.TestCase):
     def test_exact_pass(self):
         self.verify()
 
+    def test_explicit_test_identifier_preserves_specialized_callers(self):
+        expected = "AppFlowUITests/testSpecializedFlow()"
+        tests = copy.deepcopy(self.tests)
+        tests["testNodes"][0]["children"][0]["nodeIdentifier"] = expected
+        LANE["verify_test_result"](self.summary, tests, "owned-simulator", expected)
+
+    def test_basic_authentication_ownership_is_exact(self):
+        sources = [
+            "deny", "allow",
+            "deny", "allow", "allow", "allow",
+            "deny", "allow", "allow", "allow", "corruptFixture",
+        ]
+        events = []
+        for sequence, source in enumerate(sources, start=1):
+            events += [
+                {"sequence": sequence, "event": "presented"},
+                {"sequence": sequence, "event": "resolved", "source": source},
+            ]
+        LANE["verify_authentication_events"](events)
+        for changed in (
+            events[:-1],
+            list(reversed(events)),
+            [{**event, "sequence": 1} if index == 2 else event for index, event in enumerate(events)],
+            [{**event, "source": "allow"} if event.get("source") == "corruptFixture" else event for event in events],
+        ):
+            with self.assertRaises(RuntimeError):
+                LANE["verify_authentication_events"](changed)
+
     def test_undelivered_scan_cleanup_requires_one_explicit_success(self):
         line = "INSTRUMENTATION_RESULT: undeliveredScanStartCleanup=true\n"
         ADDRESS_LANE["verify_undelivered_scan_cleanup"](line)
@@ -102,27 +130,38 @@ class AppEvidenceTests(unittest.TestCase):
 
     def test_wrong_or_boolean_custody_counts_are_rejected_before_capture_verification(self):
         evidence = {"schema": "seal.ios-app-review.v1", "captures": [], "addressCaptures": [], "nativeCreations": True,
-                    "protectedReads": 14, "corruptFixtureReads": 1, "cameraAuthorization": 3,
+                    "protectedReads": 11, "corruptFixtureReads": 1, "cameraAuthorization": 3,
                     "retirementReceipts": [], "retirementEmptyObservations": [],
                     "postFaultCustody": {"inspections": 2, "inventory": "locked", "expectationPresent": True, "recordIsCorruptFixture": True}}
         for key, value in (("nativeCreations", True), ("nativeCreations", 0), ("nativeCreations", 1),
-                           ("protectedReads", True), ("protectedReads", 13), ("protectedReads", 15),
+                           ("protectedReads", True), ("protectedReads", 10), ("protectedReads", 12),
                            ("corruptFixtureReads", True), ("corruptFixtureReads", 0), ("corruptFixtureReads", 2),
                            ("cameraAuthorization", True), ("cameraAuthorization", 0)):
             invalid = {**evidence, "nativeCreations": 2, key: value}
             with self.subTest(key=key, value=value), patch.object(runpy, "run_path", side_effect=AssertionError("Count rejection must precede capture verification")), self.assertRaises(RuntimeError):
                 LANE["verify_native_evidence"](invalid)
 
+    def test_empty_non_list_evidence_is_rejected(self):
+        evidence = {"schema": "seal.ios-app-review.v1", "captures": [], "addressCaptures": [],
+                    "sharedSpendEvents": [], "sharedSpendCameraStops": [], "sharedSpendRenderEvents": [],
+                    "authenticationEvents": [], "nativeCreations": 2, "protectedReads": 11,
+                    "corruptFixtureReads": 1, "cameraAuthorization": 3, "retirementReceipts": [],
+                    "retirementEmptyObservations": [], "postFaultCustody": {}}
+        for key in ("captures", "addressCaptures", "authenticationEvents", "retirementReceipts"):
+            invalid = copy.deepcopy(evidence); invalid[key] = {}
+            with self.assertRaises(RuntimeError):
+                LANE["verify_native_evidence"](invalid)
+
     def test_ios_retirement_requires_unchanged_cancel_exact_removal_and_fresh_empty_receipts(self):
-        receipts = [{"status": "removed" if i >= 2 else "cancelled", "protectedReadsBefore": [13, 13, 14, 14][i],
-                     "protectedReadsAfter": [13, 13, 14, 14][i], "removalsBefore": [0, 0, 0, 1][i],
+        receipts = [{"status": "removed" if i >= 2 else "cancelled", "protectedReadsBefore": [10, 10, 11, 11][i],
+                     "protectedReadsAfter": [10, 10, 11, 11][i], "removalsBefore": [0, 0, 0, 1][i],
                      "removalsAfter": [0, 0, 1, 2][i], "creations": [1, 1, 1, 2][i],
                      "preconfirmBytesUnchanged": i < 2, "custodyAbsent": i >= 2, "expectationAbsent": i >= 2} for i in range(4)]
-        observations = [{"removals": i, "protectedReads": 14, "creations": i,
+        observations = [{"removals": i, "protectedReads": 11, "creations": i,
                          "expectationAbsent": True, "custodyAbsent": True} for i in range(1, 3)]
         LANE["verify_retirement_receipts"](receipts, observations)
         for index, key, value in ((0, "preconfirmBytesUnchanged", False), (0, "removalsAfter", 1),
-                                  (1, "protectedReadsAfter", 14), (2, "custodyAbsent", False),
+                                  (1, "protectedReadsAfter", 11), (2, "custodyAbsent", False),
                                   (2, "expectationAbsent", 1), (3, "creations", 1), (3, "removalsAfter", True),
                                   (0, "status", "absent"), (3, "extra", True)):
             changed = copy.deepcopy(receipts); changed[index][key] = value

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run actual Flutter/native UI flows on the explicitly owned iOS Simulator."""
+"""Run the non-signing basic Flutter/native UI flow on an owned iOS Simulator."""
 import argparse
 import hashlib
 import json
@@ -13,7 +13,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.chainapsis.seal.e2e"
-REQUIRED_TEST = "AppFlowUITests/testNativeRecoveryAccountSigningAndReceiveAddressOwnership()"
+REQUIRED_TEST = "AppFlowUITests/testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning()"
 TEST_SELECTOR = "RunnerAppUITests/" + REQUIRED_TEST.removesuffix("()")
 
 
@@ -47,7 +47,7 @@ def source_identity():
     return {str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(set(files))}
 
 
-def verify_test_result(summary, tests, simulator):
+def verify_test_result(summary, tests, simulator, required_test=REQUIRED_TEST):
     expected_counts = {"failedTests": 0, "passedTests": 1, "skippedTests": 0, "expectedFailures": 0}
     if summary.get("result") != "Passed" or summary.get("totalTestCount") != 1:
         raise RuntimeError("The required app UI test did not pass exactly once")
@@ -70,23 +70,42 @@ def verify_test_result(summary, tests, simulator):
                 cases.append(node)
             visit(node.get("children", []))
     visit(tests.get("testNodes", []))
-    if len(cases) != 1 or cases[0].get("nodeIdentifier") != REQUIRED_TEST or cases[0].get("result") != "Passed":
+    if len(cases) != 1 or cases[0].get("nodeIdentifier") != required_test or cases[0].get("result") != "Passed":
         raise RuntimeError("The required app UI test was not the passing test")
 
 
 def verify_native_evidence(evidence):
     if set(evidence) != {"schema", "captures", "addressCaptures", "sharedSpendEvents", "sharedSpendCameraStops", "sharedSpendRenderEvents", "authenticationEvents", "nativeCreations", "protectedReads", "corruptFixtureReads", "postFaultCustody", "cameraAuthorization", "retirementReceipts", "retirementEmptyObservations"} or evidence["schema"] != "seal.ios-app-review.v1":
         raise RuntimeError("Invalid iOS app evidence schema")
-    if any(not isinstance(evidence[key], list) for key in ("sharedSpendEvents", "sharedSpendCameraStops", "sharedSpendRenderEvents", "authenticationEvents")):
-        raise RuntimeError("Invalid iOS app shared-spend evidence")
-    for key, value in {"nativeCreations": 2, "protectedReads": 14, "corruptFixtureReads": 1, "cameraAuthorization": 3}.items():
+    list_keys = ("captures", "addressCaptures", "sharedSpendEvents", "sharedSpendCameraStops",
+                 "sharedSpendRenderEvents", "authenticationEvents", "retirementReceipts",
+                 "retirementEmptyObservations")
+    if any(not isinstance(evidence[key], list) for key in list_keys):
+        raise RuntimeError("Invalid iOS app evidence list schema")
+    if evidence["captures"] or evidence["sharedSpendEvents"] or evidence["sharedSpendCameraStops"] or evidence["sharedSpendRenderEvents"]:
+        raise RuntimeError("Basic iOS app evidence unexpectedly includes a signing operation")
+    verify_authentication_events(evidence["authenticationEvents"])
+    for key, value in {"nativeCreations": 2, "protectedReads": 11, "corruptFixtureReads": 1, "cameraAuthorization": 3}.items():
         if type(evidence[key]) is not int or evidence[key] != value:
             raise RuntimeError("Expected native creation, fresh protected reads and authorized camera")
     verify_post_fault_custody(evidence["postFaultCustody"])
     verify_retirement_receipts(evidence["retirementReceipts"], evidence["retirementEmptyObservations"])
     checkers = runpy.run_path(str(ROOT / "scripts/verify-android-recovery.py"))
-    checkers["verify_native_review_captures"](evidence["captures"])
     checkers["verify_native_address_captures"](evidence["addressCaptures"])
+
+
+def verify_authentication_events(events):
+    expected_sources = [
+        "deny", "allow",
+        "deny", "allow", "allow", "allow",
+        "deny", "allow", "allow", "allow", "corruptFixture",
+    ]
+    if not isinstance(events, list) or len(events) != len(expected_sources) * 2:
+        raise RuntimeError("Missing exact basic-flow authentication ownership evidence")
+    for index, source in enumerate(expected_sources, start=1):
+        if events[(index - 1) * 2] != {"sequence": index, "event": "presented"} or \
+                events[(index - 1) * 2 + 1] != {"sequence": index, "event": "resolved", "source": source}:
+            raise RuntimeError("Basic-flow authentication evidence is reordered or substituted")
 
 
 def verify_post_fault_custody(receipt):
@@ -113,7 +132,7 @@ def verify_retirement_receipts(receipts, observations):
         raise RuntimeError("Missing exact native retirement receipts")
     for i, receipt in enumerate(receipts):
         removed = i >= 2
-        expected = {"protectedReadsBefore": [13, 13, 14, 14][i], "protectedReadsAfter": [13, 13, 14, 14][i],
+        expected = {"protectedReadsBefore": [10, 10, 11, 11][i], "protectedReadsAfter": [10, 10, 11, 11][i],
                     "removalsBefore": [0, 0, 0, 1][i], "removalsAfter": [0, 0, 1, 2][i], "creations": [1, 1, 1, 2][i]}
         if not isinstance(receipt, dict) or set(receipt) != keys or receipt["status"] != ("removed" if removed else "cancelled") or \
                 receipt["preconfirmBytesUnchanged"] is not (not removed) or receipt["custodyAbsent"] is not removed or receipt["expectationAbsent"] is not removed or \
@@ -122,7 +141,7 @@ def verify_retirement_receipts(receipts, observations):
     if not isinstance(observations, list) or len(observations) != 2:
         raise RuntimeError("Missing fresh empty inventories after exact removal")
     for i, observation in enumerate(observations, start=1):
-        expected = {"removals": i, "protectedReads": 14, "creations": i}
+        expected = {"removals": i, "protectedReads": 11, "creations": i}
         if not isinstance(observation, dict) or set(observation) != {*expected, "expectationAbsent", "custodyAbsent"} or \
                 any(type(observation[k]) is not int or observation[k] != v for k, v in expected.items()) or \
                 observation["expectationAbsent"] is not True or observation["custodyAbsent"] is not True:
@@ -215,20 +234,10 @@ def main():
     addresses = after / "seal-app-e2e/receive-qr-decoded.json"
     runpy.run_path(str(ROOT / "scripts/verify-android-recovery.py"))["verify_address_qr_input"](json.loads(addresses.read_text()))
     shutil.copyfile(addresses, current / "receive-qr-decoded.json")
-    shutil.copyfile(after / "seal-app-e2e/request-frames.json", current / "request-frames.json")
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-vault-request-frames", current / "request-frames.json"], timeout=180)
     signed_response = data_path / "Documents/seal-app-e2e-signed-response.cbor"
-    if not 1 <= signed_response.stat().st_size <= 1536:
-        raise RuntimeError("Missing or oversized fresh app signing response")
-    app_response = current / "app-signed-response.cbor"
-    shutil.copyfile(signed_response, app_response)
-    signed_qr = current / "signed-response-qr"
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "response-qr-fixture", app_response, signed_qr], timeout=180)
-    if len(json.loads((signed_qr / "frames.json").read_text())["frames"]) != 1:
-        raise RuntimeError("App lane expects one ordinary signed-response frame")
+    if signed_response.exists():
+        raise RuntimeError("Basic iOS app lane unexpectedly produced a signing response")
     export_attachment = runpy.run_path(str(ROOT / "scripts/verify-ios-native-vault.py"))["attachment"]
-    pixels = export_attachment(result, REQUIRED_TEST, "*app-signed-response*", 16 * 1024 * 1024)
-    (signed_qr / "frame-000.png").write_bytes(pixels)
     for name in ("rotated_external", "internal_change", "other_account"):
         capture = export_attachment(result, REQUIRED_TEST, f"*app-address-{name}*", 16 * 1024 * 1024)
         if not capture.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -255,23 +264,13 @@ def main():
     if not retirement_pixels.startswith(b"\x89PNG\r\n\x1a\n"):
         raise RuntimeError("Native retirement confirmation capture is not PNG")
     (current / "retirement-confirm.png").write_bytes(retirement_pixels)
-    run(["swift", ROOT / "scripts/decode-qr-raster.swift", signed_qr], timeout=180)
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-response-frames",
-         signed_qr / "decoded-frames.json", app_response], timeout=180)
     report = {"schema": "seal.ios-app-e2e.v1", "status": "pass", "simulator": args.simulator,
               "head": head, "sourceHashes": source, "testRunHash": test_run_hash, "testRunnerHashes": test_hashes,
               "installedAppHashes": expected, "xcresult": str(result.relative_to(ROOT)),
               "nativeEvidence": str((current / "native-evidence.json").relative_to(ROOT)),
-              "appSigningResponseSha256": hashlib.sha256(app_response.read_bytes()).hexdigest(),
-              "appResponseQr": str((signed_qr / "frame-000.png").relative_to(ROOT)),
-              "appResponseQrSha256": hashlib.sha256(pixels).hexdigest(),
               "verified": ["actual Flutter setup and native recovery controls", "fresh native inventory and locked Home",
-                           "account reveal denial and successful protected reveal/hide", "actual request route and per-view native channels",
-                           "native camera admission, injected UR dispatch and immutable review", "exact original review and three bindings",
-                           "discard and hidden ACK before a second distinct protected request",
-                           "explicit Flutter approval, fresh synthetic authentication and native one-use signing",
-                           "actual Flutter response QR pixels decode to the fresh canonical response and original-PCZT signatures/effects",
-                           "scan acknowledgement hides response and exact cleanup precedes handoff guidance/home"],
+                           "account reveal denial and successful protected reveal/hide",
+                           "no request review, signing operation or signing response in the basic lane"],
               "syntheticCustodyOnly": True,
               "notEstablished": ["LocalAuthentication or system Keychain custody", "physical complete-file-protection enforcement (synthetic Simulator observation)", "AVFoundation sensor capture or pixel decoding",
                                  "physical privacy/distribution", "runtime network isolation", "private Vizor integration"]}
@@ -294,7 +293,7 @@ def main():
                            "corrupt and healthy native retirement produce exact receipts and fresh empty observations without protected reads",
                            "actual Flutter clears established and semantic fault state only after removal and restores a fresh vault in the same engine"]
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
-    print("iOS Flutter recovery, account, review and signing/response QR passed; synthetic custody and injected UR frames only.")
+    print("iOS basic Flutter recovery, account, address, phrase and retirement flow passed; synthetic custody only.")
     print(f"Evidence: {output / 'report.json'}")
 
 

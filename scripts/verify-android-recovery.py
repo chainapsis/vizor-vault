@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run isolated recovery/account/review/signing lanes on an owned emulator."""
+"""Run isolated native recovery or non-signing basic app acceptance."""
 
 import argparse
 import base64
@@ -118,6 +118,36 @@ def verify_undelivered_scan_cleanup(raw):
     acknowledgements = re.findall(r"^INSTRUMENTATION_RESULT: undeliveredScanStartCleanup=([^\r\n]+)$", raw, re.MULTILINE)
     if acknowledgements != ["true"]:
         raise RuntimeError("Missing or ambiguous exact cleanup after undelivered scan starts")
+
+
+def verify_basic_authentication_events(raw):
+    captures = re.findall(
+        r"^INSTRUMENTATION_RESULT: flutterBasicAuthenticationEvents=([^\r\n]+)$",
+        raw,
+        re.MULTILINE,
+    )
+    reads = re.findall(
+        r"^INSTRUMENTATION_RESULT: flutterBasicProtectedReads=([^\r\n]+)$",
+        raw,
+        re.MULTILINE,
+    )
+    expected_sources = [
+        "deny", "allow",
+        "deny", "allow", "allow", "allow",
+        "deny", "allow", "allow", "allow", "allow",
+    ]
+    if len(captures) != 1 or len(captures[0].encode()) > 4096 or reads != [str(len(expected_sources))]:
+        raise RuntimeError("Missing exact basic-flow authentication ownership evidence")
+    events = json.loads(captures[0])
+    expected = []
+    for sequence, source in enumerate(expected_sources, start=1):
+        expected += [
+            {"sequence": sequence, "event": "presented"},
+            {"sequence": sequence, "event": "resolved", "source": source},
+        ]
+    if events != expected:
+        raise RuntimeError("Basic-flow authentication evidence is reordered or substituted")
+    return events
 
 
 def verify_response_chrome(raw, profile="ordinary_send_v1"):
@@ -326,7 +356,7 @@ def main():
     }
     if args.app_flow:
         verify_undelivered_scan_cleanup(raw)
-        report["responseChrome"] = verify_response_chrome(raw)
+        verify_basic_authentication_events(raw)
         retirement_capture = re.search(r"^INSTRUMENTATION_RESULT: nativeRetirementCases=([^\r\n]{1,2048})$", raw, re.MULTILINE)
         if retirement_capture is None:
             raise RuntimeError("Missing native retirement lifecycle evidence")
@@ -356,10 +386,9 @@ def main():
             raise RuntimeError("No successful actual Flutter recovery flow acknowledgement")
         if not re.search(r"^INSTRUMENTATION_RESULT: flutterAccountFlow=true\s*$", raw, re.MULTILINE):
             raise RuntimeError("No successful actual Flutter account reveal flow acknowledgement")
-        if not re.search(r"^INSTRUMENTATION_RESULT: flutterReviewFlow=true\s*$", raw, re.MULTILINE):
-            raise RuntimeError("No successful actual Flutter request review flow acknowledgement")
-        if not re.search(r"^INSTRUMENTATION_RESULT: flutterSigningFlow=true\s*$", raw, re.MULTILINE):
-            raise RuntimeError("No successful actual Flutter approval/signing flow acknowledgement")
+        for legacy in ("flutterReviewFlow", "flutterSigningFlow", "flutterSignedResponseHex", "flutterReviewCaptures"):
+            if re.search(rf"^INSTRUMENTATION_RESULT: {legacy}=", raw, re.MULTILINE):
+                raise RuntimeError("Basic Android app evidence unexpectedly includes a legacy signing case")
         if not re.search(r"^INSTRUMENTATION_RESULT: flutterAddressFlow=true\s*$", raw, re.MULTILINE):
             raise RuntimeError("No successful actual Flutter receive-address ownership flow acknowledgement")
         if not re.search(r"^INSTRUMENTATION_RESULT: flutterPhraseFlow=true\s*$", raw, re.MULTILINE):
@@ -384,22 +413,6 @@ def main():
         (output / "address-captures.json").write_text(json.dumps(address_captures, indent=2) + "\n")
         for index in (1, 2, 3):
             (output / f"address-result-{index}.png").write_bytes(decode_capture_packets(raw, index, "addressResult"))
-        signed = re.search(r"^INSTRUMENTATION_RESULT: flutterSignedResponseHex=([0-9a-f]{2,3072})\s*$", raw, re.MULTILINE)
-        if signed is None or len(signed.group(1)) % 2:
-            raise RuntimeError("No bounded fresh Flutter signing response")
-        app_response = output / "app-signed-response.cbor"
-        app_response.write_bytes(bytes.fromhex(signed.group(1)))
-        signed_qr = output / "signed-response-qr"
-        run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "response-qr-fixture", app_response, signed_qr], timeout=180)
-        if len(json.loads((signed_qr / "frames.json").read_text())["frames"]) != 1:
-            raise RuntimeError("App lane expects one ordinary signed-response frame")
-        (signed_qr / "frame-000.png").write_bytes(decode_capture_packets(raw, 1, "signedResponseQr"))
-        run(["swift", ROOT / "scripts/decode-qr-raster.swift", signed_qr], timeout=180)
-        run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-response-frames",
-             signed_qr / "decoded-frames.json", app_response], timeout=180)
-        captures = verify_request_captures(raw)
-        (output / "request-review.json").write_text(json.dumps(captures, indent=2) + "\n")
-        request_frames = output / "request-frames.json"
         with zipfile.ZipFile(ROOT / installed[0]["path"]) as archive:
             address_input = archive.getinfo("assets/native-vault/receive-qr-decoded.json")
             if not 1 <= address_input.file_size <= 4096:
@@ -407,12 +420,6 @@ def main():
             decoded_addresses = archive.read(address_input)
             verify_address_qr_input(json.loads(decoded_addresses))
             (output / "receive-qr-decoded.json").write_bytes(decoded_addresses)
-            entry = archive.getinfo("assets/native-vault/request-frames.json")
-            if not 1 <= entry.file_size <= 96 * 1024:
-                raise RuntimeError("Installed test APK has invalid request frame bounds")
-            request_frames.write_bytes(archive.read(entry))
-        run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
-             "verify-vault-request-frames", request_frames], timeout=180)
         qr_output = output / "account-qr"
         run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "account-qr-fixture", qr_output], timeout=180)
         for index in (1, 2):
@@ -421,11 +428,7 @@ def main():
         run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-account-frames", qr_output / "decoded-frames.json"], timeout=180)
         report["verified"].remove("modal touch isolation")
         report["verified"] += ["Flutter bootstrap and preparation", "Flutter exact-profile launch channel", "native creation cancellation returned to Flutter", "native restoration completion returned to locked Flutter Home", "fresh post-recovery inventory", "explicit viewing-key warning and acknowledgement", "denied account reveal", "actual Android Flutter QR pixels decoded to exact original public account CBOR", "hide releases native display before a second protected reveal",
-                               "actual Flutter request route and native protected scan owner", "native camera admission, injected UR frame dispatch and immutable review publication", "full visible recipient, amount, fee, debit, change, memo, network and expiry", "independent exact original review and request/review/effect bindings", "discard and hidden ACK release ownership before a second distinct request"]
-        report["verified"] += ["explicit Flutter approval, fresh synthetic authentication and native one-use signing",
-                               "actual Flutter response QR pixels decode to the fresh canonical response and original-PCZT signatures/effects",
-                               "ordinary response capture passes the status-bar pixel contrast gate; public window appearance is recorded before/during/after test capture",
-                               "scan acknowledgement hides response and exact cleanup precedes handoff guidance/home"]
+                               "no request review, signing operation or signing response in the basic app lane"]
         report["verified"] += ["plain-address inputs generated as QR pixels and independently decoded by macOS Vision",
                                "native address scan purpose and stop acknowledgement before fresh protected read",
                                "actual Flutter address authentication denial then distinct external, internal-change and not-owned operations",
@@ -439,12 +442,11 @@ def main():
                                "actual direct JNI phrase retrieval and six native words on each of four pages",
                                "native hide/back and actual emulator Home/background/return cleanup before Flutter completion",
                                "throwing launch/waiter callbacks cannot strand another native closure acknowledgement"]
-        report["appSigningResponseSha256"] = hashlib.sha256(app_response.read_bytes()).hexdigest()
-        report["cameraInput"] = "pre-granted harness permission; excluded view injects public UR frames and Vision-decoded plain addresses"
+        report["cameraInput"] = "pre-granted harness permission; excluded view injects Vision-decoded plain addresses"
         report["notEstablished"] = ["real Keystore or OS authentication", "OS camera permission prompt", "CameraX acquisition or ZXing pixel decoding", "physical screen-to-camera QR exchange", "physical custody or offline distribution", "runtime network isolation or device air gap", "private Vizor integration", "iOS native retirement UI/channel"]
     verify_sources(source, head)
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
-    print("Android Flutter recovery, account, review and signing/response QR passed; synthetic custody and injected frames only." if args.app_flow else "Android native recovery component passed; synthetic custody only.")
+    print("Android basic Flutter recovery, account, address, phrase and retirement flow passed; synthetic custody only." if args.app_flow else "Android native recovery component passed; synthetic custody only.")
     print(f"Evidence: {output / 'report.json'}")
 
 
