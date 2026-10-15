@@ -16,6 +16,9 @@ typedef struct SealMobileBuffer {
 SealMobileBuffer seal_mobile_call(const uint8_t *input, size_t len);
 void seal_mobile_free(SealMobileBuffer buffer);
 
+/* Fixed build-selected protocol network: mainnet = 1, testnet = 2. */
+uint32_t seal_signer_network(void);
+
 /* Direct native custody only. These values never cross a Flutter channel. */
 typedef struct SealNativeToken {
   uint8_t bytes[32];

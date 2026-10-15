@@ -6,6 +6,7 @@ import 'native_service.dart';
 import 'custody_fault.dart';
 import 'privacy_events.dart';
 import 'qr_frame.dart';
+import 'signer_network.dart';
 
 /// Private viewing data, never a spending key. Only mutable owned module copies
 /// are erased; garbage-collected strings/engine copies have no erasure guarantee.
@@ -69,7 +70,7 @@ class AccountDisplay {
           source['kind'] != 'account' ||
           source['protocolVersion'] is! int ||
           source['protocolVersion'] != 1 ||
-          source['network'] != 'testnet' ||
+          source['network'] != kSignerNetwork ||
           source['accountIndex'] is! int ||
           source['accountIndex'] != 0 ||
           source['accountCommitment'] is! String ||

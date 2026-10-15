@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/address_service.dart';
+import '../data/signer_network.dart';
 import 'address_controller.dart';
 import 'action_dock.dart';
 import 'app_theme.dart';
@@ -89,7 +90,7 @@ class AddressScreen extends StatelessWidget {
                         const _AddressFacts(
                           rows: [
                             ('Wallet account', 'Account\u00A00'),
-                            ('Wallet network', 'Zcash testnet'),
+                            ('Wallet network', kSignerNetworkLabel),
                             ('Shielded pool', 'Orchard'),
                           ],
                         ),
@@ -105,7 +106,7 @@ class AddressScreen extends StatelessWidget {
                         ),
                         const SizedBox(height: 12),
                         const Text(
-                          'Use the plain address QR for this testnet account. The camera stops before native authentication checks ownership.',
+                          'Use the plain address QR for this $kSignerNetwork account. The camera stops before native authentication checks ownership.',
                         ),
                         const SizedBox(height: 24),
                         SizedBox(

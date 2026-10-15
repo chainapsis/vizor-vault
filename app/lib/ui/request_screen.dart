@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/review.dart';
 import '../data/review_scan_service.dart';
 import '../data/signing_response_display.dart';
+import '../data/signer_network.dart';
 import 'app_theme.dart';
 import 'action_dock.dart';
 import 'design_tokens.dart';
@@ -142,7 +143,7 @@ class _RequestScreenState extends State<RequestScreen> {
           TransactionReview() => '1 signed transaction',
         },
         'Account\u00A00',
-        'Zcash testnet',
+        kSignerNetworkLabel,
       ],
     ),
     if (showSecondaryInFlow) ...[
@@ -423,15 +424,17 @@ class _RequestScreenState extends State<RequestScreen> {
                                       ReviewScanProfile.ordinary,
                                       'One recipient',
                                     ),
-                                    (
-                                      ReviewScanProfile.multipleRecipientV1,
-                                      'Multiple recipients',
-                                    ),
-                                    (
-                                      ReviewScanProfile
-                                          .independentTransactionBatchV1,
-                                      'Multiple transactions',
-                                    ),
+                                    if (kSupportsExpandedSigningProfiles)
+                                      (
+                                        ReviewScanProfile.multipleRecipientV1,
+                                        'Multiple recipients',
+                                      ),
+                                    if (kSupportsExpandedSigningProfiles)
+                                      (
+                                        ReviewScanProfile
+                                            .independentTransactionBatchV1,
+                                        'Multiple transactions',
+                                      ),
                                   ])
                                     RadioListTile<ReviewScanProfile>(
                                       value: profile,
@@ -765,7 +768,7 @@ class PaymentReview extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Text('Zcash testnet', style: Theme.of(context).textTheme.bodySmall),
+      Text(kSignerNetworkLabel, style: Theme.of(context).textTheme.bodySmall),
       const SizedBox(height: 8),
       HazeScopeLine(labels: _scopeLabels(review)),
       const SizedBox(height: 24),
@@ -830,7 +833,7 @@ class IndependentBatchPaymentReview extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Text('Zcash testnet', style: Theme.of(context).textTheme.bodySmall),
+      Text(kSignerNetworkLabel, style: Theme.of(context).textTheme.bodySmall),
       const SizedBox(height: 8),
       HazeScopeLine(labels: _scopeLabels(review)),
       const SizedBox(height: 24),

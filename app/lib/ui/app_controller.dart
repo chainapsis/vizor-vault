@@ -127,6 +127,7 @@ class AppController extends ChangeNotifier {
   // Public metadata only; every protected key operation still authenticates
   // through its own native owner and fresh access-control context.
   bool _verifiedIOSInventorySession = false;
+  bool _networkVerified = false;
   RecoveryProfile? selectedProfile;
   String? recoveryMessage;
   bool inventoryBusy = false;
@@ -204,6 +205,9 @@ class AppController extends ChangeNotifier {
       return const VaultProblem.cleanup();
     }
     if (custodyFault case final fault?) return VaultProblem.custody(fault.kind);
+    if (_inventoryFailure == VaultInspectionCode.networkMismatch) {
+      return const VaultProblem.observation(VaultProblemKind.networkMismatch);
+    }
     if (_inventoryRequiresAuthentication) {
       return VaultProblem.observation(
         VaultProblemKind.authenticationRequired,
@@ -291,6 +295,7 @@ class AppController extends ChangeNotifier {
       addresses.hasCleanupFault ||
       !_active;
   bool get hasLockedVault =>
+      _networkVerified &&
       _retirementAttempt == null &&
       !_setupCleanupFault &&
       custodyFault == null &&
@@ -303,6 +308,7 @@ class AppController extends ChangeNotifier {
   List<RecoveryProfile> get recoveryProfiles =>
       signer.capability?.recoveryProfiles ?? const [];
   bool get canAttemptRecovery =>
+      _networkVerified &&
       !busy &&
       !_setupCleanupFault &&
       _expectedCreatedProfile == null &&
@@ -425,6 +431,10 @@ class AppController extends ChangeNotifier {
     VaultInventory? observed;
     VaultInspectionCode? failureCode;
     try {
+      if (!_networkVerified) {
+        await _vault.verifyNetwork();
+        _networkVerified = true;
+      }
       observed = await (authenticate ? _vault.inspect() : _vault.inventory());
     } on NativeFailure catch (failure) {
       failureCode = VaultInspectionCode.fromFailure(failure.code);

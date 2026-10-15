@@ -1784,30 +1784,34 @@ mod tests {
     }
 
     #[test]
-    fn mainnet_account_and_request_are_rejected_before_validation() {
+    fn foreign_network_account_and_request_are_rejected_before_validation() {
         let Message::AccountExport(account) = Message::decode(ACCOUNT).unwrap() else {
             panic!("wrong account fixture kind")
         };
         let Message::SigningRequest(request) = Message::decode(REQUEST).unwrap() else {
             panic!("wrong request fixture kind")
         };
-        let mainnet_account = AccountExport::new(
-            NetworkId::Mainnet,
+        let foreign_network = match SIGNER_NETWORK {
+            NetworkId::Mainnet => NetworkId::Testnet,
+            NetworkId::Testnet => NetworkId::Mainnet,
+        };
+        let foreign_account = AccountExport::new(
+            foreign_network,
             account.account_index,
             account.seed_fingerprint,
             account.canonical_ufvk,
             account.capabilities,
         )
         .unwrap();
-        let mainnet_request = SigningRequest::new(
+        let foreign_request = SigningRequest::new(
             RequestId::new(*request.request_id.as_bytes()),
-            NetworkId::Mainnet,
-            mainnet_account.account_commitment,
+            foreign_network,
+            foreign_account.account_commitment,
             request.pczt().to_vec(),
         )
         .unwrap();
-        let account_wire = Message::AccountExport(mainnet_account).encode().unwrap();
-        let request_wire = Message::SigningRequest(mainnet_request).encode().unwrap();
+        let account_wire = Message::AccountExport(foreign_account).encode().unwrap();
+        let request_wire = Message::SigningRequest(foreign_request).encode().unwrap();
         let mut owner = SessionOwner::default();
         let rejected = call(
             &mut owner,

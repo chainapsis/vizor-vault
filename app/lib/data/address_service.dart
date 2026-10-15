@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'native_service.dart';
 import 'custody_fault.dart';
 import 'privacy_events.dart';
+import 'signer_network.dart';
 
 class AddressScanSession {
   const AddressScanSession._(this.id, this.handle);
@@ -70,7 +71,7 @@ class AddressVerification {
           }.contains,
         ) ||
         result['handle'] != handle ||
-        result['network'] != 'testnet' ||
+        result['network'] != kSignerNetwork ||
         result['accountIndex'] is! int ||
         result['accountIndex'] != 0) {
       throw const NativeFailure('invalid_address_result');
@@ -82,13 +83,15 @@ class AddressVerification {
       _ => null,
     };
     final address = result['address'];
-    // Presentation sanity for the fixed single-Orchard testnet profile. Native
+    // Presentation sanity for the selected single-Orchard profile. Native
     // canonical decoding and key derivation remain the ownership authority.
     if (ownership == null ||
         address is! String ||
-        address.length != 110 ||
-        !RegExp(r'^utest1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{104}$')
-            .hasMatch(address)) {
+        address.length != (kSignerNetwork == 'mainnet' ? 106 : 110) ||
+        !RegExp(
+          '^${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}'
+          r'[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{104}$',
+        ).hasMatch(address)) {
       throw const NativeFailure('invalid_address_result');
     }
     return AddressVerification._(

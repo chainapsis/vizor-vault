@@ -3,6 +3,7 @@ import '../data/vault_service.dart';
 
 enum VaultProblemKind {
   authenticationRequired,
+  networkMismatch,
   unavailable,
   missing,
   corrupt,
@@ -32,6 +33,7 @@ class VaultProblem {
   final VaultInspectionCode? inspectionCode;
 
   String get title => switch (kind) {
+    VaultProblemKind.networkMismatch => 'Signing network mismatch',
     VaultProblemKind.authenticationRequired => 'Vault locked',
     VaultProblemKind.unavailable => 'Storage could not be checked',
     VaultProblemKind.missing => 'Protected storage is missing',
@@ -50,6 +52,7 @@ class VaultProblem {
       : '$_description\n\nStorage inspection code: ${inspectionCode!.wireId}.';
 
   String get _description => switch (kind) {
+    VaultProblemKind.networkMismatch => 'This app and its native signing library use different networks. Install a matching build before continuing.',
     VaultProblemKind.authenticationRequired =>
       'Use Face ID or your device passcode to open your vault.',
     VaultProblemKind.unavailable => 'Return to this app and inspect storage again. This check does not access recovery words or sign a transaction.',

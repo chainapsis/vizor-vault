@@ -41,7 +41,7 @@ if [[ "$lane" == android || "$lane" == all ]]; then
 fi
 if [[ "$lane" == ios || "$lane" == all ]]; then
   (cd app && fvm flutter build ios --simulator --debug)
-  (cd app && fvm flutter build ios --release --no-codesign)
+  (cd app && fvm flutter build ios --release --no-codesign --dart-define=SEAL_SIGNER_NETWORK=testnet)
   python3 scripts/inspect-ios-artifact.py
 fi
 if [[ "$lane" == ios-tests || "$lane" == all ]]; then
