@@ -76,6 +76,29 @@ def read_json(path: Path, maximum: int = 96 * 1024) -> dict:
     return value
 
 
+def require_apk_package(badging: str, expected: str) -> None:
+    matches = re.findall(r"^package: name='([^']+)'", badging, re.MULTILINE)
+    if matches != [expected]:
+        raise RuntimeError("Android APK package differs from the isolated lane")
+
+
+def require_unique_base_apk(pm_path: str) -> str:
+    paths = pm_path.splitlines()
+    if (
+        len(paths) != 1
+        or re.fullmatch(
+            r"package:/data/app/[A-Za-z0-9_./=+~\-]+/base\.apk", paths[0]
+        ) is None
+    ):
+        raise RuntimeError("Installed signer package has no unique base APK")
+    return paths[0].removeprefix("package:")
+
+
+def require_file_hash(path: Path, expected: str, label: str) -> None:
+    if not path.is_file() or digest(path) != expected:
+        raise RuntimeError(f"{label} identity changed")
+
+
 class Run:
     def __init__(self, args):
         self.companion = args.companion.resolve()
@@ -995,6 +1018,83 @@ class SharedSpendRun:
             raise RuntimeError(f"Empty {name} evidence")
         return data
 
+    def install_receipts(self, artifacts):
+        receipts = []
+        for package, apk, expected_hash, evidence_name in artifacts:
+            badging = self.run(
+                "inspect-" + package.rsplit(".", 1)[-1],
+                [self.aapt, "dump", "badging", apk],
+                capture=True,
+            )
+            require_apk_package(badging, package)
+            self.run(
+                "install-" + package.rsplit(".", 1)[-1],
+                self.adb_target + ["install", str(apk)],
+            )
+            remote = require_unique_base_apk(self.run(
+                "path-" + package.rsplit(".", 1)[-1],
+                self.adb_target + ["shell", "pm", "path", package],
+                capture=True,
+            ))
+            evidence = self.output / evidence_name
+            self.run(
+                "pull-" + package.rsplit(".", 1)[-1],
+                self.adb_target + ["pull", remote, evidence],
+                timeout=90,
+            )
+            require_file_hash(evidence, expected_hash, "Installed signer APK")
+            receipts.append({
+                "package": package,
+                "remotePath": remote,
+                "sha256": expected_hash,
+                "evidence": evidence_name,
+                "network": "testnet",
+            })
+            self.report["installedArtifacts"] = list(receipts)
+            self.save()
+        return receipts
+
+    def assert_installed_receipts(self, receipts):
+        for receipt in receipts:
+            remote = require_unique_base_apk(self.run(
+                "final-path-" + receipt["package"].rsplit(".", 1)[-1],
+                self.adb_target + ["shell", "pm", "path", receipt["package"]],
+                capture=True,
+            ))
+            if remote != receipt["remotePath"]:
+                raise RuntimeError("Installed signer APK path changed")
+            final = self.output / (receipt["evidence"] + ".final")
+            self.run(
+                "final-pull-" + receipt["package"].rsplit(".", 1)[-1],
+                self.adb_target + ["pull", remote, final],
+                timeout=90,
+            )
+            require_file_hash(final, receipt["sha256"], "Installed signer APK")
+            require_file_hash(
+                self.output / receipt["evidence"],
+                receipt["sha256"],
+                "Installed signer receipt",
+            )
+
+    @staticmethod
+    def assert_local_artifacts(
+        app_apk, app_hash, test_apk, test_hash,
+        native_library, native_hash, stripped_library, stripped_hash,
+    ):
+        for path, expected, label in (
+            (app_apk, app_hash, "Built app APK"),
+            (test_apk, test_hash, "Built test APK"),
+            (native_library, native_hash, "Native library"),
+            (stripped_library, stripped_hash, "Stripped native library"),
+        ):
+            require_file_hash(path, expected, label)
+        with zipfile.ZipFile(app_apk) as archive:
+            packaged = hashlib.sha256(
+                archive.read("lib/arm64-v8a/libseal_mobile.so")
+            ).hexdigest()
+        if packaged != stripped_hash:
+            raise RuntimeError("Packaged native signer identity changed")
+
     @staticmethod
     def verify_evidence(evidence, expected_review):
         required = {
@@ -1258,13 +1358,23 @@ class SharedSpendRun:
                        capture_output=True, timeout=60)
         subprocess.run([str(item) for item in self.adb_target + ["uninstall", SIGNER_TEST_PACKAGE]],
                        capture_output=True, timeout=60)
-        self.run("install-shared-spend-app", self.adb_target + ["install", str(app_apk)])
-        self.run("install-shared-spend-test", self.adb_target + ["install", str(test_apk)])
+        self.report["installedArtifacts"] = []
+        self.report["network"] = "testnet"
+        self.save()
+        installed_receipts = self.install_receipts((
+            (SIGNER_PACKAGE, app_apk, app_hash, "installed-app.apk"),
+            (SIGNER_TEST_PACKAGE, test_apk, test_hash, "installed-test.apk"),
+        ))
         self.run("grant-camera", self.adb_target + [
             "shell", "pm", "grant", SIGNER_PACKAGE, "android.permission.CAMERA",
         ])
         if self.native_producer_profiles:
             profiles = self.execute_native_producer_profiles()
+            self.assert_installed_receipts(installed_receipts)
+            self.assert_local_artifacts(
+                app_apk, app_hash, test_apk, test_hash,
+                native_library, native_hash, stripped_library, stripped_hash,
+            )
             if self.source_identity() != source or subprocess.check_output(
                     ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() != head:
                 raise RuntimeError("Source identity changed during native producer app runs")
@@ -1328,10 +1438,11 @@ class SharedSpendRun:
         if self.source_identity() != source or subprocess.check_output(
                 ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() != head:
             raise RuntimeError("Source identity changed during the focused Android run")
-        if (digest(app_apk) != app_hash or digest(test_apk) != test_hash or
-                digest(native_library) != native_hash or
-                digest(stripped_library) != stripped_hash):
-            raise RuntimeError("Built Android artifacts changed during the focused run")
+        self.assert_installed_receipts(installed_receipts)
+        self.assert_local_artifacts(
+            app_apk, app_hash, test_apk, test_hash,
+            native_library, native_hash, stripped_library, stripped_hash,
+        )
         self.report.update(
             status="pass", head=head, sourceHashes=source,
             appSha256=app_hash, testApkSha256=test_hash,
