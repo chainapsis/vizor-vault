@@ -1114,6 +1114,29 @@ fn finalize_approved_schedule(
     if candidate_nodes != projected_by_provisional.keys().copied().collect() {
         return Err(ProjectionError::InvalidNodeBinding);
     }
+    // Cached projection facts must come from the exact frozen PCZT selected by
+    // each provisional identity. Equal key sets cannot bind tuple values.
+    for candidate in &evidence.candidate.nodes {
+        let projected = projected_by_provisional
+            .get(&candidate.provisional_identity)
+            .ok_or(ProjectionError::InvalidNodeBinding)?;
+        let request = seal_protocol::SigningRequest::new(
+            RequestId::new(evidence.candidate.correlation_id),
+            evidence.candidate.network,
+            evidence.account.account_commitment(),
+            candidate.pczt.clone(),
+        )
+        .map_err(|_| ProjectionError::InvalidNodeBinding)?;
+        let rebuilt = project_exact_node(
+            projected.candidate.clone(),
+            candidate.pczt.clone(),
+            request,
+            &evidence.account,
+        )?;
+        if rebuilt != **projected {
+            return Err(ProjectionError::InvalidNodeBinding);
+        }
+    }
     let projected_nodes = evidence
         .projected
         .iter()
@@ -1957,7 +1980,52 @@ fn rejects_foreign_pairing_and_incomplete_or_mutated_terminal_mappings() {
         .expiry_height ^= 1;
     assert_eq!(
         finalize_approved_schedule(evidence),
-        Err(ProjectionError::InvalidSchedule)
+        Err(ProjectionError::InvalidNodeBinding)
+    );
+}
+
+#[test]
+fn rejects_projection_key_swaps_and_mutated_cached_facts() {
+    let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
+    let children = evidence
+        .projected
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, node))| node.role == NodeRole::MigrationChild)
+        .map(|(index, _)| index)
+        .take(2)
+        .collect::<Vec<_>>();
+    assert_eq!(children.len(), 2);
+    let first = evidence.projected[children[0]].0;
+    evidence.projected[children[0]].0 = evidence.projected[children[1]].0;
+    evidence.projected[children[1]].0 = first;
+    assert_eq!(
+        finalize_approved_schedule(evidence),
+        Err(ProjectionError::InvalidNodeBinding)
+    );
+
+    let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
+    let output = evidence
+        .projected
+        .iter_mut()
+        .find_map(|(_, node)| node.outputs.first_mut())
+        .expect("fanout contains an owned Orchard output");
+    output.owned = !output.owned;
+    assert_eq!(
+        finalize_approved_schedule(evidence),
+        Err(ProjectionError::InvalidNodeBinding)
+    );
+
+    let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
+    let input = evidence
+        .projected
+        .iter_mut()
+        .find_map(|(_, node)| node.inputs.first_mut())
+        .expect("fanout contains an owned Orchard input");
+    input.nullifier[0] ^= 1;
+    assert_eq!(
+        finalize_approved_schedule(evidence),
+        Err(ProjectionError::InvalidNodeBinding)
     );
 }
 
