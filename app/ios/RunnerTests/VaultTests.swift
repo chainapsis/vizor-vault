@@ -5802,6 +5802,27 @@ extension VaultTests {
 private enum TestPairingDecodeError: Error {
   case invalid
   case simulatorCpuUnavailable
+  case emptyFrames
+  case frameKeys(index: Int, keys: [String])
+  case frameSize(index: Int, value: Any.Type?)
+  case frameModules(index: Int, size: Int, value: Any.Type?)
+  case frameModuleCount(index: Int, size: Int, count: Int)
+  case frameModuleAlphabet(index: Int, size: Int)
+  case rasterCreation(index: Int, size: Int)
+  case visionResultCount(index: Int, size: Int, count: Int?)
+  case visionPayloadMissing(index: Int, size: Int)
+  case visionPayloadPrefix(index: Int, size: Int, utf8Count: Int,
+                           lowercase: Bool, uppercase: Bool)
+  case fragmentShape(index: Int, componentCount: Int,
+                     lowercase: Bool, uppercase: Bool)
+  case sequenceHeader(index: Int, componentCount: Int)
+  case bytewordsLength(index: Int, utf8Count: Int)
+  case bytewordsSymbol(index: Int, pairIndex: Int)
+  case bytewordsPayloadLength(index: Int, decodedCount: Int)
+  case partCbor(index: Int)
+  case partHeaderMismatch(index: Int)
+  case fragmentSet
+  case joinedPayloadLength(expected: Int, actual: Int)
 }
 
 private struct TestCborReader {
@@ -5923,27 +5944,35 @@ private enum TestPairingQr {
   }
 
   static func decode(_ frames: [[String: Any]]) throws -> Data {
-    guard !frames.isEmpty else { throw TestPairingDecodeError.invalid }
-    let fragments = try frames.map(decodeFrame)
+    guard !frames.isEmpty else { throw TestPairingDecodeError.emptyFrames }
+    let fragments = try frames.enumerated().map { try decodeFrame($0.element, index: $0.offset) }
     let first = fragments[0].split(separator: "/", omittingEmptySubsequences: false)
     let payload: Data
     if first.count == 2 {
-      guard fragments.count == 1, first[0] == "ur:bytes" else {
-        throw TestPairingDecodeError.invalid
+      let prefix = String(first[0])
+      guard fragments.count == 1, prefix == "ur:bytes" else {
+        throw TestPairingDecodeError.fragmentShape(
+          index: 0, componentCount: first.count,
+          lowercase: prefix == "ur:bytes", uppercase: prefix == "UR:BYTES"
+        )
       }
-      payload = try bytewords(String(first[1]))
+      payload = try bytewords(String(first[1]), index: 0)
     } else {
-      let parts = try fragments.map(decodePart)
+      let parts = try fragments.enumerated().map { try decodePart($0.element, index: $0.offset) }
       guard let initial = parts.first, initial.count == parts.count,
             Set(parts.map(\.sequence)) == Set(1...initial.count),
             parts.allSatisfy({
               $0.count == initial.count && $0.messageLength == initial.messageLength
                 && $0.checksum == initial.checksum && $0.bytes.count == initial.bytes.count
-            }) else { throw TestPairingDecodeError.invalid }
+            }) else { throw TestPairingDecodeError.fragmentSet }
       let joined = parts.sorted { $0.sequence < $1.sequence }.reduce(into: Data()) {
         $0.append($1.bytes)
       }
-      guard initial.messageLength <= joined.count else { throw TestPairingDecodeError.invalid }
+      guard initial.messageLength <= joined.count else {
+        throw TestPairingDecodeError.joinedPayloadLength(
+          expected: initial.messageLength, actual: joined.count
+        )
+      }
       payload = joined.prefix(initial.messageLength)
     }
     var reader = TestCborReader(payload)
@@ -5952,16 +5981,22 @@ private enum TestPairingQr {
     return envelope
   }
 
-  private static func decodePart(_ fragment: String) throws -> Part {
+  private static func decodePart(_ fragment: String, index: Int) throws -> Part {
     let pieces = fragment.split(separator: "/", omittingEmptySubsequences: false)
-    guard pieces.count == 3, pieces[0] == "ur:bytes" else {
-      throw TestPairingDecodeError.invalid
+    let prefix = pieces.isEmpty ? "" : String(pieces[0])
+    guard pieces.count == 3, prefix == "ur:bytes" else {
+      throw TestPairingDecodeError.fragmentShape(
+        index: index, componentCount: pieces.count,
+        lowercase: prefix == "ur:bytes", uppercase: prefix == "UR:BYTES"
+      )
     }
     let sequence = pieces[1].split(separator: "-")
     guard sequence.count == 2, let headerSequence = Int(sequence[0]),
-          let headerCount = Int(sequence[1]) else { throw TestPairingDecodeError.invalid }
-    var reader = TestCborReader(try bytewords(String(pieces[2])))
-    guard try reader.array() == 5 else { throw TestPairingDecodeError.invalid }
+          let headerCount = Int(sequence[1]) else {
+      throw TestPairingDecodeError.sequenceHeader(index: index, componentCount: sequence.count)
+    }
+    var reader = TestCborReader(try bytewords(String(pieces[2]), index: index))
+    guard try reader.array() == 5 else { throw TestPairingDecodeError.partCbor(index: index) }
     let part = Part(
       sequence: try reader.unsigned(), count: try reader.unsigned(),
       messageLength: try reader.unsigned(), checksum: try reader.unsigned(),
@@ -5969,12 +6004,12 @@ private enum TestPairingQr {
     )
     try reader.finish()
     guard part.sequence == headerSequence, part.count == headerCount else {
-      throw TestPairingDecodeError.invalid
+      throw TestPairingDecodeError.partHeaderMismatch(index: index)
     }
     return part
   }
 
-  private static func bytewords(_ value: String) throws -> Data {
+  private static func bytewords(_ value: String, index: Int) throws -> Data {
     let words = """
     able acid also apex aqua arch atom aunt away axis back bald barn belt beta bias
     blue body brag brew bulb buzz calm cash cats chef city claw code cola cook cost
@@ -5994,29 +6029,49 @@ private enum TestPairingQr {
     what when whiz wolf work yank yawn yell yoga yurt zaps zero zest zinc zone zoom
     """.split(whereSeparator: { $0.isWhitespace }).map(String.init)
     guard words.count == 256, value.utf8.count.isMultiple(of: 2) else {
-      throw TestPairingDecodeError.invalid
+      throw TestPairingDecodeError.bytewordsLength(index: index, utf8Count: value.utf8.count)
     }
-    let index = Dictionary(uniqueKeysWithValues: words.enumerated().map {
+    let wordIndex = Dictionary(uniqueKeysWithValues: words.enumerated().map {
       (String($0.element.first!) + String($0.element.last!), UInt8($0.offset))
     })
     let pairs = stride(from: 0, to: value.count, by: 2).map { offset -> String in
       let start = value.index(value.startIndex, offsetBy: offset)
       return String(value[start..<value.index(start, offsetBy: 2)])
     }
-    guard var decoded = Optional(pairs.compactMap { index[$0] }),
-          decoded.count == pairs.count, decoded.count >= 4 else {
-      throw TestPairingDecodeError.invalid
+    let decodedPairs = pairs.enumerated().map { ($0.offset, wordIndex[$0.element]) }
+    if let missing = decodedPairs.first(where: { $0.1 == nil }) {
+      throw TestPairingDecodeError.bytewordsSymbol(index: index, pairIndex: missing.0)
+    }
+    var decoded = decodedPairs.compactMap(\.1)
+    guard decoded.count >= 4 else {
+      throw TestPairingDecodeError.bytewordsPayloadLength(index: index, decodedCount: decoded.count)
     }
     decoded.removeLast(4)
     return Data(decoded)
   }
 
-  private static func decodeFrame(_ frame: [String: Any]) throws -> String {
-    guard Set(frame.keys) == ["size", "modules"], let size = frame["size"] as? Int,
-          (21...117).contains(size), let modules = frame["modules"] as? String,
-          modules.utf8.count == size * size,
-          modules.utf8.allSatisfy({ $0 == 48 || $0 == 49 }) else {
-      throw TestPairingDecodeError.invalid
+  private static func decodeFrame(_ frame: [String: Any], index: Int) throws -> String {
+    let keys = frame.keys.sorted()
+    guard Set(keys) == ["size", "modules"] else {
+      throw TestPairingDecodeError.frameKeys(index: index, keys: keys)
+    }
+    guard let size = frame["size"] as? Int, (21...117).contains(size) else {
+      throw TestPairingDecodeError.frameSize(
+        index: index, value: frame["size"].map { type(of: $0) }
+      )
+    }
+    guard let modules = frame["modules"] as? String else {
+      throw TestPairingDecodeError.frameModules(
+        index: index, size: size, value: frame["modules"].map { type(of: $0) }
+      )
+    }
+    guard modules.utf8.count == size * size else {
+      throw TestPairingDecodeError.frameModuleCount(
+        index: index, size: size, count: modules.utf8.count
+      )
+    }
+    guard modules.utf8.allSatisfy({ $0 == 48 || $0 == 49 }) else {
+      throw TestPairingDecodeError.frameModuleAlphabet(index: index, size: size)
     }
     let scale = 6, quiet = 4
     let width = (size + quiet * 2) * scale
@@ -6038,13 +6093,25 @@ private enum TestPairingQr {
             bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
             bitmapInfo: CGBitmapInfo(rawValue: 0), provider: provider,
             decode: nil, shouldInterpolate: false, intent: .defaultIntent
-          ) else { throw TestPairingDecodeError.invalid }
+          ) else { throw TestPairingDecodeError.rasterCreation(index: index, size: size) }
     let request = VNDetectBarcodesRequest()
     request.symbologies = [.qr]
     try configureSimulatorCpu(for: request)
     try VNImageRequestHandler(cgImage: image).perform([request])
-    guard request.results?.count == 1, let payload = request.results?.first?.payloadStringValue,
-          payload.hasPrefix("ur:bytes/") else { throw TestPairingDecodeError.invalid }
+    guard request.results?.count == 1 else {
+      throw TestPairingDecodeError.visionResultCount(
+        index: index, size: size, count: request.results?.count
+      )
+    }
+    guard let payload = request.results?.first?.payloadStringValue else {
+      throw TestPairingDecodeError.visionPayloadMissing(index: index, size: size)
+    }
+    guard payload.hasPrefix("ur:bytes/") else {
+      throw TestPairingDecodeError.visionPayloadPrefix(
+        index: index, size: size, utf8Count: payload.utf8.count,
+        lowercase: payload.hasPrefix("ur:bytes/"), uppercase: payload.hasPrefix("UR:BYTES/")
+      )
+    }
     return payload
   }
 

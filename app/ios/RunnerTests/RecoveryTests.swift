@@ -7,11 +7,10 @@ final class NativeRecoveryTestUI {
   let presenter = UIViewController()
   let controller: IOSRecoveryViewController
   private weak var previousKeyWindow: UIWindow?
-  init(_ controller: IOSRecoveryViewController, shown: @escaping () -> Void) throws {
+  init(_ controller: IOSRecoveryViewController, scene: UIWindowScene,
+       shown: @escaping () -> Void) throws {
     precondition(Thread.isMainThread)
     self.controller = controller
-    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-      .first { $0.activationState == .foregroundActive })
     previousKeyWindow = scene.windows.first { $0.isKeyWindow }
     window = UIWindow(windowScene: scene)
     window.rootViewController = presenter
@@ -19,6 +18,12 @@ final class NativeRecoveryTestUI {
     presenter.view.layoutIfNeeded()
     presenter.present(controller, animated: false, completion: shown)
     controller.view.layoutIfNeeded()
+  }
+  convenience init(_ controller: IOSRecoveryViewController,
+                   shown: @escaping () -> Void) throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .first { $0.activationState == .foregroundActive })
+    try self.init(controller, scene: scene, shown: shown)
   }
   func hide() { controller.close(); window.isHidden = true; previousKeyWindow?.makeKey() }
   func click(_ label: String) throws {
@@ -352,6 +357,7 @@ final class RecoveryTests: XCTestCase {
   }
 
   func testInitiallyCapturedOrUnknownUIHasNoDraftOrSecretControls() throws {
+    let scene = try waitForForegroundScene()
     for state in [IOSRecoveryViewController.CaptureState.captured, .unknown] {
       let done = expectation(description: "unsafe display rejected")
       let shown = expectation(description: "native presentation completed")
@@ -363,7 +369,7 @@ final class RecoveryTests: XCTestCase {
             self.assertFailure(result, .unavailable)
             done.fulfill()
           }
-        ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+        ui = try NativeRecoveryTestUI(controller, scene: scene, shown: { shown.fulfill() })
         XCTAssertTrue(controller.testShieldVisible)
         XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIButton }.isEmpty)
       }
@@ -375,6 +381,7 @@ final class RecoveryTests: XCTestCase {
   }
 
   func testCaptureDuringOwnedProtectionKeepsShieldThroughTerminalCleanup() throws {
+    let scene = try waitForForegroundScene()
     let committer = ManualRecoveryCommitter()
     var capture = IOSRecoveryViewController.CaptureState.safe
     let done = expectation(description: "capture cancellation acknowledged")
@@ -386,7 +393,7 @@ final class RecoveryTests: XCTestCase {
         self.assertFailure(result, .unavailable)
         callbacks += 1; done.fulfill()
       }
-      ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+      ui = try NativeRecoveryTestUI(controller, scene: scene, shown: { shown.fulfill() })
     }
     defer { onMain { ui?.hide() } }
     wait(for: [shown], timeout: 8)
@@ -413,6 +420,7 @@ final class RecoveryTests: XCTestCase {
   }
 
   func testCaptureStartingDuringInitialRenderNeverRevealsSecretControls() throws {
+    let scene = try waitForForegroundScene()
     let native = RecoveryFaultNative()
     let shown = expectation(description: "native presentation completed")
     let done = expectation(description: "unsafe render retired")
@@ -424,7 +432,7 @@ final class RecoveryTests: XCTestCase {
           reads += 1
           return reads == 1 ? .safe : .captured
         }) { result in self.assertFailure(result, .unavailable); done.fulfill() }
-      ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+      ui = try NativeRecoveryTestUI(controller, scene: scene, shown: { shown.fulfill() })
     }
     defer { onMain { ui?.hide() } }
     wait(for: [shown, done], timeout: 8)
@@ -437,6 +445,7 @@ final class RecoveryTests: XCTestCase {
   }
 
   func testCancelledExternalDisappearanceKeepsSecretsHiddenAndCompletesOnce() throws {
+    let scene = try waitForForegroundScene()
     let native = RecoveryFaultNative()
     let shown = expectation(description: "native presentation completed")
     let done = expectation(description: "cancelled transition retired")
@@ -447,7 +456,7 @@ final class RecoveryTests: XCTestCase {
         committer: ManualRecoveryCommitter(), capture: { .safe }) { result in
           self.assertFailure(result, .cancelled); callbacks += 1; done.fulfill()
         }
-      ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+      ui = try NativeRecoveryTestUI(controller, scene: scene, shown: { shown.fulfill() })
     }
     defer { onMain { ui?.hide() } }
     wait(for: [shown], timeout: 8)
@@ -496,6 +505,18 @@ final class RecoveryTests: XCTestCase {
       let position = try XCTUnwrap(session.confirmationPosition())
       try enterWord(session, position == 23 ? "art" : "abandon")
     }
+  }
+  private func waitForForegroundScene() throws -> UIWindowScene {
+    var scene: UIWindowScene?
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.onMain {
+        scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+          .first { $0.activationState == .foregroundActive }
+      }
+      return scene != nil
+    }, object: nil)
+    wait(for: [ready], timeout: 8)
+    return try XCTUnwrap(scene)
   }
   private func onMain<T>(_ action: () throws -> T) rethrows -> T {
     if Thread.isMainThread { return try action() }
