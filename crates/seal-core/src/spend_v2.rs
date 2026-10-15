@@ -355,6 +355,81 @@ pub struct ValidatedSpendV2 {
     review: SpendReviewV2,
 }
 
+/// An exact kind-2 request that passed every account-independent bound and
+/// structural check. It carries no signing or ownership authority.
+pub struct PreflightedSpendV2 {
+    policy: SpendPolicyV2,
+    request: SigningRequest,
+}
+
+impl PreflightedSpendV2 {
+    pub fn request_id(&self) -> &RequestId {
+        &self.request.request_id
+    }
+
+    pub fn request_digest(&self) -> &RequestDigest {
+        &self.request.request_digest
+    }
+
+    pub fn network(&self) -> NetworkId {
+        self.request.network
+    }
+
+    pub fn account_commitment(&self) -> seal_protocol::AccountCommitment {
+        self.request.account_commitment
+    }
+
+    /// Adds authenticated private account context and performs the complete
+    /// ownership, commitment, fee, effect and signature-set validation.
+    pub fn validate(self, account: &AccountContext) -> Result<ValidatedSpendV2, SpendError> {
+        validate_spend_v2(self.policy, &self.request, account, SpendScopeV2::Single)
+    }
+}
+
+/// Performs the bounded, keyless admission used while the camera is active.
+/// The complete validator is deliberately deferred until the camera has been
+/// stopped and protected account material has been freshly retrieved.
+pub fn preflight_spend_v2(
+    policy: SpendPolicyV2,
+    request: SigningRequest,
+) -> Result<PreflightedSpendV2, SpendError> {
+    policy.validate()?;
+    if request.network != policy.network {
+        return Err(SpendError::NetworkMismatch);
+    }
+    let expected_digest = seal_protocol::compute_request_digest(
+        request.request_id,
+        request.network,
+        request.account_commitment,
+        request.pczt(),
+    )
+    .map_err(|e| SpendError::Protocol(e.to_string()))?;
+    if request.request_digest != expected_digest {
+        return Err(SpendError::RequestDigestMismatch);
+    }
+    bounded::preflight(request.pczt(), policy.max_signer_pczt_bytes)
+        .map_err(|e| SpendError::ResourceBytes(e.to_string()))?;
+    let pczt = Pczt::parse(request.pczt()).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
+    validate_global(policy, &pczt)?;
+    validate_shape_limits(policy, &pczt, &SpendScopeV2::Single)?;
+    if !pczt.transparent().inputs().is_empty() || !pczt.sapling().spends().is_empty() {
+        return Err(SpendError::UnsupportedInputPool);
+    }
+    let transparent_actions = transparent_logical_actions(&pczt)?;
+    let total_actions = pczt
+        .orchard()
+        .actions()
+        .len()
+        .checked_add(pczt.ironwood().actions().len())
+        .and_then(|value| value.checked_add(pczt.sapling().outputs().len()))
+        .and_then(|value| value.checked_add(transparent_actions))
+        .ok_or(SpendError::ResourceActions)?;
+    if total_actions > policy.max_total_actions {
+        return Err(SpendError::ResourceActions);
+    }
+    Ok(PreflightedSpendV2 { policy, request })
+}
+
 impl ValidatedSpendV2 {
     pub fn request_id(&self) -> &RequestId {
         &self.request_id
@@ -2018,13 +2093,12 @@ mod tests {
             let manifest_bytes = std::fs::read(directory.join("manifest.json")).unwrap();
             let manifest: Value = serde_json::from_slice(&manifest_bytes).unwrap();
             let (request, account) = fixture_request(name);
-            let preview = validate_spend_v2(
+            let preview = preflight_spend_v2(
                 SpendPolicyV2::provisional(NetworkId::Testnet),
-                &request,
-                &account,
-                SpendScopeV2::Single,
+                request.clone(),
             )
-            .unwrap_or_else(|error| panic!("{name}: preview failed: {error}"));
+            .and_then(|preflight| preflight.validate(&account))
+            .unwrap_or_else(|error| panic!("{name}: keyless preview failed: {error}"));
             let scope = if manifest["details"]["deferred"].as_bool().unwrap_or(false) {
                 synthetic_dependent_scope(&manifest_bytes, &manifest, &preview)
             } else {

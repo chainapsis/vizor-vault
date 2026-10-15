@@ -17,6 +17,7 @@ use crate::{
     FullViewingKey, NetworkId,
     native_operation::{
         NativeIndependentBatchOperation, NativeLinkedTexOperation, NativeOperation,
+        NativeSpendOperation,
     },
 };
 
@@ -209,6 +210,16 @@ impl VaultMaterial {
         .map_err(|_| VaultError::DerivationFailed)
     }
 
+    /// Consumes authenticated material into the private shared-spend review
+    /// context. The exported UFVK remains Orchard-only; the Sapling FVK is
+    /// derived locally from the same authenticated seed and never serialized.
+    pub fn into_private_review_context(self) -> Result<crate::AccountContext, VaultError> {
+        let seed = self.seed()?;
+        self.into_review_context()?
+            .with_authenticated_seed(seed)
+            .map_err(|_| VaultError::DerivationFailed)
+    }
+
     /// Canonical plaintext for one authenticated, atomic platform record.
     pub fn protected_payload(&self) -> Result<Zeroizing<[u8; PAYLOAD_BYTES]>, VaultError> {
         let mut payload = Zeroizing::new([0; PAYLOAD_BYTES]);
@@ -334,6 +345,22 @@ impl VaultMaterial {
     pub fn finish(
         &self,
         operation: NativeOperation,
+        lease: &[u8; 32],
+    ) -> Result<SigningResponse, VaultError> {
+        if operation.account_commitment() != self.account_export()?.account_commitment {
+            return Err(VaultError::SigningFailed);
+        }
+        let seed = self.seed()?;
+        operation
+            .finish(lease, seed.as_slice())
+            .map_err(|_| VaultError::SigningFailed)
+    }
+
+    /// Consumes one exact schema-2 shared-spend operation after fresh
+    /// protected retrieval. The authenticated seed never leaves this module.
+    pub fn finish_spend(
+        &self,
+        operation: NativeSpendOperation,
         lease: &[u8; 32],
     ) -> Result<SigningResponse, VaultError> {
         if operation.account_commitment() != self.account_export()?.account_commitment {
