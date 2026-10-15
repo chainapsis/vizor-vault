@@ -311,7 +311,7 @@ class _MotionProbeState extends State<MotionProbe> with WidgetsBindingObserver {
                     HazeRoninMark(size: 28),
                     SizedBox(width: 12),
                     Text(
-                      'Haze',
+                      'Vizor Vault',
                       style: TextStyle(
                         fontSize: 24,
                         fontWeight: FontWeight.w500,
