@@ -7,8 +7,10 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
+import tempfile
 import zipfile
 
 
@@ -105,6 +107,188 @@ def sha256(path):
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+def regular_file_identity(path):
+    metadata = path.lstat()
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
+        raise RuntimeError(f"APK must be one regular non-symlink file: {path}")
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    descriptor = os.open(path, flags)
+    try:
+        opened = os.fstat(descriptor)
+        if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (metadata.st_dev, metadata.st_ino):
+            raise RuntimeError(f"APK changed while it was opened: {path}")
+        digest = hashlib.sha256()
+        size = 0
+        with os.fdopen(descriptor, "rb", closefd=False) as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+                size += len(block)
+        finished = os.fstat(descriptor)
+    finally:
+        os.close(descriptor)
+    current = path.lstat()
+    stable_fields = ("st_dev", "st_ino", "st_size", "st_mode", "st_mtime_ns", "st_ctime_ns")
+    if any(getattr(opened, field) != getattr(finished, field) for field in stable_fields):
+        raise RuntimeError(f"APK changed while it was hashed: {path}")
+    if not stat.S_ISREG(current.st_mode) or (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
+        raise RuntimeError(f"APK path was replaced while it was hashed: {path}")
+    if any(getattr(current, field) != getattr(finished, field) for field in stable_fields):
+        raise RuntimeError(f"APK path changed after it was hashed: {path}")
+    if size != finished.st_size:
+        raise RuntimeError(f"APK size changed while it was hashed: {path}")
+    return {
+        "sha256": digest.hexdigest(),
+        "bytes": size,
+        "mode": finished.st_mode & 0o777,
+        "device": finished.st_dev,
+        "inode": finished.st_ino,
+        "mtimeNs": finished.st_mtime_ns,
+        "ctimeNs": finished.st_ctime_ns,
+    }
+
+
+def _same_file_identity(left, right):
+    return all(left[key] == right[key] for key in (
+        "sha256", "bytes", "mode", "device", "inode", "mtimeNs", "ctimeNs",
+    ))
+
+
+def _same_file_content(left, right):
+    return left["sha256"] == right["sha256"] and left["bytes"] == right["bytes"]
+
+
+def copy_regular_apk(source, destination):
+    read_flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    source_descriptor = os.open(source, read_flags)
+    destination_descriptor = None
+    try:
+        source_metadata = os.fstat(source_descriptor)
+        if not stat.S_ISREG(source_metadata.st_mode):
+            raise RuntimeError(f"APK must remain a regular file while copied: {source}")
+        destination_descriptor = os.open(
+            destination,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_CLOEXEC", 0),
+            source_metadata.st_mode & 0o777,
+        )
+        while True:
+            block = os.read(source_descriptor, 1024 * 1024)
+            if not block:
+                break
+            remaining = memoryview(block)
+            while remaining:
+                written = os.write(destination_descriptor, remaining)
+                if written <= 0:
+                    raise OSError("Could not complete private APK snapshot write")
+                remaining = remaining[written:]
+        os.fchmod(destination_descriptor, source_metadata.st_mode & 0o777)
+        os.fsync(destination_descriptor)
+    finally:
+        if destination_descriptor is not None:
+            os.close(destination_descriptor)
+        os.close(source_descriptor)
+
+
+def inspect_stable_apk(source, collector, copy_file=copy_regular_apk):
+    with tempfile.TemporaryDirectory(prefix="seal-android-artifact-") as temporary:
+        snapshot = Path(temporary) / "artifact.apk"
+        source_before = regular_file_identity(source)
+        copy_file(source, snapshot)
+        source_after_copy = regular_file_identity(source)
+        snapshot_before = regular_file_identity(snapshot)
+        if not _same_file_identity(source_before, source_after_copy):
+            raise RuntimeError("Source APK changed while the inspection snapshot was created")
+        if not _same_file_content(source_before, snapshot_before):
+            raise RuntimeError("Inspection snapshot does not match the selected APK")
+
+        report = collector(snapshot)
+        snapshot_after = regular_file_identity(snapshot)
+        source_after = regular_file_identity(source)
+        if not _same_file_identity(snapshot_before, snapshot_after):
+            raise RuntimeError("Private APK inspection snapshot changed during inspection")
+        if not _same_file_identity(source_before, source_after):
+            raise RuntimeError("Source APK changed during inspection")
+        if not _same_file_content(snapshot_after, source_after):
+            raise RuntimeError("Inspected snapshot no longer matches the selected APK")
+
+    try:
+        artifact_path = str(source.relative_to(ROOT))
+    except ValueError:
+        artifact_path = str(source)
+    artifact = report.setdefault("artifact", {})
+    artifact.update({
+        "path": artifact_path,
+        "bytes": snapshot_after["bytes"],
+        "sha256": snapshot_after["sha256"],
+        "inspectionSnapshot": {
+            "method": "private temporary regular-file copy",
+            "sourceSha256BeforeCopy": source_before["sha256"],
+            "sourceBytesBeforeCopy": source_before["bytes"],
+            "sourceSha256AfterCopy": source_after_copy["sha256"],
+            "sourceBytesAfterCopy": source_after_copy["bytes"],
+            "snapshotSha256BeforeInspection": snapshot_before["sha256"],
+            "snapshotBytesBeforeInspection": snapshot_before["bytes"],
+            "snapshotSha256AfterInspection": snapshot_after["sha256"],
+            "snapshotBytesAfterInspection": snapshot_after["bytes"],
+            "sourceSha256AfterInspection": source_after["sha256"],
+            "sourceBytesAfterInspection": source_after["bytes"],
+            "bindingLimit": (
+                "Every manifest, signature, library and artifact-hash check used one private copied regular APK. "
+                "The source copy is not an atomic filesystem snapshot; matching source and snapshot SHA-256/size "
+                "identities plus stable file identities detect observed replacement or mutation, but do not establish "
+                "official provenance, reproducibility, release-key custody or physical-device acceptance."
+            ),
+        },
+    })
+    return report
+
+
+def _paths_overlap(candidate, source):
+    return candidate == source or source in candidate.parents or candidate in source.parents
+
+
+def validate_report_destination(source, destination):
+    pending = destination.parent / (destination.name + ".pending")
+    lexical_source = Path(os.path.abspath(os.fspath(source)))
+    resolved_source = source.resolve(strict=False)
+    source_metadata = source.lstat()
+    for label, candidate in (("report", destination), ("pending report", pending)):
+        lexical_candidate = Path(os.path.abspath(os.fspath(candidate)))
+        resolved_candidate = candidate.resolve(strict=False)
+        if any(
+            _paths_overlap(candidate_path, source_path)
+            for candidate_path in (lexical_candidate, resolved_candidate)
+            for source_path in (lexical_source, resolved_source)
+        ):
+            raise RuntimeError(f"Normalized or resolved {label} path overlaps the source APK")
+        if candidate.is_symlink():
+            raise RuntimeError(f"{label.capitalize()} path must not be a symbolic link")
+        if candidate.exists():
+            candidate_metadata = candidate.lstat()
+            if (candidate_metadata.st_dev, candidate_metadata.st_ino) == (source_metadata.st_dev, source_metadata.st_ino):
+                raise RuntimeError(f"{label.capitalize()} path is a hard link to the source APK")
+
+
+def write_fresh_report(destination, source, collector):
+    validate_report_destination(source, destination)
+    pending = destination.parent / (destination.name + ".pending")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.unlink(missing_ok=True)
+    pending.unlink(missing_ok=True)
+    try:
+        report = collector()
+        with pending.open("x", encoding="utf-8") as stream:
+            json.dump(report, stream, indent=2, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        pending.replace(destination)
+        return report
+    except BaseException:
+        pending.unlink(missing_ok=True)
+        destination.unlink(missing_ok=True)
+        raise
 
 
 def match_one(pattern, text, description):
@@ -230,22 +414,7 @@ def assess_signing(profile, returncode, output, expected_certificate_sha256=None
     }
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=("inspection", "release"), default="inspection")
-    parser.add_argument("--apk", help="APK to inspect; defaults to the selected profile output")
-    parser.add_argument("--expected-certificate-sha256")
-    parser.add_argument("--output", default=str(DEFAULT_OUTPUT), help="JSON report path")
-    args = parser.parse_args()
-    if args.profile == "release" and args.expected_certificate_sha256 is None:
-        parser.error("--expected-certificate-sha256 is required for release inspection")
-    default_apk = DEFAULT_INSPECTION_APK if args.profile == "inspection" else DEFAULT_RELEASE_APK
-    apk = resolve_from_root(args.apk or default_apk)
-    output = resolve_from_root(args.output)
-    if not apk.is_file():
-        raise RuntimeError(f"APK not found: {apk}")
-
-    _, build_tools, aapt2, apksigner = find_build_tools()
+def collect_apk_report(apk, profile, expected_certificate_sha256, build_tools, aapt2, apksigner):
     badging = run([aapt2, "dump", "badging", apk])
     permissions_dump = run([aapt2, "dump", "permissions", apk])
     manifest_tree = run([aapt2, "dump", "xmltree", apk, "--file", "AndroidManifest.xml"])
@@ -260,10 +429,10 @@ def main():
         capture_output=True,
     )
     signing = assess_signing(
-        args.profile,
+        profile,
         signing_process.returncode,
         signing_process.stdout + signing_process.stderr,
-        args.expected_certificate_sha256,
+        expected_certificate_sha256,
     )
 
     package = match_one(r"^package: name='([^']+)'", badging, "package name")
@@ -301,7 +470,7 @@ def main():
     def exact_exclusions(domains, count):
         return domains == BACKUP_DOMAINS and count == len(BACKUP_DOMAINS)
 
-    expected_package = BASE_PACKAGE + (".inspection" if args.profile == "inspection" else "")
+    expected_package = BASE_PACKAGE + (".inspection" if profile == "inspection" else "")
     signature_permission = f"{expected_package}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
     checks = {
         "signing_matches_profile": signing["valid"],
@@ -339,18 +508,10 @@ def main():
         "test_manifest_components_are_absent": "E2EMainActivity" not in manifest_tree and "RecoveryInstrumentation" not in manifest_tree,
     }
     status = "pass" if all(checks.values()) else "fail"
-    try:
-        artifact_path = str(apk.relative_to(ROOT))
-    except ValueError:
-        artifact_path = str(apk)
-
     report = {
         "schema": "seal.android-artifact-inspection.v1",
         "status": status,
         "artifact": {
-            "path": artifact_path,
-            "bytes": apk.stat().st_size,
-            "sha256": sha256(apk),
         },
         "tools": {
             "buildToolsVersion": build_tools.name,
@@ -379,11 +540,48 @@ def main():
             "Static APK inspection does not execute the app or prove runtime network or radio behavior.",
             "Manifest and backup-resource inspection does not validate OEM device-transfer behavior.",
             "The inspection profile is unsigned; release identity is accepted only against an explicit certificate SHA-256.",
+            "A valid signature and pinned certificate do not establish the official distribution source, signing-key custody, reproducible source correspondence, or release-process integrity.",
             "No physical-device, Android Keystore, installation, or update behavior is validated here.",
         ],
     }
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", choices=("inspection", "release"), default="inspection")
+    parser.add_argument("--apk", help="APK to inspect; defaults to the selected profile output")
+    parser.add_argument("--expected-certificate-sha256")
+    parser.add_argument("--output", default=str(DEFAULT_OUTPUT), help="JSON report path")
+    args = parser.parse_args()
+    if args.profile == "release" and args.expected_certificate_sha256 is None:
+        parser.error("--expected-certificate-sha256 is required for release inspection")
+    default_apk = DEFAULT_INSPECTION_APK if args.profile == "inspection" else DEFAULT_RELEASE_APK
+    apk = resolve_from_root(args.apk or default_apk)
+    output = resolve_from_root(args.output)
+    validate_report_destination(apk, output)
+    regular_file_identity(apk)
+    _, build_tools, aapt2, apksigner = find_build_tools()
+
+    report = write_fresh_report(
+        output,
+        apk,
+        lambda: inspect_stable_apk(
+            apk,
+            lambda snapshot: collect_apk_report(
+                snapshot,
+                args.profile,
+                args.expected_certificate_sha256,
+                build_tools,
+                aapt2,
+                apksigner,
+            ),
+        ),
+    )
+    status = report["status"]
+    artifact_path = report["artifact"]["path"]
+    signing = report["signing"]
+    checks = report["checks"]
     print(f"Android artifact inspection {status}: {artifact_path}")
     print(f"Signing: {signing['assessment']}")
     print(f"Report: {output}")
