@@ -31,6 +31,8 @@
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		7D5345414C00000100000004 /* VaultTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000004 /* VaultTests.swift */; };
 		7D5345414C00000100000042 /* PresentationPreferencesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000042 /* PresentationPreferencesTests.swift */; };
+		7D5345414C00000100000043 /* SharedSpendCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000043 /* SharedSpendCoordinator.swift */; };
+		7D5345414C00000100000044 /* SharedSpendTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000044 /* SharedSpendTests.swift */; };
 		7D5345414C00000100000005 /* account-export.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000005 /* account-export.cbor */; };
 		7D5345414C00000100000006 /* request.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000006 /* request.cbor */; };
 		7D5345414C0000010000000D /* request-frames.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000000D /* request-frames.json */; };
@@ -115,6 +117,8 @@
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		7D5345414C00000200000004 /* VaultTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultTests.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000042 /* PresentationPreferencesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationPreferencesTests.swift; sourceTree = "<group>"; };
+		7D5345414C00000200000043 /* SharedSpendCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedSpendCoordinator.swift; sourceTree = "<group>"; };
+		7D5345414C00000200000044 /* SharedSpendTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedSpendTests.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000005 /* account-export.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault/account-export.cbor"; sourceTree = "<group>"; };
 		7D5345414C00000200000006 /* request.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault/request.cbor"; sourceTree = "<group>"; };
 		7D5345414C0000020000000D /* request-frames.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault/request-frames.json"; sourceTree = "<group>"; };
@@ -162,6 +166,7 @@
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
 				7D5345414C00000200000004 /* VaultTests.swift */,
 				7D5345414C00000200000042 /* PresentationPreferencesTests.swift */,
+				7D5345414C00000200000044 /* SharedSpendTests.swift */,
 				7D5345414C00000200000027 /* VaultStorageGateTests.swift */,
 				7D5345414C00000200000029 /* NativeWorkTests.swift */,
 				7D5345414C0000020000002C /* RetirementTests.swift */,
@@ -241,6 +246,7 @@
 				7D5345414C00000200000001 /* NativeBridge.swift */,
 				7D5345414C00000200000002 /* QRCameraView.swift */,
 				7D5345414C00000200000003 /* VaultStore.swift */,
+				7D5345414C00000200000043 /* SharedSpendCoordinator.swift */,
 				7D5345414C00000200000025 /* VaultExpectation.swift */,
 				7D5345414C00000200000026 /* VaultStorageGate.swift */,
 				7D5345414C00000200000028 /* NativeWork.swift */,
@@ -503,6 +509,7 @@
 				331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */,
 				7D5345414C00000100000004 /* VaultTests.swift in Sources */,
 				7D5345414C00000100000042 /* PresentationPreferencesTests.swift in Sources */,
+				7D5345414C00000100000044 /* SharedSpendTests.swift in Sources */,
 				7D5345414C00000100000027 /* VaultStorageGateTests.swift in Sources */,
 				7D5345414C00000100000029 /* NativeWorkTests.swift in Sources */,
 				7D5345414C0000010000002C /* RetirementTests.swift in Sources */,
@@ -520,6 +527,7 @@
 				7D5345414C00000100000001 /* NativeBridge.swift in Sources */,
 				7D5345414C00000100000002 /* QRCameraView.swift in Sources */,
 				7D5345414C00000100000003 /* VaultStore.swift in Sources */,
+				7D5345414C00000100000043 /* SharedSpendCoordinator.swift in Sources */,
 				7D5345414C00000100000025 /* VaultExpectation.swift in Sources */,
 				7D5345414C00000100000026 /* VaultStorageGate.swift in Sources */,
 				7D5345414C00000100000028 /* NativeWork.swift in Sources */,

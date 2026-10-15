@@ -37,6 +37,16 @@ enum IOSQrCameraResponse {
     return IOSQrFrameValidator.isValidHandle(handle)
   }
 
+  static func isSharedSpendAccepted(_ data: Data) -> Bool {
+    guard let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          Set(value.keys) == ["ok", "handle", "status"],
+          let ok = value["ok"] as? NSNumber,
+          CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue,
+          value["status"] as? String == "sharedSpendAccepted",
+          let handle = value["handle"] as? String else { return false }
+    return IOSQrFrameValidator.isValidHandle(handle)
+  }
+
   static func classify(_ data: Data) -> Classification {
     guard !data.isEmpty,
           data.count <= maximumBytes,
@@ -48,7 +58,7 @@ enum IOSQrCameraResponse {
     if !ok.boolValue {
       return .terminal
     }
-    if isAddressAccepted(data) { return .terminal }
+    if isAddressAccepted(data) || isSharedSpendAccepted(data) { return .terminal }
     if Set(dictionary.keys) == ["ok", "handle", "status"],
        dictionary["status"] as? String == "addressInvalid",
        IOSQrFrameValidator.isValidHandle(dictionary["handle"] as? String ?? "") { return .progress }
@@ -170,11 +180,13 @@ final class IOSQrFrameCoordinator {
   typealias Emit = (Data, @escaping () -> Void) -> Void
   typealias Stop = () -> Void
   typealias StopAddress = (@escaping () -> Void) -> Void
+  typealias StopSharedSpend = (@escaping () -> Void) -> Void
 
   private let submit: Submit
   private let emit: Emit
   private let stop: Stop
   private let stopAddress: StopAddress
+  private let stopSharedSpend: StopSharedSpend
   private var active = true
   private var inFlight = false
   private var generation: UInt64 = 0
@@ -185,12 +197,14 @@ final class IOSQrFrameCoordinator {
     submit: @escaping Submit,
     emit: @escaping Emit,
     stop: @escaping Stop,
-    stopAddress: @escaping StopAddress
+    stopAddress: @escaping StopAddress,
+    stopSharedSpend: @escaping StopSharedSpend = { _ in }
   ) {
     self.submit = submit
     self.emit = emit
     self.stop = stop
     self.stopAddress = stopAddress
+    self.stopSharedSpend = stopSharedSpend
   }
 
   func receive(_ fragment: String, release: @escaping () -> Void = {}) {
@@ -229,6 +243,18 @@ final class IOSQrFrameCoordinator {
           self.addressStopPending = true
           let stoppedGeneration = self.generation
           self.stopAddress { [weak self] in
+            guard let self, self.addressStopPending, self.generation == stoppedGeneration else { return }
+            self.addressStopPending = false
+            self.emit(response) {}
+          }
+          return
+        }
+        if IOSQrCameraResponse.isSharedSpendAccepted(response) {
+          releaseOnce.run()
+          self.currentRelease = nil
+          self.addressStopPending = true
+          let stoppedGeneration = self.generation
+          self.stopSharedSpend { [weak self] in
             guard let self, self.addressStopPending, self.generation == stoppedGeneration else { return }
             self.addressStopPending = false
             self.emit(response) {}
@@ -383,6 +409,14 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
       self.stopCapture { [weak self] in
         guard let self else { return }
         if self.bridge.confirmAddressCameraStopped(admission) { stopped() }
+        else { self.coordinator.invalidate() }
+      }
+    },
+    stopSharedSpend: { [weak self] stopped in
+      guard let self, let admission = self.cameraAdmission else { return }
+      self.stopCapture { [weak self] in
+        guard let self else { return }
+        if self.bridge.confirmSharedSpendCameraStopped(admission) { stopped() }
         else { self.coordinator.invalidate() }
       }
     }

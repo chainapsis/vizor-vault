@@ -1,0 +1,774 @@
+import Foundation
+
+enum IOSSharedSpendRequest {
+  static func id(_ arguments: Any?) -> String? { IOSAccountReveal.parse(arguments) }
+
+  static func finish(_ arguments: Any?) -> (id: String, binding: Any)? {
+    guard let source = arguments as? [String: Any],
+          Set(source.keys) == ["version", "id", "binding"],
+          let version = source["version"], let candidate = source["id"],
+          let id = IOSAccountReveal.parse(["version": version, "id": candidate]),
+          source["binding"] is [String: Any] else { return nil }
+    return (id, source["binding"]!)
+  }
+
+  static func frame(_ arguments: Any?) -> (id: String, index: Int)? {
+    guard let source = arguments as? [String: Any],
+          Set(source.keys) == ["version", "id", "index"],
+          let version = source["version"], let candidate = source["id"],
+          let id = IOSAccountReveal.parse(["version": version, "id": candidate]),
+          let index = source["index"] as? NSNumber,
+          CFGetTypeID(index) != CFBooleanGetTypeID(),
+          ["c", "s", "i", "l", "q", "C", "S", "I", "L", "Q"].contains(String(cString: index.objCType)),
+          index.int64Value >= 0, index.int64Value < Int64(IOSSharedSpendFrames.maximumFrames)
+    else { return nil }
+    return (id, index.intValue)
+  }
+}
+
+/// The schema-2 spend path is native-owned from camera admission through
+/// response concealment. Flutter receives review facts and one QR matrix at a
+/// time; it never receives protected custody bytes or canonical response CBOR.
+final class IOSSharedSpendBinding {
+  static let fieldNames = [
+    "handle", "requestId", "requestDigest", "accountCommitment",
+    "reviewHash", "effectHash", "shieldedSighash",
+  ]
+
+  private let lock = NSLock()
+  private var value: SealSpendBinding
+  private var closed = false
+
+  init(taking value: inout SealSpendBinding) {
+    self.value = value
+    withUnsafeMutableBytes(of: &value) { Self.erase($0) }
+  }
+
+  deinit { close() }
+
+  func close() {
+    lock.lock()
+    guard !closed else { lock.unlock(); return }
+    closed = true
+    withUnsafeMutableBytes(of: &value) { Self.erase($0) }
+    lock.unlock()
+  }
+
+  func withValue<T>(_ body: (SealSpendBinding) -> T) -> T? {
+    lock.lock()
+    guard !closed else { lock.unlock(); return nil }
+    var copy = value
+    lock.unlock()
+    defer { withUnsafeMutableBytes(of: &copy) { Self.erase($0) } }
+    return body(copy)
+  }
+
+  func handleHex() -> String? { withValue { Self.hex($0.handle) } }
+
+  func dictionary() -> [String: String]? {
+    withValue { value in
+      let bytes = withUnsafeBytes(of: value) { Array($0) }
+      guard bytes.count == 32 * Self.fieldNames.count else { return [:] }
+      var result: [String: String] = [:]
+      for (index, field) in Self.fieldNames.enumerated() {
+        result[field] = Self.hex(bytes[(index * 32)..<((index + 1) * 32)])
+      }
+      return result
+    }.flatMap { $0.count == Self.fieldNames.count ? $0 : nil }
+  }
+
+  func matches(_ source: Any?) -> Bool {
+    guard let source = source as? [String: Any], Set(source.keys) == Set(Self.fieldNames),
+          let expected = dictionary() else { return false }
+    return Self.fieldNames.allSatisfy {
+      guard let actual = source[$0] as? String, Self.isDigest(actual) else { return false }
+      return actual == expected[$0]
+    }
+  }
+
+  static func isDigest(_ value: String) -> Bool {
+    value.utf8.count == 64 && value.utf8.allSatisfy {
+      (48...57).contains($0) || (97...102).contains($0)
+    }
+  }
+
+  static func hex<T>(_ value: T) -> String {
+    withUnsafeBytes(of: value) { hex($0) }
+  }
+
+  static func hex<C: Collection>(_ bytes: C) -> String where C.Element == UInt8 {
+    bytes.map { String(format: "%02x", $0) }.joined()
+  }
+
+  private static func erase(_ bytes: UnsafeMutableRawBufferPointer) {
+    _ = memset_s(bytes.baseAddress, bytes.count, 0, bytes.count)
+  }
+}
+
+/// Owns the public review JSON returned by Rust after a fresh protected read.
+/// The parser rejects platform drift before anything crosses the channel.
+final class IOSSharedSpendReview {
+  static let maximumBytes = 131_072
+  private static let fields: Set<String> = [
+    "schema_version", "request_id", "request_digest", "review_hash", "network",
+    "account_commitment", "transaction_version", "consensus_branch_id",
+    "expiry_height", "scope", "effect_hash", "shielded_sighash", "inputs",
+    "outputs", "pool_balances", "fee_zat", "conventional_fee_zat",
+    "fee_overpay_zat", "external_payment_zat", "external_debit_zat",
+    "required_signatures", "action_counts", "resource_usage",
+  ]
+
+  let review: [String: Any]
+  let binding: IOSSharedSpendBinding
+
+  init?(bytes: UnsafeBufferPointer<UInt8>, binding: IOSSharedSpendBinding) {
+    guard !bytes.isEmpty, bytes.count <= Self.maximumBytes,
+          let object = try? JSONSerialization.jsonObject(with: Data(buffer: bytes)),
+          let review = object as? [String: Any], Set(review.keys) == Self.fields,
+          Self.integer(review["schema_version"]) == 2,
+          [5, 6].contains(Self.integer(review["transaction_version"]) ?? -1),
+          review["network"] as? String == IOSVaultNetwork.selected.label,
+          let scope = review["scope"] as? [String: Any], Set(scope.keys) == ["kind"],
+          scope["kind"] as? String == "single",
+          review["inputs"] is [[String: Any]], review["outputs"] is [[String: Any]],
+          review["pool_balances"] is [[String: Any]],
+          review["required_signatures"] is [[String: Any]],
+          review["action_counts"] is [[String: Any]],
+          review["resource_usage"] is [String: Any],
+          let expected = binding.dictionary(),
+          review["request_id"] as? String == expected["requestId"],
+          review["request_digest"] as? String == expected["requestDigest"],
+          review["account_commitment"] as? String == expected["accountCommitment"],
+          review["review_hash"] as? String == expected["reviewHash"],
+          review["effect_hash"] as? String == expected["effectHash"],
+          review["shielded_sighash"] as? String == expected["shieldedSighash"]
+    else { binding.close(); return nil }
+    self.review = review
+    self.binding = binding
+  }
+
+  deinit { binding.close() }
+  func close() { binding.close() }
+
+  func channelResult() -> [String: Any]? {
+    guard let binding = binding.dictionary() else { return nil }
+    return ["review": review, "binding": binding]
+  }
+
+  private static func integer(_ value: Any?) -> Int? {
+    guard let value = value as? NSNumber,
+          CFGetTypeID(value) != CFBooleanGetTypeID(),
+          ["c", "s", "i", "l", "q", "C", "S", "I", "L", "Q"].contains(String(cString: value.objCType))
+    else { return nil }
+    return value.intValue
+  }
+}
+
+/// Exact keyless request owner while a protected review is in flight. Success
+/// transfers the Rust request to IOSSharedSpendCoordinator; failure cancels it.
+final class IOSSharedSpendHandleOwner {
+  private let lock = NSLock()
+  private var token: SealNativeToken
+  private var transferred = false
+  private var closed = false
+
+  init(_ token: SealNativeToken) { self.token = token }
+  deinit { withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+
+  func withToken<T>(_ body: (SealNativeToken) -> T) -> T? {
+    lock.lock(); guard !closed else { lock.unlock(); return nil }
+    var copy = token; lock.unlock()
+    defer { withUnsafeMutableBytes(of: &copy) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+    return body(copy)
+  }
+
+  func transfer() -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    guard !closed, !transferred else { return false }
+    transferred = true; return true
+  }
+
+  func close(cancel: (SealNativeToken) -> UInt32) -> Bool {
+    lock.lock()
+    guard !closed else { lock.unlock(); return true }
+    if transferred { closed = true; lock.unlock(); return true }
+    var copy = token; lock.unlock()
+    let released = [UInt32(0), 2, 5].contains(cancel(copy))
+    withUnsafeMutableBytes(of: &copy) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+    if released { lock.lock(); closed = true; lock.unlock() }
+    return released
+  }
+}
+
+/// Exact authorization lease held across the second fresh protected read.
+final class IOSSharedSpendLeaseOwner {
+  private let lock = NSLock()
+  private var token: SealNativeToken
+  private var transferred = false
+  private var closed = false
+  init(taking token: inout SealNativeToken) {
+    self.token = token
+    withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+  }
+  deinit { withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+  func withToken<T>(_ body: (SealNativeToken) -> T) -> T? {
+    lock.lock(); guard !closed else { lock.unlock(); return nil }
+    var copy = token; lock.unlock()
+    defer { withUnsafeMutableBytes(of: &copy) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+    return body(copy)
+  }
+  func transfer() -> SealNativeToken? {
+    lock.lock(); defer { lock.unlock() }
+    guard !closed, !transferred else { return nil }
+    transferred = true
+    return token
+  }
+  func close(abort: (SealNativeToken) -> UInt32) -> Bool {
+    lock.lock()
+    guard !closed else { lock.unlock(); return true }
+    if transferred { closed = true; lock.unlock(); return true }
+    var copy = token; lock.unlock()
+    let released = [UInt32(0), 5, 6].contains(abort(copy))
+    withUnsafeMutableBytes(of: &copy) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+    if released { lock.lock(); closed = true; lock.unlock() }
+    return released
+  }
+}
+
+final class IOSSharedSpendReviewBuffer {
+  private let lock = NSLock()
+  private var allocation: SealMobileBuffer
+  let status: UInt32
+  init(_ result: SealSpendReviewResult) { status = result.status; allocation = result.review_json }
+  deinit { close() }
+  func close() {
+    lock.lock(); let owned = allocation; allocation = SealMobileBuffer(data: nil, len: 0); lock.unlock()
+    seal_mobile_free(owned)
+  }
+  func withBytes<T>(_ body: (UnsafeBufferPointer<UInt8>) -> T) -> T? {
+    lock.lock(); defer { lock.unlock() }
+    guard status == 0, let data = allocation.data, allocation.len > 0,
+          allocation.len <= IOSSharedSpendReview.maximumBytes else { return nil }
+    return body(UnsafeBufferPointer(start: data, count: allocation.len))
+  }
+}
+
+/// A Rust-owned allocation that must be freed once. The canonical response is
+/// only borrowed by the native renderer and never materialized as Swift Data.
+final class IOSSharedSpendCanonicalResponse {
+  private let lock = NSLock()
+  private var allocation: SealMobileBuffer
+  let status: UInt32
+
+  init(_ result: SealNativeFinishResult) {
+    status = result.status
+    allocation = result.response
+  }
+
+  deinit { close() }
+
+  func close() {
+    lock.lock()
+    let owned = allocation
+    allocation = SealMobileBuffer(data: nil, len: 0)
+    lock.unlock()
+    seal_mobile_free(owned)
+  }
+
+  func withBytes<T>(_ body: (UnsafeBufferPointer<UInt8>) -> T) -> T? {
+    lock.lock(); defer { lock.unlock() }
+    guard status == 0, let data = allocation.data, allocation.len > 0,
+          allocation.len <= 64 * 1024 else { return nil }
+    return body(UnsafeBufferPointer(start: data, count: allocation.len))
+  }
+}
+
+final class IOSSharedSpendFrame {
+  let size: Int
+  private let lock = NSLock()
+  private var modules: [UInt8]
+
+  init(size: Int, modules: [UInt8]) {
+    self.size = size
+    self.modules = modules
+  }
+
+  deinit { close() }
+
+  func string() -> String? {
+    lock.lock(); defer { lock.unlock() }
+    guard !modules.isEmpty else { return nil }
+    return String(bytes: modules, encoding: .utf8)
+  }
+
+  func close() {
+    lock.lock()
+    modules.withUnsafeMutableBytes { bytes in
+      _ = memset_s(bytes.baseAddress, bytes.count, 0, bytes.count)
+    }
+    modules.removeAll(keepingCapacity: false)
+    lock.unlock()
+  }
+}
+
+/// Parsed and bounded response matrices. This deliberately drops the whole
+/// JSON allocation before Flutter can request any individual frame.
+final class IOSSharedSpendFrames {
+  static let maximumDisplayBytes = 192 * 1024
+  static let maximumFrames = 12
+  static let maximumSide = 117
+  private static let fields: Set<String> = [
+    "ok", "kind", "protocolVersion", "requestId", "accountCommitment",
+    "requestDigest", "reviewHash", "effectHash", "frames",
+  ]
+
+  private let frames: [IOSSharedSpendFrame]
+
+  init?(bytes: UnsafeBufferPointer<UInt8>, binding: IOSSharedSpendBinding) {
+    guard !bytes.isEmpty, bytes.count <= Self.maximumDisplayBytes,
+          let object = try? JSONSerialization.jsonObject(with: Data(buffer: bytes)),
+          let value = object as? [String: Any], Set(value.keys) == Self.fields,
+          Self.boolean(value["ok"]) == true, value["kind"] as? String == "signingResponse",
+          Self.integer(value["protocolVersion"]) == 1,
+          let expected = binding.dictionary(),
+          value["requestId"] as? String == expected["requestId"],
+          value["accountCommitment"] as? String == expected["accountCommitment"],
+          value["requestDigest"] as? String == expected["requestDigest"],
+          value["reviewHash"] as? String == expected["reviewHash"],
+          value["effectHash"] as? String == expected["effectHash"],
+          let rawFrames = value["frames"] as? [[String: Any]],
+          !rawFrames.isEmpty, rawFrames.count <= Self.maximumFrames
+    else { return nil }
+    var parsed: [IOSSharedSpendFrame] = []
+    for frame in rawFrames {
+      guard Set(frame.keys) == ["size", "modules"],
+            let size = Self.integer(frame["size"]), (21...Self.maximumSide).contains(size),
+            size % 4 == 1,
+            let modules = frame["modules"] as? String,
+            modules.utf8.count == size * size,
+            modules.utf8.allSatisfy({ $0 == 48 || $0 == 49 }) else { return nil }
+      parsed.append(IOSSharedSpendFrame(size: size, modules: Array(modules.utf8)))
+    }
+    frames = parsed
+  }
+
+  var count: Int { frames.count }
+  func frame(at index: Int) -> IOSSharedSpendFrame? {
+    frames.indices.contains(index) ? frames[index] : nil
+  }
+
+  private static func boolean(_ value: Any?) -> Bool? {
+    guard let value = value as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
+    return value.boolValue
+  }
+
+  private static func integer(_ value: Any?) -> Int? {
+    guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
+    return value.intValue
+  }
+}
+
+/// Native lifecycle owner for one schema-2 transaction. Protected reads are
+/// injected by IOSVaultCoordinator so this type cannot become a plaintext
+/// custody getter.
+final class IOSSharedSpendCoordinator {
+  struct Adoption {
+    let handle: String
+    let remainingMs: UInt32
+  }
+  typealias Review = (SealNativeToken, TimeInterval, IOSVaultStorageGate.Owner,
+                      @escaping (Result<IOSSharedSpendReview, IOSVaultFailure>) -> Void) -> Void
+  typealias Finish = (IOSSharedSpendBinding, TimeInterval, IOSVaultStorageGate.Owner,
+                      @escaping (Result<(SealNativeToken, IOSSharedSpendCanonicalResponse), IOSVaultFailure>) -> Void) -> Void
+  typealias Render = (SealNativeToken, IOSSharedSpendCanonicalResponse,
+                      IOSSharedSpendBinding, TimeInterval, IOSVaultStorageGate.Owner,
+                      @escaping (Result<IOSSharedSpendFrames, IOSVaultFailure>) -> Void) -> Void
+  typealias CancelProtected = (@escaping (Result<Void, IOSVaultFailure>) -> Void) -> Void
+  typealias InspectPhase = (SealNativeToken) -> SealSpendPhaseResult
+  typealias Event = ([String: Any]) -> Void
+
+  private enum Phase {
+    case scanning, awaitingCameraStop, awaitingHidden, reviewing, authorizing, responded, retiring
+  }
+  private final class Operation {
+    let id: String
+    let handle: SealNativeToken
+    let handleHex: String
+    let storageOwner: IOSVaultStorageGate.Owner
+    var phase = Phase.scanning
+    var deadline: TimeInterval
+    var timer: DispatchWorkItem?
+    var review: IOSSharedSpendReview?
+    var frames: IOSSharedSpendFrames?
+    var responseLease: SealNativeToken?
+    var cleanup: Result<Void, IOSVaultFailure>?
+    var waiters: [(Result<Bool, IOSVaultFailure>) -> Void] = []
+    init(id: String, handle: SealNativeToken, handleHex: String,
+         deadline: TimeInterval, storageOwner: IOSVaultStorageGate.Owner) {
+      self.id = id; self.handle = handle; self.handleHex = handleHex
+      self.deadline = deadline; self.storageOwner = storageOwner
+    }
+  }
+
+  private let now: () -> TimeInterval
+  private let inspectPhase: InspectPhase
+  private let foreground: () -> Bool
+  private let reviewProtected: Review
+  private let finishProtected: Finish
+  private let render: Render
+  private let cancelProtected: CancelProtected
+  private let abortHandle: (SealNativeToken) -> UInt32
+  private let abortLease: (SealNativeToken) -> UInt32
+  private let clearCamera: (String) -> Void
+  private let event: Event
+  private var operation: Operation?
+  private(set) var hasCleanupFault = false
+
+  init(now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
+       inspectPhase: @escaping InspectPhase = seal_spend_phase,
+       foreground: @escaping () -> Bool, review: @escaping Review,
+       finish: @escaping Finish, render: @escaping Render,
+       cancelProtected: @escaping CancelProtected = { $0(.success(())) },
+       abortHandle: @escaping (SealNativeToken) -> UInt32,
+       abortLease: @escaping (SealNativeToken) -> UInt32,
+       clearCamera: @escaping (String) -> Void,
+       event: @escaping Event) {
+    self.now = now; self.inspectPhase = inspectPhase
+    self.foreground = foreground; reviewProtected = review
+    finishProtected = finish; self.render = render; self.cancelProtected = cancelProtected
+    self.abortHandle = abortHandle
+    self.abortLease = abortLease; self.clearCamera = clearCamera; self.event = event
+  }
+
+  var hasOwner: Bool { operation != nil }
+  var requiresPrivacyCover: Bool { operation != nil || hasCleanupFault }
+
+  func adopt(id: String, begin: SealSpendScanResult,
+             storageOwner: IOSVaultStorageGate.Owner) -> Result<Adoption, IOSVaultFailure> {
+    precondition(Thread.isMainThread)
+    let nonzero = withUnsafeBytes(of: begin.handle) { $0.contains { $0 != 0 } }
+    guard begin.status == 0, nonzero else {
+      storageOwner.close()
+      return .failure(begin.status == 4 ? .busy : begin.status == 7 ? .unavailable : .native)
+    }
+    guard operation == nil, !hasCleanupFault, foreground() else {
+      let released = [UInt32(0), 2, 5].contains(abortHandle(begin.handle))
+      if !released { hasCleanupFault = true; storageOwner.block() }
+      storageOwner.close()
+      return .failure(operation == nil ? .inactive : .busy)
+    }
+    let handle = IOSSharedSpendBinding.hex(begin.handle)
+    guard let remainingMs = try? phase(begin.handle, expected: 1).get() else {
+      let released = [UInt32(0), 2, 5].contains(abortHandle(begin.handle))
+      if !released { hasCleanupFault = true; storageOwner.block() }
+      storageOwner.close()
+      return .failure(.native)
+    }
+    let current = Operation(id: id, handle: begin.handle, handleHex: handle,
+                            deadline: deadline(remainingMs), storageOwner: storageOwner)
+    operation = current
+    schedule(current, token: begin.handle, expected: 1, remainingMs: remainingMs)
+    return .success(Adoption(handle: handle, remainingMs: remainingMs))
+  }
+
+  func ownsHandle(_ handle: String) -> Bool { operation?.handleHex == handle }
+  func id(for handle: String) -> String? {
+    operation?.handleHex == handle ? operation?.id : nil
+  }
+  func storageOwner(for handle: String) -> IOSVaultStorageGate.Owner? {
+    guard let current = operation, current.handleHex == handle,
+          current.phase != .retiring, current.storageOwner.isCurrent else { return nil }
+    return current.storageOwner
+  }
+  func allowsCamera(_ handle: String) -> Bool {
+    guard let current = operation, current.handleHex == handle, current.phase == .scanning,
+          foreground(), current.storageOwner.isCurrent,
+          (try? phase(current.handle, expected: 1).get()) != nil else { return false }
+    return true
+  }
+
+  func acceptFrame(_ result: SealSpendScanResult, handle: String) -> [String: Any]? {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.handleHex == handle, current.phase == .scanning else { return nil }
+    guard foreground(), current.storageOwner.isCurrent else {
+      retire(current, current.storageOwner.isCurrent ? .cancelled : .storage); return nil
+    }
+    switch result.status {
+    case 4:
+      guard IOSSharedSpendBinding.hex(result.handle) == handle else { retire(current, .native); return nil }
+      let remainingMs: UInt32
+      switch phase(current.handle, expected: 1) {
+      case .success(let value): remainingMs = value
+      case .failure(let failure): retire(current, failure); return nil
+      }
+      current.deadline = deadline(remainingMs)
+      schedule(current, token: current.handle, expected: 1, remainingMs: remainingMs)
+      let progress: [String: Any] = [
+        "uniqueFragments": result.unique_fragments,
+        "expectedFragments": result.expected_fragments,
+        "remainingMs": remainingMs,
+      ]
+      event(envelope(current, phase: "scanProgress", result: progress))
+      return ["ok": true, "handle": handle, "status": "incomplete"]
+        .merging(progress) { current, _ in current }
+    case 0:
+      guard IOSSharedSpendBinding.hex(result.handle) == handle else { retire(current, .native); return nil }
+      let remainingMs: UInt32
+      switch phase(current.handle, expected: 2) {
+      case .success(let value): remainingMs = value
+      case .failure(let failure): retire(current, failure); return nil
+      }
+      current.phase = .awaitingCameraStop
+      current.deadline = deadline(remainingMs)
+      schedule(current, token: current.handle, expected: 2, remainingMs: remainingMs)
+      return ["ok": true, "handle": handle, "status": "sharedSpendAccepted"]
+    default:
+      retire(current, result.status == 5 ? .expired : .native)
+      return nil
+    }
+  }
+
+  /// Must be called by the platform view only after stopRunning has returned.
+  func cameraStopped(handle: String, nativeStatus: UInt32, completeCamera: () -> Bool) -> Bool {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.handleHex == handle,
+          current.phase == .awaitingCameraStop, nativeStatus == 0,
+          completeCamera(), foreground(), current.storageOwner.isCurrent else {
+      if let current = operation, current.handleHex == handle { retire(current, .native) }
+      return false
+    }
+    let remainingMs: UInt32
+    switch phase(current.handle, expected: 3) {
+    case .success(let value): remainingMs = value
+    case .failure(let failure): retire(current, failure); return false
+    }
+    current.phase = .awaitingHidden
+    current.deadline = deadline(remainingMs)
+    schedule(current, token: current.handle, expected: 3, remainingMs: remainingMs)
+    event(envelope(current, phase: "scanReady", result: ["handle": handle, "remainingMs": remainingMs]))
+    return true
+  }
+
+  func acknowledgeHidden(id: String, completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.id == id else { completion(.failure(.cancelled)); return }
+    guard current.phase == .awaitingHidden else { completion(.failure(.busy)); return }
+    guard foreground(), current.storageOwner.isCurrent else {
+      let failure: IOSVaultFailure = current.storageOwner.isCurrent ? .cancelled : .storage
+      retire(current, failure); completion(.failure(failure)); return
+    }
+    let remainingMs: UInt32
+    switch phase(current.handle, expected: 3) {
+    case .success(let value): remainingMs = value
+    case .failure(let failure):
+      retire(current, failure); completion(.failure(failure)); return
+    }
+    current.deadline = deadline(remainingMs)
+    current.phase = .reviewing
+    current.timer?.cancel()
+    reviewProtected(current.handle, current.deadline, current.storageOwner) { result in
+      guard self.operation === current, current.phase == .reviewing else {
+        if case .success(let review) = result { review.close() }
+        return
+      }
+      switch result {
+      case .failure(let failure): self.retire(current, failure); completion(.failure(failure))
+      case .success(let review):
+        guard review.binding.handleHex() == current.handleHex,
+              let payload = review.channelResult() else {
+          self.retire(current, .native); completion(.failure(.native)); return
+        }
+        let remainingMs: UInt32
+        switch self.phase(current.handle, expected: 5) {
+        case .success(let value): remainingMs = value
+        case .failure(let failure):
+          self.retire(current, failure); completion(.failure(failure)); return
+        }
+        current.review = review
+        current.deadline = self.deadline(remainingMs)
+        self.schedule(current, token: current.handle, expected: 5, remainingMs: remainingMs)
+        var result = payload; result["remainingMs"] = remainingMs
+        self.event(self.envelope(current, phase: "review", result: result))
+        completion(.success(()))
+      }
+    }
+  }
+
+  func finish(id: String, binding source: Any?,
+              completion: @escaping (Result<[String: Any], IOSVaultFailure>) -> Void) {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.id == id, current.phase == .reviewing,
+          let review = current.review, review.binding.matches(source) else {
+      completion(.failure(operation == nil ? .cancelled : .native)); return
+    }
+    guard foreground(), current.storageOwner.isCurrent else {
+      let failure: IOSVaultFailure = current.storageOwner.isCurrent ? .cancelled : .storage
+      retire(current, failure); completion(.failure(failure)); return
+    }
+    if case .failure(let failure) = phase(current.handle, expected: 5) {
+      retire(current, failure); completion(.failure(failure)); return
+    }
+    current.phase = .authorizing
+    current.timer?.cancel()
+    finishProtected(review.binding, current.deadline, current.storageOwner) { result in
+      guard self.operation === current, current.phase == .authorizing else {
+        if case .success(let (lease, response)) = result {
+          response.close()
+          if ![UInt32(0), 5, 6].contains(self.abortLease(lease)) {
+            self.hasCleanupFault = true; current.storageOwner.block()
+          }
+        }
+        return
+      }
+      switch result {
+      case .failure(let failure): self.retire(current, failure); completion(.failure(failure))
+      case .success(let (lease, response)):
+        let remainingMs: UInt32
+        switch self.phase(lease, expected: 8) {
+        case .success(let value): remainingMs = value
+        case .failure(let failure):
+          response.close(); self.retire(current, failure); completion(.failure(failure)); return
+        }
+        current.deadline = self.deadline(remainingMs)
+        self.render(lease, response, review.binding, current.deadline, current.storageOwner) { rendered in
+          response.close()
+          guard self.operation === current, current.phase == .authorizing else { return }
+          switch rendered {
+          case .failure(let failure): self.retire(current, failure); completion(.failure(failure))
+          case .success(let frames):
+            let remainingMs: UInt32
+            switch self.phase(lease, expected: 8) {
+            case .success(let value): remainingMs = value
+            case .failure(let failure):
+              self.retire(current, failure); completion(.failure(failure)); return
+            }
+            current.responseLease = lease
+            current.frames = frames
+            current.phase = .responded
+            current.deadline = self.deadline(remainingMs)
+            self.schedule(current, token: lease, expected: 8, remainingMs: remainingMs)
+            completion(.success([
+              "version": 1, "id": current.id, "phase": "response",
+              "displayId": current.id, "frameCount": frames.count,
+              "remainingMs": remainingMs,
+            ]))
+          }
+        }
+      }
+    }
+  }
+
+  func frame(id: String, index: Int) -> Result<[String: Any], IOSVaultFailure> {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.id == id, current.phase == .responded,
+          let frames = current.frames, let frame = frames.frame(at: index), let modules = frame.string(),
+          foreground(), current.storageOwner.isCurrent
+    else { return .failure(operation == nil ? .cancelled : .native) }
+    if case .failure(let failure) = phase(current.responseLease ?? current.handle, expected: 8) {
+      retire(current, failure)
+      return .failure(failure)
+    }
+    return .success([
+      "version": 1, "id": id, "index": index, "count": frames.count,
+      "size": frame.size, "modules": modules,
+    ])
+  }
+
+  @discardableResult
+  func cancel(id: String) -> Bool {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.id == id else { return false }
+    retire(current, .cancelled); return true
+  }
+
+  func acknowledgeConcealed(id: String, completion: @escaping (Result<Bool, IOSVaultFailure>) -> Void) {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.id == id else {
+      completion(hasCleanupFault ? .failure(.storage) : .success(false)); return
+    }
+    guard current.phase == .retiring else { completion(.failure(.busy)); return }
+    current.waiters.append(completion)
+    finishRetirement(current)
+  }
+
+  func interrupt() {
+    precondition(Thread.isMainThread)
+    if let current = operation {
+      let token = current.responseLease ?? current.handle
+      retire(current, inspectPhase(token).status == 5 ? .expired : .cancelled)
+    }
+  }
+
+  private func envelope(_ current: Operation, phase: String, result: [String: Any]) -> [String: Any] {
+    ["version": 1, "kind": "sharedSpend", "id": current.id, "phase": phase, "result": result]
+  }
+
+  private func phase(_ token: SealNativeToken, expected: UInt32) -> Result<UInt32, IOSVaultFailure> {
+    let snapshot = inspectPhase(token)
+    guard snapshot.status == 0 else {
+      return .failure(snapshot.status == 5 ? .expired : .native)
+    }
+    guard snapshot.phase == expected, snapshot.remaining_ms > 0 else { return .failure(.native) }
+    return .success(snapshot.remaining_ms)
+  }
+
+  private func deadline(_ remainingMs: UInt32) -> TimeInterval {
+    now() + TimeInterval(remainingMs) / 1_000
+  }
+
+  private func schedule(_ current: Operation, token: SealNativeToken,
+                        expected: UInt32, remainingMs: UInt32) {
+    current.timer?.cancel()
+    let timer = DispatchWorkItem { [weak self, weak current] in
+      guard let self, let current, self.operation === current else { return }
+      switch self.phase(token, expected: expected) {
+      case .failure(let failure): self.retire(current, failure)
+      case .success(let remainingMs):
+        current.deadline = self.deadline(remainingMs)
+        self.schedule(current, token: token, expected: expected, remainingMs: remainingMs)
+      }
+    }
+    current.timer = timer
+    DispatchQueue.main.asyncAfter(
+      deadline: .now() + TimeInterval(remainingMs) / 1_000 + 0.001,
+      execute: timer
+    )
+  }
+
+  private func retire(_ current: Operation, _ failure: IOSVaultFailure) {
+    guard operation === current, current.phase != .retiring else { return }
+    let prior = current.phase
+    current.phase = .retiring
+    current.timer?.cancel()
+    clearCamera(current.handleHex)
+    event(envelope(current, phase: "revoked", result: ["reason": failure.channelCode]))
+    cancelProtected { protectedCleanup in
+      guard self.operation === current, current.phase == .retiring else { return }
+      let status: UInt32
+      if let lease = current.responseLease { status = self.abortLease(lease) }
+      else { status = self.abortHandle(current.handle) }
+      let released = prior == .responded
+        ? [UInt32(0), 5, 6].contains(status)
+        : [UInt32(0), 2, 5].contains(status)
+      if !released || (try? protectedCleanup.get()) == nil {
+        self.hasCleanupFault = true; current.storageOwner.block()
+      }
+      current.review = nil; current.frames = nil; current.responseLease = nil
+      current.cleanup = self.hasCleanupFault ? .failure(.storage) : .success(())
+      self.finishRetirement(current)
+    }
+  }
+
+  private func finishRetirement(_ current: Operation) {
+    guard operation === current, let cleanup = current.cleanup, !current.waiters.isEmpty else { return }
+    operation = nil
+    current.storageOwner.close()
+    let waiters = current.waiters; current.waiters.removeAll()
+    waiters.forEach { waiter in
+      switch cleanup {
+      case .success: waiter(.success(true))
+      case .failure(let failure): waiter(.failure(failure))
+      }
+    }
+  }
+}

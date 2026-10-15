@@ -617,11 +617,15 @@ fileprivate enum IOSVaultReadResult {
   case reviewScan(IOSVaultScanHandleOwner)
   case address(IOSAddressVerificationResult)
   case phrase(IOSPhraseWords)
+  case sharedSpendReview(IOSSharedSpendReview)
+  case sharedSpendResponse(SealNativeToken, IOSSharedSpendCanonicalResponse)
 
   func closePresentation() {
     if case .display(let buffer) = self { buffer.close() }
     if case .address(let result) = self { result.close() }
     if case .phrase(let words) = self { words.close() }
+    if case .sharedSpendReview(let review) = self { review.close() }
+    if case .sharedSpendResponse(_, let response) = self { response.close() }
   }
 }
 
@@ -668,6 +672,8 @@ private final class IOSSigningLeaseOwner {
 
 private enum IOSVaultReadIntent {
   case sign(IOSSigningLeaseOwner)
+  case sharedSpendReview(IOSSharedSpendHandleOwner)
+  case sharedSpendFinish(IOSSharedSpendLeaseOwner)
   case exportAccount
   case reviewScan(IOSVaultScanHandleOwner, IOSVaultReviewProfile)
   case addressVerify(IOSAddressVerificationInput)
@@ -1170,6 +1176,68 @@ private final class IOSVaultStore {
         }
       }
       guard isCurrent() else { return .failure(.cancelled) }
+      if case .sharedSpendReview(let owner) = intent {
+        guard admission.isCurrent(admissionTicket) else { return .failure(.cancelled) }
+        let reviewed: Result<IOSVaultReadResult, IOSVaultFailure>? = owner.withToken { token in
+          var native = sessions.reviewSpend(
+            token,
+            UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes)
+          )
+          var nativeBinding = native.binding
+          withUnsafeMutableBytes(of: &native.binding) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+          let buffer = IOSSharedSpendReviewBuffer(native)
+          guard native.status == 0 else {
+            let emptyBinding = withUnsafeBytes(of: nativeBinding) { $0.allSatisfy { $0 == 0 } }
+            withUnsafeMutableBytes(of: &nativeBinding) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+            guard emptyBinding, buffer.withBytes({ _ in true }) == nil else { return .failure(.storage) }
+            switch native.status {
+            case 2: return .failure(.cancelled)
+            case 5: return .failure(.expired)
+            case 11: return .failure(.networkMismatch)
+            case 12: return .failure(.adoptionRequired)
+            default: return .failure(.native)
+            }
+          }
+          let binding = IOSSharedSpendBinding(taking: &nativeBinding)
+          guard binding.handleHex() == IOSSharedSpendBinding.hex(token),
+                let review = buffer.withBytes({ IOSSharedSpendReview(bytes: $0, binding: binding) }) ?? nil,
+                isCurrent(), admission.isCurrent(admissionTicket), owner.transfer()
+          else { binding.close(); return .failure(.cancelled) }
+          return .success(.sharedSpendReview(review))
+        }
+        guard isCurrent(), admission.isCurrent(admissionTicket) else {
+          if case .success(let value)? = reviewed { value.closePresentation() }
+          return .failure(.cancelled)
+        }
+        return reviewed ?? .failure(.cancelled)
+      }
+      if case .sharedSpendFinish(let owner) = intent {
+        guard admission.isCurrent(admissionTicket) else { return .failure(.cancelled) }
+        let finished: Result<IOSVaultReadResult, IOSVaultFailure>? = owner.withToken { lease in
+          guard sessions.statusSpend(lease) == 0 else { return .failure(.expired) }
+          let response = IOSSharedSpendCanonicalResponse(sessions.finishSpend(
+            lease,
+            UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes)
+          ))
+          guard response.status == 0, response.withBytes({ !$0.isEmpty }) == true,
+                isCurrent(), admission.isCurrent(admissionTicket),
+                let transferred = owner.transfer()
+          else {
+            switch response.status {
+            case 5: return .failure(.expired)
+            case 11: return .failure(.networkMismatch)
+            case 12: return .failure(.adoptionRequired)
+            default: return .failure(.native)
+            }
+          }
+          return .success(.sharedSpendResponse(transferred, response))
+        }
+        guard isCurrent(), admission.isCurrent(admissionTicket) else {
+          if case .success(let value)? = finished { value.closePresentation() }
+          return .failure(.cancelled)
+        }
+        return finished ?? .failure(.cancelled)
+      }
       let result: SealNativeFinishResult
       switch intent {
       case .sign(let lease):
@@ -1220,6 +1288,8 @@ private final class IOSVaultStore {
           return .failure(.cancelled)
         }
         return verified ?? .failure(.cancelled)
+      case .sharedSpendReview, .sharedSpendFinish:
+        return .failure(.native)
       }
       let buffer = IOSNativeVaultBuffer(result)
       guard isCurrent() else { return .failure(.cancelled) }
@@ -1478,6 +1548,13 @@ protocol IOSVaultNativeSessions {
   func abortSigning(_ lease: SealNativeToken) -> UInt32
   func cancelHandle(_ handle: SealNativeToken) -> UInt32
   func reset() -> Bool
+  func reviewSpend(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealSpendReviewResult
+  func beginSpend(_ binding: SealSpendBinding) -> SealNativeLeaseResult
+  func finishSpend(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult
+  func renderSpend(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult
+  func phaseSpend(_ token: SealNativeToken) -> SealSpendPhaseResult
+  func statusSpend(_ lease: SealNativeToken) -> UInt32
+  func abortSpend(_ lease: SealNativeToken) -> UInt32
 }
 
 /// Direct adoption ABI for sessions that do not substitute it.
@@ -1492,6 +1569,19 @@ extension IOSVaultNativeSessions {
   func verifyAdoption(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> UInt32 {
     seal_vault_adoption_verify(handle, protected.baseAddress, protected.count)
   }
+  func reviewSpend(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealSpendReviewResult {
+    seal_vault_spend_review(handle, protected.baseAddress, protected.count)
+  }
+  func beginSpend(_ binding: SealSpendBinding) -> SealNativeLeaseResult { seal_spend_begin(binding) }
+  func finishSpend(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
+    seal_vault_spend_finish(lease, protected.baseAddress, protected.count)
+  }
+  func renderSpend(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
+    seal_spend_render_response(lease, response.baseAddress, response.count)
+  }
+  func phaseSpend(_ token: SealNativeToken) -> SealSpendPhaseResult { seal_spend_phase(token) }
+  func statusSpend(_ lease: SealNativeToken) -> UInt32 { seal_spend_status(lease) }
+  func abortSpend(_ lease: SealNativeToken) -> UInt32 { seal_spend_abort(lease) }
 }
 
 private struct IOSDirectVaultSessions: IOSVaultNativeSessions {
@@ -1578,6 +1668,9 @@ final class IOSVaultCoordinator {
   typealias ScanCompletion = (Result<IOSVaultScanHandleOwner, IOSVaultFailure>) -> Void
   typealias PhraseCompletion = (Result<IOSPhraseWords, IOSVaultFailure>) -> Void
   typealias AddressCompletion = (Result<IOSAddressVerificationResult, IOSVaultFailure>) -> Void
+  typealias SharedSpendReviewCompletion = (Result<IOSSharedSpendReview, IOSVaultFailure>) -> Void
+  typealias SharedSpendFinishCompletion = (Result<(SealNativeToken, IOSSharedSpendCanonicalResponse), IOSVaultFailure>) -> Void
+  typealias SharedSpendRenderCompletion = (Result<IOSSharedSpendFrames, IOSVaultFailure>) -> Void
   private typealias NativeCompletion = (Result<IOSVaultReadResult, IOSVaultFailure>) -> Void
 
   private enum Intent {
@@ -2048,6 +2141,139 @@ final class IOSVaultCoordinator {
     finishSigning(deadline: deadline, begin: { self.sessions.begin(binding) }, completion: completion)
   }
 
+  /// The keyless scanner already owns `handle`. This is the first fresh
+  /// protected read and returns only strict public review facts plus the
+  /// complete native binding.
+  func reviewSharedSpend(handle: SealNativeToken, deadline: TimeInterval,
+                         completion: @escaping SharedSpendReviewCompletion) {
+    precondition(Thread.isMainThread)
+    if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
+    let currentTime = now()
+    guard deadline.isFinite, deadline > currentTime, deadline - currentTime <= 300 else {
+      completion(.failure(.expired)); return
+    }
+    let custody: Custody
+    do { custody = try captureCustody() }
+    catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }
+    var retained = false
+    defer { if !retained { custody.close(released: !hasCleanupFault) } }
+    let accepted = admission.transitionWithTicket { admissionTicket in
+      guard let ticket = lifetime.reserve(deadline: deadline) else { return false }
+      let owner = IOSSharedSpendHandleOwner(handle)
+      read(ticket: ticket, intent: .sharedSpendReview(owner), custody: custody,
+           admissionTicket: admissionTicket,
+           reason: "Authenticate to review this transaction.") { result in
+        switch result {
+        case .failure(let failure): completion(.failure(failure))
+        case .success(.sharedSpendReview(let review)): completion(.success(review))
+        case .success:
+          self.latchCleanupFault(); completion(.failure(.storage))
+        }
+      }
+      retained = true
+      return true
+    }
+    if !accepted { completion(.failure(.inactive)) }
+  }
+
+  /// Deliberate approval consumes the exact seven-field binding before the
+  /// second fresh protected read. The response remains a native allocation.
+  func finishSharedSpend(binding: IOSSharedSpendBinding, deadline _: TimeInterval,
+                         completion: @escaping SharedSpendFinishCompletion) {
+    precondition(Thread.isMainThread)
+    if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
+    let custody: Custody
+    do { custody = try captureCustody() }
+    catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }
+    var retained = false
+    defer { if !retained { custody.close(released: !hasCleanupFault) } }
+    let failure: IOSVaultFailure? = admission.transitionWithTicket { admissionTicket in
+      guard var begun = binding.withValue({ sessions.beginSpend($0) }) else { return .inactive }
+      defer { withUnsafeMutableBytes(of: &begun.lease) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+      let nonzero = withUnsafeBytes(of: begun.lease) { $0.contains { $0 != 0 } }
+      guard begun.status == 0, nonzero else {
+        guard !nonzero else { latchCleanupFault(custody); return .storage }
+        switch begun.status {
+        case 3: return .native
+        case 4: return .busy
+        case 5: return .expired
+        case 7: return .unavailable
+        default: return .native
+        }
+      }
+      let phase = sessions.phaseSpend(begun.lease)
+      guard phase.status == 0, phase.phase == 6, phase.remaining_ms > 0 else {
+        let released = [UInt32(0), 5, 6].contains(sessions.abortSpend(begun.lease))
+        if !released { latchCleanupFault(custody); return .storage }
+        return phase.status == 5 ? .expired : .native
+      }
+      let deadline = now() + TimeInterval(phase.remaining_ms) / 1_000
+      guard let ticket = lifetime.reserve(deadline: deadline) else {
+        let released = [UInt32(0), 5, 6].contains(sessions.abortSpend(begun.lease))
+        if !released { latchCleanupFault(custody); return .storage }
+        return .inactive
+      }
+      let owner = IOSSharedSpendLeaseOwner(taking: &begun.lease)
+      read(ticket: ticket, intent: .sharedSpendFinish(owner), custody: custody,
+           admissionTicket: admissionTicket,
+           reason: "Authenticate to sign the reviewed transaction.") { result in
+        switch result {
+        case .failure(let failure): completion(.failure(failure))
+        case .success(.sharedSpendResponse(let lease, let response)):
+          completion(.success((lease, response)))
+        case .success:
+          self.latchCleanupFault(); completion(.failure(.storage))
+        }
+      }
+      retained = true
+      return nil
+    }
+    if let failure { completion(.failure(failure)) }
+  }
+
+  /// Rendering is keyless but still runs on the serial native worker under a
+  /// counted storage use so retirement cannot race the response owner.
+  func renderSharedSpend(lease: SealNativeToken, response: IOSSharedSpendCanonicalResponse,
+                         binding: IOSSharedSpendBinding, deadline: TimeInterval,
+                         completion: @escaping SharedSpendRenderCompletion) {
+    precondition(Thread.isMainThread)
+    guard deadline.isFinite, deadline > now(), deadline - now() <= 120 else {
+      completion(.failure(.expired)); return
+    }
+    let custody: Custody
+    do { custody = try captureCustody() }
+    catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }
+    let ticket = admission.ticket()
+    worker.async {
+      let result: Result<IOSSharedSpendFrames, IOSVaultFailure> = response.withBytes { bytes in
+        guard custody.isCurrent, self.now() < deadline,
+              self.admission.isCurrent(ticket), binding.withValue({ $0.handle }) != nil else {
+          return .failure(.cancelled)
+        }
+        let display = IOSNativeVaultBuffer(self.sessions.renderSpend(lease, bytes))
+        guard display.status == 0 else {
+          switch display.status {
+          case 5: return .failure(.expired)
+          case 6: return .failure(.cancelled)
+          default: return .failure(.native)
+          }
+        }
+        return display.withBytes { output in
+          guard let frames = IOSSharedSpendFrames(bytes: output, binding: binding) else {
+            return .failure(.native)
+          }
+          return .success(frames)
+        } ?? .failure(.native)
+      } ?? .failure(.native)
+      DispatchQueue.main.async {
+        let current = custody.isCurrent && self.now() < deadline
+        if !current, case .success = result { completion(.failure(.cancelled)) }
+        else { completion(result) }
+        custody.close(released: !self.hasCleanupFault)
+      }
+    }
+  }
+
   func finishIndependentBatch(binding: SealNativeBatchBinding, deadline: TimeInterval,
                               completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     finishSigning(deadline: deadline, begin: { self.sessions.beginIndependentBatch(binding) }, completion: completion)
@@ -2398,7 +2624,8 @@ final class IOSVaultCoordinator {
       operation.completion = nil
       let releaseImmediately: Bool
       switch response {
-      case .created, .inventory: releaseImmediately = true
+      case .created, .inventory, .sharedSpendReview, .sharedSpendResponse:
+        releaseImmediately = true
       case .adopted:
         guard case .adopt(let owner) = operation.intent else {
           operation.completion = callback
@@ -2469,6 +2696,12 @@ final class IOSVaultCoordinator {
     worker.async {
       if case .create(_, let answers) = operation.intent { answers.erase() }
       if case .read(.sign(let lease)) = operation.intent { lease.close() }
+      if case .read(.sharedSpendReview(let owner)) = operation.intent {
+        _ = owner.close(cancel: self.sessions.cancelHandle)
+      }
+      if case .read(.sharedSpendFinish(let owner)) = operation.intent {
+        _ = owner.close(abort: self.sessions.abortSpend)
+      }
       if case .read(.addressVerify(let input)) = operation.intent { input.close() }
       if case .read(.phrase(let owner)) = operation.intent { owner.close() }
       if case .adopt(let owner) = operation.intent { self.store.rollbackStaged(owner) }
@@ -2495,6 +2728,10 @@ final class IOSVaultCoordinator {
       // The accepted nonzero lease has exact provenance. InvalidLease proves
       // it is absent, including renderer cleanup or a newer owner; never reset.
       return lease.withToken { [UInt32(0), 5, 6].contains(sessions.abortSigning($0)) } ?? false
+    case .read(.sharedSpendReview(let owner)):
+      return owner.close(cancel: sessions.cancelHandle)
+    case .read(.sharedSpendFinish(let owner)):
+      return owner.close(abort: sessions.abortSpend)
     case .read(.phrase(let owner)):
       return owner.withHandle { [UInt32(0), 2, 5].contains(sessions.cancelHandle($0)) } ?? false
     case .read(.exportAccount): break
@@ -2515,6 +2752,7 @@ final class IOSVaultCoordinator {
       case .success(.created): completion(.success(nil))
       case .success(.display(let buffer)): completion(.success(buffer))
       case .success(.reviewScan), .success(.address), .success(.phrase), .success(.inventory),
+           .success(.sharedSpendReview), .success(.sharedSpendResponse),
            .success(.adopted), .success(.adoptionPrepared), .success(.adoptionConsented),
            .success(.adoptionRead), .success(.adoptionVerified):
         self.latchCleanupFault()

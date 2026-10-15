@@ -98,6 +98,49 @@ final class NativeBridge {
       NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
       self.channel?.invokeMethod("privacyRevoked", arguments: ["version": 1, "kind": "reviewScan", "id": id])
     })
+  private lazy var sharedSpends = IOSSharedSpendCoordinator(
+    foreground: { [unowned self] in
+      self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe
+    },
+    review: { [unowned self] handle, deadline, owner, completion in
+      self.vault.withStorageOwner(owner) {
+        self.vault.reviewSharedSpend(handle: handle, deadline: deadline, completion: completion)
+      }
+    },
+    finish: { [unowned self] binding, deadline, owner, completion in
+      self.vault.withStorageOwner(owner) {
+        self.vault.finishSharedSpend(binding: binding, deadline: deadline, completion: completion)
+      }
+    },
+    render: { [unowned self] lease, response, binding, deadline, owner, completion in
+      self.vault.withStorageOwner(owner) {
+        self.vault.renderSharedSpend(lease: lease, response: response, binding: binding,
+                                     deadline: deadline, completion: completion)
+      }
+    },
+    cancelProtected: { [unowned self] completion in self.vault.cancel(completion: completion) },
+    abortHandle: { [unowned self] handle in
+      self.rustAdmission.transition { seal_native_cancel_handle(handle) }
+    },
+    abortLease: { [unowned self] lease in
+      self.rustAdmission.transition { seal_spend_abort(lease) }
+    },
+    clearCamera: { [unowned self] handle in
+      let close = self.rustAdmission.transition { self.cameraAdmissions.clearHandle(handle) }
+      close?()
+    },
+    event: { [unowned self] event in
+      if event["phase"] as? String == "revoked",
+         let id = event["id"] as? String, self.responseDisplayId == id {
+        _ = self.qrPresentation?.end(id: id)
+        self.responseDisplayId = nil
+      }
+      if event["phase"] as? String == "revoked" {
+        NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
+      }
+      self.channel?.invokeMethod("sharedSpendEvent", arguments: event)
+    }
+  )
   private lazy var addressScans = IOSVaultAddressScan(coordinator: vault,
     foreground: { [unowned self] in self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe },
     cameraOccupied: { [unowned self] in self.cameraAdmissions.hasOwner },
@@ -113,16 +156,16 @@ final class NativeBridge {
     })
   var hasPrivateAccountDisplay: Bool { accountDisplayId != nil || accountCleanup.isBusy }
   var hasAccountReveal: Bool { accountRevealId != nil || accountDisplayId != nil || accountCleanup.isBusy }
-  var hasPrivatePresentation: Bool { phraseAdmission.unavailable || hasAccountReveal || reviewScans.hasOwner || reviewScans.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault }
+  var hasPrivatePresentation: Bool { phraseAdmission.unavailable || hasAccountReveal || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault }
   var requiresPrivacyCover: Bool {
-    hasPrivateAccountDisplay || reviewScans.requiresPrivacyCover || addressScans.requiresPrivacyCover || recoveryAdmission.hasFault || phraseAdmission.hasFault || vault.hasCleanupFault
+    hasPrivateAccountDisplay || reviewScans.requiresPrivacyCover || sharedSpends.requiresPrivacyCover || addressScans.requiresPrivacyCover || recoveryAdmission.hasFault || phraseAdmission.hasFault || vault.hasCleanupFault
   }
   static let accountDisplayClosed = Notification.Name("com.chainapsis.seal.accountDisplayClosed")
   static let accountDisplayRevoked = Notification.Name("com.chainapsis.seal.accountDisplayRevoked")
   private var custodyUnavailable: Bool {
     vault.isBusy || vault.hasCleanupFault || storageGate.removalPending || adoptions.hasOwner || cameraPermission.isPending ||
       recoveryAdmission.unavailable || phraseAdmission.unavailable || hasAccountReveal ||
-      reviewScans.hasOwner || reviewScans.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault
+      reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault
   }
   private var channel: FlutterMethodChannel?
   private var recoveryPresentationSource: () -> UIViewController? = { nil }
@@ -250,6 +293,38 @@ final class NativeBridge {
       completion(Self.jsonData(["ok": true, "handle": handle, "status": accepted ? "addressAccepted" : "addressInvalid"])!)
       return
     }
+    if sharedSpends.ownsHandle(handle) {
+      guard IOSQrFrameValidator.isValidFragment(fragment),
+            cameraAdmissions.isActive(admission), cameraCanStart(handle),
+            let ticket = lifecycleGate.ticketIfActive(),
+            let token = Self.nativeToken(handle) else {
+        frameUse.close(); completion(IOSQrCameraResponse.error("camera_inactive")); return
+      }
+      let bytes = Array(fragment.utf8)
+      let admissionTicket = rustAdmission.ticket()
+      rustQueue.async {
+        let scan: SealSpendScanResult? = self.rustAdmission.dispatch(admissionTicket) {
+          guard frameUse.isCurrent, self.lifecycleGate.isCurrent(ticket),
+                self.cameraAdmissions.isActive(admission) else { return nil }
+          return bytes.withUnsafeBufferPointer {
+            seal_spend_scan_frame(token, $0.baseAddress, $0.count)
+          }
+        } ?? nil
+        DispatchQueue.main.async {
+          defer { frameUse.close() }
+          guard frameUse.isCurrent, self.lifecycleGate.isCurrent(ticket),
+                self.rustAdmission.isCurrent(admissionTicket), self.cameraAdmissions.isActive(admission),
+                let scan, let value = self.sharedSpends.acceptFrame(scan, handle: handle),
+                let response = Self.jsonData(value),
+                IOSQrCameraResponse.classify(response) != .invalid else {
+            self.releaseCamera(admission)
+            completion(IOSQrCameraResponse.error("camera_native")); return
+          }
+          completion(response)
+        }
+      }
+      return
+    }
     guard IOSQrFrameValidator.isValidHandle(handle),
           IOSQrFrameValidator.isValidFragment(fragment),
           let payload = Self.jsonData([
@@ -349,6 +424,7 @@ final class NativeBridge {
           !vault.hasCleanupFault, !recoveryAdmission.unavailable, !phraseAdmission.unavailable, !hasAccountReveal else { return false }
     guard !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault else { return false }
     if addressScans.hasOwner { return addressScans.allowsCamera(handle) }
+    if sharedSpends.hasOwner { return sharedSpends.allowsCamera(handle) }
     return !reviewScans.hasOwner || reviewScans.allowsCamera(handle)
   }
 
@@ -359,7 +435,7 @@ final class NativeBridge {
   }
 
   private func cameraStorageOwner(_ handle: String) -> IOSVaultStorageGate.Owner? {
-    reviewScans.storageOwner(for: handle) ?? addressScans.storageOwner(for: handle) ?? genericWork.storageOwner(for: handle)
+    sharedSpends.storageOwner(for: handle) ?? reviewScans.storageOwner(for: handle) ?? addressScans.storageOwner(for: handle) ?? genericWork.storageOwner(for: handle)
   }
 
   func acquireCameraUse(_ admission: IOSCameraAdmission) -> IOSVaultStorageGate.Use? {
@@ -385,10 +461,23 @@ final class NativeBridge {
     return admission.purpose == .receiveAddress && addressScans.cameraStopped(admission.handle)
   }
 
+  func confirmSharedSpendCameraStopped(_ admission: IOSCameraAdmission) -> Bool {
+    precondition(Thread.isMainThread)
+    guard admission.purpose == .requestReview, sharedSpends.ownsHandle(admission.handle),
+          let token = Self.nativeToken(admission.handle) else { return false }
+    let status = rustAdmission.transition { seal_spend_camera_stopped(token) }
+    return sharedSpends.cameraStopped(handle: admission.handle, nativeStatus: status) {
+      cameraAdmissions.complete(admission)
+    }
+  }
+
   func releaseCamera(_ admission: IOSCameraAdmission) {
     precondition(Thread.isMainThread)
     guard cameraAdmissions.release(admission) else { return }
-    if reviewScans.ownsHandle(admission.handle) { reviewScans.cancelHandle(admission.handle) }
+    if sharedSpends.ownsHandle(admission.handle) {
+      // The platform view disappeared before its physical-stop acknowledgement.
+      if let id = sharedSpends.id(for: admission.handle) { _ = sharedSpends.cancel(id: id) }
+    } else if reviewScans.ownsHandle(admission.handle) { reviewScans.cancelHandle(admission.handle) }
     else if addressScans.ownsHandle(admission.handle) { addressScans.cancelHandle(admission.handle) }
     else if let token = Self.nativeToken(admission.handle) {
       let status = rustAdmission.transition { seal_native_cancel_handle(token) }
@@ -430,8 +519,9 @@ final class NativeBridge {
     adoptions.interrupt()
     cameraPermission.interrupt()
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
-    let externalOwner = phraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || cameraAdmissions.hasOwner
+    let externalOwner = phraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || cameraAdmissions.hasOwner
     reviewScans.interrupt()
+    sharedSpends.interrupt()
     addressScans.interrupt()
     closeGenericCamera()
     revokeAccountDisplay(cancelPending: true)
@@ -448,7 +538,7 @@ final class NativeBridge {
     retirements.interrupt()
     adoptions.interrupt()
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
-    let externalOwner = phraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || cameraAdmissions.hasOwner
+    let externalOwner = phraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || cameraAdmissions.hasOwner
     revokeAccountDisplay(cancelPending: false)
     recoveryPresenter?.close()
     // Only an expected protected Keychain read may survive temporary inactivity.
@@ -457,6 +547,9 @@ final class NativeBridge {
     let handoff = vault.willResignActive(allowIdleReset: !externalOwner)
     phrasePresenter?.willResignActive(protectedReadHandoff: handoff)
     reviewScans.interrupt(protectedReadHandoff: handoff)
+    // Shared-spend camera, review and response lifetimes never survive an app
+    // inactive transition; the OS prompt itself remains covered by Vault.
+    if !handoff { sharedSpends.interrupt() }
     addressScans.interrupt(protectedReadHandoff: handoff)
   }
 
@@ -479,6 +572,7 @@ final class NativeBridge {
     precondition(Thread.isMainThread)
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
     reviewScans.interrupt()
+    sharedSpends.interrupt()
     addressScans.interrupt()
     revokeAccountDisplay(cancelPending: true)
     phrasePresenter?.close()
@@ -633,6 +727,106 @@ final class NativeBridge {
         case .success(let handle): result(["version": 1, "id": id, "handle": handle])
         case .failure(let failure):
           result(Self.flutterError(code: failure.channelCode, message: "Review scan did not complete."))
+        }
+      }
+    case "startSigningScan":
+      guard let id = IOSSharedSpendRequest.id(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid signing scan.")); return
+      }
+      guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !sharedSpends.hasCleanupFault,
+            !addressScans.hasCleanupFault, !recoveryAdmission.hasFault, !phraseAdmission.hasFault else {
+        result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
+      }
+      guard !custodyUnavailable, !cameraAdmissions.hasOwner else {
+        result(Self.flutterError(code: "vault_busy", message: "Signing scan is unavailable now.")); return
+      }
+      guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe, cameraAuthorized else {
+        result(Self.flutterError(code: "vault_unavailable", message: "Private camera is unavailable now.")); return
+      }
+      let root: IOSVaultStorageGate.Owner
+      do { root = try storageGate.reserveOwner() }
+      catch {
+        result(Self.flutterError(code: "vault_storage", message: "Signing scan could not reserve custody.")); return
+      }
+      var begin = rustAdmission.transition { seal_spend_scan_begin() }
+      defer { withUnsafeMutableBytes(of: &begin.handle) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+      let nonzero = withUnsafeBytes(of: begin.handle) { $0.contains { $0 != 0 } }
+      guard begin.status == 0, nonzero else {
+        root.close()
+        result(Self.flutterError(code: begin.status == 4 ? "vault_busy" : "vault_native",
+                                message: "Signing scan could not start.")); return
+      }
+      let handle = IOSSharedSpendBinding.hex(begin.handle)
+      guard rustAdmission.transition({ cameraAdmissions.beginScan(handle, purpose: .requestReview) }) else {
+        let released = [UInt32(0), 2, 5].contains(rustAdmission.transition { seal_native_cancel_handle(begin.handle) })
+        if !released { root.block() }
+        root.close()
+        result(Self.flutterError(code: released ? "vault_busy" : "vault_storage",
+                                message: "Signing camera could not start.")); return
+      }
+      switch sharedSpends.adopt(id: id, begin: begin, storageOwner: root) {
+      case .failure(let failure):
+        cameraAdmissions.clearHandle(handle)?()
+        result(Self.flutterError(code: failure.channelCode, message: "Signing scan could not start."))
+      case .success(let accepted):
+        result([
+          "version": 1, "id": id, "handle": accepted.handle,
+          "phase": "scanning", "remainingMs": accepted.remainingMs,
+        ])
+      }
+    case "acknowledgeSigningScanHidden":
+      guard let id = IOSSharedSpendRequest.id(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid signing scan acknowledgement.")); return
+      }
+      sharedSpends.acknowledgeHidden(id: id) { completion in
+        switch completion {
+        case .success: result(["version": 1, "id": id, "phase": "reviewing"])
+        case .failure(let failure):
+          result(Self.flutterError(code: failure.channelCode, message: "Transaction review could not open."))
+        }
+      }
+    case "finishSharedSpend":
+      guard let request = IOSSharedSpendRequest.finish(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid shared spend approval.")); return
+      }
+      sharedSpends.finish(id: request.id, binding: request.binding) { completion in
+        switch completion {
+        case .failure(let failure):
+          result(Self.flutterError(code: failure.channelCode, message: "Signing did not complete. Scan a new request."))
+        case .success(let response):
+          self.responseDisplayId = request.id
+          result(response)
+        }
+      }
+    case "sharedSpendResponseFrame":
+      guard let request = IOSSharedSpendRequest.frame(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid response frame request.")); return
+      }
+      switch sharedSpends.frame(id: request.id, index: request.index) {
+      case .success(let frame): result(frame)
+      case .failure(let failure):
+        result(Self.flutterError(code: failure.channelCode, message: "Signed response frame is unavailable."))
+      }
+    case "cancelSigningScan":
+      guard let id = IOSSharedSpendRequest.id(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid signing cancellation.")); return
+      }
+      _ = qrPresentation?.end(id: id)
+      if responseDisplayId == id { responseDisplayId = nil }
+      result(["version": 1, "status": sharedSpends.cancel(id: id) ? "revoked" : "absent"])
+    case "acknowledgeSharedSpendHidden":
+      guard let id = IOSSharedSpendRequest.id(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid response concealment acknowledgement.")); return
+      }
+      _ = qrPresentation?.end(id: id)
+      if responseDisplayId == id { responseDisplayId = nil }
+      sharedSpends.acknowledgeConcealed(id: id) { completion in
+        switch completion {
+        case .success(let closed):
+          if !self.requiresPrivacyCover { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
+          result(["version": 1, "status": closed ? "closed" : "absent"])
+        case .failure(let failure):
+          result(Self.flutterError(code: failure.channelCode, message: "Private response closure was not confirmed."))
         }
       }
     case "startVaultMultipleRecipientReviewScan":
@@ -997,8 +1191,9 @@ final class NativeBridge {
         switch outcome {
         case .success:
           do {
-            let existing = self.presentationIdentity
-              ?? self.presentationStore.openExisting(network: .testnet)
+            let existing: IOSVaultPresentationIdentity?
+            if let current = self.presentationIdentity { existing = current }
+            else { existing = try self.presentationStore.openExisting(network: .testnet) }
             if let existing {
               self.presentationIdentity = try self.presentationStore.adopt(existing, to: .mainnet)
             } else {
