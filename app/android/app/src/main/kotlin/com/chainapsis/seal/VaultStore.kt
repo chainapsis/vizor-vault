@@ -260,10 +260,12 @@ internal interface VaultNativeAccess {
     fun confirm(token: ByteArray, answers: ByteArray): ByteArray
     fun validate(payload: ByteArray): Int
     fun export(payload: ByteArray): ByteArray
+    fun exportTexExtension(payload: ByteArray): ByteArray
     fun beginReviewScan(payload: ByteArray): ByteArray
     fun beginMultipleRecipientReviewScan(payload: ByteArray): ByteArray
     fun beginMixedPoolReviewScan(payload: ByteArray): ByteArray
     fun beginIndependentBatchReviewScan(payload: ByteArray): ByteArray
+    fun beginLinkedTexReviewScan(payload: ByteArray): ByteArray
     fun validateAddressCandidate(address: ByteArray): Int
     fun verifyAddress(handle: ByteArray, payload: ByteArray, address: ByteArray): ByteArray
     fun revealPhrase(handle: ByteArray, payload: ByteArray): ByteArray
@@ -275,6 +277,7 @@ private object DirectVaultNativeAccess : VaultNativeAccess {
     override fun confirm(token: ByteArray, answers: ByteArray) = NativeBridge.vaultConfirm(token, answers)
     override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
     override fun export(payload: ByteArray) = NativeBridge.vaultExport(payload)
+    override fun exportTexExtension(payload: ByteArray) = NativeBridge.vaultExportTexExtension(payload)
     override fun beginReviewScan(payload: ByteArray) = NativeBridge.vaultBeginReviewScan(payload)
     override fun beginMultipleRecipientReviewScan(payload: ByteArray) =
         NativeBridge.vaultBeginMultipleRecipientReviewScan(payload)
@@ -282,6 +285,8 @@ private object DirectVaultNativeAccess : VaultNativeAccess {
         NativeBridge.vaultBeginMixedPoolReviewScan(payload)
     override fun beginIndependentBatchReviewScan(payload: ByteArray) =
         NativeBridge.vaultBeginIndependentBatchReviewScan(payload)
+    override fun beginLinkedTexReviewScan(payload: ByteArray) =
+        NativeBridge.vaultBeginLinkedTexReviewScan(payload)
     override fun validateAddressCandidate(address: ByteArray) = NativeBridge.validateAddressCandidate(address)
     override fun verifyAddress(handle: ByteArray, payload: ByteArray, address: ByteArray) = NativeBridge.verifyVaultAddress(handle, payload, address)
     override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
@@ -380,16 +385,20 @@ internal class AndroidVaultStore(
 
     internal enum class ReadPurpose {
         ACCOUNT_EXPORT,
+        TEX_ACCOUNT_EXPORT,
         REVIEW_SCAN,
         MULTIPLE_RECIPIENT_REVIEW_SCAN,
         MIXED_POOL_REVIEW_SCAN,
         INDEPENDENT_BATCH_REVIEW_SCAN,
+        LINKED_TEX_REVIEW_SCAN,
         SIGN,
         ADDRESS_VERIFY,
         PHRASE_REVEAL,
     }
 
     fun prepareAccountExport(): Read = prepareRead(ReadPurpose.ACCOUNT_EXPORT)
+
+    fun prepareTexAccountExport(): Read = prepareRead(ReadPurpose.TEX_ACCOUNT_EXPORT)
 
     fun prepareReviewScan(): Read = prepareRead(ReadPurpose.REVIEW_SCAN)
 
@@ -401,6 +410,9 @@ internal class AndroidVaultStore(
 
     fun prepareIndependentBatchReviewScan(): Read =
         prepareRead(ReadPurpose.INDEPENDENT_BATCH_REVIEW_SCAN)
+
+    fun prepareLinkedTexReviewScan(): Read =
+        prepareRead(ReadPurpose.LINKED_TEX_REVIEW_SCAN)
 
     fun preparePhraseReveal(handle: ByteArray): Read {
         if (handle.size != 32 || handle.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
@@ -479,10 +491,12 @@ internal class AndroidVaultStore(
                     lifetime.requireActive(ticket)
                     val result = when (purpose) {
                         ReadPurpose.ACCOUNT_EXPORT -> nativePayload(native.export(payload))
+                        ReadPurpose.TEX_ACCOUNT_EXPORT -> nativePayload(native.exportTexExtension(payload))
                         ReadPurpose.REVIEW_SCAN,
                         ReadPurpose.MULTIPLE_RECIPIENT_REVIEW_SCAN,
                         ReadPurpose.MIXED_POOL_REVIEW_SCAN,
-                        ReadPurpose.INDEPENDENT_BATCH_REVIEW_SCAN -> beginScan(payload, purpose)
+                        ReadPurpose.INDEPENDENT_BATCH_REVIEW_SCAN,
+                        ReadPurpose.LINKED_TEX_REVIEW_SCAN -> beginScan(payload, purpose)
                         ReadPurpose.SIGN -> nativePayload(native.finish(lease!!, payload), maximumSize = 1536)
                         ReadPurpose.ADDRESS_VERIFY -> {
                             val packet = native.verifyAddress(addressHandle!!, payload, address!!)
@@ -513,6 +527,7 @@ internal class AndroidVaultStore(
                 ReadPurpose.MULTIPLE_RECIPIENT_REVIEW_SCAN -> native.beginMultipleRecipientReviewScan(payload)
                 ReadPurpose.MIXED_POOL_REVIEW_SCAN -> native.beginMixedPoolReviewScan(payload)
                 ReadPurpose.INDEPENDENT_BATCH_REVIEW_SCAN -> native.beginIndependentBatchReviewScan(payload)
+                ReadPurpose.LINKED_TEX_REVIEW_SCAN -> native.beginLinkedTexReviewScan(payload)
                 else -> throw VaultFailure(VaultFailureCode.NATIVE)
             }
             val result: ByteArray
@@ -543,6 +558,7 @@ internal class AndroidVaultStore(
                     ReadPurpose.MULTIPLE_RECIPIENT_REVIEW_SCAN,
                     ReadPurpose.MIXED_POOL_REVIEW_SCAN,
                     ReadPurpose.INDEPENDENT_BATCH_REVIEW_SCAN,
+                    ReadPurpose.LINKED_TEX_REVIEW_SCAN,
                 ) ||
                 !consumed.get() || scanCleanupUncertain ||
                 handle == null || !handle.contentEquals(expected)) throw VaultFailure(VaultFailureCode.NATIVE)

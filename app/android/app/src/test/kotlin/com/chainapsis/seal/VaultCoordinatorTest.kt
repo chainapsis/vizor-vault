@@ -89,6 +89,7 @@ private class SyntheticVaultSessions : VaultNativeSessions {
         return phraseHandleOverride?.copyOf() ?: ByteArray(32) { phraseBegins.toByte() }
     }
     var begins = 0
+    var linkedTexBegins = 0
     var leaseStatus = 0
     var abortStatus = 0
     var abortThrows = false
@@ -131,6 +132,16 @@ private class SyntheticVaultSessions : VaultNativeSessions {
     override fun beginIndependentBatch(binding: ByteArray): ByteArray {
         check(binding.size == 96)
         return begin(ByteArray(128).also { binding.copyInto(it, endIndex = binding.size) })
+    }
+    override fun beginLinkedTex(binding: ByteArray): ByteArray {
+        check(binding.size == 96)
+        begins++
+        linkedTexBegins++
+        admittedBindings.add(binding.copyOf())
+        beginRejection?.let { throw VaultBeginRejection(it) }
+        hiddenOwner = true
+        if (beginThrows) throw VaultFailure(VaultFailureCode.NATIVE)
+        return ByteArray(32) { begins.toByte() }
     }
     override fun status(lease: ByteArray) = leaseStatus
     override fun abortSigning(lease: ByteArray, reason: Int): Int {
@@ -215,6 +226,35 @@ class VaultCoordinatorTest {
     }
 
     private fun fixture() = Fixture(temporary.newFolder().toPath())
+
+    @Test fun texAccountRevealRequiresFreshPurposeAuthenticationAndDrainsBeforeOrdinaryRead() {
+        val f = fixture()
+        f.existingVault()
+        f.coordinator.exportAccount(texExtension = true) { f.results.add(it) }
+        f.scheduler.drain()
+        assertEquals(0, f.native.texExports)
+        assertTrue(f.auth.reasons.single().contains("TEX"))
+        f.auth.prompts.last().failure(VaultFailureCode.DENIED)
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.DENIED, f.failure())
+        assertEquals(0, f.native.texExports)
+        f.results.clear()
+        f.coordinator.exportAccount(texExtension = true) { f.results.add(it) }
+        f.scheduler.drain(); f.success()
+        assertEquals(1, f.native.texExports)
+        assertEquals(0, f.native.exports)
+        assertArrayEquals(byteArrayOf(0xa1.toByte(), 0x02), f.results.single().getOrThrow())
+        f.coordinator.discardResponse {}
+        f.scheduler.drain()
+        f.results.clear()
+        f.coordinator.exportAccount { f.results.add(it) }
+        f.scheduler.drain()
+        assertEquals(3, f.auth.prompts.size)
+        f.success()
+        assertEquals(1, f.native.exports)
+        assertEquals(1, f.native.texExports)
+        f.coordinator.discardResponse {}; f.scheduler.drain()
+    }
 
     @Test fun admissionCallbackFailureAbortsOnlyItsReservedDraftAndReleasesItsChild() {
         val f = fixture()
@@ -656,10 +696,19 @@ class VaultCoordinatorTest {
         assertTrue(f.reviewScans.completeReview(handle, reviewBinding(handle, profile)) { f.cameras.complete(camera) })
         val fields = mapOf<String, Any>("version" to 1, "id" to id, "handle" to handle,
             "requestDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32), "effectHash" to "03".repeat(32))
-        return if (profile == VaultReviewProfile.MIXED_POOL_V1) {
-            fields + ("profile" to profile.wireName)
-        } else {
-            fields
+        return when (profile) {
+            VaultReviewProfile.ORDINARY, VaultReviewProfile.MULTIPLE_RECIPIENT_V1 -> fields
+            VaultReviewProfile.MIXED_POOL_V1 -> fields + ("profile" to profile.wireName)
+            VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1 -> mapOf(
+                "version" to 1, "id" to id, "handle" to handle,
+                "profile" to profile.wireName, "batchDigest" to "01".repeat(32),
+                "reviewHash" to "02".repeat(32),
+            )
+            VaultReviewProfile.LINKED_TEX_V1 -> mapOf(
+                "version" to 1, "id" to id, "handle" to handle,
+                "profile" to profile.wireName, "linkedDigest" to "01".repeat(32),
+                "reviewHash" to "02".repeat(32),
+            )
         }
     }
 
@@ -1061,6 +1110,10 @@ class VaultCoordinatorTest {
                 "ok" to true, "handle" to handle, "review" to emptyMap<String, Any>(),
                 "profile" to profile.wireName, "batchDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32),
             )
+            VaultReviewProfile.LINKED_TEX_V1 -> mapOf(
+                "ok" to true, "handle" to handle, "review" to emptyMap<String, Any>(),
+                "profile" to profile.wireName, "linkedDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32),
+            )
         }
         return VaultReviewBinding.fromCompleted(fields, handle, profile)!!
     }
@@ -1083,6 +1136,9 @@ class VaultCoordinatorTest {
         val batch = mapOf<String, Any>("ok" to true, "handle" to handle, "review" to emptyMap<String, Any>(),
             "profile" to "independent_transaction_batch_v1", "batchDigest" to "04".repeat(32),
             "reviewHash" to "05".repeat(32))
+        val linked = mapOf<String, Any>("ok" to true, "handle" to handle, "review" to emptyMap<String, Any>(),
+            "profile" to "linked_tex_v1", "linkedDigest" to "06".repeat(32),
+            "reviewHash" to "07".repeat(32))
         assertNotNull(VaultReviewBinding.fromCompleted(ordinary, handle, VaultReviewProfile.ORDINARY))
         assertNull(VaultReviewBinding.fromCompleted(multiple, handle, VaultReviewProfile.ORDINARY))
         assertNotNull(VaultReviewBinding.fromCompleted(multiple, handle, VaultReviewProfile.MULTIPLE_RECIPIENT_V1))
@@ -1091,6 +1147,9 @@ class VaultCoordinatorTest {
         assertNull(VaultReviewBinding.fromCompleted(ordinary, handle, VaultReviewProfile.MIXED_POOL_V1))
         assertNotNull(VaultReviewBinding.fromCompleted(batch, handle, VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1))
         assertNull(VaultReviewBinding.fromCompleted(multiple, handle, VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1))
+        assertNotNull(VaultReviewBinding.fromCompleted(linked, handle, VaultReviewProfile.LINKED_TEX_V1))
+        assertNull(VaultReviewBinding.fromCompleted(batch, handle, VaultReviewProfile.LINKED_TEX_V1))
+        assertNull(VaultReviewBinding.fromCompleted(linked, handle, VaultReviewProfile.ORDINARY))
     }
 
     @Test fun independentBatchApprovalRequiresExactProfileAndParentBinding() {
@@ -1113,6 +1172,93 @@ class VaultCoordinatorTest {
         assertNull(VaultReviewApproval.parse(exact - "profile", VaultReviewProfile.MIXED_POOL_V1))
         assertNull(VaultReviewApproval.parse(exact + ("profile" to "ordinary_v1"), VaultReviewProfile.MIXED_POOL_V1))
         assertNull(VaultReviewApproval.parse(exact, VaultReviewProfile.ORDINARY))
+    }
+
+    @Test fun linkedTexApprovalRequiresExactDedicatedProfileAndBindingShape() {
+        val exact = mapOf<String, Any>("version" to 1, "id" to "ab".repeat(32), "handle" to "cd".repeat(32),
+            "profile" to "linked_tex_v1", "linkedDigest" to "01".repeat(32),
+            "reviewHash" to "02".repeat(32))
+        assertNotNull(VaultReviewApproval.parse(exact, VaultReviewProfile.LINKED_TEX_V1)?.also { it.close() })
+        assertNull(VaultReviewApproval.parse(exact - "linkedDigest", VaultReviewProfile.LINKED_TEX_V1))
+        assertNull(VaultReviewApproval.parse(exact + ("profile" to "independent_transaction_batch_v1"), VaultReviewProfile.LINKED_TEX_V1))
+        assertNull(VaultReviewApproval.parse(exact + ("batchDigest" to "03".repeat(32)), VaultReviewProfile.LINKED_TEX_V1))
+        assertNull(VaultReviewApproval.parse(exact, VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1))
+        assertNull(VaultReviewApproval.parse(exact, VaultReviewProfile.ORDINARY))
+    }
+
+    @Test fun linkedTexReviewUsesDedicatedScanBindingAndFreshSigningAdmission() {
+        val f = fixture()
+        val fields = reviewed(f, profile = VaultReviewProfile.LINKED_TEX_V1)
+        assertEquals(1, f.native.linkedTexScans)
+        assertEquals(0, f.native.independentBatchScans)
+        assertNull(f.reviewScans.parseTransactionApproval(fields))
+
+        var display: ByteArray? = null
+        f.reviewScans.approve(
+            VaultReviewApproval.parse(fields, VaultReviewProfile.LINKED_TEX_V1)!!,
+        ) { display = it.getOrThrow() }
+        f.scheduler.drain()
+        assertEquals(2, f.auth.prompts.size)
+        assertEquals(1, f.sessions.linkedTexBegins)
+        assertEquals(96, f.sessions.admittedBindings.single().size)
+        assertArrayEquals(reviewBinding(fields["handle"] as String, VaultReviewProfile.LINKED_TEX_V1)
+            .withBytes { it.copyOf() }, f.sessions.admittedBindings.single())
+        f.success()
+        assertArrayEquals("{}".encodeToByteArray(), display)
+        assertTrue(f.reviewScans.cancel(fields["id"] as String))
+        acknowledgeReview(f, fields["id"] as String)
+        assertFalse(f.reviewScans.hasOwner)
+        assertEquals(1, f.native.signatures)
+        assertEquals(0, f.sessions.resets)
+    }
+
+    @Test fun linkedTexChangedBindingRetiresBeforeFreshKeyAccessAndExactCancelAllowsReplacement() {
+        val f = fixture()
+        val fields = reviewed(f, profile = VaultReviewProfile.LINKED_TEX_V1)
+        val outcomes = mutableListOf<Result<ByteArray?>>()
+        f.reviewScans.approve(
+            VaultReviewApproval.parse(
+                fields + ("linkedDigest" to "ee".repeat(32)),
+                VaultReviewProfile.LINKED_TEX_V1,
+            )!!,
+            outcomes::add,
+        )
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.NATIVE, (outcomes.single().exceptionOrNull() as VaultFailure).code)
+        assertEquals(0, f.sessions.linkedTexBegins)
+        assertEquals(1, f.auth.prompts.size)
+        acknowledgeReview(f, fields["id"] as String)
+        assertFalse(f.reviewScans.hasOwner)
+        assertEquals(fields["handle"], f.native.cancelledHandles.single().joinToString("") { "%02x".format(it) })
+
+        val ordinaryFixture = fixture()
+        val ordinary = reviewed(ordinaryFixture, id = "cd".repeat(32))
+        ordinaryFixture.reviewScans.approve(VaultReviewApproval.parse(ordinary)!!, ordinaryFixture.results::add)
+        ordinaryFixture.scheduler.drain()
+        assertEquals(1, ordinaryFixture.sessions.begins)
+        assertEquals(0, ordinaryFixture.sessions.linkedTexBegins)
+        assertEquals(128, ordinaryFixture.sessions.admittedBindings.single().size)
+        ordinaryFixture.success()
+        assertTrue(ordinaryFixture.results.single().isSuccess)
+        assertTrue(ordinaryFixture.reviewScans.cancel(ordinary["id"] as String))
+        acknowledgeReview(ordinaryFixture, ordinary["id"] as String)
+        assertEquals(0, ordinaryFixture.sessions.resets)
+    }
+
+    @Test fun linkedTexApprovalKeepsTheOriginalScanDeadline() {
+        val f = fixture()
+        val fields = reviewed(f, profile = VaultReviewProfile.LINKED_TEX_V1)
+        val outcomes = mutableListOf<Result<ByteArray?>>()
+        f.scheduler.clock += 120_000
+        f.reviewScans.approve(
+            VaultReviewApproval.parse(fields, VaultReviewProfile.LINKED_TEX_V1)!!,
+            outcomes::add,
+        )
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.EXPIRED, (outcomes.single().exceptionOrNull() as VaultFailure).code)
+        assertEquals(0, f.sessions.linkedTexBegins)
+        acknowledgeReview(f, fields["id"] as String)
+        assertFalse(f.reviewScans.hasOwner)
     }
 
     @Test fun completedReviewBindingIsExactImmutableAndErasedOnClose() {

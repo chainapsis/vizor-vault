@@ -13,7 +13,8 @@ internal enum class VaultReviewProfile(val wireName: String) {
     ORDINARY("ordinary_v1"),
     MULTIPLE_RECIPIENT_V1("multiple_recipient_v1"),
     MIXED_POOL_V1("mixed_pool_v1"),
-    INDEPENDENT_TRANSACTION_BATCH_V1("independent_transaction_batch_v1");
+    INDEPENDENT_TRANSACTION_BATCH_V1("independent_transaction_batch_v1"),
+    LINKED_TEX_V1("linked_tex_v1");
 }
 
 internal class VaultReviewBinding private constructor(
@@ -34,8 +35,7 @@ internal class VaultReviewBinding private constructor(
             handle: String,
             profile: VaultReviewProfile = VaultReviewProfile.ORDINARY,
         ): VaultReviewBinding? {
-            val bindingFields = if (profile == VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1)
-                listOf("handle", "batchDigest", "reviewHash") else fields
+            val bindingFields = bindingFields(profile)
             val profileKeys = if (profile == VaultReviewProfile.ORDINARY) emptyList() else listOf("profile")
             if (source.keys != (bindingFields + listOf("ok", "review") + profileKeys).toSet() || source["ok"] != true ||
                 (profile != VaultReviewProfile.ORDINARY && source["profile"] != profile.wireName) ||
@@ -47,8 +47,7 @@ internal class VaultReviewBinding private constructor(
             return fromFields(source, handle, profile)
         }
         private fun fromFields(source: Map<*, *>, handle: String, profile: VaultReviewProfile): VaultReviewBinding? {
-            val selected = if (profile == VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1)
-                listOf("handle", "batchDigest", "reviewHash") else fields
+            val selected = bindingFields(profile)
             val values = selected.map { source[it] as? String ?: return null }
             if (values.any { value -> value.length != 64 || value.any { it !in '0'..'9' && it !in 'a'..'f' } }) return null
             val bytes = ByteArray(values.size * 32)
@@ -56,6 +55,16 @@ internal class VaultReviewBinding private constructor(
                 repeat(32) { index -> bytes[field * 32 + index] = value.substring(index * 2, index * 2 + 2).toInt(16).toByte() }
             }
             return VaultReviewBinding(handle, bytes, profile)
+        }
+
+        private fun bindingFields(profile: VaultReviewProfile) = when (profile) {
+            VaultReviewProfile.ORDINARY,
+            VaultReviewProfile.MULTIPLE_RECIPIENT_V1,
+            VaultReviewProfile.MIXED_POOL_V1 -> fields
+            VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1 ->
+                listOf("handle", "batchDigest", "reviewHash")
+            VaultReviewProfile.LINKED_TEX_V1 ->
+                listOf("handle", "linkedDigest", "reviewHash")
         }
     }
 }
@@ -73,9 +82,12 @@ internal class VaultReviewApproval private constructor(val id: String, val handl
                     setOf("version", "id", "handle", "profile", "requestDigest", "reviewHash", "effectHash")
                 VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1 ->
                     setOf("version", "id", "handle", "profile", "batchDigest", "reviewHash")
+                VaultReviewProfile.LINKED_TEX_V1 ->
+                    setOf("version", "id", "handle", "profile", "linkedDigest", "reviewHash")
             }
             if (source.keys != keys ||
-                (profile in setOf(VaultReviewProfile.MIXED_POOL_V1, VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1) &&
+                (profile in setOf(VaultReviewProfile.MIXED_POOL_V1,
+                    VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1, VaultReviewProfile.LINKED_TEX_V1) &&
                     source["profile"] != profile.wireName)) return null
             val id = VaultReviewScanRequest.parse(mapOf("version" to source["version"], "id" to source["id"])) ?: return null
             val binding = VaultReviewBinding.fromApproval(source, profile) ?: return null
@@ -139,6 +151,7 @@ internal class AndroidVaultReviewScan(
             VaultReviewProfile.MULTIPLE_RECIPIENT_V1 -> coordinator::beginMultipleRecipientReviewScan
             VaultReviewProfile.MIXED_POOL_V1 -> coordinator::beginMixedPoolReviewScan
             VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1 -> coordinator::beginIndependentBatchReviewScan
+            VaultReviewProfile.LINKED_TEX_V1 -> coordinator::beginLinkedTexReviewScan
         }
         begin { result ->
             scheduler.requireMain()
@@ -217,7 +230,9 @@ internal class AndroidVaultReviewScan(
         return when (profile) {
             VaultReviewProfile.ORDINARY, VaultReviewProfile.MULTIPLE_RECIPIENT_V1 ->
                 VaultReviewApproval.parse(arguments, profile)
-            VaultReviewProfile.MIXED_POOL_V1, VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1 -> null
+            VaultReviewProfile.MIXED_POOL_V1,
+            VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1,
+            VaultReviewProfile.LINKED_TEX_V1 -> null
         }
     }
 
@@ -239,12 +254,13 @@ internal class AndroidVaultReviewScan(
             if (binding == null || !binding.matches(approval.binding)) { retire(current, VaultFailureCode.NATIVE); return }
             current.phase = Phase.AUTHORIZING
             binding.withBytes { authoritative ->
-                val finish: (ByteArray, Long, (Result<Unit>) -> Unit) -> Unit =
-                    if (current.profile == VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1) {
-                        coordinator::finishIndependentBatch
-                    } else {
-                        coordinator::finishSigning
-                    }
+                val finish: (ByteArray, Long, (Result<Unit>) -> Unit) -> Unit = when (current.profile) {
+                    VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1 -> coordinator::finishIndependentBatch
+                    VaultReviewProfile.LINKED_TEX_V1 -> coordinator::finishLinkedTex
+                    VaultReviewProfile.ORDINARY,
+                    VaultReviewProfile.MULTIPLE_RECIPIENT_V1,
+                    VaultReviewProfile.MIXED_POOL_V1 -> coordinator::finishSigning
+                }
                 finish(authoritative, current.deadline) finishCallback@{ signed ->
                 if (operation !== current || current.phase != Phase.AUTHORIZING) return@finishCallback
                 signed.exceptionOrNull()?.let {

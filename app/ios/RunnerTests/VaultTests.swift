@@ -208,6 +208,9 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   var beginStatus: UInt32?
   var beginHasToken = false
   var begins = 0
+  var ordinaryBegins = 0
+  var batchBegins = 0
+  var linkedTexBegins = 0
   var phraseBeginOverride: (() -> HazePhraseBeginResult)?
   var phraseWriteOverride: ((UnsafeMutableBufferPointer<UInt8>) -> UInt32)?
   var beforePhraseWrite: (() -> Void)?
@@ -243,6 +246,7 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   }
   func begin(_ binding: HazeNativeBinding) -> HazeNativeLeaseResult {
     begins += 1
+    ordinaryBegins += 1
     if let beginStatus {
       var token = HazeNativeToken()
       if beginHasToken { withUnsafeMutableBytes(of: &token.bytes) { $0[0] = 1 } }
@@ -252,7 +256,13 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   }
   func beginIndependentBatch(_ binding: HazeNativeBatchBinding) -> HazeNativeLeaseResult {
     begins += 1
+    batchBegins += 1
     return haze_native_begin_independent_batch(binding)
+  }
+  func beginLinkedTex(_ binding: HazeNativeLinkedTexBinding) -> HazeNativeLeaseResult {
+    begins += 1
+    linkedTexBegins += 1
+    return haze_native_begin_linked_tex(binding)
   }
   func beginPhrase() -> HazePhraseBeginResult { phraseBegins += 1; return phraseBeginOverride?() ?? haze_phrase_reveal_begin() }
   func beginReviewScan(_ profile: IOSVaultReviewProfile, _ protected: UnsafeBufferPointer<UInt8>) -> HazeVaultScanResult {
@@ -265,6 +275,8 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
       return haze_vault_begin_mixed_pool_review_scan(protected.baseAddress, protected.count)
     case .independentTransactionBatchV1:
       return haze_vault_begin_independent_batch_review_scan(protected.baseAddress, protected.count)
+    case .linkedTexV1:
+      return haze_vault_begin_linked_tex_review_scan(protected.baseAddress, protected.count)
     }
   }
   func revealPhrase(_ handle: HazeNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
@@ -1110,6 +1122,35 @@ final class VaultTests: XCTestCase {
     wait(for: [finished], timeout: 8)
     XCTAssertEqual(sessions.reviewProfiles.count, 1)
     guard case .independentTransactionBatchV1? = sessions.reviewProfiles.last else {
+      return XCTFail("wrong native review profile")
+    }
+    XCTAssertNotNil(scanOwner?.copyHandle())
+    onMain { coordinator.didEnterBackground() }
+    awaitCleanup(coordinator)
+    XCTAssertEqual(sessions.cancellations, 1)
+  }
+
+  func testCoordinatorSelectsOnlyTheExplicitLinkedTexNativeProfile() {
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(),
+      sessions: sessions
+    )
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    let finished = expectation(description: "linked TEX scan prepared")
+    var scanOwner: IOSVaultScanHandleOwner?
+    onMain {
+      coordinator.beginLinkedTexReviewScan(deadline: IOSMonotonicClock.now() + 120) { result in
+        XCTAssertNil(result.failure)
+        scanOwner = try? result.get()
+        finished.fulfill()
+      }
+    }
+    wait(for: [finished], timeout: 8)
+    XCTAssertEqual(sessions.reviewProfiles.count, 1)
+    guard case .linkedTexV1? = sessions.reviewProfiles.last else {
       return XCTFail("wrong native review profile")
     }
     XCTAssertNotNil(scanOwner?.copyHandle())
@@ -2110,6 +2151,75 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(IOSVaultReviewProfile.multipleRecipientV1.wireName, "multiple_recipient_v1")
     XCTAssertEqual(IOSVaultReviewProfile.mixedPoolV1.wireName, "mixed_pool_v1")
     XCTAssertEqual(IOSVaultReviewProfile.independentTransactionBatchV1.wireName, "independent_transaction_batch_v1")
+    XCTAssertEqual(IOSVaultReviewProfile.linkedTexV1.wireName, "linked_tex_v1")
+  }
+
+  func testLinkedTexBindingHasDedicatedExactNinetySixByteShape() {
+    XCTAssertEqual(MemoryLayout<HazeNativeLinkedTexBinding>.size, 96)
+    let handle = String(repeating: "ab", count: 32)
+    let source: [String: Any] = [
+      "ok": true, "handle": handle, "profile": "linked_tex_v1",
+      "review": [String: Any](), "linkedDigest": String(repeating: "01", count: 32),
+      "reviewHash": String(repeating: "02", count: 32),
+    ]
+    let binding = IOSVaultReviewBinding.fromCompleted(
+      source, handle: handle, profile: .linkedTexV1
+    )!
+    XCTAssertEqual(binding.withBinding(
+      ordinary: { _ in 128 }, independentBatch: { _ in 96 },
+      linkedTex: { withUnsafeBytes(of: $0) { $0.count } }
+    ), 96)
+    var changed = source
+    changed["linkedDigest"] = String(repeating: "03", count: 32)
+    let changedBinding = IOSVaultReviewBinding.fromCompleted(
+      changed, handle: handle, profile: .linkedTexV1
+    )!
+    XCTAssertFalse(binding.matches(changedBinding))
+    changedBinding.close()
+    binding.close()
+    XCTAssertNil(binding.withBinding(
+      ordinary: { _ in true }, independentBatch: { _ in true }, linkedTex: { _ in true }
+    ))
+  }
+
+  func testLinkedTexCompletedReviewAndApprovalRejectMalformedAndCrossProfileShapes() {
+    let id = String(repeating: "ab", count: 32)
+    let handle = String(repeating: "cd", count: 32)
+    let completed: [String: Any] = [
+      "ok": true, "handle": handle, "profile": "linked_tex_v1",
+      "review": [String: Any](), "linkedDigest": String(repeating: "01", count: 32),
+      "reviewHash": String(repeating: "02", count: 32),
+    ]
+    XCTAssertNotNil(IOSVaultReviewBinding.fromCompleted(
+      completed, handle: handle, profile: .linkedTexV1
+    ))
+    XCTAssertNil(IOSVaultReviewBinding.fromCompleted(completed, handle: handle, profile: .ordinary))
+    var completedWithOrdinaryField = completed
+    completedWithOrdinaryField["effectHash"] = String(repeating: "03", count: 32)
+    XCTAssertNil(IOSVaultReviewBinding.fromCompleted(
+      completedWithOrdinaryField, handle: handle, profile: .linkedTexV1
+    ))
+
+    let exact: [String: Any] = [
+      "version": 1, "id": id, "handle": handle, "profile": "linked_tex_v1",
+      "linkedDigest": String(repeating: "01", count: 32),
+      "reviewHash": String(repeating: "02", count: 32),
+    ]
+    XCTAssertNotNil(IOSVaultReviewApproval.parse(exact, profile: .linkedTexV1))
+    XCTAssertNil(IOSVaultReviewApproval.parse(exact))
+    XCTAssertNil(IOSVaultReviewApproval.parse(exact, profile: .independentTransactionBatchV1))
+    for (key, value) in [
+      ("version", true), ("profile", "independent_transaction_batch_v1"),
+      ("linkedDigest", String(repeating: "a", count: 63)),
+      ("reviewHash", String(repeating: "AB", count: 32)), ("extra", true),
+    ] as [(String, Any)] {
+      var malformed = exact
+      malformed[key] = value
+      XCTAssertNil(IOSVaultReviewApproval.parse(malformed, profile: .linkedTexV1))
+    }
+    var missing = exact
+    missing.removeValue(forKey: "linkedDigest")
+    XCTAssertNil(IOSVaultReviewApproval.parse(missing, profile: .linkedTexV1))
   }
 
   func testCompletedReviewBindingRequiresTheOwnedProfileShape() {
@@ -2124,6 +2234,9 @@ final class VaultTests: XCTestCase {
     let batch: [String: Any] = ["ok": true, "handle": handle, "review": [String: Any](),
       "profile": "independent_transaction_batch_v1", "batchDigest": String(repeating: "04", count: 32),
       "reviewHash": String(repeating: "05", count: 32)]
+    let linked: [String: Any] = ["ok": true, "handle": handle, "review": [String: Any](),
+      "profile": "linked_tex_v1", "linkedDigest": String(repeating: "04", count: 32),
+      "reviewHash": String(repeating: "05", count: 32)]
     XCTAssertNotNil(IOSVaultReviewBinding.fromCompleted(ordinary, handle: handle, profile: .ordinary))
     XCTAssertNil(IOSVaultReviewBinding.fromCompleted(multiple, handle: handle, profile: .ordinary))
     XCTAssertNotNil(IOSVaultReviewBinding.fromCompleted(multiple, handle: handle, profile: .multipleRecipientV1))
@@ -2132,6 +2245,8 @@ final class VaultTests: XCTestCase {
     XCTAssertNil(IOSVaultReviewBinding.fromCompleted(ordinary, handle: handle, profile: .mixedPoolV1))
     XCTAssertNotNil(IOSVaultReviewBinding.fromCompleted(batch, handle: handle, profile: .independentTransactionBatchV1))
     XCTAssertNil(IOSVaultReviewBinding.fromCompleted(multiple, handle: handle, profile: .independentTransactionBatchV1))
+    XCTAssertNotNil(IOSVaultReviewBinding.fromCompleted(linked, handle: handle, profile: .linkedTexV1))
+    XCTAssertNil(IOSVaultReviewBinding.fromCompleted(batch, handle: handle, profile: .linkedTexV1))
   }
 
   func testMalformedCompletedReviewBindingCannotReachReview() {
@@ -2254,6 +2369,50 @@ final class VaultTests: XCTestCase {
       XCTAssertFalse(context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error))
       XCTAssertEqual(error?.code, LAError.invalidContext.rawValue)
     }
+  }
+
+  func testTexAccountExportRequiresFreshProtectedAccessAndKeepsOrdinaryExportSeparate() {
+    let keychain = SyntheticVaultKeychain()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations())
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    keychain.copyFailure = errSecUserCanceled
+    XCTAssertNil(export(coordinator, expected: .cancelled, texExtension: true))
+    keychain.copyFailure = nil
+    XCTAssertEqual(export(coordinator, texExtension: true), linkedTexFixture("tex-account-extension", "cbor"))
+    XCTAssertEqual(export(coordinator), fixture("account-export-advanced", "cbor"))
+    XCTAssertEqual(keychain.contexts.count, 3)
+    XCTAssertTrue(keychain.readPolicies[0].reason.contains("TEX"))
+    XCTAssertTrue(keychain.readPolicies[1].reason.contains("TEX"))
+    XCTAssertFalse(keychain.readPolicies[2].reason.contains("TEX"))
+    XCTAssertFalse(keychain.contexts[0] === keychain.contexts[1])
+  }
+
+  func testTexAccountChannelPublishesOnlyDistinctMatricesUntilExactHiddenClosure() throws {
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), admission: admission)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission, testPresentationSafe: { true })
+    let messenger = NativeBridgeTestMessenger()
+    onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+    create(coordinator)
+    let id = String(repeating: "d", count: 64)
+    let arguments: [String: Any] = ["version": 1, "id": id]
+    let reply = try XCTUnwrap(bridgeCall(messenger, "revealTexAccount", arguments) as? [String: Any])
+    XCTAssertEqual(Set(reply.keys), ["version", "id", "display"])
+    XCTAssertEqual(reply["id"] as? String, id)
+    let data = try XCTUnwrap((reply["display"] as? FlutterStandardTypedData)?.data)
+    let value = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    XCTAssertEqual(Set(value.keys), ["ok", "kind", "protocolVersion", "network", "accountIndex", "accountCommitment", "texContextCommitment", "capabilities", "frames"])
+    XCTAssertEqual(value["kind"] as? String, "texAccountExtension")
+    let expected = nativeJSON(["op": "displaytexaccount", "extension": linkedTexFixture("tex-account-extension", "cbor").hex])
+    XCTAssertTrue((value as NSDictionary).isEqual(to: expected))
+    expectRemovalBlocked(coordinator.storageGate, by: .busy)
+    XCTAssertEqual((bridgeCall(messenger, "revealAccount", arguments) as? FlutterError)?.code, "vault_busy")
+    let stale: [String: Any] = ["version": 1, "id": String(repeating: "e", count: 64)]
+    XCTAssertEqual((bridgeCall(messenger, "cancelAccountReveal", stale) as? [String: Any])?["status"] as? String, "absent")
+    expectRemovalBlocked(coordinator.storageGate, by: .busy)
+    _ = bridgeCall(messenger, "cancelAccountReveal", arguments)
+    let removal = try coordinator.storageGate.reserveRemoval(); removal.close()
   }
 
   func testWrongBackupAnswerCannotReachKeychainAndConsumesDraft() {
@@ -2903,6 +3062,96 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(owner.cancel(id: id))
     }
     acknowledgeReview(owner, id: id)
+  }
+
+  func testLinkedTexChangedBindingFailsBeforeProtectedReadAndCancelPreservesOrdinaryRoute() {
+    let keychain = SyntheticVaultKeychain()
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions
+    )
+    let registry = IOSCameraAdmissionRegistry()
+    let owner = reviewOwner(coordinator, registry: registry, sessions: sessions)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    let id = String(repeating: "ab", count: 32)
+    let handle = startReview(owner, id: id, profile: .linkedTexV1)!
+    let camera = registry.reserve(viewId: 12, handle: handle)!
+    let completed: [String: Any] = [
+      "ok": true, "handle": handle, "profile": "linked_tex_v1",
+      "review": [String: Any](), "linkedDigest": String(repeating: "01", count: 32),
+      "reviewHash": String(repeating: "02", count: 32),
+    ]
+    let binding = IOSVaultReviewBinding.fromCompleted(
+      completed, handle: handle, profile: .linkedTexV1
+    )!
+    onMain {
+      XCTAssertTrue(owner.completeReview(handle, binding: binding) { registry.complete(camera) })
+      XCTAssertNil(owner.parseTransactionApproval([
+        "version": 1, "id": id, "handle": handle,
+        "requestDigest": String(repeating: "01", count: 32),
+        "reviewHash": String(repeating: "02", count: 32),
+        "effectHash": String(repeating: "03", count: 32),
+      ]))
+    }
+    var approval: [String: Any] = [
+      "version": 1, "id": id, "handle": handle, "profile": "linked_tex_v1",
+      "linkedDigest": completed["linkedDigest"]!, "reviewHash": completed["reviewHash"]!,
+    ]
+    approval["linkedDigest"] = String(repeating: "ee", count: 32)
+    let rejected = expectation(description: "changed linked TEX binding never reaches protected approval")
+    onMain {
+      owner.approve(IOSVaultReviewApproval.parse(approval, profile: .linkedTexV1)!) {
+        XCTAssertEqual($0.failure, .native)
+        rejected.fulfill()
+      }
+    }
+    wait(for: [rejected], timeout: 8)
+    XCTAssertEqual(keychain.readPolicies.count, 1)
+    XCTAssertEqual(sessions.ordinaryBegins, 0)
+    XCTAssertEqual(sessions.batchBegins, 0)
+    XCTAssertEqual(sessions.linkedTexBegins, 0)
+    acknowledgeReview(owner, id: id)
+
+    let ordinaryId = String(repeating: "cd", count: 32)
+    XCTAssertNotNil(startReview(owner, id: ordinaryId, profile: .ordinary))
+    onMain { XCTAssertTrue(owner.cancel(id: ordinaryId)) }
+    acknowledgeReview(owner, id: ordinaryId)
+    XCTAssertEqual(sessions.reviewProfiles, [.linkedTexV1, .ordinary])
+    XCTAssertEqual(sessions.resets, 0)
+  }
+
+  func testLinkedTexApprovalUsesFreshProtectedReadAndOnlyDistinctNativeEntry() {
+    let keychain = SyntheticVaultKeychain()
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions
+    )
+    let registry = IOSCameraAdmissionRegistry()
+    let owner = reviewOwner(coordinator, registry: registry, sessions: sessions)
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    let fields = completedLinkedTexReview(owner, registry: registry)
+    let ready = expectation(description: "linked TEX approval renders one complete pair response")
+    var display: IOSVaultDisplayBuffer?
+    onMain {
+      owner.approve(IOSVaultReviewApproval.parse(fields, profile: .linkedTexV1)!) { result in
+        XCTAssertNil(result.failure)
+        display = try? result.get()
+        ready.fulfill()
+      }
+    }
+    wait(for: [ready], timeout: 8)
+    XCTAssertEqual(keychain.readPolicies.count, 2)
+    XCTAssertEqual(sessions.ordinaryBegins, 0)
+    XCTAssertEqual(sessions.batchBegins, 0)
+    XCTAssertEqual(sessions.linkedTexBegins, 1)
+    XCTAssertEqual(sessions.renderedResponses.count, 1)
+    XCTAssertNotNil(display?.withBytes { $0.count })
+    onMain { XCTAssertTrue(owner.cancel(id: fields["id"] as! String)) }
+    XCTAssertNil(display?.withBytes { $0.count })
+    acknowledgeReview(owner, id: fields["id"] as! String)
+    XCTAssertEqual(sessions.resets, 0)
   }
 
   func testStaleApprovalPreservesReviewAndEveryCurrentBindingMismatchPreventsRead() {
@@ -4054,6 +4303,7 @@ final class VaultTests: XCTestCase {
     for testCase in [
       (method: "startVaultReviewScan", profile: nil as String?),
       (method: "startVaultMixedPoolReviewScan", profile: "mixed_pool_v1" as String?),
+      (method: "startVaultLinkedTexReviewScan", profile: "linked_tex_v1" as String?),
     ] {
       let keychain = SyntheticVaultKeychain()
       let sessions = FaultVaultSessions()
@@ -4116,6 +4366,55 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(sessions.resets, 0)
       NotificationCenter.default.removeObserver(shield)
     }
+  }
+
+  func testLinkedTexChannelRequiresExactDedicatedApprovalAndNeverFallsBack() {
+    let sessions = FaultVaultSessions()
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+      admission: admission, sessions: sessions
+    )
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testCameraAuthorized: { true })
+    let messenger = NativeBridgeTestMessenger()
+    onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+    create(coordinator)
+    let id = String(repeating: "a", count: 64)
+    let start: [String: Any] = ["version": 1, "id": id]
+    let opened = bridgeCall(messenger, "startVaultLinkedTexReviewScan", start) as! [String: Any]
+    XCTAssertEqual(Set(opened.keys), ["version", "id", "handle", "profile"])
+    XCTAssertEqual(opened["profile"] as? String, "linked_tex_v1")
+    let handle = opened["handle"] as! String
+    let exact: [String: Any] = [
+      "version": 1, "id": id, "handle": handle, "profile": "linked_tex_v1",
+      "linkedDigest": String(repeating: "01", count: 32),
+      "reviewHash": String(repeating: "02", count: 32),
+    ]
+    XCTAssertEqual((bridgeCall(messenger, "approveVaultLinkedTexReview", exact) as? FlutterError)?.code,
+      "vault_busy")
+    var crossProfile = exact
+    crossProfile["profile"] = "independent_transaction_batch_v1"
+    XCTAssertEqual((bridgeCall(messenger, "approveVaultLinkedTexReview", crossProfile) as? FlutterError)?.code,
+      "invalid_argument")
+    var ordinaryShape = exact
+    ordinaryShape.removeValue(forKey: "linkedDigest")
+    ordinaryShape.removeValue(forKey: "profile")
+    ordinaryShape["requestDigest"] = String(repeating: "01", count: 32)
+    ordinaryShape["effectHash"] = String(repeating: "03", count: 32)
+    XCTAssertEqual((bridgeCall(messenger, "approveVaultLinkedTexReview", ordinaryShape) as? FlutterError)?.code,
+      "invalid_argument")
+    XCTAssertEqual((bridgeCall(messenger, "approveVaultReview", exact) as? FlutterError)?.code,
+      "invalid_argument")
+    XCTAssertEqual((bridgeCall(messenger, "approveVaultIndependentTransactionBatchReview", exact) as? FlutterError)?.code,
+      "invalid_argument")
+    XCTAssertEqual(sessions.ordinaryBegins, 0)
+    XCTAssertEqual(sessions.batchBegins, 0)
+    XCTAssertEqual(sessions.linkedTexBegins, 0)
+    XCTAssertEqual((bridgeCall(messenger, "cancelVaultReviewScan", start) as? [String: Any])?["status"] as? String,
+      "revoked")
+    XCTAssertEqual((bridgeCall(messenger, "acknowledgeVaultReviewScanHidden", start) as? [String: Any])?["status"] as? String,
+      "closed")
   }
 
   func testNativeGenericCameraLifecycleExactCleanupPreservesReplacement() {
@@ -4270,6 +4569,34 @@ final class VaultTests: XCTestCase {
       "reviewHash": terminal["reviewHash"]!, "effectHash": terminal["effectHash"]!]
   }
 
+  private func completedLinkedTexReview(
+    _ owner: IOSVaultReviewScan,
+    registry: IOSCameraAdmissionRegistry
+  ) -> [String: Any] {
+    let id = String(repeating: "bc", count: 32)
+    let handle = startReview(owner, id: id, profile: .linkedTexV1)!
+    let camera = registry.reserve(viewId: 13, handle: handle)!
+    let input = try! JSONSerialization.jsonObject(
+      with: linkedTexFixture("request-frames", "json")
+    ) as! [String: Any]
+    var terminal: [String: Any] = [:]
+    for fragment in input["frames"] as! [String] {
+      terminal = nativeJSON(["op": "scanframe", "handle": handle, "fragment": fragment])
+      XCTAssertEqual(terminal["ok"] as? Bool, true)
+    }
+    XCTAssertEqual(Set(terminal.keys), [
+      "ok", "handle", "profile", "review", "linkedDigest", "reviewHash",
+    ])
+    let binding = IOSVaultReviewBinding.fromCompleted(
+      terminal, handle: handle, profile: .linkedTexV1
+    )!
+    onMain { XCTAssertTrue(owner.completeReview(handle, binding: binding) { registry.complete(camera) }) }
+    return [
+      "version": 1, "id": id, "handle": handle, "profile": "linked_tex_v1",
+      "linkedDigest": terminal["linkedDigest"]!, "reviewHash": terminal["reviewHash"]!,
+    ]
+  }
+
   private func acknowledgeReview(_ owner: IOSVaultReviewScan, id: String, expected: IOSVaultFailure? = nil) {
     let done = expectation(description: "exact hidden ACK joins terminal native cleanup")
     onMain { owner.acknowledgeHidden(id: id) { result in XCTAssertEqual(result.failure, expected); done.fulfill() } }
@@ -4307,13 +4634,14 @@ final class VaultTests: XCTestCase {
 
   @discardableResult
   private func export(
-    _ coordinator: IOSVaultCoordinator, expected: IOSVaultFailure? = nil
+    _ coordinator: IOSVaultCoordinator, expected: IOSVaultFailure? = nil,
+    texExtension: Bool = false
   ) -> Data? {
     let done = expectation(description: "protected account export")
     var value: Data?
     var handle: IOSVaultDisplayBuffer?
     onMain {
-      coordinator.exportAccount { result in
+      coordinator.exportAccount(texExtension: texExtension) { result in
         XCTAssertEqual(result.failure, expected)
         handle = try? result.get()
         value = handle?.withBytes { Data(buffer: $0) }
@@ -4416,6 +4744,12 @@ final class VaultTests: XCTestCase {
   private func fixture(_ name: String, _ ext: String) -> Data {
     let bundle = Bundle(for: VaultTests.self)
     return try! Data(contentsOf: bundle.url(forResource: name, withExtension: ext)!)
+  }
+
+  private func linkedTexFixture(_ name: String, _ ext: String) -> Data {
+    let bundle = Bundle(for: VaultTests.self)
+    let url = bundle.url(forResource: name, withExtension: ext, subdirectory: "linked-tex-native-vault")!
+    return try! Data(contentsOf: url)
   }
 
   private func nativeJSON(_ object: [String: Any]) -> [String: Any] {

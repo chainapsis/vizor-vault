@@ -97,6 +97,7 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     var multipleRecipientScans = 0
     var mixedPoolScans = 0
     var independentBatchScans = 0
+    var linkedTexScans = 0
     var activeScan: ByteArray? = null
     var scanPacketOverride: ByteArray? = null
     var scanThrows = false
@@ -119,6 +120,8 @@ internal class SyntheticVaultNative : VaultNativeAccess {
         return validationStatus ?: if (payload.contentEquals(expected)) 0 else 1
     }
     override fun export(payload: ByteArray): ByteArray { exports++; return packet(byteArrayOf(0xa1.toByte(), 0x01), exportStatus).also(exportPackets::add) }
+    var texExports = 0
+    override fun exportTexExtension(payload: ByteArray): ByteArray { texExports++; return packet(byteArrayOf(0xa1.toByte(), 0x02), exportStatus).also(exportPackets::add) }
     override fun validateAddressCandidate(address: ByteArray) = if (address.contentEquals(syntheticReceiveAddress())) 0 else 1
     override fun verifyAddress(handle: ByteArray, payload: ByteArray, address: ByteArray): ByteArray {
         addressVerifications++
@@ -148,6 +151,10 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     }
     override fun beginIndependentBatchReviewScan(payload: ByteArray): ByteArray {
         independentBatchScans++
+        return beginReviewScan(payload)
+    }
+    override fun beginLinkedTexReviewScan(payload: ByteArray): ByteArray {
+        linkedTexScans++
         return beginReviewScan(payload)
     }
     override fun cancelHandle(handle: ByteArray): Int {
@@ -192,7 +199,7 @@ class VaultStoreTest {
             f.create()
             f.native.validationStatus = status
             val reads = listOf<() -> AndroidVaultStore.Read>(
-                { f.store.prepareAccountExport() }, { f.store.prepareReviewScan() },
+                { f.store.prepareAccountExport() }, { f.store.prepareTexAccountExport() }, { f.store.prepareReviewScan() },
                 { f.store.preparePhraseReveal(ByteArray(32) { 7 }) },
                 { f.store.prepareSigning(ByteArray(32) { 7 }) },
                 { f.store.prepareAddressVerification(ByteArray(32) { 7 }, syntheticReceiveAddress()) },
@@ -204,7 +211,7 @@ class VaultStoreTest {
                     }
                 }
             }
-            assertEquals(0, f.native.exports)
+            assertEquals(0, f.native.exports + f.native.texExports)
             assertEquals(0, f.native.signatures)
             assertEquals(0, f.native.scans)
             assertEquals(0, f.native.phraseReveals)
@@ -313,6 +320,23 @@ class VaultStoreTest {
         assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
         assertTrue(lease.all { it == 9.toByte() })
         assertEquals(0, f.keys.deleted)
+    }
+
+    @Test fun texExportUsesItsDistinctOneUseProtectedPurpose() {
+        val f = fixture()
+        f.create()
+        f.store.prepareTexAccountExport().use { read ->
+            assertArrayEquals(byteArrayOf(0xa1.toByte(), 0x02), read.finish(read.cipher, f.lifetime, f.ticket))
+            fails(VaultFailureCode.CANCELLED) { read.finish(read.cipher, f.lifetime, f.ticket) }
+        }
+        assertEquals(1, f.native.texExports)
+        assertEquals(0, f.native.exports + f.native.scans + f.native.signatures)
+        assertTrue(f.native.exportPackets.all { it.all { byte -> byte == 0.toByte() } })
+        f.store.prepareAccountExport().use { read ->
+            assertArrayEquals(byteArrayOf(0xa1.toByte(), 0x01), read.finish(read.cipher, f.lifetime, f.ticket))
+        }
+        assertEquals(1, f.native.exports)
+        assertEquals(1, f.native.texExports)
     }
 
     @Test fun existingRecordOrOrphanKeyBlocksCreationWithoutDeletingAnything() {
@@ -565,6 +589,21 @@ class VaultStoreTest {
         assertEquals(1, f.native.independentBatchScans)
         assertEquals(1, f.native.scans)
         assertEquals(0, f.native.multipleRecipientScans)
+        read.transferReviewScan(handle)
+        read.close()
+        assertTrue(f.native.cancelledHandles.isEmpty())
+    }
+
+    @Test fun linkedTexReviewUsesOnlyItsExplicitNativePurpose() {
+        val f = fixture()
+        f.create()
+        val read = f.store.prepareLinkedTexReviewScan()
+        val handle = read.finish(read.cipher, f.lifetime, f.ticket)
+        assertEquals(1, f.native.linkedTexScans)
+        assertEquals(1, f.native.scans)
+        assertEquals(0, f.native.multipleRecipientScans)
+        assertEquals(0, f.native.mixedPoolScans)
+        assertEquals(0, f.native.independentBatchScans)
         read.transferReviewScan(handle)
         read.close()
         assertTrue(f.native.cancelledHandles.isEmpty())

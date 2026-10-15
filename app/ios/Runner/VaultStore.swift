@@ -397,6 +397,7 @@ private final class IOSSigningLeaseOwner {
 private enum IOSVaultReadIntent {
   case sign(IOSSigningLeaseOwner)
   case exportAccount
+  case exportTexAccount
   case reviewScan(IOSVaultScanHandleOwner, IOSVaultReviewProfile)
   case addressVerify(IOSAddressVerificationInput)
   case phrase(IOSPhraseOwner)
@@ -407,6 +408,7 @@ enum IOSVaultReviewProfile {
   case multipleRecipientV1
   case mixedPoolV1
   case independentTransactionBatchV1
+  case linkedTexV1
 }
 
 /// Only purpose-specific operations can use a protected item. No plaintext getter.
@@ -529,6 +531,8 @@ private final class IOSVaultStore {
         result = finished
       case .exportAccount:
         result = haze_vault_export(pointer, IOSVaultQueries.payloadBytes)
+      case .exportTexAccount:
+        result = haze_vault_export_tex_extension(pointer, IOSVaultQueries.payloadBytes)
       case .reviewScan(let owner, let profile):
         let accepted: Result<IOSVaultReadResult, IOSVaultFailure>? = admission.dispatch(admissionTicket) {
           guard isCurrent(), owner.beginAdoption() else { return .failure(.cancelled) }
@@ -802,6 +806,7 @@ private final class IOSVaultAnswers {
 protocol IOSVaultNativeSessions {
   func begin(_ binding: HazeNativeBinding) -> HazeNativeLeaseResult
   func beginIndependentBatch(_ binding: HazeNativeBatchBinding) -> HazeNativeLeaseResult
+  func beginLinkedTex(_ binding: HazeNativeLinkedTexBinding) -> HazeNativeLeaseResult
   func beginPhrase() -> HazePhraseBeginResult
   func beginReviewScan(_ profile: IOSVaultReviewProfile, _ protected: UnsafeBufferPointer<UInt8>) -> HazeVaultScanResult
   func revealPhrase(_ handle: HazeNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32
@@ -818,6 +823,9 @@ private struct IOSDirectVaultSessions: IOSVaultNativeSessions {
   func beginIndependentBatch(_ binding: HazeNativeBatchBinding) -> HazeNativeLeaseResult {
     haze_native_begin_independent_batch(binding)
   }
+  func beginLinkedTex(_ binding: HazeNativeLinkedTexBinding) -> HazeNativeLeaseResult {
+    haze_native_begin_linked_tex(binding)
+  }
   func beginPhrase() -> HazePhraseBeginResult { haze_phrase_reveal_begin() }
   func beginReviewScan(_ profile: IOSVaultReviewProfile, _ protected: UnsafeBufferPointer<UInt8>) -> HazeVaultScanResult {
     switch profile {
@@ -829,6 +837,8 @@ private struct IOSDirectVaultSessions: IOSVaultNativeSessions {
       haze_vault_begin_mixed_pool_review_scan(protected.baseAddress, protected.count)
     case .independentTransactionBatchV1:
       haze_vault_begin_independent_batch_review_scan(protected.baseAddress, protected.count)
+    case .linkedTexV1:
+      haze_vault_begin_linked_tex_review_scan(protected.baseAddress, protected.count)
     }
   }
   func revealPhrase(_ handle: HazeNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
@@ -1178,6 +1188,11 @@ final class IOSVaultCoordinator {
     finishSigning(deadline: deadline, begin: { self.sessions.beginIndependentBatch(binding) }, completion: completion)
   }
 
+  func finishLinkedTex(binding: HazeNativeLinkedTexBinding, deadline: TimeInterval,
+                       completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
+    finishSigning(deadline: deadline, begin: { self.sessions.beginLinkedTex(binding) }, completion: completion)
+  }
+
   private func finishSigning(deadline: TimeInterval, begin: () -> HazeNativeLeaseResult,
                              completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
@@ -1260,7 +1275,7 @@ final class IOSVaultCoordinator {
     }
   }
 
-  func exportAccount(completion: @escaping Completion) {
+  func exportAccount(texExtension: Bool = false, completion: @escaping Completion) {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
     let custody: Custody
@@ -1268,9 +1283,10 @@ final class IOSVaultCoordinator {
     catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }
     let accepted = admission.transitionWithTicket { admissionTicket in
       guard let ticket = lifetime.reserve(deadline: now() + 120) else { return false }
-      read(ticket: ticket, intent: .exportAccount, custody: custody,
+      read(ticket: ticket, intent: texExtension ? .exportTexAccount : .exportAccount, custody: custody,
            admissionTicket: admissionTicket,
-           reason: "Authenticate to reveal this account's viewing key.", completion: displayCompletion(completion))
+           reason: texExtension ? "Authenticate to reveal this account's public TEX connection key."
+             : "Authenticate to reveal this account's viewing key.", completion: displayCompletion(completion))
       return true
     }
     if !accepted { custody.close(released: !hasCleanupFault); completion(.failure(.inactive)) }
@@ -1341,6 +1357,10 @@ final class IOSVaultCoordinator {
 
   func beginIndependentBatchReviewScan(deadline: TimeInterval, completion: @escaping ScanCompletion) {
     beginReviewScan(profile: .independentTransactionBatchV1, deadline: deadline, completion: completion)
+  }
+
+  func beginLinkedTexReviewScan(deadline: TimeInterval, completion: @escaping ScanCompletion) {
+    beginReviewScan(profile: .linkedTexV1, deadline: deadline, completion: completion)
   }
 
   private func beginReviewScan(
@@ -1567,7 +1587,7 @@ final class IOSVaultCoordinator {
       return lease.withToken { [UInt32(0), 5, 6].contains(sessions.abortSigning($0)) } ?? false
     case .read(.phrase(let owner)):
       return owner.withHandle { [UInt32(0), 2, 5].contains(sessions.cancelHandle($0)) } ?? false
-    case .read(.exportAccount): break
+    case .read(.exportAccount), .read(.exportTexAccount): break
     case .read(.reviewScan): return true
     case .read(.addressVerify(let input)):
       return input.withToken { [UInt32(0), 2, 5].contains(sessions.cancelHandle($0)) } ?? false

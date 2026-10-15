@@ -652,6 +652,29 @@ final class NativeBridge {
           result(Self.flutterError(code: failure.channelCode, message: "Review scan did not complete."))
         }
       }
+    case "startVaultLinkedTexReviewScan":
+      guard let id = IOSAccountReveal.parse(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid linked TEX review scan.")); return
+      }
+      guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault, !recoveryAdmission.hasFault, !phraseAdmission.hasFault else {
+        result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
+      }
+      guard !custodyUnavailable, !cameraAdmissions.hasOwner else {
+        result(Self.flutterError(code: "vault_busy", message: "Review scan is unavailable now.")); return
+      }
+      guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe, cameraAuthorized else {
+        result(Self.flutterError(code: "vault_unavailable", message: "Private camera is unavailable now.")); return
+      }
+      reviewScans.start(id: id, profile: .linkedTexV1) { completion in
+        switch completion {
+        case .success(let handle): result([
+          "version": 1, "id": id, "handle": handle,
+          "profile": IOSVaultReviewProfile.linkedTexV1.wireName,
+        ])
+        case .failure(let failure):
+          result(Self.flutterError(code: failure.channelCode, message: "Review scan did not complete."))
+        }
+      }
     case "startVaultIndependentTransactionBatchReviewScan":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid independent batch review scan.")); return
@@ -707,6 +730,22 @@ final class NativeBridge {
           result(["version": 1, "id": approval.id, "display": FlutterStandardTypedData(bytes: payload)])
         }
       }
+    case "approveVaultLinkedTexReview":
+      guard let approval = IOSVaultReviewApproval.parse(call.arguments, profile: .linkedTexV1) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid linked TEX review approval.")); return
+      }
+      reviewScans.approve(approval) { completion in
+        switch completion {
+        case .failure(let failure):
+          result(Self.flutterError(code: failure.channelCode, message: "Signing did not complete. Scan a new request."))
+        case .success(let display):
+          guard let payload = display?.withBytes({ Data(buffer: $0) }) else {
+            self.reviewScans.cancel(id: approval.id)
+            result(Self.flutterError(code: "vault_native", message: "Signed response is unavailable. Scan a new request.")); return
+          }
+          result(["version": 1, "id": approval.id, "display": FlutterStandardTypedData(bytes: payload)])
+        }
+      }
     case "approveVaultIndependentTransactionBatchReview":
       guard let approval = IOSVaultReviewApproval.parse(
         call.arguments, profile: .independentTransactionBatchV1
@@ -744,7 +783,7 @@ final class NativeBridge {
           result(Self.flutterError(code: failure.channelCode, message: "Private review closure was not confirmed."))
         }
       }
-    case "revealAccount":
+    case "revealAccount", "revealTexAccount":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid account reveal.")); return
       }
@@ -760,7 +799,7 @@ final class NativeBridge {
       guard accountDisplayIsSafe else {
         result(Self.flutterError(code: "vault_unavailable", message: "Private display is unavailable now.")); return
       }
-      revealAccount(id: id, result: result)
+      revealAccount(id: id, texExtension: call.method == "revealTexAccount", result: result)
     case "cancelAccountReveal":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid account cancellation.")); return
@@ -991,7 +1030,7 @@ final class NativeBridge {
     }
   }
 
-  private func revealAccount(id: String, result: @escaping FlutterResult) {
+  private func revealAccount(id: String, texExtension: Bool = false, result: @escaping FlutterResult) {
     let root: IOSVaultStorageGate.Owner
     do { root = try storageGate.reserveOwner() }
     catch { result(Self.flutterError(code: ((error as? IOSVaultFailure) ?? .storage).channelCode,
@@ -1014,7 +1053,7 @@ final class NativeBridge {
       return root.isCurrent && IOSNativeOwner.reset()
     }
     guard cleared else { recoveryAdmission.latchFault(); failed(.storage); return }
-    vault.withStorageOwner(root) { vault.exportAccount { completion in
+    vault.withStorageOwner(root) { vault.exportAccount(texExtension: texExtension) { completion in
       let buffer: IOSVaultDisplayBuffer?
       switch completion {
       case .failure(let failure): failed(failure); return
@@ -1028,7 +1067,10 @@ final class NativeBridge {
         guard IOSMonotonicClock.now() < deadline else { conversionFailure = .expired; return nil }
         guard !bytes.isEmpty, bytes.count <= 1536 else { conversionFailure = .native; return nil }
         let hex = bytes.map { String(format: "%02x", $0) }.joined()
-        guard var input = Self.jsonData(["op": "displayaccount", "account": hex]) else { return nil }
+        guard var input = Self.jsonData([
+          "op": texExtension ? "displaytexaccount" : "displayaccount",
+          (texExtension ? "extension" : "account"): hex,
+        ]) else { return nil }
         defer { input.resetBytes(in: input.startIndex..<input.endIndex) }
         guard var output = Self.callRust(input) else { return nil }
         var transferred = false

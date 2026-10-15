@@ -80,6 +80,7 @@ internal class SystemVaultScheduler : VaultScheduler {
 internal interface VaultNativeSessions {
     fun begin(binding: ByteArray): ByteArray
     fun beginIndependentBatch(binding: ByteArray): ByteArray
+    fun beginLinkedTex(binding: ByteArray): ByteArray
     fun beginPhrase(): ByteArray
     fun renderResponse(lease: ByteArray, response: ByteArray): ByteArray
     fun status(lease: ByteArray): Int
@@ -108,6 +109,10 @@ private object DirectVaultNativeSessions : VaultNativeSessions {
     override fun beginIndependentBatch(binding: ByteArray): ByteArray {
         if (binding.size != 96) throw VaultBeginRejection(1)
         return consumeNativeBeginPacket(NativeBridge.beginIndependentBatchOperation(binding))
+    }
+    override fun beginLinkedTex(binding: ByteArray): ByteArray {
+        if (binding.size != 96) throw VaultBeginRejection(1)
+        return consumeNativeBeginPacket(NativeBridge.beginLinkedTexOperation(binding))
     }
     override fun status(lease: ByteArray) = NativeBridge.nativeOperationStatus(lease)
     override fun renderResponse(lease: ByteArray, response: ByteArray) = NativeBridge.renderNativeResponse(lease, response)
@@ -158,10 +163,12 @@ internal class AndroidVaultCoordinator(
     private sealed interface Intent {
         class Create(val profile: AndroidVaultProfile, val draft: ByteArray, val answers: ByteArray) : Intent
         data object AccountExport : Intent
+        data object TexAccountExport : Intent
         data object ReviewScan : Intent
         data object MultipleRecipientReviewScan : Intent
         data object MixedPoolReviewScan : Intent
         data object IndependentBatchReviewScan : Intent
+        data object LinkedTexReviewScan : Intent
         class Sign(val lease: ByteArray) : Intent
         class AddressVerify(val handle: ByteArray, val address: ByteArray) : Intent
         class PhraseReveal(val id: String, val handle: ByteArray, val conceal: (VaultFailureCode) -> Unit) : Intent
@@ -171,8 +178,8 @@ internal class AndroidVaultCoordinator(
                 is Sign -> lease.fill(0)
                 is AddressVerify -> { handle.fill(0); address.fill(0) }
                 is PhraseReveal -> handle.fill(0)
-                AccountExport, ReviewScan, MultipleRecipientReviewScan, MixedPoolReviewScan,
-                IndependentBatchReviewScan -> Unit
+                AccountExport, TexAccountExport, ReviewScan, MultipleRecipientReviewScan, MixedPoolReviewScan,
+                IndependentBatchReviewScan, LinkedTexReviewScan -> Unit
             }
         }
     }
@@ -253,6 +260,11 @@ internal class AndroidVaultCoordinator(
         start(Intent.IndependentBatchReviewScan, completion)
     }
 
+    fun beginLinkedTexReviewScan(completion: (Result<ByteArray?>) -> Unit) {
+        scheduler.requireMain()
+        start(Intent.LinkedTexReviewScan, completion)
+    }
+
     fun verifyAddress(handle: ByteArray, address: ByteArray, deadline: Long, completion: (Result<ByteArray?>) -> Unit) {
         scheduler.requireMain()
         val now = scheduler.now()
@@ -274,7 +286,7 @@ internal class AndroidVaultCoordinator(
         val current = operation
         if (current == null || current.phase != Phase.RESPONDED ||
             current.intent !in setOf(Intent.ReviewScan, Intent.MultipleRecipientReviewScan,
-                Intent.MixedPoolReviewScan, Intent.IndependentBatchReviewScan) ||
+                Intent.MixedPoolReviewScan, Intent.IndependentBatchReviewScan, Intent.LinkedTexReviewScan) ||
             current.response?.contentEquals(handle) != true) {
             completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
             return
@@ -334,9 +346,9 @@ internal class AndroidVaultCoordinator(
         return start(intent, completion, deadline = deadline)
     }
 
-    fun exportAccount(completion: (Result<ByteArray?>) -> Unit) {
+    fun exportAccount(texExtension: Boolean = false, completion: (Result<ByteArray?>) -> Unit) {
         scheduler.requireMain()
-        start(Intent.AccountExport, completion)
+        start(if (texExtension) Intent.TexAccountExport else Intent.AccountExport, completion)
     }
 
     fun revealPhrase(id: String, deadline: Long, conceal: (VaultFailureCode) -> Unit,
@@ -390,18 +402,28 @@ internal class AndroidVaultCoordinator(
     }
 
     fun finishSigning(binding: ByteArray, deadline: Long, completion: (Result<Unit>) -> Unit) =
-        finishSigning(binding, deadline, false, completion)
+        finishSigning(binding, deadline, SigningAdmission.ORDINARY, completion)
 
     fun finishIndependentBatch(binding: ByteArray, deadline: Long,
         completion: (Result<Unit>) -> Unit) =
-        finishSigning(binding, deadline, true, completion)
+        finishSigning(binding, deadline, SigningAdmission.INDEPENDENT_BATCH, completion)
 
-    private fun finishSigning(binding: ByteArray, deadline: Long, independentBatch: Boolean,
+    fun finishLinkedTex(binding: ByteArray, deadline: Long,
+        completion: (Result<Unit>) -> Unit) =
+        finishSigning(binding, deadline, SigningAdmission.LINKED_TEX, completion)
+
+    private enum class SigningAdmission(val bindingSize: Int) {
+        ORDINARY(128),
+        INDEPENDENT_BATCH(96),
+        LINKED_TEX(96),
+    }
+
+    private fun finishSigning(binding: ByteArray, deadline: Long, admissionKind: SigningAdmission,
         completion: (Result<Unit>) -> Unit) {
         scheduler.requireMain()
         if (cleanupFault) { completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return }
         if (isBusy) { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
-        if (binding.size != if (independentBatch) 96 else 128) {
+        if (binding.size != admissionKind.bindingSize) {
             completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE))); return
         }
         val now = scheduler.now()
@@ -416,7 +438,12 @@ internal class AndroidVaultCoordinator(
                 onCustodyAdmission()
                 lifetime.requireActive(reservation!!.ticket)
                 beginAttempted = true
-                Intent.Sign(if (independentBatch) sessions.beginIndependentBatch(binding) else sessions.begin(binding))
+                val lease = when (admissionKind) {
+                    SigningAdmission.ORDINARY -> sessions.begin(binding)
+                    SigningAdmission.INDEPENDENT_BATCH -> sessions.beginIndependentBatch(binding)
+                    SigningAdmission.LINKED_TEX -> sessions.beginLinkedTex(binding)
+                }
+                Intent.Sign(lease)
             }
         } catch (failure: Exception) {
             // A known rejection grants no lease. An ambiguous JNI result has no
@@ -519,10 +546,12 @@ internal class AndroidVaultCoordinator(
                     is Intent.Create -> store.prepareCreation(intent.profile)
                     is Intent.Sign -> store.prepareSigning(intent.lease)
                     Intent.AccountExport -> store.prepareAccountExport()
+                    Intent.TexAccountExport -> store.prepareTexAccountExport()
                     Intent.ReviewScan -> store.prepareReviewScan()
                     Intent.MultipleRecipientReviewScan -> store.prepareMultipleRecipientReviewScan()
                     Intent.MixedPoolReviewScan -> store.prepareMixedPoolReviewScan()
                     Intent.IndependentBatchReviewScan -> store.prepareIndependentBatchReviewScan()
+                    Intent.LinkedTexReviewScan -> store.prepareLinkedTexReviewScan()
                     is Intent.AddressVerify -> store.prepareAddressVerification(intent.handle, intent.address)
                     is Intent.PhraseReveal -> store.preparePhraseReveal(intent.handle)
                 }
@@ -604,7 +633,8 @@ internal class AndroidVaultCoordinator(
                     current.phase = Phase.RESPONDED
                     current.response = result.getOrNull()
                     if (current.intent !in setOf(Intent.ReviewScan, Intent.MultipleRecipientReviewScan,
-                            Intent.MixedPoolReviewScan, Intent.IndependentBatchReviewScan)) {
+                            Intent.MixedPoolReviewScan, Intent.IndependentBatchReviewScan,
+                            Intent.LinkedTexReviewScan)) {
                         current.prepared.getAndSet(null)?.let { closeLater(it, current.reservation.owner) }
                     }
                     if (cleanupFault) { retire(current, VaultFailure(VaultFailureCode.STORAGE)); return@main }
@@ -713,7 +743,8 @@ internal class AndroidVaultCoordinator(
         // Review adoption can still be running on the serial worker. Its Read
         // retains the handle and cancels it after derivation drains in retire.
         if (intent in setOf(Intent.ReviewScan, Intent.MultipleRecipientReviewScan,
-                Intent.MixedPoolReviewScan, Intent.IndependentBatchReviewScan, Intent.AccountExport)) {
+                Intent.MixedPoolReviewScan, Intent.IndependentBatchReviewScan,
+                Intent.LinkedTexReviewScan, Intent.AccountExport, Intent.TexAccountExport)) {
             return@transition true
         }
         if (intent is Intent.AddressVerify) {
@@ -736,11 +767,12 @@ internal class AndroidVaultCoordinator(
                 is Intent.AddressVerify -> error("Address verification uses exact cleanup")
                 is Intent.PhraseReveal -> error("Phrase viewing uses exact cleanup")
                 is Intent.Create -> sessions.abortDraft(intent.draft)
-                Intent.AccountExport,
+                Intent.AccountExport, Intent.TexAccountExport,
                 Intent.ReviewScan,
                 Intent.MultipleRecipientReviewScan,
                 Intent.MixedPoolReviewScan -> error("Keyless intent was released above")
                 Intent.IndependentBatchReviewScan -> error("Keyless intent was released above")
+                Intent.LinkedTexReviewScan -> error("Keyless intent was released above")
             }
             status == 0 || status == 5
         }.getOrDefault(false)
@@ -806,10 +838,12 @@ internal class AndroidVaultCoordinator(
         is Intent.Create -> "Protect the confirmed recovery phrase."
         is Intent.Sign -> "Sign the reviewed transaction."
         Intent.AccountExport -> "Reveal this account's viewing key."
+        Intent.TexAccountExport -> "Reveal this account's public TEX connection key."
         Intent.ReviewScan -> "Authenticate to review a request for this account."
         Intent.MultipleRecipientReviewScan -> "Authenticate to review multiple recipients for this account."
         Intent.MixedPoolReviewScan -> "Authenticate to review a mixed-pool request for this account."
         Intent.IndependentBatchReviewScan -> "Authenticate to review an independent transaction batch for this account."
+        Intent.LinkedTexReviewScan -> "Authenticate to review a linked TEX request for this account."
         is Intent.AddressVerify -> "Verify this receiving address."
         is Intent.PhraseReveal -> "View your recovery phrase on this device."
     }

@@ -460,6 +460,18 @@ open class MainActivity : FlutterActivity() {
                             else -> startReviewScan(id, result, VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1)
                         }
                     }
+                    "startVaultLinkedTexReviewScan" -> {
+                        val id = VaultReviewScanRequest.parse(call.arguments)
+                        when {
+                            id == null -> result.error("invalid_argument", "Invalid linked TEX review scan.", null)
+                            !isForeground -> result.error("vault_inactive", "Review scan is unavailable now.", null)
+                            custodyFault -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
+                            custodyBusy || cameraAdmissions.hasOwner -> result.error("vault_busy", "Review scan is unavailable now.", null)
+                            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ->
+                                result.error("vault_camera_permission", "Camera permission is required.", null)
+                            else -> startReviewScan(id, result, VaultReviewProfile.LINKED_TEX_V1)
+                        }
+                    }
                     "approveVaultReview" -> {
                         val approval = reviewScans.parseTransactionApproval(call.arguments)
                         if (approval == null) result.error("invalid_argument", "Invalid review approval.", null)
@@ -502,6 +514,21 @@ open class MainActivity : FlutterActivity() {
                             })
                         }
                     }
+                    "approveVaultLinkedTexReview" -> {
+                        val approval = VaultReviewApproval.parse(
+                            call.arguments,
+                            VaultReviewProfile.LINKED_TEX_V1,
+                        )
+                        if (approval == null) result.error("invalid_argument", "Invalid linked TEX review approval.", null)
+                        else reviewScans.approve(approval) { completion ->
+                            completion.fold({ display ->
+                                result.success(mapOf("version" to 1, "id" to approval.id, "display" to display))
+                            }, { failure ->
+                                val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
+                                result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Signing did not complete. Scan a new request.", null)
+                            })
+                        }
+                    }
                     "cancelVaultReviewScan" -> {
                         val id = VaultReviewScanRequest.parse(call.arguments)
                         if (id == null) result.error("invalid_argument", "Invalid review cancellation.", null)
@@ -531,14 +558,14 @@ open class MainActivity : FlutterActivity() {
                             }
                         }
                     }
-                    "revealAccount" -> {
+                    "revealAccount", "revealTexAccount" -> {
                         val id = AccountReveal.parse(call.arguments)
                         when {
                             id == null -> result.error("invalid_argument", "Invalid account reveal.", null)
                             !isForeground -> result.error("vault_inactive", "Account reveal is unavailable now.", null)
                             custodyFault -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
                             custodyBusy -> result.error("vault_busy", "Account reveal is unavailable now.", null)
-                            else -> revealAccount(id, result)
+                            else -> revealAccount(id, result, texExtension = call.method == "revealTexAccount")
                         }
                     }
                     "cancelAccountReveal" -> {
@@ -690,7 +717,7 @@ open class MainActivity : FlutterActivity() {
         return if (obscured) false else super.dispatchTouchEvent(event)
     }
 
-    private fun revealAccount(id: String, result: MethodChannel.Result) {
+    private fun revealAccount(id: String, result: MethodChannel.Result, texExtension: Boolean = false) {
         val scope = try { reserveScope(ScopeKind.ACCOUNT, id) }
             catch (error: Exception) {
                 result.error("vault_${AndroidVaultStore.failureCode(error).name.lowercase(java.util.Locale.ROOT)}", "Account reveal is unavailable now.", null)
@@ -710,13 +737,13 @@ open class MainActivity : FlutterActivity() {
             failed(VaultFailureCode.STORAGE)
             return
         }
-        nativeVault.exportAccount { completion ->
+        nativeVault.exportAccount(texExtension = texExtension) { completion ->
             val failure = completion.exceptionOrNull()
             if (failure != null) { failed((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE); return@exportAccount }
             if (accountRevealId != id) { failed(VaultFailureCode.CANCELLED); return@exportAccount }
             val display = runCatching {
                 if (!isForeground || android.os.SystemClock.elapsedRealtime() >= deadline) throw VaultFailure(VaultFailureCode.EXPIRED)
-                AccountReveal.display(completion.getOrNull() ?: throw VaultFailure(VaultFailureCode.NATIVE))
+                AccountReveal.display(completion.getOrNull() ?: throw VaultFailure(VaultFailureCode.NATIVE), texExtension)
             }
             if (display.isFailure) {
                 nativeVault.cancel { cleanup -> failed(if (cleanup.isFailure) VaultFailureCode.STORAGE else (display.exceptionOrNull() as? VaultFailure)?.code ?: VaultFailureCode.NATIVE) }

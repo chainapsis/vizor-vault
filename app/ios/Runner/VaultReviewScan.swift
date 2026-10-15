@@ -7,6 +7,7 @@ extension IOSVaultReviewProfile {
     case .multipleRecipientV1: "multiple_recipient_v1"
     case .mixedPoolV1: "mixed_pool_v1"
     case .independentTransactionBatchV1: "independent_transaction_batch_v1"
+    case .linkedTexV1: "linked_tex_v1"
     }
   }
 }
@@ -15,6 +16,7 @@ final class IOSVaultReviewBinding {
   private enum Value {
     case ordinary(HazeNativeBinding)
     case independentBatch(HazeNativeBatchBinding)
+    case linkedTex(HazeNativeLinkedTexBinding)
   }
   private var value: Value
   let profile: IOSVaultReviewProfile
@@ -32,19 +34,23 @@ final class IOSVaultReviewBinding {
       return withUnsafeBytes(of: first) { a in withUnsafeBytes(of: second) { a.elementsEqual($0) } }
     case (.independentBatch(let first), .independentBatch(let second)):
       return withUnsafeBytes(of: first) { a in withUnsafeBytes(of: second) { a.elementsEqual($0) } }
+    case (.linkedTex(let first), .linkedTex(let second)):
+      return withUnsafeBytes(of: first) { a in withUnsafeBytes(of: second) { a.elementsEqual($0) } }
     default: return false
     }
   }
   func withBinding<T>(ordinary: (HazeNativeBinding) -> T,
-                      independentBatch: (HazeNativeBatchBinding) -> T) -> T? {
+                      independentBatch: (HazeNativeBatchBinding) -> T,
+                      linkedTex: (HazeNativeLinkedTexBinding) -> T) -> T? {
     guard !closed else { return nil }
     switch value {
     case .ordinary(let binding): return ordinary(binding)
     case .independentBatch(let binding): return independentBatch(binding)
+    case .linkedTex(let binding): return linkedTex(binding)
     }
   }
-  // Keeps the released ordinary binding accessor source-compatible while the
-  // disjoint batch profile requires callers to name both variants explicitly.
+  // Keeps the released ordinary binding accessor source-compatible while
+  // disjoint batch and linked-TEX profiles require explicit variant routing.
   func withBinding<T>(_ ordinary: (HazeNativeBinding) -> T) -> T? {
     guard !closed else { return nil }
     guard case .ordinary(let binding) = value else { return nil }
@@ -59,6 +65,9 @@ final class IOSVaultReviewBinding {
     case .independentBatch(var binding):
       withUnsafeMutableBytes(of: &binding) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
       value = .independentBatch(binding)
+    case .linkedTex(var binding):
+      withUnsafeMutableBytes(of: &binding) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+      value = .linkedTex(binding)
     }
   }
   deinit { close() }
@@ -68,9 +77,7 @@ final class IOSVaultReviewBinding {
     handle: String,
     profile: IOSVaultReviewProfile = .ordinary
   ) -> IOSVaultReviewBinding? {
-    let fields = profile == .independentTransactionBatchV1
-      ? ["handle", "batchDigest", "reviewHash"]
-      : ["handle", "requestDigest", "reviewHash", "effectHash"]
+    let fields = bindingFields(profile)
     let profileKeys = profile == .ordinary ? [] : ["profile"]
     guard Set(source.keys) == Set(fields + ["ok", "review"] + profileKeys),
           let ok = source["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue,
@@ -84,9 +91,7 @@ final class IOSVaultReviewBinding {
   }
   private static func fromFields(_ source: [String: Any], handle: String,
                                  profile: IOSVaultReviewProfile) -> IOSVaultReviewBinding? {
-    let fields = profile == .independentTransactionBatchV1
-      ? ["handle", "batchDigest", "reviewHash"]
-      : ["handle", "requestDigest", "reviewHash", "effectHash"]
+    let fields = bindingFields(profile)
     let values = fields.compactMap { source[$0] as? String }
     guard values.count == fields.count, values.allSatisfy(IOSQrFrameValidator.isValidHandle) else { return nil }
     func fill(_ bytes: UnsafeMutableRawBufferPointer) {
@@ -101,9 +106,25 @@ final class IOSVaultReviewBinding {
       withUnsafeMutableBytes(of: &binding, fill)
       return IOSVaultReviewBinding(.independentBatch(binding), handle: handle, profile: profile)
     }
+    if profile == .linkedTexV1 {
+      var binding = HazeNativeLinkedTexBinding()
+      withUnsafeMutableBytes(of: &binding, fill)
+      return IOSVaultReviewBinding(.linkedTex(binding), handle: handle, profile: profile)
+    }
     var binding = HazeNativeBinding()
     withUnsafeMutableBytes(of: &binding, fill)
     return IOSVaultReviewBinding(.ordinary(binding), handle: handle, profile: profile)
+  }
+
+  private static func bindingFields(_ profile: IOSVaultReviewProfile) -> [String] {
+    switch profile {
+    case .ordinary, .multipleRecipientV1, .mixedPoolV1:
+      ["handle", "requestDigest", "reviewHash", "effectHash"]
+    case .independentTransactionBatchV1:
+      ["handle", "batchDigest", "reviewHash"]
+    case .linkedTexV1:
+      ["handle", "linkedDigest", "reviewHash"]
+    }
   }
 }
 
@@ -124,9 +145,11 @@ final class IOSVaultReviewApproval {
       ["version", "id", "handle", "profile", "requestDigest", "reviewHash", "effectHash"]
     case .independentTransactionBatchV1:
       ["version", "id", "handle", "profile", "batchDigest", "reviewHash"]
+    case .linkedTexV1:
+      ["version", "id", "handle", "profile", "linkedDigest", "reviewHash"]
     }
     guard let source = arguments as? [String: Any], Set(source.keys) == keys,
-          (profile != .mixedPoolV1 && profile != .independentTransactionBatchV1) ||
+          (profile != .mixedPoolV1 && profile != .independentTransactionBatchV1 && profile != .linkedTexV1) ||
             source["profile"] as? String == profile.wireName,
           let version = source["version"], let candidateId = source["id"],
           let id = IOSAccountReveal.parse(["version": version, "id": candidateId]),
@@ -214,6 +237,7 @@ final class IOSVaultReviewScan {
       case .multipleRecipientV1: coordinator.beginMultipleRecipientReviewScan
       case .mixedPoolV1: coordinator.beginMixedPoolReviewScan
       case .independentTransactionBatchV1: coordinator.beginIndependentBatchReviewScan
+      case .linkedTexV1: coordinator.beginLinkedTexReviewScan
       }
       begin(current.deadline) { result in
       guard self.operation === current, current.phase == .preparing else { return }
@@ -257,11 +281,11 @@ final class IOSVaultReviewScan {
     guard let source = arguments as? [String: Any], let handle = source["handle"] as? String,
           let profile = profile(for: handle) else { return nil }
     // The shared transaction route has no caller-selected profile. Bind it to
-    // the exact native owner and keep the disjoint batch route explicit.
+    // the exact native owner and keep every disjoint route explicit.
     switch profile {
     case .ordinary, .multipleRecipientV1:
       return IOSVaultReviewApproval.parse(arguments, profile: profile)
-    case .mixedPoolV1, .independentTransactionBatchV1:
+    case .mixedPoolV1, .independentTransactionBatchV1, .linkedTexV1:
       return nil
     }
   }
@@ -342,6 +366,9 @@ final class IOSVaultReviewScan {
       },
       independentBatch: { authoritative in
         finish { coordinator.finishIndependentBatch(binding: authoritative, deadline: current.deadline, completion: $0) }
+      },
+      linkedTex: { authoritative in
+        finish { coordinator.finishLinkedTex(binding: authoritative, deadline: current.deadline, completion: $0) }
       }
     )
     if started == nil { retire(current, reason: .native) }
