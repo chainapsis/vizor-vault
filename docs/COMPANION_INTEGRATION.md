@@ -32,6 +32,25 @@ Atomic receipts record the full-source model, exact companion/PoC revisions and 
 
 Default runs use new build targets. Explicit `--reuse-cache` records use of private ignored caches and is not a source-only rebuild claim. Cargo offline dependency resolution is not an OS process network sandbox. Flutter/app lanes run separately. A native pass establishes bounded owner/review/QR/proof/checkpoint/submission/reconciliation/ACK behavior. Application lifecycle wiring has focused tests and all three ordinary two-app lanes pass separately. TEX application acceptance, audit closure, release and physical acceptance require additional evidence. Synthetic RPC and stored scan observations do not establish named-chain submission or confirmation.
 
+## Explicit advanced validation profile
+
+The verification runner defaults to the frozen baseline above. The explicit
+`--profile advanced` option instead requires
+`integration/vizor/advanced-pairing.toml`, the private
+`rowan/haze-advanced-signing` companion branch and the Haze validation snapshot
+layout. A manifest from the other profile is rejected. The schema, private
+origin, exact source/tree, production graph, cache identity, required tests and
+before/after preservation checks remain mandatory in both profiles.
+
+The advanced layout uses `haze-core` and `haze-protocol` under `rust/vendor/haze`
+and adds the public mixed-pool fixture family. Its actual account capability
+bits and mixed original-PCZT checks follow [the advanced signing
+contract](ADVANCED_SIGNING.md). The baseline account-admission and test-count
+claims elsewhere in this document describe the frozen baseline. They are not
+advanced application acceptance. The advanced paired manifest is published only
+after its exact companion source and runtime checks are accepted; tooling
+availability or snapshot byte comparison alone does not establish that result.
+
 ## Two-app ordinary software boundary
 
 `scripts/two-app-android-signer-e2e.py` drives the Android signer and a separate
