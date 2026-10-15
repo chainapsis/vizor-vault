@@ -199,7 +199,8 @@ class HazeScopeLine extends StatelessWidget {
         DecoratedBox(
           decoration: BoxDecoration(
             color: context.groupedSurface,
-            borderRadius: BorderRadius.circular(HazeRadii.pill),
+            // A pill on one line; a rounded block when a label wraps.
+            borderRadius: BorderRadius.circular(HazeRadii.control),
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
