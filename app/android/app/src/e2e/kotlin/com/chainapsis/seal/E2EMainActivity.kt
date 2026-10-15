@@ -241,6 +241,42 @@ class E2EMainActivity : MainActivity() {
         }))
     }
 
+    internal fun sharedSpendRuntimeDiagnostic(): org.json.JSONObject {
+        val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate").apply {
+            isAccessible = true
+        }.get(this) as Lazy<*>
+        val coordinator = delegate.value as AndroidSharedSpendCoordinator
+        val operation = coordinator.javaClass.getDeclaredField("operation").apply { isAccessible = true }
+            .get(coordinator)
+        val phase = operation?.javaClass?.getDeclaredField("phase")?.apply { isAccessible = true }
+            ?.get(operation)?.toString()
+        val authentication = testAuth.snapshot()
+        var presented = 0
+        var resolved = 0
+        var lateIgnored = 0
+        repeat(authentication.length()) { index ->
+            when (authentication.getJSONObject(index).getString("event")) {
+                "presented" -> presented++
+                "resolved" -> resolved++
+                "lateIgnored" -> lateIgnored++
+            }
+        }
+        return org.json.JSONObject()
+            .put("schema", "seal.android-shared-spend-failure-runtime.v1")
+            .put("ownerCount", if (coordinator.hasOwner) 1 else 0)
+            .put("ownerPhase", phase ?: "none")
+            .put("cleanupFault", coordinator.hasCleanupFault)
+            .put("authenticationEvents", authentication.length())
+            .put("authenticationPresented", presented)
+            .put("authenticationResolved", resolved)
+            .put("authenticationLateIgnored", lateIgnored)
+            .put("protectedReads", E2EVaultKeys.protectedReads.get())
+            .put("scanCaptures", requestCaptures.snapshot().length())
+            .put("cameraStops", sharedSpendStops.snapshot().length())
+            .put("reviewPacketPresent", sharedSpendReviewPacket != null)
+            .put("responsePresent", sharedSpendResponse != null)
+    }
+
     internal val testRoot by lazy { noBackupFilesDir.toPath().resolve("e2e-recovery").also {
         Files.createDirectories(it)
         syncVaultDirectory(noBackupFilesDir.toPath())

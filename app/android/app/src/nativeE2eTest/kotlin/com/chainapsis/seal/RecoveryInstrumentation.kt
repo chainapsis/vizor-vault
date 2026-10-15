@@ -240,6 +240,21 @@ class RecoveryInstrumentation : Instrumentation() {
             report.putString("stream", "Atomic no-replace publication, held-directory file retirement, native recovery, modal isolation, confirmed vault, export, protected scan transfer, one-use JNI signing and cleanup-fault gating passed. Synthetic custody only.\n")
             finish(Activity.RESULT_OK, report)
         } catch (error: Throwable) {
+            if (sharedSpendPath) {
+                runCatching {
+                    currentActivity?.let { activity ->
+                        report.putString(
+                            "sharedSpendFailureDiagnostic",
+                            sendSharedSpendFailureDiagnostic(activity, stage, error).toString(),
+                        )
+                    }
+                }.onFailure { diagnosticFailure ->
+                    report.putString(
+                        "sharedSpendFailureDiagnosticError",
+                        diagnosticFailure.javaClass.simpleName,
+                    )
+                }
+            }
             val location = error.stackTrace.firstOrNull { it.className.startsWith("com.chainapsis.seal") }
             report.putString("stream", "Native recovery component failed: ${error.javaClass.simpleName} ${(error as? VaultFailure)?.code?.name ?: ""} during $stage at ${location?.methodName}:${location?.lineNumber}; file ${currentActivity?.fileFailure ?: "none"}\n")
             finish(Activity.RESULT_CANCELED, report)
@@ -265,15 +280,16 @@ class RecoveryInstrumentation : Instrumentation() {
         enterAndConfirm(activity)
         click(activity, "Protect vault")
         allow(activity)
-        awaitLockedHome()
+        awaitSharedSpendHome()
         E2EVaultKeys.protectedReads.set(0)
         mainNow { activity.testAuth.resetEvidence() }
 
         stage = "shared-spend denied review authentication"
+        scrollFlutterToTop()
         clickFlutter("Scan request")
         await { activity.testAuth.dialog?.isShowing == true }
         mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
-        awaitFlutter("Authentication was cancelled. Start a new scan when you are ready.")
+        awaitFlutter("Request closed. Start a new scan when you are ready.")
         clickFlutter("Try again")
 
         stage = "shared-spend background cancellation and late callback"
@@ -286,9 +302,10 @@ class RecoveryInstrumentation : Instrumentation() {
         )) as E2EMainActivity
         currentActivity = activity
         waitForIdleSync()
-        awaitLockedHome()
+        awaitSharedSpendHome()
 
         stage = "shared-spend schema-2 review"
+        scrollFlutterToTop()
         clickFlutter("Scan request")
         allow(activity)
         awaitFlutter("Review send")
@@ -310,7 +327,7 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow { matrices = activity.sharedSpendFrameSnapshot() }
         val responseMatrices = matrices ?: error("Missing shared-spend response matrices")
         clickFlutter("Done")
-        awaitLockedHome()
+        awaitSharedSpendHome()
 
         val evidence = JSONObject()
             .put("schema", "seal.android-shared-spend-e2e.v1")
@@ -1693,6 +1710,98 @@ class RecoveryInstrumentation : Instrumentation() {
         val activity = currentActivity
         stage = "$stage / expected=$label visible=$visible inventory=${activity?.lastInventoryState} reads=${activity?.inventoryReads?.get()} busy=${activity?.nativeVault?.isBusy} fault=${activity?.nativeVault?.hasCleanupFault}"
         error("Flutter screen deadline exceeded")
+    }
+
+    private fun sendSharedSpendFailureDiagnostic(
+        activity: E2EMainActivity,
+        failedStage: String,
+        error: Throwable,
+    ): JSONObject {
+        val nodes = org.json.JSONArray()
+        fun text(value: CharSequence?): String? = value?.toString()
+            ?.replace('\n', '|')
+            ?.take(160)
+            ?.takeIf { it.isNotEmpty() }
+        fun visit(node: AccessibilityNodeInfo, parent: Int, depth: Int) {
+            if (nodes.length() >= 128 || depth > 12) return
+            val index = nodes.length()
+            val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+            nodes.put(
+                JSONObject()
+                    .put("index", index)
+                    .put("parent", parent)
+                    .put("depth", depth)
+                    .put("class", text(node.className))
+                    .put("text", text(node.text))
+                    .put("description", text(node.contentDescription))
+                    .put("visible", node.isVisibleToUser)
+                    .put("enabled", node.isEnabled)
+                    .put("clickable", node.isClickable)
+                    .put("bounds", "${bounds.left},${bounds.top},${bounds.right},${bounds.bottom}"),
+            )
+            repeat(node.childCount) { child -> node.getChild(child)?.let { visit(it, index, depth + 1) } }
+        }
+        uiAutomation.rootInActiveWindow?.let { visit(it, -1, 0) }
+        val diagnostic = activity.sharedSpendRuntimeDiagnostic()
+            .put("failedStage", failedStage.take(512))
+            .put("failureType", error.javaClass.simpleName)
+            .put("uiNodeCount", nodes.length())
+            .put("uiTree", nodes)
+        val encoded = diagnostic.toString()
+        check(encoded.toByteArray().size in 1..96 * 1024)
+        val diagnosticParts = encoded.chunked(24 * 1024)
+        diagnosticParts.forEachIndexed { index, value ->
+            sendStatus(2, Bundle().apply {
+                putString("sharedSpendFailureDiagnosticPart", "$index/${diagnosticParts.size}:$value")
+            })
+        }
+
+        mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+        waitForIdleSync()
+        val screenshot = try { uiAutomation.takeScreenshot() } finally {
+            mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+        }
+        screenshot?.let { source ->
+            val longest = maxOf(source.width, source.height)
+            val scale = minOf(1.0, 256.0 / longest.toDouble())
+            val width = maxOf(1, (source.width * scale).toInt())
+            val height = maxOf(1, (source.height * scale).toInt())
+            val bounded = Bitmap.createScaledBitmap(source, width, height, false)
+            try {
+                val output = ByteArrayOutputStream()
+                check(bounded.compress(Bitmap.CompressFormat.PNG, 100, output))
+                val png = output.toByteArray()
+                check(png.size in 1..256 * 1024)
+                val parts = Base64.encodeToString(png, Base64.NO_WRAP).chunked(24 * 1024)
+                check(parts.size in 1..16)
+                parts.forEachIndexed { index, value ->
+                    sendStatus(2, Bundle().apply {
+                        putString("sharedSpendFailureScreenshotPart", "$index/${parts.size}:$value")
+                    })
+                }
+                diagnostic
+                    .put("screenshotWidth", width)
+                    .put("screenshotHeight", height)
+                    .put("screenshotPngSha256", sha256(png))
+            } finally {
+                if (bounded !== source) bounded.recycle()
+                source.recycle()
+            }
+        }
+        return diagnostic
+    }
+
+    private fun awaitSharedSpendHome() {
+        awaitFlutter("Sign a payment")
+        await {
+            flutterNode("Scan request", action = true) != null &&
+                flutterNode("Connect a wallet app", action = true) != null
+        }
+        mainNow {
+            val activity = currentActivity ?: error("Missing owned app activity")
+            check(activity.lastInventoryState == VaultInventoryState.LOCKED)
+            check(!activity.nativeVault.isBusy)
+        }
     }
 
     private fun awaitLockedHome() {
