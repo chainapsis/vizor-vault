@@ -154,6 +154,21 @@ final class IOSQrCaptureLifecycle {
   }
 }
 
+enum IOSQrTerminalCameraStop {
+  static func sharedSpend(
+    stopPhysical: (@escaping () -> Void) -> Void,
+    confirmStopped: @escaping () -> Bool,
+    releaseOnFailure: @escaping () -> Void,
+    completion: @escaping (Bool) -> Void
+  ) {
+    stopPhysical {
+      let confirmed = confirmStopped()
+      if !confirmed { releaseOnFailure() }
+      completion(confirmed)
+    }
+  }
+}
+
 private final class IOSQrFrameRelease {
   private let lock = NSLock()
   private var callback: (() -> Void)?
@@ -414,11 +429,21 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     },
     stopSharedSpend: { [weak self] stopped in
       guard let self, let admission = self.cameraAdmission else { return }
-      self.stopCapture { [weak self] in
-        guard let self else { return }
-        if self.bridge.confirmSharedSpendCameraStopped(admission) { stopped() }
-        else { self.coordinator.invalidate() }
-      }
+      IOSQrTerminalCameraStop.sharedSpend(
+        stopPhysical: { [weak self] completion in
+          self?.stopCapture(releaseAdmission: false, completion: completion)
+        },
+        confirmStopped: { [weak self] in
+          self?.bridge.confirmSharedSpendCameraStopped(admission) == true
+        },
+        releaseOnFailure: { [weak self] in self?.bridge.releaseCamera(admission) },
+        completion: { [weak self] confirmed in
+          guard let self else { return }
+          self.cameraAdmission = nil
+          if confirmed { stopped() }
+          else { self.coordinator.invalidate() }
+        }
+      )
     }
   )
 
@@ -638,10 +663,10 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     stopCapture()
   }
 
-  private func stopCapture(completion: (() -> Void)? = nil) {
+  private func stopCapture(releaseAdmission: Bool = true, completion: (() -> Void)? = nil) {
     dispatchPrecondition(condition: .onQueue(.main))
     frameAdmission.close()
-    if let cameraAdmission { bridge.releaseCamera(cameraAdmission) }
+    if releaseAdmission, let cameraAdmission { bridge.releaseCamera(cameraAdmission) }
     if captureLifecycle.close() { metadataOutput.setMetadataObjectsDelegate(nil, queue: nil) }
     let session = captureSession
     let use = cameraUse; cameraUse = nil

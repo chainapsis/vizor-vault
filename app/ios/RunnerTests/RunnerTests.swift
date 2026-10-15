@@ -147,6 +147,63 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(deliveries, 0)
   }
 
+  func testSharedSpendAcceptanceWaitsForPhysicalStopBeforeDelivery() {
+    let handle = String(repeating: "b", count: 64)
+    let accepted = try! JSONSerialization.data(withJSONObject: [
+      "ok": true, "handle": handle, "status": "sharedSpendAccepted",
+    ])
+    var finishStop: (() -> Void)?
+    var releases = 0, deliveries = 0
+    let coordinator = IOSQrFrameCoordinator(
+      submit: { _, done in done(accepted) },
+      emit: { _, done in deliveries += 1; done() },
+      stop: { XCTFail("Shared spend needs acknowledged physical stop") },
+      stopAddress: { _ in XCTFail("Shared spend must not use address stop") },
+      stopSharedSpend: { finishStop = $0 }
+    )
+    coordinator.receive("ur:bytes/shared-spend") { releases += 1 }
+    XCTAssertEqual(releases, 1)
+    XCTAssertEqual(deliveries, 0)
+    finishStop?()
+    XCTAssertEqual(deliveries, 1)
+    finishStop?()
+    XCTAssertEqual(deliveries, 1)
+  }
+
+  func testSharedSpendPhysicalStopRetainsOwnerUntilConfirmationAndReleasesOnlyOnFailure() {
+    var ownerCurrent = true
+    var finishPhysicalStop: (() -> Void)?
+    var events: [String] = []
+    IOSQrTerminalCameraStop.sharedSpend(
+      stopPhysical: { completion in
+        events.append("stop-requested")
+        finishPhysicalStop = completion
+      },
+      confirmStopped: {
+        XCTAssertTrue(ownerCurrent)
+        events.append("confirmed")
+        ownerCurrent = false
+        return true
+      },
+      releaseOnFailure: { XCTFail("Confirmed owner must be consumed, not released") },
+      completion: { XCTAssertTrue($0); events.append("completed") }
+    )
+    XCTAssertTrue(ownerCurrent)
+    XCTAssertEqual(events, ["stop-requested"])
+    finishPhysicalStop?()
+    XCTAssertEqual(events, ["stop-requested", "confirmed", "completed"])
+
+    ownerCurrent = true
+    IOSQrTerminalCameraStop.sharedSpend(
+      stopPhysical: { $0() },
+      confirmStopped: { events.append("rejected"); return false },
+      releaseOnFailure: { ownerCurrent = false; events.append("released") },
+      completion: { XCTAssertFalse($0); events.append("failed") }
+    )
+    XCTAssertFalse(ownerCurrent)
+    XCTAssertEqual(events.suffix(3), ["rejected", "released", "failed"])
+  }
+
   func testQrFrameAdmissionAllowsOnlyOneFrameUntilReleaseAndNeverReopensAfterClose() {
     let admission = IOSQrFrameAdmission()
     XCTAssertTrue(admission.acquire())
