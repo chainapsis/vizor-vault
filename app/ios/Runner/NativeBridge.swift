@@ -134,6 +134,9 @@ final class NativeBridge {
       if self.responseDisplayId == displayId { self.responseDisplayId = nil }
     },
     event: { [unowned self] event in
+      #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+      IOSAppE2E.recordSharedSpendEvent(event)
+      #endif
       if event["phase"] as? String == "revoked" {
         NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
       }

@@ -233,6 +233,58 @@ final class AppFlowUITests: XCTestCase {
     add(screenshot)
   }
 
+  func testSharedSpendV2SigningFlow() throws {
+    tap("Create a wallet")
+    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
+      tap(label)
+    }
+    tap("Check device protection")
+    tap("Inspect protection")
+    restoreFixture()
+
+    // First owner: the review read is denied and the exact request is retired.
+    tap("Scan request")
+    allowCameraIfPrompted()
+    authenticate("Deny")
+    wait("Authentication was cancelled. Start a new scan when you are ready.")
+    tap("Try again")
+
+    // Second owner: background cancellation wins while a delayed synthetic
+    // authorization is still pending. Its later success must be ignored.
+    authenticate("Allow after delay")
+    XCUIDevice.shared.press(.home)
+    Thread.sleep(forTimeInterval: 2.2)
+    app.activate()
+    waitForLockedHome()
+
+    // Third owner: review and finish each perform their own fresh protected
+    // read, and the canonical response comes from seal_spend_render_response.
+    tap("Scan request")
+    authenticate("Allow")
+    wait("Review send")
+    for label in [
+      "0.00200000 ZEC", "Tx fee", "0.00010000 ZEC", "Change",
+      "0.00790000 ZEC", "Total leaving Account 0", "0.00210000 ZEC",
+      "Expires at block", "10000040", "Signing with", "Account 0 · Zcash testnet",
+    ] {
+      reveal(label)
+    }
+    recordDesignScreen("shared-spend-v2-review.png")
+    tap("Slide to sign")
+    authenticate("Allow")
+    wait("Show to Vizor")
+    let response = app.images.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Signed response QR frame ")
+    ).firstMatch
+    XCTAssertTrue(response.waitForExistence(timeout: 15), "Missing shared-spend response QR")
+    let screenshot = XCTAttachment(screenshot: app.screenshot())
+    screenshot.name = "shared-spend-v2-response.png"
+    screenshot.lifetime = .keepAlways
+    add(screenshot)
+    tap("Done")
+    waitForLockedHome()
+  }
+
   func testBasicNavigationAvoidsKeyAccessPrompt() throws {
     XCTAssertNil(twoAppNamespace)
     tap("Create a wallet")

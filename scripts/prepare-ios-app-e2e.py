@@ -44,4 +44,8 @@ if enabled:
             shutil.copyfile(fixture / name, output / f"{profile}-{name}")
     for name in ("review.json", "manifest.json"):
         shutil.copyfile(ROOT / "fixtures/native-vault" / name, output / name)
+    shutil.copyfile(
+        ROOT / "crates/seal-mobile/test-fixtures/spend-v2-review.json",
+        output / "shared-spend-v2-review.json",
+    )
     print(json.dumps({"testFixtures": "public native-vault QR/review only", "isolatedSimulatorApp": True}))

@@ -72,6 +72,10 @@ enum IOSAppE2E {
   static let keychain = IOSAppE2EKeychain()
   private static var captures: [[String: Any]] = []
   private static var addressCaptures: [[String: Any]] = []
+  private static var sharedSpendEvents: [[String: Any]] = []
+  private static var sharedSpendCameraStops: [[String: Any]] = []
+  private static var authenticationEvents: [[String: Any]] = []
+  private static var authenticationSequence = 0
   private static var postFaultObservations = 0
   private static var postFaultCustody: [String: Any] = [:]
   private struct RetirementSnapshot { let record: Data?; let marker: Data?; let reads: Int; let removals: Int }
@@ -103,6 +107,10 @@ enum IOSAppE2E {
     let expectations = IOSFileVaultExpectations(testDirectory: directory, testProtection: IOSAppE2EFileProtection())
     captures = []
     addressCaptures = []
+    sharedSpendEvents = []
+    sharedSpendCameraStops = []
+    authenticationEvents = []
+    authenticationSequence = 0
     postFaultObservations = 0
     postFaultCustody = [:]
     retirementSnapshots = [:]; retirementTerminals = [:]
@@ -253,6 +261,50 @@ enum IOSAppE2E {
     precondition(Thread.isMainThread && addressCaptures[index]["stopped"] as? Bool == false)
     addressCaptures[index]["stopped"] = true
     writeEvidence()
+  }
+
+  static func recordSharedSpendEvent(_ event: [String: Any]) {
+    precondition(Thread.isMainThread && sharedSpendEvents.count < 32)
+    guard event["kind"] as? String == "sharedSpend",
+          let id = event["id"] as? String,
+          let phase = event["phase"] as? String,
+          let result = event["result"] as? [String: Any] else {
+      preconditionFailure("Invalid shared-spend event")
+    }
+    // All values originate from the bundled public fixture. Keep the typed
+    // review and binding for cross-layer verification, but never record the
+    // protected phrase, canonical response CBOR, or signature bytes here.
+    sharedSpendEvents.append(["id": id, "phase": phase, "result": result])
+    writeEvidence()
+  }
+
+  static func recordSharedSpendCameraStop(handle: String, wasRunning: Bool, confirmed: Bool) {
+    precondition(Thread.isMainThread && sharedSpendCameraStops.count < 8)
+    sharedSpendCameraStops.append([
+      "handle": handle, "wasRunning": wasRunning, "confirmed": confirmed,
+    ])
+    writeEvidence()
+  }
+
+  static func beginAuthentication() -> Int {
+    precondition(Thread.isMainThread)
+    authenticationSequence += 1
+    let sequence = authenticationSequence
+    authenticationEvents.append(["sequence": sequence, "event": "presented"])
+    writeEvidence()
+    return sequence
+  }
+
+  static func recordAuthentication(sequence: Int, source: String, accepted: Bool) {
+    let append = {
+      precondition(authenticationEvents.count < 24)
+      authenticationEvents.append([
+        "sequence": sequence, "event": accepted ? "resolved" : "lateIgnored",
+        "source": source,
+      ])
+      writeEvidence()
+    }
+    if Thread.isMainThread { append() } else { DispatchQueue.main.async(execute: append) }
   }
 
   static func flushEvidence() { writeEvidence() }
@@ -425,6 +477,8 @@ enum IOSAppE2E {
     precondition(Thread.isMainThread)
     let bytes = try! JSONSerialization.data(withJSONObject: [
       "schema": "seal.ios-app-review.v1", "captures": captures, "addressCaptures": addressCaptures,
+      "sharedSpendEvents": sharedSpendEvents, "sharedSpendCameraStops": sharedSpendCameraStops,
+      "authenticationEvents": authenticationEvents,
       "nativeCreations": keychain.creations, "protectedReads": keychain.reads,
       "corruptFixtureReads": keychain.corruptReads,
       "postFaultCustody": postFaultCustody,
@@ -447,6 +501,10 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   func renderResponse(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
     IOSAppE2E.recordSigningResponse(response)
     return seal_native_render_response(lease, response.baseAddress, response.count)
+  }
+  func renderSpend(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
+    IOSAppE2E.recordSigningResponse(response)
+    return seal_spend_render_response(lease, response.baseAddress, response.count)
   }
   func beginPhrase() -> SealPhraseBeginResult { seal_phrase_reveal_begin() }
   func beginReviewScan(_ profile: IOSVaultReviewProfile, _ protected: UnsafeBufferPointer<UInt8>) -> SealVaultScanResult {
@@ -551,6 +609,7 @@ private final class IOSAppE2EAuthentication {
   private var corruptFixture = false
   private weak var alert: UIAlertController?
   private var observer: NSObjectProtocol?
+  private var sequence = 0
 
   func authorize() -> (OSStatus, Bool) {
     DispatchQueue.main.async {
@@ -564,12 +623,27 @@ private final class IOSAppE2EAuthentication {
             !presenter.isBeingDismissed else { self.finish(errSecNotAvailable); return }
       let alert = UIAlertController(title: "Synthetic key access",
         message: "Public test fixture only. This is not OS authentication.", preferredStyle: .alert)
-      alert.addAction(UIAlertAction(title: "Allow", style: .default) { _ in self.finish(errSecSuccess) })
-      alert.addAction(UIAlertAction(title: "Return corrupt fixture", style: .destructive) { _ in self.finish(errSecSuccess, corruptFixture: true) })
-      alert.addAction(UIAlertAction(title: "Deny", style: .cancel) { _ in self.finish(errSecUserCanceled) })
+      self.sequence = IOSAppE2E.beginAuthentication()
+      alert.addAction(UIAlertAction(title: "Allow", style: .default) { _ in
+        self.finish(errSecSuccess, source: "allow")
+      })
+      alert.addAction(UIAlertAction(title: "Allow after delay", style: .default) { _ in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+          self.finish(errSecSuccess, source: "delayedAllow")
+        }
+      })
+      alert.addAction(UIAlertAction(title: "Return corrupt fixture", style: .destructive) { _ in
+        self.finish(errSecSuccess, corruptFixture: true, source: "corruptFixture")
+      })
+      alert.addAction(UIAlertAction(title: "Deny", style: .cancel) { _ in
+        self.finish(errSecUserCanceled, source: "deny")
+      })
       self.alert = alert
       self.observer = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,
-        object: nil, queue: .main) { _ in self.finish(errSecUserCanceled); alert.dismiss(animated: false) }
+        object: nil, queue: .main) { _ in
+          self.finish(errSecUserCanceled, source: "background")
+          alert.dismiss(animated: false)
+        }
       presenter.present(alert, animated: false)
     }
     condition.lock()
@@ -585,8 +659,31 @@ private final class IOSAppE2EAuthentication {
     return (result, corrupted)
   }
 
-  private func finish(_ value: OSStatus, corruptFixture: Bool = false) {
-    condition.lock(); if status == nil { status = value; self.corruptFixture = corruptFixture }; condition.signal(); condition.unlock()
+  private func finish(_ value: OSStatus, corruptFixture: Bool = false, source: String = "unavailable") {
+    condition.lock()
+    let accepted = status == nil
+    if accepted { status = value; self.corruptFixture = corruptFixture }
+    condition.signal()
+    condition.unlock()
+    IOSAppE2E.recordAuthentication(sequence: sequence, source: source, accepted: accepted)
+  }
+}
+
+/// A deterministic physical-session stand-in for the excluded simulator app.
+/// It proves the shared-spend terminal waits for the platform stop callback.
+private final class IOSAppE2ECameraFixture {
+  private var running = false
+  private(set) var lastStopWasRunning = false
+  func start() {
+    precondition(Thread.isMainThread && !running)
+    running = true
+  }
+  func stop(_ completion: @escaping (Bool) -> Void) {
+    precondition(Thread.isMainThread)
+    let wasRunning = running
+    lastStopWasRunning = wasRunning
+    running = false
+    DispatchQueue.main.async { completion(wasRunning) }
   }
 }
 
@@ -610,6 +707,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   private var frames: [String] = []
   private var closed = false
   private var started = false
+  private let cameraFixture = IOSAppE2ECameraFixture()
   private lazy var coordinator: IOSQrFrameCoordinator = IOSQrFrameCoordinator(submit: { [weak self] frame, completion in
     guard let self else { completion(IOSQrCameraResponse.error("camera_inactive")); return }
     self.bridge.submitScanFrame(admission: self.admission, fragment: frame, completion: completion)
@@ -624,6 +722,30 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     precondition(self.bridge.confirmAddressCameraStopped(self.admission))
     IOSAppE2E.addressStopped(self.addressCapture!)
     completed()
+  }, stopSharedSpend: { [weak self] stopped in
+    guard let self else { return }
+    IOSQrTerminalCameraStop.sharedSpend(
+      stopPhysical: { completion in
+        self.cameraFixture.stop { _ in completion() }
+      },
+      confirmStopped: { [weak self] in
+        guard let self else { return false }
+        return self.bridge.confirmSharedSpendCameraStopped(self.admission)
+      },
+      releaseOnFailure: { [weak self] in
+        guard let self else { return }
+        self.bridge.releaseCamera(self.admission)
+      },
+      completion: { [weak self] confirmed in
+        guard let self else { return }
+        self.closed = true
+        IOSAppE2E.recordSharedSpendCameraStop(
+          handle: self.admission.handle,
+          wasRunning: self.cameraFixture.lastStopWasRunning,
+          confirmed: confirmed)
+        if confirmed { stopped() } else { self.coordinator.invalidate() }
+      }
+    )
   })
 
   init(frame: CGRect, viewId: Int64, arguments: Any?, messenger: FlutterBinaryMessenger, bridge: NativeBridge) {
@@ -669,6 +791,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
         result(nil)
         if !self.started && !self.closed {
           self.started = true
+          self.cameraFixture.start()
           if ProcessInfo.processInfo.arguments.contains("--seal-two-app-e2e") {
             IOSAppE2E.loadTwoAppRequest { [weak self] outcome in
               guard let self, !self.closed else { return }
