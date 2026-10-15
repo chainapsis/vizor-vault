@@ -161,7 +161,6 @@ final class AppFlowUITests: XCTestCase {
     }
     if name.contains("testNativeProducerSigningProfiles") {
       let runId = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_NATIVE_PRODUCER_RUN_ID"])
-      XCTAssertNotNil(runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression))
       app.launchEnvironment["SEAL_NATIVE_PRODUCER_RUN_ID"] = runId
       app.launchArguments += ["--seal-native-producer-profile", Self.nativeProducerProfiles[0]]
       try awaitNativeProducerHostVerification(runId)
@@ -400,6 +399,8 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func awaitNativeProducerHostVerification(_ runId: String) throws {
+    func invalid(_ code: Int) -> NSError { NSError(domain: "NativeProducerPrelaunch", code: code) }
+    guard runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else { throw invalid(1) }
     let manager = FileManager.default
     let documents = manager.urls(for: .documentDirectory, in: .userDomainMask)[0]
     try manager.createDirectory(at: documents, withIntermediateDirectories: true)
@@ -407,7 +408,8 @@ final class AppFlowUITests: XCTestCase {
     let attributes = try manager.attributesOfItem(atPath: container.path)
     let ready = documents.appendingPathComponent("seal-native-producer-\(runId)-ready.json")
     let ack = documents.appendingPathComponent("seal-native-producer-\(runId)-ack.json")
-    XCTAssertFalse(manager.fileExists(atPath: ready.path) || manager.fileExists(atPath: ack.path))
+    guard (try? manager.attributesOfItem(atPath: ready.path)) == nil,
+          (try? manager.attributesOfItem(atPath: ack.path)) == nil else { throw invalid(2) }
     let data = try JSONSerialization.data(withJSONObject: [
       "schema": "seal.ios-native-producer-ready.v1", "runId": runId,
       "runnerDataContainer": container.path,
@@ -417,17 +419,21 @@ final class AppFlowUITests: XCTestCase {
     try data.write(to: ready, options: [.atomic])
     let deadline = ProcessInfo.processInfo.systemUptime + 90
     while ProcessInfo.processInfo.systemUptime < deadline {
-      if manager.fileExists(atPath: ack.path) {
-        let attributes = try manager.attributesOfItem(atPath: ack.path)
-        XCTAssertEqual(attributes[.type] as? FileAttributeType, .typeRegular)
-        XCTAssertLessThanOrEqual((attributes[.size] as! NSNumber).intValue, 4096)
-        let value = try JSONSerialization.jsonObject(with: Data(contentsOf: ack)) as! [String: String]
-        XCTAssertEqual(value, ["schema": "seal.ios-native-producer-ack.v1", "runId": runId])
+      if let attributes = try? manager.attributesOfItem(atPath: ack.path) {
+        guard attributes[.type] as? FileAttributeType == .typeRegular,
+              let size = attributes[.size] as? NSNumber,
+              (1...4096).contains(size.intValue) else { throw invalid(3) }
+        let handle = try FileHandle(forReadingFrom: ack)
+        defer { try? handle.close() }
+        let encoded = try handle.read(upToCount: 4097) ?? Data()
+        guard encoded.count == size.intValue && (1...4096).contains(encoded.count),
+              let value = try JSONSerialization.jsonObject(with: encoded) as? [String: String],
+              value == ["schema": "seal.ios-native-producer-ack.v1", "runId": runId] else { throw invalid(4) }
         return
       }
       RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     }
-    throw NSError(domain: "NativeProducerPrelaunch", code: 1,
+    throw NSError(domain: "NativeProducerPrelaunch", code: 5,
       userInfo: [NSLocalizedDescriptionKey: "Host did not verify deployed artifacts before app launch"])
   }
 
