@@ -214,6 +214,45 @@ def native_case(profile="maximum-no-change"):
 
 
 class NativeProducerVerifierTests(unittest.TestCase):
+    def test_native_ready_and_review_use_the_existing_three_hundred_second_grant(self):
+        for ready_ms, review_ms in ((299_999, 299_997), (300_000, 300_000)):
+            evidence, packaged, matrices = native_case()
+            for event in evidence["events"]:
+                if event["kind"] == "runtime" and event["label"] in ("scanReady", "review"):
+                    event["result"]["remainingMs"] = ready_ms if event["label"] == "scanReady" else review_ms
+                if event["kind"] == "runtime" and event["label"] == "scanProgress":
+                    event["result"]["remainingMs"] = 120_000
+            with self.subTest(ready_ms=ready_ms, review_ms=review_ms):
+                LANE["verify_native_evidence"](evidence, "maximum-no-change", packaged, matrices)
+        for label, limits in (("scanProgress", (120_001, 299_999)),
+                              ("scanReady", (0, True, False, 299_999.0, 300_001)),
+                              ("review", (0, True, False, 299_999.0, 300_001))):
+            for remaining in limits:
+                evidence, packaged, matrices = native_case()
+                next(event for event in evidence["events"]
+                     if event["kind"] == "runtime" and event["label"] == label)["result"]["remainingMs"] = remaining
+                with self.subTest(label=label, remaining=remaining), self.assertRaises(RuntimeError):
+                    LANE["verify_native_evidence"](evidence, "maximum-no-change", packaged, matrices)
+
+    def test_full_review_window_does_not_waive_review_binding_owner_or_revocation(self):
+        for mutation in ("review", "binding", "owner", "revocation", "phase"):
+            evidence, packaged, matrices = native_case()
+            runtime = {event["label"]: event for event in evidence["events"] if event["kind"] == "runtime"}
+            for label in ("scanReady", "review"):
+                runtime[label]["result"]["remainingMs"] = 299_999
+            if mutation == "review":
+                runtime["review"]["result"]["review"] = {**runtime["review"]["result"]["review"], "fee_zat": 1}
+            elif mutation == "binding":
+                runtime["review"]["result"]["binding"] = {**runtime["review"]["result"]["binding"], "handle": "ab" * 32}
+            elif mutation == "owner":
+                runtime["scanReady"]["result"]["handle"] = "ab" * 32
+            elif mutation == "revocation":
+                runtime["revoked"]["result"] = {"unexpected": True}
+            else:
+                runtime["scanReady"]["label"] = "scanProgress"
+            with self.subTest(mutation=mutation), self.assertRaises(RuntimeError):
+                LANE["verify_native_evidence"](evidence, "maximum-no-change", packaged, matrices)
+
     def test_native_runtime_ack_anchors_managed_launch_before_fixture_evidence(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

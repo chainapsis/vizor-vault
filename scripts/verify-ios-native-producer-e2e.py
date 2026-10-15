@@ -603,13 +603,14 @@ def verify_native_evidence(value: object, profile: str, packaged: dict,
                 event["result"]["expectedFragments"] != packaged["requestFrameCount"] or \
                 type(event["result"]["remainingMs"]) is not int or not 1 <= event["result"]["remainingMs"] <= 120_000:
             raise RuntimeError("Native-producer scan progress differs from the fixed request")
+    # spend_api.rs grants REVIEW_TIMEOUT after scanReady and while reviewing.
     ready, runtime_review, revoked = runtime[-3:]
     if set(ready["result"]) != {"handle", "remainingMs"} or ready["result"]["handle"] != binding["handle"] or \
-            type(ready["result"]["remainingMs"]) is not int or not 1 <= ready["result"]["remainingMs"] <= 120_000 or \
+            type(ready["result"]["remainingMs"]) is not int or not 1 <= ready["result"]["remainingMs"] <= 300_000 or \
             set(runtime_review["result"]) != {"review", "binding", "remainingMs"} or \
             runtime_review["result"]["review"] != facts or runtime_review["result"]["binding"] != binding or \
             type(runtime_review["result"]["remainingMs"]) is not int or \
-            not 1 <= runtime_review["result"]["remainingMs"] <= 120_000 or revoked["result"] != {}:
+            not 1 <= runtime_review["result"]["remainingMs"] <= 300_000 or revoked["result"] != {}:
         raise RuntimeError("Native-producer runtime review or revocation differs from native evidence")
     verify_scan_owner_order(events, binding["handle"], packaged["requestFrameCount"])
     if next(event for event in events if (event.get("kind"), event.get("label")) == ("spend", "begun"))["status"] != 0:
