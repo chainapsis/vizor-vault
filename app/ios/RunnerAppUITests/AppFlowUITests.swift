@@ -1130,6 +1130,7 @@ final class MotionProbeUITests: XCTestCase {
     XCTAssertEqual(report["diagnosticReduceMotionOverride"] as? Bool, false)
     XCTAssertEqual(report["engineDisableAnimations"] as? Bool, false)
     XCTAssertEqual(report["mediaDisableAnimations"] as? Bool, false)
+    XCTAssertEqual(report["engineReduceMotion"] as? Bool, false)
     XCTAssertEqual(report["status"] as? String, "timings-recorded")
     XCTAssertEqual(report["timingCoverage"] as? String, "complete-observed-window")
     XCTAssertEqual(report["windowCorrelationKey"] as? String, "engineFrameNumber")
@@ -1175,8 +1176,7 @@ final class MotionProbeUITests: XCTestCase {
     for serial in 1...2 {
       let report = try collect(serial: serial, name: "native-os-reduced-motion-\(serial)")
       XCTAssertEqual(report["diagnosticReduceMotionOverride"] as? Bool, false)
-      XCTAssertEqual(report["engineDisableAnimations"] as? Bool, true)
-      XCTAssertEqual(report["mediaDisableAnimations"] as? Bool, true)
+      XCTAssertEqual(report["engineReduceMotion"] as? Bool, true)
       XCTAssertEqual(report["reducedMotion"] as? Bool, true)
       XCTAssertEqual(report["revealObserved"] as? Bool, false)
       XCTAssertEqual(report["outcome"] as? String, "no-reveal")

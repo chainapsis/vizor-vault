@@ -107,4 +107,39 @@ void main() {
     expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
     expect(find.bySemanticsLabel('Scan request'), findsOneWidget);
   });
+
+  testWidgets('iOS reduce motion makes Home immediately usable', (
+    tester,
+  ) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(reduceMotion: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpWidget(page());
+    expect(
+      tester.platformDispatcher.accessibilityFeatures.disableAnimations,
+      isFalse,
+    );
+    expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
+    expect(find.bySemanticsLabel('Scan request'), findsOneWidget);
+  });
+
+  testWidgets('iOS reduce motion interrupts without replay when disabled', (
+    tester,
+  ) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures();
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpWidget(page());
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byKey(const ValueKey('vault-entry-reveal')), findsOneWidget);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(reduceMotion: true);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
+    expect(find.bySemanticsLabel('Scan request'), findsOneWidget);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
+  });
 }

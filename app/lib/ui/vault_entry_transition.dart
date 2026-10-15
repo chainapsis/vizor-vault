@@ -83,6 +83,17 @@ class _VaultEntryTransitionState extends State<VaultEntryTransition>
   }
 
   @override
+  void didChangeAccessibilityFeatures() {
+    final features =
+        WidgetsBinding.instance.platformDispatcher.accessibilityFeatures;
+    if (features.reduceMotion ||
+        features.disableAnimations ||
+        features.accessibleNavigation) {
+      _finish();
+    }
+  }
+
+  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _animation

@@ -65,13 +65,16 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  for (final source in ['diagnostic', 'media', 'engine']) {
+  for (final source in ['diagnostic', 'media', 'engine', 'ios']) {
     testWidgets(
       '$source reduced motion has no reveal wait and records its source',
       (tester) async {
         final systemSetting = source != 'diagnostic';
         tester.platformDispatcher.accessibilityFeaturesTestValue =
-            FakeAccessibilityFeatures(disableAnimations: source == 'engine');
+            FakeAccessibilityFeatures(
+              disableAnimations: source == 'engine',
+              reduceMotion: source == 'ios',
+            );
         addTearDown(
           tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
         );
@@ -111,8 +114,12 @@ void main() {
           tester.widget<Text>(find.textContaining('no-reveal')).data!,
         ) as Map<String, dynamic>;
         expect(report['diagnosticReduceMotionOverride'], !systemSetting);
-        expect(report['mediaDisableAnimations'], systemSetting);
+        expect(
+          report['mediaDisableAnimations'],
+          source == 'media' || source == 'engine',
+        );
         expect(report['engineDisableAnimations'], source == 'engine');
+        expect(report['engineReduceMotion'], source == 'ios');
         expect(find.textContaining('missing-frame-evidence'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },

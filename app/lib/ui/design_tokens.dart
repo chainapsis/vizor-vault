@@ -72,6 +72,8 @@ abstract final class HazeMotion {
 
   static bool reduced(BuildContext context) {
     final media = MediaQuery.of(context);
-    return media.disableAnimations || media.accessibleNavigation;
+    return media.disableAnimations ||
+        media.accessibleNavigation ||
+        View.of(context).platformDispatcher.accessibilityFeatures.reduceMotion;
   }
 }
