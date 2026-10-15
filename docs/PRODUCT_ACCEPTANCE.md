@@ -192,12 +192,38 @@ Shared Flutter checks pass all 455 cases at `010d85e`; the later protection-them
 change passes fourteen affected cases and analysis at `4609f21`. The final
 native close refinements change no Dart signing or custody policy. Reviewed
 original iOS images cover setup, Home and all three signing profiles under
-light appearance. Identical captures count as one visual state. Persisted-entry
-motion, actual OS Reduce Motion, interruption during the transition and native
-dark/accessibility recovery still require their separate observations. These
-software results retain synthetic custody and injected decoded camera input;
-they do not establish protected OS authentication, physical camera usability,
-runtime network isolation or release distribution.
+light appearance. Identical captures count as one visual state. These software
+results retain synthetic custody and injected decoded camera input; they do not
+establish protected OS authentication, physical camera usability, runtime network
+isolation or release distribution.
+
+At `6ce6e0c628ad238ac0d64001049890673bbde400`, the entry transition also honors
+the pinned Flutter engine's distinct `AccessibilityFeatures.reduceMotion` flag,
+including a change during an active transition. Twenty affected widget cases
+and analysis pass. A separate native test changes the actual iOS Settings
+control, observes UIKit and engine values, executes two input-capable transitions
+with no diagnostic override or reveal, and restores the original OS setting.
+`disableAnimations` remains false in this iOS observation; it is not used as a
+substitute for the actual Reduce Motion flag.
+
+The same source passes a scheduled native Home interruption during the normal
+transition. All 27 observed engine frames have matching timing records, the
+transition was active before backgrounding, and the first resumed frame has no
+reveal. A separate persisted-setup case completes public-fixture restoration,
+Home, Settings, Back and background/resume with an original SDK video. Execution
+and video collection are verified; normal-speed visual and continuous no-replay
+review remain separate, pending observations. Debug Simulator timings do not
+establish physical release performance.
+
+Public native recovery also executes separately under light/default-large and
+dark/accessibility-medium OS settings. Both cases complete restoration, backup
+confirmation, four six-word viewing pages, their navigation and hidden locked
+Home. Each explicit word capture first checks the public fixture; native random
+generation is not invoked, automatic video is disabled, and automatic screenshots
+are discarded. The runner records actual OS appearance/text readback and restores
+the original settings. Native visual review, including large-text heading layout,
+remains open. These synthetic-custody cases do not establish real authentication,
+capture prevention or physical-device recovery.
 
 ## Supported transaction and trust contract
 
