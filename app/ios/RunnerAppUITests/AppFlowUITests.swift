@@ -161,7 +161,12 @@ final class AppFlowUITests: XCTestCase {
     }
     if name.contains("testNativeProducerSigningProfiles") {
       let runId = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_NATIVE_PRODUCER_RUN_ID"])
+      let nonce = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_NATIVE_PRODUCER_RUNTIME_NONCE"])
+      guard nonce.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
+        throw NSError(domain: "NativeProducerRuntimeNonce", code: 1)
+      }
       app.launchEnvironment["SEAL_NATIVE_PRODUCER_RUN_ID"] = runId
+      app.launchEnvironment["SEAL_NATIVE_PRODUCER_RUNTIME_NONCE"] = nonce
       app.launchArguments += ["--seal-native-producer-profile", Self.nativeProducerProfiles[0]]
       try awaitNativeProducerHostVerification(runId)
     }
@@ -392,6 +397,7 @@ final class AppFlowUITests: XCTestCase {
       try recordPublicDesignReceipt([
         "schema": "seal.ios-native-producer-ui.v1", "syntheticOnly": true,
         "runId": app.launchEnvironment["SEAL_NATIVE_PRODUCER_RUN_ID"]!,
+        "runtimeNonce": app.launchEnvironment["SEAL_NATIVE_PRODUCER_RUNTIME_NONCE"]!,
         "profile": profile, "actions": actions, "accountQrFrames": accountFrames,
         "responseQrFrames": responseFrames, "terminalRoute": "locked-home",
       ], name: "seal-ios-native-producer-ui-\(profile).json")

@@ -40,12 +40,17 @@ enum IOSNativeProducerE2E {
     return value
   }
 
-  static func prepare(protectedReads: @escaping () -> Int, nativeCreations: @escaping () -> Int) {
+  static func awaitRuntimeVerification(protectedReads: @escaping () -> Int, nativeCreations: @escaping () -> Int) {
     precondition(Thread.isMainThread && current == nil && IOSVaultNetwork.selected == .testnet)
     guard let profile else { preconditionFailure("Missing native-producer profile") }
     let context = Context(profile: profile, protectedReads: protectedReads, nativeCreations: nativeCreations)
     current = context
-    context.prepare()
+    context.awaitRuntimeVerification()
+  }
+
+  static func prepare() {
+    guard let current else { preconditionFailure("Missing verified runtime context") }
+    current.prepare()
   }
 
   static func recordScanStarted(handle: String) { current?.recordScanStarted(handle: handle) }
@@ -92,6 +97,7 @@ enum IOSNativeProducerE2E {
     let responseFile: URL
     let executionMarker: URL
     let runId: String
+    let runtimeNonce: String
     let notificationPrefix: String
     private let protectedReads: () -> Int
     private let nativeCreations: () -> Int
@@ -127,7 +133,9 @@ enum IOSNativeProducerE2E {
       self.protectedReads = protectedReads
       self.nativeCreations = nativeCreations
       runId = ProcessInfo.processInfo.environment["SEAL_NATIVE_PRODUCER_RUN_ID"] ?? ""
+      runtimeNonce = ProcessInfo.processInfo.environment["SEAL_NATIVE_PRODUCER_RUNTIME_NONCE"] ?? ""
       precondition(runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
+      precondition(runtimeNonce.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
       let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
       executionMarker = documents.appendingPathComponent("seal-ios-native-producer-\(runId)-execution.json")
       evidence = documents.appendingPathComponent("seal-ios-native-producer-\(profile.rawValue).json")
@@ -135,18 +143,50 @@ enum IOSNativeProducerE2E {
       notificationPrefix = "com.chainapsis.seal.native-producer-e2e.\(profile.rawValue)."
     }
 
-    func prepare() {
-      // XCTest may install the app before its first launch. The first profile
-      // anchors that deployed container; later processes must retain it.
+    func awaitRuntimeVerification() {
+      let manager = FileManager.default
+      try! manager.createDirectory(at: executionMarker.deletingLastPathComponent(), withIntermediateDirectories: true)
       executionAnchor = currentExecutionAnchor()
+      execution = try! JSONSerialization.jsonObject(with: executionAnchor) as! [String: Any]
+      execution["anchorSha256"] = Self.sha256(executionAnchor)
+      let ready = executionMarker.deletingLastPathComponent()
+        .appendingPathComponent("seal-ios-native-producer-\(runId)-runtime-ready.json")
+      let ack = executionMarker.deletingLastPathComponent()
+        .appendingPathComponent("seal-ios-native-producer-\(runId)-runtime-ack.json")
       if profile.rawValue.hasSuffix("maximum-no-change") {
+        precondition((try? manager.attributesOfItem(atPath: ready.path)) == nil
+          && (try? manager.attributesOfItem(atPath: ack.path)) == nil)
         try! executionAnchor.write(to: executionMarker, options: [.withoutOverwriting])
+        let data = try! JSONSerialization.data(withJSONObject: [
+          "schema": "seal.ios-native-producer-runtime-ready.v1", "execution": execution,
+        ], options: [.sortedKeys])
+        try! data.write(to: ready, options: [.atomic])
+        let deadline = ProcessInfo.processInfo.systemUptime + 90
+        while (try? manager.attributesOfItem(atPath: ack.path)) == nil {
+          precondition(ProcessInfo.processInfo.systemUptime < deadline, "Runtime verification acknowledgement timed out")
+          RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
       } else {
         precondition((try! Data(contentsOf: executionMarker)) == executionAnchor,
           "Native-producer execution container changed between profiles")
       }
-      execution = try! JSONSerialization.jsonObject(with: executionAnchor) as! [String: Any]
-      execution["anchorSha256"] = Self.sha256(executionAnchor)
+      let attributes = try! manager.attributesOfItem(atPath: ack.path)
+      precondition(attributes[.type] as? FileAttributeType == .typeRegular)
+      let size = (attributes[.size] as! NSNumber).intValue
+      precondition((1...4096).contains(size))
+      let handle = try! FileHandle(forReadingFrom: ack)
+      let data = (try! handle.read(upToCount: 4097)) ?? Data()
+      try! handle.close()
+      precondition(data.count == size && data.count <= 4096)
+      let value = try! JSONSerialization.jsonObject(with: data) as! [String: String]
+      precondition(value == ["schema": "seal.ios-native-producer-runtime-ack.v1", "runId": runId,
+        "runtimeNonce": runtimeNonce, "anchorSha256": Self.sha256(executionAnchor)])
+      precondition(currentExecutionAnchor() == executionAnchor
+        && (try! Data(contentsOf: executionMarker)) == executionAnchor)
+    }
+
+    func prepare() {
+      precondition(!executionAnchor.isEmpty)
       for url in [evidence, responseFile] where FileManager.default.fileExists(atPath: url.path) {
         try! FileManager.default.removeItem(at: url)
       }
@@ -474,7 +514,7 @@ enum IOSNativeProducerE2E {
       let attributes = try! FileManager.default.attributesOfItem(atPath: container.path)
       precondition(attributes[.type] as? FileAttributeType == .typeDirectory)
       return try! JSONSerialization.data(withJSONObject: [
-        "schema": "seal.ios-native-producer-execution.v1", "runId": runId,
+        "schema": "seal.ios-native-producer-execution.v1", "runId": runId, "runtimeNonce": runtimeNonce,
         "dataContainer": container.path,
         "directoryDevice": (attributes[.systemNumber] as! NSNumber).stringValue,
         "directoryInode": (attributes[.systemFileNumber] as! NSNumber).stringValue,

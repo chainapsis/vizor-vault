@@ -123,6 +123,10 @@ enum IOSAppE2E {
   static func makeBridge() -> NativeBridge {
     precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
     precondition(ProcessInfo.processInfo.arguments.contains("--seal-app-e2e"))
+    if IOSNativeProducerE2E.isEnabled {
+      IOSNativeProducerE2E.awaitRuntimeVerification(
+        protectedReads: { keychain.reads }, nativeCreations: { keychain.creations })
+    }
     if IOSNetworkAdoptionE2E.isEnabled {
       return IOSNetworkAdoptionE2E.makeBridge()
     }
@@ -155,9 +159,7 @@ enum IOSAppE2E {
     retirementSnapshots = [:]; retirementTerminals = [:]
     retirementReceipts = []; retirementEmptyObservations = []
     if IOSNativeProducerE2E.isEnabled {
-      IOSNativeProducerE2E.prepare(
-        protectedReads: { keychain.reads },
-        nativeCreations: { keychain.creations })
+      IOSNativeProducerE2E.prepare()
     }
     if iosPresentationE2EEnabled {
       preparePresentationEvidence()

@@ -58,7 +58,8 @@ def barrier_fixture(root):
     ack = ready.with_name(ready.name.replace("-ready.json", "-ack.json"))
     artifact = {"appPath": app, "runnerPath": runner, "testRunPath": selected,
                 "installedAppHashes": LANE["app_identity"](app), "testRunnerHashes": LANE["tree_identity"](runner),
-                "testRunSha256": LANE["sha256"](selected), "runId": run_id}
+                "testRunSha256": LANE["sha256"](selected), "runId": run_id,
+                "runtimeNonce": plistlib.loads(selected.read_bytes())["RunnerAppUITests"]["TestingEnvironmentVariables"]["SEAL_NATIVE_PRODUCER_RUNTIME_NONCE"]}
     def fake_command(arguments, **_):
         if arguments[:3] != ["xcrun", "simctl", "get_app_container"] or arguments[3] != SIMULATOR:
             raise AssertionError("Unexpected command at the deployment barrier")
@@ -68,10 +69,33 @@ def barrier_fixture(root):
     return artifact, app_data, runner_data, ready, ack, fake_command, installed_runner
 
 
+def runtime_fixture(root):
+    artifact, old_data, runner_data, _ready, _ack, command, installed_runner = barrier_fixture(root)
+    prelaunch = {"app": LANE["container_identity"](old_data), "runner": LANE["container_identity"](runner_data)}
+    data = root / "ManagedLaunchData"
+    documents = data / "Documents"
+    documents.mkdir(parents=True)
+    identity = LANE["container_identity"](data)
+    marker = documents / f"seal-ios-native-producer-{artifact['runId']}-execution.json"
+    marker.write_text(json.dumps({"schema": "seal.ios-native-producer-execution.v1", "runId": artifact["runId"],
+        "runtimeNonce": artifact["runtimeNonce"], "dataContainer": identity["path"],
+        "directoryDevice": identity["device"], "directoryInode": identity["inode"]}))
+    execution = LANE["execution_container"](data, artifact["runId"], artifact["runtimeNonce"], ())
+    ready = documents / f"seal-ios-native-producer-{artifact['runId']}-runtime-ready.json"
+    ready.write_text(json.dumps({"schema": "seal.ios-native-producer-runtime-ready.v1", "execution": execution}))
+    ack = ready.with_name(ready.name.replace("-ready.json", "-ack.json"))
+    def selected(arguments, **kwargs):
+        if arguments[4:] == [LANE["PACKAGE"], "data"]:
+            return str(data)
+        return command(arguments, **kwargs)
+    return artifact, old_data, data, runner_data, marker, ready, ack, prelaunch, selected, installed_runner
+
+
 def ui_receipt(profile="maximum-no-change"):
     return {
         "schema": LANE["UI_SCHEMA"], "syntheticOnly": True, "profile": profile,
         "runId": "cd" * 32,
+        "runtimeNonce": "ef" * 32,
         "actions": [{"sequence": index, "kind": "ui", "label": label}
                     for index, label in enumerate(LANE["EXPECTED_ACTIONS"], start=1)],
         "accountQrFrames": 2, "responseQrFrames": 3, "terminalRoute": "locked-home",
@@ -160,6 +184,7 @@ def native_case(profile="maximum-no-change"):
         "schema": "seal.ios-native-producer-app-e2e.v1", "syntheticCustodyOnly": True,
         "network": "testnet", "profile": profile,
         "execution": {"schema": "seal.ios-native-producer-execution.v1", "runId": "cd" * 32,
+                      "runtimeNonce": "ef" * 32,
                       "dataContainer": "/shape-only-container", "directoryDevice": "1", "directoryInode": "2",
                       "anchorSha256": "ef" * 32},
         "fixture": {key: packaged[key] for key in (
@@ -189,6 +214,75 @@ def native_case(profile="maximum-no-change"):
 
 
 class NativeProducerVerifierTests(unittest.TestCase):
+    def test_native_runtime_ack_anchors_managed_launch_before_fixture_evidence(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            artifact, old, data, runner, marker, ready, ack, prelaunch, command, _ = runtime_fixture(root)
+            shutil.rmtree(old)  # Actual regression: first managed launch retires the prelaunch app root.
+            stale = data / "Documents/seal-ios-native-producer-old-response.cbor"
+            stale.write_bytes(b"public stale response")
+            process = Mock()
+            process.poll.return_value = None
+            function = LANE["await_execution_anchor"]
+            with patch.dict(function.__globals__, command=command):
+                anchors = function(process, artifact, SIMULATOR, root, prelaunch, time.monotonic() + 2)
+            self.assertEqual(anchors, {"app": LANE["container_identity"](data), "runner": LANE["container_identity"](runner)})
+            self.assertTrue(marker.is_file() and ready.is_file())
+            self.assertFalse(stale.exists())
+            self.assertTrue(json.loads((root / "execution-anchor.json").read_bytes())["managedFirstLaunchTransition"])
+            expected = LANE["execution_container"](data, artifact["runId"], artifact["runtimeNonce"], ())
+            self.assertEqual(json.loads(ack.read_bytes()), {"schema": "seal.ios-native-producer-runtime-ack.v1",
+                "runId": artifact["runId"], "runtimeNonce": artifact["runtimeNonce"], "anchorSha256": expected["anchorSha256"]})
+            self.assertTrue(all(not (data / "Documents" / f"seal-ios-native-producer-{profile}.json").exists()
+                                for profile in LANE["PROFILES"]), "host must acknowledge before fixture evidence exists")
+
+    def test_native_runtime_nonce_marker_ready_bytes_runner_or_stale_path_cannot_be_waived(self):
+        mutations = (
+            lambda artifact, _data, _runner, _marker, _ready, _installed: artifact.__setitem__("runtimeNonce", "ab" * 32),
+            lambda _artifact, _data, _runner, marker, _ready, _installed: marker.write_text(marker.read_text().replace('"directoryInode": "', '"directoryInode": "1')),
+            lambda _artifact, _data, _runner, _marker, ready, _installed: ready.write_text("{}"),
+            lambda _artifact, _data, _runner, _marker, _ready, installed: (installed / "payload").write_text("wrong runner"),
+            lambda _artifact, _data, runner, _marker, _ready, _installed: runner.rename(runner.with_name("ReplacedRunner")),
+            lambda _artifact, data, _runner, _marker, _ready, _installed: (data / "Documents/seal-ios-native-producer-link").symlink_to(data),
+        )
+        for index, mutate in enumerate(mutations):
+            with self.subTest(mutation=index), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                artifact, _old, data, runner, marker, ready, ack, prelaunch, command, installed = runtime_fixture(root)
+                mutate(artifact, data, runner, marker, ready, installed)
+                process = Mock()
+                process.poll.return_value = None
+                function = LANE["await_execution_anchor"]
+                with patch.dict(function.__globals__, command=command):
+                    with self.assertRaises((RuntimeError, OSError)):
+                        function(process, artifact, SIMULATOR, root, prelaunch, time.monotonic() + 2)
+                self.assertFalse(ack.exists())
+
+    def test_native_runtime_second_mapping_change_and_no_ready_are_failures(self):
+        for remap in (True, False):
+            with self.subTest(remap=remap), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                artifact, _old, data, _runner, _marker, ready, ack, prelaunch, command, _ = runtime_fixture(root)
+                replacement = root / "SecondLaunchData"
+                shutil.copytree(data, replacement)
+                calls = 0
+                def changing(arguments, **kwargs):
+                    nonlocal calls
+                    if arguments[4:] == [LANE["PACKAGE"], "data"]:
+                        calls += 1
+                        return str(replacement if calls > 1 else data)
+                    return command(arguments, **kwargs)
+                if not remap:
+                    ready.unlink()
+                process = Mock()
+                process.poll.return_value = None
+                function = LANE["await_execution_anchor"]
+                with patch.dict(function.__globals__, command=changing if remap else command), \
+                        patch("time.monotonic", side_effect=[0, 91]), patch("time.sleep"):
+                    with self.assertRaisesRegex(RuntimeError, "changed while binding|Timed out"):
+                        function(process, artifact, SIMULATOR, root, prelaunch, 90)
+                self.assertFalse(ack.exists())
+
     def test_prelaunch_ack_follows_exact_deployed_byte_and_container_checks(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -256,36 +350,37 @@ class NativeProducerVerifierTests(unittest.TestCase):
             documents = data / "Documents"
             documents.mkdir(parents=True)
             run_id = "cd" * 32
+            nonce = "ef" * 32
             identity = LANE["container_identity"](data)
             marker = documents / f"seal-ios-native-producer-{run_id}-execution.json"
-            raw = json.dumps({"schema": "seal.ios-native-producer-execution.v1", "runId": run_id,
+            raw = json.dumps({"schema": "seal.ios-native-producer-execution.v1", "runId": run_id, "runtimeNonce": nonce,
                               "dataContainer": identity["path"], "directoryDevice": identity["device"],
                               "directoryInode": identity["inode"]}).encode()
             marker.write_bytes(raw)
             expected = {**json.loads(raw), "anchorSha256": hashlib.sha256(raw).hexdigest()}
             for profile in LANE["PROFILES"]:
                 (documents / f"seal-ios-native-producer-{profile}.json").write_text(json.dumps({"profile": profile, "execution": expected}))
-            self.assertEqual(LANE["execution_container"](data, run_id), expected)
+            self.assertEqual(LANE["execution_container"](data, run_id, nonce), expected)
             profile_file = documents / f"seal-ios-native-producer-{LANE['PROFILES'][-1]}.json"
             original = profile_file.read_bytes()
             changed = json.loads(original)
             changed["execution"]["runId"] = "ab" * 32
             profile_file.write_text(json.dumps(changed))
             with self.assertRaisesRegex(RuntimeError, "between profiles"):
-                LANE["execution_container"](data, run_id)
+                LANE["execution_container"](data, run_id, nonce)
             profile_file.write_bytes(original)
             with self.assertRaises(OSError):
-                LANE["execution_container"](data, "ab" * 32)
+                LANE["execution_container"](data, "ab" * 32, nonce)
             data.rename(data.with_name("RetainedData"))
             shutil.copytree(data.with_name("RetainedData"), data)
             with self.assertRaisesRegex(RuntimeError, "changed"):
                 LANE["require_containers"]({"app": identity})
             with self.assertRaisesRegex(RuntimeError, "changed after"):
-                LANE["execution_container"](data, run_id)
+                LANE["execution_container"](data, run_id, nonce)
 
     def test_owned_xcodebuild_is_reaped_on_barrier_failure_nonzero_and_timeout(self):
         function = LANE["execute_ui_test"]
-        for outcome in ("barrier-failure", "hard-kill", "nonzero", "timeout", "pass"):
+        for outcome in ("barrier-failure", "runtime-failure", "hard-kill", "nonzero", "timeout", "pass"):
             with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as temporary:
                 process = Mock()
                 process.returncode = None
@@ -302,10 +397,14 @@ class NativeProducerVerifierTests(unittest.TestCase):
                 process.terminate.side_effect = terminate
                 process.kill.side_effect = lambda: setattr(process, "returncode", -9)
                 barrier = Mock(return_value={})
+                runtime = Mock(return_value={})
                 if outcome in ("barrier-failure", "hard-kill"):
                     barrier.side_effect = RuntimeError("barrier failure")
-                clock = [0, 0, 1801] if outcome == "timeout" else [0, 0, 1]
-                with patch.dict(function.__globals__, acknowledge_prelaunch=barrier, require_containers=lambda *_: None), \
+                if outcome == "runtime-failure":
+                    runtime.side_effect = RuntimeError("runtime barrier failure")
+                clock = [0, 0, 0, 1801] if outcome == "timeout" else [0, 0, 0, 1]
+                with patch.dict(function.__globals__, acknowledge_prelaunch=barrier, await_execution_anchor=runtime,
+                                require_containers=lambda *_: None), \
                         patch("subprocess.Popen", return_value=process), patch("time.monotonic", side_effect=clock):
                     if outcome == "pass":
                         self.assertEqual(function(["owned-xcodebuild"], {}, SIMULATOR, Path(temporary)), {})
@@ -313,7 +412,7 @@ class NativeProducerVerifierTests(unittest.TestCase):
                         with self.assertRaises(RuntimeError):
                             function(["owned-xcodebuild"], {}, SIMULATOR, Path(temporary))
                 self.assertIsNotNone(process.poll())
-                self.assertEqual(process.terminate.call_count, int(outcome in ("barrier-failure", "hard-kill", "timeout")))
+                self.assertEqual(process.terminate.call_count, int(outcome in ("barrier-failure", "runtime-failure", "hard-kill", "timeout")))
                 self.assertEqual(process.kill.call_count, int(outcome == "hard-kill"))
 
     def test_ui_and_native_receipts_cannot_cross_run_or_execution_anchors(self):
@@ -489,8 +588,12 @@ class NativeProducerVerifierTests(unittest.TestCase):
             destination = root / "selected.xctestrun"
             target = LANE["inject_test_manifest"](source, destination)
             run_id = target["EnvironmentVariables"]["SEAL_NATIVE_PRODUCER_RUN_ID"]
+            nonce = target["EnvironmentVariables"]["SEAL_NATIVE_PRODUCER_RUNTIME_NONCE"]
             self.assertRegex(run_id, "^[0-9a-f]{64}$")
-            self.assertEqual(target["EnvironmentVariables"], {"SEAL_NATIVE_PRODUCER_RUN_ID": run_id})
+            self.assertRegex(nonce, "^[0-9a-f]{64}$")
+            self.assertNotEqual(run_id, nonce)
+            self.assertEqual(target["EnvironmentVariables"], {"SEAL_NATIVE_PRODUCER_RUN_ID": run_id,
+                                                              "SEAL_NATIVE_PRODUCER_RUNTIME_NONCE": nonce})
             self.assertEqual(target["TestingEnvironmentVariables"], target["EnvironmentVariables"])
             self.assertEqual(target["UITargetAppEnvironmentVariables"], {})
             self.assertEqual(target["UITargetAppCommandLineArguments"], [])
