@@ -14,10 +14,10 @@ private final class SyntheticVaultKeychain: IOSVaultKeychain {
   private var record: Data?
   private var recordIdentity: String?
   private(set) var additionMetadata: [[String: Any]] = []
-  private(set) var metadataContexts: [LAContext] = []
+  private(set) var metadataPolicies: [(context: ObjectIdentifier, noninteractive: Bool, reuse: TimeInterval)] = []
   private(set) var contexts: [LAContext] = []
   private(set) var creationPolicies: [(noninteractive: Bool, reuse: TimeInterval)] = []
-  private(set) var readPolicies: [(reuse: TimeInterval, reason: String)] = []
+  private(set) var readPolicies: [(context: ObjectIdentifier, noninteractive: Bool, reuse: TimeInterval, reason: String)] = []
   var copyFailure: OSStatus?
   var onCopy: (() -> Void)?
 
@@ -50,18 +50,22 @@ private final class SyntheticVaultKeychain: IOSVaultKeychain {
     let snapshot = record
     let matches = recordIdentity == identity(values)
     if values[kSecReturnAttributes as String] as? Bool == true {
-      metadataContexts.append(context)
+      let policy = (ObjectIdentifier(context), context.interactionNotAllowed,
+                    context.touchIDAuthenticationAllowableReuseDuration)
+      metadataPolicies.append(policy)
       var attributes = additionMetadata.last
       attributes?.removeValue(forKey: kSecUseAuthenticationContext as String)
       attributes?[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
       lock.unlock()
-      XCTAssertTrue(context.interactionNotAllowed)
+      XCTAssertTrue(policy.1)
+      XCTAssertEqual(policy.2, 0)
       XCTAssertNil(values[kSecReturnData as String])
       guard matches, let attributes else { return (errSecItemNotFound, nil) }
       return (errSecSuccess, attributes as CFDictionary)
     }
     contexts.append(context)
-    readPolicies.append((context.touchIDAuthenticationAllowableReuseDuration,
+    readPolicies.append((ObjectIdentifier(context), context.interactionNotAllowed,
+                         context.touchIDAuthenticationAllowableReuseDuration,
                          context.localizedReason))
     let failure = copyFailure
     let hook = onCopy
@@ -1645,16 +1649,15 @@ final class VaultTests: XCTestCase {
       XCTAssertNil(words.wordIndex(at: 0)); XCTAssertFalse(coordinator.isBusy)
     }
     XCTAssertEqual(keychain.contexts.count, 2)
-    XCTAssertFalse(keychain.metadataContexts.isEmpty)
-    for context in keychain.contexts {
-      XCTAssertFalse(context.interactionNotAllowed)
-      XCTAssertEqual(keychain.metadataContexts.filter { $0 === context }.count, 4)
-    }
-    XCTAssertTrue(keychain.metadataContexts.allSatisfy { metadata in
-      metadata.interactionNotAllowed || keychain.contexts.contains { $0 === metadata }
-    })
+    XCTAssertFalse(keychain.metadataPolicies.isEmpty)
+    XCTAssertTrue(keychain.metadataPolicies.allSatisfy { $0.noninteractive && $0.reuse == 0 })
     XCTAssertFalse(keychain.contexts[0] === keychain.contexts[1])
-    XCTAssertTrue(keychain.readPolicies.allSatisfy { $0.reuse == 0 && $0.reason == "Authenticate to view your recovery words." })
+    XCTAssertEqual(Set(keychain.readPolicies.map(\.context)).count, 2)
+    let metadataContexts = Set(keychain.metadataPolicies.map(\.context))
+    XCTAssertTrue(keychain.readPolicies.allSatisfy {
+      !$0.noninteractive && $0.reuse == 0 && $0.reason == "Authenticate to view your recovery words."
+        && !metadataContexts.contains($0.context)
+    })
     XCTAssertEqual(sessions.phraseBegins, 2); XCTAssertEqual(sessions.phraseWrites, 2)
     XCTAssertEqual(sessions.begins, 0); XCTAssertEqual(sessions.resets, 0)
   }
