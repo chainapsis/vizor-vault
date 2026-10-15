@@ -209,7 +209,15 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('One recipient'), findsOneWidget);
+      expect(
+        find.text('One recipient'),
+        kSupportsExpandedSigningProfiles ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.byType(RadioGroup<ReviewScanProfile>),
+        kSupportsExpandedSigningProfiles ? findsOneWidget : findsNothing,
+      );
+      expect(find.text('Start scan'), findsOneWidget);
       expect(
         find.text('Multiple recipients'),
         kSupportsExpandedSigningProfiles ? findsOneWidget : findsNothing,

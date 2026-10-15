@@ -803,7 +803,7 @@ void main() {
     });
   }
 
-  for (final action in ['Discard response', 'Close request']) {
+  for (final action in ['Discard response', 'Hide signed response']) {
     testWidgets(
       '$action hides a signed response and shows ambiguity before another scan',
       (tester) async {
@@ -819,7 +819,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(QrFramePlayer), findsOneWidget);
 
-        if (action == 'Close request') {
+        if (action == 'Hide signed response') {
           await tester.tap(find.byTooltip(action));
         } else {
           await tester.tap(find.text(action));

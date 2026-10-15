@@ -60,7 +60,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(QrFramePlayer), findsOneWidget);
 
-        await tester.tap(find.byTooltip('Close request'));
+        await tester.tap(find.byTooltip('Hide signed response'));
         await tester.pumpAndSettle();
         expect(app.stage, AppStage.shell);
         expect(find.byType(QrFramePlayer), findsNothing);
@@ -77,7 +77,7 @@ void main() {
           primaryControls: ['Scan request'],
           evidence: const {
             'fixture': 'public synthetic custody and response',
-            'route': 'signed QR -> Close request -> Home',
+            'route': 'signed QR -> Hide signed response -> Home',
             'privateResponseRetained': false,
           },
         );

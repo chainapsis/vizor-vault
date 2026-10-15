@@ -258,9 +258,11 @@ class _RequestScreenState extends State<RequestScreen> {
         appBar: hazeAppBar(
           context,
           trailing: IconButton(
-            tooltip: 'Close request',
+            tooltip: hasResponse ? 'Hide signed response' : 'Close request',
             onPressed: widget.onExit,
-            icon: const Icon(Icons.close),
+            icon: Icon(
+              hasResponse ? Icons.visibility_off_outlined : Icons.close,
+            ),
           ),
           title: _RequestPhaseLiveSemantics(
             phase: controller.phase,
@@ -268,8 +270,7 @@ class _RequestScreenState extends State<RequestScreen> {
             child: Text(
               authorizing
                   ? 'Sign transaction'
-                  : response != null ||
-                        controller.phase == RequestPhase.handoff
+                  : response != null || controller.phase == RequestPhase.handoff
                   ? 'Signed response'
                   : review == null
                   ? 'Scan request'
@@ -420,10 +421,16 @@ class _RequestScreenState extends State<RequestScreen> {
                         const SizedBox(height: 24),
                         if (controller.busy)
                           const Center(child: CircularProgressIndicator())
-                        else if (controller.canStart) ...[
+                        else if (controller.canStart &&
+                            kSupportsExpandedSigningProfiles) ...[
                           Text(
                             'Request type',
                             style: Theme.of(context).textTheme.labelLarge,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Match the request shown by your wallet app.',
+                            style: Theme.of(context).textTheme.bodyMedium,
                           ),
                           const SizedBox(height: 8),
                           HazeSurface(
@@ -458,6 +465,15 @@ class _RequestScreenState extends State<RequestScreen> {
                                     RadioListTile<ReviewScanProfile>(
                                       value: profile,
                                       title: Text(label),
+                                      subtitle: Text(switch (profile) {
+                                        ReviewScanProfile.ordinary =>
+                                          'One payment to one recipient',
+                                        ReviewScanProfile.multipleRecipientV1 =>
+                                          'One payment split across recipients',
+                                        ReviewScanProfile
+                                            .independentTransactionBatchV1 =>
+                                          'Separate payments with separate fees',
+                                      }),
                                       contentPadding:
                                           const EdgeInsets.symmetric(
                                             horizontal: 12,

@@ -15,11 +15,12 @@ import 'support/request_fakes.dart';
 Map<String, List<double>> _visibleHeader(
   WidgetTester tester,
   CaptureViewport viewport,
-  String title,
-) => {
+  String title, {
+  String closeLabel = 'Close request',
+}) => {
   for (final (name, finder) in [
     ('title', find.text(title)),
-    ('close', find.byTooltip('Close request')),
+    ('close', find.byTooltip(closeLabel)),
   ])
     name: () {
       expect(finder.hitTestable(), findsOneWidget);
@@ -157,7 +158,12 @@ void main() {
             'profile': profile.wireName,
             'responseSource': 'public synthetic QR matrix fixture',
             'nativeSigningExecuted': false,
-            'headerRects': _visibleHeader(tester, viewport, 'Signed response'),
+            'headerRects': _visibleHeader(
+              tester,
+              viewport,
+              'Signed response',
+              closeLabel: 'Hide signed response',
+            ),
           },
         );
 
@@ -172,7 +178,10 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(details);
         await tester.pumpAndSettle();
-        expect(find.text('From Account\u00A00', skipOffstage: false), findsWidgets);
+        expect(
+          find.text('From Account\u00A00', skipOffstage: false),
+          findsWidgets,
+        );
         await tester.tap(details);
         await tester.pumpAndSettle();
         final acknowledged = find.text('My wallet scanned it').hitTestable();
