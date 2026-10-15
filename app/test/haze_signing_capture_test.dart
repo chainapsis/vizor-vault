@@ -152,7 +152,7 @@ void main() {
           boundaryKey: boundary,
           scenario: '$scenario-response',
           viewport: viewport,
-          primaryControls: ['Vizor scanned it', 'Discard response'],
+          primaryControls: ['My wallet scanned it', 'Discard response'],
           evidence: {
             'profile': profile.wireName,
             'responseSource': 'public synthetic QR matrix fixture',
@@ -175,7 +175,7 @@ void main() {
         expect(find.text('From Account\u00A00', skipOffstage: false), findsWidgets);
         await tester.tap(details);
         await tester.pumpAndSettle();
-        final acknowledged = find.text('Vizor scanned it').hitTestable();
+        final acknowledged = find.text('My wallet scanned it').hitTestable();
         await tester.scrollUntilVisible(acknowledged, -240);
         await tester.pumpAndSettle();
         await tester.tap(acknowledged);

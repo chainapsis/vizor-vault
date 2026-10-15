@@ -41,7 +41,7 @@ void main() {
 
         void expectPosition(int index) {
           final label =
-              'Signed response QR frame $index of 3. Scan with Vizor.';
+              'Signed response QR frame $index of 3. Scan with your wallet app.';
           expect(find.bySemanticsLabel(label), findsOneWidget);
           expect(find.bySemanticsLabel('Frame $index of 3'), findsOneWidget);
           final image = tester.getSemantics(find.bySemanticsLabel(label));

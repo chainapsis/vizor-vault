@@ -237,7 +237,7 @@ void main() {
     'ordinary-review-hold': ['Release to cancel'],
     'ordinary-authorizing': <String>[],
     'ordinary-auth-denied': ['Start scan'],
-    'ordinary-response': ['Vizor scanned it', 'Discard response'],
+    'ordinary-response': ['My wallet scanned it', 'Discard response'],
     'ordinary-finished': ['Back to home'],
   };
   for (final viewport in captureViewports) {
@@ -368,6 +368,13 @@ void main() {
           await _makeVisible(tester, entry.value.first);
         }
         if (viewport.textScale == 2) {
+          if (entry.key == 'ordinary-response') {
+            // Discard response sits in the body at large text, after the
+            // longer wallet-app guidance; build it before checking placement.
+            for (final label in entry.value.skip(1)) {
+              await _makeVisible(tester, label);
+            }
+          }
           _expectActionPlacement(tester, entry.value);
         }
         final controlPlacements = _controlPlacements(tester, entry.value);

@@ -646,7 +646,7 @@ class HomeScreen extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              'Scan a payment request from Vizor.',
+              'Scan a payment request from your wallet app.',
               style: Theme.of(context).textTheme.bodyLarge,
             ),
             const SizedBox(height: 24),
@@ -664,8 +664,8 @@ class HomeScreen extends StatelessWidget {
           children: [
             _ActionRow(
               icon: Icons.qr_code_2,
-              title: 'Show account QR',
-              detail: 'Connect this account to Vizor',
+              title: 'Connect a wallet app',
+              detail: 'Works with Vizor',
               onTap: controller.busy ? null : controller.openAccountReveal,
             ),
             const Divider(height: 1),
@@ -1049,7 +1049,8 @@ class SettingsScreen extends StatelessWidget {
           const SizedBox(height: 10),
           for (final (index, (label, value)) in const [
             ('Network', 'Zcash testnet'),
-            ('Connection', 'Vizor · QR only'),
+            ('Connection', 'QR only'),
+            ('Works with', 'Vizor'),
             ('Signing profile', 'Ordinary testnet signing'),
           ].indexed) ...[
             if (index > 0) const Divider(height: 1),

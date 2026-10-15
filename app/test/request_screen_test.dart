@@ -337,7 +337,7 @@ void main() {
         expect(qrRect.top, greaterThanOrEqualTo(qrViewport.top));
         expect(qrRect.bottom, lessThanOrEqualTo(qrViewport.bottom));
         final responseInstruction = find.text(
-          'Scan with Vizor. Keep this screen open until Vizor has received every part.',
+          'Scan it with your wallet app. Keep this screen open until the app has received every part.',
         );
         if (responseInstruction.evaluate().isNotEmpty) {
           expect(
@@ -350,8 +350,8 @@ void main() {
         }
         expect(
           scale == 1.0
-              ? find.text('Vizor scanned it').hitTestable()
-              : find.text('Vizor scanned it', skipOffstage: false),
+              ? find.text('My wallet scanned it').hitTestable()
+              : find.text('My wallet scanned it', skipOffstage: false),
           findsOneWidget,
         );
         expect(
@@ -377,10 +377,10 @@ void main() {
         service.onAcknowledge = (_) async {
           expect(find.byType(QrFramePlayer), findsNothing);
         };
-        await tester.scrollUntilVisible(find.text('Vizor scanned it'), 220);
-        await tester.ensureVisible(find.text('Vizor scanned it'));
+        await tester.scrollUntilVisible(find.text('My wallet scanned it'), 220);
+        await tester.ensureVisible(find.text('My wallet scanned it'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Vizor scanned it'));
+        await tester.tap(find.text('My wallet scanned it'));
         await tester.pumpAndSettle();
         expect(service.cancellations, [id, signedId]);
         expect(service.acknowledgements, [id, signedId]);
