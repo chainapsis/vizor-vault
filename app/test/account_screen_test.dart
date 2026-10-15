@@ -89,7 +89,11 @@ void main() {
       }
     });
   }
-  for (final size in [const Size(390, 844), const Size(320, 740)]) {
+  for (final size in [
+    const Size(390, 844),
+    const Size(320, 740),
+    const Size(320, 568),
+  ]) {
     testWidgets(
       'account warning, animated QR, hide and unmount work at $size',
       (tester) async {
@@ -105,7 +109,9 @@ void main() {
         addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
         final captureKey = GlobalKey();
-        final suffix = narrow ? '320-200-light' : '390-dark';
+        final suffix = narrow
+            ? (size.height == 568 ? '320-short-200-light' : '320-200-light')
+            : '390-dark';
         final account = RecordingAccountService();
         final display = AccountDisplay.fromNative(fixture());
         account.onReveal = () async => display;
@@ -141,7 +147,9 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('Unified full viewing key'), findsNothing);
-        await tester.scrollUntilVisible(find.text('Reveal account QR'), 150);
+        await tester.scrollUntilVisible(find.byType(CheckboxListTile), 150);
+        await tester.ensureVisible(find.byType(CheckboxListTile));
+        await tester.pumpAndSettle();
         if (narrow &&
             find
                 .byKey(const ValueKey('scroll-bottom-fade'))
@@ -171,6 +179,20 @@ void main() {
         expect(find.byType(QrFramePlayer), findsOneWidget);
         await tester.drag(find.byType(ListView), const Offset(0, 1000));
         await tester.pumpAndSettle();
+        final qrPlate = find.descendant(
+          of: find.byType(QrFramePlayer),
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is CustomPaint && widget.painter is QrMatrixPainter,
+          ),
+        );
+        final qrRect = tester.getRect(qrPlate);
+        final qrViewport = tester.getRect(
+          find.ancestor(of: qrPlate, matching: find.byType(Scrollable)).first,
+        );
+        expect(qrRect.width, qrRect.height);
+        expect(qrRect.top, greaterThanOrEqualTo(qrViewport.top));
+        expect(qrRect.bottom, lessThanOrEqualTo(qrViewport.bottom));
         await _captureScreen(tester, captureKey, 'account-display-$suffix');
         await tester.scrollUntilVisible(find.text('Scan with Vizor'), 150);
         expect(find.text('Scan with Vizor'), findsOneWidget);

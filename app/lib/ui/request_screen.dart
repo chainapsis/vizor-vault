@@ -4,6 +4,7 @@ import '../data/review.dart';
 import '../data/review_scan_service.dart';
 import '../data/signing_response_display.dart';
 import 'app_theme.dart';
+import 'action_dock.dart';
 import 'design_tokens.dart';
 import 'hold_to_approve.dart';
 import 'qr_camera.dart';
@@ -91,11 +92,12 @@ class _RequestScreenState extends State<RequestScreen> {
   List<Widget> _responseChildren({
     required ReviewedOperation review,
     required SigningResponseDisplay response,
-    required bool showDecisionInFlow,
+    required bool showSecondaryInFlow,
+    required double maxQrExtent,
   }) => [
     Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 300),
+        constraints: BoxConstraints(maxWidth: maxQrExtent),
         child: QrFramePlayer(
           key: ObjectKey(response),
           frames: response.frames,
@@ -125,12 +127,11 @@ class _RequestScreenState extends State<RequestScreen> {
         'Zcash testnet',
       ],
     ),
-    if (showDecisionInFlow) ...[
-      const SizedBox(height: 24),
-      _ResponseDecision(
-        ordinary: review is TransactionReview && !review.isMultipleRecipient,
-        onAcknowledge: widget.controller.acknowledgeResponse,
-        onDiscard: widget.controller.close,
+    if (showSecondaryInFlow) ...[
+      const SizedBox(height: 16),
+      TextButton(
+        onPressed: widget.controller.close,
+        child: const Text('Discard response'),
       ),
     ],
     const SizedBox(height: 16),
@@ -236,189 +237,231 @@ class _RequestScreenState extends State<RequestScreen> {
           ),
         ),
         body: SafeArea(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: HazeSizing.contentWidth,
-              ),
-              child: ScrollAffordance(
-                controller: _scrollController,
-                fadeEnabled: response == null && handle == null,
-                builder: (scrollController) => ListView(
-                  controller: scrollController,
-                  key: ValueKey('request-${controller.phase.name}'),
-                  padding: EdgeInsets.fromLTRB(inset, 12, inset, 32),
-                  children: [
-                    if (hasResponse)
-                      ..._responseChildren(
-                        review: review,
-                        response: response,
-                        showDecisionInFlow: largeText,
-                      )
-                    else if (authorizing)
-                      _authorizing(review)
-                    else if (review != null)
-                      _reviewBody(review)
-                    else if (controller.phase == RequestPhase.handoff) ...[
-                      const Icon(Icons.check_circle_outline, size: 48),
-                      const SizedBox(height: 24),
-                      Text(
-                        'Signed locally',
-                        style: Theme.of(context).textTheme.headlineSmall,
-                      ),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'You confirmed Vizor scanned the response. Check Vizor for submission and confirmation.',
-                      ),
-                    ] else if (handle != null && id != null) ...[
-                      Text(
-                        'Scan the request shown in Vizor',
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                      const SizedBox(height: 10),
-                      const Text(
-                        'Keep the full QR in view until this signer has received every part.',
-                      ),
-                      const SizedBox(height: 20),
-                      SizedBox(
-                        height: 300,
-                        child:
-                            widget.cameraBuilder?.call(
-                              handle,
-                              (result) => controller.acceptCameraResult(
-                                id,
-                                handle,
-                                result,
-                              ),
-                            ) ??
-                            QrCamera(
-                              key: ValueKey(handle),
-                              handle: handle,
-                              onResult: (result) => controller
-                                  .acceptCameraResult(id, handle, result),
-                            ),
-                      ),
-                      const SizedBox(height: 16),
-                      Text(
-                        controller.expectedFragments == 0
-                            ? 'Waiting for QR frames…'
-                            : '${controller.uniqueFragments} unique frames · ${controller.expectedFragments} source parts',
-                        style: Theme.of(context).textTheme.bodyMedium,
-                      ),
-                    ] else ...[
-                      const SizedBox(height: 36),
-                      Icon(
-                        controller.phase == RequestPhase.blocked
-                            ? Icons.gpp_maybe_outlined
-                            : Icons.qr_code_scanner,
-                        size: 48,
-                      ),
-                      const SizedBox(height: 24),
-                      Text(switch (controller.phase) {
-                        RequestPhase.permission => 'Allow camera access',
-                        RequestPhase.authenticating => 'Unlock account review',
-                        RequestPhase.closing => 'Closing private request',
-                        RequestPhase.blocked => 'Request access is blocked',
-                        _ => 'Review before you sign',
-                      }, style: Theme.of(context).textTheme.headlineSmall),
-                      const SizedBox(height: 12),
-                      Text(
-                        controller.phase == RequestPhase.authenticating
-                            ? 'Confirm the native authentication prompt to open this account. This does not sign a transaction.'
-                            : 'Open a signing request in Vizor, then scan its QR here. Check the full recipient, amount and fee on this phone.',
-                      ),
-                      const SizedBox(height: 24),
-                    ],
-                    if (controller.message case final message?) ...[
-                      const SizedBox(height: 16),
-                      Text(message, key: const ValueKey('request-message')),
-                    ],
-                    if (!hasResponse && !authorizing) ...[
-                      const SizedBox(height: 24),
-                      if (controller.busy)
-                        const Center(child: CircularProgressIndicator())
-                      else if (controller.phase == RequestPhase.handoff)
-                        FilledButton(
-                          onPressed: widget.onExit,
-                          child: const Text('Back to home'),
+          child: LayoutBuilder(
+            builder: (context, bodyBounds) => Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: HazeSizing.contentWidth,
+                ),
+                child: ScrollAffordance(
+                  controller: _scrollController,
+                  fadeEnabled: response == null && handle == null,
+                  builder: (scrollController) => ListView(
+                    controller: scrollController,
+                    key: ValueKey('request-${controller.phase.name}'),
+                    padding: EdgeInsets.fromLTRB(inset, 12, inset, 32),
+                    children: [
+                      if (hasResponse)
+                        ..._responseChildren(
+                          review: review,
+                          response: response,
+                          showSecondaryInFlow: largeText,
+                          maxQrExtent: (bodyBounds.maxHeight - 44)
+                              .clamp(0.0, 300.0)
+                              .toDouble(),
                         )
-                      else if (controller.canStart) ...[
+                      else if (authorizing)
+                        _authorizing(review)
+                      else if (review != null)
+                        _reviewBody(review)
+                      else if (controller.phase == RequestPhase.handoff) ...[
+                        const Icon(Icons.check_circle_outline, size: 48),
+                        const SizedBox(height: 24),
                         Text(
-                          'Request type',
-                          style: Theme.of(context).textTheme.labelLarge,
+                          'Signed locally',
+                          style: Theme.of(context).textTheme.headlineSmall,
                         ),
-                        const SizedBox(height: 8),
-                        HazeSurface(
-                          padding: EdgeInsets.zero,
-                          child: RadioGroup<ReviewScanProfile>(
-                            key: const ValueKey('request-profile-choice'),
-                            groupValue: controller.selectedProfile,
-                            onChanged: (profile) {
-                              if (profile != null) {
-                                controller.selectProfile(profile);
-                              }
-                            },
-                            child: Column(
-                              children: [
-                                for (final (profile, label) in const [
-                                  (ReviewScanProfile.ordinary, 'One recipient'),
-                                  (
-                                    ReviewScanProfile.multipleRecipientV1,
-                                    'Multiple recipients',
-                                  ),
-                                  (
-                                    ReviewScanProfile
-                                        .independentTransactionBatchV1,
-                                    'Multiple transactions',
-                                  ),
-                                ])
-                                  RadioListTile<ReviewScanProfile>(
-                                    value: profile,
-                                    title: Text(label),
-                                    contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 4,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'You confirmed Vizor scanned the response. Check Vizor for submission and confirmation.',
+                        ),
+                      ] else if (handle != null && id != null) ...[
+                        Text(
+                          'Scan the request shown in Vizor',
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                        const SizedBox(height: 10),
+                        const Text(
+                          'Keep the full QR in view until this signer has received every part.',
+                        ),
+                        const SizedBox(height: 20),
+                        SizedBox(
+                          height: 300,
+                          child:
+                              widget.cameraBuilder?.call(
+                                handle,
+                                (result) => controller.acceptCameraResult(
+                                  id,
+                                  handle,
+                                  result,
+                                ),
+                              ) ??
+                              QrCamera(
+                                key: ValueKey(handle),
+                                handle: handle,
+                                onResult: (result) => controller
+                                    .acceptCameraResult(id, handle, result),
+                              ),
                         ),
                         const SizedBox(height: 16),
-                        FilledButton(
-                          onPressed: controller.start,
-                          child: const Text('Start scan'),
+                        Text(
+                          controller.expectedFragments == 0
+                              ? 'Waiting for QR frames…'
+                              : '${controller.uniqueFragments} unique frames · ${controller.expectedFragments} source parts',
+                          style: Theme.of(context).textTheme.bodyMedium,
                         ),
-                      ] else if (canDecide && largeText)
-                        _ReviewDecision(
-                          review: review,
-                          approvalBinding: _approvalBinding(id!, review),
-                          onApprove: () => _approveBound(id, review),
+                      ] else ...[
+                        const SizedBox(height: 36),
+                        Icon(
+                          controller.phase == RequestPhase.blocked
+                              ? Icons.gpp_maybe_outlined
+                              : Icons.qr_code_scanner,
+                          size: 48,
                         ),
-                      if (controller.hasOwner &&
-                          controller.phase != RequestPhase.closing &&
-                          review == null) ...[
+                        const SizedBox(height: 24),
+                        Text(switch (controller.phase) {
+                          RequestPhase.permission => 'Allow camera access',
+                          RequestPhase.authenticating =>
+                            'Unlock account review',
+                          RequestPhase.closing => 'Closing private request',
+                          RequestPhase.blocked => 'Request access is blocked',
+                          _ => 'Review before you sign',
+                        }, style: Theme.of(context).textTheme.headlineSmall),
                         const SizedBox(height: 12),
-                        OutlinedButton(
-                          onPressed: controller.close,
-                          child: const Text('Cancel scan'),
+                        Text(
+                          controller.phase == RequestPhase.authenticating
+                              ? 'Confirm the native authentication prompt to open this account. This does not sign a transaction.'
+                              : 'Open a signing request in Vizor, then scan its QR here. Check the full recipient, amount and fee on this phone.',
                         ),
+                        const SizedBox(height: 24),
+                      ],
+                      if (controller.message case final message?) ...[
+                        const SizedBox(height: 16),
+                        Text(message, key: const ValueKey('request-message')),
+                      ],
+                      if (!hasResponse && !authorizing) ...[
+                        const SizedBox(height: 24),
+                        if (controller.busy)
+                          const Center(child: CircularProgressIndicator())
+                        else if (controller.canStart) ...[
+                          Text(
+                            'Request type',
+                            style: Theme.of(context).textTheme.labelLarge,
+                          ),
+                          const SizedBox(height: 8),
+                          HazeSurface(
+                            padding: EdgeInsets.zero,
+                            child: RadioGroup<ReviewScanProfile>(
+                              key: const ValueKey('request-profile-choice'),
+                              groupValue: controller.selectedProfile,
+                              onChanged: (profile) {
+                                if (profile != null) {
+                                  controller.selectProfile(profile);
+                                }
+                              },
+                              child: Column(
+                                children: [
+                                  for (final (profile, label) in const [
+                                    (
+                                      ReviewScanProfile.ordinary,
+                                      'One recipient',
+                                    ),
+                                    (
+                                      ReviewScanProfile.multipleRecipientV1,
+                                      'Multiple recipients',
+                                    ),
+                                    (
+                                      ReviewScanProfile
+                                          .independentTransactionBatchV1,
+                                      'Multiple transactions',
+                                    ),
+                                  ])
+                                    RadioListTile<ReviewScanProfile>(
+                                      value: profile,
+                                      title: Text(label),
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                            horizontal: 12,
+                                            vertical: 4,
+                                          ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ] else if (canDecide && largeText)
+                          _ReviewDecision(
+                            review: review,
+                            approvalBinding: _approvalBinding(id!, review),
+                            onApprove: () => _approveBound(id, review),
+                            showAction: false,
+                          ),
+                        if (controller.hasOwner &&
+                            controller.phase != RequestPhase.closing &&
+                            review == null) ...[
+                          const SizedBox(height: 12),
+                          OutlinedButton(
+                            onPressed: controller.close,
+                            child: const Text('Cancel scan'),
+                          ),
+                        ],
                       ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),
           ),
         ),
-        bottomNavigationBar: largeText
-            ? null
+        bottomNavigationBar:
+            !hasResponse &&
+                !authorizing &&
+                !controller.busy &&
+                (controller.canStart ||
+                    controller.phase == RequestPhase.handoff)
+            ? HazeActionDock(
+                key: const ValueKey('request-start-action-dock'),
+                child: FilledButton(
+                  onPressed: controller.phase == RequestPhase.handoff
+                      ? widget.onExit
+                      : controller.start,
+                  child: Text(
+                    controller.phase == RequestPhase.handoff
+                        ? 'Back to home'
+                        : 'Start scan',
+                  ),
+                ),
+              )
+            : canDecide && largeText
+            ? HazeActionDock(
+                key: ValueKey(
+                  ordinary
+                      ? 'ordinary-review-decision-dock'
+                      : 'expanded-review-decision-dock',
+                ),
+                child: HoldToApprove(
+                  binding: _approvalBinding(id!, review),
+                  onCompleted: () => _approveBound(id, review),
+                ),
+              )
             : canDecide
             ? _ReviewDecision(
                 review: review,
                 approvalBinding: _approvalBinding(id!, review),
                 onApprove: () => _approveBound(id, review),
                 safeArea: true,
+              )
+            : hasResponse && largeText
+            ? HazeActionDock(
+                key: ValueKey(
+                  ordinary
+                      ? 'ordinary-response-decision-dock'
+                      : 'expanded-response-decision-dock',
+                ),
+                child: FilledButton(
+                  onPressed: controller.acknowledgeResponse,
+                  child: const Text('Vizor scanned it'),
+                ),
               )
             : hasResponse
             ? _ResponseDecision(
@@ -439,12 +482,14 @@ class _ReviewDecision extends StatelessWidget {
     required this.approvalBinding,
     required this.onApprove,
     this.safeArea = false,
+    this.showAction = true,
   });
 
   final ReviewedOperation review;
   final String approvalBinding;
   final VoidCallback onApprove;
   final bool safeArea;
+  final bool showAction;
 
   @override
   Widget build(BuildContext context) {
@@ -483,8 +528,10 @@ class _ReviewDecision extends StatelessWidget {
             key: const ValueKey('ordinary-review-fee-summary'),
             style: Theme.of(context).textTheme.bodySmall,
           ),
-          const SizedBox(height: 14),
-          HoldToApprove(binding: approvalBinding, onCompleted: onApprove),
+          if (showAction) ...[
+            const SizedBox(height: 14),
+            HoldToApprove(binding: approvalBinding, onCompleted: onApprove),
+          ],
         ],
       ),
     );

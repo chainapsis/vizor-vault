@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/address_service.dart';
 import 'address_controller.dart';
+import 'action_dock.dart';
 import 'app_theme.dart';
 import 'design_tokens.dart';
 import 'qr_camera.dart';
@@ -28,8 +29,7 @@ class AddressScreen extends StatelessWidget {
       final result = controller.verification,
           handle = controller.scanHandle,
           id = controller.operationId;
-      final largeText = MediaQuery.textScalerOf(context).scale(14) >= 21;
-      final dockDecision = result != null && !largeText;
+      final dockDecision = result != null;
       return Scaffold(
         appBar: hazeAppBar(
           context,
@@ -91,10 +91,6 @@ class AddressScreen extends StatelessWidget {
                         icon: Icons.info_outline,
                         text: 'This check confirms local ownership only. It does not authenticate Vizor or check balances and confirmations.',
                       ),
-                      if (!dockDecision) ...[
-                        const SizedBox(height: 28),
-                        _AddressDecision(onExit: onExit),
-                      ],
                     ] else if (handle != null && id != null) ...[
                       Text(
                         'Scan the address in Vizor',
@@ -140,14 +136,7 @@ class AddressScreen extends StatelessWidget {
                       ),
                       const SizedBox(height: 28),
                       if (controller.busy)
-                        const Center(child: CircularProgressIndicator())
-                      else
-                        FilledButton(
-                          onPressed: controller.canStart
-                              ? controller.start
-                              : null,
-                          child: const Text('Scan address'),
-                        ),
+                        const Center(child: CircularProgressIndicator()),
                     ],
                     if (controller.message case final message?) ...[
                       const SizedBox(height: 24),
@@ -168,6 +157,14 @@ class AddressScreen extends StatelessWidget {
         ),
         bottomNavigationBar: dockDecision
             ? _AddressDecisionDock(onExit: onExit)
+            : result == null && handle == null && !controller.busy
+            ? HazeActionDock(
+                key: const ValueKey('address-start-action-dock'),
+                child: FilledButton(
+                  onPressed: controller.canStart ? controller.start : null,
+                  child: const Text('Scan address'),
+                ),
+              )
             : null,
       );
     },
@@ -190,25 +187,9 @@ class _AddressDecisionDock extends StatelessWidget {
   final Future<void> Function() onExit;
 
   @override
-  Widget build(BuildContext context) => Material(
+  Widget build(BuildContext context) => HazeActionDock(
     key: const ValueKey('address-result-decision-dock'),
-    color: Theme.of(context).scaffoldBackgroundColor,
-    child: SafeArea(
-      top: false,
-      child: Center(
-        heightFactor: 1,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: HazeSizing.contentWidth),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-            child: SizedBox(
-              width: double.infinity,
-              child: _AddressDecision(onExit: onExit),
-            ),
-          ),
-        ),
-      ),
-    ),
+    child: _AddressDecision(onExit: onExit),
   );
 }
 

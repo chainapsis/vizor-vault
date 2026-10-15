@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'app_controller.dart';
+import 'action_dock.dart';
 import 'design_tokens.dart';
 import 'app_theme.dart';
 import 'scroll_affordance.dart';
@@ -64,13 +65,7 @@ class PhraseScreen extends StatelessWidget {
                       ? null
                       : (value) => controller.acknowledgePhrase(value ?? false),
                 ),
-                const SizedBox(height: 16),
-                FilledButton(
-                  onPressed: controller.busy || !controller.phraseAcknowledged
-                      ? null
-                      : controller.launchPhraseView,
-                  child: const Text('Authenticate to view words'),
-                ),
+
                 const SizedBox(height: 16),
                 if (controller.phraseBusy)
                   const Text('Finish viewing on this phone before continuing.'),
@@ -80,6 +75,15 @@ class PhraseScreen extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    ),
+    bottomNavigationBar: HazeActionDock(
+      key: const ValueKey('phrase-primary-action-dock'),
+      child: FilledButton(
+        onPressed: controller.busy || !controller.phraseAcknowledged
+            ? null
+            : controller.launchPhraseView,
+        child: const Text('Authenticate to view words'),
       ),
     ),
   );

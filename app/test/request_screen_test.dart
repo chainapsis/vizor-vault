@@ -38,6 +38,7 @@ void main() {
     (const Size(390, 844), 1.0, Brightness.dark, false),
     (const Size(320, 740), 1.6, Brightness.dark, false),
     (const Size(320, 740), 2.0, Brightness.dark, false),
+    (const Size(320, 568), 2.0, Brightness.light, false),
     (const Size(390, 844), 1.0, Brightness.light, true),
   ]) {
     testWidgets(
@@ -122,7 +123,10 @@ void main() {
         final recipientSummary = tester.widget<Semantics>(
           find.byKey(const ValueKey('value-flow-recipient-summary-0')),
         );
-        expect(recipientSummary.properties.label, 'To recipient, 0.00200000 ZEC');
+        expect(
+          recipientSummary.properties.label,
+          'To recipient, 0.00200000 ZEC',
+        );
         expect(
           tester
               .widget<Text>(
@@ -131,8 +135,14 @@ void main() {
               .data,
           '0.00200000',
         );
-        expect(find.text('From Account 0', skipOffstage: false), findsOneWidget);
-        expect(find.text('Selected input', skipOffstage: false), findsOneWidget);
+        expect(
+          find.text('From Account 0', skipOffstage: false),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Selected input', skipOffstage: false),
+          findsOneWidget,
+        );
         expect(
           find.text('Input pool · Ironwood', skipOffstage: false),
           findsOneWidget,
@@ -143,7 +153,10 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('Network fee', skipOffstage: false), findsOneWidget);
-        expect(find.text('Change retained', skipOffstage: false), findsOneWidget);
+        expect(
+          find.text('Change retained', skipOffstage: false),
+          findsOneWidget,
+        );
         expect(
           find.text('Change output · Ironwood', skipOffstage: false),
           findsOneWidget,
@@ -162,25 +175,21 @@ void main() {
           find.text('Includes 0.00010000 ZEC network fee', skipOffstage: false),
           scale == 1.0 ? findsOneWidget : findsNothing,
         );
-        expect(
-          find.text('Hold to sign').hitTestable(),
-          scale == 1.0 ? findsOneWidget : findsNothing,
-        );
+        expect(find.text('Hold to sign').hitTestable(), findsOneWidget);
         expect(
           find.byKey(
-            ValueKey(
-              scale == 1.0
-                  ? 'ordinary-review-decision-dock'
-                  : 'ordinary-review-decision-flow',
-            ),
+            const ValueKey('ordinary-review-decision-dock'),
             skipOffstage: false,
           ),
-          scale == 1.0 ? findsOneWidget : findsNothing,
+          findsOneWidget,
         );
         expect(tester.takeException(), isNull);
         final reviewScroll = Scrollable.of(
           tester.element(
-            find.byKey(const ValueKey('value-flow-source'), skipOffstage: false),
+            find.byKey(
+              const ValueKey('value-flow-source'),
+              skipOffstage: false,
+            ),
           ),
         ).position;
         expect(
@@ -212,16 +221,16 @@ void main() {
         );
         await tester.scrollUntilVisible(address, 200);
         expect(address, findsOneWidget);
-        final memo = find.byKey(
-          const ValueKey('value-flow-recipient-memo-0'),
-        );
+        final memo = find.byKey(const ValueKey('value-flow-recipient-memo-0'));
         await Scrollable.ensureVisible(
           tester.element(memo),
           alignment: 0.5,
           duration: Duration.zero,
         );
         await tester.pump();
-        await tester.tap(find.descendant(of: memo, matching: find.text('Memo')));
+        await tester.tap(
+          find.descendant(of: memo, matching: find.text('Memo')),
+        );
         await tester.pumpAndSettle();
         expect(
           find.text('Seal G1 synthetic external memo', skipOffstage: false),
@@ -267,7 +276,10 @@ void main() {
         ).handle;
         cameraResult!(requestReviewFixture(signedHandle));
         await tester.pumpAndSettle();
-        await tester.scrollUntilVisible(find.text('Hold to sign'), 220);
+        await tester.scrollUntilVisible(
+          find.text('Total leaving Account 0'),
+          220,
+        );
         expect(find.text('Total leaving Account 0'), findsOneWidget);
         expect(find.text('Discard request'), findsNothing);
         await tester.ensureVisible(find.text('Hold to sign'));
@@ -307,18 +319,32 @@ void main() {
         expect(service.approvals, [signedId]);
         expect(find.text('Signed response'), findsOneWidget);
         expect(find.byType(QrFramePlayer), findsOneWidget);
-        expect(
-          tester.getTopLeft(find.byType(QrFramePlayer)).dy,
-          lessThan(
-            tester
-                .getTopLeft(
-                  find.text(
-                    'Scan with Vizor. Keep this screen open until Vizor has received every part.',
-                  ),
-                )
-                .dy,
+        final qrPlate = find.descendant(
+          of: find.byType(QrFramePlayer),
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is CustomPaint && widget.painter is QrMatrixPainter,
           ),
         );
+        final qrRect = tester.getRect(qrPlate);
+        final qrViewport = tester.getRect(
+          find.ancestor(of: qrPlate, matching: find.byType(Scrollable)).first,
+        );
+        expect(qrRect.width, qrRect.height);
+        expect(qrRect.top, greaterThanOrEqualTo(qrViewport.top));
+        expect(qrRect.bottom, lessThanOrEqualTo(qrViewport.bottom));
+        final responseInstruction = find.text(
+          'Scan with Vizor. Keep this screen open until Vizor has received every part.',
+        );
+        if (responseInstruction.evaluate().isNotEmpty) {
+          expect(
+            tester.getTopLeft(qrPlate).dy,
+            lessThan(tester.getTopLeft(responseInstruction).dy),
+          );
+        } else {
+          await tester.scrollUntilVisible(responseInstruction, 180);
+          expect(responseInstruction.hitTestable(), findsOneWidget);
+        }
         expect(
           scale == 1.0
               ? find.text('Vizor scanned it').hitTestable()
@@ -327,19 +353,12 @@ void main() {
         );
         expect(
           find.byKey(
-            ValueKey(
-              scale == 1.0
-                  ? 'ordinary-response-decision-dock'
-                  : 'ordinary-response-decision-flow',
-            ),
+            const ValueKey('ordinary-response-decision-dock'),
             skipOffstage: false,
           ),
           findsOneWidget,
         );
-        await Scrollable.ensureVisible(
-          tester.element(find.byType(QrFramePlayer)),
-          alignment: .3,
-        );
+        await Scrollable.ensureVisible(tester.element(qrPlate), alignment: .3);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         await tester.runAsync(() async {

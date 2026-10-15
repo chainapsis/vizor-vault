@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'app_controller.dart';
+import 'action_dock.dart';
 import 'design_tokens.dart';
 import 'app_theme.dart';
 import 'scroll_affordance.dart';
@@ -58,13 +59,7 @@ class RetirementScreen extends StatelessWidget {
                     'The final confirmation appears in native controls on this phone. Only this phone’s copy is removed. Any other copies are unchanged.',
                   ),
                 ),
-                const SizedBox(height: 28),
-                FilledButton(
-                  onPressed: controller.canLaunchRetirement
-                      ? controller.launchRetirement
-                      : null,
-                  child: const Text('Review removal on this phone'),
-                ),
+
                 const SizedBox(height: 16),
                 if (controller.retirementBusy) ...[
                   const LinearProgressIndicator(),
@@ -77,13 +72,7 @@ class RetirementScreen extends StatelessWidget {
                   const SizedBox(height: 16),
                   Semantics(liveRegion: true, child: Text(message)),
                 ],
-                if (controller.canCheckRetirement) ...[
-                  const SizedBox(height: 16),
-                  OutlinedButton(
-                    onPressed: controller.checkRetirementAgain,
-                    child: const Text('Check removal again'),
-                  ),
-                ],
+
                 const SizedBox(height: 16),
                 TextButton(
                   onPressed: controller.closeRetirement,
@@ -96,6 +85,21 @@ class RetirementScreen extends StatelessWidget {
               ],
             ),
           ),
+        ),
+      ),
+    ),
+    bottomNavigationBar: HazeActionDock(
+      key: const ValueKey('retirement-primary-action-dock'),
+      child: FilledButton(
+        onPressed: controller.canCheckRetirement
+            ? controller.checkRetirementAgain
+            : controller.canLaunchRetirement
+            ? controller.launchRetirement
+            : null,
+        child: Text(
+          controller.canCheckRetirement
+              ? 'Check removal again'
+              : 'Review removal on this phone',
         ),
       ),
     ),

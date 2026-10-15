@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../data/capability.dart';
 import '../data/recovery_service.dart';
 import 'account_screen.dart';
+import 'action_dock.dart';
 import 'address_screen.dart';
 import 'app_controller.dart';
 import 'app_theme.dart';
@@ -176,22 +177,7 @@ class StorageScreen extends StatelessWidget {
                     const CircularProgressIndicator()
                   else ...[
                     if (problem.canInspect)
-                      FilledButton(
-                        onPressed: controller.busy
-                            ? null
-                            : controller.refreshInventory,
-                        child: const Text('Inspect storage again'),
-                      ),
-                    const SizedBox(height: 12),
-                    if (problem.canInspect)
                       OutlinedButton(
-                        onPressed: controller.canOpenRecoveryGuide
-                            ? controller.openRecoveryGuide
-                            : null,
-                        child: const Text('Review recovery steps'),
-                      )
-                    else
-                      FilledButton(
                         onPressed: controller.canOpenRecoveryGuide
                             ? controller.openRecoveryGuide
                             : null,
@@ -211,6 +197,24 @@ class StorageScreen extends StatelessWidget {
           ),
         ),
       ),
+      bottomNavigationBar: loading
+          ? null
+          : HazeActionDock(
+              key: const ValueKey('storage-primary-action-dock'),
+              child: problem.canInspect
+                  ? FilledButton(
+                      onPressed: controller.busy
+                          ? null
+                          : controller.refreshInventory,
+                      child: const Text('Inspect storage again'),
+                    )
+                  : FilledButton(
+                      onPressed: controller.canOpenRecoveryGuide
+                          ? controller.openRecoveryGuide
+                          : null,
+                      child: const Text('Review recovery steps'),
+                    ),
+            ),
     );
   }
 }
@@ -299,14 +303,16 @@ class _PreparationScreenState extends State<PreparationScreen> {
                     checked: value ?? false,
                   ),
                 ),
-              const SizedBox(height: 20),
-              FilledButton(
-                onPressed: _submit,
-                child: const Text('Check device protection'),
-              ),
             ],
           ),
         ),
+      ),
+    ),
+    bottomNavigationBar: HazeActionDock(
+      key: const ValueKey('preparation-primary-action-dock'),
+      child: FilledButton(
+        onPressed: _submit,
+        child: const Text('Check device protection'),
       ),
     ),
   );
@@ -373,27 +379,6 @@ class ProtectionScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 12),
                 ],
-                if (capability == null)
-                  FilledButton(
-                    onPressed: controller.busy
-                        ? null
-                        : controller.runCapabilityProbe,
-                    child: controller.busy
-                        ? const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              SizedBox.square(
-                                dimension: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              ),
-                              SizedBox(width: 12),
-                              Text('Inspect protection'),
-                            ],
-                          )
-                        : const Text('Inspect protection'),
-                  ),
                 if (capability != null) ...[
                   TextButton.icon(
                     onPressed: controller.busy
@@ -403,12 +388,13 @@ class ProtectionScreen extends StatelessWidget {
                     label: const Text('Check again'),
                   ),
                   const SizedBox(height: 12),
-                  OutlinedButton(
-                    onPressed: controller.busy
-                        ? null
-                        : controller.openLimitedShell,
-                    child: const Text('Open limited preview'),
-                  ),
+                  if (controller.recoveryProfiles.isNotEmpty)
+                    OutlinedButton(
+                      onPressed: controller.busy
+                          ? null
+                          : controller.openLimitedShell,
+                      child: const Text('Open limited preview'),
+                    ),
                   const SizedBox(height: 10),
                   Text(
                     'The preview contains no active vault and cannot sign.',
@@ -421,6 +407,43 @@ class ProtectionScreen extends StatelessWidget {
             ),
           ),
         ),
+      ),
+      bottomNavigationBar: HazeActionDock(
+        key: const ValueKey('protection-primary-action-dock'),
+        child: capability == null
+            ? FilledButton(
+                onPressed: controller.busy
+                    ? null
+                    : controller.runCapabilityProbe,
+                child: controller.busy
+                    ? const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox.square(
+                            dimension: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                          SizedBox(width: 12),
+                          Flexible(child: Text('Inspect protection')),
+                        ],
+                      )
+                    : const Text('Inspect protection'),
+              )
+            : controller.recoveryProfiles.isNotEmpty
+            ? FilledButton(
+                onPressed: controller.canAttemptRecovery
+                    ? () => controller.launchRecovery(setupMode)
+                    : null,
+                child: Text(
+                  setupMode == RecoveryMode.create
+                      ? 'Create wallet'
+                      : 'Restore wallet',
+                ),
+              )
+            : FilledButton(
+                onPressed: controller.busy ? null : controller.openLimitedShell,
+                child: const Text('Open limited preview'),
+              ),
       ),
     );
   }
@@ -460,15 +483,6 @@ class _RecoveryControls extends StatelessWidget {
             ?.copyWith(color: context.secondaryText),
       ),
       const SizedBox(height: 20),
-      FilledButton(
-        onPressed: controller.canAttemptRecovery
-            ? () => controller.launchRecovery(setupMode)
-            : null,
-        child: Text(
-          setupMode == RecoveryMode.create ? 'Create wallet' : 'Restore wallet',
-        ),
-      ),
-      const SizedBox(height: 10),
       TextButton(
         onPressed: controller.canAttemptRecovery
             ? () => controller.launchRecovery(
@@ -532,6 +546,21 @@ class MainShell extends StatelessWidget {
           children: sections,
         ),
       ),
+      bottomNavigationBar: controller.section == AppSection.home
+          ? HazeActionDock(
+              key: const ValueKey('home-primary-action-dock'),
+              child: FilledButton(
+                onPressed: controller.busy
+                    ? null
+                    : controller.hasLockedVault
+                    ? controller.openRequestReview
+                    : controller.goBack,
+                child: Text(
+                  controller.hasLockedVault ? 'Scan request' : 'Set up a vault',
+                ),
+              ),
+            )
+          : null,
     );
   }
 }
@@ -593,13 +622,6 @@ class HomeScreen extends StatelessWidget {
                           'Scan a payment request from Vizor.',
                           style: Theme.of(context).textTheme.bodyLarge,
                         ),
-                        const SizedBox(height: 24),
-                        FilledButton(
-                          onPressed: controller.busy
-                              ? null
-                              : controller.openRequestReview,
-                          child: const Text('Scan request'),
-                        ),
                       ],
                     ),
                   ),
@@ -633,11 +655,6 @@ class HomeScreen extends StatelessWidget {
                     icon: Icons.key_outlined,
                     title: 'Set up your signer.',
                     description: 'Create a new recovery phrase or restore your paper backup using protected native screens.',
-                  ),
-                  const SizedBox(height: 24),
-                  FilledButton(
-                    onPressed: controller.busy ? null : controller.goBack,
-                    child: const Text('Set up a vault'),
                   ),
                 ],
               ],
