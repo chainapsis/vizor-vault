@@ -10,6 +10,7 @@ import 'package:haze/data/recovery_service.dart';
 import 'package:haze/data/vault_service.dart';
 import 'package:haze/main.dart';
 import 'package:haze/ui/action_dock.dart';
+import 'package:haze/ui/haze_components.dart';
 import 'package:haze/ui/qr_frame_player.dart';
 import 'package:haze/ui/haze_controller.dart';
 
@@ -188,8 +189,54 @@ void main() {
         expect(qrRect.width, qrRect.height);
         expect(qrRect.top, greaterThanOrEqualTo(qrViewport.top));
         expect(qrRect.bottom, lessThanOrEqualTo(qrViewport.bottom));
+        final bar = find.byKey(const ValueKey('qr-frame-controls'));
+        await tester.ensureVisible(bar);
+        await tester.pumpAndSettle();
+        final plateRect = tester.getRect(qrPlate);
+        final barRect = tester.getRect(bar);
+        expect(plateRect.size, qrRect.size);
+        expect(barRect.width, closeTo(plateRect.width, 1));
+        expect(barRect.left, closeTo(plateRect.left, 1));
+        expect(barRect.top, greaterThanOrEqualTo(plateRect.bottom));
+        expect(
+          find.textContaining(RegExp(r'^Part [12] of 2$')),
+          findsOneWidget,
+        );
+        for (final key in ['qr-frame-play-pause', 'qr-frame-next']) {
+          final button = tester.getRect(find.byKey(ValueKey(key)));
+          expect(button.width, greaterThanOrEqualTo(48), reason: key);
+          expect(button.height, greaterThanOrEqualTo(48), reason: key);
+          expect(button.overlaps(plateRect), isFalse, reason: key);
+        }
+        // Rendered order below the plate: control bar, direction label,
+        // heading. Off-viewport list children keep valid layout rects.
+        final direction = find.byType(HazeDirectionLabel, skipOffstage: false);
+        final heading = find.text(
+          'Scan with your wallet app',
+          skipOffstage: false,
+        );
+        expect(direction, findsOneWidget);
+        expect(
+          tester.widget<HazeDirectionLabel>(direction).direction,
+          HazeDirection.toWalletApp,
+        );
+        final directionRect = tester.getRect(direction);
+        expect(directionRect.overlaps(plateRect), isFalse);
+        expect(directionRect.top, greaterThanOrEqualTo(barRect.bottom));
+        expect(
+          directionRect.bottom,
+          lessThanOrEqualTo(tester.getRect(heading).top),
+        );
+        await tester.ensureVisible(direction);
+        await tester.pumpAndSettle();
+        expect(find.bySemanticsLabel('To your wallet app'), findsOneWidget);
+        await tester.drag(find.byType(ListView), const Offset(0, 1000));
+        await tester.pumpAndSettle();
         await _captureScreen(tester, captureKey, 'account-display-$suffix');
-        await tester.scrollUntilVisible(find.text('Scan with your wallet app'), 150);
+        await tester.scrollUntilVisible(
+          find.text('Scan with your wallet app'),
+          150,
+        );
         expect(find.text('Scan with your wallet app'), findsOneWidget);
         await tester.scrollUntilVisible(
           find.textContaining('cannot determine the wallet birthday'),
@@ -200,15 +247,17 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('Viewing key · shielded account'), findsNothing);
-        await tester.scrollUntilVisible(find.text('Next frame'), -150);
+        await tester.scrollUntilVisible(find.text('Next'), -150);
+        // Lay out the final ensureVisible jump before reading the bar.
+        await tester.pump();
         final previousFrame = tester
-            .widget<Text>(find.textContaining(RegExp(r'^Frame [12] of 2$')))
+            .widget<Text>(find.textContaining(RegExp(r'^Part [12] of 2$')))
             .data;
-        await tester.tap(find.text('Next frame'));
+        await tester.tap(find.text('Next'));
         await tester.pump();
         expect(
           tester
-              .widget<Text>(find.textContaining(RegExp(r'^Frame [12] of 2$')))
+              .widget<Text>(find.textContaining(RegExp(r'^Part [12] of 2$')))
               .data,
           isNot(previousFrame),
         );

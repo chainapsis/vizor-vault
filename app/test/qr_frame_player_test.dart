@@ -1,72 +1,227 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:haze/data/qr_frame.dart';
+import 'package:haze/ui/app_theme.dart';
 import 'package:haze/ui/qr_frame_player.dart';
 
+import 'support/design_capture.dart';
+
+List<QrFrame> _frames(int count) => List.generate(
+  count,
+  (_) => QrFrame.fromNative({'size': 21, 'modules': '0' * (21 * 21)}),
+);
+
+Widget _host(List<QrFrame> frames, {double maxWidth = 300, double scale = 1}) =>
+    MaterialApp(
+      theme: buildAppTheme(Brightness.light),
+      home: MediaQuery.withClampedTextScaling(
+        minScaleFactor: scale,
+        maxScaleFactor: scale,
+        child: Scaffold(
+          body: ListView(
+            children: [
+              Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: maxWidth),
+                  child: QrFramePlayer(
+                    frames: frames,
+                    isClosed: () => false,
+                    label: 'Signed response QR',
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+final _plate = find.byWidgetPredicate(
+  (widget) => widget is CustomPaint && widget.painter is QrMatrixPainter,
+);
+final _bar = find.byKey(const ValueKey('qr-frame-controls'));
+final _playPause = find.byKey(const ValueKey('qr-frame-play-pause'));
+final _next = find.byKey(const ValueKey('qr-frame-next'));
+
+void _expectBarUnderPlate(WidgetTester tester, {required double side}) {
+  final plate = tester.getRect(_plate);
+  final bar = tester.getRect(_bar);
+  expect(plate.width, side);
+  expect(plate.height, side);
+  expect(bar.width, closeTo(plate.width, 1));
+  expect(bar.left, closeTo(plate.left, 1));
+  expect(bar.top, greaterThanOrEqualTo(plate.bottom));
+  expect(bar.overlaps(plate), isFalse);
+  for (final button in [_playPause, _next]) {
+    final rect = tester.getRect(button);
+    expect(rect.width, greaterThanOrEqualTo(48));
+    expect(rect.height, greaterThanOrEqualTo(48));
+    expect(rect.overlaps(plate), isFalse);
+    expect(rect.left, greaterThanOrEqualTo(bar.left));
+    expect(rect.right, lessThanOrEqualTo(bar.right));
+    expect(rect.bottom, lessThanOrEqualTo(bar.bottom));
+  }
+}
+
 void main() {
+  setUpAll(loadCaptureFonts);
   testWidgets(
     'animated QR image keeps an exact frame label separate from text',
     (tester) async {
       final semantics = tester.ensureSemantics();
-      final frames = List.generate(
-        3,
-        (_) => QrFrame.fromNative({'size': 21, 'modules': '0' * (21 * 21)}),
-      );
+      final frames = _frames(3);
       addTearDown(() {
         for (final frame in frames) {
           frame.close();
         }
       });
       try {
-        await tester.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
-              body: ListView(
-                children: [
-                  Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 300),
-                      child: QrFramePlayer(
-                        frames: frames,
-                        isClosed: () => false,
-                        label: 'Signed response QR',
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
+        await tester.pumpWidget(_host(frames));
 
         void expectPosition(int index) {
           final label =
               'Signed response QR frame $index of 3. Scan with your wallet app.';
           expect(find.bySemanticsLabel(label), findsOneWidget);
-          expect(find.bySemanticsLabel('Frame $index of 3'), findsOneWidget);
+          expect(find.bySemanticsLabel('Part $index of 3'), findsOneWidget);
           final image = tester.getSemantics(find.bySemanticsLabel(label));
           final counter = tester.getSemantics(
-            find.bySemanticsLabel('Frame $index of 3'),
+            find.bySemanticsLabel('Part $index of 3'),
           );
           expect(image.label, label);
-          expect(counter.label, 'Frame $index of 3');
+          expect(counter.label, 'Part $index of 3');
           expect(image.id, isNot(counter.id));
         }
 
         expectPosition(1);
+        expect(find.bySemanticsLabel('Pause QR'), findsOneWidget);
+        expect(find.bySemanticsLabel('Next frame'), findsOneWidget);
         await tester.pump(const Duration(milliseconds: 500));
         expectPosition(2);
-        await tester.tap(find.text('Pause QR'));
+        await tester.tap(find.text('Pause'));
         await tester.pump();
+        expect(find.text('Play'), findsOneWidget);
+        expect(find.bySemanticsLabel('Play QR'), findsOneWidget);
         await tester.pump(const Duration(seconds: 1));
         expectPosition(2);
-        await tester.tap(find.text('Next frame'));
+        await tester.tap(find.text('Next'));
         await tester.pump();
         expectPosition(3);
+        await tester.tap(find.text('Play'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expectPosition(1);
         await tester.pumpWidget(const SizedBox.shrink());
       } finally {
         semantics.dispose();
       }
     },
   );
+
+  for (final (name, maxWidth, scale) in const [
+    ('ordinary text', 300.0, 1.0),
+    ('ordinary text on a 320 phone', 280.0, 1.0),
+    ('a wide body', 600.0, 1.0),
+    ('large text in a narrow body', 272.0, 2.0),
+  ]) {
+    testWidgets('control bar matches the QR plate width with $name', (
+      tester,
+    ) async {
+      final frames = _frames(2);
+      addTearDown(() {
+        for (final frame in frames) {
+          frame.close();
+        }
+      });
+      await tester.pumpWidget(_host(frames, maxWidth: maxWidth, scale: scale));
+      expect(tester.takeException(), isNull);
+      final side = maxWidth < 360 ? maxWidth : 360.0;
+      _expectBarUnderPlate(tester, side: side);
+      expect(find.text('Part 1 of 2'), findsOneWidget);
+      expect(
+        find.descendant(of: _bar, matching: find.byIcon(Icons.pause)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: _bar, matching: find.byIcon(Icons.skip_next)),
+        findsOneWidget,
+      );
+      if (scale == 1) {
+        // Part text, Pause and Next share one row.
+        final text = tester.getRect(find.text('Part 1 of 2'));
+        expect(text.center.dy, closeTo(tester.getRect(_next).center.dy, 1));
+        expect(text.right, lessThan(tester.getRect(_playPause).left));
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('many parts add no per-part marks to the control bar', (
+    tester,
+  ) async {
+    int barElements(List<QrFrame> frames) => find
+        .descendant(of: _bar, matching: find.byWidgetPredicate((_) => true))
+        .evaluate()
+        .length;
+    final few = _frames(2);
+    final many = _frames(40);
+    addTearDown(() {
+      for (final frame in [...few, ...many]) {
+        frame.close();
+      }
+    });
+    await tester.pumpWidget(_host(few));
+    final fewCount = barElements(few);
+    final fewHeight = tester.getSize(_bar).height;
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(_host(many));
+    expect(find.text('Part 1 of 40'), findsOneWidget);
+    expect(barElements(many), fewCount);
+    expect(tester.getSize(_bar).height, fewHeight);
+    _expectBarUnderPlate(tester, side: 300);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('single-frame QR shows no player controls', (tester) async {
+    final frames = _frames(1);
+    addTearDown(frames.single.close);
+    await tester.pumpWidget(_host(frames));
+    expect(_plate, findsOneWidget);
+    expect(_bar, findsNothing);
+    expect(find.textContaining('Part '), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('keyboard focus draws a visible ring outside the button', (
+    tester,
+  ) async {
+    final frames = _frames(2);
+    addTearDown(() {
+      for (final frame in frames) {
+        frame.close();
+      }
+    });
+    FocusManager.instance.highlightStrategy =
+        FocusHighlightStrategy.alwaysTraditional;
+    addTearDown(
+      () => FocusManager.instance.highlightStrategy =
+          FocusHighlightStrategy.automatic,
+    );
+    await tester.pumpWidget(_host(frames));
+    BorderSide sideOf(Finder button) {
+      final material = tester.widget<Material>(
+        find.descendant(of: button, matching: find.byType(Material)).first,
+      );
+      return (material.shape! as OutlinedBorder).side;
+    }
+
+    expect(sideOf(_playPause), BorderSide.none);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    final ring = sideOf(_playPause);
+    expect(ring.width, 2);
+    expect(ring.strokeAlign, BorderSide.strokeAlignOutside);
+    expect(sideOf(_next), BorderSide.none);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
