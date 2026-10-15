@@ -49,8 +49,6 @@ Future<void> loadCaptureFonts() async {
     ..addFont(rootBundle.load('assets/fonts/Geist-Bold.ttf'));
   final geistMono = FontLoader('Geist Mono')
     ..addFont(rootBundle.load('assets/fonts/GeistMono-Regular.ttf'));
-  final youngSerif = FontLoader('Young Serif')
-    ..addFont(rootBundle.load('assets/fonts/YoungSerif-Regular.ttf'));
   final newsreader = FontLoader('Newsreader')
     ..addFont(rootBundle.load('assets/fonts/Newsreader72pt-Regular.ttf'));
   final materialIcons = FontLoader('MaterialIcons')
@@ -58,7 +56,6 @@ Future<void> loadCaptureFonts() async {
   await Future.wait([
     geist.load(),
     geistMono.load(),
-    youngSerif.load(),
     newsreader.load(),
     materialIcons.load(),
   ]);
