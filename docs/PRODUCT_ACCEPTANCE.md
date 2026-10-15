@@ -27,7 +27,7 @@ This specification defines observable acceptance requirements for the Android/iO
 | Ordinary app signing software E2E | Ordinary software vertical verified with synthetic custody | Both actual app lanes drive restoration, review, deliberate approval, fresh synthetic authentication, native signing, response QR and cleanup/handoff. Broader fault/profile/restart/rotation/private-companion acceptance remains incomplete |
 | Expanded two-app software E2E | Multiple-recipient and independent-batch verticals verified at their recorded revisions | Actual QR pixels, fresh native signatures, immutable-request and signed/proven checkpoint verification, one submission per transaction, native history adoption and complete ACK/cleanup. Synthetic custody, injected camera input, Debug artifacts and loopback RPC; physical and release acceptance remain unverified |
 | Android emulator and iOS simulator signing acceptance | Ordinary synthetic software flow verified on both | Fresh app/test/installed-artifact evidence and independent response-pixel verification; real OS custody, camera sensor exchange and physical signing acceptance remain unverified |
-| Security and privacy audit status | Complete PoC source scan recorded at `31ab7d5`, with artifact-inspection remediation; closure pending | Ten source surfaces have complete coverage and no deferred surface. The single medium Android artifact-inspection finding has a separately reviewed correction. This does not extend source coverage to later patches or the private companion; complete companion, runtime, final-artifact, release and physical acceptance remain separate requirements |
+| Security and privacy audit status | Separate complete source scans recorded at PoC `31ab7d5` and companion `352db2f5`; full product closure pending | PoC coverage completes ten surfaces with no deferred surface; its single medium Android artifact-inspection finding has a separately reviewed correction. Companion coverage completes eight surfaces with no deferred surface or reportable finding. Neither scan covers later source changes, runtime, final-artifact, release or physical acceptance |
 | Supported-device, offline distribution and update continuity | Unverified | Development APK and unsigned iOS artifact are build evidence only |
 
 Acceptance is recorded separately for Android and iOS. Shared code or a pass on one platform does not complete the other platform. Reports identify the exact source revision, build/profile, device model, OS/security patch, commands and observed result. Software-only evidence must be labeled accordingly.
@@ -259,6 +259,16 @@ subsequent correction binds every check to the same private APK copy and rejects
 source/snapshot changes. Fourteen host regressions, ten existing build-hardening
 cases and independent full-CLI failure/path probes pass. Mocked checks do not
 establish actual release certificates or signed distribution.
+
+The separate full-source companion review at
+`352db2f5af1e4f407262d190751bcf6266eeaa1f` is complete across eight security
+surfaces, with no deferred surface or reportable finding. It covers original-PCZT
+binding, bounded QR/CBOR, native authority, account import/storage, durable
+submission/replay/ACK, lifecycle, logging and production/test separation in their
+reachable source context. It excludes runtime behavior, physical camera and
+authentication, separate offline-signer platform custody, installation/update,
+signed distribution and named-chain acceptance. This fixed-revision result does
+not cover subsequent implementation or naming changes.
 
 ## Supported transaction and trust contract
 
