@@ -13,12 +13,14 @@ use pczt::{
     orchard::EncCiphertext,
     roles::{signer::Signer, verifier::Verifier},
 };
-use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeSet;
 use thiserror::Error;
 use zcash_keys::address::Address as ZcashAddress;
 use zcash_note_encryption::{Domain, try_output_recovery_with_pkd_esk};
+use zcash_primitives::transaction::fees::zip317::{
+    GRACE_ACTIONS, MARGINAL_FEE, P2PKH_STANDARD_OUTPUT_SIZE,
+};
 use zcash_protocol::{
     consensus::BranchId,
     constants::{V5_TX_VERSION, V5_VERSION_GROUP_ID, V6_TX_VERSION, V6_VERSION_GROUP_ID},
@@ -42,6 +44,11 @@ pub const PROVISIONAL_MAX_SIGNER_PCZT_BYTES: usize = 64 * 1024;
 pub const PROVISIONAL_MAX_ACTIONS_PER_POOL: usize = 64;
 pub const PROVISIONAL_MAX_TOTAL_ACTIONS: usize = 128;
 pub const PROVISIONAL_MAX_REQUIRED_SIGNATURES: usize = 64;
+pub const PROVISIONAL_MAX_REVIEW_ITEMS: usize = 128;
+pub const PROVISIONAL_MAX_REVIEW_CBOR_BYTES: usize = 64 * 1024;
+// The pinned producer emits the standard ZIP-317 fee exactly. Widen this only
+// with a versioned producer policy and fixtures proving the intended padding.
+pub const PROVISIONAL_MAX_FEE_OVERPAY_ZAT: u64 = 0;
 /// Host-side proof/finalization budget. It is intentionally separate from the compact
 /// signer PCZT budget: frozen valid proven PCZTs are already larger than 64 KiB.
 /// This is a conservative PoC allocation guard, not a measured phone capability.
@@ -80,6 +87,10 @@ pub struct SpendPolicyV2 {
     pub max_actions_per_pool: usize,
     pub max_total_actions: usize,
     pub max_required_signatures: usize,
+    pub max_review_items: usize,
+    pub max_review_cbor_bytes: usize,
+    pub max_fee_overpay_zat: u64,
+    allow_dependent: bool,
 }
 
 impl SpendPolicyV2 {
@@ -91,7 +102,20 @@ impl SpendPolicyV2 {
             max_actions_per_pool: PROVISIONAL_MAX_ACTIONS_PER_POOL,
             max_total_actions: PROVISIONAL_MAX_TOTAL_ACTIONS,
             max_required_signatures: PROVISIONAL_MAX_REQUIRED_SIGNATURES,
+            max_review_items: PROVISIONAL_MAX_REVIEW_ITEMS,
+            max_review_cbor_bytes: PROVISIONAL_MAX_REVIEW_CBOR_BYTES,
+            // The pinned Vizor producer uses the standard rule exactly. The
+            // reviewed bound remains explicit even though this version is zero.
+            max_fee_overpay_zat: 0,
+            allow_dependent: false,
         }
+    }
+
+    #[cfg(any(test, feature = "test-authorization"))]
+    #[allow(dead_code)] // Used by unit tests; never available without the test feature.
+    fn with_test_dependent_authority(mut self) -> Self {
+        self.allow_dependent = true;
+        self
     }
 
     fn validate(self) -> Result<(), SpendError> {
@@ -113,6 +137,17 @@ impl SpendPolicyV2 {
         {
             return Err(SpendError::InvalidPolicy("max_required_signatures"));
         }
+        if self.max_review_items == 0 || self.max_review_items > PROVISIONAL_MAX_REVIEW_ITEMS {
+            return Err(SpendError::InvalidPolicy("max_review_items"));
+        }
+        if self.max_review_cbor_bytes == 0
+            || self.max_review_cbor_bytes > PROVISIONAL_MAX_REVIEW_CBOR_BYTES
+        {
+            return Err(SpendError::InvalidPolicy("max_review_cbor_bytes"));
+        }
+        if self.max_fee_overpay_zat > PROVISIONAL_MAX_FEE_OVERPAY_ZAT {
+            return Err(SpendError::InvalidPolicy("max_fee_overpay_zat"));
+        }
         if self.consensus_branch_id != u32::from(BranchId::Nu6_3) {
             return Err(SpendError::UnsupportedConsensusBranch);
         }
@@ -120,15 +155,14 @@ impl SpendPolicyV2 {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SpendScopeV2 {
     Single,
-    Dependent(DependentScopeV2),
+    Dependent(ApprovedDependentScopeV2),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DependentScopeV2 {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DependentSpendPlanV2 {
     pub operation_id: [u8; 32],
     pub parent_effect_hashes: Vec<[u8; 32]>,
     pub stage_index: u32,
@@ -140,15 +174,45 @@ pub struct DependentScopeV2 {
     pub allowed_anchor_updates: Vec<DeferredAnchorUpdateV2>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A dependent plan accepted from the trusted native coordinator.
+///
+/// Its fields cannot be constructed or deserialized as an approval. The current
+/// production policy still rejects this scope until the native approval-record
+/// store is integrated.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApprovedDependentScopeV2 {
+    plan: DependentSpendPlanV2,
+    approval_record_digest: [u8; 32],
+}
+
+impl ApprovedDependentScopeV2 {
+    #[allow(dead_code)] // Root-owned native coordinator will call this after record verification.
+    pub(crate) fn from_trusted_record(
+        plan: DependentSpendPlanV2,
+        approval_record_digest: [u8; 32],
+    ) -> Result<Self, SpendError> {
+        if approval_record_digest == [0; 32] {
+            return Err(SpendError::MissingDependentAuthority);
+        }
+        Ok(Self {
+            plan,
+            approval_record_digest,
+        })
+    }
+
+    fn plan(&self) -> &DependentSpendPlanV2 {
+        &self.plan
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeferredAnchorUpdateV2 {
     pub pool: ReviewPoolV2,
     pub action_index: u32,
     pub nullifier: [u8; 32],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReviewPoolV2 {
     Transparent,
     Sapling,
@@ -166,23 +230,20 @@ impl ReviewPoolV2 {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputAuthorizationV2 {
     Required,
     PreauthorizedDummy,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputRoleV2 {
     ExternalPayment,
     OwnedExternalPayment,
     OwnedInternal,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AddressKindV2 {
     Unified,
     Sapling,
@@ -190,15 +251,14 @@ pub enum AddressKindV2 {
     Tex,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReceiverKindV2 {
     Transparent,
     Sapling,
     Orchard,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpendInputV2 {
     pub pool: ReviewPoolV2,
     pub action_index: u32,
@@ -208,7 +268,7 @@ pub struct SpendInputV2 {
     pub authorization: InputAuthorizationV2,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpendOutputV2 {
     pub pool: ReviewPoolV2,
     pub action_index: u32,
@@ -222,8 +282,7 @@ pub struct SpendOutputV2 {
     pub memo_kind: SpendMemoKindV2,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpendMemoKindV2 {
     None,
     Empty,
@@ -231,7 +290,7 @@ pub enum SpendMemoKindV2 {
     Arbitrary,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PoolBalanceV2 {
     pub pool: ReviewPoolV2,
     pub input_zat: u64,
@@ -239,20 +298,21 @@ pub struct PoolBalanceV2 {
     pub net_zat: i128,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActionCountV2 {
     pub pool: ReviewPoolV2,
     pub actions: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResourceUsageV2 {
     pub signer_pczt_bytes: u32,
     pub total_actions: u32,
     pub required_signatures: u32,
+    pub review_cbor_bytes: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpendReviewV2 {
     pub schema_version: u8,
     pub request_id: [u8; 32],
@@ -269,6 +329,8 @@ pub struct SpendReviewV2 {
     pub outputs: Vec<SpendOutputV2>,
     pub pool_balances: Vec<PoolBalanceV2>,
     pub fee_zat: u64,
+    pub conventional_fee_zat: u64,
+    pub fee_overpay_zat: u64,
     pub external_payment_zat: u64,
     pub external_debit_zat: u64,
     pub required_signatures: Vec<SignatureLocationV2>,
@@ -276,7 +338,7 @@ pub struct SpendReviewV2 {
     pub resource_usage: ResourceUsageV2,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignatureLocationV2 {
     pub pool: ReviewPoolV2,
     pub action_index: u32,
@@ -396,6 +458,7 @@ pub fn validate_spend_v2(
 
     let mut pczt = Pczt::parse(request.pczt()).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
     validate_global(policy, &pczt)?;
+    validate_shape_limits(policy, &pczt, &scope)?;
     if !pczt.transparent().inputs().is_empty() || !pczt.sapling().spends().is_empty() {
         return Err(SpendError::UnsupportedInputPool);
     }
@@ -427,10 +490,15 @@ pub fn validate_spend_v2(
     let pczt = ironwood.pczt;
 
     let transparent_outputs = analyze_transparent_outputs(policy.network, &pczt)?;
-    let sapling_outputs = analyze_sapling_outputs(policy.network, &pczt, &account.sapling_fvk)?;
+    let sapling_outputs =
+        analyze_sapling_outputs(policy.network, &pczt, account.sapling_fvk.as_ref())?;
+    let transparent_actions = transparent_logical_actions(&pczt)?;
+    let sapling_actions = pczt.sapling().outputs().len();
     let total_actions = orchard
         .action_count
         .checked_add(ironwood.action_count)
+        .and_then(|v| v.checked_add(transparent_actions))
+        .and_then(|v| v.checked_add(sapling_actions))
         .ok_or(SpendError::ResourceActions)?;
     if total_actions > policy.max_total_actions {
         return Err(SpendError::ResourceActions);
@@ -476,6 +544,8 @@ pub fn validate_spend_v2(
     let fee_zat = total_input
         .checked_sub(total_output)
         .ok_or(SpendError::InvalidBalance)?;
+    let conventional_fee_zat = conventional_fee(total_actions)?;
+    let fee_overpay_zat = admit_fee(fee_zat, conventional_fee_zat, policy.max_fee_overpay_zat)?;
 
     let external_payment_zat = outputs
         .iter()
@@ -498,11 +568,11 @@ pub fn validate_spend_v2(
 
     let effect_hash = transaction_effect_hash(pczt.clone())
         .map_err(|e| SpendError::InvalidCommitment(e.to_string()))?;
-    validate_scope(&scope, effect_hash, sighash, &inputs)?;
+    validate_scope(policy, &scope, effect_hash, sighash, &inputs)?;
     let required_signature_count = required.len() as u32;
 
     let global = pczt.global();
-    let review = SpendReviewV2 {
+    let mut review = SpendReviewV2 {
         schema_version: SPEND_REVIEW_SCHEMA_VERSION,
         request_id: *request.request_id.as_bytes(),
         request_digest: *request.request_digest.as_bytes(),
@@ -527,10 +597,20 @@ pub fn validate_spend_v2(
             pool_balance(ReviewPoolV2::Sapling, 0, sapling_output_zat),
         ],
         fee_zat,
+        conventional_fee_zat,
+        fee_overpay_zat,
         external_payment_zat,
         external_debit_zat,
         required_signatures: required,
         action_counts: vec![
+            ActionCountV2 {
+                pool: ReviewPoolV2::Transparent,
+                actions: transparent_actions as u32,
+            },
+            ActionCountV2 {
+                pool: ReviewPoolV2::Sapling,
+                actions: sapling_actions as u32,
+            },
             ActionCountV2 {
                 pool: ReviewPoolV2::Orchard,
                 actions: orchard.action_count as u32,
@@ -548,8 +628,10 @@ pub fn validate_spend_v2(
                 .map_err(|_| SpendError::ResourceBytes("length does not fit u32".to_owned()))?,
             total_actions: total_actions as u32,
             required_signatures: required_signature_count,
+            review_cbor_bytes: 0,
         },
     };
+    stabilize_review_size(&mut review, policy.max_review_cbor_bytes)?;
     let review_hash = ReviewHash::new(hash_review(&review)?);
 
     Ok(ValidatedSpendV2 {
@@ -677,6 +759,126 @@ fn validate_global(policy: SpendPolicyV2, pczt: &Pczt) -> Result<(), SpendError>
         return Err(SpendError::Modifiable);
     }
     Ok(())
+}
+
+fn validate_shape_limits(
+    policy: SpendPolicyV2,
+    pczt: &Pczt,
+    scope: &SpendScopeV2,
+) -> Result<(), SpendError> {
+    let orchard = pczt.orchard().actions().len();
+    let ironwood = pczt.ironwood().actions().len();
+    if orchard > policy.max_actions_per_pool || ironwood > policy.max_actions_per_pool {
+        return Err(SpendError::ResourceActions);
+    }
+    let transparent_outputs = pczt.transparent().outputs().len();
+    let sapling_outputs = pczt.sapling().outputs().len();
+    let orchard_items = orchard
+        .checked_mul(2)
+        .ok_or(SpendError::ResourceReviewItems)?;
+    let ironwood_items = ironwood
+        .checked_mul(2)
+        .ok_or(SpendError::ResourceReviewItems)?;
+    let mut review_items = orchard_items
+        .checked_add(ironwood_items)
+        .and_then(|value| value.checked_add(transparent_outputs))
+        .and_then(|value| value.checked_add(sapling_outputs))
+        .ok_or(SpendError::ResourceReviewItems)?;
+    if let SpendScopeV2::Dependent(approved) = scope {
+        if !policy.allow_dependent {
+            return Err(SpendError::DependentNotEnabled);
+        }
+        if *pczt.global().tx_version() != V6_TX_VERSION {
+            return Err(SpendError::DependentRequiresV6);
+        }
+        let plan = approved.plan();
+        review_items = review_items
+            .checked_add(plan.parent_effect_hashes.len())
+            .and_then(|value| value.checked_add(plan.allowed_anchor_updates.len()))
+            .ok_or(SpendError::ResourceReviewItems)?;
+        if plan.parent_effect_hashes.len() > policy.max_review_items
+            || plan.allowed_anchor_updates.len() > policy.max_required_signatures
+        {
+            return Err(SpendError::ResourceReviewItems);
+        }
+    }
+    if review_items > policy.max_review_items {
+        return Err(SpendError::ResourceReviewItems);
+    }
+    Ok(())
+}
+
+fn compact_size_len(value: usize) -> usize {
+    match value {
+        0..=252 => 1,
+        253..=0xffff => 3,
+        0x1_0000..=0xffff_ffff => 5,
+        _ => 9,
+    }
+}
+
+fn transparent_logical_actions(pczt: &Pczt) -> Result<usize, SpendError> {
+    let serialized_output_bytes =
+        pczt.transparent()
+            .outputs()
+            .iter()
+            .try_fold(0usize, |total, output| {
+                let script_len = output.script_pubkey().len();
+                total
+                    .checked_add(8)
+                    .and_then(|value| value.checked_add(compact_size_len(script_len)))
+                    .and_then(|value| value.checked_add(script_len))
+                    .ok_or(SpendError::Overflow)
+            })?;
+    Ok(serialized_output_bytes.div_ceil(P2PKH_STANDARD_OUTPUT_SIZE))
+}
+
+fn conventional_fee(logical_actions: usize) -> Result<u64, SpendError> {
+    MARGINAL_FEE
+        .into_u64()
+        .checked_mul(logical_actions.max(GRACE_ACTIONS) as u64)
+        .ok_or(SpendError::Overflow)
+}
+
+fn admit_fee(
+    actual_zat: u64,
+    conventional_zat: u64,
+    allowed_overpay_zat: u64,
+) -> Result<u64, SpendError> {
+    let overpay = actual_zat
+        .checked_sub(conventional_zat)
+        .ok_or(SpendError::Underfee {
+            actual_zat,
+            conventional_zat,
+        })?;
+    if overpay > allowed_overpay_zat {
+        return Err(SpendError::ExcessiveFee {
+            actual_zat,
+            conventional_zat,
+            allowed_overpay_zat,
+        });
+    }
+    Ok(overpay)
+}
+
+fn stabilize_review_size(
+    review: &mut SpendReviewV2,
+    max_review_cbor_bytes: usize,
+) -> Result<(), SpendError> {
+    for _ in 0..4 {
+        let encoded = encode_review_cbor(review)?;
+        if encoded.len() > max_review_cbor_bytes {
+            return Err(SpendError::ResourceReviewBytes);
+        }
+        let length = u32::try_from(encoded.len()).map_err(|_| SpendError::ResourceReviewBytes)?;
+        if review.resource_usage.review_cbor_bytes == length {
+            return Ok(());
+        }
+        review.resource_usage.review_cbor_bytes = length;
+    }
+    Err(SpendError::ReviewEncoding(
+        "review length did not stabilize".to_owned(),
+    ))
 }
 
 fn capture_memos(bundle: &pczt::orchard::Bundle) -> Vec<Option<[u8; 512]>> {
@@ -956,8 +1158,11 @@ fn analyze_transparent_outputs(
 fn analyze_sapling_outputs(
     network: NetworkId,
     pczt: &Pczt,
-    fvk: &sapling::zip32::DiversifiableFullViewingKey,
+    fvk: Option<&sapling::zip32::DiversifiableFullViewingKey>,
 ) -> Result<Vec<SpendOutputV2>, SpendError> {
+    if !pczt.sapling().outputs().is_empty() && fvk.is_none() {
+        return Err(SpendError::MissingSaplingViewingKey);
+    }
     let mut result = Vec::new();
     Verifier::new(pczt.clone())
         .with_sapling::<String, _>(|bundle| {
@@ -991,7 +1196,9 @@ fn analyze_sapling_outputs(
                         "output {index}: missing recipient"
                     ))
                 })?;
-                let owned_scope = fvk.decrypt_diversifier(&recipient);
+                let owned_scope = fvk
+                    .expect("non-empty Sapling bundle checked above")
+                    .decrypt_diversifier(&recipient);
                 let (role, address, address_kind) = match owned_scope.map(|(_, scope)| scope) {
                     Some(Zip32Scope::External) => (
                         OutputRoleV2::OwnedExternalPayment,
@@ -1143,6 +1350,7 @@ fn sum_outputs(outputs: &[SpendOutputV2], pool: ReviewPoolV2) -> Result<u64, Spe
 }
 
 fn validate_scope(
+    policy: SpendPolicyV2,
     scope: &SpendScopeV2,
     effect_hash: [u8; 32],
     sighash: [u8; 32],
@@ -1150,7 +1358,11 @@ fn validate_scope(
 ) -> Result<(), SpendError> {
     match scope {
         SpendScopeV2::Single => Ok(()),
-        SpendScopeV2::Dependent(dependent) => {
+        SpendScopeV2::Dependent(approved) => {
+            if !policy.allow_dependent {
+                return Err(SpendError::DependentNotEnabled);
+            }
+            let dependent = approved.plan();
             if dependent.operation_id == [0; 32]
                 || dependent.parent_effect_hashes.is_empty()
                 || dependent.allowed_anchor_updates.is_empty()
@@ -1255,8 +1467,9 @@ fn encode_review_cbor(review: &SpendReviewV2) -> Result<Vec<u8>, SpendError> {
             SpendScopeV2::Single => {
                 e.array(1)?.u8(0)?;
             }
-            SpendScopeV2::Dependent(value) => {
-                e.array(10)?.u8(1)?.bytes(&value.operation_id)?;
+            SpendScopeV2::Dependent(approved) => {
+                let value = approved.plan();
+                e.array(11)?.u8(1)?.bytes(&value.operation_id)?;
                 e.array(value.parent_effect_hashes.len() as u64)?;
                 for parent in &value.parent_effect_hashes {
                     e.bytes(parent)?;
@@ -1274,6 +1487,7 @@ fn encode_review_cbor(review: &SpendReviewV2) -> Result<Vec<u8>, SpendError> {
                         .u32(update.action_index)?
                         .bytes(&update.nullifier)?;
                 }
+                e.bytes(&approved.approval_record_digest)?;
             }
         }
         Ok(())
@@ -1281,7 +1495,7 @@ fn encode_review_cbor(review: &SpendReviewV2) -> Result<Vec<u8>, SpendError> {
 
     let mut e = minicbor::Encoder::new(Vec::new());
     let result: Result<(), CborError> = (|| {
-        e.array(20)?
+        e.array(22)?
             .u8(review.schema_version)?
             .bytes(&review.request_id)?
             .bytes(&review.request_digest)?
@@ -1336,6 +1550,8 @@ fn encode_review_cbor(review: &SpendReviewV2) -> Result<Vec<u8>, SpendError> {
                 .i64(balance.net_zat.try_into().expect("MAX_MONEY fits i64"))?;
         }
         e.u64(review.fee_zat)?
+            .u64(review.conventional_fee_zat)?
+            .u64(review.fee_overpay_zat)?
             .u64(review.external_payment_zat)?
             .u64(review.external_debit_zat)?;
 
@@ -1349,10 +1565,11 @@ fn encode_review_cbor(review: &SpendReviewV2) -> Result<Vec<u8>, SpendError> {
         for count in &review.action_counts {
             e.array(2)?.u8(pool(count.pool))?.u32(count.actions)?;
         }
-        e.array(3)?
+        e.array(4)?
             .u32(review.resource_usage.signer_pczt_bytes)?
             .u32(review.resource_usage.total_actions)?
-            .u32(review.resource_usage.required_signatures)?;
+            .u32(review.resource_usage.required_signatures)?
+            .u32(review.resource_usage.review_cbor_bytes)?;
         Ok(())
     })();
     result.map_err(|e| SpendError::ReviewEncoding(e.to_string()))?;
@@ -1371,6 +1588,10 @@ pub enum SpendError {
     ResourceActions,
     #[error("transaction exceeds the signature budget")]
     ResourceSignatures,
+    #[error("transaction exceeds the bounded review-item budget")]
+    ResourceReviewItems,
+    #[error("canonical review exceeds the byte budget")]
+    ResourceReviewBytes,
     #[error("unsupported input pool")]
     UnsupportedInputPool,
     #[error("duplicate shielded input")]
@@ -1397,12 +1618,31 @@ pub enum SpendError {
     InvalidAddress(String),
     #[error("invalid transaction balance")]
     InvalidBalance,
+    #[error("transaction fee {actual_zat} is below ZIP-317 conventional fee {conventional_zat}")]
+    Underfee {
+        actual_zat: u64,
+        conventional_zat: u64,
+    },
+    #[error(
+        "transaction fee {actual_zat} exceeds ZIP-317 conventional fee {conventional_zat} plus allowed overpay {allowed_overpay_zat}"
+    )]
+    ExcessiveFee {
+        actual_zat: u64,
+        conventional_zat: u64,
+        allowed_overpay_zat: u64,
+    },
+    #[error("Sapling outputs require an authenticated private Sapling viewing key")]
+    MissingSaplingViewingKey,
     #[error("integer overflow")]
     Overflow,
     #[error("review binding changed")]
     ReviewBinding,
     #[error("dependent operation authority is incomplete")]
     MissingDependentAuthority,
+    #[error("dependent spend authorization is not enabled in the production policy")]
+    DependentNotEnabled,
+    #[error("dependent spend authorization requires a V6 transaction")]
+    DependentRequiresV6,
     #[error("deferred transaction differs from its approved effects or sighash")]
     DeferredMutation,
     #[error("dependent anchor-update authority does not match the exact required spends")]
@@ -1457,6 +1697,32 @@ mod tests {
         .unwrap()
     }
 
+    #[cfg(feature = "native-vault")]
+    #[test]
+    fn orchard_only_native_vault_export_still_builds_review_context() {
+        let mut words = [0u16; crate::native_vault::WORD_COUNT];
+        words[23] = 102;
+        let draft = crate::native_vault::VaultDraft::restore(&words).unwrap();
+        let answers = draft
+            .confirmation_positions()
+            .map(|position| words[position as usize]);
+        let vault = draft.confirm(&answers).unwrap();
+        let export = vault.account_export().unwrap();
+        let context = vault.into_review_context().unwrap();
+
+        assert_eq!(context.network(), export.network);
+        assert_eq!(context.account_commitment(), export.account_commitment);
+        assert!(context.sapling_fvk.is_none());
+        let seed = bip39::Mnemonic::from_entropy(&[0; 32])
+            .unwrap()
+            .to_seed_normalized("");
+        let enriched = context
+            .with_authenticated_seed(zeroize::Zeroizing::new(seed))
+            .unwrap();
+        assert_eq!(enriched.account_commitment(), export.account_commitment);
+        assert!(enriched.sapling_fvk.is_some());
+    }
+
     fn decode_hash(value: &str) -> [u8; 32] {
         assert_eq!(value.len(), 64);
         let mut decoded = [0; 32];
@@ -1464,6 +1730,10 @@ mod tests {
             *byte = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).unwrap();
         }
         decoded
+    }
+
+    fn approve_test(plan: DependentSpendPlanV2) -> ApprovedDependentScopeV2 {
+        ApprovedDependentScopeV2::from_trusted_record(plan, [0xa5; 32]).unwrap()
     }
 
     fn synthetic_dependent_scope(
@@ -1500,7 +1770,7 @@ mod tests {
             .as_ref()
             .map(|value| &value["details"])
             .unwrap_or(details);
-        SpendScopeV2::Dependent(DependentScopeV2 {
+        SpendScopeV2::Dependent(approve_test(DependentSpendPlanV2 {
             // The frozen producer snapshot predates an operation-id wire field. This
             // test-only identity proves the SDK seam; production must supply its own
             // producer-authorized operation ID through the trusted native coordinator.
@@ -1523,7 +1793,7 @@ mod tests {
                     nullifier: input.nullifier,
                 })
                 .collect(),
-        })
+        }))
     }
 
     fn verify_resolved_signer_binding(name: &str, validated: &ValidatedSpendV2) {
@@ -1585,13 +1855,149 @@ mod tests {
     #[test]
     fn schema_two_review_hash_has_a_golden_value() {
         let review = fixture("ordinary-positive-change");
+        let encoded = encode_review_cbor(review.review()).unwrap();
+        assert_eq!(encoded.len(), 1774);
+        assert_eq!(encoded[0], 0x96); // fixed array(22)
+        assert_eq!(
+            <[u8; 32]>::from(Sha256::digest(&encoded)),
+            [
+                63, 102, 134, 36, 75, 133, 208, 76, 196, 125, 245, 27, 179, 198, 130, 128, 62, 96,
+                48, 113, 129, 229, 109, 112, 228, 98, 66, 13, 123, 158, 48, 231,
+            ]
+        );
         assert_eq!(
             *review.review_hash().as_bytes(),
             [
-                15, 158, 165, 202, 25, 255, 144, 166, 17, 93, 168, 16, 216, 4, 153, 12, 201, 246,
-                116, 92, 63, 40, 43, 136, 57, 28, 89, 207, 210, 20, 214, 230,
+                46, 55, 204, 47, 46, 38, 191, 30, 151, 7, 239, 228, 216, 75, 3, 168, 208, 0, 81,
+                233, 191, 0, 57, 90, 255, 149, 243, 111, 242, 153, 154, 131,
             ]
         );
+    }
+
+    #[test]
+    fn zip317_fee_admission_rejects_underfee_and_bounds_overpay() {
+        let mut unsupported_padding = SpendPolicyV2::provisional(NetworkId::Testnet);
+        unsupported_padding.max_fee_overpay_zat = 1;
+        assert_eq!(
+            unsupported_padding.validate(),
+            Err(SpendError::InvalidPolicy("max_fee_overpay_zat"))
+        );
+        assert_eq!(conventional_fee(0).unwrap(), 10_000);
+        assert_eq!(conventional_fee(18).unwrap(), 90_000);
+        assert_eq!(admit_fee(10_000, 10_000, 0), Ok(0));
+        assert_eq!(
+            admit_fee(9_999, 10_000, 0),
+            Err(SpendError::Underfee {
+                actual_zat: 9_999,
+                conventional_zat: 10_000,
+            })
+        );
+        assert_eq!(admit_fee(15_000, 10_000, 5_000), Ok(5_000));
+        assert_eq!(
+            admit_fee(15_001, 10_000, 5_000),
+            Err(SpendError::ExcessiveFee {
+                actual_zat: 15_001,
+                conventional_zat: 10_000,
+                allowed_overpay_zat: 5_000,
+            })
+        );
+    }
+
+    #[test]
+    fn sapling_output_requires_private_review_key() {
+        let (request, mut account) = fixture_request("v5-orchard-to-sapling");
+        account.sapling_fvk = None;
+        assert_eq!(
+            validate_spend_v2(
+                SpendPolicyV2::provisional(NetworkId::Testnet),
+                &request,
+                &account,
+                SpendScopeV2::Single,
+            )
+            .err()
+            .expect("Sapling output without a private review key must fail"),
+            SpendError::MissingSaplingViewingKey
+        );
+    }
+
+    #[test]
+    fn review_items_and_canonical_bytes_have_independent_bounds() {
+        let (request, account) = fixture_request("ordinary-positive-change");
+        let mut item_policy = SpendPolicyV2::provisional(NetworkId::Testnet);
+        item_policy.max_review_items = 1;
+        assert_eq!(
+            validate_spend_v2(item_policy, &request, &account, SpendScopeV2::Single,)
+                .err()
+                .expect("review item bound must fail"),
+            SpendError::ResourceReviewItems
+        );
+
+        let mut byte_policy = SpendPolicyV2::provisional(NetworkId::Testnet);
+        byte_policy.max_review_cbor_bytes = 1;
+        assert_eq!(
+            validate_spend_v2(byte_policy, &request, &account, SpendScopeV2::Single,)
+                .err()
+                .expect("review byte bound must fail"),
+            SpendError::ResourceReviewBytes
+        );
+    }
+
+    #[test]
+    fn dependent_scope_is_production_disabled_and_v6_only() {
+        for (name, expected) in [
+            (
+                "scheduled-child-direct-canonical-0-after-anchor-update",
+                SpendError::DependentNotEnabled,
+            ),
+            ("v5-orchard-to-transparent", SpendError::DependentRequiresV6),
+        ] {
+            let (request, account) = fixture_request(name);
+            let preview = validate_spend_v2(
+                SpendPolicyV2::provisional(NetworkId::Testnet),
+                &request,
+                &account,
+                SpendScopeV2::Single,
+            )
+            .unwrap();
+            let plan = DependentSpendPlanV2 {
+                operation_id: [7; 32],
+                parent_effect_hashes: vec![[8; 32]],
+                stage_index: 0,
+                part_index: 0,
+                scheduled_height: 4_134_020,
+                target_height: 4_134_011,
+                approved_effect_hash: *preview.effect_hash(),
+                approved_sighash: *preview.shielded_sighash(),
+                allowed_anchor_updates: preview
+                    .review()
+                    .inputs
+                    .iter()
+                    .filter(|input| input.authorization == InputAuthorizationV2::Required)
+                    .map(|input| DeferredAnchorUpdateV2 {
+                        pool: input.pool,
+                        action_index: input.action_index,
+                        nullifier: input.nullifier,
+                    })
+                    .collect(),
+            };
+            let policy = if expected == SpendError::DependentNotEnabled {
+                SpendPolicyV2::provisional(NetworkId::Testnet)
+            } else {
+                SpendPolicyV2::provisional(NetworkId::Testnet).with_test_dependent_authority()
+            };
+            assert_eq!(
+                validate_spend_v2(
+                    policy,
+                    &request,
+                    &account,
+                    SpendScopeV2::Dependent(approve_test(plan)),
+                )
+                .err()
+                .expect("dependent scope must be rejected"),
+                expected,
+                "{name}"
+            );
+        }
     }
 
     #[test]
@@ -1624,13 +2030,13 @@ mod tests {
             } else {
                 SpendScopeV2::Single
             };
-            let validated = validate_spend_v2(
-                SpendPolicyV2::provisional(NetworkId::Testnet),
-                &request,
-                &account,
-                scope,
-            )
-            .unwrap_or_else(|error| panic!("{name}: validation failed: {error}"));
+            let policy = if matches!(scope, SpendScopeV2::Dependent(_)) {
+                SpendPolicyV2::provisional(NetworkId::Testnet).with_test_dependent_authority()
+            } else {
+                SpendPolicyV2::provisional(NetworkId::Testnet)
+            };
+            let validated = validate_spend_v2(policy, &request, &account, scope)
+                .unwrap_or_else(|error| panic!("{name}: validation failed: {error}"));
             assert_eq!(
                 validated.required_signatures().len() as u64,
                 manifest["total_required_signatures"].as_u64().unwrap(),
@@ -1727,7 +2133,7 @@ mod tests {
     #[test]
     fn dependent_scope_requires_complete_immutable_authority() {
         let base = fixture("scheduled-child-multi-stage-0-after-anchor-update");
-        let mut scope = DependentScopeV2 {
+        let mut plan = DependentSpendPlanV2 {
             operation_id: [0; 32],
             parent_effect_hashes: vec![[1; 32]],
             stage_index: 1,
@@ -1744,25 +2150,28 @@ mod tests {
         };
         assert_eq!(
             validate_scope(
-                &SpendScopeV2::Dependent(scope.clone()),
+                SpendPolicyV2::provisional(NetworkId::Testnet).with_test_dependent_authority(),
+                &SpendScopeV2::Dependent(approve_test(plan.clone())),
                 *base.effect_hash(),
                 *base.shielded_sighash(),
                 &base.review.inputs,
             ),
             Err(SpendError::MissingDependentAuthority)
         );
-        scope.operation_id = [9; 32];
+        plan.operation_id = [9; 32];
         validate_scope(
-            &SpendScopeV2::Dependent(scope.clone()),
+            SpendPolicyV2::provisional(NetworkId::Testnet).with_test_dependent_authority(),
+            &SpendScopeV2::Dependent(approve_test(plan.clone())),
             *base.effect_hash(),
             *base.shielded_sighash(),
             &base.review.inputs,
         )
         .unwrap();
-        scope.approved_sighash[0] ^= 1;
+        plan.approved_sighash[0] ^= 1;
         assert_eq!(
             validate_scope(
-                &SpendScopeV2::Dependent(scope),
+                SpendPolicyV2::provisional(NetworkId::Testnet).with_test_dependent_authority(),
+                &SpendScopeV2::Dependent(approve_test(plan)),
                 *base.effect_hash(),
                 *base.shielded_sighash(),
                 &base.review.inputs,
@@ -1911,7 +2320,7 @@ mod tests {
     #[test]
     fn dependent_authority_rejects_wrong_nullifier_and_effects() {
         let preview = fixture("scheduled-child-direct-canonical-0-after-anchor-update");
-        let mut scope = DependentScopeV2 {
+        let mut plan = DependentSpendPlanV2 {
             operation_id: [7; 32],
             parent_effect_hashes: vec![[8; 32]],
             stage_index: 0,
@@ -1932,27 +2341,29 @@ mod tests {
                 })
                 .collect(),
         };
-        scope.allowed_anchor_updates[0].nullifier[0] ^= 1;
+        plan.allowed_anchor_updates[0].nullifier[0] ^= 1;
         assert_eq!(
             validate_scope(
-                &SpendScopeV2::Dependent(scope.clone()),
+                SpendPolicyV2::provisional(NetworkId::Testnet).with_test_dependent_authority(),
+                &SpendScopeV2::Dependent(approve_test(plan.clone())),
                 *preview.effect_hash(),
                 *preview.shielded_sighash(),
                 &preview.review.inputs,
             ),
             Err(SpendError::DependentAuthorityMismatch)
         );
-        scope.allowed_anchor_updates[0].nullifier = preview
+        plan.allowed_anchor_updates[0].nullifier = preview
             .review
             .inputs
             .iter()
             .find(|input| input.authorization == InputAuthorizationV2::Required)
             .unwrap()
             .nullifier;
-        scope.approved_effect_hash[0] ^= 1;
+        plan.approved_effect_hash[0] ^= 1;
         assert_eq!(
             validate_scope(
-                &SpendScopeV2::Dependent(scope),
+                SpendPolicyV2::provisional(NetworkId::Testnet).with_test_dependent_authority(),
+                &SpendScopeV2::Dependent(approve_test(plan)),
                 *preview.effect_hash(),
                 *preview.shielded_sighash(),
                 &preview.review.inputs,

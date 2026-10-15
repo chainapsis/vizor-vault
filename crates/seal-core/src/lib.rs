@@ -256,7 +256,9 @@ pub struct AccountContext {
     network: NetworkId,
     account_commitment: AccountCommitment,
     orchard_fvk: FullViewingKey,
-    sapling_fvk: sapling::zip32::DiversifiableFullViewingKey,
+    // Native Vault exports are deliberately Orchard-only. Sapling ownership
+    // can only be classified when the paired UFVK actually carries this key.
+    sapling_fvk: Option<sapling::zip32::DiversifiableFullViewingKey>,
 }
 
 impl AccountContext {
@@ -294,15 +296,40 @@ impl AccountContext {
         let orchard_fvk = ufvk.orchard().cloned().ok_or(Error::InvalidAccountContext(
             "UFVK has no Orchard key".to_owned(),
         ))?;
-        let sapling_fvk = ufvk.sapling().cloned().ok_or(Error::InvalidAccountContext(
-            "UFVK has no Sapling key".to_owned(),
-        ))?;
+        let sapling_fvk = ufvk.sapling().cloned();
         Ok(Self {
             network,
             account_commitment: actual,
             orchard_fvk,
             sapling_fvk,
         })
+    }
+
+    /// Enriches a private review context with the Sapling key derived from the
+    /// already-authenticated seed. The paired Orchard key must match exactly;
+    /// the exported Orchard-only UFVK and its account commitment stay unchanged.
+    /// The owned seed buffer is zeroized when this call returns.
+    #[cfg(feature = "native-vault")]
+    #[allow(dead_code)] // Root-owned native custody wires this after its current writer lands.
+    pub(crate) fn with_authenticated_seed(
+        mut self,
+        seed: zeroize::Zeroizing<[u8; 64]>,
+    ) -> Result<Self, Error> {
+        let usk = UnifiedSpendingKey::from_seed(
+            &network_params(self.network),
+            seed.as_slice(),
+            AccountId::ZERO,
+        )
+        .map_err(|e| Error::KeyDerivation(format!("{e:?}")))?;
+        let full = usk.to_unified_full_viewing_key();
+        let derived_orchard = full.orchard().ok_or(Error::InvalidAccountContext(
+            "derived UFVK has no Orchard key".to_owned(),
+        ))?;
+        if derived_orchard.to_bytes() != self.orchard_fvk.to_bytes() {
+            return Err(Error::AccountCommitmentMismatch);
+        }
+        self.sapling_fvk = full.sapling().cloned();
+        Ok(self)
     }
 
     #[cfg(any(test, feature = "test-authorization"))]
