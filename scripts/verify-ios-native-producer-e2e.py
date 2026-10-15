@@ -696,12 +696,12 @@ def decode_screenshots(rows: list[dict], exported: Path, destination: Path,
     return merged, receipts
 
 
-def collect_attachment_rows(result: Path) -> tuple[Path, list[dict]]:
+def collect_attachment_rows(result: Path, *, test_id: str = TEST_ID) -> tuple[Path, list[dict]]:
     exported = result.parent / "attachments-exported"
     command(["xcrun", "xcresulttool", "export", "attachments", "--path", result,
-             "--test-id", TEST_ID, "--output-path", exported], timeout=180)
+             "--test-id", test_id, "--output-path", exported], timeout=180)
     manifest = strict_json(exported / "manifest.json", 1024 * 1024)
-    if not isinstance(manifest, list) or len(manifest) != 1 or manifest[0].get("testIdentifier") != TEST_ID:
+    if not isinstance(manifest, list) or len(manifest) != 1 or manifest[0].get("testIdentifier") != test_id:
         raise RuntimeError("Native-producer attachments belong to another test")
     rows = manifest[0].get("attachments")
     if not isinstance(rows, list):
@@ -1037,7 +1037,7 @@ def run_lane(artifact: dict, simulator: str, current: Path, *, corpus_cases=(), 
         raise RuntimeError("Native-producer data container changed during execution")
     execution = execution_container(data_after, artifact["runId"], artifact["runtimeNonce"], profiles_to_run)
     documents = data_after / "Documents"
-    exported, rows = collect_attachment_rows(result)
+    exported, rows = collect_attachment_rows(result, test_id=test_id)
     profiles = []
     for profile in profiles_to_run:
         profile_output = current / profile

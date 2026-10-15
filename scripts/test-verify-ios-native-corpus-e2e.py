@@ -91,6 +91,36 @@ def native_shape(case):
 
 
 class NativeCorpusAppLaneTests(unittest.TestCase):
+    def test_attachment_export_and_manifest_use_the_same_selected_test(self):
+        for selected in (None, BASE.CORPUS_TEST_ID):
+            for wrong_manifest in (False, True):
+                with self.subTest(selected=selected, wrong_manifest=wrong_manifest), tempfile.TemporaryDirectory() as temporary:
+                    result = Path(temporary) / "result.xcresult"
+                    expected_id = selected or BASE.TEST_ID
+                    calls = []
+                    def export(arguments, **_):
+                        calls.append(arguments)
+                        self.assertEqual(arguments[:4], ["xcrun", "xcresulttool", "export", "attachments"])
+                        self.assertEqual(arguments[arguments.index("--test-id") + 1], expected_id)
+                        directory = Path(arguments[arguments.index("--output-path") + 1])
+                        directory.mkdir()
+                        SHAPES["write_json"](directory / "manifest.json", [{
+                            "testIdentifier": "Other/test()" if wrong_manifest else expected_id,
+                            "attachments": [{"exportedFileName": "public-fixture.json"}],
+                        }])
+                    with patch.object(BASE, "command", side_effect=export):
+                        def collect():
+                            return (BASE.collect_attachment_rows(result) if selected is None
+                                    else BASE.collect_attachment_rows(result, test_id=selected))
+                        if wrong_manifest:
+                            with self.assertRaisesRegex(RuntimeError, "another test"):
+                                collect()
+                        else:
+                            directory, rows = collect()
+                            self.assertEqual(directory, result.parent / "attachments-exported")
+                            self.assertEqual(rows, [{"exportedFileName": "public-fixture.json"}])
+                    self.assertEqual(len(calls), 1)
+
     def test_corpus_and_legacy_xctest_results_cannot_substitute_for_each_other(self):
         counts = {"failedTests": 0, "passedTests": 1, "skippedTests": 0, "expectedFailures": 0}
         device = {"deviceId": "owned", "platform": "iOS Simulator"}
@@ -215,9 +245,8 @@ class NativeCorpusAppLaneTests(unittest.TestCase):
         for substitute in (False, True):
             with self.subTest(substitute=substitute), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
-                documents, exported = root / "data/Documents", root / "exported"
+                documents, exported = root / "data/Documents", root / "attachments-exported"
                 documents.mkdir(parents=True)
-                exported.mkdir()
                 evidence, packaged, matrices, expected = native_shape(case)
                 response_bytes = b"shape-only current app response; not a cryptographic receipt"
                 evidence["response"].update(corpus.commitment(response_bytes))
@@ -235,6 +264,14 @@ class NativeCorpusAppLaneTests(unittest.TestCase):
                 calls = []
                 def fake_command(arguments, **_):
                     calls.append(arguments)
+                    if arguments[:4] == ["xcrun", "xcresulttool", "export", "attachments"]:
+                        self.assertEqual(arguments[arguments.index("--test-id") + 1], BASE.CORPUS_TEST_ID)
+                        self.assertEqual(Path(arguments[arguments.index("--output-path") + 1]), exported)
+                        exported.mkdir()
+                        SHAPES["write_json"](exported / "manifest.json", [{
+                            "testIdentifier": BASE.CORPUS_TEST_ID, "attachments": [],
+                        }])
+                        return ""
                     if arguments[:2] == ["xcrun", "xcresulttool"]:
                         return "{}"
                     if arguments[:3] == ["xcrun", "simctl", "get_app_container"]:
@@ -276,7 +313,6 @@ class NativeCorpusAppLaneTests(unittest.TestCase):
                         patch.object(BASE, "deploy_artifacts", return_value=root / "data"), \
                         patch.object(BASE, "require_artifact_identity"), \
                         patch.object(BASE, "verify_test_result", return_value="test-url"), \
-                        patch.object(BASE, "collect_attachment_rows", return_value=(exported, [])), \
                         patch.object(BASE, "ui_receipt_row", return_value={}), \
                         patch.object(BASE, "screenshot_rows", return_value=[]), \
                         patch.object(BASE, "copy_attachment", side_effect=receipt_copy), \
