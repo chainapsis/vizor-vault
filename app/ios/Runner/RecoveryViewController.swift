@@ -53,6 +53,7 @@ final class IOSRecoveryViewController: UIViewController {
   private var matches: UIStackView?
   private var selectedWords: UIStackView?
   private var primary: UIButton?
+  private var closeControl: UIButton?
 
   #if DEBUG
   private var testCapture: (() -> CaptureState)?
@@ -152,6 +153,7 @@ final class IOSRecoveryViewController: UIViewController {
       try render()
       guard displayIsSafe() else { finish(.failure(.unavailable)); return }
       column.accessibilityElementsHidden = false
+      closeControl?.accessibilityElementsHidden = false
       shield.isHidden = true
       let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
         guard let self, let session = self.session else { return }
@@ -356,7 +358,11 @@ final class IOSRecoveryViewController: UIViewController {
     do { try session?.requireLive(); try action() }
     catch { finish(.failure(error as? IOSVaultFailure ?? .native)) }
   }
-  private func clearColumn() { clear(column); inputTitle = nil; prefixView = nil; matches = nil; selectedWords = nil; primary = nil }
+  private func clearColumn() {
+    closeControl?.removeFromSuperview(); closeControl = nil
+    scroll.accessibilityElements = nil
+    clear(column); inputTitle = nil; prefixView = nil; matches = nil; selectedWords = nil; primary = nil
+  }
   private func clear(_ stack: UIStackView?) { stack?.arrangedSubviews.forEach { stack?.removeArrangedSubview($0); $0.removeFromSuperview() } }
   private func stack() -> UIStackView { let stack = UIStackView(); stack.axis = .vertical; stack.spacing = 4; return stack }
   @discardableResult
@@ -382,16 +388,20 @@ final class IOSRecoveryViewController: UIViewController {
     close.accessibilityLabel = "Cancel"
     close.accessibilityHint = "Closes setup and clears the recovery input."
     close.addAction(UIAction { [weak self] _ in self?.close() }, for: .touchUpInside)
-    row.addSubview(close)
+    column.addArrangedSubview(row)
+    // Use the full-width scroll parent so the 44-point target stays hittable.
+    scroll.addSubview(close)
+    closeControl = close
+    close.accessibilityElementsHidden = column.accessibilityElementsHidden
+    scroll.accessibilityElements = [close, column]
     NSLayoutConstraint.activate([
       row.heightAnchor.constraint(equalToConstant: 48),
       close.widthAnchor.constraint(equalToConstant: 44),
       close.heightAnchor.constraint(equalToConstant: 44),
       // Align the glyph center with the 24-point trailing task-header inset.
-      close.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: 22),
+      close.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -2),
       close.centerYAnchor.constraint(equalTo: row.centerYAnchor),
     ])
-    column.addArrangedSubview(row)
   }
   private func button(_ title: String, filled: Bool, action: @escaping () -> Void) -> UIButton {
     let button = UIButton(type: .custom)
