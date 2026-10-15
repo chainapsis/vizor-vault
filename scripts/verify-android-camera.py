@@ -25,6 +25,16 @@ PACKAGE = "com.chainapsis.seal.e2e"
 TEST_PACKAGE = PACKAGE + ".test"
 OUTPUT = ROOT / "artifacts/android-camera-path"
 REPORT = OUTPUT / "report.json"
+# Test-only fixed pose for the installed Toren1BD wall geometry. The v2 macro
+# loads equal current/target position and X*Y*Z rotation, then ends after 200ms.
+# Wire/camera source: AOSP external/qemu emu-35-4-release, automation.proto,
+# AutomationController.cpp, GlmHelpers.h and SceneCamera.cpp. No QR bytes change.
+SCENE_POSTERS_SHA256 = "76df35d81794eb16636209d9d51759464a4fae51e4a9a454061ab29e4cf3039f"
+SCENE_POSE = bytes.fromhex(
+    "000000650802125c12220800120e0a0c4a0c1ac03333b33facdc22401a0e0a0c4a0c1ac03333b33facdc2240"
+    "12220801120e0a0cda54aa41e6b817c3000000001a0e0a0cda54aa41e6b817c300000000"
+    "1212080612060a0400007a441a060a0400007a44188084af5f00000005088084af5f"
+)
 SOURCE_PATHS = (
     "app/android",
     "app/lib",
@@ -440,6 +450,41 @@ def verify_virtual_scene_console(target):
     return hashlib.sha256(output.encode()).hexdigest()
 
 
+def position_virtual_scene(target, sdk, protected):
+    posters = Path(sdk) / "emulator/resources/Toren1BD.posters"
+    posters_identity, _ = file_identity(posters, 8 * 1024)
+    if posters_identity["sha256"] != SCENE_POSTERS_SHA256:
+        raise RuntimeError("Installed virtual-scene geometry differs from the verified test pose")
+    help_text = run([*target, "emu", "help", "automation", "play"], stage="pose console inspection", timeout=15)
+    if "play <filename>" not in help_text or not re.search(r"^OK\s*$", help_text, re.MULTILINE):
+        raise RuntimeError("Installed emulator does not expose the verified pose playback command")
+    activity = run([*target, "shell", "dumpsys", "activity"], stage="instrumentation ownership inspection", timeout=30)
+    if "instrument" in activity.lower():
+        raise RuntimeError("Existing instrumentation must finish before camera positioning")
+    macro = prepare_mutable_file(OUTPUT / "wall-camera-pose.macro", protected, "camera pose")
+    with macro.open("xb") as stream:
+        stream.write(SCENE_POSE)
+    identity, _ = file_identity(macro, 1024)
+    answer = run([*target, "emu", "automation", "play", str(macro.resolve())], stage="fixed camera positioning", timeout=15)
+    if not re.search(r"^OK\s*$", answer, re.MULTILINE):
+        raise RuntimeError("Virtual-scene pose playback was not acknowledged")
+    # The initial pose is immediate; the delay-only event reaches EOF naturally
+    # when camera updates advance the emulator's automation time.
+    time.sleep(0.5)
+    if file_identity(macro, 1024)[0] != identity:
+        raise RuntimeError("Camera pose changed during playback")
+    return {
+        "kind": "source-derived fixed synthetic scene pose",
+        "path": str(macro.relative_to(ROOT)),
+        **identity,
+        "installedPosters": posters_identity,
+        "playHelpSha256": hashlib.sha256(help_text.encode()).hexdigest(),
+        "positionMeters": [-2.407, 1.4, 2.5447187078897957],
+        "rotationXyzDegrees": [21.29143125222473, -151.72225735006722, 0.0],
+        "settleSeconds": 0.5,
+    }
+
+
 def gradle_build_command():
     return [
         "./gradlew",
@@ -678,6 +723,7 @@ def main():
         virtual_scene_help_sha256 = verify_virtual_scene_console(target)
         if run([*target, "shell", "settings", "get", "global", "airplane_mode_on"], stage="airplane-mode inspection").strip() != "1":
             raise RuntimeError("Owned camera emulator must already be in airplane mode")
+        scene_pose = position_virtual_scene(target, sdk, protected)
         build_log = prepare_mutable_file(OUTPUT / "build.log", protected, "build log")
         run_gradle_build(build_log)
         build_log_identity = file_identity(build_log, 8 * 1024 * 1024)[0]
@@ -760,6 +806,10 @@ def main():
                 raise RuntimeError("Selected APK identity changed during camera execution")
             if file_identity(ROOT / item["path"], 512 * 1024 * 1024)[0]["sha256"] != item["sha256"]:
                 raise RuntimeError("Copied installed APK evidence changed during camera execution")
+        if file_identity(ROOT / scene_pose["path"], 1024)[0] != {
+            "sha256": scene_pose["sha256"], "bytes": scene_pose["bytes"]
+        }:
+            raise RuntimeError("Camera pose evidence changed during execution")
         verify_sources(source, head)
         report = {
             "schema": "seal.android-camera-path-evidence.v1",
@@ -781,6 +831,7 @@ def main():
                 "wallConsoleCommand": "adb -s <owned-emulator> emu virtualscene-image wall <absolute-public-png>",
                 "virtualSceneConsoleHelpSha256": virtual_scene_help_sha256,
                 "initialWallPngSha256": initial_wall_sha256,
+                "scenePose": scene_pose,
             },
             "apks": installed,
             "requestPngs": request_records,

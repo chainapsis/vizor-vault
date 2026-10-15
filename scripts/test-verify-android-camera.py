@@ -21,6 +21,73 @@ camera.ROOT.joinpath("artifacts").mkdir(exist_ok=True)
 
 
 class CameraInputTests(unittest.TestCase):
+    def scene_resources(self, root):
+        sdk = root / "sdk"
+        posters = sdk / "emulator/resources/Toren1BD.posters"
+        posters.parent.mkdir(parents=True)
+        posters.write_text(
+            "poster wall\nsize 2 2\nposition -0.807 0.320 5.316\nrotation 0 -150 0\ndefault poster.png\n\n"
+            "poster table\nsize 1 1\nposition -2.205 -0.077 3.949\nrotation -90 0 120\n"
+        )
+        return sdk, posters
+
+    def test_fixed_pose_records_exact_macro_and_owned_console(self):
+        with tempfile.TemporaryDirectory(dir=camera.ROOT / "artifacts") as temporary:
+            root = Path(temporary)
+            sdk, _ = self.scene_resources(root)
+            target = [Path("/sdk/platform-tools/adb"), "-s", "emulator-5580"]
+
+            def execute(_command, *, stage, **_options):
+                return {
+                    "pose console inspection": "'play <filename>': start playing back the macro\nOK\n",
+                    "instrumentation ownership inspection": "no active test runners\n",
+                    "fixed camera positioning": "OK\n",
+                }[stage]
+
+            with mock.patch.object(camera, "OUTPUT", root), mock.patch.object(
+                camera, "run", side_effect=execute
+            ) as run, mock.patch.object(camera.time, "sleep"):
+                evidence = camera.position_virtual_scene(target, sdk, [])
+            self.assertEqual(evidence["bytes"], 114)
+            self.assertEqual(evidence["sha256"], "c3768ba3d9430af1ce010d6315a7174f4ce98d186746ada59c75d96789b7b927")
+            self.assertEqual((root / "wall-camera-pose.macro").read_bytes(), camera.SCENE_POSE)
+            self.assertEqual(
+                run.call_args_list[-1].args[0],
+                [*target, "emu", "automation", "play", str((root / "wall-camera-pose.macro").resolve())],
+            )
+
+    def test_changed_scene_geometry_is_rejected_before_console_or_output(self):
+        with tempfile.TemporaryDirectory(dir=camera.ROOT / "artifacts") as temporary:
+            root = Path(temporary)
+            sdk, posters = self.scene_resources(root)
+            posters.write_text(posters.read_text().replace("size 2 2", "size 3 3"))
+            with mock.patch.object(camera, "OUTPUT", root), mock.patch.object(camera, "run") as run:
+                with self.assertRaisesRegex(RuntimeError, "geometry differs"):
+                    camera.position_virtual_scene(["adb", "-s", "emulator-5580"], sdk, [])
+            run.assert_not_called()
+            self.assertFalse((root / "wall-camera-pose.macro").exists())
+
+    def test_unknown_pose_console_is_rejected_before_output(self):
+        with tempfile.TemporaryDirectory(dir=camera.ROOT / "artifacts") as temporary:
+            root = Path(temporary)
+            sdk, _ = self.scene_resources(root)
+            with mock.patch.object(camera, "OUTPUT", root), mock.patch.object(camera, "run", return_value="OK") as run:
+                with self.assertRaisesRegex(RuntimeError, "pose playback command"):
+                    camera.position_virtual_scene(["adb", "-s", "emulator-5580"], sdk, [])
+            self.assertEqual(run.call_count, 1)
+            self.assertFalse((root / "wall-camera-pose.macro").exists())
+
+    def test_existing_instrumentation_is_rejected_before_pose_write(self):
+        with tempfile.TemporaryDirectory(dir=camera.ROOT / "artifacts") as temporary:
+            root = Path(temporary)
+            sdk, _ = self.scene_resources(root)
+            answers = ["'play <filename>': start playback\nOK\n", "Active instrumentation:\n"]
+            with mock.patch.object(camera, "OUTPUT", root), mock.patch.object(camera, "run", side_effect=answers) as run:
+                with self.assertRaisesRegex(RuntimeError, "Existing instrumentation"):
+                    camera.position_virtual_scene(["adb", "-s", "emulator-5580"], sdk, [])
+            self.assertEqual(run.call_count, 2)
+            self.assertFalse((root / "wall-camera-pose.macro").exists())
+
     def test_pgm_conversion_produces_bounded_grayscale_png(self):
         pgm = b"P5\n3 3\n255\n" + bytes([0, 255, 0, 255, 0, 255, 0, 255, 0])
         png, width, height = camera.png_from_pgm(pgm)
