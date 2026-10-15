@@ -25,7 +25,7 @@ submitted and confirmed.
 | Profile | Current software scope |
 | --- | --- |
 | Ordinary | Testnet, ZIP 32 account zero, V6/NU6.3, Ironwood only; one real input, one external recipient and owned change |
-| Multiple recipients | Explicit separate profile; two to four recipients in one Ironwood transaction |
+| Multiple recipients | Same testnet/account/version baseline; one real Ironwood input, two to four external recipients and one owned internal change output |
 | Independent batch | Explicit separate profile; two to four ordinary transactions and one complete response |
 | Mixed pool | Closed; native/app admission and paired software acceptance are required |
 | Linked TEX | Protocol/core implementation exists; full native/app/companion admission is unfinished |
@@ -43,6 +43,58 @@ local Orchard FVK verifies both pools; this target does not require an expanded
 UFVK or advertise a new account capability. Sapling and general transparent
 input combinations remain unsupported. This target is not admitted by the
 ordinary native/app path until its separate acceptance is complete.
+
+## Default limits and background privacy
+
+The current fixed software bounds are also the initial product defaults. They
+are not user settings and are not physical-device throughput measurements.
+
+| Request shape | Fixed software limit |
+| --- | --- |
+| Independent transaction batch | Two to four ordinary transactions; aggregate PCZT bytes at most 64 KiB |
+| Multiple recipients | Two to four recipients in one transaction |
+| Linked TEX | Exactly one payment intent comprising its funding and payment transactions |
+| First mixed-pool profile | One Orchard and one Ironwood real input; two actions per pool |
+
+The envelope, QR reassembly, signature and time limits also apply. A count below
+four cannot bypass the byte or parsing limits. Independent batches do not admit
+nested batches, mixed-pool children or arbitrary dependency graphs. An excessive
+request is rejected whole, never truncated, silently split, or partially signed.
+An online wallet may construct smaller separately approved requests.
+
+Retain the original 120-second operation deadline from native review-scan
+creation through protected access, scanning, review and response. Camera
+permission precedes this operation and does not have signing authority.
+Scrolling, retrying, foregrounding and replacing callbacks cannot extend the
+same approval. Maximum-size review/QR usability must be measured before
+increasing a limit or advertising device support.
+
+Haze requires fresh protected native access for each sensitive operation. It
+does not retain a long-lived unlocked spending-key session. True backgrounding
+immediately covers sensitive content and starts exact-owner retirement of the
+current review, approval or response presentation. Replacement custody remains
+blocked until native cleanup and rendered-hidden acknowledgement are confirmed;
+cleanup failure retains the fault. There is no minutes-long authorization grace
+period or auto-lock setting. Camera-permission inactivity can wait under a cover
+before a signing operation exists; true backgrounding discards that intent.
+iOS permits only the exact in-flight protected Keychain read to survive temporary
+inactivity under the same original operation deadline. Android Activity pause
+interrupts the native request; it has no equivalent authorization exception.
+Returning to the foreground cannot revive a retired approval. The non-sensitive
+shell may remain available without exposing keys, addresses, account exports
+or a previous review.
+
+Closing a signed response hides and starts retirement of the local presentation;
+it cannot revoke signatures already read by the online wallet or cancel a
+transaction already submitted there. Online submission and recovery retain
+their own durable ownership. Haze must not describe backgrounding as cancelling
+an on-chain transaction.
+
+After process termination or a cold start, no pending signing authority is
+resumed. Acceptance requires explicit kill/relaunch checks on Android and iOS:
+stale request handles and native leases must fail, private review/QR content
+must be absent, and a new operation must require new scanning and protected
+access. In-memory ownership alone is insufficient evidence for that acceptance.
 
 ## Required advanced invariants
 
