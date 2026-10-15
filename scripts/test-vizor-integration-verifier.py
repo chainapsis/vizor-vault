@@ -35,7 +35,10 @@ class VerifierTest(unittest.TestCase):
         self.output = Path(tempfile.mkdtemp(prefix="vizor-verifier-test-", dir=ROOT / "artifacts"))
         self.output.rmdir()
         self.git = FIXTURES["git"]
-        self.arguments = argparse.Namespace(manifest=self.fixture.manifest, source=self.source, output=self.output, reuse_cache=False)
+        self.arguments = argparse.Namespace(
+            profile="baseline", manifest=self.fixture.manifest, source=self.source,
+            output=self.output, reuse_cache=False,
+        )
         self.calls = []
 
     def tearDown(self):
@@ -43,7 +46,7 @@ class VerifierTest(unittest.TestCase):
             shutil.rmtree(self.output)
         self.fixture.tearDown()
 
-    def synthetic_check(self, arguments, cwd, target, log_path):
+    def synthetic_check(self, arguments, cwd, target, log_path, profile=RUNNER["BASELINE_PROFILE"]):
         self.calls.append((arguments, cwd))
         log_path.write_text("Synthetic orchestration check; Cargo not executed.\n")
         if "companion-account-vectors" in arguments:
@@ -54,7 +57,7 @@ class VerifierTest(unittest.TestCase):
     def run_verify(self, check=None, boundary=None):
         with patch.dict(RUNNER["verify"].__globals__, {
             "run_check": check or self.synthetic_check,
-            "require_bundle_manifest": lambda path: None,
+            "require_bundle_manifest": lambda path, profile: None,
             # Source/graph tampering has its own real temporary-source suite.
             # These cases exercise only assembly and orchestration failure gates.
             "verify_validation_boundary": boundary or (lambda *args: {"synthetic_orchestration": True}),
@@ -63,6 +66,20 @@ class VerifierTest(unittest.TestCase):
 
     def report(self):
         return json.loads((self.output / "report.json").read_text())
+
+    def use_advanced_profile(self):
+        profile = RUNNER["ADVANCED_PROFILE"]
+        self.git(self.source, "checkout", "--quiet", "-b", profile.companion_branch)
+        self.fixture.record.update({
+            "companion_branch": profile.companion_branch,
+            "poc_test_commands": [" ".join(command) for command in profile.poc_checks],
+            "vizor_test_commands": [" ".join(command) for command in profile.vizor_checks],
+        })
+        self.fixture.manifest.write_text(
+            "\n".join(key + " = " + json.dumps(value) for key, value in self.fixture.record.items()) + "\n"
+        )
+        self.arguments.profile = profile.name
+        return profile
 
     def test_verifies_full_private_source_directly_and_preserves_inputs(self):
         before = RUNNER["source_snapshot"](self.source)
@@ -90,6 +107,97 @@ class VerifierTest(unittest.TestCase):
             self.assertEqual(self.git(path, "remote").stdout.strip(), "")
             hook = RUNNER["SOURCE"]["hook_path"](path)
             RUNNER["SOURCE"]["verify_guard"](path, hashlib.sha256(hook.read_bytes()).hexdigest())
+
+    def test_advanced_profile_selects_only_its_explicit_contract(self):
+        profile = self.use_advanced_profile()
+        report = self.run_verify()
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual(report["profile"], "advanced")
+        self.assertEqual(report["snapshot_layout"], "advanced")
+        self.assertEqual(report["validation_snapshot"]["synthetic_orchestration"], True)
+        self.assertEqual(report["manifest"], profile.canonical_manifest)
+        self.assertEqual(report["scope"], profile.scope)
+        self.assertEqual(
+            len(self.calls), len(profile.poc_checks) + len(profile.vizor_checks) + 2,
+        )
+        vector_calls = [arguments for arguments, _ in self.calls if "companion-account-vectors" in arguments]
+        self.assertEqual(len(vector_calls), 1)
+        self.assertIn(profile.vector_generator_package, vector_calls[0])
+
+    def test_profile_and_canonical_manifest_paths_cannot_cross(self):
+        baseline = RUNNER["BASELINE_PROFILE"]
+        advanced = RUNNER["ADVANCED_PROFILE"]
+        baseline_path = ROOT / baseline.canonical_manifest
+        advanced_path = ROOT / advanced.canonical_manifest
+        RUNNER["require_bundle_manifest"](baseline_path, baseline)
+        RUNNER["require_bundle_manifest"](advanced_path, advanced)
+        for path, profile in [
+            (baseline_path, advanced),
+            (advanced_path, baseline),
+            (self.fixture.manifest, baseline),
+            (self.fixture.manifest, advanced),
+        ]:
+            with self.subTest(path=path, profile=profile.name), self.assertRaises(REJECTED):
+                RUNNER["require_bundle_manifest"](path, profile)
+
+    def test_advanced_snapshot_layout_is_passed_to_both_guards(self):
+        metadata = self.fixture.root / "advanced-metadata.json"
+        metadata.write_text("{}")
+        calls = []
+
+        def verify_sources(poc, companion, revision, *, layout):
+            calls.append(("source", layout))
+            return {"source": True}
+
+        def verify_graph(document, companion, *, layout):
+            calls.append(("graph", layout))
+            return {"graph": True}
+
+        with patch.dict(RUNNER["SNAPSHOT"], {
+            "verify_sources": verify_sources,
+            "verify_graph": verify_graph,
+        }):
+            result = RUNNER["verify_validation_boundary"](
+                self.fixture.root, self.source, self.fixture.poc_revision, metadata,
+                RUNNER["ADVANCED_PROFILE"],
+            )
+        self.assertEqual(calls, [("source", "advanced"), ("graph", "advanced")])
+        self.assertEqual(result["layout"], "advanced")
+
+    def test_advanced_packages_require_their_exact_static_contracts(self):
+        profile = RUNNER["ADVANCED_PROFILE"]
+        validate = RUNNER["verify_test_output"]
+        for package, count, required, document_suffix in profile.package_test_contracts:
+            command = next(list(value) for value in profile.poc_checks if package in value)
+            names = sorted(required) + [
+                f"synthetic_{index}" for index in range(count - len(required))
+            ]
+            output = "\n".join("test " + name + " ... ok" for name in names)
+            if document_suffix is not None:
+                output += "\ntest crates/haze-core" + document_suffix + " ... ok"
+            result = validate(command, output, profile)
+            self.assertEqual(result["passed"], count)
+            self.assertEqual(result["doc_passed"], int(document_suffix is not None))
+            with self.subTest(package=package), self.assertRaises(REJECTED):
+                validate(command, output.replace(names[0], "unrelated", 1), profile)
+        with self.assertRaises(REJECTED):
+            validate(RUNNER["POC_CHECKS"][0], "test unrelated ... ok", profile)
+
+    def test_advanced_companion_offline_scope_requires_every_named_case(self):
+        profile = RUNNER["ADVANCED_PROFILE"]
+        selector, required, _ = profile.exact_test_contracts[0]
+        command = next(list(value) for value in profile.vizor_checks if selector in value)
+        names = sorted(selector + name for name in required)
+        output = "\n".join("test " + name + " ... ok" for name in names)
+        result = RUNNER["verify_test_output"](command, output, profile)
+        self.assertEqual(result["passed"], 58)
+        for altered in [
+            "\n".join(output.splitlines()[1:]),
+            output + "\ntest " + names[0] + " ... ok",
+            output.replace(names[0], selector + "unrelated", 1),
+        ]:
+            with self.assertRaises(REJECTED):
+                RUNNER["verify_test_output"](command, altered, profile)
 
     def test_commands_cannot_run_shell_or_escape_the_bounded_verification_scope(self):
         for value in ["cargo test --locked --offline; touch surprise", "sh -c true", "cargo test -p seal-protocol", "cargo test --locked --offline --config x=y"]:
@@ -128,8 +236,8 @@ class VerifierTest(unittest.TestCase):
         self.assertNotEqual(protected, RUNNER["source_snapshot"](self.source))
 
     def test_failed_check_has_no_pass_receipt_and_retains_guarded_assemblies(self):
-        def failed(*args):
-            self.synthetic_check(*args)
+        def failed(*args, **kwargs):
+            self.synthetic_check(*args, **kwargs)
             raise VerificationError("Synthetic test failure")
         with self.assertRaises(REJECTED):
             self.run_verify(failed)
@@ -139,8 +247,8 @@ class VerifierTest(unittest.TestCase):
         self.assertTrue((self.source / ".git/private-companion-hooks/pre-push").is_file())
 
     def test_generated_vector_mutation_cannot_pass(self):
-        def altered(*args):
-            receipt = self.synthetic_check(*args)
+        def altered(*args, **kwargs):
+            receipt = self.synthetic_check(*args, **kwargs)
             if "companion-account-vectors" in args[0]:
                 Path(args[0][-1]).write_text("{}")
             return receipt
@@ -149,8 +257,8 @@ class VerifierTest(unittest.TestCase):
         self.assertEqual(self.report()["status"], "fail")
 
     def test_source_and_manifest_changes_during_checks_cannot_pass(self):
-        def changed(*args):
-            receipt = self.synthetic_check(*args)
+        def changed(*args, **kwargs):
+            receipt = self.synthetic_check(*args, **kwargs)
             if len(self.calls) == 1:
                 (self.source / "tracked.txt").write_text("concurrent synthetic change\n")
                 self.fixture.manifest.write_text(self.fixture.manifest.read_text() + "\n")
@@ -162,8 +270,8 @@ class VerifierTest(unittest.TestCase):
         self.assertFalse(report["source_snapshots_preserved"])
 
     def test_test_mutation_of_assembled_source_cannot_pass(self):
-        def changed(*args):
-            receipt = self.synthetic_check(*args)
+        def changed(*args, **kwargs):
+            receipt = self.synthetic_check(*args, **kwargs)
             if len(self.calls) == 1:
                 (args[1] / "unexpected.txt").write_text("synthetic check source mutation\n")
             return receipt
@@ -188,9 +296,9 @@ class VerifierTest(unittest.TestCase):
 
     def test_clean_poc_revision_change_cannot_pass(self):
         mutated = False
-        def changed(*args):
+        def changed(*args, **kwargs):
             nonlocal mutated
-            receipt = self.synthetic_check(*args)
+            receipt = self.synthetic_check(*args, **kwargs)
             if args[1].name == "poc-source" and not mutated:
                 mutated = True
                 self.git(args[1], "config", "user.name", "Synthetic Test")
@@ -277,11 +385,12 @@ class VerifierTest(unittest.TestCase):
             validate(command, output.replace(required, selector + "unrelated"))
 
     def test_snapshot_failure_prevents_checks_and_a_pass_receipt(self):
-        def rejected(poc, vizor, revision, metadata):
+        def rejected(poc, vizor, revision, metadata, profile):
             self.assertEqual(poc.name, "poc-source")
             self.assertEqual(vizor, self.source)
             self.assertEqual(revision, self.fixture.poc_revision)
             self.assertEqual(metadata.name, "companion-metadata.json")
+            self.assertEqual(profile, RUNNER["BASELINE_PROFILE"])
             raise VerificationError("Synthetic source boundary rejection")
         with self.assertRaises(REJECTED):
             self.run_verify(boundary=rejected)
@@ -337,8 +446,8 @@ class VerifierTest(unittest.TestCase):
     def test_external_cargo_configuration_created_during_checks_cannot_pass(self):
         cargo_home = self.fixture.root / "cargo-home"
         cargo_home.mkdir()
-        def changed(*args):
-            receipt = self.synthetic_check(*args)
+        def changed(*args, **kwargs):
+            receipt = self.synthetic_check(*args, **kwargs)
             if "companion-account-vectors" in args[0]:
                 (cargo_home / "config.toml").write_text("[build]\nrustflags = []\n")
             return receipt
@@ -348,8 +457,8 @@ class VerifierTest(unittest.TestCase):
         self.assertEqual(self.report()["status"], "fail")
 
     def test_a_different_cargo_executable_hash_cannot_pass(self):
-        def changed(*args):
-            receipt = self.synthetic_check(*args)
+        def changed(*args, **kwargs):
+            receipt = self.synthetic_check(*args, **kwargs)
             receipt["executable_sha256"] = "0" * 64
             return receipt
         with self.assertRaises(REJECTED):

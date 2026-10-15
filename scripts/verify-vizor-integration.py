@@ -14,6 +14,7 @@ E2E and physical acceptance remain separate from this bounded native lane.
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -25,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import time
+from types import MappingProxyType
 
 from cargo_native_cache import (
     COMPANION_SOURCE, POC_SOURCE, CacheLease, collect_identity,
@@ -237,14 +239,169 @@ REQUIRED_POC_TESTS = {
     },
 }
 
+ADVANCED_POC_CHECKS = [
+    ["cargo", "test", "--locked", "--offline", "-p", "haze-protocol"],
+    ["cargo", "test", "--locked", "--offline", "-p", "haze-test-host"],
+    ["cargo", "test", "--locked", "--offline", "-p", "haze-core"],
+]
+ADVANCED_VIZOR_CHECKS = [
+    ["cargo", "test", "--locked", "--offline", "--manifest-path", "rust/Cargo.toml", "--lib", selector]
+    for selector in ("wallet::offline::", OWNER_SELECTOR, API_SELECTOR, OUTBOX_SELECTOR, *VIZOR_REGRESSION_COUNTS)
+]
+for command in ADVANCED_VIZOR_CHECKS:
+    if "wallet::sync::send::tests::" in command:
+        command.extend(["--", "--include-ignored"])
+ADVANCED_VIZOR_CHECKS += [
+    ["cargo", "test", "--locked", "--offline", "--manifest-path", "rust/Cargo.toml", "-p", package]
+    for package in ("haze-core", "haze-protocol")
+]
+
+ADVANCED_REQUIRED_VIZOR_TESTS = REQUIRED_VIZOR_TESTS | {
+    "storage_tests::binding_preserves_actual_capabilities_and_mixed_snapshot_requires_its_bit",
+    "mixed_pool_tests::public_original_rebuilds_the_canonical_request_and_review",
+    "mixed_pool_tests::public_response_applies_to_the_retained_original_and_finalizes_both_pools",
+    "mixed_pool_tests::common_prepared_request_reviews_and_completes_the_mixed_response",
+    "mixed_pool_tests::public_prepare_requires_the_stored_mixed_capability_for_the_same_account",
+    "mixed_pool_tests::ordinary_and_mixed_admission_stay_disjoint",
+    "mixed_pool_tests::wrong_network_account_and_foreign_inputs_are_rejected",
+    "mixed_pool_tests::missing_and_cross_pool_signatures_are_rejected",
+    "mixed_pool_tests::changed_request_and_review_bindings_are_rejected",
+}
+ADVANCED_POC_TEST_COUNTS = {
+    "haze-protocol": 31,
+    "haze-test-host": 72,
+    "haze-core": 17,
+}
+ADVANCED_REQUIRED_POC_TESTS = {
+    "haze-protocol": REQUIRED_POC_TESTS["seal-protocol"] | {
+        "account_extension_and_complete_pair_are_canonical_roundtrips",
+        "linked_request_rejects_internal_value_double_count_and_wrong_output_link",
+        "mixed_capability_roundtrips_without_changing_account_or_wire_version",
+        "response_rejects_partial_or_foreign_binding",
+        "unknown_account_capability_is_rejected_on_the_canonical_wire",
+    },
+    "haze-test-host": REQUIRED_POC_TESTS["seal-test-host"] | {
+        "both_pools_are_verified_signed_and_extracted_without_changing_effects",
+        "foreign_ironwood_input_is_rejected_even_when_orchard_input_is_owned",
+        "foreign_orchard_input_is_rejected_even_when_ironwood_input_is_owned",
+        "native_vault_completes_the_same_reviewed_mixed_operation",
+        "ordinary_profile_rejects_linked_funding_pczt",
+        "rejects_cross_network_envelope_around_testnet_transactions",
+        "rejects_host_recipient_address_substitution",
+        "signs_only_the_complete_revalidated_pair",
+        "validates_genuine_two_step_linked_tex_pair",
+    },
+    "haze-core": REQUIRED_POC_TESTS["seal-core"],
+}
+
+
+@dataclass(frozen=True)
+class VerificationProfile:
+    name: str
+    canonical_manifest: str
+    scope: str
+    snapshot_layout: str
+    companion_repository: str
+    companion_branch: str
+    poc_checks: tuple[tuple[str, ...], ...]
+    vizor_checks: tuple[tuple[str, ...], ...]
+    exact_test_contracts: tuple[tuple[str, frozenset[str], str], ...]
+    counted_test_contracts: tuple[tuple[str, int, frozenset[str], str], ...]
+    package_test_contracts: tuple[tuple[str, int, frozenset[str], str | None], ...]
+    vector_generator_package: str
+    native_scope_limitation: str
+
+
+def _exact_test_contracts(vizor_tests: set[str]) -> tuple[tuple[str, frozenset[str], str], ...]:
+    return (
+        ("wallet::offline::", frozenset(vizor_tests), "The actual Vizor account storage test set is incomplete"),
+        (OWNER_SELECTOR, frozenset(REQUIRED_OWNER_TESTS), "The actual native ordinary owner test set is incomplete"),
+        (API_SELECTOR, frozenset(REQUIRED_API_TESTS), "The typed ordinary bridge test set is incomplete"),
+        (OUTBOX_SELECTOR, frozenset(REQUIRED_OUTBOX_TESTS), "The signed-operation family/checkpoint regression set is incomplete"),
+    )
+
+
+def _counted_test_contracts() -> tuple[tuple[str, int, frozenset[str], str], ...]:
+    return tuple(
+        (
+            selector,
+            count,
+            frozenset(VIZOR_REGRESSION_REQUIRED.get(selector, set())),
+            "The adjacent signer regression set is incomplete",
+        )
+        for selector, count in VIZOR_REGRESSION_COUNTS.items()
+    )
+
+
+def _package_test_contracts(
+    counts: dict[str, int], required: dict[str, set[str]], core_package: str, core_doc_suffix: str,
+) -> tuple[tuple[str, int, frozenset[str], str | None], ...]:
+    return tuple(
+        (package, count, frozenset(required[package]), core_doc_suffix if package == core_package else None)
+        for package, count in counts.items()
+    )
+
+
+BASELINE_PROFILE = VerificationProfile(
+    name="baseline",
+    canonical_manifest="integration/vizor/pairing.toml",
+    scope=SCOPE,
+    snapshot_layout="baseline",
+    companion_repository=SOURCE["REPOSITORY"],
+    companion_branch=SOURCE["BRANCH"],
+    poc_checks=tuple(tuple(command) for command in POC_CHECKS),
+    vizor_checks=tuple(tuple(command) for command in VIZOR_CHECKS),
+    exact_test_contracts=_exact_test_contracts(REQUIRED_VIZOR_TESTS),
+    counted_test_contracts=_counted_test_contracts(),
+    package_test_contracts=_package_test_contracts(
+        POC_TEST_COUNTS,
+        REQUIRED_POC_TESTS,
+        "seal-core",
+        "/src/lib.rs - AuthorizedRequest (line 224) - compile fail",
+    ),
+    vector_generator_package="seal-test-host",
+    native_scope_limitation="Native proposal owner, atomic checkpoint, owned submission/reconciliation/ACK and synthetic SQLite/QR/proof/restart checks; no application lifecycle wiring or complete transaction app E2E",
+)
+ADVANCED_PROFILE = VerificationProfile(
+    name="advanced",
+    canonical_manifest="integration/vizor/advanced-pairing.toml",
+    scope="native-advanced-paired-source-and-original-pczt-verification",
+    snapshot_layout="advanced",
+    companion_repository=SOURCE["REPOSITORY"],
+    companion_branch="rowan/haze-advanced-signing",
+    poc_checks=tuple(tuple(command) for command in ADVANCED_POC_CHECKS),
+    vizor_checks=tuple(tuple(command) for command in ADVANCED_VIZOR_CHECKS),
+    exact_test_contracts=_exact_test_contracts(ADVANCED_REQUIRED_VIZOR_TESTS),
+    counted_test_contracts=_counted_test_contracts(),
+    package_test_contracts=_package_test_contracts(
+        ADVANCED_POC_TEST_COUNTS,
+        ADVANCED_REQUIRED_POC_TESTS,
+        "haze-core",
+        "/src/lib.rs - AuthorizedRequest (line 225) - compile fail",
+    ),
+    vector_generator_package="haze-test-host",
+    native_scope_limitation="Advanced native proposal validation and original-PCZT verification; no application lifecycle wiring or complete transaction app E2E",
+)
+PROFILES = MappingProxyType({profile.name: profile for profile in (BASELINE_PROFILE, ADVANCED_PROFILE)})
+
 
 class VerificationError(RuntimeError):
     """A bundle or verification result failed its acceptance checks."""
 
 
-def require_bundle_manifest(path: Path) -> None:
-    if path != ROOT / "integration/vizor/pairing.toml":
-        raise VerificationError("Verify the canonical full-source integration/vizor/pairing.toml binding")
+def verification_profile(name: str) -> VerificationProfile:
+    try:
+        return PROFILES[name]
+    except (KeyError, TypeError) as error:
+        raise VerificationError("The verification profile is not supported") from error
+
+
+def require_bundle_manifest(path: Path, profile: VerificationProfile = BASELINE_PROFILE) -> None:
+    expected = ROOT / profile.canonical_manifest
+    if path != expected:
+        raise VerificationError(
+            f"Verify the canonical full-source {profile.canonical_manifest} binding for the {profile.name} profile"
+        )
 
 
 def execution_environment(target: Path) -> dict:
@@ -279,7 +436,9 @@ def toolchain_provenance(checkouts: list[Path], target: Path) -> dict:
     return receipt
 
 
-def verify_test_output(arguments: list[str], output: str) -> dict:
+def verify_test_output(
+    arguments: list[str], output: str, profile: VerificationProfile = BASELINE_PROFILE,
+) -> dict:
     if arguments[1] != "test":
         return {}
     all_passed = re.findall(r"(?m)^test (.+) \.\.\. ok$", output)
@@ -287,41 +446,43 @@ def verify_test_output(arguments: list[str], output: str) -> dict:
     passed = [name for name in all_passed if name not in documents]
     if re.search(r"(?m)^test .+ \.\.\. (?:ignored|FAILED)", output):
         raise VerificationError("A required test failed or was skipped")
-    if "wallet::offline::" in arguments:
-        expected = {"wallet::offline::" + name for name in REQUIRED_VIZOR_TESTS}
+    matched = False
+    expected_document = None
+    for selector, names, error_message in profile.exact_test_contracts:
+        if selector not in arguments:
+            continue
+        expected = {selector + name for name in names}
         if set(passed) != expected or len(passed) != len(expected):
-            raise VerificationError("The actual Vizor account storage test set is incomplete")
-    elif OWNER_SELECTOR in arguments:
-        expected = {OWNER_SELECTOR + name for name in REQUIRED_OWNER_TESTS}
-        if set(passed) != expected or len(passed) != len(expected):
-            raise VerificationError("The actual native ordinary owner test set is incomplete")
-    elif API_SELECTOR in arguments:
-        expected = {API_SELECTOR + name for name in REQUIRED_API_TESTS}
-        if set(passed) != expected or len(passed) != len(expected):
-            raise VerificationError("The typed ordinary bridge test set is incomplete")
-    elif OUTBOX_SELECTOR in arguments:
-        expected = {OUTBOX_SELECTOR + name for name in REQUIRED_OUTBOX_TESTS}
-        if set(passed) != expected or len(passed) != len(expected):
-            raise VerificationError("The signed-operation family/checkpoint regression set is incomplete")
-    elif any(selector in arguments for selector in VIZOR_REGRESSION_COUNTS):
-        selector = next(selector for selector in VIZOR_REGRESSION_COUNTS if selector in arguments)
-        if len(passed) != VIZOR_REGRESSION_COUNTS[selector] or any(not name.startswith(selector) for name in passed):
-            raise VerificationError("The adjacent signer regression set is incomplete")
-        required = {selector + name for name in VIZOR_REGRESSION_REQUIRED.get(selector, set())}
-        if not required.issubset(passed):
-            raise VerificationError("A named adjacent signer regression is missing")
-    elif any(package in arguments for package in POC_TEST_COUNTS):
-        package = next(package for package in POC_TEST_COUNTS if package in arguments)
-        if len(passed) != POC_TEST_COUNTS[package] or not REQUIRED_POC_TESTS[package].issubset(passed):
-            raise VerificationError(f"The actual pinned {package} test set is incomplete")
-        if package == "seal-core" and (len(documents) != 1 or not documents[0].endswith(
-            "/src/lib.rs - AuthorizedRequest (line 224) - compile fail"
-        )):
-            raise VerificationError("The actual pinned validation core one-use type check is incomplete")
-    else:
+            raise VerificationError(error_message)
+        matched = True
+        break
+    if not matched:
+        for selector, count, required_names, error_message in profile.counted_test_contracts:
+            if selector not in arguments:
+                continue
+            if len(passed) != count or any(not name.startswith(selector) for name in passed):
+                raise VerificationError(error_message)
+            required = {selector + name for name in required_names}
+            if not required.issubset(passed):
+                raise VerificationError("A named adjacent signer regression is missing")
+            matched = True
+            break
+    if not matched:
+        for package, count, required_names, document_suffix in profile.package_test_contracts:
+            if package not in arguments:
+                continue
+            if len(passed) != count or not required_names.issubset(passed):
+                raise VerificationError(f"The actual pinned {package} test set is incomplete")
+            expected_document = document_suffix
+            matched = True
+            break
+    if not matched:
         raise VerificationError("Unexpected test-output scope")
-    if documents and "seal-core" not in arguments:
-        raise VerificationError("An unexpected documentation test entered the bounded scope")
+    if expected_document is None:
+        if documents:
+            raise VerificationError("An unexpected documentation test entered the bounded scope")
+    elif len(documents) != 1 or not documents[0].endswith(expected_document):
+        raise VerificationError("The actual pinned validation core one-use type check is incomplete")
     return {"passed": len(passed), "failed": 0, "ignored": 0, "names": sorted(passed),
             "doc_passed": len(documents), "doc_names": documents}
 
@@ -390,6 +551,7 @@ def assemble_poc(revision: str, destination: Path) -> str:
 def run_check(
     arguments: list[str], cwd: Path, target: Path, log_path: Path,
     environment: dict | None = None, cargo_path: str | None = None,
+    profile: VerificationProfile = BASELINE_PROFILE,
 ) -> dict:
     environment = environment or execution_environment(target)
     if cargo_path is None:
@@ -420,17 +582,25 @@ def run_check(
         receipt.update(stderr_log=str(stderr_path), stderr_sha256=SOURCE["sha256"](stderr_path))
     if result.returncode:
         raise VerificationError(f"Verification command failed; inspect {log_path}")
-    receipt["tests"] = verify_test_output(arguments, log_path.read_text(encoding="utf-8"))
+    receipt["tests"] = verify_test_output(arguments, log_path.read_text(encoding="utf-8"), profile)
     return receipt
 
 
-def verify_validation_boundary(poc: Path, vizor: Path, revision: str, metadata: Path) -> dict:
+def verify_validation_boundary(
+    poc: Path, vizor: Path, revision: str, metadata: Path,
+    profile: VerificationProfile = BASELINE_PROFILE,
+) -> dict:
     try:
-        receipt = SNAPSHOT["verify_sources"](poc, vizor, revision)
-        receipt.update(SNAPSHOT["verify_graph"](json.loads(metadata.read_text()), vizor))
+        receipt = SNAPSHOT["verify_sources"](
+            poc, vizor, revision, layout=profile.snapshot_layout,
+        )
+        receipt.update(SNAPSHOT["verify_graph"](
+            json.loads(metadata.read_text()), vizor, layout=profile.snapshot_layout,
+        ))
     except (SNAPSHOT["SnapshotError"], ValueError, KeyError) as error:
         raise VerificationError("The pinned companion validation source or graph is invalid") from error
     receipt["metadata_sha256"] = SOURCE["sha256"](metadata)
+    receipt["layout"] = profile.snapshot_layout
     return receipt
 
 
@@ -454,13 +624,22 @@ def verify_vectors(poc: Path, vizor: Path, generated: Path) -> str:
 
 
 def verify(arguments: argparse.Namespace) -> dict:
+    profile = verification_profile(arguments.profile)
     manifest_path = arguments.manifest.absolute()
-    require_bundle_manifest(manifest_path)
-    manifest = SOURCE["validate_manifest"](manifest_path, SOURCE["load_manifest"](manifest_path))
+    require_bundle_manifest(manifest_path, profile)
+    manifest = SOURCE["validate_manifest"](
+        manifest_path,
+        SOURCE["load_manifest"](manifest_path),
+        expected_repository=profile.companion_repository,
+        expected_branch=profile.companion_branch,
+    )
     poc_commands = [test_command(value) for value in manifest["poc_commands"]]
     vizor_commands = [test_command(value) for value in manifest["vizor_commands"]]
-    if poc_commands != POC_CHECKS or vizor_commands != VIZOR_CHECKS:
-        raise VerificationError("Manifest checks do not match the native ordinary owner verification scope")
+    if (
+        tuple(tuple(command) for command in poc_commands) != profile.poc_checks
+        or tuple(tuple(command) for command in vizor_commands) != profile.vizor_checks
+    ):
+        raise VerificationError(f"Manifest checks do not match the {profile.name} verification scope")
     source = arguments.source.absolute()
     output = arguments.output.absolute()
     SOURCE["reject_symlink_components"](output, allow_missing_leaf=True)
@@ -477,14 +656,15 @@ def verify(arguments: argparse.Namespace) -> dict:
     vizor = source
     receipt = {
         "schema": "vizor.private-integration-verification.v2", "status": "running",
-        "scope": SCOPE, "manifest": "integration/vizor/pairing.toml", "manifest_sha256": bundle_hash,
+        "profile": profile.name, "snapshot_layout": profile.snapshot_layout,
+        "scope": profile.scope, "manifest": profile.canonical_manifest, "manifest_sha256": bundle_hash,
         "verifier_sources": {name: SOURCE["sha256"](ROOT / "scripts" / name) for name in ("verify-vizor-integration.py", "verify-vizor-integration.sh", "private-companion-source.py", "verify-companion-validation-snapshot.py", "cargo_native_cache.py")},
         "poc_revision": manifest["poc_revision"], "vizor_base": manifest["base_commit"],
         "source_model": "full-private-repository", "companion_repository": manifest["companion_repository"],
         "companion_revision": manifest["companion_revision"], "companion": companion,
         "expected_tree": manifest["expected_tree"], "checks": [],
         "cache_reused": arguments.reuse_cache,
-        "limitations": ["Flutter and app checks run separately", "No physical camera acceptance", "Native proposal owner, atomic checkpoint, owned submission/reconciliation/ACK and synthetic SQLite/QR/proof/restart checks; no application lifecycle wiring or complete transaction app E2E", "Synthetic RPC and stored scan observations do not establish named-chain submission or confirmation", "Temporary ordinary-heap copies of non-secret request/QR metadata remain", "No physical device acceptance", "Cargo offline dependency mode; no process network sandbox", "Existing online PCZT features are unified; validation crates have no privileged features"],
+        "limitations": ["Flutter and app checks run separately", "No physical camera acceptance", profile.native_scope_limitation, "Synthetic RPC and stored scan observations do not establish named-chain submission or confirmation", "Temporary ordinary-heap copies of non-secret request/QR metadata remain", "No physical device acceptance", "Cargo offline dependency mode; no process network sandbox", "Existing online PCZT features are unified; validation crates have no privileged features"],
     }
     poc_target = ROOT / "artifacts/canonical-poc-integration-target" if arguments.reuse_cache else output / "poc-target"
     vizor_target = ROOT / "artifacts/vizor-integration-target" if arguments.reuse_cache else output / "vizor-target"
@@ -552,7 +732,9 @@ def verify(arguments: argparse.Namespace) -> dict:
                         command, cwd, lease.target, output / f"{lane}-cache-clean.log",
                         cache_environments[lane], cache_identities[lane].cargo_path,
                     ))
-        receipt["validation_snapshot"] = verify_validation_boundary(poc, vizor, manifest["poc_revision"], metadata)
+        receipt["validation_snapshot"] = verify_validation_boundary(
+            poc, vizor, manifest["poc_revision"], metadata, profile,
+        )
         for lane, commands, cwd, target in [
             ("poc", poc_commands, poc, poc_target),
             ("vizor", vizor_commands, vizor, vizor_target),
@@ -561,19 +743,22 @@ def verify(arguments: argparse.Namespace) -> dict:
                 print(f"Checking {lane} command {index + 1} against its pinned source", flush=True)
                 receipt["checks"].append(run_check(
                     command, cwd, target, output / f"{lane}-{index + 1}.log",
+                    profile=profile,
                     **({"environment": cache_environments[lane],
                         "cargo_path": cache_identities[lane].cargo_path}
                        if arguments.reuse_cache else {}),
                 ))
         generated = output / "generated-vectors.json"
         receipt["checks"].append(run_check(
-            ["cargo", "run", "--locked", "--offline", "-p", "seal-test-host", "--",
+            ["cargo", "run", "--locked", "--offline", "-p", profile.vector_generator_package, "--",
              "companion-account-vectors", str(generated)], poc, poc_target, output / "vectors.log",
             **({"environment": cache_environments["poc"],
                 "cargo_path": cache_identities["poc"].cargo_path}
                if arguments.reuse_cache else {})))
         receipt["vectors_sha256"] = verify_vectors(poc, vizor, generated)
-        if verify_validation_boundary(poc, vizor, manifest["poc_revision"], metadata) != receipt["validation_snapshot"]:
+        if verify_validation_boundary(
+            poc, vizor, manifest["poc_revision"], metadata, profile,
+        ) != receipt["validation_snapshot"]:
             raise VerificationError("The validation snapshot or dependency evidence changed during checks")
         if toolchain_provenance([poc, vizor], poc_target) != receipt["toolchain"]:
             raise VerificationError("The pinned toolchain or Cargo configuration changed during checks")
@@ -615,7 +800,12 @@ def verify(arguments: argparse.Namespace) -> dict:
         receipt["assemblies"] = [{"path": str(path), "remotes": GIT(["remote"], cwd=path).stdout.splitlines(), "alternates": False, "push_guard_sha256": guard} for path, guard in [(poc, poc_guard)]]
         if SOURCE["sha256"](manifest_path) != bundle_hash:
             raise VerificationError("Pairing manifest changed during verification")
-        SOURCE["validate_manifest"](manifest_path, SOURCE["load_manifest"](manifest_path))
+        SOURCE["validate_manifest"](
+            manifest_path,
+            SOURCE["load_manifest"](manifest_path),
+            expected_repository=profile.companion_repository,
+            expected_branch=profile.companion_branch,
+        )
         receipt.update({"status": "pass", "poc_assembly_has_no_remotes": True, "push_guards_verified": True})
     except Exception as error:
         receipt.update({"status": "fail", "error": str(error)})
@@ -650,11 +840,15 @@ def verify(arguments: argparse.Namespace) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--manifest", type=Path, default=ROOT / "integration/vizor/pairing.toml")
+    parser.add_argument("--profile", choices=tuple(PROFILES), default="baseline")
+    parser.add_argument("--manifest", type=Path)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--reuse-cache", action="store_true", help="Reuse private Cargo caches and record that limitation in the receipt")
     arguments = parser.parse_args()
+    profile = verification_profile(arguments.profile)
+    if arguments.manifest is None:
+        arguments.manifest = ROOT / profile.canonical_manifest
     try:
         receipt = verify(arguments)
     except (VerificationError, SOURCE["SourceError"], OSError, ValueError, subprocess.CalledProcessError) as error:

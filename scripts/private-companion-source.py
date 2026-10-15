@@ -253,7 +253,13 @@ def verify_guard(destination: Path, expected_hash: str) -> None:
     working_source_digest(destination, require_index_match=True)
 
 
-def validate_manifest(path: Path, manifest: dict[str, Any]) -> dict[str, Any]:
+def validate_manifest(
+    path: Path,
+    manifest: dict[str, Any],
+    *,
+    expected_repository: str = REPOSITORY,
+    expected_branch: str = BRANCH,
+) -> dict[str, Any]:
     fields = {
         "schema_version", "protocol_version", "companion_repository", "companion_branch",
         "companion_revision", "base_commit", "poc_revision", "fixture_manifest_sha256",
@@ -265,7 +271,10 @@ def validate_manifest(path: Path, manifest: dict[str, Any]) -> dict[str, Any]:
         raise SourceError("The full private companion requires source schema version 2")
     if type(manifest["protocol_version"]) is not int or manifest["protocol_version"] != 1:
         raise SourceError("The paired protocol version is unsupported")
-    if manifest["companion_repository"] != REPOSITORY or manifest["companion_branch"] != BRANCH:
+    if (
+        manifest["companion_repository"] != expected_repository
+        or manifest["companion_branch"] != expected_branch
+    ):
         raise SourceError("The companion repository or development branch changed")
     for name in ("companion_revision", "base_commit", "poc_revision", "expected_tree"):
         require_string(manifest, name, HEX40)

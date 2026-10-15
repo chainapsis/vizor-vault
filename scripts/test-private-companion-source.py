@@ -66,8 +66,10 @@ class SourceFixture:
         }
         self.manifest.write_text("\n".join(key + " = " + json.dumps(value) for key, value in self.record.items()) + "\n")
 
-    def parsed(self):
-        return API["validate_manifest"](self.manifest, API["load_manifest"](self.manifest))
+    def parsed(self, **expected):
+        return API["validate_manifest"](
+            self.manifest, API["load_manifest"](self.manifest), **expected,
+        )
 
     def tearDown(self):
         self.temporary.cleanup()
@@ -97,6 +99,26 @@ class SourceTests(unittest.TestCase):
             record = {**self.fixture.record, key: value}
             with self.subTest(key=key, value=value), self.assertRaises(API["SourceError"]):
                 API["validate_manifest"](self.fixture.manifest, record)
+
+    def test_nonbaseline_branch_requires_an_explicit_expected_identity(self):
+        advanced_branch = "rowan/haze-advanced-signing"
+        record = {**self.fixture.record, "companion_branch": advanced_branch}
+        with self.assertRaises(API["SourceError"]):
+            API["validate_manifest"](self.fixture.manifest, record)
+        result = API["validate_manifest"](
+            self.fixture.manifest,
+            record,
+            expected_repository=API["REPOSITORY"],
+            expected_branch=advanced_branch,
+        )
+        self.assertEqual(result["companion_branch"], advanced_branch)
+        with self.assertRaises(API["SourceError"]):
+            API["validate_manifest"](
+                self.fixture.manifest,
+                record,
+                expected_repository="chainapsis/not-the-private-companion",
+                expected_branch=advanced_branch,
+            )
 
     def test_rejects_public_fetch_push_and_extra_remotes(self):
         git(self.source, "remote", "set-url", "origin", "https://github.com/chainapsis/vizor-wallet.git")
