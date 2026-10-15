@@ -129,12 +129,11 @@ final class NativeBridge {
       let close = self.rustAdmission.transition { self.cameraAdmissions.clearHandle(handle) }
       close?()
     },
+    concealDisplay: { [unowned self] displayId in
+      _ = self.qrPresentation?.end(id: displayId)
+      if self.responseDisplayId == displayId { self.responseDisplayId = nil }
+    },
     event: { [unowned self] event in
-      if event["phase"] as? String == "revoked",
-         let id = event["id"] as? String, self.responseDisplayId == id {
-        _ = self.qrPresentation?.end(id: id)
-        self.responseDisplayId = nil
-      }
       if event["phase"] as? String == "revoked" {
         NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
       }
@@ -735,39 +734,40 @@ final class NativeBridge {
       }
       guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !sharedSpends.hasCleanupFault,
             !addressScans.hasCleanupFault, !recoveryAdmission.hasFault, !phraseAdmission.hasFault else {
-        result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
+        result(Self.sharedSpendError(id: id, code: "storage")); return
       }
       guard !custodyUnavailable, !cameraAdmissions.hasOwner else {
-        result(Self.flutterError(code: "vault_busy", message: "Signing scan is unavailable now.")); return
+        result(Self.sharedSpendError(id: id, code: "busy")); return
       }
       guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe, cameraAuthorized else {
-        result(Self.flutterError(code: "vault_unavailable", message: "Private camera is unavailable now.")); return
+        let code = lifecycleGate.ticketIfActive() == nil || !accountDisplayIsSafe
+          ? "inactive" : "camera_permission"
+        result(Self.sharedSpendError(id: id, code: code)); return
       }
       let root: IOSVaultStorageGate.Owner
       do { root = try storageGate.reserveOwner() }
       catch {
-        result(Self.flutterError(code: "vault_storage", message: "Signing scan could not reserve custody.")); return
+        result(Self.sharedSpendError(id: id, code: "storage")); return
       }
       var begin = rustAdmission.transition { seal_spend_scan_begin() }
       defer { withUnsafeMutableBytes(of: &begin.handle) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
       let nonzero = withUnsafeBytes(of: begin.handle) { $0.contains { $0 != 0 } }
       guard begin.status == 0, nonzero else {
         root.close()
-        result(Self.flutterError(code: begin.status == 4 ? "vault_busy" : "vault_native",
-                                message: "Signing scan could not start.")); return
+        let code = begin.status == 4 ? "busy" : begin.status == 7 ? "unavailable" : "native"
+        result(Self.sharedSpendError(id: id, code: code)); return
       }
       let handle = IOSSharedSpendBinding.hex(begin.handle)
       guard rustAdmission.transition({ cameraAdmissions.beginScan(handle, purpose: .requestReview) }) else {
         let released = [UInt32(0), 2, 5].contains(rustAdmission.transition { seal_native_cancel_handle(begin.handle) })
         if !released { root.block() }
         root.close()
-        result(Self.flutterError(code: released ? "vault_busy" : "vault_storage",
-                                message: "Signing camera could not start.")); return
+        result(Self.sharedSpendError(id: id, code: released ? "busy" : "storage")); return
       }
       switch sharedSpends.adopt(id: id, begin: begin, storageOwner: root) {
       case .failure(let failure):
         cameraAdmissions.clearHandle(handle)?()
-        result(Self.flutterError(code: failure.channelCode, message: "Signing scan could not start."))
+        result(Self.sharedSpendError(id: id, failure: failure))
       case .success(let accepted):
         result([
           "version": 1, "id": id, "handle": accepted.handle,
@@ -782,7 +782,7 @@ final class NativeBridge {
         switch completion {
         case .success: result(["version": 1, "id": id, "phase": "reviewing"])
         case .failure(let failure):
-          result(Self.flutterError(code: failure.channelCode, message: "Transaction review could not open."))
+          result(Self.sharedSpendError(id: id, failure: failure))
         }
       }
     case "finishSharedSpend":
@@ -792,9 +792,9 @@ final class NativeBridge {
       sharedSpends.finish(id: request.id, binding: request.binding) { completion in
         switch completion {
         case .failure(let failure):
-          result(Self.flutterError(code: failure.channelCode, message: "Signing did not complete. Scan a new request."))
+          result(Self.sharedSpendError(id: request.id, failure: failure))
         case .success(let response):
-          self.responseDisplayId = request.id
+          self.responseDisplayId = response["displayId"] as? String
           result(response)
         }
       }
@@ -802,31 +802,30 @@ final class NativeBridge {
       guard let request = IOSSharedSpendRequest.frame(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid response frame request.")); return
       }
-      switch sharedSpends.frame(id: request.id, index: request.index) {
+      switch sharedSpends.frame(id: request.id, displayId: request.displayId, index: request.index) {
       case .success(let frame): result(frame)
       case .failure(let failure):
-        result(Self.flutterError(code: failure.channelCode, message: "Signed response frame is unavailable."))
+        result(Self.sharedSpendError(id: request.id, failure: failure))
       }
     case "cancelSigningScan":
       guard let id = IOSSharedSpendRequest.id(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid signing cancellation.")); return
       }
-      _ = qrPresentation?.end(id: id)
-      if responseDisplayId == id { responseDisplayId = nil }
-      result(["version": 1, "status": sharedSpends.cancel(id: id) ? "revoked" : "absent"])
+      let cancelled = sharedSpends.cancel(id: id)
+      result(["version": 1, "id": id, "status": cancelled ? "revoked" : "absent"])
     case "acknowledgeSharedSpendHidden":
-      guard let id = IOSSharedSpendRequest.id(call.arguments) else {
+      guard let request = IOSSharedSpendRequest.concealed(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid response concealment acknowledgement.")); return
       }
-      _ = qrPresentation?.end(id: id)
-      if responseDisplayId == id { responseDisplayId = nil }
-      sharedSpends.acknowledgeConcealed(id: id) { completion in
+      sharedSpends.acknowledgeConcealed(
+        id: request.id, displayId: request.displayId
+      ) { completion in
         switch completion {
         case .success(let closed):
           if !self.requiresPrivacyCover { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
-          result(["version": 1, "status": closed ? "closed" : "absent"])
+          result(["version": 1, "id": request.id, "status": closed ? "closed" : "absent"])
         case .failure(let failure):
-          result(Self.flutterError(code: failure.channelCode, message: "Private response closure was not confirmed."))
+          result(Self.sharedSpendError(id: request.id, failure: failure))
         }
       }
     case "startVaultMultipleRecipientReviewScan":
@@ -1548,6 +1547,21 @@ final class NativeBridge {
 
   private static func flutterError(code: String, message: String) -> FlutterError {
     FlutterError(code: code, message: message, details: nil)
+  }
+
+  private static func sharedSpendError(id: String, code: String) -> [String: Any] {
+    [
+      "version": 1, "kind": "sharedSpend", "id": id,
+      "phase": "error", "result": ["code": code],
+    ]
+  }
+
+  private static func sharedSpendError(id: String, failure: IOSVaultFailure) -> [String: Any] {
+    let channelCode = failure.channelCode
+    return sharedSpendError(
+      id: id,
+      code: channelCode.hasPrefix("vault_") ? String(channelCode.dropFirst(6)) : channelCode
+    )
   }
 
   private static func inactiveFlutterError() -> FlutterError {

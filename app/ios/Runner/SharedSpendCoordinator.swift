@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 enum IOSSharedSpendRequest {
   static func id(_ arguments: Any?) -> String? { IOSAccountReveal.parse(arguments) }
@@ -12,17 +13,32 @@ enum IOSSharedSpendRequest {
     return (id, source["binding"]!)
   }
 
-  static func frame(_ arguments: Any?) -> (id: String, index: Int)? {
+  static func frame(_ arguments: Any?) -> (id: String, displayId: String, index: Int)? {
     guard let source = arguments as? [String: Any],
-          Set(source.keys) == ["version", "id", "index"],
+          Set(source.keys) == ["version", "id", "displayId", "index"],
           let version = source["version"], let candidate = source["id"],
           let id = IOSAccountReveal.parse(["version": version, "id": candidate]),
+          let displayId = source["displayId"] as? String,
+          IOSSharedSpendBinding.isDigest(displayId),
           let index = source["index"] as? NSNumber,
           CFGetTypeID(index) != CFBooleanGetTypeID(),
           ["c", "s", "i", "l", "q", "C", "S", "I", "L", "Q"].contains(String(cString: index.objCType)),
           index.int64Value >= 0, index.int64Value < Int64(IOSSharedSpendFrames.maximumFrames)
     else { return nil }
-    return (id, index.intValue)
+    return (id, displayId, index.intValue)
+  }
+
+  static func concealed(_ arguments: Any?) -> (id: String, displayId: String?)? {
+    guard let source = arguments as? [String: Any],
+          Set(source.keys) == ["version", "id", "displayId"],
+          let version = source["version"], let candidate = source["id"],
+          let id = IOSAccountReveal.parse(["version": version, "id": candidate])
+    else { return nil }
+    let rawDisplay = source["displayId"]
+    if rawDisplay is NSNull { return (id, nil) }
+    guard let displayId = rawDisplay as? String,
+          IOSSharedSpendBinding.isDigest(displayId) else { return nil }
+    return (id, displayId)
   }
 }
 
@@ -400,6 +416,7 @@ final class IOSSharedSpendCoordinator {
     var timer: DispatchWorkItem?
     var review: IOSSharedSpendReview?
     var frames: IOSSharedSpendFrames?
+    var displayId: String?
     var responseLease: SealNativeToken?
     var cleanup: Result<Void, IOSVaultFailure>?
     var waiters: [(Result<Bool, IOSVaultFailure>) -> Void] = []
@@ -420,6 +437,8 @@ final class IOSSharedSpendCoordinator {
   private let abortHandle: (SealNativeToken) -> UInt32
   private let abortLease: (SealNativeToken) -> UInt32
   private let clearCamera: (String) -> Void
+  private let makeDisplayId: () -> String?
+  private let concealDisplay: (String) -> Void
   private let event: Event
   private var operation: Operation?
   private(set) var hasCleanupFault = false
@@ -432,12 +451,16 @@ final class IOSSharedSpendCoordinator {
        abortHandle: @escaping (SealNativeToken) -> UInt32,
        abortLease: @escaping (SealNativeToken) -> UInt32,
        clearCamera: @escaping (String) -> Void,
+       makeDisplayId: @escaping () -> String? = IOSSharedSpendCoordinator.randomDisplayId,
+       concealDisplay: @escaping (String) -> Void = { _ in },
        event: @escaping Event) {
     self.now = now; self.inspectPhase = inspectPhase
     self.foreground = foreground; reviewProtected = review
     finishProtected = finish; self.render = render; self.cancelProtected = cancelProtected
     self.abortHandle = abortHandle
-    self.abortLease = abortLease; self.clearCamera = clearCamera; self.event = event
+    self.abortLease = abortLease; self.clearCamera = clearCamera
+    self.makeDisplayId = makeDisplayId; self.concealDisplay = concealDisplay
+    self.event = event
   }
 
   var hasOwner: Bool { operation != nil }
@@ -629,6 +652,7 @@ final class IOSSharedSpendCoordinator {
         case .failure(let failure):
           response.close(); self.retire(current, failure); completion(.failure(failure)); return
         }
+        current.responseLease = lease
         current.deadline = self.deadline(remainingMs)
         self.render(lease, response, review.binding, current.deadline, current.storageOwner) { rendered in
           response.close()
@@ -642,14 +666,17 @@ final class IOSSharedSpendCoordinator {
             case .failure(let failure):
               self.retire(current, failure); completion(.failure(failure)); return
             }
-            current.responseLease = lease
+            guard let displayId = self.makeDisplayId(), IOSSharedSpendBinding.isDigest(displayId) else {
+              self.retire(current, .native); completion(.failure(.native)); return
+            }
             current.frames = frames
+            current.displayId = displayId
             current.phase = .responded
             current.deadline = self.deadline(remainingMs)
             self.schedule(current, token: lease, expected: 8, remainingMs: remainingMs)
             completion(.success([
               "version": 1, "id": current.id, "phase": "response",
-              "displayId": current.id, "frameCount": frames.count,
+              "displayId": displayId, "frameCount": frames.count,
               "remainingMs": remainingMs,
             ]))
           }
@@ -658,9 +685,10 @@ final class IOSSharedSpendCoordinator {
     }
   }
 
-  func frame(id: String, index: Int) -> Result<[String: Any], IOSVaultFailure> {
+  func frame(id: String, displayId: String, index: Int) -> Result<[String: Any], IOSVaultFailure> {
     precondition(Thread.isMainThread)
-    guard let current = operation, current.id == id, current.phase == .responded,
+    guard let current = operation, current.id == id, current.displayId == displayId,
+          current.phase == .responded,
           let frames = current.frames, let frame = frames.frame(at: index), let modules = frame.string(),
           foreground(), current.storageOwner.isCurrent
     else { return .failure(operation == nil ? .cancelled : .native) }
@@ -669,7 +697,8 @@ final class IOSSharedSpendCoordinator {
       return .failure(failure)
     }
     return .success([
-      "version": 1, "id": id, "index": index, "count": frames.count,
+      "version": 1, "id": id, "displayId": displayId,
+      "index": index, "count": frames.count,
       "size": frame.size, "modules": modules,
     ])
   }
@@ -681,14 +710,20 @@ final class IOSSharedSpendCoordinator {
     retire(current, .cancelled); return true
   }
 
-  func acknowledgeConcealed(id: String, completion: @escaping (Result<Bool, IOSVaultFailure>) -> Void) {
+  @discardableResult
+  func acknowledgeConcealed(id: String, displayId: String?,
+                            completion: @escaping (Result<Bool, IOSVaultFailure>) -> Void) -> Bool {
     precondition(Thread.isMainThread)
     guard let current = operation, current.id == id else {
-      completion(hasCleanupFault ? .failure(.storage) : .success(false)); return
+      completion(hasCleanupFault ? .failure(.storage) : .success(false)); return false
     }
-    guard current.phase == .retiring else { completion(.failure(.busy)); return }
+    guard current.displayId == displayId else {
+      completion(.failure(.cancelled)); return false
+    }
     current.waiters.append(completion)
-    finishRetirement(current)
+    if current.phase == .retiring { finishRetirement(current) }
+    else { retire(current, .cancelled) }
+    return true
   }
 
   func interrupt() {
@@ -716,6 +751,15 @@ final class IOSSharedSpendCoordinator {
     now() + TimeInterval(remainingMs) / 1_000
   }
 
+  static func randomDisplayId() -> String? {
+    var bytes = [UInt8](repeating: 0, count: 32)
+    let status = bytes.withUnsafeMutableBytes {
+      SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!)
+    }
+    guard status == errSecSuccess else { return nil }
+    return IOSSharedSpendBinding.hex(bytes)
+  }
+
   private func schedule(_ current: Operation, token: SealNativeToken,
                         expected: UInt32, remainingMs: UInt32) {
     current.timer?.cancel()
@@ -737,10 +781,10 @@ final class IOSSharedSpendCoordinator {
 
   private func retire(_ current: Operation, _ failure: IOSVaultFailure) {
     guard operation === current, current.phase != .retiring else { return }
-    let prior = current.phase
     current.phase = .retiring
     current.timer?.cancel()
     clearCamera(current.handleHex)
+    if let displayId = current.displayId { concealDisplay(displayId) }
     if failure == .cancelled {
       event(envelope(current, phase: "revoked", result: [:]))
     } else {
@@ -749,9 +793,10 @@ final class IOSSharedSpendCoordinator {
     cancelProtected { protectedCleanup in
       guard self.operation === current, current.phase == .retiring else { return }
       let status: UInt32
+      let hadLease = current.responseLease != nil
       if let lease = current.responseLease { status = self.abortLease(lease) }
       else { status = self.abortHandle(current.handle) }
-      let released = prior == .responded
+      let released = hadLease
         ? [UInt32(0), 5, 6].contains(status)
         : [UInt32(0), 2, 5].contains(status)
       if !released || (try? protectedCleanup.get()) == nil {

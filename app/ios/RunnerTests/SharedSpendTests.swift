@@ -108,6 +108,41 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertFalse(owner.matches(extra))
   }
 
+  func testRequestParsersRequireExactDisplayOwnershipShapes() {
+    let id = String(repeating: "a", count: 64)
+    let displayId = String(repeating: "b", count: 64)
+    XCTAssertEqual(
+      IOSSharedSpendRequest.frame([
+        "version": 1, "id": id, "displayId": displayId, "index": 0,
+      ])?.displayId,
+      displayId
+    )
+    XCTAssertNil(IOSSharedSpendRequest.frame(["version": 1, "id": id, "index": 0]))
+    XCTAssertNil(IOSSharedSpendRequest.frame([
+      "version": 1, "id": id, "displayId": id.uppercased(), "index": 0,
+    ]))
+    XCTAssertNil(IOSSharedSpendRequest.frame([
+      "version": 1, "id": id, "displayId": displayId, "index": 0, "extra": true,
+    ]))
+
+    XCTAssertNil(IOSSharedSpendRequest.concealed(["version": 1, "id": id]))
+    XCTAssertNil(IOSSharedSpendRequest.concealed([
+      "version": 1, "id": id, "displayId": "short",
+    ]))
+    XCTAssertEqual(
+      IOSSharedSpendRequest.concealed([
+        "version": 1, "id": id, "displayId": displayId,
+      ])?.displayId,
+      displayId
+    )
+    XCTAssertNotNil(IOSSharedSpendRequest.concealed([
+      "version": 1, "id": id, "displayId": NSNull(),
+    ]))
+    XCTAssertNil(IOSSharedSpendRequest.concealed([
+      "version": 1, "id": id, "displayId": NSNull(), "extra": true,
+    ]))
+  }
+
   func testReviewParserBindsSchemaTwoToNativeFacts() {
     let acceptedBinding = binding()
     let accepted = reviewBytes(acceptedBinding).withUnsafeBytes {
@@ -202,6 +237,7 @@ final class SharedSpendTests: XCTestCase {
     onMain {
     let gate = IOSVaultStorageGate()
     var events: [[String: Any]] = []
+    var concealed: [String] = []
     var expectedBinding: IOSSharedSpendBinding?
     var nativePhase: UInt32 = 1
     let coordinator = IOSSharedSpendCoordinator(
@@ -222,6 +258,8 @@ final class SharedSpendTests: XCTestCase {
       },
       render: { _, _, binding, _, _, completion in completion(.success(self.frames(binding)!)) },
       abortHandle: { _ in 0 }, abortLease: { _ in 0 }, clearCamera: { _ in },
+      makeDisplayId: { String(repeating: "d", count: 64) },
+      concealDisplay: { concealed.append($0) },
       event: { events.append($0) }
     )
     let firstId = String(repeating: "b", count: 64)
@@ -238,22 +276,35 @@ final class SharedSpendTests: XCTestCase {
       response = try? $0.get()
     }
     XCTAssertEqual(response?["phase"] as? String, "response")
-    let frame = try! coordinator.frame(id: firstId, index: 0).get()
+    let displayId = response?["displayId"] as! String
+    XCTAssertEqual(displayId, String(repeating: "d", count: 64))
+    XCTAssertNotEqual(displayId, firstId)
+    let frame = try! coordinator.frame(id: firstId, displayId: displayId, index: 0).get()
+    XCTAssertEqual(frame["displayId"] as? String, displayId)
     XCTAssertEqual((frame["modules"] as? String)?.count, 441)
-    XCTAssertNil(try? coordinator.frame(id: firstId, index: 1).get())
-    XCTAssertTrue(coordinator.cancel(id: firstId))
+    XCTAssertNil(try? coordinator.frame(id: firstId, displayId: firstId, index: 0).get())
+    XCTAssertNil(try? coordinator.frame(id: firstId, displayId: displayId, index: 1).get())
+    var mismatched = false
+    XCTAssertFalse(coordinator.acknowledgeConcealed(id: firstId, displayId: nil) {
+      if case .failure(.cancelled) = $0 { mismatched = true }
+    })
+    XCTAssertTrue(mismatched)
     var closed = false
-    coordinator.acknowledgeConcealed(id: firstId) { closed = (try? $0.get()) == true }
+    XCTAssertTrue(coordinator.acknowledgeConcealed(id: firstId, displayId: displayId) {
+      closed = (try? $0.get()) == true
+    })
     XCTAssertTrue(closed)
+    XCTAssertEqual(concealed, [displayId])
 
     let secondId = String(repeating: "c", count: 64)
     nativePhase = 1
     XCTAssertNotNil(try? coordinator.adopt(id: secondId, begin: scan(seed: 2), storageOwner: try! gate.reserveOwner()).get())
     var stale: Bool?
-    coordinator.acknowledgeConcealed(id: firstId) { stale = try? $0.get() }
+    coordinator.acknowledgeConcealed(id: firstId, displayId: displayId) { stale = try? $0.get() }
     XCTAssertEqual(stale, false)
+    XCTAssertEqual(concealed, [displayId])
     XCTAssertTrue(coordinator.cancel(id: secondId))
-    coordinator.acknowledgeConcealed(id: secondId) { _ = try? $0.get() }
+    coordinator.acknowledgeConcealed(id: secondId, displayId: nil) { _ = try? $0.get() }
     let revoked = events.filter { $0["phase"] as? String == "revoked" }
     XCTAssertEqual(revoked.count, 2)
     XCTAssertTrue(revoked.allSatisfy { ($0["result"] as? [String: Any])?.isEmpty == true })
@@ -282,7 +333,7 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertEqual(events.last?["phase"] as? String, "error")
       XCTAssertEqual((events.last?["result"] as? [String: Any])?["code"] as? String, "expired")
       XCTAssertFalse(events.contains { $0["phase"] as? String == "revoked" })
-      coordinator.acknowledgeConcealed(id: id) { _ = try? $0.get() }
+      coordinator.acknowledgeConcealed(id: id, displayId: nil) { _ = try? $0.get() }
     }
   }
 }
