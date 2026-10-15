@@ -16,7 +16,7 @@
         android:required="false" />
 
     <application
-        android:label="seal"
+        android:label="Haze"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
