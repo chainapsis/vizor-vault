@@ -472,37 +472,100 @@ final class AppFlowUITests: XCTestCase {
   private func verifyNativeProducerInternalOutput(
     heading: String, pool: String, amount: String, address: String
   ) {
-    guard let title = revealNativeProducerOutputForCapture(heading) else { return }
-    let candidates = app.buttons.matching(NSPredicate(format: "label == %@", "Full address"))
-      .allElementsBoundByIndex.filter { $0.isHittable && !$0.frame.isEmpty &&
-        $0.frame.minY >= title.frame.maxY }
-      .sorted { $0.frame.minY < $1.frame.minY }
-    guard let expand = candidates.first else {
-      XCTFail("Missing exact Full address button under native-producer internal output")
-      return
-    }
     let ownershipLabel = heading == "Change"
       ? "Back to Account 0 · verified by this phone"
       : "Belongs to Account 0 · verified by this phone"
-    for fact in [amount, ownershipLabel, pool] {
-      let matches = app.descendants(matching: .any)
-        .matching(NSPredicate(format: "label == %@", fact)).allElementsBoundByIndex
-        .filter { $0.isHittable && !$0.frame.isEmpty &&
-          $0.frame.minY >= title.frame.maxY && $0.frame.maxY <= expand.frame.minY }
-      XCTAssertEqual(matches.count, 1, "Missing or ambiguous exact internal-output fact: \(fact)")
-    }
-    expand.tap()
-    let expandedAddress = app.descendants(matching: .any)
-      .matching(NSPredicate(format: "label == %@", address)).firstMatch
-    guard expandedAddress.waitForExistence(timeout: 5) else {
-      XCTFail("Exact internal-output address did not appear after tapping its Full address button")
+    var observations: [String] = []
+    for attempt in 0..<3 {
+      guard let title = revealNativeProducerOutputForCapture(heading) else { return }
+      let titleFrame = title.frame
+      let viewport = app.frame
+      guard titleFrame.minY >= viewport.minY + viewport.height * 0.16 &&
+          titleFrame.maxY <= viewport.minY + viewport.height * 0.34 else {
+        observations.append("attempt=\(attempt) heading left capture band: \(titleFrame)")
+        continue
+      }
+      let candidates = app.buttons.matching(NSPredicate(format: "label == %@", "Full address"))
+        .allElementsBoundByIndex.compactMap { element -> (XCUIElement, CGRect)? in
+          let frame = element.frame
+          return element.isHittable && !frame.isEmpty && frame.minY >= titleFrame.maxY
+            ? (element, frame) : nil
+        }.sorted { $0.1.minY < $1.1.minY }
+      guard let (expand, expandFrame) = candidates.first else {
+        if title.frame != titleFrame {
+          observations.append("attempt=\(attempt) heading moved while locating its button")
+          continue
+        }
+        XCTFail("Missing exact Full address button under native-producer internal output")
+        return
+      }
+      let facts = [amount, ownershipLabel, pool].map { fact -> (String, Int) in
+        let matches = app.descendants(matching: .any)
+          .matching(NSPredicate(format: "label == %@", fact)).allElementsBoundByIndex
+          .filter { element in
+            let frame = element.frame
+            return element.isHittable && !frame.isEmpty &&
+              frame.minY >= titleFrame.maxY && frame.maxY <= expandFrame.minY
+          }
+        return (fact, matches.count)
+      }
+      let finalTitle = title.frame
+      let finalExpand = expand.frame
+      observations.append("attempt=\(attempt) title=\(titleFrame)->\(finalTitle) " +
+        "button=\(expandFrame)->\(finalExpand) facts=\(facts)")
+      // Every row comparison uses the same anchors. If scrolling moved them
+      // during collection, settle again before evaluating any fact count.
+      if finalTitle != titleFrame || finalExpand != expandFrame { continue }
+      let checkpoint = XCTAttachment(string: observations.joined(separator: "\n"))
+      checkpoint.name = "native-producer-output-row-geometry.txt"
+      checkpoint.lifetime = .keepAlways
+      add(checkpoint)
+      XCTAssertTrue(title.isHittable && expand.isHittable)
+      for (fact, count) in facts {
+        XCTAssertEqual(count, 1, "Missing or ambiguous exact internal-output fact: \(fact)")
+      }
+      expand.tap()
+      let expandedAddress = app.descendants(matching: .any)
+        .matching(NSPredicate(format: "label == %@", address)).firstMatch
+      guard expandedAddress.waitForExistence(timeout: 5) else {
+        XCTFail("Exact internal-output address did not appear after tapping its Full address button")
+        return
+      }
+      reveal(address)
+      let addresses = app.descendants(matching: .any)
+        .matching(NSPredicate(format: "label == %@", address)).allElementsBoundByIndex
+        .filter { $0.isHittable && !$0.frame.isEmpty }
+      XCTAssertEqual(addresses.count, 1, "Missing or ambiguous exact expanded internal-output address")
       return
     }
-    reveal(address)
-    let addresses = app.descendants(matching: .any)
-      .matching(NSPredicate(format: "label == %@", address)).allElementsBoundByIndex
-      .filter { $0.isHittable && !$0.frame.isEmpty }
-    XCTAssertEqual(addresses.count, 1, "Missing or ambiguous exact expanded internal-output address")
+    let geometry = XCTAttachment(string: observations.joined(separator: "\n"))
+    geometry.name = "native-producer-moving-output-row.txt"
+    geometry.lifetime = .keepAlways
+    add(geometry)
+    XCTFail("Native-producer output row did not remain stable during fact collection")
+  }
+
+  private func settledNativeProducerHeading(
+    _ label: String, observations: inout [String]
+  ) -> (XCUIElement, CGRect)? {
+    let deadline = Date().addingTimeInterval(5)
+    var previous: CGRect?
+    var unchanged = 0
+    while Date() < deadline {
+      let matches = app.descendants(matching: .any)
+        .matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex
+        .compactMap { element -> (XCUIElement, CGRect)? in
+          let frame = element.frame
+          return frame.isEmpty ? nil : (element, frame)
+        }
+      guard matches.count == 1, let (element, frame) = matches.first else { return nil }
+      unchanged = frame == previous ? unchanged + 1 : 0
+      observations.append("settling label=\(label) frame=\(frame) unchanged=\(unchanged)")
+      if unchanged >= 3 { return (element, frame) }
+      previous = frame
+      RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+    }
+    return nil
   }
 
   private func revealNativeProducerOutputForCapture(_ label: String) -> XCUIElement? {
@@ -523,8 +586,7 @@ final class AppFlowUITests: XCTestCase {
         }.joined(separator: "; "))
         if visible.count > 1 { break search }
         let candidate = visible.first ?? (matches.count == 1 ? matches.first : nil)
-        if let candidate, !candidate.frame.isEmpty {
-          let frame = candidate.frame
+        if candidate != nil, let (candidate, frame) = settledNativeProducerHeading(label, observations: &observations) {
           if candidate.isHittable && frame.minY >= bandTop && frame.maxY <= bandBottom {
             return candidate
           }
