@@ -87,7 +87,7 @@ Technical defaults are proposals, distinct from confirmed product requirements. 
 
 The platform decision matrix in [SECURITY.md](docs/SECURITY.md) covers custody, authentication, screen/input privacy, backup, and distribution. Shared functionality does not imply identical hardware protection or installation procedures. Reuse suitable public PCZT/UR standards while retaining a distinct signer implementation/vendor identity.
 
-The user owns a **Samsung budget Android spare phone**. Its model, OS version, security patch, and hardware-backed key capabilities are unknown. Treat it as the first Android validation candidate, not a supported device. No iOS test device has been identified. The first software goal can proceed independently; actual device capabilities and custody policy must be checked in each mobile validation lane. StrongBox was an agent-proposed Android option, not a user requirement or verified capability.
+The physical validation devices now include an **iPhone 12 mini on iOS 27.0.1** for the signer and a **Samsung SM-A536N on Android 15** for the private companion. Mainnet account QR import, account save and companion Home entry are human-confirmed. This does not establish Android signer custody or full signing/recovery/distribution acceptance; security-patch and supported-device checks remain separate. StrongBox was an agent-proposed Android option, not a user requirement or verified capability.
 
 ## Bootstrap scope
 

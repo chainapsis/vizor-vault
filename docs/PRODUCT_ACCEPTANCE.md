@@ -33,6 +33,42 @@ This specification defines observable acceptance requirements for the Android/iO
 
 Acceptance is recorded separately for Android and iOS. Shared code or a pass on one platform does not complete the other platform. Reports identify the exact source revision, build/profile, device model, OS/security patch, commands and observed result. Software-only evidence must be labeled accordingly.
 
+### Physical mainnet account connection checkpoint
+
+On 2026-10-15, the human confirmed account save and Home entry after an actual
+QR connection from the iPhone 12 mini signer to the Samsung SM-A536N companion.
+The signer was mainnet Release build 4 at
+`56aed4dc848a4ef2208caaf782fb1647a80c910c`, using the same bundle/team as the
+existing vault. The companion was mainnet Release `0.0.53(101)` at
+`882eedeb584e2ff1b0b972b935c69fddef8dc5fc`, installed over the same package
+with data preserved. The iPhone runs iOS 27.0.1; the companion runs Android 15.
+Security-patch and general supported-device acceptance remain separate.
+
+This confirms protected account export and physical QR account intake,
+native canonical/network validation, account persistence and companion Home
+entry. The import initially failed because the final provider guard still
+allowed only testnet; its correction admits recognized main/test while
+retaining every scanned/stored/current-network equality check. The actual
+provider regression reproduced two mainnet failures before the fix; all
+65 provider tests pass after it. No vault reset, protected-record rewrite or
+funds movement was performed.
+
+The signer now shows a normal unlock screen and reuses only fully verified
+public iOS inventory for foreground route returns. Full Flutter 542 tests,
+the mainnet Flutter lane 32 tests, six mainnet Rust tests including independent
+original-PCZT signature/finalization, and Android native compilation plus
+221 JVM tests pass at the recorded software revisions. The latter Android
+checks include subsequent portable native-build/test-boundary corrections at
+`7352b20`. Both networks' independent mobile production graphs and the signed
+iPhone artifact inspections pass.
+
+This checkpoint does not establish physical ordinary signing/response QR,
+the iPhone's Home-return authentication frequency, Android signer custody,
+backup/transfer/recovery, runtime network isolation, distribution lifetime,
+real-chain broadcast or final MVP acceptance. Historical unsigned/synthetic
+checkpoints below describe their own revisions rather than the current
+physical installation.
+
 The core interface checkpoint on 2026-10-15 is
 `6870da697bb248009ca7c1bfc84e49a4cad3575e`. It incorporates the main-compatible
 Vizor Vault UI at `be95dfba90d7b241caa0843f8772ce4a83d5780b` and exact
