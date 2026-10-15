@@ -297,11 +297,10 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).performClick() }
         mainNow { activity.moveTaskToBack(true) }
         Thread.sleep(2200)
-        activity = startActivitySync(fixtureIntent().addFlags(
+        targetContext.startActivity(fixtureIntent().addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
-        )) as E2EMainActivity
-        currentActivity = activity
-        waitForIdleSync()
+        ))
+        await { activity.hasWindowFocus() }
         awaitSharedSpendHome()
 
         stage = "shared-spend schema-2 review"
