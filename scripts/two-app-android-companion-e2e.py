@@ -364,6 +364,30 @@ def cleanup_ownership_matches(expected: dict, current: dict) -> bool:
     return expected == current
 
 
+def exact_synthetic_cleanup_target(
+    expected: dict,
+    current: dict,
+    namespace: str,
+    package: str,
+    emulator: str,
+) -> bool:
+    return (
+        emulator.startswith("emulator-")
+        and package == companion_package(namespace)
+        and expected.get("serial") == emulator
+        and expected.get("package") == package
+        and cleanup_ownership_matches(expected, current)
+    )
+
+
+def uninstall_succeeded(result: subprocess.CompletedProcess) -> bool:
+    return (
+        result.returncode == 0
+        and result.stdout.strip() == b"Success"
+        and not result.stderr.strip()
+    )
+
+
 def validate_flutter_test_log(value: str) -> None:
     expected = "sends a synthetic ordinary transaction through the offline signer apps"
     if expected not in value or "All tests passed!" not in value:
@@ -434,6 +458,7 @@ class Run:
         self.adb_target = [self.adb, "-s", self.online]
         self.reverse_owner = None
         self.owned_companion = None
+        self.companion_artifacts_copied = False
         self.report = {"schema": "vizor.two-app-android-companion-e2e.v1", "status": "incomplete",
                        "syntheticOnly": True, "namespace": self.namespace,
                        "signerSimulator": self.signer, "companionEmulator": self.online,
@@ -1106,6 +1131,7 @@ class Run:
                 "geometry": details,
             })
         self.report["companionCaptures"] = captures
+        self.companion_artifacts_copied = True
         if self.source() != initial_source:
             raise RuntimeError("Source changed during actual application execution")
         self.report.update(
@@ -1122,6 +1148,7 @@ class Run:
 
     def close(self):
         cleanup_errors = []
+        children_drained = True
         try:
             if self.fixture_stop and not self.fixture_stop.exists():
                 atomic_bytes(self.fixture_stop, b"stop\n")
@@ -1136,6 +1163,10 @@ class Run:
                     child.wait()
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                 cleanup_errors.append(f"{name} process cleanup failed: {error}")
+                children_drained = False
+            if owned_group_alive(pgid):
+                cleanup_errors.append(f"{name} process group did not drain")
+                children_drained = False
             try:
                 stream.close()
             except OSError as error:
@@ -1150,9 +1181,16 @@ class Run:
                 }
             )
         if self.owned_companion is not None:
+            artifacts_copied = getattr(self, "companion_artifacts_copied", False)
             try:
                 current = self.current_companion_ownership()
-                if cleanup_ownership_matches(self.owned_companion, current):
+                if exact_synthetic_cleanup_target(
+                    self.owned_companion,
+                    current,
+                    self.namespace,
+                    self.companion_package,
+                    self.online,
+                ):
                     stopped = subprocess.run(
                         [str(item) for item in self.adb_target]
                         + ["shell", "am", "force-stop", self.companion_package],
@@ -1164,17 +1202,71 @@ class Run:
                         "package": self.companion_package,
                         "ownershipRechecked": True,
                         "forceStopExitCode": stopped.returncode,
+                        "childrenDrained": children_drained,
+                        "artifactsCopied": artifacts_copied,
+                        "uninstallAttempted": False,
+                        "uninstalled": False,
+                        "retained": True,
                     }
                     if stopped.returncode:
                         self.report["companionCleanup"]["failure"] = cli_failure_evidence(
                             stopped.returncode, stopped.stdout, stopped.stderr
                         )
                         cleanup_errors.append("owned companion force-stop failed")
+                    if not children_drained:
+                        self.report["companionCleanup"]["retainedForProcessDrain"] = True
+                    elif not artifacts_copied:
+                        self.report["companionCleanup"]["retainedForArtifactRecovery"] = True
+                        cleanup_errors.append(
+                            "owned companion retained for artifact recovery"
+                        )
+                    else:
+                        before_uninstall = self.current_companion_ownership()
+                        if not exact_synthetic_cleanup_target(
+                            self.owned_companion,
+                            before_uninstall,
+                            self.namespace,
+                            self.companion_package,
+                            self.online,
+                        ):
+                            self.report["companionCleanup"]["ownershipRechecked"] = False
+                            self.report["companionCleanup"][
+                                "identityChangedBeforeUninstall"
+                            ] = True
+                            cleanup_errors.append(
+                                "owned companion identity changed before uninstall"
+                            )
+                            before_uninstall = None
+                    if children_drained and artifacts_copied and before_uninstall is not None:
+                        removed = subprocess.run(
+                            [str(item) for item in self.adb_target]
+                            + ["uninstall", self.companion_package],
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE,
+                            timeout=30,
+                        )
+                        cleanup = self.report["companionCleanup"]
+                        cleanup.update(
+                            uninstallAttempted=True,
+                            uninstallExitCode=removed.returncode,
+                            uninstalled=uninstall_succeeded(removed),
+                            retained=not uninstall_succeeded(removed),
+                        )
+                        if not uninstall_succeeded(removed):
+                            cleanup["uninstallFailure"] = cli_failure_evidence(
+                                removed.returncode, removed.stdout, removed.stderr
+                            )
+                            cleanup_errors.append("owned companion uninstall failed")
                 else:
                     self.report["companionCleanup"] = {
                         "package": self.companion_package,
                         "ownershipRechecked": False,
                         "forceStopExitCode": None,
+                        "childrenDrained": children_drained,
+                        "artifactsCopied": artifacts_copied,
+                        "uninstallAttempted": False,
+                        "uninstalled": False,
+                        "retained": True,
                     }
                     cleanup_errors.append("owned companion identity changed before cleanup")
             except subprocess.CalledProcessError as error:
@@ -1182,6 +1274,11 @@ class Run:
                     "package": self.companion_package,
                     "ownershipRechecked": False,
                     "forceStopExitCode": None,
+                    "childrenDrained": children_drained,
+                    "artifactsCopied": artifacts_copied,
+                    "uninstallAttempted": False,
+                    "uninstalled": False,
+                    "retained": True,
                     "error": str(error),
                     "failure": cli_failure_evidence(
                         error.returncode, error.output, error.stderr
@@ -1193,6 +1290,11 @@ class Run:
                     "package": self.companion_package,
                     "ownershipRechecked": False,
                     "forceStopExitCode": None,
+                    "childrenDrained": children_drained,
+                    "artifactsCopied": artifacts_copied,
+                    "uninstallAttempted": False,
+                    "uninstalled": False,
+                    "retained": True,
                     "error": str(error),
                 }
                 cleanup_errors.append("owned companion cleanup could not be verified")

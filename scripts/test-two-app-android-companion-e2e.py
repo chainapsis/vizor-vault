@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 SCRIPT = Path(__file__).with_name("two-app-android-companion-e2e.py")
 SPEC = importlib.util.spec_from_file_location("two_app_android_companion_e2e", SCRIPT)
@@ -440,6 +441,141 @@ class AndroidCompanionContractTest(unittest.TestCase):
             changed[key] = value
             with self.subTest(key=key):
                 self.assertFalse(MODULE.cleanup_ownership_matches(expected, changed))
+
+    def test_cleanup_target_requires_exact_namespace_identity_and_emulator(self):
+        expected = {
+            "serial": self.emulator,
+            "package": self.package,
+            "appRemotePath": "/data/app/owned/base.apk",
+            "appSha256": "ab" * 32,
+        }
+        self.assertTrue(
+            MODULE.exact_synthetic_cleanup_target(
+                expected,
+                dict(expected),
+                self.namespace,
+                self.package,
+                self.emulator,
+            )
+        )
+        for namespace, package, emulator in (
+            ("fedcba9876543210", self.package, self.emulator),
+            (self.namespace, "com.keplr.vizor", self.emulator),
+            (self.namespace, self.package, "physical-device"),
+        ):
+            with self.subTest(namespace=namespace, package=package, emulator=emulator):
+                self.assertFalse(
+                    MODULE.exact_synthetic_cleanup_target(
+                        expected,
+                        dict(expected),
+                        namespace,
+                        package,
+                        emulator,
+                    )
+                )
+
+    def cleanup_run(self):
+        active = object.__new__(MODULE.Run)
+        active.fixture_stop = None
+        active.children = []
+        active.namespace = self.namespace
+        active.online = self.emulator
+        active.adb_target = ["adb", "-s", self.emulator]
+        active.companion_package = self.package
+        active.owned_companion = {
+            "serial": self.emulator,
+            "package": self.package,
+            "appRemotePath": "/data/app/owned/base.apk",
+            "appSha256": "ab" * 32,
+        }
+        active.companion_artifacts_copied = True
+        active.reverse_owner = None
+        active.report = {"status": "pass"}
+        active.save = lambda: None
+        return active
+
+    def test_close_uninstalls_only_after_second_exact_identity_check(self):
+        active = self.cleanup_run()
+        ownership_calls = []
+        active.current_companion_ownership = lambda: (
+            ownership_calls.append(True) or dict(active.owned_companion)
+        )
+        commands = []
+
+        def run(command, **_kwargs):
+            commands.append(command)
+            stdout = b"Success\n" if "uninstall" in command else b""
+            return subprocess.CompletedProcess(command, 0, stdout, b"")
+
+        with mock.patch.object(MODULE.subprocess, "run", side_effect=run):
+            active.close()
+
+        self.assertEqual(len(ownership_calls), 2)
+        self.assertEqual(commands[0][-3:], ["am", "force-stop", self.package])
+        self.assertEqual(commands[1][-2:], ["uninstall", self.package])
+        self.assertEqual(active.report["companionCleanup"]["uninstalled"], True)
+        self.assertEqual(active.report["companionCleanup"]["retained"], False)
+
+    def test_close_retains_package_if_identity_changes_before_uninstall(self):
+        active = self.cleanup_run()
+        changed = dict(active.owned_companion)
+        changed["appSha256"] = "cd" * 32
+        ownership = iter([dict(active.owned_companion), changed])
+        active.current_companion_ownership = lambda: next(ownership)
+        commands = []
+
+        def run(command, **_kwargs):
+            commands.append(command)
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+
+        with mock.patch.object(MODULE.subprocess, "run", side_effect=run):
+            with self.assertRaisesRegex(RuntimeError, "identity changed before uninstall"):
+                active.close()
+
+        self.assertEqual(len(commands), 1)
+        self.assertNotIn("uninstall", commands[0])
+        self.assertEqual(active.report["companionCleanup"]["retained"], True)
+        self.assertEqual(active.report["status"], "fail")
+
+    def test_close_records_uninstall_failure_as_cleanup_failure(self):
+        active = self.cleanup_run()
+        active.current_companion_ownership = lambda: dict(active.owned_companion)
+
+        def run(command, **_kwargs):
+            if "uninstall" in command:
+                return subprocess.CompletedProcess(command, 1, b"Failure\n", b"denied\n")
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+
+        with mock.patch.object(MODULE.subprocess, "run", side_effect=run):
+            with self.assertRaisesRegex(RuntimeError, "owned companion uninstall failed"):
+                active.close()
+
+        cleanup = active.report["companionCleanup"]
+        self.assertEqual(cleanup["uninstallAttempted"], True)
+        self.assertEqual(cleanup["uninstalled"], False)
+        self.assertEqual(cleanup["retained"], True)
+        self.assertEqual(cleanup["uninstallFailure"]["returnCode"], 1)
+
+    def test_interrupted_close_retains_package_for_uncopied_artifacts(self):
+        active = self.cleanup_run()
+        active.companion_artifacts_copied = False
+        active.report = {"status": "fail", "error": "interrupted run"}
+        active.current_companion_ownership = lambda: dict(active.owned_companion)
+        commands = []
+
+        def run(command, **_kwargs):
+            commands.append(command)
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+
+        with mock.patch.object(MODULE.subprocess, "run", side_effect=run):
+            active.close()
+
+        self.assertEqual(len(commands), 1)
+        self.assertNotIn("uninstall", commands[0])
+        cleanup = active.report["companionCleanup"]
+        self.assertEqual(cleanup["retainedForArtifactRecovery"], True)
+        self.assertEqual(cleanup["retained"], True)
+        self.assertEqual(active.report["error"], "interrupted run")
 
     def test_cleanup_preserves_separated_capture_failure(self):
         active = object.__new__(MODULE.Run)
