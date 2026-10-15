@@ -94,22 +94,30 @@ reserving custody or requesting authentication; the Rust gate also remains.
 Network selection is not chain acceptance evidence.
 
 Vault records retain the authenticated version-1, 80-byte format. Creation
-and restoration encode the selected network. Existing records first validate
-their own encoded network and its account commitment; only then does a native
-operation re-derive the validated entropy in memory for the selected build.
-The protected record is never rewritten or relabeled, and phrase validation
-uses its encoded record unchanged. Bundle ID, Keychain identity/policy marker
-and Android wrapping AAD remain stable technical storage identifiers for
-update continuity; their historical testnet text does not select or attest the
-signing network. A changed network byte without its matching commitment is
-rejected. No entropy or seed crosses Dart, and a build change cannot silently
-replace custody.
+and restoration encode the selected network. Normal protected operations
+validate the record's encoded network and account commitment, then reject a
+custody/build mismatch. They never re-derive a foreign record for the build
+network. New iOS Keychain identities/policy markers and Android wrapping
+identity/AAD bind the network; both installation expectations use version 2
+with an explicit network. The payload format remains version 1.
+
+The observed installed iOS legacy record has one explicit Testnet-to-Mainnet
+adoption path. Native final consent and authenticated retrieval precede a
+same-seed Mainnet record staged under the bound identity. Publication of the
+bound expectation is the commit point. Before commit, cancellation preserves
+legacy custody; after commit, interrupted legacy cleanup blocks normal use
+until explicit resume finishes. Reverse or foreign records are not adopted.
+Android has no legacy adoption path: unbound or foreign custody stays blocked
+and is never reported as empty. Phrase viewing and deliberate removal retain
+their separate native authority. No entropy or seed crosses Dart, and a build
+change alone cannot authorize a record rewrite. Physical update/adoption
+continuity remains a separate acceptance requirement.
 
 ## Native boundary
 
 The Flutter channel is `com.chainapsis.seal/native`. It exposes `nativeCall` (raw UTF-8 JSON typed bytes), `probeCapabilities`, `signerNetwork`, `vaultInventory` and the iOS-only `vaultInspect` (the latter four take no arguments), `launchRecovery`, `revealAccount` and `cancelAccountReveal` (exact bounded maps below). Protected request start, approval, revoke and hidden acknowledgement have their separate bounded methods below. Secret bytes must never cross this channel. Account QR matrices, request and review data contain no spending seed but remain private wallet data outside synthetic fixtures.
 
-`vaultInventory` returns only `{version:1,state:<enum>,profile?:<known profile>,inspectionCode?:<fixed code>}`. States are `empty`, `locked`, `missing`, `inconsistent`, `corrupt` and `unavailable`; only `locked` includes its exact profile. A failure code identifies a fixed inspection step and must match its failed state; it contains no item values, OS error text or wallet data. Android inspects the fixed ciphertext file header/metadata and actual key policy under the creation lock, without initializing vault storage, creating a key or decrypting a payload. iOS requests only Keychain attributes using a fresh noninteractive context, validates its fixed policy marker and public access-control/accessibility metadata, and never requests item data or skips authenticated items. Both platforms also read a fixed, non-secret installation expectation without creating storage. Empty requires absent expectation and custody; a valid expectation with absent custody is missing. Custody without an expectation or a profile/component mismatch is inconsistent. Creation publishes the expectation only after custody, and reports success only after durable publication and readback. A failed commit preserves existing custody. Protected retrieval requires the matching expectation before authentication and again before native secret use. The expectation cannot attest hardware, ACL flags, account identity, anti-rollback or uninstall/deletion. Stable key/blob mismatches are inconsistent; inspection/authentication/provider failures cannot become empty or locked. Native lifecycle/admission changes invalidate queued results. The strict Dart parser rejects unknown versions, states, profiles, failure codes, code/state mismatches and extra fields. Inventory does not establish payload integrity, actual userPresence enforcement, physical support or authorization to sign. See [SECURITY.md](SECURITY.md#bootstrap-inventory).
+`vaultInventory` returns only `{version:1,state:<enum>,recoveryEligible:<bool>,profile?:<known profile>,inspectionCode?:<fixed code>}`. States are `empty`, `locked`, `missing`, `inconsistent`, `corrupt`, `unavailable`, `adoptionRequired`, `adoptionIncomplete` and `networkMismatch`. Locked and iOS adoption states include the exact profile; a network mismatch includes it only when native metadata also permits the separate recovery-word path. `recoveryEligible` never authorizes adoption, normal custody use or signing, and interrupted adoption cannot permit phrase viewing. A failure code identifies a fixed inspection step and must match its failed state; it contains no item values, OS error text or wallet data. Android inspects the fixed ciphertext file header/metadata and actual key policy under the creation lock, without initializing vault storage, creating a key or decrypting a payload. iOS requests only Keychain attributes using a fresh noninteractive context, validates its fixed policy marker and public access-control/accessibility metadata, and never requests item data or skips authenticated items. Both platforms also read a fixed, non-secret installation expectation without creating storage. Empty requires absent expectation and custody; a valid expectation with absent custody is missing. Custody without an expectation or a profile/component mismatch is inconsistent. Creation publishes the expectation only after custody, and reports success only after durable publication and readback. A failed commit preserves existing custody. Protected retrieval requires the matching expectation before authentication and again before native secret use. The expectation cannot attest hardware, ACL flags, account identity, anti-rollback or uninstall/deletion. Stable key/blob mismatches are inconsistent; inspection/authentication/provider failures cannot become empty or locked. Native lifecycle/admission changes invalidate queued results. The strict Dart parser rejects unknown versions, states, profiles, failure codes, code/state mismatches and extra fields. Inventory does not establish payload integrity, actual userPresence enforcement, physical support or authorization to sign. See [SECURITY.md](SECURITY.md#bootstrap-inventory).
 
 On iOS, an attributes-only query of a user-presence protected item can still require authentication. Passive `vaultInventory` reports `unavailable/IOS-K03` for `errSecInteractionNotAllowed`; it never promotes that failure to locked storage. The normal **Vault locked** screen and explicit **Unlock vault** action invoke `vaultInspect` with no arguments, without displaying K03 as a storage error. A fresh zero-reuse `LAContext`, the counted native storage owner and the original 120-second deadline cover this attributes-only query. The storage lock is released during authentication, and the expectation is rechecked after a healthy result. Every existing metadata predicate remains required. Temporary authentication inactivity waits for foreground delivery; actual background cancels the context, discards late results and drains the worker before releasing storage admission. Inspection does not return a seed payload, reset Rust or authorize a signing operation. Cancellation preserves a direct authenticated retry. Rejected channel calls display only finite `APP-I*` codes without provider details.
 
