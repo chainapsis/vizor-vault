@@ -161,6 +161,36 @@ private final class InventoryKeychain: IOSVaultKeychain {
   }
 }
 
+private final class EntryAuthenticator: IOSVaultEntryAuthenticating {
+  var contexts: [LAContext] = []
+  var reasons: [String] = []
+  var failure: IOSVaultFailure?
+  var hold = false
+  var onEvaluate: (() -> Void)?
+  private var pending: ((Result<Void, IOSVaultFailure>) -> Void)?
+
+  func evaluate(
+    context: LAContext,
+    reason: String,
+    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) {
+    XCTAssertNil(pending)
+    contexts.append(context)
+    reasons.append(reason)
+    onEvaluate?()
+    if hold { pending = completion }
+    else if let failure { completion(.failure(failure)) }
+    else { completion(.success(())) }
+  }
+
+  func resolve(_ result: Result<Void, IOSVaultFailure>) {
+    let completion = pending
+    pending = nil
+    XCTAssertNotNil(completion)
+    completion?(result)
+  }
+}
+
 private func protectedInventoryAttributes() -> CFDictionary {
   let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .userPresence, nil)!
   return [
@@ -2341,9 +2371,12 @@ final class VaultTests: XCTestCase {
     let keychain = InventoryKeychain()
     keychain.permitsAuthentication = true
     keychain.result = protectedInventoryAttributes()
+    let authenticator = EntryAuthenticator()
+    authenticator.onEvaluate = { XCTAssertEqual(keychain.copies, 0) }
     let gate = IOSVaultStorageGate()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain,
-      testExpectations: SyntheticVaultExpectations(present: true), storageGate: gate)
+      testExpectations: SyntheticVaultExpectations(present: true), storageGate: gate,
+      entryAuthenticator: authenticator)
     let finished = expectation(description: "authenticated attributes inspection ended")
     onMain {
       coordinator.didBecomeActive()
@@ -2358,7 +2391,10 @@ final class VaultTests: XCTestCase {
       }
     }
     wait(for: [finished], timeout: 8)
+    XCTAssertEqual(authenticator.contexts.count, 1)
+    XCTAssertEqual(authenticator.reasons, ["Unlock Vizor Vault."])
     XCTAssertEqual(keychain.copies, 1)
+    XCTAssertTrue(keychain.contexts[0] === authenticator.contexts[0])
     for context in keychain.contexts {
       var error: NSError?
       XCTAssertFalse(context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error))
@@ -2370,17 +2406,16 @@ final class VaultTests: XCTestCase {
     let keychain = InventoryKeychain()
     keychain.permitsAuthentication = true
     keychain.result = protectedInventoryAttributes()
+    let authenticator = EntryAuthenticator()
+    authenticator.hold = true
     let coordinator = IOSVaultCoordinator(testKeychain: keychain,
-      testExpectations: SyntheticVaultExpectations(present: true))
-    let inspected = expectation(description: "attributes arrived during expected authentication inactivity")
+      testExpectations: SyntheticVaultExpectations(present: true), entryAuthenticator: authenticator)
+    let evaluating = expectation(description: "entry evaluation began")
+    let inspected = expectation(description: "authenticated inventory attributes inspected")
     let finished = expectation(description: "inspection published only after foreground return")
     var delivered = false
-    keychain.onCopy = {
-      self.onMain {
-        XCTAssertTrue(coordinator.willResignActive(allowIdleReset: false))
-        inspected.fulfill()
-      }
-    }
+    authenticator.onEvaluate = { evaluating.fulfill() }
+    keychain.onCopy = { inspected.fulfill() }
     onMain {
       coordinator.didBecomeActive()
       coordinator.inspectInventory { result in
@@ -2388,6 +2423,11 @@ final class VaultTests: XCTestCase {
         delivered = true
         finished.fulfill()
       }
+    }
+    wait(for: [evaluating], timeout: 8)
+    onMain {
+      XCTAssertTrue(coordinator.willResignActive(allowIdleReset: false))
+      authenticator.resolve(.success(()))
     }
     wait(for: [inspected], timeout: 8)
     onMain { XCTAssertFalse(delivered); coordinator.didBecomeActive() }
@@ -2399,20 +2439,15 @@ final class VaultTests: XCTestCase {
     let keychain = InventoryKeychain()
     keychain.permitsAuthentication = true
     keychain.result = protectedInventoryAttributes()
+    let authenticator = EntryAuthenticator()
+    authenticator.hold = true
     let gate = IOSVaultStorageGate()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain,
-      testExpectations: SyntheticVaultExpectations(present: true), storageGate: gate)
+      testExpectations: SyntheticVaultExpectations(present: true), storageGate: gate,
+      entryAuthenticator: authenticator)
+    let evaluating = expectation(description: "entry evaluation began")
     let finished = expectation(description: "cancelled metadata worker drained")
-    keychain.onCopy = {
-      self.onMain {
-        coordinator.didEnterBackground(allowIdleReset: false)
-        XCTAssertTrue(coordinator.isBusy)
-        do {
-          let use = try gate.acquireObservation(); use.close()
-          XCTFail("Metadata worker has not drained")
-        } catch { XCTAssertEqual(error as? IOSVaultFailure, .busy) }
-      }
-    }
+    authenticator.onEvaluate = { evaluating.fulfill() }
     onMain {
       coordinator.didBecomeActive()
       coordinator.inspectInventory { result in
@@ -2423,33 +2458,121 @@ final class VaultTests: XCTestCase {
         finished.fulfill()
       }
     }
+    wait(for: [evaluating], timeout: 8)
+    onMain {
+      coordinator.didEnterBackground(allowIdleReset: false)
+      XCTAssertTrue(coordinator.isBusy)
+      authenticator.resolve(.success(()))
+    }
     wait(for: [finished], timeout: 8)
-    XCTAssertEqual(keychain.copies, 1)
+    XCTAssertEqual(keychain.copies, 0)
   }
 
   func testDeniedOrAlteredAuthenticatedInventoryNeverCreatesLockedAuthority() {
-    for wrongPolicy in [false, true] {
+    for failure in [IOSVaultFailure.denied, .cancelled] {
       let keychain = InventoryKeychain()
       keychain.permitsAuthentication = true
-      var attributes = protectedInventoryAttributes() as! [String: Any]
-      if wrongPolicy { attributes[kSecAttrGeneric as String] = Data() }
-      else { keychain.status = errSecUserCanceled }
-      keychain.result = attributes as CFDictionary
+      keychain.result = protectedInventoryAttributes()
+      let authenticator = EntryAuthenticator()
+      authenticator.failure = failure
       let coordinator = IOSVaultCoordinator(testKeychain: keychain,
-        testExpectations: SyntheticVaultExpectations(present: true))
+        testExpectations: SyntheticVaultExpectations(present: true), entryAuthenticator: authenticator)
       let finished = expectation(description: "non-ready inspection ended")
       onMain {
         coordinator.didBecomeActive()
         coordinator.inspectInventory { result in
-          let observation = try? result.get()
-          XCTAssertEqual(observation?.state, wrongPolicy ? .inconsistent : .unavailable)
-          XCTAssertEqual(observation?.issue, wrongPolicy ? .policyMismatch : .keychainFailure)
+          if case .failure(let observed) = result { XCTAssertEqual(observed, failure) }
+          else { XCTFail("Denied entry created inventory authority") }
           XCTAssertFalse(coordinator.isBusy)
           finished.fulfill()
         }
       }
       wait(for: [finished], timeout: 8)
+      XCTAssertEqual(keychain.copies, 0)
     }
+  }
+
+  func testExpiredInventoryAuthenticationNeverQueriesAttributes() {
+    let clock = VaultTestClock()
+    let keychain = InventoryKeychain()
+    keychain.permitsAuthentication = true
+    keychain.result = protectedInventoryAttributes()
+    let authenticator = EntryAuthenticator()
+    authenticator.hold = true
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain,
+      testExpectations: SyntheticVaultExpectations(present: true), now: clock.now,
+      entryAuthenticator: authenticator)
+    let evaluating = expectation(description: "expiring entry evaluation began")
+    let finished = expectation(description: "expired entry authentication rejected")
+    authenticator.onEvaluate = { evaluating.fulfill() }
+    onMain {
+      coordinator.didBecomeActive()
+      coordinator.inspectInventory { result in
+        XCTAssertEqual(result.failure, .expired)
+        XCTAssertFalse(coordinator.isBusy)
+        finished.fulfill()
+      }
+    }
+    wait(for: [evaluating], timeout: 8)
+    clock.set(221)
+    authenticator.resolve(.success(()))
+    wait(for: [finished], timeout: 8)
+    XCTAssertEqual(keychain.copies, 0)
+  }
+
+  func testPendingInventoryAuthenticationRejectsDuplicateAsBusy() {
+    let keychain = InventoryKeychain()
+    keychain.permitsAuthentication = true
+    keychain.result = protectedInventoryAttributes()
+    let authenticator = EntryAuthenticator()
+    authenticator.hold = true
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain,
+      testExpectations: SyntheticVaultExpectations(present: true), entryAuthenticator: authenticator)
+    let evaluating = expectation(description: "first entry evaluation began")
+    let busy = expectation(description: "duplicate entry rejected")
+    let cancelled = expectation(description: "first entry cancelled")
+    authenticator.onEvaluate = { evaluating.fulfill() }
+    onMain {
+      coordinator.didBecomeActive()
+      coordinator.inspectInventory { result in
+        XCTAssertEqual(result.failure, .cancelled)
+        cancelled.fulfill()
+      }
+    }
+    wait(for: [evaluating], timeout: 8)
+    onMain {
+      coordinator.inspectInventory { result in
+        XCTAssertEqual(result.failure, .busy)
+        busy.fulfill()
+      }
+    }
+    wait(for: [busy], timeout: 8)
+    authenticator.resolve(.failure(.cancelled))
+    wait(for: [cancelled], timeout: 8)
+    XCTAssertEqual(authenticator.contexts.count, 1)
+    XCTAssertEqual(keychain.copies, 0)
+  }
+
+  func testAlteredInventoryAfterEntryAuthenticationNeverCreatesLockedAuthority() {
+    let keychain = InventoryKeychain()
+    keychain.permitsAuthentication = true
+    var attributes = protectedInventoryAttributes() as! [String: Any]
+    attributes[kSecAttrGeneric as String] = Data()
+    keychain.result = attributes as CFDictionary
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain,
+      testExpectations: SyntheticVaultExpectations(present: true),
+      entryAuthenticator: EntryAuthenticator())
+    let finished = expectation(description: "altered attributes rejected")
+    onMain {
+      coordinator.didBecomeActive()
+      coordinator.inspectInventory { result in
+        XCTAssertEqual(try? result.get().state, .inconsistent)
+        XCTAssertEqual(try? result.get().issue, .policyMismatch)
+        finished.fulfill()
+      }
+    }
+    wait(for: [finished], timeout: 8)
+    XCTAssertEqual(keychain.copies, 1)
   }
 
   func testExpectationDistinguishesMissingCustodyAndNeverMasksProviderFailure() {

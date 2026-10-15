@@ -34,6 +34,20 @@ private final class IOSAppE2EFileProtection: IOSVaultExpectationTestProtection {
   func remove(_ url: URL) throws { protected.remove(try identity(url)) }
 }
 
+private struct IOSAppE2EEntryAuthenticator: IOSVaultEntryAuthenticating {
+  let keychain: IOSAppE2EKeychain
+
+  func evaluate(
+    context: LAContext,
+    reason: String,
+    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) {
+    precondition(!reason.isEmpty)
+    keychain.acceptEntryAuthentication(context)
+    completion(.success(()))
+  }
+}
+
 enum IOSAppE2E {
   // The two-app lane is enabled only by the explicit simulator launch flag.
   // Its namespace directory accepts one fresh atomic request, publishes the
@@ -127,7 +141,9 @@ enum IOSAppE2E {
         writeEvidence()
       }
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: expectations, admission: admission, sessions: IOSAppE2ESessions())
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: expectations,
+      admission: admission, entryAuthenticator: IOSAppE2EEntryAuthenticator(keychain: keychain),
+      sessions: IOSAppE2ESessions())
     return NativeBridge(testVault: coordinator, admission: admission,
       testInventory: {
         let inventory = IOSVaultInventory.inspect(keychain: keychain, expectations: expectations)
@@ -475,6 +491,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   private var readCount = 0
   private var corruptReadCount = 0
   private var removalCount = 0
+  private var entryContexts: Set<ObjectIdentifier> = []
   var removals: Int { lock.lock(); defer { lock.unlock() }; return removalCount }
   var creations: Int { lock.lock(); defer { lock.unlock() }; return creationCount }
   var reads: Int { lock.lock(); defer { lock.unlock() }; return readCount }
@@ -483,6 +500,12 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   var hasCorruptFixture: Bool {
     lock.lock(); defer { lock.unlock() }
     return record?.count == 80 && record?.allSatisfy({ $0 == 255 }) == true
+  }
+
+  func acceptEntryAuthentication(_ context: LAContext) {
+    lock.lock(); defer { lock.unlock() }
+    precondition(!context.interactionNotAllowed)
+    precondition(entryContexts.insert(ObjectIdentifier(context)).inserted)
   }
 
   func add(_ query: CFDictionary) -> OSStatus {
@@ -512,7 +535,16 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     lock.unlock()
     guard let data, let attributes else { return (errSecItemNotFound, nil) }
     if inventory {
-      precondition(context.interactionNotAllowed && context.touchIDAuthenticationAllowableReuseDuration == 0)
+      precondition(values[kSecReturnData as String] == nil)
+      precondition(values[kSecReturnRef as String] == nil)
+      precondition(values[kSecReturnPersistentRef as String] == nil)
+      precondition(context.touchIDAuthenticationAllowableReuseDuration == 0)
+      if !context.interactionNotAllowed {
+        lock.lock()
+        let authenticated = entryContexts.remove(ObjectIdentifier(context)) != nil
+        lock.unlock()
+        precondition(authenticated)
+      }
       return (errSecSuccess, attributes as CFDictionary)
     }
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }

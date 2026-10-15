@@ -45,6 +45,40 @@ protocol IOSVaultKeychain {
   func delete(_ query: CFDictionary) -> OSStatus
 }
 
+protocol IOSVaultEntryAuthenticating {
+  func evaluate(
+    context: LAContext,
+    reason: String,
+    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  )
+}
+
+struct IOSSystemVaultEntryAuthenticator: IOSVaultEntryAuthenticating {
+  func evaluate(
+    context: LAContext,
+    reason: String,
+    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) {
+    context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { accepted, error in
+      guard accepted else {
+        let failure: IOSVaultFailure
+        if let code = (error as? LAError)?.code {
+          switch code {
+          case .userCancel, .appCancel, .systemCancel, .invalidContext: failure = .cancelled
+          case .authenticationFailed, .biometryLockout: failure = .denied
+          default: failure = .unavailable
+          }
+        } else {
+          failure = .unavailable
+        }
+        completion(.failure(failure))
+        return
+      }
+      completion(.success(()))
+    }
+  }
+}
+
 private struct IOSSystemVaultKeychain: IOSVaultKeychain {
   func add(_ query: CFDictionary) -> OSStatus { SecItemAdd(query, nil) }
   func delete(_ query: CFDictionary) -> OSStatus { SecItemDelete(query) }
@@ -1019,6 +1053,7 @@ final class IOSVaultCoordinator {
   private let lifetime: IOSVaultLifetime
   private let now: () -> TimeInterval
   private let admission: IOSRustAdmission
+  private let entryAuthenticator: IOSVaultEntryAuthenticating
   let storageGate: IOSVaultStorageGate
   private var boundStorageOwner: IOSVaultStorageGate.Owner?
   private let store: IOSVaultStore
@@ -1031,6 +1066,7 @@ final class IOSVaultCoordinator {
 
   init(admission: IOSRustAdmission, storageGate: IOSVaultStorageGate = .process) {
     self.admission = admission
+    entryAuthenticator = IOSSystemVaultEntryAuthenticator()
     self.storageGate = storageGate
     now = IOSMonotonicClock.now
     lifetime = IOSVaultLifetime(now: IOSMonotonicClock.now)
@@ -1048,10 +1084,12 @@ final class IOSVaultCoordinator {
        admission: IOSRustAdmission = IOSRustAdmission(),
        storageGate: IOSVaultStorageGate = IOSVaultStorageGate(),
        now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
+       entryAuthenticator: IOSVaultEntryAuthenticating = IOSSystemVaultEntryAuthenticator(),
        sessions: IOSVaultNativeSessions? = nil, beforeCreateCommit: (() -> Void)? = nil,
        beforeReviewDelivery: (() -> Void)? = nil, beforeScanTransferDrain: (() -> Void)? = nil,
        beforeAddressDelivery: (() -> Void)? = nil) {
     self.admission = admission
+    self.entryAuthenticator = entryAuthenticator
     self.storageGate = storageGate
     self.now = now
     lifetime = IOSVaultLifetime(now: now)
@@ -1133,7 +1171,8 @@ final class IOSVaultCoordinator {
     else { notifyCleanupWaiters() }
   }
 
-  /// A deliberate attributes-only inspection has no Rust or key-use authority.
+  /// Explicit device-owner authentication precedes this attributes-only check.
+  /// It has no Rust, secret-read or key-use authority.
   func inspectInventory(completion: @escaping (Result<IOSVaultInventoryObservation, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
@@ -1146,7 +1185,7 @@ final class IOSVaultCoordinator {
     }
     let context = LAContext()
     context.touchIDAuthenticationAllowableReuseDuration = 0
-    context.localizedReason = "Authenticate to verify your vault's storage protection."
+    context.localizedReason = "Unlock Vizor Vault."
     context.interactionNotAllowed = false
     let operation = Operation(ticket: ticket, intent: .inspect, custody: custody, context: context) { result in
       switch result {
@@ -1156,17 +1195,36 @@ final class IOSVaultCoordinator {
       }
     }
     start(operation)
-    worker.async {
-      let result: Result<IOSVaultReadResult, IOSVaultFailure>
-      if custody.isCurrent && self.lifetime.beginProtectedRead(ticket) {
-        let observed = self.store.inspectProtectedMetadata(context: context)
-        self.lifetime.endProtectedRead(ticket)
-        result = .success(.inventory(observed))
-      } else { result = .failure(.cancelled) }
+    guard lifetime.beginProtectedRead(ticket) else {
+      retire(operation, failure: .cancelled)
+      return
+    }
+    entryAuthenticator.evaluate(context: context, reason: context.localizedReason) { [weak self, weak operation] authentication in
       DispatchQueue.main.async {
-        guard self.operation === operation else { return }
-        operation.ready = result
-        self.deliver(operation, result)
+        guard let self, let operation, self.operation === operation else { return }
+        switch authentication {
+        case .failure(let failure):
+          self.lifetime.endProtectedRead(ticket)
+          self.retire(operation, failure: failure)
+        case .success:
+          guard custody.isCurrent, self.lifetime.isCurrent(ticket) else {
+            self.lifetime.endProtectedRead(ticket)
+            self.retire(operation, failure: self.lifetime.currentFailure(ticket) ?? .cancelled)
+            return
+          }
+          self.worker.async {
+            let result: Result<IOSVaultReadResult, IOSVaultFailure>
+            if custody.isCurrent && self.lifetime.isCurrent(ticket) {
+              result = .success(.inventory(self.store.inspectProtectedMetadata(context: context)))
+            } else { result = .failure(self.lifetime.currentFailure(ticket) ?? .cancelled) }
+            self.lifetime.endProtectedRead(ticket)
+            DispatchQueue.main.async {
+              guard self.operation === operation else { return }
+              operation.ready = result
+              self.deliver(operation, result)
+            }
+          }
+        }
       }
     }
   }
