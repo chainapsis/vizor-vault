@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 private final class DarwinSignal {
   let expectation: XCTestExpectation
@@ -908,6 +909,7 @@ final class MotionProbeUITests: XCTestCase {
   private let bundleIdentifier = "com.chainapsis.seal.motionprobe"
   private var expectedRevision = ""
   private var app: XCUIApplication!
+  private var originalSystemReduceMotion: Bool?
 
   override func setUpWithError() throws {
     continueAfterFailure = false
@@ -917,12 +919,119 @@ final class MotionProbeUITests: XCTestCase {
     XCTAssertNotNil(
       expectedRevision.range(of: "^[0-9a-f]{40}$", options: .regularExpression)
     )
+    if ProcessInfo.processInfo.environment["SEAL_MOTION_RESTORE_ONLY"] == "1" {
+      return
+    }
+    if let setting = ProcessInfo.processInfo.environment["SEAL_MOTION_OS_SETTING"] {
+      guard ["on", "off"].contains(setting) else {
+        throw NSError(domain: "MotionProbeUITests", code: 101)
+      }
+      try configureSystemReduceMotion(setting == "on", restoring: false)
+    }
     app = XCUIApplication(bundleIdentifier: bundleIdentifier)
     XCTAssertTrue(app.launchArguments.isEmpty)
     XCTAssertTrue(app.launchEnvironment.isEmpty)
     app.launch()
     XCTAssertTrue(exactElement("Public rendering fixture · no wallet").waitForExistence(timeout: 20))
     makeHittable(app.buttons["Run paper reveal"], label: "Run paper reveal")
+  }
+
+  override func tearDownWithError() throws {
+    if ProcessInfo.processInfo.environment["SEAL_MOTION_RESTORE_ONLY"] == "1" { return }
+    app?.terminate()
+    if let originalSystemReduceMotion {
+      try configureSystemReduceMotion(originalSystemReduceMotion, restoring: true)
+    }
+  }
+
+  private func configureSystemReduceMotion(_ enabled: Bool, restoring: Bool) throws {
+    let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+    settings.launch()
+    let motion = settings.switches["Reduce Motion"].firstMatch
+    for _ in 0..<8 {
+      if motion.exists && motion.isHittable { break }
+      if settings.navigationBars["Accessibility"].exists {
+        try tapSettingsLabel("Motion", in: settings)
+      } else if settings.navigationBars["Settings"].exists {
+        try tapSettingsLabel("Accessibility", in: settings)
+      } else {
+        let back = settings.navigationBars.buttons.firstMatch
+        guard back.exists && back.isHittable else {
+          throw NSError(domain: "MotionProbeUITests", code: 102)
+        }
+        back.tap()
+      }
+    }
+    guard motion.exists && motion.isHittable && motion.isEnabled else {
+      throw NSError(domain: "MotionProbeUITests", code: 103)
+    }
+    // The native OS API decides the state. The switch's raw value and selected
+    // trait are observations, not assumed boolean encodings.
+    let before = UIAccessibility.isReduceMotionEnabled
+    if originalSystemReduceMotion == nil { originalSystemReduceMotion = before }
+    let rawBefore = String(describing: motion.value ?? NSNull())
+    let selectedBefore = motion.isSelected
+    if !restoring { try persistSystemMotionJournal(phase: "pending") }
+    if before != enabled { motion.tap() }
+    let deadline = Date().addingTimeInterval(5)
+    while UIAccessibility.isReduceMotionEnabled != enabled && Date() < deadline {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+    guard motion.exists && UIAccessibility.isReduceMotionEnabled == enabled else {
+      throw NSError(domain: "MotionProbeUITests", code: 104)
+    }
+    if restoring { try persistSystemMotionJournal(phase: "restored") }
+    addJSON([
+      "schema": "haze.system-reduce-motion.v1",
+      "sourceRevision": expectedRevision,
+      "phase": restoring ? "restored" : "configured",
+      "nativeBefore": before,
+      "nativeAfter": UIAccessibility.isReduceMotionEnabled,
+      "requested": enabled,
+      "original": originalSystemReduceMotion!,
+      "switchLabel": motion.label,
+      "switchValueBefore": rawBefore,
+      "switchValueAfter": String(describing: motion.value ?? NSNull()),
+      "switchSelectedBefore": selectedBefore,
+      "switchSelectedAfter": motion.isSelected,
+    ], name: restoring ? "motion-os-restored.json" : "motion-os-configured.json")
+  }
+
+  private func persistSystemMotionJournal(phase: String) throws {
+    let original = try XCTUnwrap(originalSystemReduceMotion)
+    let operation = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_MOTION_RUN_ID"])
+    let directory = try XCTUnwrap(
+      FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+    )
+    let data = try JSONSerialization.data(withJSONObject: [
+      "schema": "haze.system-motion-journal.v1", "sourceRevision": expectedRevision,
+      "operationId": operation, "original": original, "phase": phase,
+    ], options: [.sortedKeys])
+    try data.write(to: directory.appendingPathComponent("haze-motion-os-journal.json"), options: .atomic)
+  }
+
+  func testRestoreSystemReduceMotion() throws {
+    XCTAssertEqual(ProcessInfo.processInfo.environment["SEAL_MOTION_RESTORE_ONLY"], "1")
+    let setting = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_MOTION_OS_SETTING"])
+    XCTAssertTrue(["on", "off"].contains(setting))
+    originalSystemReduceMotion = setting == "on"
+    try configureSystemReduceMotion(setting == "on", restoring: true)
+    XCTAssertEqual(UIAccessibility.isReduceMotionEnabled, setting == "on")
+  }
+
+  private func tapSettingsLabel(_ label: String, in settings: XCUIApplication) throws {
+    let target = settings.descendants(matching: .any)
+      .matching(NSPredicate(format: "label == %@", label)).firstMatch
+    for reverse in [false, true] {
+      for _ in 0..<12 {
+        if target.exists && target.isHittable {
+          target.tap()
+          return
+        }
+        if reverse { settings.swipeDown() } else { settings.swipeUp() }
+      }
+    }
+    throw NSError(domain: "MotionProbeUITests", code: 105)
   }
 
   func testMotionProbeDiagnostics() throws {
@@ -963,6 +1072,8 @@ final class MotionProbeUITests: XCTestCase {
   }
 
   func testScheduledNativeInterruption() throws {
+    XCTAssertEqual(ProcessInfo.processInfo.environment["SEAL_MOTION_OS_SETTING"], "off")
+    XCTAssertFalse(UIAccessibility.isReduceMotionEnabled)
     let schedule = app.descendants(matching: .any)
       .matching(identifier: "motion-schedule").firstMatch
     makeHittable(schedule, label: "Schedule interruption run")
@@ -1042,8 +1153,10 @@ final class MotionProbeUITests: XCTestCase {
   }
 
   func testNativeOSReducedMotion() throws {
-    // Root configures the owned simulator before launch. This case never
-    // toggles the probe override or treats an expected setting as observation.
+    XCTAssertEqual(ProcessInfo.processInfo.environment["SEAL_MOTION_OS_SETTING"], "on")
+    XCTAssertTrue(UIAccessibility.isReduceMotionEnabled)
+    // Settings UI configures the OS before launch. This case never toggles the
+    // probe override or treats an expected setting as observation.
     for serial in 1...2 {
       let report = try collect(serial: serial, name: "native-os-reduced-motion-\(serial)")
       XCTAssertEqual(report["diagnosticReduceMotionOverride"] as? Bool, false)
