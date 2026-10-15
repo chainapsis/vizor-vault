@@ -89,6 +89,9 @@ final class IOSRecoverySession {
   private(set) var selectedCount = 0
   private(set) var answerCount = 0
   private(set) var prefixLength = 0
+  private(set) var editingPosition: Int?
+  private(set) var lastEditedPosition: Int?
+  private(set) var reviewingWords = false
 
   private let native: IOSRecoveryNative
   private let now: () -> TimeInterval
@@ -139,9 +142,12 @@ final class IOSRecoverySession {
 
   func eraseLast() throws {
     try requireInput()
-    if prefixLength > 0 { prefixLength -= 1; prefix[prefixLength] = 0 }
-    else if phase == .entering, selectedCount > 0 {
-      selectedCount -= 1; indices.setIndex(0, at: selectedCount)
+    if prefixLength > 0 {
+      prefixLength -= 1; prefix[prefixLength] = 0
+    } else if phase == .entering, editingPosition != nil {
+      return
+    } else if phase == .entering, selectedCount > 0, !reviewingWords {
+      selectedCount -= 1; indices.setIndex(0, at: selectedCount); lastEditedPosition = nil
     } else if phase == .confirming, answerCount > 0 {
       answerCount -= 1; answers.setIndex(0, at: answerCount)
     }
@@ -166,8 +172,17 @@ final class IOSRecoverySession {
     try requireInput()
     guard try candidates().contains(index) else { throw IOSVaultFailure.corrupt }
     if phase == .entering {
-      guard selectedCount < 24 else { throw IOSVaultFailure.corrupt }
-      indices.setIndex(index, at: selectedCount); selectedCount += 1
+      if let position = editingPosition {
+        indices.setIndex(index, at: position)
+        editingPosition = nil
+        lastEditedPosition = position
+        reviewingWords = true
+      } else {
+        guard selectedCount < 24 else { throw IOSVaultFailure.corrupt }
+        indices.setIndex(index, at: selectedCount); selectedCount += 1
+        lastEditedPosition = nil
+        reviewingWords = selectedCount == 24
+      }
     } else {
       guard answerCount < 3 else { throw IOSVaultFailure.corrupt }
       answers.setIndex(index, at: answerCount); answerCount += 1
@@ -181,6 +196,45 @@ final class IOSRecoverySession {
     return indices.index(at: position)
   }
 
+  var readyForConfirmation: Bool {
+    phase == .entering && reviewingWords && selectedCount == 24 &&
+      editingPosition == nil && prefixLength == 0
+  }
+
+  func inputPosition() throws -> Int? {
+    try requireLive()
+    if phase == .entering { return editingPosition ?? (selectedCount < 24 ? selectedCount : nil) }
+    guard phase == .confirming, answerCount < 3, hasChallenge else { return nil }
+    return Int(positions[answerCount])
+  }
+
+  func prefixText() throws -> String {
+    try requireInput()
+    return String(bytes: UnsafeBufferPointer(start: prefix.pointer, count: prefixLength), encoding: .ascii) ?? ""
+  }
+
+  func beginEditing(at position: Int) throws {
+    try requireLive()
+    guard phase == .entering else { throw IOSVaultFailure.cancelled }
+    guard token == nil, reviewingWords, (0..<selectedCount).contains(position) else {
+      throw IOSVaultFailure.corrupt
+    }
+    reviewingWords = false
+    editingPosition = position
+    lastEditedPosition = nil
+    answers.erase(); positions.erase(); answerCount = 0; hasChallenge = false
+    erasePrefix()
+  }
+
+  func keepCurrentWord() throws {
+    try requireLive()
+    guard phase == .entering, editingPosition != nil else { throw IOSVaultFailure.cancelled }
+    erasePrefix()
+    editingPosition = nil
+    lastEditedPosition = nil
+    reviewingWords = true
+  }
+
   func drawPrefix(_ draw: (UnsafeBufferPointer<UInt8>) -> Void) throws {
     try requireInput()
     draw(UnsafeBufferPointer(start: prefix.pointer, count: prefixLength))
@@ -189,7 +243,7 @@ final class IOSRecoverySession {
   func beginConfirmation() throws {
     try requireLive()
     if phase == .entering {
-      guard selectedCount == 24 else { throw IOSVaultFailure.corrupt }
+      guard readyForConfirmation else { throw IOSVaultFailure.corrupt }
       // Invalid checksum leaves no draft; the input remains editable.
       try indices.borrow { try takeDraft(native.restore($0)) }
     } else if phase != .revealing { throw IOSVaultFailure.cancelled }
@@ -204,7 +258,9 @@ final class IOSRecoverySession {
       }
       try requireLive()
       indices.erase(); answers.erase(); erasePrefix()
-      selectedCount = 0; answerCount = 0; phase = .confirming
+      selectedCount = 0; answerCount = 0
+      editingPosition = nil; lastEditedPosition = nil; reviewingWords = false
+      phase = .confirming
     } catch { let cleanup = close(); throw cleanup.failure ?? error }
   }
 
@@ -250,7 +306,9 @@ final class IOSRecoverySession {
     return .success(())
   }
 
-  private var canEnter: Bool { phase == .entering ? selectedCount < 24 : answerCount < 3 }
+  private var canEnter: Bool {
+    phase == .entering ? editingPosition != nil || (!reviewingWords && selectedCount < 24) : answerCount < 3
+  }
   private func requireInput() throws {
     try requireLive()
     guard phase == .entering || phase == .confirming else { throw IOSVaultFailure.cancelled }
@@ -258,7 +316,9 @@ final class IOSRecoverySession {
   private func erasePrefix() { prefix.erase(); prefixLength = 0 }
   private func eraseBuffers() {
     indices.erase(); answers.erase(); prefix.erase(); positions.erase()
-    selectedCount = 0; answerCount = 0; prefixLength = 0; hasChallenge = false
+    selectedCount = 0; answerCount = 0; prefixLength = 0
+    editingPosition = nil; lastEditedPosition = nil; reviewingWords = false
+    hasChallenge = false
   }
   private func takeDraft(_ result: SealNativeLeaseResult) throws {
     guard result.status == 0 else {

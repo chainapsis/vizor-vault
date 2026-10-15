@@ -31,6 +31,11 @@ final class NativeRecoveryTestUI {
     for letter in word { try click(String(letter)) }
     try click(word)
   }
+  func activate(_ accessibilityLabel: String) throws {
+    let element = try XCTUnwrap(Self.descendants(controller.view)
+      .first { $0.accessibilityLabel == accessibilityLabel })
+    XCTAssertTrue(element.accessibilityActivate())
+  }
   func restoreAndConfirm() throws {
     for _ in 0..<23 { try enter("abandon") }
     try enter("art")
@@ -198,10 +203,52 @@ final class RecoveryTests: XCTestCase {
     XCTAssertThrowsError(try session.beginConfirmation()) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
     XCTAssertEqual(session.phase, .entering)
     XCTAssertEqual(session.selectedCount, 24)
-    try session.eraseLast()
+    try session.beginEditing(at: 23)
     try enterWord(session, "art")
     try session.beginConfirmation()
     XCTAssertEqual(session.phase, .confirming)
+    XCTAssertNoThrow(try session.close().get())
+  }
+
+  func testInvalidEarlyWordCanBeReplacedWithoutChangingTheOtherTwentyThree() throws {
+    let session = try IOSRecoverySession(mode: .restore)
+    try enterWord(session, "ability")
+    for _ in 1..<23 { try enterWord(session, "abandon") }
+    try enterWord(session, "art")
+    let second = try XCTUnwrap(session.wordIndex(at: 1))
+    let last = try XCTUnwrap(session.wordIndex(at: 23))
+
+    XCTAssertThrowsError(try session.beginConfirmation()) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .corrupt)
+    }
+    XCTAssertThrowsError(try session.beginEditing(at: -1))
+    XCTAssertThrowsError(try session.beginEditing(at: 24))
+    try session.beginEditing(at: 1)
+    try session.type(97)
+    try session.keepCurrentWord()
+    XCTAssertTrue(session.reviewingWords)
+    XCTAssertNil(session.editingPosition)
+    XCTAssertEqual(session.prefixLength, 0)
+    XCTAssertEqual(try session.wordIndex(at: 1), second)
+    try session.beginEditing(at: 0)
+    XCTAssertEqual(try session.inputPosition(), 0)
+    XCTAssertFalse(session.readyForConfirmation)
+    XCTAssertThrowsError(try session.beginConfirmation()) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .corrupt)
+    }
+    try enterWord(session, "abandon")
+
+    XCTAssertEqual(session.selectedCount, 24)
+    XCTAssertEqual(session.lastEditedPosition, 0)
+    XCTAssertNil(session.editingPosition)
+    XCTAssertEqual(try session.wordIndex(at: 1), second)
+    XCTAssertEqual(try session.wordIndex(at: 23), last)
+    XCTAssertTrue(session.readyForConfirmation)
+    XCTAssertNoThrow(try session.beginConfirmation())
+    XCTAssertEqual(session.phase, .confirming)
+    XCTAssertThrowsError(try session.beginEditing(at: 0)) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
+    }
     XCTAssertNoThrow(try session.close().get())
   }
 
@@ -209,6 +256,7 @@ final class RecoveryTests: XCTestCase {
     let session = try IOSRecoverySession(mode: .restore)
     for _ in 0..<20 { try session.type(97) }
     XCTAssertEqual(session.prefixLength, 8)
+    XCTAssertEqual(try session.prefixText(), "aaaaaaaa")
     for _ in 0..<8 { try session.eraseLast() }
     XCTAssertEqual(session.prefixLength, 0)
     try enterWord(session, "abandon")
@@ -216,6 +264,23 @@ final class RecoveryTests: XCTestCase {
     XCTAssertEqual(session.selectedCount, 0)
     XCTAssertNil(try session.wordIndex(at: 0))
     XCTAssertNoThrow(try session.close().get())
+  }
+
+  func testEditingStateAndPrefixAreErasedOnExactClose() throws {
+    let native = RecoveryFaultNative()
+    let session = try IOSRecoverySession(mode: .restore, native: native)
+    try restoreWords(session)
+    try session.beginEditing(at: 4)
+    try session.type(97)
+    XCTAssertEqual(session.editingPosition, 4)
+    XCTAssertEqual(try session.prefixText(), "a")
+
+    XCTAssertNoThrow(try session.close().get())
+    XCTAssertNil(session.editingPosition)
+    XCTAssertNil(session.lastEditedPosition)
+    XCTAssertEqual(session.prefixLength, 0)
+    XCTAssertEqual(session.selectedCount, 0)
+    XCTAssertEqual(native.aborts, 0)
   }
 
   func testExpiredEntryCannotCreateOrCommitADraftWithoutATimer() throws {
@@ -434,6 +499,108 @@ final class RecoveryTests: XCTestCase {
     }
     XCTAssertEqual(reads, 2)
     XCTAssertEqual(native.aborts, 1)
+  }
+
+  func testRestoreUIExposesAllNumberedWordsAndBoundedEditStateToAccessibility() throws {
+    let shown = expectation(description: "native restore shown")
+    let done = expectation(description: "native restore cancelled")
+    let keptFocused = expectation(description: "kept word review focus")
+    let replacedFocused = expectation(description: "replaced word review focus")
+    var ui: NativeRecoveryTestUI?
+    try onMain {
+      let controller = IOSRecoveryViewController(testMode: .restore,
+        committer: ManualRecoveryCommitter(), capture: { .safe }) { result in
+          self.assertFailure(result, .cancelled)
+          done.fulfill()
+        }
+      controller.testReviewFocus = { target in
+        switch target.accessibilityLabel {
+        case "Word 2 kept": keptFocused.fulfill()
+        case "Word 1 replaced": replacedFocused.fulfill()
+        default: XCTFail("Unexpected review focus target: \(target.accessibilityLabel ?? "nil")")
+        }
+      }
+      ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+    }
+    wait(for: [shown], timeout: 8)
+    try onMain {
+      let initialPrefix = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
+        .first { $0.accessibilityLabel == "Recovery word input, word 1 of 24" })
+      XCTAssertEqual(initialPrefix.accessibilityValue, "No letters entered")
+
+      for _ in 0..<4 { try ui!.enter("abandon") }
+      let recent = NativeRecoveryTestUI.descendants(ui!.controller.view)
+        .filter { $0.accessibilityLabel?.hasPrefix("Recovery word ") == true && $0 is UIControl }
+      XCTAssertEqual(recent.count, 3)
+      XCTAssertNil(NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { $0 as? UIButton }
+        .first { $0.configuration?.title == "Confirm recovery words" })
+      for _ in 4..<23 { try ui!.enter("abandon") }
+      try ui!.enter("art")
+      let words = NativeRecoveryTestUI.descendants(ui!.controller.view)
+        .filter { $0.accessibilityLabel?.hasPrefix("Recovery word ") == true && $0 is UIControl }
+      XCTAssertEqual(words.count, 24)
+      XCTAssertNil(NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { $0 as? UIButton }
+        .first { $0.configuration?.title == "a" })
+      XCTAssertNotNil(NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { $0 as? UIButton }
+        .first { $0.configuration?.title == "Confirm recovery words" })
+      XCTAssertEqual(words.first { $0.accessibilityLabel == "Recovery word 2" }?.accessibilityValue, "abandon")
+      XCTAssertEqual(words.first { $0.accessibilityLabel == "Recovery word 24" }?.accessibilityValue, "art")
+
+      try ui!.activate("Recovery word 2")
+      try ui!.click("a")
+      try ui!.click("Keep current word")
+      XCTAssertEqual(NativeRecoveryTestUI.descendants(ui!.controller.view)
+        .first { $0.accessibilityLabel == "Recovery word 2" }?.accessibilityValue, "abandon")
+      XCTAssertNotNil(NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { $0 as? UIButton }
+        .first { $0.configuration?.title == "Confirm recovery words" })
+    }
+    wait(for: [keptFocused], timeout: 2)
+
+    try onMain {
+      try ui!.activate("Recovery word 1")
+      let editPrefix = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
+        .first { $0.accessibilityLabel == "Recovery word input, word 1 of 24" })
+      XCTAssertEqual(editPrefix.accessibilityValue, "No letters entered")
+      try ui!.click("a")
+      XCTAssertEqual(editPrefix.accessibilityValue, "Prefix a")
+      try ui!.click("abandon")
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { ($0 as? UILabel)?.text }
+        .contains("Word 1 replaced. Review all 24 words."))
+      XCTAssertEqual(NativeRecoveryTestUI.descendants(ui!.controller.view)
+        .first { $0.accessibilityLabel == "Recovery word 24" }?.accessibilityValue, "art")
+    }
+    wait(for: [replacedFocused], timeout: 2)
+    try onMain {
+      ui!.hide()
+    }
+    wait(for: [done], timeout: 8)
+  }
+
+  func testDelayedReviewFocusIsSuppressedAfterRecoveryCloses() throws {
+    let shown = expectation(description: "native restore shown")
+    let done = expectation(description: "native restore cancelled")
+    let focus = expectation(description: "closed recovery must not move accessibility focus")
+    focus.isInverted = true
+    var ui: NativeRecoveryTestUI?
+    try onMain {
+      let controller = IOSRecoveryViewController(testMode: .restore,
+        committer: ManualRecoveryCommitter(), capture: { .safe }) { result in
+          self.assertFailure(result, .cancelled)
+          done.fulfill()
+        }
+      controller.testReviewFocus = { _ in focus.fulfill() }
+      ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+    }
+    wait(for: [shown], timeout: 8)
+    try onMain {
+      for _ in 0..<23 { try ui!.enter("abandon") }
+      try ui!.enter("art")
+      try ui!.activate("Recovery word 2")
+      try ui!.click("Keep current word")
+      ui!.hide()
+    }
+    wait(for: [focus], timeout: 0.2)
+    wait(for: [done], timeout: 8)
   }
 
   func testCancelledExternalDisappearanceKeepsSecretsHiddenAndCompletesOnce() throws {

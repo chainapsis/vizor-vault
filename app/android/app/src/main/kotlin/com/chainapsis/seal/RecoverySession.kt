@@ -42,6 +42,8 @@ internal class AndroidRecoverySession(
         private set
     var prefixLength = 0
         private set
+    var editingPosition: Int? = null
+        private set
 
     private val indices = ByteArray(48)
     private val answers = ByteArray(6)
@@ -81,7 +83,8 @@ internal class AndroidRecoverySession(
 
     fun type(letter: Char) {
         requireInput()
-        if ((phase == Phase.ENTERING && selectedCount == 24) || (phase == Phase.CONFIRMING && answerCount == 3)) return
+        if ((phase == Phase.ENTERING && selectedCount == 24 && editingPosition == null) ||
+            (phase == Phase.CONFIRMING && answerCount == 3)) return
         if (letter !in 'a'..'z' || prefixLength >= prefix.size) return
         prefix[prefixLength++] = letter
     }
@@ -89,7 +92,10 @@ internal class AndroidRecoverySession(
     fun eraseLast() {
         requireInput()
         if (prefixLength > 0) prefix[--prefixLength] = '\u0000'
-        else if (phase == Phase.ENTERING && selectedCount > 0) {
+        else if (phase == Phase.ENTERING && editingPosition != null) {
+            // The existing word remains intact until a replacement candidate is
+            // selected. An empty-prefix delete must not shorten the phrase.
+        } else if (phase == Phase.ENTERING && selectedCount > 0) {
             selectedCount--
             indices[selectedCount * 2] = 0
             indices[selectedCount * 2 + 1] = 0
@@ -103,7 +109,8 @@ internal class AndroidRecoverySession(
     fun candidates(): List<Int> {
         requireInput()
         if (prefixLength == 0) return emptyList()
-        if ((phase == Phase.ENTERING && selectedCount == 24) || (phase == Phase.CONFIRMING && answerCount == 3)) return emptyList()
+        if ((phase == Phase.ENTERING && selectedCount == 24 && editingPosition == null) ||
+            (phase == Phase.CONFIRMING && answerCount == 3)) return emptyList()
         return dictionary.indices.asSequence().filter { index ->
             val word = dictionary[index]
             word.length >= prefixLength && (0 until prefixLength).all { word[it] == prefix[it] }
@@ -116,9 +123,11 @@ internal class AndroidRecoverySession(
         val target: ByteArray
         val offset: Int
         if (phase == Phase.ENTERING) {
-            if (selectedCount >= 24) throw VaultFailure(VaultFailureCode.CORRUPT)
+            val replacement = editingPosition
+            if (selectedCount >= 24 && replacement == null) throw VaultFailure(VaultFailureCode.CORRUPT)
             target = indices
-            offset = selectedCount++ * 2
+            offset = if (replacement != null) replacement * 2 else selectedCount++ * 2
+            editingPosition = null
         } else {
             if (answerCount >= 3) throw VaultFailure(VaultFailureCode.CORRUPT)
             target = answers
@@ -142,10 +151,38 @@ internal class AndroidRecoverySession(
         draw(prefix, prefixLength)
     }
 
+    fun inputPosition(): Int? {
+        requireInput()
+        return when (phase) {
+            Phase.ENTERING -> editingPosition ?: selectedCount.takeIf { it < 24 }
+            Phase.CONFIRMING -> confirmationPosition()
+            else -> null
+        }
+    }
+
+    fun beginEdit(position: Int) {
+        requireLive()
+        if (position !in 0 until 24) throw VaultFailure(VaultFailureCode.CORRUPT)
+        if (mode != Mode.RESTORE || phase != Phase.ENTERING || selectedCount != 24) {
+            throw VaultFailure(VaultFailureCode.CANCELLED)
+        }
+        erasePrefix()
+        editingPosition = position
+    }
+
+    fun cancelEdit() {
+        requireLive()
+        if (mode != Mode.RESTORE || phase != Phase.ENTERING || editingPosition == null) {
+            throw VaultFailure(VaultFailureCode.CANCELLED)
+        }
+        erasePrefix()
+        editingPosition = null
+    }
+
     fun beginConfirmation() {
         requireLive()
         if (phase == Phase.ENTERING) {
-            if (selectedCount != 24) throw VaultFailure(VaultFailureCode.CORRUPT)
+            if (selectedCount != 24 || editingPosition != null) throw VaultFailure(VaultFailureCode.CORRUPT)
             // On invalid checksum Rust creates no draft. Keep the entered words
             // available for correction until the user cancels or times out.
             takeDraft { native.restore(indices) }
@@ -164,6 +201,7 @@ internal class AndroidRecoverySession(
             answers.fill(0)
             selectedCount = 0
             answerCount = 0
+            editingPosition = null
             erasePrefix()
             phase = Phase.CONFIRMING
         } catch (failure: Exception) {
@@ -275,6 +313,7 @@ internal class AndroidRecoverySession(
         positions = null
         selectedCount = 0
         answerCount = 0
+        editingPosition = null
         erasePrefix()
     }
 
