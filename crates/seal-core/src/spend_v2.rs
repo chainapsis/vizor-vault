@@ -30,11 +30,11 @@ use zcash_protocol::{
 use crate::{
     AccountContext, MemoKind, ReviewNetwork, bounded, classify_memo, coin_type, custom,
     decode_global, derive_matching_spending_key, network_params, orchard_only_address, pczt_verify,
-    transaction_effect_hash,
+    transaction_effect_hash, verify_matching_paired_review_context,
 };
 use seal_protocol::{
-    ActionSignature, NetworkId, PoolId, RequestDigest, RequestId, ReviewHash, SigningRequest,
-    SigningResponse,
+    ActionSignature, ContextSigningRequest, ContextSigningResponse, NetworkId, PoolId,
+    RequestDigest, RequestId, ReviewContextCommitment, ReviewHash, SigningRequest, SigningResponse,
 };
 use zcash_script::script::Evaluable;
 use zip32::Scope as Zip32Scope;
@@ -350,6 +350,7 @@ pub struct ValidatedSpendV2 {
     request_id: RequestId,
     account_commitment: seal_protocol::AccountCommitment,
     request_digest: RequestDigest,
+    review_context_commitment: Option<ReviewContextCommitment>,
     review_hash: ReviewHash,
     account: AccountContext,
     review: SpendReviewV2,
@@ -360,6 +361,13 @@ pub struct ValidatedSpendV2 {
 pub struct PreflightedSpendV2 {
     policy: SpendPolicyV2,
     request: SigningRequest,
+}
+
+/// An exact kind-10 request that passed account-independent bounds. The paired
+/// review context and all ownership remain untrusted until `validate`.
+pub struct PreflightedContextSpendV2 {
+    policy: SpendPolicyV2,
+    request: ContextSigningRequest,
 }
 
 impl PreflightedSpendV2 {
@@ -386,6 +394,32 @@ impl PreflightedSpendV2 {
     }
 }
 
+impl PreflightedContextSpendV2 {
+    pub fn request_id(&self) -> &RequestId {
+        &self.request.request_id
+    }
+
+    pub fn request_digest(&self) -> &RequestDigest {
+        &self.request.request_digest
+    }
+
+    pub fn network(&self) -> NetworkId {
+        self.request.network
+    }
+
+    pub fn account_commitment(&self) -> seal_protocol::AccountCommitment {
+        self.request.account_commitment
+    }
+
+    pub fn review_context_commitment(&self) -> ReviewContextCommitment {
+        self.request.review_context_commitment
+    }
+
+    pub fn validate(self, account: &AccountContext) -> Result<ValidatedSpendV2, SpendError> {
+        validate_context_spend_v2(self.policy, &self.request, account, SpendScopeV2::Single)
+    }
+}
+
 /// Performs the bounded, keyless admission used while the camera is active.
 /// The complete validator is deliberately deferred until the camera has been
 /// stopped and protected account material has been freshly retrieved.
@@ -407,9 +441,37 @@ pub fn preflight_spend_v2(
     if request.request_digest != expected_digest {
         return Err(SpendError::RequestDigestMismatch);
     }
-    bounded::preflight(request.pczt(), policy.max_signer_pczt_bytes)
+    preflight_spend_bytes(policy, request.pczt())?;
+    Ok(PreflightedSpendV2 { policy, request })
+}
+
+pub fn preflight_context_spend_v2(
+    policy: SpendPolicyV2,
+    request: ContextSigningRequest,
+) -> Result<PreflightedContextSpendV2, SpendError> {
+    policy.validate()?;
+    if request.network != policy.network {
+        return Err(SpendError::NetworkMismatch);
+    }
+    let expected_digest = seal_protocol::compute_context_request_digest(
+        request.request_id,
+        request.network,
+        request.account_commitment,
+        request.review_context_commitment,
+        request.pczt(),
+    )
+    .map_err(|e| SpendError::Protocol(e.to_string()))?;
+    if request.request_digest != expected_digest {
+        return Err(SpendError::RequestDigestMismatch);
+    }
+    preflight_spend_bytes(policy, request.pczt())?;
+    Ok(PreflightedContextSpendV2 { policy, request })
+}
+
+fn preflight_spend_bytes(policy: SpendPolicyV2, bytes: &[u8]) -> Result<(), SpendError> {
+    bounded::preflight(bytes, policy.max_signer_pczt_bytes)
         .map_err(|e| SpendError::ResourceBytes(e.to_string()))?;
-    let pczt = Pczt::parse(request.pczt()).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
+    let pczt = Pczt::parse(bytes).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
     validate_global(policy, &pczt)?;
     validate_shape_limits(policy, &pczt, &SpendScopeV2::Single)?;
     if !pczt.transparent().inputs().is_empty() || !pczt.sapling().spends().is_empty() {
@@ -427,7 +489,7 @@ pub fn preflight_spend_v2(
     if total_actions > policy.max_total_actions {
         return Err(SpendError::ResourceActions);
     }
-    Ok(PreflightedSpendV2 { policy, request })
+    Ok(())
 }
 
 impl ValidatedSpendV2 {
@@ -436,6 +498,9 @@ impl ValidatedSpendV2 {
     }
     pub fn request_digest(&self) -> &RequestDigest {
         &self.request_digest
+    }
+    pub fn review_context_commitment(&self) -> Option<ReviewContextCommitment> {
+        self.review_context_commitment
     }
     pub fn review_hash(&self) -> &ReviewHash {
         &self.review_hash
@@ -475,6 +540,7 @@ pub struct AuthorizedSpendV2 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct BindingV2 {
     request_digest: RequestDigest,
+    review_context_commitment: Option<ReviewContextCommitment>,
     effect_hash: [u8; 32],
     sighash: [u8; 32],
     review_hash: ReviewHash,
@@ -486,6 +552,7 @@ impl From<&ValidatedSpendV2> for BindingV2 {
     fn from(value: &ValidatedSpendV2) -> Self {
         Self {
             request_digest: value.request_digest,
+            review_context_commitment: value.review_context_commitment,
             effect_hash: value.review.effect_hash,
             sighash: value.review.shielded_sighash,
             review_hash: value.review_hash,
@@ -505,33 +572,130 @@ struct PoolAnalysis {
     action_count: usize,
 }
 
+trait SpendRequestView {
+    fn request_id(&self) -> RequestId;
+    fn network(&self) -> NetworkId;
+    fn account_commitment(&self) -> seal_protocol::AccountCommitment;
+    fn request_digest(&self) -> RequestDigest;
+    fn review_context_commitment(&self) -> Option<ReviewContextCommitment>;
+    fn pczt(&self) -> &[u8];
+    fn validate_digest(&self) -> Result<(), SpendError>;
+}
+
+impl SpendRequestView for SigningRequest {
+    fn request_id(&self) -> RequestId {
+        self.request_id
+    }
+    fn network(&self) -> NetworkId {
+        self.network
+    }
+    fn account_commitment(&self) -> seal_protocol::AccountCommitment {
+        self.account_commitment
+    }
+    fn request_digest(&self) -> RequestDigest {
+        self.request_digest
+    }
+    fn review_context_commitment(&self) -> Option<ReviewContextCommitment> {
+        None
+    }
+    fn pczt(&self) -> &[u8] {
+        self.pczt()
+    }
+    fn validate_digest(&self) -> Result<(), SpendError> {
+        let expected = seal_protocol::compute_request_digest(
+            self.request_id,
+            self.network,
+            self.account_commitment,
+            self.pczt(),
+        )
+        .map_err(|e| SpendError::Protocol(e.to_string()))?;
+        if self.request_digest != expected {
+            return Err(SpendError::RequestDigestMismatch);
+        }
+        Ok(())
+    }
+}
+
+impl SpendRequestView for ContextSigningRequest {
+    fn request_id(&self) -> RequestId {
+        self.request_id
+    }
+    fn network(&self) -> NetworkId {
+        self.network
+    }
+    fn account_commitment(&self) -> seal_protocol::AccountCommitment {
+        self.account_commitment
+    }
+    fn request_digest(&self) -> RequestDigest {
+        self.request_digest
+    }
+    fn review_context_commitment(&self) -> Option<ReviewContextCommitment> {
+        Some(self.review_context_commitment)
+    }
+    fn pczt(&self) -> &[u8] {
+        self.pczt()
+    }
+    fn validate_digest(&self) -> Result<(), SpendError> {
+        let expected = seal_protocol::compute_context_request_digest(
+            self.request_id,
+            self.network,
+            self.account_commitment,
+            self.review_context_commitment,
+            self.pczt(),
+        )
+        .map_err(|e| SpendError::Protocol(e.to_string()))?;
+        if self.request_digest != expected {
+            return Err(SpendError::RequestDigestMismatch);
+        }
+        Ok(())
+    }
+}
+
 pub fn validate_spend_v2(
     policy: SpendPolicyV2,
     request: &SigningRequest,
     account: &AccountContext,
     scope: SpendScopeV2,
 ) -> Result<ValidatedSpendV2, SpendError> {
+    validate_spend_request(policy, request, account, scope)
+}
+
+pub fn validate_context_spend_v2(
+    policy: SpendPolicyV2,
+    request: &ContextSigningRequest,
+    account: &AccountContext,
+    scope: SpendScopeV2,
+) -> Result<ValidatedSpendV2, SpendError> {
+    if account.review_context_commitment != Some(request.review_context_commitment) {
+        return Err(SpendError::ReviewContextMismatch);
+    }
+    validate_spend_request(policy, request, account, scope)
+}
+
+fn validate_spend_request<R: SpendRequestView>(
+    policy: SpendPolicyV2,
+    request: &R,
+    account: &AccountContext,
+    scope: SpendScopeV2,
+) -> Result<ValidatedSpendV2, SpendError> {
     policy.validate()?;
-    if request.network != policy.network || account.network != policy.network {
+    if request.network() != policy.network || account.network != policy.network {
         return Err(SpendError::NetworkMismatch);
     }
-    if request.account_commitment != account.account_commitment {
+    if request.account_commitment() != account.account_commitment {
         return Err(SpendError::AccountMismatch);
     }
-    let expected_digest = seal_protocol::compute_request_digest(
-        request.request_id,
-        request.network,
-        request.account_commitment,
-        request.pczt(),
-    )
-    .map_err(|e| SpendError::Protocol(e.to_string()))?;
-    if request.request_digest != expected_digest {
-        return Err(SpendError::RequestDigestMismatch);
-    }
+    request.validate_digest()?;
     bounded::preflight(request.pczt(), policy.max_signer_pczt_bytes)
         .map_err(|e| SpendError::ResourceBytes(e.to_string()))?;
 
     let mut pczt = Pczt::parse(request.pczt()).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
+    if request.review_context_commitment().is_none()
+        && account.review_context_commitment.is_some()
+        && !pczt.sapling().outputs().is_empty()
+    {
+        return Err(SpendError::WrongRequestProfile);
+    }
     validate_global(policy, &pczt)?;
     validate_shape_limits(policy, &pczt, &scope)?;
     if !pczt.transparent().inputs().is_empty() || !pczt.sapling().spends().is_empty() {
@@ -649,10 +813,10 @@ pub fn validate_spend_v2(
     let global = pczt.global();
     let mut review = SpendReviewV2 {
         schema_version: SPEND_REVIEW_SCHEMA_VERSION,
-        request_id: *request.request_id.as_bytes(),
-        request_digest: *request.request_digest.as_bytes(),
+        request_id: *request.request_id().as_bytes(),
+        request_digest: *request.request_digest().as_bytes(),
         network: policy.network.into(),
-        account_commitment: *request.account_commitment.as_bytes(),
+        account_commitment: *request.account_commitment().as_bytes(),
         transaction_version: *global.tx_version(),
         consensus_branch_id: *global.consensus_branch_id(),
         expiry_height: *global.expiry_height(),
@@ -712,9 +876,10 @@ pub fn validate_spend_v2(
     Ok(ValidatedSpendV2 {
         exact_pczt: request.pczt().to_vec(),
         policy,
-        request_id: request.request_id,
-        account_commitment: request.account_commitment,
-        request_digest: request.request_digest,
+        request_id: request.request_id(),
+        account_commitment: request.account_commitment(),
+        request_digest: request.request_digest(),
+        review_context_commitment: request.review_context_commitment(),
         review_hash,
         account: account.clone(),
         review,
@@ -725,24 +890,111 @@ pub fn sign_spend_v2(
     authorized: AuthorizedSpendV2,
     seed: &[u8],
 ) -> Result<SigningResponse, SpendError> {
-    let validated = authorized.validated;
+    if authorized.validated.review_context_commitment.is_some() {
+        return Err(SpendError::WrongRequestProfile);
+    }
+    let signed = sign_validated_spend_v2(authorized.validated, seed)?;
+    SigningResponse::new(
+        signed.request_id,
+        signed.account_commitment,
+        signed.request_digest,
+        signed.review_hash,
+        signed.signatures,
+    )
+    .map_err(|e| SpendError::Protocol(e.to_string()))
+}
+
+pub fn sign_context_spend_v2(
+    authorized: AuthorizedSpendV2,
+    seed: &[u8],
+) -> Result<ContextSigningResponse, SpendError> {
+    let review_context_commitment = authorized
+        .validated
+        .review_context_commitment
+        .ok_or(SpendError::WrongRequestProfile)?;
+    let signed = sign_validated_spend_v2(authorized.validated, seed)?;
+    let response = ContextSigningResponse::new(
+        signed.request_id,
+        signed.account_commitment,
+        review_context_commitment,
+        signed.request_digest,
+        signed.review_hash,
+        signed.signatures,
+    )
+    .map_err(|e| SpendError::Protocol(e.to_string()))?;
+    let expected = signed
+        .required
+        .iter()
+        .map(|location| {
+            Ok((
+                location
+                    .pool
+                    .signature_pool()
+                    .ok_or(SpendError::UnsupportedInputPool)?,
+                location.action_index,
+            ))
+        })
+        .collect::<Result<Vec<_>, SpendError>>()?;
+    response
+        .verify_signature_locations(&expected)
+        .map_err(|e| SpendError::Protocol(e.to_string()))?;
+    Ok(response)
+}
+
+struct SignedSpendV2 {
+    request_id: RequestId,
+    account_commitment: seal_protocol::AccountCommitment,
+    request_digest: RequestDigest,
+    review_hash: ReviewHash,
+    required: Vec<SignatureLocationV2>,
+    signatures: Vec<ActionSignature>,
+}
+
+fn sign_validated_spend_v2(
+    validated: ValidatedSpendV2,
+    seed: &[u8],
+) -> Result<SignedSpendV2, SpendError> {
     if ReviewHash::new(hash_review(&validated.review)?) != validated.review_hash {
         return Err(SpendError::ReviewBinding);
     }
+    if let Some(context) = validated.review_context_commitment {
+        verify_matching_paired_review_context(&validated.account, seed, context)
+            .map_err(|_| SpendError::SeedMismatch)?;
+    }
     let expected = BindingV2::from(&validated);
-    let request = SigningRequest::new(
-        validated.request_id,
-        validated.policy.network,
-        validated.account_commitment,
-        validated.exact_pczt.clone(),
-    )
-    .map_err(|e| SpendError::Protocol(e.to_string()))?;
-    let fresh = validate_spend_v2(
-        validated.policy,
-        &request,
-        &validated.account,
-        validated.review.scope.clone(),
-    )?;
+    let fresh = match validated.review_context_commitment {
+        Some(context) => {
+            let request = ContextSigningRequest::new(
+                validated.request_id,
+                validated.policy.network,
+                validated.account_commitment,
+                context,
+                validated.exact_pczt.clone(),
+            )
+            .map_err(|e| SpendError::Protocol(e.to_string()))?;
+            validate_context_spend_v2(
+                validated.policy,
+                &request,
+                &validated.account,
+                validated.review.scope.clone(),
+            )?
+        }
+        None => {
+            let request = SigningRequest::new(
+                validated.request_id,
+                validated.policy.network,
+                validated.account_commitment,
+                validated.exact_pczt.clone(),
+            )
+            .map_err(|e| SpendError::Protocol(e.to_string()))?;
+            validate_spend_v2(
+                validated.policy,
+                &request,
+                &validated.account,
+                validated.review.scope.clone(),
+            )?
+        }
+    };
     if BindingV2::from(&fresh) != expected {
         return Err(SpendError::ReviewBinding);
     }
@@ -795,14 +1047,14 @@ pub fn sign_spend_v2(
         })
         .collect::<Result<Vec<_>, SpendError>>()?;
 
-    SigningResponse::new(
-        validated.request_id,
-        validated.account_commitment,
-        validated.request_digest,
-        validated.review_hash,
+    Ok(SignedSpendV2 {
+        request_id: validated.request_id,
+        account_commitment: validated.account_commitment,
+        request_digest: validated.request_digest,
+        review_hash: validated.review_hash,
+        required: validated.review.required_signatures,
         signatures,
-    )
-    .map_err(|e| SpendError::Protocol(e.to_string()))
+    })
 }
 
 fn validate_global(policy: SpendPolicyV2, pczt: &Pczt) -> Result<(), SpendError> {
@@ -1679,6 +1931,8 @@ pub enum SpendError {
     NetworkMismatch,
     #[error("account mismatch")]
     AccountMismatch,
+    #[error("paired review context mismatch")]
+    ReviewContextMismatch,
     #[error("request digest mismatch")]
     RequestDigestMismatch,
     #[error("transaction remains modifiable")]
@@ -1712,6 +1966,8 @@ pub enum SpendError {
     Overflow,
     #[error("review binding changed")]
     ReviewBinding,
+    #[error("signing function does not match the request profile")]
+    WrongRequestProfile,
     #[error("dependent operation authority is incomplete")]
     MissingDependentAuthority,
     #[error("dependent spend authorization is not enabled in the production policy")]
@@ -1740,7 +1996,15 @@ pub enum SpendError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use seal_protocol::{
+        AccountCapabilities, AccountExport, AccountPairingEnvelopeV1, ReviewContextCapabilities,
+        SaplingReviewContextV1, SeedFingerprint,
+    };
     use serde_json::Value;
+    use zcash_address::unified::{Encoding, Fvk, Ufvk};
+    use zcash_keys::keys::UnifiedSpendingKey;
+    use zcash_protocol::consensus::Parameters as _;
+    use zip32::AccountId;
 
     const SEED: [u8; 32] = [0; 32];
 
@@ -1770,6 +2034,63 @@ mod tests {
             SpendScopeV2::Single,
         )
         .unwrap()
+    }
+
+    fn paired_context(
+        network: NetworkId,
+        seed: &[u8],
+    ) -> (AccountPairingEnvelopeV1, AccountContext) {
+        let usk =
+            UnifiedSpendingKey::from_seed(&network_params(network), seed, AccountId::ZERO).unwrap();
+        let full = usk.to_unified_full_viewing_key();
+        let orchard = full.orchard().unwrap();
+        let canonical_orchard = Ufvk::try_from_items(vec![Fvk::Orchard(orchard.to_bytes())])
+            .unwrap()
+            .encode(&network_params(network).network_type());
+        let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed).unwrap();
+        let base = AccountExport::new(
+            network,
+            0,
+            SeedFingerprint::new(fingerprint.to_bytes()),
+            canonical_orchard,
+            AccountCapabilities::new(AccountCapabilities::KNOWN_MASK).unwrap(),
+        )
+        .unwrap();
+        let review_context = SaplingReviewContextV1::new(
+            base.account_commitment,
+            full.sapling().unwrap().to_bytes(),
+            ReviewContextCapabilities::new(ReviewContextCapabilities::VERIFY_SAPLING_OUTPUTS_V1)
+                .unwrap(),
+        )
+        .unwrap();
+        let envelope = AccountPairingEnvelopeV1::new(base, Some(review_context)).unwrap();
+        let account = AccountContext::from_pairing_envelope(&envelope).unwrap();
+        (envelope, account)
+    }
+
+    fn context_fixture_request(
+        name: &str,
+    ) -> (
+        ContextSigningRequest,
+        AccountContext,
+        AccountPairingEnvelopeV1,
+    ) {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/producer-contract")
+            .join(name)
+            .join("signer.pczt");
+        let bytes = std::fs::read(path).unwrap();
+        let (envelope, account) = paired_context(NetworkId::Testnet, &SEED);
+        let context = envelope.review_context.as_ref().unwrap();
+        let request = ContextSigningRequest::new(
+            RequestId::new([0x52; 32]),
+            NetworkId::Testnet,
+            envelope.base_account.account_commitment,
+            context.review_context_commitment,
+            bytes,
+        )
+        .unwrap();
+        (request, account, envelope)
     }
 
     #[cfg(feature = "native-vault")]
@@ -1993,6 +2314,223 @@ mod tests {
             .expect("Sapling output without a private review key must fail"),
             SpendError::MissingSaplingViewingKey
         );
+    }
+
+    #[test]
+    fn context_bound_request_validates_and_signs_actual_v5_sapling_fixture() {
+        let (request, account, _) = context_fixture_request("v5-orchard-to-sapling");
+        let validated = preflight_context_spend_v2(
+            SpendPolicyV2::provisional(NetworkId::Testnet),
+            request.clone(),
+        )
+        .unwrap()
+        .validate(&account)
+        .unwrap();
+        assert_eq!(
+            validated.review_context_commitment(),
+            Some(request.review_context_commitment)
+        );
+        assert_eq!(
+            validated.review().request_digest,
+            *request.request_digest.as_bytes()
+        );
+        assert!(
+            validated
+                .review()
+                .outputs
+                .iter()
+                .any(|output| output.pool == ReviewPoolV2::Sapling)
+        );
+
+        let review_hash = *validated.review_hash();
+        let expected = validated
+            .required_signatures()
+            .iter()
+            .map(|location| {
+                (
+                    location.pool.signature_pool().unwrap(),
+                    location.action_index,
+                )
+            })
+            .collect::<Vec<_>>();
+        let response = sign_context_spend_v2(validated.authorize_for_test(), &SEED).unwrap();
+        response.verify_binding(&request, review_hash).unwrap();
+        response.verify_signature_locations(&expected).unwrap();
+    }
+
+    #[test]
+    fn paired_sapling_review_context_cannot_downgrade_to_legacy_messages() {
+        let (context_request, account, envelope) = context_fixture_request("v5-orchard-to-sapling");
+        let legacy_sapling = SigningRequest::new(
+            context_request.request_id,
+            context_request.network,
+            context_request.account_commitment,
+            context_request.pczt().to_vec(),
+        )
+        .unwrap();
+        assert_eq!(
+            validate_spend_v2(
+                SpendPolicyV2::provisional(NetworkId::Testnet),
+                &legacy_sapling,
+                &account,
+                SpendScopeV2::Single,
+            )
+            .err(),
+            Some(SpendError::WrongRequestProfile)
+        );
+
+        let orchard_only_bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/producer-contract/ordinary-positive-change/signer.pczt"),
+        )
+        .unwrap();
+        let legacy_orchard = SigningRequest::new(
+            RequestId::new([0x53; 32]),
+            NetworkId::Testnet,
+            envelope.base_account.account_commitment,
+            orchard_only_bytes,
+        )
+        .unwrap();
+        validate_spend_v2(
+            SpendPolicyV2::provisional(NetworkId::Testnet),
+            &legacy_orchard,
+            &account,
+            SpendScopeV2::Single,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn signing_rejects_a_foreign_sapling_context_under_the_correct_orchard_account() {
+        let (request, _, legitimate) = context_fixture_request("v5-orchard-to-sapling");
+        let foreign_usk = UnifiedSpendingKey::from_seed(
+            &network_params(NetworkId::Testnet),
+            &[0x77; 32],
+            AccountId::ZERO,
+        )
+        .unwrap();
+        let foreign_sapling = foreign_usk
+            .to_unified_full_viewing_key()
+            .sapling()
+            .unwrap()
+            .to_bytes();
+        let foreign_context = SaplingReviewContextV1::new(
+            legitimate.base_account.account_commitment,
+            foreign_sapling,
+            ReviewContextCapabilities::new(ReviewContextCapabilities::VERIFY_SAPLING_OUTPUTS_V1)
+                .unwrap(),
+        )
+        .unwrap();
+        let substituted =
+            AccountPairingEnvelopeV1::new(legitimate.base_account, Some(foreign_context.clone()))
+                .unwrap();
+        let host_context = AccountContext::from_pairing_envelope(&substituted).unwrap();
+        let substituted_request = ContextSigningRequest::new(
+            request.request_id,
+            request.network,
+            request.account_commitment,
+            foreign_context.review_context_commitment,
+            request.pczt().to_vec(),
+        )
+        .unwrap();
+        let validated = validate_context_spend_v2(
+            SpendPolicyV2::provisional(NetworkId::Testnet),
+            &substituted_request,
+            &host_context,
+            SpendScopeV2::Single,
+        )
+        .unwrap();
+        assert_eq!(
+            sign_context_spend_v2(validated.authorize_for_test(), &SEED).err(),
+            Some(SpendError::SeedMismatch)
+        );
+    }
+
+    #[test]
+    fn context_substitution_account_network_and_receiver_fail_closed() {
+        let (request, account, envelope) = context_fixture_request("v5-orchard-to-sapling");
+        let (_, foreign_account) = paired_context(NetworkId::Testnet, &[7; 32]);
+        assert_eq!(
+            validate_context_spend_v2(
+                SpendPolicyV2::provisional(NetworkId::Testnet),
+                &request,
+                &foreign_account,
+                SpendScopeV2::Single,
+            )
+            .err()
+            .unwrap(),
+            SpendError::ReviewContextMismatch
+        );
+
+        let wrong_network = ContextSigningRequest::new(
+            request.request_id,
+            NetworkId::Mainnet,
+            request.account_commitment,
+            request.review_context_commitment,
+            request.pczt().to_vec(),
+        )
+        .unwrap();
+        assert_eq!(
+            preflight_context_spend_v2(
+                SpendPolicyV2::provisional(NetworkId::Testnet),
+                wrong_network,
+            )
+            .err()
+            .unwrap(),
+            SpendError::NetworkMismatch
+        );
+
+        let redacted = pczt::roles::redactor::Redactor::new(Pczt::parse(request.pczt()).unwrap())
+            .redact_sapling_with(|mut bundle| {
+                bundle.redact_output(0, |mut output| output.clear_recipient());
+            })
+            .finish()
+            .serialize()
+            .unwrap();
+        let context = envelope.review_context.unwrap();
+        let missing_receiver = ContextSigningRequest::new(
+            request.request_id,
+            request.network,
+            request.account_commitment,
+            context.review_context_commitment,
+            redacted,
+        )
+        .unwrap();
+        assert!(matches!(
+            validate_context_spend_v2(
+                SpendPolicyV2::provisional(NetworkId::Testnet),
+                &missing_receiver,
+                &account,
+                SpendScopeV2::Single,
+            ),
+            Err(SpendError::InvalidCommitment(_))
+        ));
+    }
+
+    #[cfg(feature = "native-vault")]
+    #[test]
+    fn authenticated_seed_must_match_the_explicit_pairing_context() {
+        const AUTHENTICATED_SEED: [u8; 64] = [0x31; 64];
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            let (envelope, account) = paired_context(network, &AUTHENTICATED_SEED);
+            let context = envelope.review_context.as_ref().unwrap();
+            account
+                .clone()
+                .with_authenticated_seed_and_review_context(
+                    zeroize::Zeroizing::new(AUTHENTICATED_SEED),
+                    context,
+                )
+                .unwrap();
+
+            let (foreign, _) = paired_context(network, &[7; 32]);
+            assert!(matches!(
+                account.clone().with_authenticated_seed_and_review_context(
+                    zeroize::Zeroizing::new(AUTHENTICATED_SEED),
+                    foreign.review_context.as_ref().unwrap(),
+                ),
+                Err(crate::Error::AccountCommitmentMismatch)
+            ));
+        }
     }
 
     #[test]

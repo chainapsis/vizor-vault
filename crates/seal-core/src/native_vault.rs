@@ -5,8 +5,9 @@
 
 use bip39::{Language, Mnemonic};
 use seal_protocol::{
-    AccountCapabilities, AccountExport, IndependentBatchResponse, LinkedTexResponse,
-    SeedFingerprint, SigningResponse,
+    AccountCapabilities, AccountExport, AccountPairingEnvelopeV1, IndependentBatchResponse,
+    LinkedTexResponse, ReviewContextCapabilities, SaplingReviewContextV1, SeedFingerprint,
+    SigningResponse,
 };
 use sha2::{Digest as _, Sha256};
 use zcash_address::unified::{Encoding, Fvk, Ufvk};
@@ -195,6 +196,60 @@ impl VaultMaterial {
             capabilities,
         )
         .map_err(|_| VaultError::DerivationFailed)
+    }
+
+    /// Builds one authenticated pairing payload around the caller-selected,
+    /// compiled capability advertisement. The historical Orchard-only account
+    /// identity must match exactly; only its known capability bits may differ.
+    pub fn account_pairing_envelope(
+        &self,
+        base_account: AccountExport,
+        include_sapling_review_context: bool,
+    ) -> Result<AccountPairingEnvelopeV1, VaultError> {
+        let historical = self.account_export()?;
+        if base_account.network != historical.network
+            || base_account.account_index != historical.account_index
+            || base_account.seed_fingerprint != historical.seed_fingerprint
+            || base_account.canonical_ufvk != historical.canonical_ufvk
+            || base_account.account_commitment != historical.account_commitment
+            || base_account.capabilities.0 & AccountCapabilities::LEGACY_ORDINARY_MASK
+                != AccountCapabilities::LEGACY_ORDINARY_MASK
+        {
+            return Err(VaultError::DerivationFailed);
+        }
+        AccountCapabilities::new(base_account.capabilities.0)
+            .map_err(|_| VaultError::DerivationFailed)?;
+
+        let review_context = if include_sapling_review_context {
+            let seed = self.seed()?;
+            let context = crate::AccountContext::from_ufvk(
+                base_account.network,
+                &base_account.canonical_ufvk,
+                base_account.account_commitment,
+            )
+            .map_err(|_| VaultError::DerivationFailed)?
+            .with_authenticated_seed(seed)
+            .map_err(|_| VaultError::DerivationFailed)?;
+            let sapling = context
+                .sapling_fvk
+                .as_ref()
+                .ok_or(VaultError::DerivationFailed)?;
+            Some(
+                SaplingReviewContextV1::new(
+                    base_account.account_commitment,
+                    sapling.to_bytes(),
+                    ReviewContextCapabilities::new(
+                        ReviewContextCapabilities::VERIFY_SAPLING_OUTPUTS_V1,
+                    )
+                    .map_err(|_| VaultError::DerivationFailed)?,
+                )
+                .map_err(|_| VaultError::DerivationFailed)?,
+            )
+        } else {
+            None
+        };
+        AccountPairingEnvelopeV1::new(base_account, review_context)
+            .map_err(|_| VaultError::DerivationFailed)
     }
 
     /// Consumes authenticated material into a local viewing context. This grants
@@ -787,5 +842,71 @@ mod tests {
             actual,
             include_bytes!("../../../fixtures/native-vault/account-export.cbor")
         );
+    }
+
+    #[test]
+    fn one_pairing_envelope_preserves_the_historical_record_and_base_identity() {
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            let vault = confirmed_for_network(&synthetic_words(), network);
+            let payload_before = vault.protected_payload().unwrap();
+            let historical = vault.account_export().unwrap();
+            let extended = AccountExport::new(
+                historical.network,
+                historical.account_index,
+                historical.seed_fingerprint,
+                historical.canonical_ufvk.clone(),
+                AccountCapabilities::new(
+                    AccountCapabilities::LEGACY_ORDINARY_MASK
+                        | AccountCapabilities::SIGN_SHARED_SPEND_V2,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(extended.account_commitment, historical.account_commitment);
+
+            let envelope = vault
+                .account_pairing_envelope(extended.clone(), true)
+                .unwrap();
+            assert_eq!(envelope.base_account, extended);
+            assert!(envelope.review_context.is_some());
+            assert_eq!(*vault.protected_payload().unwrap(), *payload_before);
+            assert_eq!(payload_before.len(), PAYLOAD_BYTES);
+
+            let encoded =
+                seal_protocol::Message::AccountPairingEnvelopeV1(Box::new(envelope.clone()))
+                    .encode()
+                    .unwrap();
+            let seal_protocol::Message::AccountPairingEnvelopeV1(decoded) =
+                seal_protocol::Message::decode(&encoded).unwrap()
+            else {
+                panic!("wrong pairing envelope kind")
+            };
+            assert_eq!(*decoded, envelope);
+            let host_context = crate::AccountContext::from_pairing_envelope(&decoded).unwrap();
+            assert_eq!(host_context.network(), network);
+            assert_eq!(
+                host_context.account_commitment(),
+                historical.account_commitment
+            );
+            assert_eq!(
+                host_context.review_context_commitment(),
+                decoded
+                    .review_context
+                    .as_ref()
+                    .map(|context| context.review_context_commitment)
+            );
+
+            assert_eq!(
+                vault
+                    .account_pairing_envelope(historical.clone(), true)
+                    .err(),
+                Some(VaultError::DerivationFailed)
+            );
+            let legacy = vault
+                .account_pairing_envelope(historical.clone(), false)
+                .unwrap();
+            assert_eq!(legacy.base_account, historical);
+            assert!(legacy.review_context.is_none());
+        }
     }
 }

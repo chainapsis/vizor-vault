@@ -24,8 +24,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use thiserror::Error;
-use zcash_address::unified::{Address as RawUnifiedAddress, Encoding, Receiver};
-#[cfg(any(test, feature = "test-authorization", feature = "native-vault"))]
+use zcash_address::unified::{Address as RawUnifiedAddress, Encoding, Fvk, Receiver, Ufvk};
 use zcash_keys::keys::UnifiedSpendingKey;
 use zcash_keys::{address::Address as ZcashAddress, keys::UnifiedFullViewingKey};
 use zcash_primitives::transaction::txid::{TxIdDigester, to_txid};
@@ -38,8 +37,9 @@ use zcash_protocol::{
 use zip32::AccountId;
 
 pub use seal_protocol::{
-    AccountCommitment, ActionSignature, NetworkId, PoolId, RequestDigest, RequestId, ReviewHash,
-    SigningRequest, SigningResponse,
+    AccountCommitment, AccountPairingEnvelopeV1, ActionSignature, ContextSigningRequest,
+    ContextSigningResponse, NetworkId, PoolId, RequestDigest, RequestId, ReviewContextCapabilities,
+    ReviewContextCommitment, ReviewHash, SaplingReviewContextV1, SigningRequest, SigningResponse,
 };
 
 pub const MAX_PCZT_BYTES: usize = 64 * 1024;
@@ -259,6 +259,7 @@ pub struct AccountContext {
     // Native Vault exports are deliberately Orchard-only. Sapling ownership
     // can only be classified when the paired UFVK actually carries this key.
     sapling_fvk: Option<sapling::zip32::DiversifiableFullViewingKey>,
+    review_context_commitment: Option<ReviewContextCommitment>,
 }
 
 impl AccountContext {
@@ -302,7 +303,81 @@ impl AccountContext {
             account_commitment: actual,
             orchard_fvk,
             sapling_fvk,
+            review_context_commitment: None,
         })
+    }
+
+    /// Builds the host's non-secret review context from one explicitly paired
+    /// envelope. This verifies the two commitments but cannot prove publicly
+    /// that independently supplied Orchard and Sapling keys share a seed.
+    pub fn from_pairing_envelope(envelope: &AccountPairingEnvelopeV1) -> Result<Self, Error> {
+        seal_protocol::Message::AccountPairingEnvelopeV1(Box::new(envelope.clone()))
+            .encode()
+            .map_err(|error| Error::Protocol(error.to_string()))?;
+        if envelope.base_account.account_index != ACCOUNT_INDEX {
+            return Err(Error::InvalidAccountContext(
+                "pairing envelope is not for account zero".to_owned(),
+            ));
+        }
+        let params = network_params(envelope.base_account.network);
+        let decoded = UnifiedFullViewingKey::decode(&params, &envelope.base_account.canonical_ufvk)
+            .map_err(Error::InvalidAccountContext)?;
+        let orchard = decoded.orchard().ok_or(Error::InvalidAccountContext(
+            "base UFVK has no Orchard key".to_owned(),
+        ))?;
+        let orchard_only = Ufvk::try_from_items(vec![Fvk::Orchard(orchard.to_bytes())])
+            .map_err(|e| Error::InvalidAccountContext(e.to_string()))?
+            .encode(&params.network_type());
+        if orchard_only != envelope.base_account.canonical_ufvk {
+            return Err(Error::InvalidAccountContext(
+                "base UFVK is not Orchard-only".to_owned(),
+            ));
+        }
+        let context = Self::from_ufvk(
+            envelope.base_account.network,
+            &envelope.base_account.canonical_ufvk,
+            envelope.base_account.account_commitment,
+        )?;
+        match &envelope.review_context {
+            Some(review_context) => context.with_paired_review_context(review_context),
+            None => Ok(context),
+        }
+    }
+
+    /// Adds an explicitly paired Sapling review component. Commitment checks
+    /// prevent substitution after pairing; they are not a same-seed proof.
+    pub fn with_paired_review_context(
+        mut self,
+        review_context: &SaplingReviewContextV1,
+    ) -> Result<Self, Error> {
+        if review_context.base_account_commitment != self.account_commitment {
+            return Err(Error::AccountCommitmentMismatch);
+        }
+        let expected = seal_protocol::compute_review_context_commitment(
+            self.account_commitment,
+            &review_context.canonical_sapling_dfvk,
+            review_context.capabilities,
+        )
+        .map_err(|e| Error::Protocol(e.to_string()))?;
+        if expected != review_context.review_context_commitment {
+            return Err(Error::AccountCommitmentMismatch);
+        }
+        let sapling_fvk = sapling::zip32::DiversifiableFullViewingKey::from_bytes(
+            &review_context.canonical_sapling_dfvk,
+        )
+        .ok_or_else(|| Error::InvalidAccountContext("invalid canonical Sapling DFVK".to_owned()))?;
+        if sapling_fvk.to_bytes() != review_context.canonical_sapling_dfvk {
+            return Err(Error::InvalidAccountContext(
+                "non-canonical Sapling DFVK".to_owned(),
+            ));
+        }
+        self.sapling_fvk = Some(sapling_fvk);
+        self.review_context_commitment = Some(review_context.review_context_commitment);
+        Ok(self)
+    }
+
+    pub fn review_context_commitment(&self) -> Option<ReviewContextCommitment> {
+        self.review_context_commitment
     }
 
     /// Enriches a private review context with the Sapling key derived from the
@@ -330,6 +405,30 @@ impl AccountContext {
         }
         self.sapling_fvk = full.sapling().cloned();
         Ok(self)
+    }
+
+    #[cfg(feature = "native-vault")]
+    #[allow(dead_code)] // The platform adapter wires this with protected retrieval in a later unit.
+    pub(crate) fn with_authenticated_seed_and_review_context(
+        self,
+        seed: zeroize::Zeroizing<[u8; 64]>,
+        expected: &SaplingReviewContextV1,
+    ) -> Result<Self, Error> {
+        let mut matched = self.with_authenticated_seed(seed)?;
+        let sapling = matched.sapling_fvk.as_ref().ok_or_else(|| {
+            Error::InvalidAccountContext("derived UFVK has no Sapling key".to_owned())
+        })?;
+        let actual = SaplingReviewContextV1::new(
+            matched.account_commitment,
+            sapling.to_bytes(),
+            expected.capabilities,
+        )
+        .map_err(|e| Error::Protocol(e.to_string()))?;
+        if actual != *expected {
+            return Err(Error::AccountCommitmentMismatch);
+        }
+        matched.review_context_commitment = Some(actual.review_context_commitment);
+        Ok(matched)
     }
 
     #[cfg(any(test, feature = "test-authorization"))]
@@ -501,6 +600,40 @@ fn derive_matching_spending_key(
     } else {
         Err(Error::SeedDoesNotMatchAccount)
     }
+}
+
+fn verify_matching_paired_review_context(
+    account: &AccountContext,
+    seed: &[u8],
+    expected: ReviewContextCommitment,
+) -> Result<(), Error> {
+    validate_seed(seed)?;
+    if account.review_context_commitment != Some(expected) {
+        return Err(Error::SeedDoesNotMatchAccount);
+    }
+    let usk =
+        UnifiedSpendingKey::from_seed(&network_params(account.network), seed, AccountId::ZERO)
+            .map_err(|e| Error::KeyDerivation(format!("{e:?}")))?;
+    let full = usk.to_unified_full_viewing_key();
+    let orchard = full.orchard().ok_or(Error::SeedDoesNotMatchAccount)?;
+    if orchard != &account.orchard_fvk {
+        return Err(Error::SeedDoesNotMatchAccount);
+    }
+    let sapling = full.sapling().ok_or(Error::SeedDoesNotMatchAccount)?;
+    if account.sapling_fvk.as_ref() != Some(sapling) {
+        return Err(Error::SeedDoesNotMatchAccount);
+    }
+    let actual = seal_protocol::compute_review_context_commitment(
+        account.account_commitment,
+        &sapling.to_bytes(),
+        ReviewContextCapabilities::new(ReviewContextCapabilities::VERIFY_SAPLING_OUTPUTS_V1)
+            .map_err(|error| Error::Protocol(error.to_string()))?,
+    )
+    .map_err(|error| Error::Protocol(error.to_string()))?;
+    if actual != expected {
+        return Err(Error::SeedDoesNotMatchAccount);
+    }
+    Ok(())
 }
 
 /// Checks a default or rotating Orchard-only Unified Address without a DB.

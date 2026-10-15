@@ -26,6 +26,72 @@ bits fail decoding. Current byte, allocation, and action bounds are compiled
 mechanical limits pending physical QR measurement; the bit makes no physical
 device maximum claim.
 
+## Paired Sapling review context (SDK contract)
+
+Native app admission is **not connected** in this unit. The protocol and core
+SDK define the contract; a later authenticated native export flow and an atomic
+Companion import must explicitly adopt it. Existing kind-1 cap-3 pairings never
+gain this context automatically. Adding or replacing the context requires an
+explicit re-pair, and the Companion must store the complete envelope with the
+same local account UUID in one transaction.
+
+One account pairing QR uses protocol version 1, message kind 9, and canonical
+CBOR array `[1, 9, base_account_v1_bytes, review_context_or_null]`.
+`base_account_v1_bytes` is the complete, unchanged canonical encoding of the
+kind-1 `AccountExport`; it remains the Orchard-only account-zero identity and
+keeps its existing account commitment. A present review context is the fixed
+array `[base_account_commitment_32, canonical_sapling_dfvk_128,
+context_capabilities_u32, review_context_commitment_32]`. Context capability
+bit 0 means `VERIFY_SAPLING_OUTPUTS_V1`; it is the only accepted value. A
+present context also requires `SIGN_SHARED_SPEND_V2` in the embedded base
+export. The encoded kind-9 envelope is limited to 2,048 bytes. Definite arrays,
+fixed byte lengths, canonical CBOR, known bits, a valid nested kind-1 export,
+and exact commitment equality are mandatory.
+
+The review-context commitment is
+`SHA-256("zcash-offline-signer/review-context/v1" || 0x00 || cbor)`, where
+`cbor` is `[1, base_account_commitment_32, canonical_sapling_dfvk_128,
+context_capabilities_u32]`. This commitment prevents stored-context
+substitution after pairing. It is not a public proof that independently
+supplied Orchard and Sapling keys share a seed. The Vault's private authenticated
+path must derive both from the protected seed, compare the Orchard account and
+the complete expected Sapling context, and zeroize the ephemeral seed. The host
+may only validate the canonical keys and commitments it paired.
+
+A transaction that needs this context uses kind 10:
+`[1, 10, request_id_32, network_u8, account_commitment_32,
+review_context_commitment_32, exact_pczt_bytes, request_digest_32]`. Its digest
+is `SHA-256("zcash-offline-signer/request-with-review-context/v1" || 0x00 ||
+cbor)`, where `cbor` is `[1, request_id_32, network_u8,
+account_commitment_32, review_context_commitment_32, exact_pczt_bytes]`. The
+schema-2 review includes that request digest, so its existing review hash and
+the seven-field native binding transitively bind the paired context without a
+new channel field. Once an account uses a paired context, a transaction with
+Sapling outputs cannot fall back to legacy kinds 2 and 3 while consuming that
+DFVK; it must use the context-bound request and response. Existing authenticated
+native review contexts that derive Sapling from the protected seed and have no
+paired public context retain their historical path.
+
+The matching kind-11 response is `[1, 11, request_id_32,
+account_commitment_32, review_context_commitment_32, request_digest_32,
+review_hash_32, signatures]`. Each signature is the existing canonical
+`[pool_u8, action_index_u32, signature_64]`; exact ordered pool and action
+locations remain mandatory. A response is accepted only against the original
+kind-10 request and its independently computed review hash.
+
+Kinds 9, 10, and 11 are reserved for this view-context contract. Dependent
+operation authority must use separately assigned kinds and remains production
+disabled. The existing provisional bounds still apply independently: signer
+PCZT at most 64 KiB, full signing envelope at most 70 KiB, schema-2 review CBOR
+at most 64 KiB, at most 128 review items, and at most 64 action signatures.
+These are parser and allocation bounds, not measured phone or QR performance.
+
+The paired Sapling DFVK enables independent Sapling output ownership review.
+It does not by itself make the Companion watch Sapling receivers. Until the
+Companion persists and scans this context, a producer must not advertise an
+internal Sapling change path as usable; the core validator is not weakened or
+silently narrowed to compensate for that product gap.
+
 ## Product boundary
 
 Vizor owns note selection, transaction proposals, proof generation, submission,
