@@ -17,9 +17,10 @@ import 'package:seal/ui/vault_problem.dart';
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/phrase_fakes.dart';
-import 'support/request_fakes.dart';
+import 'support/shared_spend_fixture_service.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
     final geist = FontLoader('Geist')
       ..addFont(rootBundle.load('assets/fonts/Geist-Regular.ttf'))
@@ -51,7 +52,7 @@ void main() {
           final signer = SealController(native);
           final phrase = RecordingPhraseService();
           final account = RecordingAccountService();
-          final request = RecordingReviewScanService();
+          final request = RecordingSharedSpendService();
           final address = RecordingAddressService();
           final vault = MemoryVaultService(
             state: VaultState.locked,
@@ -62,14 +63,13 @@ void main() {
             vaultService: vault,
             phraseService: phrase,
             accountService: account,
-            reviewScanService: request,
+            sharedSpendService: request,
             addressService: address,
           );
           addTearDown(() async {
             app.dispose();
             signer.dispose();
             await account.privacy.close();
-            await request.privacy.close();
             await address.privacy.close();
           });
           await app.refreshInventory();

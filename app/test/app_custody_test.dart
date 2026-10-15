@@ -10,9 +10,10 @@ import 'package:seal/ui/seal_controller.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/address_fakes.dart';
-import 'support/request_fakes.dart';
+import 'support/shared_spend_fixture_service.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late CustodyObservationNative native;
   late SealController signer;
   late MemoryVaultService vault;
@@ -30,7 +31,7 @@ void main() {
       vaultService: vault,
       recoveryService: recovery,
       accountService: RecordingAccountService(),
-      reviewScanService: RecordingReviewScanService(),
+      sharedSpendService: RecordingSharedSpendService(),
     );
   });
   tearDown(() {
@@ -235,7 +236,7 @@ void main() {
         vaultService: vault,
         recoveryService: recovery,
         accountService: RecordingAccountService(),
-        reviewScanService: RecordingReviewScanService(),
+        sharedSpendService: RecordingSharedSpendService(),
       );
       completion.complete(RecoveryOutcome.completed);
       await first;

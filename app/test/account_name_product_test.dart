@@ -200,6 +200,34 @@ void main() {
     },
   );
 
+  testWidgets('successful save retry restores the authoritative home alias', (
+    tester,
+  ) async {
+    final names = ProductAccountDisplayNameStore(
+      stored: AccountDisplayName.fromLocalInput('Main'),
+    )..failSavesAfterApplying = true;
+    await pumpLockedProduct(tester, names);
+    await openAccountNameEditor(tester);
+    await tester.enterText(
+      find.byKey(const ValueKey('account-name-input')),
+      'Travel',
+    );
+    await tester.tap(find.byKey(const ValueKey('account-name-save')));
+    await pumpProductFrames(tester);
+    expect(find.byType(AccountNameEditor), findsOneWidget);
+
+    names.failSavesAfterApplying = false;
+    await tester.tap(find.byKey(const ValueKey('account-name-save')));
+    await pumpProductFrames(tester);
+    expect(find.byType(AccountNameEditor), findsNothing);
+    expect(names.loads, 2);
+    await tester.tap(find.byTooltip('Back'));
+    await pumpProductFrames(tester);
+    expect(find.text('Travel (Account\u00A00)'), findsOneWidget);
+    expect(find.text('Account\u00A00'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'account name controls remain reachable with compact large text',
     (tester) async {

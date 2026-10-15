@@ -20,6 +20,7 @@ import 'package:seal/ui/seal_controller.dart';
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/request_fakes.dart';
+import 'support/shared_spend_fixture_service.dart';
 
 const _externalTitle = 'This address belongs to Account\u00A00';
 
@@ -66,6 +67,7 @@ Future<AddressController> _externalResult(
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
     final loaders = [
       FontLoader('Geist')
@@ -359,7 +361,7 @@ void main() {
         signer,
         vaultService: vault,
         accountService: RecordingAccountService(),
-        reviewScanService: RecordingReviewScanService(),
+        sharedSpendService: RecordingSharedSpendService(),
         addressService: service,
         addressCameraService: RequestCamera(),
         waitForHiddenFrame: () => WidgetsBinding.instance.endOfFrame,
@@ -430,7 +432,7 @@ void main() {
         signer,
         vaultService: vault,
         accountService: RecordingAccountService(),
-        reviewScanService: RecordingReviewScanService(),
+        sharedSpendService: RecordingSharedSpendService(),
         addressService: service,
         addressCameraService: RequestCamera(),
       );

@@ -12,12 +12,12 @@ import '../data/privacy_events.dart';
 import '../data/phrase_service.dart';
 import '../data/recovery_service.dart';
 import '../data/retirement_service.dart';
-import '../data/review_scan_service.dart';
+import '../data/shared_spend_service.dart';
 import '../data/vault_service.dart';
 import '../data/custody_fault.dart';
 import 'vault_problem.dart';
 import 'seal_controller.dart';
-import 'request_controller.dart';
+import 'shared_request_controller.dart';
 import 'address_controller.dart';
 
 enum AppStage {
@@ -117,7 +117,7 @@ class AppController extends ChangeNotifier {
     RetirementService? retirementService,
     AccountService? accountService,
     AccountDisplayNameStore? accountDisplayNameStore,
-    ReviewScanService? reviewScanService,
+    SharedSpendService? sharedSpendService,
     CameraService? requestCameraService,
     AddressService? addressService,
     CameraService? addressCameraService,
@@ -132,8 +132,8 @@ class AppController extends ChangeNotifier {
        _account = accountService ?? PlatformAccountService(),
        _waitForHiddenFrame = waitForHiddenFrame ?? Future<void>.value,
        _accountNow = accountNow ?? _newAccountClock(),
-       requests = RequestController(
-         reviewScanService ?? PlatformReviewScanService(),
+       requests = SharedRequestController(
+         sharedSpendService ?? PlatformSharedSpendService(),
          camera: requestCameraService,
          waitForHiddenFrame: waitForHiddenFrame ?? Future<void>.value,
        ),
@@ -161,7 +161,7 @@ class AppController extends ChangeNotifier {
 
   final SealController signer;
   late final AccountDisplayNameController accountNames;
-  final RequestController requests;
+  final SharedRequestController requests;
   final AddressController addresses;
   final VaultService _vault;
   final RecoveryService _recovery;
@@ -956,9 +956,17 @@ class AppController extends ChangeNotifier {
       }
     }
     setActive(state == AppLifecycleState.resumed);
+    if (const {
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+          AppLifecycleState.detached,
+        }.contains(state) &&
+        stage == AppStage.requestReview) {
+      unawaited(closeRequestReview());
+    }
   }
 
-  void openRequestReview() {
+  Future<void> openRequestReview() async {
     if (busy ||
         !hasLockedVault ||
         stage != AppStage.shell ||
@@ -969,6 +977,7 @@ class AppController extends ChangeNotifier {
     _newPrivateRoute();
     stage = AppStage.requestReview;
     notifyListeners();
+    await requests.start();
   }
 
   void openAddressCheck() {
@@ -1007,7 +1016,7 @@ class AppController extends ChangeNotifier {
     if (_disposed || epoch != _navigationEpoch) return;
     if (requests.hasCleanupFault) {
       _setupCleanupFault = true;
-      recoveryMessage = RequestController.cleanupMessage;
+      recoveryMessage = SharedRequestController.cleanupMessage;
       stage = AppStage.storageBlocked;
       notifyListeners();
       return;
@@ -1426,6 +1435,9 @@ class AppController extends ChangeNotifier {
     stage = _retirementOrigin;
     _blockAfterCleanup();
     notifyListeners();
+    if (stage == AppStage.shell && hasLockedVault) {
+      await _loadAccountNameForVerifiedVault();
+    }
   }
 
   void openRecoveryGuide({RecoveryTopic topic = RecoveryTopic.deviceFault}) {

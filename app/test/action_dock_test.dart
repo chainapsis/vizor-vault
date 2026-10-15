@@ -10,6 +10,8 @@ import 'package:seal/ui/seal_controller.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
+import 'support/request_fakes.dart';
+import 'support/shared_spend_fixture_service.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
@@ -37,7 +39,7 @@ void main() {
       ('account', 'Reveal account QR'),
       ('phrase', 'Authenticate to view words'),
       ('address', 'Scan address'),
-      ('request', 'Start scan'),
+      ('request', 'Close request'),
       ('preparation', 'Check device protection'),
       ('protection', 'Create wallet'),
       ('removal', 'Review removal on this phone'),
@@ -55,6 +57,8 @@ void main() {
         final native = CustodyObservationNative();
         final signer = SealController(native);
         final accounts = RecordingAccountService();
+        final requests = RecordingSharedSpendService()..installChannel();
+        addTearDown(requests.dispose);
         final app = AppController(
           signer,
           vaultService: MemoryVaultService(
@@ -68,6 +72,8 @@ void main() {
                 : RecoveryProfile.androidStrongBox.wireId,
           ),
           accountService: accounts,
+          sharedSpendService: requests,
+          requestCameraService: RequestCamera(),
         );
         addTearDown(() {
           app.dispose();
@@ -82,7 +88,7 @@ void main() {
           case 'address':
             app.openAddressCheck();
           case 'request':
-            app.openRequestReview();
+            await app.openRequestReview();
           case 'preparation':
             app.begin();
           case 'protection':
@@ -101,7 +107,27 @@ void main() {
             home: ProductShell(controller: app),
           ),
         );
-        await tester.pumpAndSettle();
+        if (scenario == 'request') {
+          await tester.pump();
+        } else {
+          await tester.pumpAndSettle();
+        }
+        if (scenario == 'request') {
+          final close = find.byTooltip(label);
+          expect(find.text('Scan request'), findsOneWidget);
+          expect(find.text('Start scan'), findsNothing);
+          expect(close.hitTestable(), findsOneWidget);
+          expect(
+            find.ancestor(of: close, matching: find.byType(HazeActionDock)),
+            findsNothing,
+          );
+          final closeRect = tester.getRect(close);
+          expect(closeRect.top, greaterThanOrEqualTo(24));
+          expect(closeRect.bottom, lessThan(viewport.size.height * .25));
+          expect(tester.takeException(), isNull);
+          await app.closeRequestReview();
+          return;
+        }
         if ((scenario == 'account' || scenario == 'phrase') &&
             viewport.textScale == 2) {
           final warning = find.textContaining(

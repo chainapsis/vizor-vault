@@ -10,7 +10,7 @@ import 'package:seal/ui/vault_problem.dart';
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/phrase_fakes.dart';
-import 'support/request_fakes.dart';
+import 'support/shared_spend_fixture_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -27,7 +27,7 @@ void main() {
     adoptionService: adoption,
     accountService: RecordingAccountService(),
     addressService: RecordingAddressService(),
-    reviewScanService: RecordingReviewScanService(),
+    sharedSpendService: RecordingSharedSpendService(),
   );
 
   test(

@@ -7,6 +7,24 @@ import 'package:flutter/services.dart';
 typedef CameraResult = void Function(Map<String, dynamic> response);
 typedef CameraBuilder = Widget Function(String handle, CameraResult onResult);
 
+/// Keeps the platform preview's accessibility surface free of decoded data.
+class QrCameraPreviewSemantics extends StatelessWidget {
+  const QrCameraPreviewSemantics({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    key: const ValueKey('qr-camera-preview-semantics'),
+    container: true,
+    image: true,
+    label: 'QR scanner camera preview',
+    hint: 'Keep the full QR code inside the camera frame.',
+    excludeSemantics: true,
+    child: child,
+  );
+}
+
 Map<String, dynamic> decodeCameraResult(Object? payload) {
   if (payload is! Uint8List || payload.isEmpty || payload.length > 128 * 1024) {
     throw const FormatException('Invalid camera result');

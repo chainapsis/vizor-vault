@@ -10,15 +10,17 @@ import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
+import 'support/shared_spend_fixture_service.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late CustodyObservationNative native;
   late SealController signer;
   late MemoryVaultService vault;
   late RecordingRecoveryService recovery;
   late RecordingAccountService account;
   late RecordingPhraseService phrase;
-  late RecordingReviewScanService requests;
+  late RecordingSharedSpendService requests;
   late RecordingAddressService addresses;
   late RequestCamera requestCamera;
   late RequestCamera addressCamera;
@@ -31,7 +33,7 @@ void main() {
     recovery = RecordingRecoveryService();
     account = RecordingAccountService();
     phrase = RecordingPhraseService();
-    requests = RecordingReviewScanService();
+    requests = RecordingSharedSpendService()..installChannel();
     addresses = RecordingAddressService();
     requestCamera = RequestCamera();
     addressCamera = RequestCamera();
@@ -43,14 +45,16 @@ void main() {
       recoveryService: recovery,
       accountService: account,
       phraseService: phrase,
-      reviewScanService: requests,
+      sharedSpendService: requests,
       requestCameraService: requestCamera,
     );
   });
 
-  tearDown(() {
+  tearDown(() async {
+    await app.requests.close();
     app.dispose();
     signer.dispose();
+    await requests.dispose();
   });
 
   Future<void> prepareSetup() async {
@@ -207,9 +211,8 @@ void main() {
           await app.launchPhraseView();
           expect(phrase.launches, hasLength(1));
         case 'signing':
-          app.openRequestReview();
           requestCamera.onPermission = () async => false;
-          await app.requests.start();
+          await app.openRequestReview();
           expect(requests.starts, isEmpty);
           expect(app.recoveryMessage, isNotNull);
           requestCamera.onPermission = () async => true;
@@ -244,8 +247,7 @@ void main() {
       await app.refreshInventory();
       app.recoveryMessage = message;
 
-      app.openRequestReview();
-      await app.requests.start();
+      await app.openRequestReview();
 
       expect(requests.starts, hasLength(1));
       expect(app.recoveryMessage, message);

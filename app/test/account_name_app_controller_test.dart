@@ -13,7 +13,7 @@ import 'package:seal/ui/seal_controller.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/address_fakes.dart';
-import 'support/request_fakes.dart';
+import 'support/shared_spend_fixture_service.dart';
 
 final class RecordingAccountDisplayNameStore
     implements AccountDisplayNameStore {
@@ -88,7 +88,7 @@ void main() {
       accountService: RecordingAccountService(),
       accountDisplayNameStore: names,
       addressService: RecordingAddressService(),
-      reviewScanService: RecordingReviewScanService(),
+      sharedSpendService: RecordingSharedSpendService(),
     );
   });
 
@@ -224,7 +224,11 @@ void main() {
 
       await app.launchRetirement();
 
-      expect(app.hasUnresolvedRetirement, isTrue);
+      expect(app.stage, AppStage.retirement);
+      expect(app.canCheckRetirement, isTrue);
+      expect(app.canLaunchRetirement, isFalse);
+      expect(app.canAttemptRecovery, isFalse);
+      expect(app.accountNameAvailable, isFalse);
       expect(retirement.launches, 1);
       expect(retirement.cancellations, 1);
       expect(names.clears, 0);
@@ -234,6 +238,7 @@ void main() {
   test(
     'closing retirement refreshes only the alias in a verified session',
     () async {
+      vault.profile = RecoveryProfile.iosKeychain.wireId;
       await app.refreshInventory();
       expect(vault.inspections, 1);
       expect(names.loads, 1);

@@ -13,7 +13,8 @@ import 'address_screen.dart';
 import 'app_controller.dart';
 import 'app_theme.dart';
 import 'qr_camera.dart';
-import 'request_screen.dart';
+import 'shared_request_screen.dart';
+import 'shared_request_controller.dart';
 import 'phrase_screen.dart';
 import 'seal_screen.dart';
 import 'recovery_guide.dart';
@@ -121,8 +122,9 @@ class _ProductShellState extends State<ProductShell> {
           completionSerial: _entrySerial,
           child: MainShell(controller: controller),
         ),
-        AppStage.requestReview => RequestScreen(
+        AppStage.requestReview => SharedRequestScreen(
           controller: controller.requests,
+          accountName: controller.accountDisplayName,
           cameraBuilder: widget.cameraBuilder,
           onExit: controller.closeRequestReview,
         ),
@@ -755,6 +757,13 @@ class HomeScreen extends StatelessWidget {
       Semantics(liveRegion: true, child: Text(message)),
       const SizedBox(height: 24),
     ],
+    if (controller.requests.hasUnconfirmedResponse) ...[
+      Semantics(
+        liveRegion: true,
+        child: const Text(SharedRequestController.unconfirmedResponseMessage),
+      ),
+      const SizedBox(height: 24),
+    ],
     if (controller.hasLockedVault) ...[
       HazeSurface(
         child: Column(
@@ -1168,7 +1177,13 @@ class SettingsScreen extends StatelessWidget {
         controller.section != AppSection.settings) {
       return;
     }
-    await showAccountNameEditor(context, controller: controller.accountNames);
+    final saved = await showAccountNameEditor(
+      context,
+      controller: controller.accountNames,
+    );
+    if (saved == true && !controller.accountNameAvailable) {
+      await controller.refreshAccountName();
+    }
   }
 
   @override

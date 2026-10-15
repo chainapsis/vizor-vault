@@ -8,20 +8,16 @@ import 'shared_spend_service.dart';
 /// The request controller owns native cancellation and hidden acknowledgement.
 /// This source owns only its latest issued module buffer, never a response list.
 final class SharedResponseFrameSource implements QrFrameSource {
-  SharedResponseFrameSource({
-    required SharedSpendService service,
-    required SharedSpendResponse response,
-  }) : _service = service,
-       _response = response;
+  SharedResponseFrameSource({required this.service, required this.response});
 
-  final SharedSpendService _service;
-  final SharedSpendResponse _response;
+  final SharedSpendService service;
+  final SharedSpendResponse response;
   QrFrame? _issued;
   bool _closed = false;
   bool _loading = false;
 
   @override
-  int get frameCount => _response.frameCount;
+  int get frameCount => response.frameCount;
 
   @override
   bool get isClosed => _closed;
@@ -35,11 +31,7 @@ final class SharedResponseFrameSource implements QrFrameSource {
     if (_loading) throw const NativeFailure('response_frame_busy');
     _loading = true;
     try {
-      final result = await _service.responseFrame(
-        _response.id,
-        _response,
-        index,
-      );
+      final result = await service.responseFrame(response.id, response, index);
       if (_closed) {
         result.close();
         throw const NativeFailure('response_closed');

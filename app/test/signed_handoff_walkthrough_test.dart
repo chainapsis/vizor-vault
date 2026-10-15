@@ -1,0 +1,381 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/recovery_service.dart';
+import 'package:seal/data/vault_service.dart';
+import 'package:seal/main.dart';
+import 'package:seal/ui/app_controller.dart';
+import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/lazy_qr_frame_player.dart';
+import 'package:seal/ui/product_shell.dart';
+import 'package:seal/ui/qr_frame_player.dart';
+import 'package:seal/ui/seal_controller.dart';
+import 'package:seal/ui/shared_request_controller.dart';
+import 'package:seal/ui/shared_request_screen.dart';
+
+import 'support/custody_fakes.dart';
+import 'support/design_capture.dart';
+import 'support/request_fakes.dart';
+import 'support/shared_spend_fixture_service.dart';
+
+const _sharedChannel = MethodChannel('com.chainapsis.seal/native');
+
+void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadCaptureFonts);
+  setUp(
+    () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+  );
+  for (final viewport in captureViewports) {
+    testWidgets(
+      'discarded shared handoff returns Home with warning at ${viewport.name}',
+      (tester) async {
+        configureCaptureViewport(tester, viewport);
+        final calls = <MethodCall>[];
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(_sharedChannel, (call) async {
+          calls.add(call);
+          final arguments = Map<String, dynamic>.from(call.arguments as Map);
+          final id = arguments['id'] as String;
+          return switch (call.method) {
+            'startSigningScan' => {
+              'version': 1,
+              'id': id,
+              'handle': sharedSpendFixtureHandle,
+              'phase': 'scanning',
+              'remainingMs': 120000,
+            },
+            'acknowledgeSigningScanHidden' => {
+              'version': 1,
+              'id': id,
+              'phase': 'reviewing',
+            },
+            'finishSharedSpend' => {
+              'version': 1,
+              'id': id,
+              'phase': 'response',
+              'displayId': sharedSpendFixtureDisplayId,
+              'frameCount': 1,
+              'remainingMs': 120000,
+            },
+            'sharedSpendResponseFrame' => {
+              'version': 1,
+              'id': id,
+              'displayId': sharedSpendFixtureDisplayId,
+              'index': arguments['index'],
+              'count': 1,
+              'size': 21,
+              'modules': '1${'0' * 440}',
+            },
+            'beginQrPresentation' => {
+              'version': 1,
+              'id': id,
+              'status': 'active',
+            },
+            'endQrPresentation' => {'version': 1, 'id': id, 'status': 'ended'},
+            'cancelSigningScan' => {
+              'version': 1,
+              'id': id,
+              'status': 'revoked',
+            },
+            'acknowledgeSharedSpendHidden' => {
+              'version': 1,
+              'id': id,
+              'status': 'closed',
+            },
+            _ =>
+              throw StateError('Unexpected shared route call ${call.method}'),
+          };
+        });
+        addTearDown(
+          () => messenger.setMockMethodCallHandler(_sharedChannel, null),
+        );
+
+        final signer = SealController(CustodyObservationNative());
+        final service = RecordingSharedSpendService();
+        addTearDown(service.dispose);
+        final app = AppController(
+          signer,
+          vaultService: MemoryVaultService(
+            state: VaultState.locked,
+            profile: RecoveryProfile.androidStrongBox.wireId,
+          ),
+          accountService: RecordingAccountService(),
+          sharedSpendService: service,
+          requestCameraService: RequestCamera(),
+        );
+        addTearDown(() async {
+          await app.requests.close();
+          app.dispose();
+          signer.dispose();
+        });
+        await app.refreshInventory();
+        final boundary = GlobalKey();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(viewport.brightness),
+            home: RepaintBoundary(
+              key: boundary,
+              child: ProductShell(
+                controller: app,
+                cameraBuilder:
+                    (_, _) => const ColoredBox(
+                      key: ValueKey('request-camera'),
+                      color: Colors.black,
+                    ),
+              ),
+            ),
+          ),
+        );
+        await _pumpSharedRoute(tester);
+
+        await tester.ensureVisible(find.text('Scan request'));
+        await _pumpSharedRoute(tester);
+        await tester.tap(find.text('Scan request').hitTestable());
+        await _pumpSharedRoute(tester);
+        expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
+        expect(find.text('Start scan'), findsNothing);
+        expect(find.byTooltip('Close request').hitTestable(), findsOneWidget);
+
+        final firstId = service.starts.single;
+        service.emitScanReady(firstId);
+        await _pumpSharedRoute(tester);
+        service.emitReview(firstId);
+        await _pumpSharedRoute(tester);
+        expect(find.text('Review send'), findsOneWidget);
+
+        final semantics = tester.ensureSemantics();
+        tester.semantics.tap(find.semantics.byLabel('Slide to sign'));
+        semantics.dispose();
+        await _pumpSharedRoute(tester);
+        expect(service.approvals, [firstId]);
+        expect(
+          app.requests.response,
+          isNotNull,
+          reason:
+              'phase=${app.requests.phase} message=${app.requests.message} calls=${calls.map((call) => call.method).toList()}',
+        );
+        await _pumpSharedRoute(tester);
+        expect(find.byType(LazyQrFramePlayer), findsOneWidget);
+        expect(find.text('Done').hitTestable(), findsOneWidget);
+
+        await tester.tap(find.text('Done'));
+        await _pumpSharedRoute(tester);
+        expect(find.text('Sign a payment'), findsOneWidget);
+        expect(
+          find.text(SharedRequestController.unconfirmedResponseMessage),
+          findsOneWidget,
+        );
+        expect(service.cancellations, [firstId]);
+        expect(service.acknowledgements, [
+          (id: firstId, displayId: sharedSpendFixtureDisplayId),
+        ]);
+        expect(
+          calls.where((call) => call.method == 'endQrPresentation'),
+          hasLength(1),
+        );
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'unconfirmed-handoff-home',
+          viewport: viewport,
+          primaryControls: ['Scan request'],
+          evidence: const {
+            'fixture': 'public synthetic custody and shared response',
+            'route': 'Home -> shared scan -> review -> Done -> Home',
+            'privateResponseRetained': false,
+          },
+        );
+
+        await tester.ensureVisible(find.text('Scan request'));
+        await _pumpSharedRoute(tester);
+        await tester.tap(find.text('Scan request').hitTestable());
+        await _pumpSharedRoute(tester);
+        expect(service.starts, hasLength(2));
+        expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
+        expect(find.text('Start scan'), findsNothing);
+        expect(
+          find.text(SharedRequestController.unconfirmedResponseMessage),
+          findsNothing,
+        );
+        await tester.tap(find.byTooltip('Close request'));
+        await _pumpSharedRoute(tester);
+        expect(find.text('Sign a payment'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'real app pause closes visible shared requests and resume reopens a fresh scanner',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final calls = <MethodCall>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        _sharedChannel,
+        (call) => _sharedReply(call, calls),
+      );
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(_sharedChannel, null),
+      );
+
+      final signer = SealController(CustodyObservationNative());
+      final service = RecordingSharedSpendService();
+      addTearDown(service.dispose);
+      addTearDown(signer.dispose);
+      await tester.pumpWidget(
+        SealApp(
+          controller: signer,
+          vaultService: MemoryVaultService(
+            state: VaultState.locked,
+            profile: RecoveryProfile.androidStrongBox.wireId,
+          ),
+          accountService: RecordingAccountService(),
+          sharedSpendService: service,
+          requestCameraService: RequestCamera(),
+          cameraBuilder:
+              (_, _) => const ColoredBox(
+                key: ValueKey('request-camera'),
+                color: Colors.black,
+              ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('Scan request'));
+      await tester.tap(find.text('Scan request').hitTestable());
+      await _pumpSharedRoute(tester);
+      final scanningId = service.starts.single;
+      expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
+
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      expect(find.byKey(const ValueKey('request-camera')), findsNothing);
+      expect(find.text('Request hidden'), findsOneWidget);
+      expect(service.cancellations, [scanningId]);
+      expect(service.acknowledgements, [(id: scanningId, displayId: null)]);
+
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _pumpUntilRequestRouteCloses(tester);
+      expect(find.byType(SharedRequestScreen), findsNothing);
+      expect(find.text('Sign a payment'), findsOneWidget);
+      await tester.ensureVisible(find.text('Scan request'));
+      await tester.tap(find.text('Scan request').hitTestable());
+      await _pumpSharedRoute(tester);
+      final responseId = service.starts.last;
+      expect(responseId, isNot(scanningId));
+      expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
+      service.emitScanReady(responseId);
+      await _pumpSharedRoute(tester);
+      service.emitReview(responseId);
+      await _pumpSharedRoute(tester);
+      expect(find.text('Review send'), findsOneWidget);
+      final semantics = tester.ensureSemantics();
+      tester.semantics.tap(find.semantics.byLabel('Slide to sign'));
+      semantics.dispose();
+      await _pumpSharedRoute(tester);
+      await _pumpSharedRoute(tester);
+      expect(find.byType(LazyQrFramePlayer), findsOneWidget);
+      final visibleQr = find.byWidgetPredicate(
+        (widget) => widget is CustomPaint && widget.painter is QrMatrixPainter,
+      );
+      expect(visibleQr, findsOneWidget);
+
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await _pumpSharedRoute(tester);
+      expect(service.cancellations, [scanningId, responseId]);
+
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _pumpUntilRequestRouteCloses(tester);
+      expect(find.byType(SharedRequestScreen), findsNothing);
+      expect(visibleQr, findsNothing);
+      expect(find.text('Sign a payment'), findsOneWidget);
+      expect(service.acknowledgements, [
+        (id: scanningId, displayId: null),
+        (id: responseId, displayId: sharedSpendFixtureDisplayId),
+      ]);
+      expect(
+        calls.where((call) => call.method == 'endQrPresentation'),
+        hasLength(2),
+      );
+      await tester.ensureVisible(find.text('Scan request'));
+      await tester.tap(find.text('Scan request').hitTestable());
+      await _pumpSharedRoute(tester);
+      expect(service.starts, hasLength(3));
+      expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
+      expect(find.text('Start scan'), findsNothing);
+      await tester.tap(find.byTooltip('Close request'));
+      await _pumpSharedRoute(tester);
+      expect(find.text('Sign a payment'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}
+
+Future<Object?> _sharedReply(MethodCall call, List<MethodCall> calls) async {
+  calls.add(call);
+  final arguments = Map<String, dynamic>.from(call.arguments as Map);
+  final id = arguments['id'] as String;
+  return switch (call.method) {
+    'startSigningScan' => {
+      'version': 1,
+      'id': id,
+      'handle': sharedSpendFixtureHandle,
+      'phase': 'scanning',
+      'remainingMs': 120000,
+    },
+    'acknowledgeSigningScanHidden' => {
+      'version': 1,
+      'id': id,
+      'phase': 'reviewing',
+    },
+    'finishSharedSpend' => {
+      'version': 1,
+      'id': id,
+      'phase': 'response',
+      'displayId': sharedSpendFixtureDisplayId,
+      'frameCount': 1,
+      'remainingMs': 120000,
+    },
+    'sharedSpendResponseFrame' => {
+      'version': 1,
+      'id': id,
+      'displayId': sharedSpendFixtureDisplayId,
+      'index': arguments['index'],
+      'count': 1,
+      'size': 21,
+      'modules': '1${'0' * 440}',
+    },
+    'beginQrPresentation' => {'version': 1, 'id': id, 'status': 'active'},
+    'endQrPresentation' => {'version': 1, 'id': id, 'status': 'ended'},
+    'cancelSigningScan' => {'version': 1, 'id': id, 'status': 'revoked'},
+    'acknowledgeSharedSpendHidden' => {
+      'version': 1,
+      'id': id,
+      'status': 'closed',
+    },
+    _ => throw StateError('Unexpected shared route call ${call.method}'),
+  };
+}
+
+Future<void> _pumpUntilRequestRouteCloses(WidgetTester tester) async {
+  for (var attempt = 0; attempt < 100; attempt++) {
+    await tester.pump(const Duration(milliseconds: 1));
+    if (find.byType(SharedRequestScreen).evaluate().isEmpty) return;
+  }
+}
+
+Future<void> _pumpSharedRoute(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
+  for (var frame = 0; frame < 4; frame++) {
+    await tester.pump(const Duration(milliseconds: 1));
+  }
+}

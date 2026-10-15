@@ -86,9 +86,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
     final camera = widget.cameraBuilder?.call(handle, onResult);
     return SizedBox(
       height: extent,
-      child: camera == null
-          ? QrCamera(key: ValueKey(handle), handle: handle, onResult: onResult)
-          : QrCameraPreviewSemantics(child: camera),
+      child: QrCameraPreviewSemantics(
+        child:
+            camera ??
+            QrCamera(key: ValueKey(handle), handle: handle, onResult: onResult),
+      ),
     );
   }
 

@@ -9,7 +9,7 @@ import 'package:seal/data/native_service.dart';
 import 'package:seal/data/phrase_service.dart';
 import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/retirement_service.dart';
-import 'package:seal/data/review_scan_service.dart';
+import 'package:seal/data/shared_spend_service.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/ui/app_controller.dart';
 import 'package:seal/ui/seal_controller.dart';
@@ -20,6 +20,7 @@ import 'support/custody_fakes.dart';
 import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/retirement_fakes.dart';
+import 'support/shared_spend_fixture_service.dart';
 
 Future<void> settle() => Future<void>.delayed(Duration.zero);
 
@@ -30,13 +31,12 @@ Future<(Future<void>, VoidCallback)> retiredChildCleanup(
   late Future<void> pending;
   late VoidCallback fail;
   if (purpose == 'request') {
-    final read = Completer<ReviewScanSession>();
+    final read = Completer<SharedSpendScanSession>();
     rig.request.onStart = (_) => read.future;
-    rig.app.openRequestReview();
-    pending = rig.app.requests.start();
-    fail = () => read.completeError(const NativeFailure('vault_storage'));
+    pending = rig.app.openRequestReview();
+    fail = () => read.completeError(const NativeFailure('storage'));
     await settle();
-    rig.request.privacy.add(rig.request.starts.single);
+    rig.request.emitRevoked(rig.request.starts.single);
     await settle();
     await rig.app.closeRequestReview();
   } else {
@@ -63,6 +63,7 @@ Future<(Future<void>, VoidCallback)> retiredChildCleanup(
 
 class RetirementRig {
   RetirementRig() {
+    request.installChannel();
     app = AppController(
       signer,
       vaultService: vault,
@@ -70,7 +71,7 @@ class RetirementRig {
       phraseService: phrase,
       accountService: account,
       retirementService: retirement,
-      reviewScanService: request,
+      sharedSpendService: request,
       requestCameraService: RequestCamera(),
       addressService: address,
       addressCameraService: RequestCamera(),
@@ -85,7 +86,7 @@ class RetirementRig {
   final recovery = RecordingRecoveryService();
   final phrase = RecordingPhraseService();
   final account = RecordingAccountService();
-  final request = RecordingReviewScanService();
+  final request = RecordingSharedSpendService();
   final address = RecordingAddressService();
   late final AppController app;
   void empty() {
@@ -116,8 +117,8 @@ class RetirementRig {
     app.dispose();
     signer.dispose();
     await account.privacy.close();
-    await request.privacy.close();
     await address.privacy.close();
+    await request.dispose();
   }
 }
 
@@ -209,8 +210,9 @@ void main() {
     () async {
       await rig.fault();
       rig.empty();
-      rig.retirement.onLaunch = (_) =>
-          Future.error(const NativeFailure('invalid_retirement_response'));
+      rig.retirement.onLaunch =
+          (_) =>
+              Future.error(const NativeFailure('invalid_retirement_response'));
       rig.retirement.onCancel = (_) async => RetirementStatus.removed;
       rig.app.openRetirement();
       await rig.app.launchRetirement();
@@ -227,8 +229,8 @@ void main() {
         await rig.fault();
         rig.empty();
         final reads = rig.vault.inspections;
-        rig.retirement.onLaunch = (_) =>
-            Future.error(const NativeFailure('retirement_unconfirmed'));
+        rig.retirement.onLaunch =
+            (_) => Future.error(const NativeFailure('retirement_unconfirmed'));
         rig.retirement.onCancel = (_) async => status;
         rig.app.openRetirement();
         await rig.app.launchRetirement();
@@ -259,53 +261,59 @@ void main() {
     );
   }
 
-  test('native modal lifecycle does not cancel intent and native closure preserves custody', () async {
-    final launch = Completer<RetirementStatus>();
-    rig.retirement.onLaunch = (_) => launch.future;
-    rig.app.openRetirement();
-    final pending = rig.app.launchRetirement();
-    for (final state in [
-      AppLifecycleState.inactive,
-      AppLifecycleState.hidden,
-      AppLifecycleState.paused,
-    ]) {
-      rig.app.onLifecycle(state);
-    }
-    await settle();
-    expect(rig.retirement.cancellations, isEmpty);
-    expect(rig.app.retirementBusy, isTrue);
-    expect(rig.app.stage, AppStage.retirement);
-    launch.complete(RetirementStatus.cancelled);
-    await pending;
-    rig.app.onLifecycle(AppLifecycleState.resumed);
-    await settle();
-    expect(rig.retirement.cancellations, isEmpty);
-    expect(rig.app.inventory?.state, VaultState.locked);
-    expect(rig.app.retirementMessage, contains('Removal cancelled.'));
-  });
+  test(
+    'native modal lifecycle does not cancel intent and native closure preserves custody',
+    () async {
+      final launch = Completer<RetirementStatus>();
+      rig.retirement.onLaunch = (_) => launch.future;
+      rig.app.openRetirement();
+      final pending = rig.app.launchRetirement();
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]) {
+        rig.app.onLifecycle(state);
+      }
+      await settle();
+      expect(rig.retirement.cancellations, isEmpty);
+      expect(rig.app.retirementBusy, isTrue);
+      expect(rig.app.stage, AppStage.retirement);
+      launch.complete(RetirementStatus.cancelled);
+      await pending;
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await settle();
+      expect(rig.retirement.cancellations, isEmpty);
+      expect(rig.app.inventory?.state, VaultState.locked);
+      expect(rig.app.retirementMessage, contains('Removal cancelled.'));
+    },
+  );
 
-  test('background preserves native commitment and resume reconciles a missing reply before proof', () async {
-    final launch = Completer<RetirementStatus>();
-    rig.retirement.onLaunch = (_) => launch.future;
-    rig.retirement.onCancel = (_) async => RetirementStatus.removed;
-    rig.app.openRetirement();
-    final pending = rig.app.launchRetirement();
-    final reads = rig.vault.inspections;
-    rig.app.onLifecycle(AppLifecycleState.paused);
-    await settle();
-    expect(rig.retirement.cancellations, isEmpty);
-    expect(rig.vault.inspections, reads);
-    expect(rig.app.retirementBusy, isTrue);
-    rig.empty();
-    rig.app.onLifecycle(AppLifecycleState.resumed);
-    await pending;
-    expect(rig.retirement.cancellations, rig.retirement.launches);
-    expect(rig.vault.inspections, reads + 1);
-    expect(rig.app.stage, AppStage.welcome);
-    launch.complete(RetirementStatus.removed);
-    await settle();
-    expect(rig.app.stage, AppStage.welcome);
-  });
+  test(
+    'background preserves native commitment and resume reconciles a missing reply before proof',
+    () async {
+      final launch = Completer<RetirementStatus>();
+      rig.retirement.onLaunch = (_) => launch.future;
+      rig.retirement.onCancel = (_) async => RetirementStatus.removed;
+      rig.app.openRetirement();
+      final pending = rig.app.launchRetirement();
+      final reads = rig.vault.inspections;
+      rig.app.onLifecycle(AppLifecycleState.paused);
+      await settle();
+      expect(rig.retirement.cancellations, isEmpty);
+      expect(rig.vault.inspections, reads);
+      expect(rig.app.retirementBusy, isTrue);
+      rig.empty();
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await pending;
+      expect(rig.retirement.cancellations, rig.retirement.launches);
+      expect(rig.vault.inspections, reads + 1);
+      expect(rig.app.stage, AppStage.welcome);
+      launch.complete(RetirementStatus.removed);
+      await settle();
+      expect(rig.app.stage, AppStage.welcome);
+    },
+  );
 
   test(
     'cleanup uncertainty arriving during fresh-empty proof is permanent',
@@ -356,43 +364,46 @@ void main() {
     },
   );
 
-  test('background invalidates an already pending empty proof and waits for a fresh resumed read', () async {
-    await rig.fault();
-    final stale = Completer<VaultInventory>();
-    var proofReads = 0;
-    rig.retirement.onLaunch = (_) async => RetirementStatus.removed;
-    rig.vault.onInventory = () {
-      proofReads++;
-      return proofReads == 1
-          ? stale.future
-          : Future.value(
+  test(
+    'background invalidates an already pending empty proof and waits for a fresh resumed read',
+    () async {
+      await rig.fault();
+      final stale = Completer<VaultInventory>();
+      var proofReads = 0;
+      rig.retirement.onLaunch = (_) async => RetirementStatus.removed;
+      rig.vault.onInventory = () {
+        proofReads++;
+        return proofReads == 1
+            ? stale.future
+            : Future.value(
               VaultInventory.fromNative({
                 'version': 1,
                 'state': 'empty',
                 'recoveryEligible': false,
               }),
             );
-    };
-    rig.app.openRetirement();
-    final pending = rig.app.launchRetirement();
-    await settle();
-    expect(proofReads, 1);
-    rig.app.onLifecycle(AppLifecycleState.paused);
-    stale.complete(
-      VaultInventory.fromNative({
-        'version': 1,
-        'state': 'empty',
-        'recoveryEligible': false,
-      }),
-    );
-    await settle();
-    expect(rig.app.custodyFault, isNotNull);
-    expect(proofReads, 1);
-    rig.app.onLifecycle(AppLifecycleState.resumed);
-    await pending;
-    expect(proofReads, 2);
-    expect(rig.app.stage, AppStage.welcome);
-  });
+      };
+      rig.app.openRetirement();
+      final pending = rig.app.launchRetirement();
+      await settle();
+      expect(proofReads, 1);
+      rig.app.onLifecycle(AppLifecycleState.paused);
+      stale.complete(
+        VaultInventory.fromNative({
+          'version': 1,
+          'state': 'empty',
+          'recoveryEligible': false,
+        }),
+      );
+      await settle();
+      expect(rig.app.custodyFault, isNotNull);
+      expect(proofReads, 1);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await pending;
+      expect(proofReads, 2);
+      expect(rig.app.stage, AppStage.welcome);
+    },
+  );
 
   test('duplicate close joins one exact cancel before navigation', () async {
     final launch = Completer<RetirementStatus>(),
@@ -417,10 +428,10 @@ void main() {
   test(
     'query cleanup failure blocks without even requesting empty inventory',
     () async {
-      rig.retirement.onLaunch = (_) =>
-          Future.error(const NativeFailure('retirement_unconfirmed'));
-      rig.retirement.onCancel = (_) =>
-          Future.error(const NativeFailure('vault_storage'));
+      rig.retirement.onLaunch =
+          (_) => Future.error(const NativeFailure('retirement_unconfirmed'));
+      rig.retirement.onCancel =
+          (_) => Future.error(const NativeFailure('vault_storage'));
       final reads = rig.vault.inspections;
       rig.app.openRetirement();
       await rig.app.launchRetirement();
@@ -516,10 +527,9 @@ void main() {
             await settle();
             await rig.app.closePhraseView();
           } else if (purpose == 'request') {
-            final read = Completer<ReviewScanSession>();
+            final read = Completer<SharedSpendScanSession>();
             rig.request.onStart = (_) => read.future;
-            rig.app.openRequestReview();
-            oldRead = rig.app.requests.start();
+            oldRead = rig.app.openRequestReview();
             fail = () => read.completeError(const CustodyFault.corrupt());
             await settle();
             await rig.app.closeRequestReview();

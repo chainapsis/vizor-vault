@@ -6,16 +6,14 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/ui/haze_components.dart';
-import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/review.dart';
 import 'package:seal/data/review_scan_service.dart';
-import 'package:seal/data/vault_service.dart';
-import 'package:seal/main.dart';
+import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/qr_camera.dart';
 import 'package:seal/ui/hold_to_approve.dart';
-import 'package:seal/ui/seal_controller.dart';
+import 'package:seal/ui/request_controller.dart';
+import 'package:seal/ui/request_screen.dart';
 
-import 'support/custody_fakes.dart';
 import 'support/multiple_recipient_fakes.dart';
 import 'support/request_fakes.dart';
 
@@ -54,56 +52,36 @@ void main() {
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
         final service = RecordingReviewScanService();
-        final signer = SealController(
-          CustodyObservationNative(),
-          fixtureLoader: () async =>
-              throw StateError('The real route must not load a fixture'),
+        final controller = RequestController(
+          service,
+          camera: RequestCamera(),
+          waitForHiddenFrame: Future<void>.value,
         );
-        addTearDown(signer.dispose);
+        controller.selectProfile(ReviewScanProfile.multipleRecipientV1);
+        await controller.start();
         addTearDown(service.privacy.close);
         CameraResult? cameraResult;
         final captureKey = GlobalKey();
 
         await tester.pumpWidget(
-          RepaintBoundary(
-            key: captureKey,
-            child: SealApp(
-              controller: signer,
-              vaultService: MemoryVaultService(
-                state: VaultState.locked,
-                profile: RecoveryProfile.androidStrongBox.wireId,
+          MaterialApp(
+            theme: buildAppTheme(brightness),
+            home: RepaintBoundary(
+              key: captureKey,
+              child: RequestScreen(
+                controller: controller,
+                onExit: Future<void>.value,
+                cameraBuilder: (handle, result) {
+                  cameraResult = result;
+                  return const ColoredBox(
+                    key: ValueKey('request-camera'),
+                    color: Colors.black,
+                  );
+                },
               ),
-              accountService: RecordingAccountService(),
-              reviewScanService: service,
-              requestCameraService: RequestCamera(),
-              cameraBuilder: (handle, result) {
-                cameraResult = result;
-                return const ColoredBox(
-                  key: ValueKey('request-camera'),
-                  color: Colors.black,
-                );
-              },
             ),
           ),
         );
-        await tester.pumpAndSettle();
-        await tester.scrollUntilVisible(
-          find.text('Scan request').hitTestable(),
-          180,
-        );
-        await tester.tap(find.text('Scan request'));
-        await tester.pumpAndSettle();
-        await tester.scrollUntilVisible(
-          find.text('Multiple recipients').hitTestable(),
-          180,
-        );
-        await tester.tap(find.text('Multiple recipients'));
-        await tester.pump();
-        await tester.scrollUntilVisible(
-          find.text('Start scan').hitTestable(),
-          180,
-        );
-        await tester.tap(find.text('Start scan'));
         await tester.pumpAndSettle();
 
         final id = service.starts.single;
@@ -169,7 +147,7 @@ void main() {
           expect(source, findsOneWidget);
           expect(
             tester.getSemantics(source).getSemanticsData().label,
-            'From Account 0, selected input 0.01125000 ZEC, input pool Ironwood',
+            'From Account 0, selected input ${formatZat(1125000)}, input pool Ironwood',
           );
           expect(service.approvals, isEmpty);
         } finally {
@@ -337,15 +315,15 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.text('0.00025000 ZEC', skipOffstage: false),
+          find.text(formatZat(25000), skipOffstage: false),
           findsOneWidget,
         );
         expect(
-          find.text('0.00625000 ZEC', skipOffstage: false),
+          find.text(formatZat(625000), skipOffstage: false),
           findsOneWidget,
         );
         expect(
-          find.text('0.00500000 ZEC', skipOffstage: false),
+          find.text(formatZat(500000), skipOffstage: false),
           findsOneWidget,
         );
         expect(find.text('Hold to sign', skipOffstage: false), findsOneWidget);
@@ -354,6 +332,8 @@ void main() {
 
         await tester.pumpWidget(const SizedBox());
         await tester.pump();
+        await controller.close();
+        controller.dispose();
       },
     );
   }

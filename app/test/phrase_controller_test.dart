@@ -10,7 +10,7 @@ import 'package:seal/ui/seal_controller.dart';
 import 'support/custody_fakes.dart';
 import 'support/phrase_fakes.dart';
 import 'support/address_fakes.dart';
-import 'support/request_fakes.dart';
+import 'support/shared_spend_fixture_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -33,7 +33,7 @@ void main() {
       vaultService: vault,
       accountService: RecordingAccountService(),
       addressService: RecordingAddressService(),
-      reviewScanService: RecordingReviewScanService(),
+      sharedSpendService: RecordingSharedSpendService(),
     );
   });
   tearDown(() {
@@ -81,7 +81,7 @@ void main() {
     final inspections = vault.inspections;
     await app.refreshInventory();
     app.openAccountReveal();
-    app.openRequestReview();
+    await app.openRequestReview();
     expect(app.stage, AppStage.phraseView);
     expect(vault.inspections, inspections);
     result.complete(PhraseOutcome.closed);

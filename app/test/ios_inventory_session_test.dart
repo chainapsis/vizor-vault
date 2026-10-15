@@ -12,13 +12,15 @@ import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
+import 'support/shared_spend_fixture_service.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late SealController signer;
   late MemoryVaultService vault;
   late RecordingAccountService account;
   late RecordingPhraseService phrase;
-  late RecordingReviewScanService request;
+  late RecordingSharedSpendService request;
   late RecordingAddressService address;
   late AppController app;
 
@@ -39,14 +41,14 @@ void main() {
     });
     account = RecordingAccountService();
     phrase = RecordingPhraseService();
-    request = RecordingReviewScanService();
+    request = RecordingSharedSpendService()..installChannel();
     address = RecordingAddressService();
     app = AppController(
       signer,
       vaultService: vault,
       accountService: account,
       phraseService: phrase,
-      reviewScanService: request,
+      sharedSpendService: request,
       requestCameraService: RequestCamera(),
       addressService: address,
       addressCameraService: RequestCamera(),
@@ -59,7 +61,7 @@ void main() {
     app.dispose();
     signer.dispose();
     await account.privacy.close();
-    await request.privacy.close();
+    await request.dispose();
     await address.privacy.close();
   });
 
@@ -80,7 +82,7 @@ void main() {
     app.openPhraseView();
     await app.closePhraseView();
     expect(app.stage, AppStage.shell);
-    app.openRequestReview();
+    await app.openRequestReview();
     await app.closeRequestReview();
     expect(app.stage, AppStage.shell);
     app.openAddressCheck();
@@ -158,7 +160,7 @@ void main() {
       expect(vault.inspections, 2);
       expect(app.stage, AppStage.storageBlocked);
       expect(app.hasLockedVault, isFalse);
-      app.openRequestReview();
+      await app.openRequestReview();
       expect(app.stage, AppStage.storageBlocked);
     },
   );
@@ -198,8 +200,7 @@ void main() {
     'Home waits for the exact private cleanup even with verified metadata',
     () async {
       await unlock();
-      app.openRequestReview();
-      await app.requests.start();
+      await app.openRequestReview();
       expect(request.starts, hasLength(1));
       final drained = Completer<void>();
       request.onCancel = (_) => drained.future;
@@ -213,7 +214,11 @@ void main() {
       expect(app.stage, AppStage.shell);
       expect(app.requests.hasOwner, isFalse);
       expect(request.cancellations, request.starts);
-      expect(request.acknowledgements, request.starts);
+      expect(request.acknowledgements.map((entry) => entry.id), request.starts);
+      expect(
+        request.acknowledgements.map((entry) => entry.displayId),
+        everyElement(isNull),
+      );
       expect(vault.inspections, 1);
       expect(vault.authenticatedInspections, 1);
     },

@@ -307,7 +307,7 @@ void main() {
           await _renderStableFrame(tester);
           expect(find.text('Total leaving Account\u00A00'), findsOneWidget);
           expect(
-            find.text('Includes 0.00010000 ZEC network fee'),
+            find.text('Includes 0.0001 ZEC network fee'),
             findsOneWidget,
           );
           expect(find.text('More below'), findsNothing);
@@ -358,7 +358,7 @@ void main() {
               );
               expect(find.text('Total leaving Account\u00A00'), findsOneWidget);
               expect(
-                find.text('Includes 0.00010000 ZEC network fee'),
+                find.text('Includes 0.0001 ZEC network fee'),
                 findsOneWidget,
               );
               focusEvidence = 'authorizing-approval-summary';
