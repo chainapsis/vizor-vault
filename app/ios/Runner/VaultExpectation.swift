@@ -1,21 +1,61 @@
 import Darwin
 import Foundation
 
+/// The single expectation marker is the installation's custody form record.
+/// `legacy` is the deployed unbound version 1; `bound` names the network the
+/// protected Keychain identity was created or adopted for.
+enum IOSVaultExpectationForm: Equatable {
+  case legacy
+  case bound(IOSVaultNetwork, adopted: Bool)
+}
+
 /// Public installation state only: no key, address or account identity.
 protocol IOSVaultExpectations {
+  /// True only for custody bound to this build's network. Legacy or foreign
+  /// forms throw typed network failures; they are never reported as absent.
   func read() throws -> Bool
+  /// The exact recognised form, or nil when the marker is absent.
+  func readForm() throws -> IOSVaultExpectationForm?
   func commitNew() throws
+  /// Atomically replaces the exact legacy marker with the adopted bound form.
+  /// Throws `storage` before the commit point and `adoptionUncertain` after it.
+  func commitAdoption() throws
   func removeVerified() throws
   func prepareRemoval() throws -> IOSPreparedVaultExpectationRemoval
+}
+
+extension IOSVaultExpectations {
+  func readForm() throws -> IOSVaultExpectationForm? {
+    try read() ? .bound(IOSVaultNetwork.selected, adopted: false) : nil
+  }
+  func commitAdoption() throws { throw IOSVaultFailure.storage }
+}
+
+/// Maps a marker form to presence for one build network.
+enum IOSVaultExpectationBinding {
+  static func present(_ form: IOSVaultExpectationForm?, network: IOSVaultNetwork) throws -> Bool {
+    switch form {
+    case nil: return false
+    case .bound(network, _)?: return true
+    case .legacy? where network == .mainnet: throw IOSVaultFailure.adoptionRequired
+    case .legacy?, .bound?: throw IOSVaultFailure.networkMismatch
+    }
+  }
 }
 
 /// Read-only preflight identity retained through native final confirmation.
 /// Implementations must verify the same directory and marker before mutation.
 protocol IOSPreparedVaultExpectationRemoval: AnyObject {
+  /// The exact held marker form; it selects every Keychain identity to retire.
+  var form: IOSVaultExpectationForm { get }
   func requireCurrent() throws
   func removeVerified() throws
   func requireAbsent() throws
   func close() throws
+}
+
+extension IOSPreparedVaultExpectationRemoval {
+  var form: IOSVaultExpectationForm { .bound(.selected, adopted: false) }
 }
 
 #if DEBUG
@@ -40,34 +80,51 @@ enum IOSVaultStorage {
 
 enum IOSVaultExpectationCodec {
   static let bytes = 16
-  static func encode() -> Data {
-    Data([83, 69, 65, 76, 69, 88, 80, 0, 0, 1, 3, 0, 0, 0, 0, 0])
+  /// The deployed unbound marker. It is read for classification, adoption and
+  /// explicit removal only; nothing writes it.
+  static let legacy = Data([83, 69, 65, 76, 69, 88, 80, 0, 0, 1, 3, 0, 0, 0, 0, 0])
+  /// Version 2: iOS profile 3, network wire value, origin (0 created, 1 adopted).
+  static func encode(_ network: IOSVaultNetwork, adopted: Bool = false) -> Data {
+    Data([83, 69, 65, 76, 69, 88, 80, 0, 0, 2, 3, UInt8(network.rawValue), adopted ? 1 : 0, 0, 0, 0])
   }
-  static func validate(_ value: Data) throws {
-    guard value == encode() else { throw IOSVaultFailure.corrupt }
+  static func decode(_ value: Data) throws -> IOSVaultExpectationForm {
+    if value == legacy { return .legacy }
+    for network in [IOSVaultNetwork.mainnet, .testnet] {
+      for adopted in [false, true] where value == encode(network, adopted: adopted) {
+        return .bound(network, adopted: adopted)
+      }
+    }
+    throw IOSVaultFailure.corrupt
   }
+  /// Any recognised form; explicit removal may retire each of them.
+  static func validate(_ value: Data) throws { _ = try decode(value) }
 }
 
 /// Fixed-target, no-replace publication. Inspection never prepares directories
 /// or repairs metadata. Callers serialize mutations through IOSVaultStorage.
 final class IOSFileVaultExpectations: IOSVaultExpectations {
   let directory: URL
+  let network: IOSVaultNetwork
   private var path: URL { directory.appendingPathComponent("vault.expected") }
 
-  init(directory: URL) { self.directory = directory }
+  init(directory: URL, network: IOSVaultNetwork) { self.directory = directory; self.network = network }
 
   #if DEBUG
   private var testProtection: IOSVaultExpectationTestProtection?
   var testBeforeRemoval: ((String) throws -> Void)?
-  convenience init(testDirectory: URL, testProtection: IOSVaultExpectationTestProtection) {
-    self.init(directory: testDirectory)
+  var testAdoptionStep: ((String) throws -> Void)?
+  convenience init(testDirectory: URL, testProtection: IOSVaultExpectationTestProtection,
+                   network: IOSVaultNetwork = .selected) {
+    self.init(directory: testDirectory, network: network)
     self.testProtection = testProtection
   }
   #endif
 
+  /// The directory name is historical; the marker inside records the form.
   static func forApp() -> IOSFileVaultExpectations {
     let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-    return IOSFileVaultExpectations(directory: support.appendingPathComponent("vault-v1", isDirectory: true))
+    return IOSFileVaultExpectations(directory: support.appendingPathComponent("vault-v1", isDirectory: true),
+                                    network: .selected)
   }
 
   private func openRead(_ url: URL) throws -> Int32? {
@@ -114,8 +171,12 @@ final class IOSFileVaultExpectations: IOSVaultExpectations {
   }
 
   func read() throws -> Bool {
-    guard try directoryPresent() else { return false }
-    guard let descriptor = try openRead(path) else { return false }
+    try IOSVaultExpectationBinding.present(readForm(), network: network)
+  }
+
+  func readForm() throws -> IOSVaultExpectationForm? {
+    guard try directoryPresent() else { return nil }
+    guard let descriptor = try openRead(path) else { return nil }
     defer { close(descriptor) }
     var info = stat()
     guard fstat(descriptor, &info) == 0 else { throw IOSVaultFailure.unavailable }
@@ -126,8 +187,7 @@ final class IOSFileVaultExpectations: IOSVaultExpectations {
     var bytes = Data(count: IOSVaultExpectationCodec.bytes)
     let count = bytes.withUnsafeMutableBytes { Darwin.pread(descriptor, $0.baseAddress, $0.count, 0) }
     guard count == bytes.count else { throw IOSVaultFailure.corrupt }
-    try IOSVaultExpectationCodec.validate(bytes)
-    return true
+    return try IOSVaultExpectationCodec.decode(bytes)
   }
 
   private func protectAndExclude(_ source: URL) throws {
@@ -155,7 +215,7 @@ final class IOSFileVaultExpectations: IOSVaultExpectations {
 
   func commitNew() throws {
     do {
-      guard try !read() else { throw IOSVaultFailure.storage }
+      guard try readForm() == nil else { throw IOSVaultFailure.storage }
       if try !directoryPresent() {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
           attributes: [.protectionKey: FileProtectionType.complete, .posixPermissions: 0o700])
@@ -168,7 +228,7 @@ final class IOSFileVaultExpectations: IOSVaultExpectations {
       let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK, 0o600)
       guard descriptor >= 0 else { throw IOSVaultFailure.storage }
       defer { close(descriptor); _ = unlink(temporary.path) }
-      let bytes = IOSVaultExpectationCodec.encode()
+      let bytes = IOSVaultExpectationCodec.encode(network)
       try bytes.withUnsafeBytes { source in
         var offset = 0
         while offset < source.count {
@@ -182,9 +242,83 @@ final class IOSFileVaultExpectations: IOSVaultExpectations {
             renamex_np(temporary.path, path.path, UInt32(RENAME_EXCL)) == 0
       else { throw IOSVaultFailure.storage }
       try syncDirectory(directory)
-      guard try read() else { throw IOSVaultFailure.storage }
+      guard try readForm() == .bound(network, adopted: false) else { throw IOSVaultFailure.storage }
       // Never delete a published marker or Keychain item after uncertainty.
     } catch { throw IOSVaultFailure.storage }
+  }
+
+  /// One held directory, the exact held legacy marker inode and a protected,
+  /// synced replacement. `renameatx_np(RENAME_SWAP)` is the single commit
+  /// point: before it the legacy marker is untouched; after it the swapped-out
+  /// file must be that exact legacy inode, which is then unlinked.
+  func commitAdoption() throws {
+    guard network == .mainnet else { throw IOSVaultFailure.storage }
+    var committed = false
+    do {
+      guard try readForm() == .legacy, let directoryDescriptor = try openRead(directory) else {
+        throw IOSVaultFailure.storage
+      }
+      defer { Darwin.close(directoryDescriptor) }
+      var held = stat(), current = stat()
+      guard fstat(directoryDescriptor, &held) == 0, held.st_mode & S_IFMT == S_IFDIR,
+            held.st_uid == getuid(), held.st_mode & 0o077 == 0,
+            lstat(directory.path, &current) == 0, current.st_dev == held.st_dev, current.st_ino == held.st_ino
+      else { throw IOSVaultFailure.storage }
+      try verifyAttributes(directory)
+      let marker = openat(directoryDescriptor, "vault.expected", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+      guard marker >= 0 else { throw IOSVaultFailure.storage }
+      defer { Darwin.close(marker) }
+      var legacy = stat()
+      guard fstat(marker, &legacy) == 0, legacy.st_mode & S_IFMT == S_IFREG, legacy.st_uid == getuid(),
+            legacy.st_nlink == 1, legacy.st_mode & 0o077 == 0, legacy.st_size == IOSVaultExpectationCodec.bytes
+      else { throw IOSVaultFailure.storage }
+      var bytes = Data(count: IOSVaultExpectationCodec.bytes)
+      guard bytes.withUnsafeMutableBytes({ Darwin.pread(marker, $0.baseAddress, $0.count, 0) }) == bytes.count,
+            bytes == IOSVaultExpectationCodec.legacy else { throw IOSVaultFailure.storage }
+      let name = ".expectation-\(UUID().uuidString).tmp"
+      let temporary = directory.appendingPathComponent(name)
+      let descriptor = openat(directoryDescriptor, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
+      guard descriptor >= 0 else { throw IOSVaultFailure.storage }
+      // Only an uncommitted temporary is ours to remove here. After the swap
+      // that name is unlinked solely once it is proven to be the legacy inode.
+      defer { Darwin.close(descriptor); if !committed { _ = unlinkat(directoryDescriptor, name, 0) } }
+      let replacement = IOSVaultExpectationCodec.encode(network, adopted: true)
+      try replacement.withUnsafeBytes { source in
+        var offset = 0
+        while offset < source.count {
+          let count = Darwin.write(descriptor, source.baseAddress!.advanced(by: offset), source.count - offset)
+          guard count > 0 else { throw IOSVaultFailure.storage }
+          offset += count
+        }
+      }
+      try protectAndExclude(temporary)
+      guard fsync(descriptor) == 0 else { throw IOSVaultFailure.storage }
+      #if DEBUG
+      try testAdoptionStep?("swap")
+      #endif
+      guard fstatat(directoryDescriptor, "vault.expected", &current, AT_SYMLINK_NOFOLLOW) == 0,
+            current.st_dev == legacy.st_dev, current.st_ino == legacy.st_ino,
+            lstat(directory.path, &current) == 0, current.st_dev == held.st_dev, current.st_ino == held.st_ino,
+            renameatx_np(directoryDescriptor, name, directoryDescriptor, "vault.expected", UInt32(RENAME_SWAP)) == 0
+      else { throw IOSVaultFailure.storage }
+      committed = true
+      #if DEBUG
+      try testAdoptionStep?("retire-marker")
+      #endif
+      // The swapped-out name must hold exactly the held legacy marker.
+      guard fstatat(directoryDescriptor, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
+            current.st_dev == legacy.st_dev, current.st_ino == legacy.st_ino,
+            unlinkat(directoryDescriptor, name, 0) == 0
+      else { throw IOSVaultFailure.adoptionUncertain }
+      #if DEBUG
+      try testAdoptionStep?("sync")
+      #endif
+      guard fsync(directoryDescriptor) == 0, try readForm() == .bound(network, adopted: true)
+      else { throw IOSVaultFailure.adoptionUncertain }
+    } catch {
+      // Before the swap nothing changed. After it nothing is reverted or deleted.
+      throw committed ? IOSVaultFailure.adoptionUncertain : IOSVaultFailure.storage
+    }
   }
 
   /// Verify and unlink only the fixed, valid public marker from one held
@@ -204,7 +338,7 @@ final class IOSFileVaultExpectations: IOSVaultExpectations {
     #if DEBUG
     try testBeforeRemoval?("open")
     #endif
-    guard try read() else { throw IOSVaultFailure.missing }
+    guard try readForm() != nil else { throw IOSVaultFailure.missing }
     guard let descriptor = try openRead(directory) else { throw IOSVaultFailure.storage }
     var transferred = false
     defer { if !transferred { Darwin.close(descriptor) } }
@@ -225,9 +359,9 @@ final class IOSFileVaultExpectations: IOSVaultExpectations {
     var bytes = Data(count: IOSVaultExpectationCodec.bytes)
     let count = bytes.withUnsafeMutableBytes { Darwin.pread(marker, $0.baseAddress, $0.count, 0) }
     guard count == bytes.count else { throw IOSVaultFailure.storage }
-    try IOSVaultExpectationCodec.validate(bytes)
+    let form = try IOSVaultExpectationCodec.decode(bytes)
     let prepared = Prepared(owner: self, directory: descriptor, marker: marker,
-      directoryIdentity: held, markerIdentity: item)
+      directoryIdentity: held, markerIdentity: item, form: form)
     // The prepared object now owns both descriptors, including on recheck error.
     transferred = true
     do { try prepared.requireCurrent(); return prepared }
@@ -241,13 +375,15 @@ final class IOSFileVaultExpectations: IOSVaultExpectations {
     private let marker: Int32
     private let directoryIdentity: stat
     private let markerIdentity: stat
+    let form: IOSVaultExpectationForm
     private var closed = false
     private var removed = false
 
     init(owner: IOSFileVaultExpectations, directory: Int32, marker: Int32,
-         directoryIdentity: stat, markerIdentity: stat) {
+         directoryIdentity: stat, markerIdentity: stat, form: IOSVaultExpectationForm) {
       self.owner = owner; self.directory = directory; self.marker = marker
       self.directoryIdentity = directoryIdentity; self.markerIdentity = markerIdentity
+      self.form = form
     }
 
     deinit { try? close() }
@@ -290,8 +426,7 @@ final class IOSFileVaultExpectations: IOSVaultExpectations {
       try owner.verifyAttributes(owner.path)
       var bytes = Data(count: IOSVaultExpectationCodec.bytes)
       let count = bytes.withUnsafeMutableBytes { Darwin.pread(marker, $0.baseAddress, $0.count, 0) }
-      guard count == bytes.count else { throw IOSVaultFailure.storage }
-      try IOSVaultExpectationCodec.validate(bytes)
+      guard count == bytes.count, try IOSVaultExpectationCodec.decode(bytes) == form else { throw IOSVaultFailure.storage }
       guard fstatat(directory, "vault.expected", &current, AT_SYMLINK_NOFOLLOW) == 0,
             current.st_dev == held.st_dev, current.st_ino == held.st_ino
       else { throw IOSVaultFailure.storage }

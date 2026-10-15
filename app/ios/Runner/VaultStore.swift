@@ -7,12 +7,27 @@ enum IOSVaultFailure: Error, Equatable {
   case inactive, busy, cancelled, expired, denied, unavailable
   case alreadyExists, missing, corrupt, storage, native
   case custodyMissing, custodyCorrupt
+  /// Valid custody for another network or an unbound form this build cannot use.
+  case networkMismatch
+  /// The deployed legacy record on a mainnet build: only adoption may use it.
+  case adoptionRequired
+  /// The adoption commit point passed; legacy retirement awaits reconciliation.
+  case adoptionIncomplete
+  /// The commit outcome is unknown in this process; restart inventory decides.
+  case adoptionUncertain
+  /// The installation is already bound to this build and has no legacy residue.
+  case adoptionNotRequired
 
   var channelCode: String {
     switch self {
     case .custodyMissing: return "vault_custody_missing"
     case .custodyCorrupt: return "vault_custody_corrupt"
     case .alreadyExists: return "vault_already_exists"
+    case .networkMismatch: return "vault_network_mismatch"
+    case .adoptionRequired: return "vault_adoption_required"
+    case .adoptionIncomplete: return "vault_adoption_incomplete"
+    case .adoptionUncertain: return "vault_adoption_uncertain"
+    case .adoptionNotRequired: return "vault_adoption_not_required"
     default: return "vault_\(self)"
     }
   }
@@ -56,52 +71,106 @@ private struct IOSSystemVaultKeychain: IOSVaultKeychain {
   }
 }
 
+/// The build-selected protocol network (`seal_signer_network` wire values).
+/// Storage binds to it; Flutter and scanned data never select it.
+enum IOSVaultNetwork: UInt32 {
+  case mainnet = 1, testnet = 2
+
+  var label: String { self == .mainnet ? "mainnet" : "testnet" }
+
+  static let selected: IOSVaultNetwork = {
+    guard let network = IOSVaultNetwork(rawValue: seal_signer_network()) else {
+      preconditionFailure("The native library selects exactly one supported network.")
+    }
+    return network
+  }()
+}
+
+/// Keychain identity and policy marker for one custody form. The legacy
+/// identity is the deployed unbound form; bound identities name the network.
+struct IOSVaultIdentity: Equatable {
+  let service: String
+  let account: String
+  let marker: Data
+
+  static let legacy = IOSVaultIdentity(
+    service: "com.chainapsis.seal.vault.v1", account: "bip39-english-24-testnet-0",
+    marker: Data("seal-vault-v1/bip39-english-24/testnet/0/80/user-presence".utf8))
+
+  static func bound(_ network: IOSVaultNetwork) -> IOSVaultIdentity {
+    IOSVaultIdentity(
+      service: "com.chainapsis.seal.vault.v2", account: "bip39-english-24-\(network.label)-0",
+      marker: Data("seal-vault-v2/bip39-english-24/\(network.label)/0/80/user-presence".utf8))
+  }
+}
+
 enum IOSVaultQueries {
   static let payloadBytes = 80
-  static let policyMarker = Data("seal-vault-v1/bip39-english-24/testnet/0/80/user-presence".utf8)
+  /// The bound policy marker for this build's network.
+  static var policyMarker: Data { IOSVaultIdentity.bound(.selected).marker }
 
-  static func identity() -> [String: Any] {
+  /// The bound identity for this build's network.
+  static func identity() -> [String: Any] { identity(.bound(.selected)) }
+
+  static func identity(_ value: IOSVaultIdentity) -> [String: Any] {
     [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: "com.chainapsis.seal.vault.v1",
-      kSecAttrAccount as String: "bip39-english-24-testnet-0",
+      kSecAttrService as String: value.service,
+      kSecAttrAccount as String: value.account,
       kSecAttrSynchronizable as String: false,
       kSecUseDataProtectionKeychain as String: true,
     ]
   }
 
-  static func addition(_ value: CFData, context: LAContext) -> CFDictionary? {
+  /// The same accessibility and access control for every identity; adoption
+  /// cannot change the protection floor.
+  static func addition(_ value: CFData, context: LAContext,
+                       identity target: IOSVaultIdentity = .bound(.selected)) -> CFDictionary? {
     guard let access = SecAccessControlCreateWithFlags(
       nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .userPresence, nil
     ) else { return nil }
-    var query = identity()
+    var query = identity(target)
     query[kSecAttrAccessControl as String] = access
-    query[kSecAttrGeneric as String] = policyMarker
+    query[kSecAttrGeneric as String] = target.marker
     query[kSecValueData as String] = value
     query[kSecUseAuthenticationContext as String] = context
     return query as CFDictionary
   }
 
-  static func retrieval(context: LAContext) -> CFDictionary {
-    var query = identity()
+  static func retrieval(context: LAContext, identity target: IOSVaultIdentity = .bound(.selected)) -> CFDictionary {
+    var query = identity(target)
     query[kSecMatchLimit as String] = kSecMatchLimitOne
     query[kSecReturnData as String] = true
     query[kSecUseAuthenticationContext as String] = context
     return query as CFDictionary
   }
 
-  static func inventory(context: LAContext) -> CFDictionary {
-    var query = identity()
+  static func inventory(context: LAContext, identity target: IOSVaultIdentity = .bound(.selected)) -> CFDictionary {
+    var query = identity(target)
     query[kSecMatchLimit as String] = kSecMatchLimitOne
     query[kSecReturnAttributes as String] = true
     query[kSecUseAuthenticationContext as String] = context
     return query as CFDictionary
   }
 
-  static func removal(context: LAContext) -> CFDictionary {
-    var query = identity()
+  static func removal(context: LAContext, identity target: IOSVaultIdentity = .bound(.selected)) -> CFDictionary {
+    var query = identity(target)
     query[kSecUseAuthenticationContext as String] = context
     return query as CFDictionary
+  }
+
+  /// Noninteractive existence only. An item that needs authentication for
+  /// attributes still exists; unknown provider results are never absence.
+  static func exists(_ keychain: IOSVaultKeychain, _ target: IOSVaultIdentity) throws -> Bool {
+    let context = LAContext()
+    context.interactionNotAllowed = true
+    context.touchIDAuthenticationAllowableReuseDuration = 0
+    defer { context.invalidate() }
+    switch keychain.copy(inventory(context: context, identity: target)).0 {
+    case errSecItemNotFound: return false
+    case errSecSuccess, errSecInteractionNotAllowed: return true
+    default: throw IOSVaultFailure.unavailable
+    }
   }
 }
 
@@ -134,27 +203,40 @@ enum IOSVaultRemoval {
     try IOSVaultStorage.withLock { try mutateLocked(keychain: keychain, prepared: prepared) }
   }
 
+  /// Every Keychain identity that the held marker form can own, including an
+  /// adoption residue or a staged item. Each is deleted before the marker.
+  static func identities(for form: IOSVaultExpectationForm) -> [IOSVaultIdentity] {
+    switch form {
+    case .bound(let network, adopted: false): return [.bound(network)]
+    case .bound(let network, adopted: true): return [.bound(network), .legacy]
+    case .legacy: return [.legacy, .bound(.mainnet)]
+    }
+  }
+
   private static func mutateLocked(keychain: IOSVaultKeychain, prepared: IOSPreparedVaultExpectationRemoval) throws {
     try prepared.requireCurrent()
-    let context = LAContext()
-    context.interactionNotAllowed = true
-    context.touchIDAuthenticationAllowableReuseDuration = 0
-    defer { context.invalidate() }
-    let status = keychain.delete(IOSVaultQueries.removal(context: context))
-    guard status == errSecSuccess || status == errSecItemNotFound else { throw IOSVaultFailure.storage }
-    try requireAbsent(keychain)
+    let identities = identities(for: prepared.form)
+    for identity in identities {
+      let context = LAContext()
+      context.interactionNotAllowed = true
+      context.touchIDAuthenticationAllowableReuseDuration = 0
+      defer { context.invalidate() }
+      let status = keychain.delete(IOSVaultQueries.removal(context: context, identity: identity))
+      guard status == errSecSuccess || status == errSecItemNotFound else { throw IOSVaultFailure.storage }
+      try requireAbsent(keychain, identity)
+    }
     // The installation expectation is the last persistent item removed.
     try prepared.removeVerified()
     try prepared.requireAbsent()
-    try requireAbsent(keychain)
+    for identity in identities { try requireAbsent(keychain, identity) }
   }
 
-  private static func requireAbsent(_ keychain: IOSVaultKeychain) throws {
+  private static func requireAbsent(_ keychain: IOSVaultKeychain, _ identity: IOSVaultIdentity) throws {
     let context = LAContext()
     context.interactionNotAllowed = true
     context.touchIDAuthenticationAllowableReuseDuration = 0
     defer { context.invalidate() }
-    let (status, result) = keychain.copy(IOSVaultQueries.inventory(context: context))
+    let (status, result) = keychain.copy(IOSVaultQueries.inventory(context: context, identity: identity))
     guard status == errSecItemNotFound, result == nil else { throw IOSVaultFailure.storage }
   }
 }
@@ -166,6 +248,7 @@ enum IOSVaultInspectionIssue: String {
   case attributesInvalid = "IOS-A00", serviceMismatch = "IOS-A01", accountMismatch = "IOS-A02"
   case synchronizationMismatch = "IOS-A03", accessibilityMismatch = "IOS-A04"
   case policyMismatch = "IOS-A05", unexpectedData = "IOS-A06", accessControlMismatch = "IOS-A07"
+  case legacyNotAdoptable = "IOS-N02", legacyResidue = "IOS-N03", foreignNetwork = "IOS-N04"
 }
 
 /// A bounded failure location only; never item values, payloads or OS error text.
@@ -189,26 +272,39 @@ struct IOSVaultInventoryObservation {
 /// attest ACL flags or validate payload integrity without protected retrieval.
 enum IOSVaultInventory: String {
   case empty, locked, missing, inconsistent, corrupt, unavailable
+  /// The exact deployed legacy item and marker on a mainnet build. Only the
+  /// explicit adoption intent may read it for anything but phrase viewing.
+  case adoptionRequired
+  /// The adoption commit point passed and a legacy item remains. Normal use
+  /// stays blocked until the explicit adoption intent reconciles it.
+  case adoptionIncomplete
+  /// Custody exists for another network or in a form this build cannot adopt.
+  case networkMismatch
 
   var wire: [String: Any] {
     var value: [String: Any] = ["version": 1, "state": rawValue]
-    if self == .locked { value["profile"] = "ios-keychain-user-presence" }
+    if [.locked, .adoptionRequired, .adoptionIncomplete].contains(self) {
+      value["profile"] = "ios-keychain-user-presence"
+    }
     return value
   }
 
   static func inspect(keychain: IOSVaultKeychain = IOSSystemVaultKeychain(),
-                      expectations: IOSVaultExpectations = IOSFileVaultExpectations.forApp()) -> Self {
-    observe(keychain: keychain, expectations: expectations).state
+                      expectations: IOSVaultExpectations = IOSFileVaultExpectations.forApp(),
+                      network: IOSVaultNetwork = .selected) -> Self {
+    observe(keychain: keychain, expectations: expectations, network: network).state
   }
 
   static func observe(keychain: IOSVaultKeychain = IOSSystemVaultKeychain(),
-                      expectations: IOSVaultExpectations = IOSFileVaultExpectations.forApp()) -> IOSVaultInventoryObservation {
+                      expectations: IOSVaultExpectations = IOSFileVaultExpectations.forApp(),
+                      network: IOSVaultNetwork = .selected) -> IOSVaultInventoryObservation {
     let context = LAContext()
     context.interactionNotAllowed = true
     context.touchIDAuthenticationAllowableReuseDuration = 0
     defer { context.invalidate() }
     return IOSVaultStorage.withLock {
-      inspectUsing(keychain: keychain, context: context, readExpectation: { try expectations.read() })
+      inspectUsing(keychain: keychain, context: context, network: network,
+                   readForm: { try expectations.readForm() })
     }
   }
 
@@ -216,12 +312,17 @@ enum IOSVaultInventory: String {
   /// Never hold the storage lock while Keychain may present authentication UI.
   static func observeAuthenticated(keychain: IOSVaultKeychain,
                                    expectations: IOSVaultExpectations,
-                                   context: LAContext) -> IOSVaultInventoryObservation {
-    let observed = inspectUsing(keychain: keychain, context: context,
-                               readExpectation: { try IOSVaultStorage.withLock { try expectations.read() } })
-    guard observed.state == .locked else { return observed }
+                                   context: LAContext,
+                                   network: IOSVaultNetwork = .selected) -> IOSVaultInventoryObservation {
+    var form: IOSVaultExpectationForm?
+    let observed = inspectUsing(keychain: keychain, context: context, network: network,
+                               readForm: {
+                                 form = try IOSVaultStorage.withLock { try expectations.readForm() }
+                                 return form
+                               })
+    guard [.locked, .adoptionRequired, .adoptionIncomplete].contains(observed.state) else { return observed }
     do {
-      guard try IOSVaultStorage.withLock({ try expectations.read() }) else {
+      guard try IOSVaultStorage.withLock({ try expectations.readForm() }) == form else {
         return IOSVaultInventoryObservation(.inconsistent, .markerMissing)
       }
     } catch let failure as IOSVaultFailure {
@@ -232,38 +333,77 @@ enum IOSVaultInventory: String {
     return observed
   }
 
-  private static func inspectUsing(keychain: IOSVaultKeychain, context: LAContext,
-                                   readExpectation: () throws -> Bool) -> IOSVaultInventoryObservation {
-    let expected: Bool
-    do { expected = try readExpectation() }
+  private static func providerFailure(_ status: OSStatus) -> IOSVaultInventoryObservation {
+    switch status {
+    case errSecDecode: return IOSVaultInventoryObservation(.corrupt, .keychainCorrupt)
+    case errSecInteractionNotAllowed: return IOSVaultInventoryObservation(.unavailable, .interactionRequired)
+    case errSecNotAvailable: return IOSVaultInventoryObservation(.unavailable, .keychainUnavailable)
+    default: return IOSVaultInventoryObservation(.unavailable, .keychainFailure)
+    }
+  }
+
+  /// The marker form selects the only Keychain identities consulted. Only
+  /// absence, a legacy marker or an adopted marker requires the legacy query.
+  private static func inspectUsing(keychain: IOSVaultKeychain, context: LAContext, network: IOSVaultNetwork,
+                                   readForm: () throws -> IOSVaultExpectationForm?) -> IOSVaultInventoryObservation {
+    let form: IOSVaultExpectationForm?
+    do { form = try readForm() }
     catch let failure as IOSVaultFailure {
       return failure == .corrupt
         ? IOSVaultInventoryObservation(.corrupt, .markerCorrupt)
         : IOSVaultInventoryObservation(.unavailable, .markerUnavailable)
     }
     catch { return IOSVaultInventoryObservation(.unavailable, .markerUnavailable) }
-    let (status, result) = keychain.copy(IOSVaultQueries.inventory(context: context))
-    switch status {
-    case errSecItemNotFound:
-      return expected ? IOSVaultInventoryObservation(.missing, .keychainMissing) : IOSVaultInventoryObservation(.empty)
-    case errSecDecode: return IOSVaultInventoryObservation(.corrupt, .keychainCorrupt)
-    case errSecInteractionNotAllowed: return IOSVaultInventoryObservation(.unavailable, .interactionRequired)
-    case errSecNotAvailable: return IOSVaultInventoryObservation(.unavailable, .keychainUnavailable)
-    case errSecSuccess: break
-    default: return IOSVaultInventoryObservation(.unavailable, .keychainFailure)
+    switch form {
+    case nil:
+      // No identity may exist without its installation marker.
+      for identity in [IOSVaultIdentity.bound(network), .legacy] {
+        let status = keychain.copy(IOSVaultQueries.inventory(context: context, identity: identity)).0
+        switch status {
+        case errSecItemNotFound: continue
+        case errSecSuccess: return IOSVaultInventoryObservation(.inconsistent, .markerMissing)
+        default: return providerFailure(status)
+        }
+      }
+      return IOSVaultInventoryObservation(.empty)
+    case .bound(network, let adopted)?:
+      let observed = inspectItem(keychain: keychain, context: context, identity: .bound(network))
+      guard observed.state == .locked, adopted else { return observed }
+      // Retirement removes the legacy item after the commit point.
+      let status = keychain.copy(IOSVaultQueries.inventory(context: context, identity: .legacy)).0
+      switch status {
+      case errSecItemNotFound: return observed
+      case errSecSuccess, errSecInteractionNotAllowed:
+        return IOSVaultInventoryObservation(.adoptionIncomplete, .legacyResidue)
+      default: return providerFailure(status)
+      }
+    case .legacy? where network == .mainnet:
+      let observed = inspectItem(keychain: keychain, context: context, identity: .legacy)
+      return observed.state == .locked ? IOSVaultInventoryObservation(.adoptionRequired) : observed
+    case .legacy?: return IOSVaultInventoryObservation(.networkMismatch, .legacyNotAdoptable)
+    case .bound?: return IOSVaultInventoryObservation(.networkMismatch, .foreignNetwork)
     }
-    guard expected else { return IOSVaultInventoryObservation(.inconsistent, .markerMissing) }
+  }
+
+  private static func inspectItem(keychain: IOSVaultKeychain, context: LAContext,
+                                  identity: IOSVaultIdentity) -> IOSVaultInventoryObservation {
+    let (status, result) = keychain.copy(IOSVaultQueries.inventory(context: context, identity: identity))
+    switch status {
+    case errSecItemNotFound: return IOSVaultInventoryObservation(.missing, .keychainMissing)
+    case errSecSuccess: break
+    default: return providerFailure(status)
+    }
     guard let result, CFGetTypeID(result) == CFDictionaryGetTypeID(),
           let attributes = result as? [String: Any] else { return IOSVaultInventoryObservation(.inconsistent, .attributesInvalid) }
-    guard attributes[kSecAttrService as String] as? String == "com.chainapsis.seal.vault.v1"
+    guard attributes[kSecAttrService as String] as? String == identity.service
     else { return IOSVaultInventoryObservation(.inconsistent, .serviceMismatch) }
-    guard attributes[kSecAttrAccount as String] as? String == "bip39-english-24-testnet-0"
+    guard attributes[kSecAttrAccount as String] as? String == identity.account
     else { return IOSVaultInventoryObservation(.inconsistent, .accountMismatch) }
     guard attributes[kSecAttrSynchronizable as String] as? Bool == false
     else { return IOSVaultInventoryObservation(.inconsistent, .synchronizationMismatch) }
     guard attributes[kSecAttrAccessible as String] as? String == kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly as String
     else { return IOSVaultInventoryObservation(.inconsistent, .accessibilityMismatch) }
-    guard attributes[kSecAttrGeneric as String] as? Data == IOSVaultQueries.policyMarker
+    guard attributes[kSecAttrGeneric as String] as? Data == identity.marker
     else { return IOSVaultInventoryObservation(.inconsistent, .policyMismatch) }
     guard attributes[kSecValueData as String] == nil
     else { return IOSVaultInventoryObservation(.inconsistent, .unexpectedData) }
@@ -310,7 +450,12 @@ fileprivate final class IOSNativeVaultBuffer {
   func publicResult(maximumBytes: Int = 70 * 1024) -> Result<IOSVaultReadResult, IOSVaultFailure> {
     guard status == 0 else {
       guard allocation.data == nil, allocation.len == 0 else { return .failure(.native) }
-      return .failure(status == 5 ? .expired : .native)
+      switch status {
+      case 5: return .failure(.expired)
+      case 11: return .failure(.networkMismatch)
+      case 12: return .failure(.adoptionRequired)
+      default: return .failure(.native)
+      }
     }
     guard withBytes({ $0.count <= maximumBytes }) == true else { return .failure(.native) }
     return .success(.display(IOSVaultDisplayBuffer(self)))
@@ -362,9 +507,13 @@ final class IOSVaultScanHandleOwner {
       state = .owned(result.handle)
       return .success(())
     }
-    if [UInt32(1), 4, 9].contains(result.status), !nonzero {
+    if [UInt32(1), 4, 9, 11, 12].contains(result.status), !nonzero {
       state = .closed
-      return .failure(.native)
+      switch result.status {
+      case 11: return .failure(.networkMismatch)
+      case 12: return .failure(.adoptionRequired)
+      default: return .failure(.native)
+      }
     }
     state = .uncertain(nonzero ? result.handle : nil)
     return .failure(.storage)
@@ -409,6 +558,12 @@ final class IOSVaultScanHandleOwner {
 
 fileprivate enum IOSVaultReadResult {
   case created
+  /// Terminal: the bound record is committed and legacy custody retired.
+  case adopted
+  /// Internal adoption phases; never delivered to a caller. `adoptionPrepared`
+  /// ends the read-only preflight; `adoptionConsented` only names the phase a
+  /// redeemed native consent starts and is never produced as a result.
+  case adoptionPrepared, adoptionConsented, adoptionRead, adoptionVerified
   case inventory(IOSVaultInventoryObservation)
   case display(IOSVaultDisplayBuffer)
   case reviewScan(IOSVaultScanHandleOwner)
@@ -477,21 +632,146 @@ enum IOSVaultReviewProfile {
   case independentTransactionBatchV1
 }
 
+/// The exact Rust adoption owner and its native-only 80-byte staged record.
+/// The record never becomes Swift `Data`, a Dart value or a generic getter.
+private final class IOSAdoptionOwner {
+  enum Path { case adopt, reconcile }
+  let id: String
+  private let lock = NSLock()
+  private let recordLock = NSLock()
+  private var handle: SealNativeToken
+  private var closed = false
+  private let record = UnsafeMutablePointer<UInt8>.allocate(capacity: IOSVaultQueries.payloadBytes)
+  private var recordReady = false
+  /// Set inside the storage commit; a later cancellation reports this outcome.
+  private(set) var committed: Result<Void, IOSVaultFailure>?
+  private(set) var path: Path = .adopt
+  /// Set while a bound item may exist that is not yet authoritative.
+  private(set) var staged = false
+
+  init(id: String, handle: inout SealNativeToken) {
+    self.id = id
+    self.handle = handle
+    record.initialize(repeating: 0, count: IOSVaultQueries.payloadBytes)
+    withUnsafeMutableBytes(of: &handle) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+  }
+
+  deinit {
+    eraseRecord()
+    record.deallocate()
+    withUnsafeMutableBytes(of: &handle) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+  }
+
+  func select(_ path: Path) { lock.lock(); self.path = path; lock.unlock() }
+  func markStaged(_ value: Bool) { lock.lock(); staged = value; lock.unlock() }
+  func markCommitted(_ outcome: Result<Void, IOSVaultFailure>) { lock.lock(); committed = outcome; lock.unlock() }
+
+  func withHandle<T>(_ body: (SealNativeToken) -> T) -> T? {
+    lock.lock()
+    if closed { lock.unlock(); return nil }
+    var borrowed = handle
+    lock.unlock()
+    defer { withUnsafeMutableBytes(of: &borrowed) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+    return body(borrowed)
+  }
+
+  /// Rust writes only after its exact owner commits; the output is zeroed first.
+  /// Cancellation does not wait for this call: Rust then publishes nothing.
+  func adopt(_ sessions: IOSVaultNativeSessions, _ protected: UnsafeBufferPointer<UInt8>) -> UInt32 {
+    recordLock.lock(); defer { recordLock.unlock() }
+    let output = UnsafeMutableBufferPointer(start: record, count: IOSVaultQueries.payloadBytes)
+    let status = withHandle { sessions.adopt($0, protected, output) } ?? 2
+    recordReady = status == 0
+    if !recordReady { _ = memset_s(record, IOSVaultQueries.payloadBytes, 0, IOSVaultQueries.payloadBytes) }
+    return status
+  }
+
+  func withRecord<T>(_ body: (UnsafeBufferPointer<UInt8>) -> T) -> T? {
+    recordLock.lock(); defer { recordLock.unlock() }
+    guard recordReady, withHandle({ _ in true }) == true else { return nil }
+    return body(UnsafeBufferPointer(start: record, count: IOSVaultQueries.payloadBytes))
+  }
+
+  func eraseRecord() {
+    recordLock.lock()
+    _ = memset_s(record, IOSVaultQueries.payloadBytes, 0, IOSVaultQueries.payloadBytes)
+    recordReady = false
+    recordLock.unlock()
+  }
+
+  /// Exact Rust retirement (status 0, 2 or 5). The record is erased separately
+  /// on the serial worker so lifecycle cancellation never waits on derivation.
+  func cancel(_ sessions: IOSVaultNativeSessions) -> Bool {
+    guard let released = withHandle({ [UInt32(0), 2, 5].contains(sessions.cancelHandle($0)) }) else { return true }
+    if released { lock.lock(); closed = true; lock.unlock() }
+    return released
+  }
+}
+
+/// Native disclosure selected by the read-only metadata preflight.
+enum IOSAdoptionDisclosure: Equatable {
+  /// The legacy testnet-format record would be rewritten for this mainnet build.
+  case useOnMainnet
+  /// Adoption already committed; only the older legacy item remains to retire.
+  /// No network change is pending.
+  case finishUpdate
+}
+
+/// One-use native consent evidence for exactly one adoption owner. Minted only
+/// after the read-only preflight, handed to the native sheet and never to a
+/// channel. Redemption requires the same id, Rust adoption owner, lifetime
+/// ticket and an unexpired deadline; owner retirement revokes it.
+final class IOSAdoptionConsent {
+  private enum State { case issued, consumed, revoked }
+  let id: String
+  let disclosure: IOSAdoptionDisclosure
+  let deadline: TimeInterval
+  fileprivate weak var owner: IOSAdoptionOwner?
+  fileprivate let ticket: IOSVaultLifetime.Ticket
+  private var state = State.issued
+
+  fileprivate init(owner: IOSAdoptionOwner, disclosure: IOSAdoptionDisclosure, ticket: IOSVaultLifetime.Ticket) {
+    id = owner.id; self.owner = owner; self.disclosure = disclosure
+    self.ticket = ticket; deadline = ticket.deadline
+  }
+
+  var isIssued: Bool { precondition(Thread.isMainThread); return state == .issued }
+
+  fileprivate func revoke() {
+    precondition(Thread.isMainThread)
+    if state == .issued { state = .revoked }
+  }
+
+  /// Consumes the evidence once. Any mismatch or expiry revokes it instead.
+  fileprivate func redeem(owner: IOSAdoptionOwner, ticket: IOSVaultLifetime.Ticket, now: TimeInterval) -> Bool {
+    precondition(Thread.isMainThread)
+    guard state == .issued else { return false }
+    guard self.owner === owner, owner.id == id, self.ticket == ticket, now < deadline,
+          owner.withHandle({ _ in true }) == true else { state = .revoked; return false }
+    state = .consumed
+    return true
+  }
+}
+
 /// Only purpose-specific operations can use a protected item. No plaintext getter.
 private final class IOSVaultStore {
   private let keychain: IOSVaultKeychain
   private let sessions: IOSVaultNativeSessions
   private let expectations: IOSVaultExpectations
+  let network: IOSVaultNetwork
 
   init() {
     keychain = IOSSystemVaultKeychain(); sessions = IOSDirectVaultSessions()
     expectations = IOSFileVaultExpectations.forApp()
+    network = .selected
   }
 
   #if DEBUG
-  init(testKeychain: IOSVaultKeychain, sessions: IOSVaultNativeSessions, expectations: IOSVaultExpectations) {
+  init(testKeychain: IOSVaultKeychain, sessions: IOSVaultNativeSessions, expectations: IOSVaultExpectations,
+       network: IOSVaultNetwork) {
     keychain = testKeychain; self.sessions = sessions
     self.expectations = expectations
+    self.network = network
   }
   #endif
 
@@ -500,7 +780,8 @@ private final class IOSVaultStore {
   }
 
   func inspectProtectedMetadata(context: LAContext) -> IOSVaultInventoryObservation {
-    IOSVaultInventory.observeAuthenticated(keychain: keychain, expectations: expectations, context: context)
+    IOSVaultInventory.observeAuthenticated(keychain: keychain, expectations: expectations, context: context,
+                                           network: network)
   }
 
   func prepareRemoval() throws -> IOSPreparedVaultExpectationRemoval {
@@ -517,8 +798,9 @@ private final class IOSVaultStore {
   }
 
   private func addConfirmedLocked(_ buffer: IOSNativeVaultBuffer) -> Result<IOSVaultReadResult, IOSVaultFailure> {
+    // Any recognised marker, including legacy or foreign custody, is occupied.
     do {
-      guard try !expectations.read() else { return .failure(.alreadyExists) }
+      guard try expectations.readForm() == nil else { return .failure(.alreadyExists) }
     } catch let failure as IOSVaultFailure { return .failure(failure) }
     catch { return .failure(.unavailable) }
     guard buffer.status == 0 else { return .failure(buffer.status == 5 ? .expired : .native) }
@@ -526,6 +808,7 @@ private final class IOSVaultStore {
       buffer.withBytes { bytes -> Result<IOSVaultReadResult, IOSVaultFailure> in
         guard bytes.count == IOSVaultQueries.payloadBytes,
               seal_vault_validate(bytes.baseAddress, bytes.count) == 0,
+              sessions.networkStatus(bytes) == 0,
               let value = CFDataCreateWithBytesNoCopy(
                 nil, bytes.baseAddress, bytes.count, kCFAllocatorNull
               ) else { return .failure(.corrupt) }
@@ -533,7 +816,8 @@ private final class IOSVaultStore {
         context.interactionNotAllowed = true
         context.touchIDAuthenticationAllowableReuseDuration = 0
         defer { context.invalidate() }
-        guard let query = IOSVaultQueries.addition(value, context: context) else {
+        // Fresh custody always uses the identity bound to this build network.
+        guard let query = IOSVaultQueries.addition(value, context: context, identity: .bound(network)) else {
           return .failure(.unavailable)
         }
         let status = keychain.add(query)
@@ -543,6 +827,195 @@ private final class IOSVaultStore {
         return .success(.created)
       } ?? .failure(.native)
     }
+  }
+
+  // MARK: Bounded adoption. Mutations run under the storage lock with a
+  // noninteractive context; authentication never runs under either lock.
+
+  /// Read-only. Selects adoption of the legacy record or reconciliation of a
+  /// committed adoption whose legacy item remains.
+  func adoptionPreflight() -> Result<IOSAdoptionOwner.Path, IOSVaultFailure> {
+    IOSVaultStorage.withLock {
+      do {
+        switch try expectations.readForm() {
+        case .legacy? where network == .mainnet:
+          return try IOSVaultQueries.exists(keychain, .legacy) ? .success(.adopt) : .failure(.custodyMissing)
+        case .bound(network, adopted: true)?:
+          return try IOSVaultQueries.exists(keychain, .legacy) ? .success(.reconcile) : .failure(.adoptionNotRequired)
+        case .bound(network, adopted: false)?: return .failure(.adoptionNotRequired)
+        case nil: return .failure(.custodyMissing)
+        default: return .failure(.networkMismatch)
+        }
+      } catch let failure as IOSVaultFailure { return .failure(failure.custodyReadFailure) }
+      catch { return .failure(.unavailable) }
+    }
+  }
+
+  private func requireForm(_ expected: IOSVaultExpectationForm) -> Bool {
+    (try? IOSVaultStorage.withLock { try expectations.readForm() }) == expected
+  }
+
+  private static func status(_ status: OSStatus) -> IOSVaultFailure {
+    IOSVaultFailure.keychain(status).custodyReadFailure
+  }
+
+  /// One fresh protected read: the legacy record to adopt, or the committed
+  /// bound record whose proof precedes legacy retirement.
+  func adoptionRead(_ owner: IOSAdoptionOwner, context: LAContext, isCurrent: () -> Bool,
+                    beginRead: () -> Bool, endRead: () -> Void) -> Result<IOSVaultReadResult, IOSVaultFailure> {
+    let adopting = owner.path == .adopt
+    let identity: IOSVaultIdentity = adopting ? .legacy : .bound(network)
+    let form: IOSVaultExpectationForm = adopting ? .legacy : .bound(network, adopted: true)
+    return autoreleasepool {
+      guard beginRead() else { return .failure(.cancelled) }
+      let (status, object) = keychain.copy(IOSVaultQueries.retrieval(context: context, identity: identity))
+      endRead()
+      guard status == errSecSuccess else { return .failure(Self.status(status)) }
+      guard isCurrent() else { return .failure(.cancelled) }
+      guard requireForm(form) else { return .failure(.custodyCorrupt) }
+      guard let object, CFGetTypeID(object) == CFDataGetTypeID() else { return .failure(.custodyCorrupt) }
+      let value = unsafeBitCast(object, to: CFData.self)
+      guard CFDataGetLength(value) == IOSVaultQueries.payloadBytes,
+            let pointer = CFDataGetBytePtr(value) else { return .failure(.custodyCorrupt) }
+      switch seal_vault_validate(pointer, IOSVaultQueries.payloadBytes) {
+      case 0: break
+      case 1: return .failure(.custodyCorrupt)
+      default: return .failure(.native)
+      }
+      guard isCurrent() else { return .failure(.cancelled) }
+      let protected = UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes)
+      if !adopting {
+        switch sessions.networkStatus(protected) {
+        case 0: return .success(.adoptionVerified)
+        case 11: return .failure(.networkMismatch)
+        case 12: return .failure(.adoptionRequired)
+        default: return .failure(.custodyCorrupt)
+        }
+      }
+      switch owner.adopt(sessions, protected) {
+      case 0: return isCurrent() ? .success(.adoptionRead) : .failure(.cancelled)
+      case 11: return .failure(.networkMismatch)
+      case 5: return .failure(.expired)
+      case 2: return .failure(.cancelled)
+      default: return .failure(.native)
+      }
+    }
+  }
+
+  /// Removes a non-authoritative staged bound item. Only valid while the
+  /// marker is legacy and the legacy record was proven in this attempt.
+  private func removeStagedLocked() throws {
+    guard try expectations.readForm() == .legacy else { throw IOSVaultFailure.storage }
+    let context = LAContext()
+    context.interactionNotAllowed = true
+    context.touchIDAuthenticationAllowableReuseDuration = 0
+    defer { context.invalidate() }
+    let status = keychain.delete(IOSVaultQueries.removal(context: context, identity: .bound(network)))
+    guard status == errSecSuccess || status == errSecItemNotFound,
+          try !IOSVaultQueries.exists(keychain, .bound(network)) else { throw IOSVaultFailure.storage }
+  }
+
+  /// Adds the bound item beside the untouched legacy item. Not a commit point.
+  func stageAdoption(_ owner: IOSAdoptionOwner) -> Result<Void, IOSVaultFailure> {
+    IOSVaultStorage.withLock {
+      defer { owner.eraseRecord() }
+      do {
+        guard try expectations.readForm() == .legacy, try IOSVaultQueries.exists(keychain, .legacy)
+        else { return .failure(.storage) }
+        owner.markStaged(true)
+        try removeStagedLocked()
+        let status = owner.withRecord { bytes -> OSStatus in
+          guard let value = CFDataCreateWithBytesNoCopy(nil, bytes.baseAddress, bytes.count, kCFAllocatorNull)
+          else { return errSecAllocate }
+          let context = LAContext()
+          context.interactionNotAllowed = true
+          context.touchIDAuthenticationAllowableReuseDuration = 0
+          defer { context.invalidate() }
+          guard let query = IOSVaultQueries.addition(value, context: context, identity: .bound(network))
+          else { return errSecParam }
+          return keychain.add(query)
+        } ?? errSecParam
+        guard status == errSecSuccess else {
+          if (try? removeStagedLocked()) != nil { owner.markStaged(false) }
+          return .failure(.storage)
+        }
+        return .success(())
+      } catch { return .failure(.storage) }
+    }
+  }
+
+  /// Protected readback of the staged item with the same operation context.
+  /// Rust accepts only the exact computed record for this build network.
+  func verifyStaged(_ owner: IOSAdoptionOwner, context: LAContext, isCurrent: () -> Bool,
+                    beginRead: () -> Bool, endRead: () -> Void) -> Result<IOSVaultReadResult, IOSVaultFailure> {
+    autoreleasepool {
+      guard beginRead() else { return .failure(.cancelled) }
+      let (status, object) = keychain.copy(IOSVaultQueries.retrieval(context: context, identity: .bound(network)))
+      endRead()
+      guard status == errSecSuccess else {
+        let failure = Self.status(status)
+        return .failure([.cancelled, .denied].contains(failure) ? failure : .storage)
+      }
+      guard isCurrent() else { return .failure(.cancelled) }
+      guard requireForm(.legacy), let object, CFGetTypeID(object) == CFDataGetTypeID() else { return .failure(.storage) }
+      let value = unsafeBitCast(object, to: CFData.self)
+      guard CFDataGetLength(value) == IOSVaultQueries.payloadBytes, let pointer = CFDataGetBytePtr(value)
+      else { return .failure(.storage) }
+      let verified = owner.withHandle {
+        sessions.verifyAdoption($0, UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes))
+      }
+      switch verified {
+      case 0?: return isCurrent() ? .success(.adoptionVerified) : .failure(.cancelled)
+      case 5?: return .failure(.expired)
+      case 2?, nil: return .failure(.cancelled)
+      default: return .failure(.storage)
+      }
+    }
+  }
+
+  /// Commit point for adoption (marker swap), then legacy retirement. For a
+  /// reconciliation the bound record was just proven; only retirement runs.
+  func commitAdoption(_ owner: IOSAdoptionOwner) -> Result<IOSVaultReadResult, IOSVaultFailure> {
+    IOSVaultStorage.withLock {
+      switch owner.path {
+      case .adopt:
+        guard owner.staged, (try? expectations.readForm()) == .legacy,
+              (try? IOSVaultQueries.exists(keychain, .legacy)) == true,
+              (try? IOSVaultQueries.exists(keychain, .bound(network))) == true else { return .failure(.storage) }
+        do { try expectations.commitAdoption() }
+        catch IOSVaultFailure.adoptionUncertain {
+          owner.markStaged(false)
+          owner.markCommitted(.failure(.adoptionUncertain))
+          return .failure(.adoptionUncertain)
+        } catch { return .failure(.storage) }
+        owner.markStaged(false)
+      case .reconcile:
+        guard (try? expectations.readForm()) == .bound(network, adopted: true) else { return .failure(.storage) }
+      }
+      let outcome = retireLegacyLocked()
+      owner.markCommitted(outcome)
+      return outcome.map { .adopted }
+    }
+  }
+
+  private func retireLegacyLocked() -> Result<Void, IOSVaultFailure> {
+    guard (try? expectations.readForm()) == .bound(network, adopted: true) else { return .failure(.adoptionIncomplete) }
+    let context = LAContext()
+    context.interactionNotAllowed = true
+    context.touchIDAuthenticationAllowableReuseDuration = 0
+    defer { context.invalidate() }
+    let status = keychain.delete(IOSVaultQueries.removal(context: context, identity: .legacy))
+    guard status == errSecSuccess || status == errSecItemNotFound,
+          (try? IOSVaultQueries.exists(keychain, .legacy)) == false else { return .failure(.adoptionIncomplete) }
+    return .success(())
+  }
+
+  /// Precommit cleanup after cancellation or failure. Leaves the legacy
+  /// record untouched; an unconfirmed removal leaves a replaceable staged item.
+  func rollbackStaged(_ owner: IOSAdoptionOwner) {
+    owner.eraseRecord()
+    guard owner.staged, owner.committed == nil else { return }
+    IOSVaultStorage.withLock { if (try? removeStagedLocked()) != nil { owner.markStaged(false) } }
   }
 
   // The caller owns a fresh context, cancellation and the exact operation lifetime.
@@ -559,18 +1032,38 @@ private final class IOSVaultStore {
   ) -> Result<IOSVaultReadResult, IOSVaultFailure> {
     defer { context.invalidate() }
     guard isCurrent() else { return .failure(.cancelled) }
+    let phrase: Bool
+    if case .phrase = intent { phrase = true } else { phrase = false }
+    let form: IOSVaultExpectationForm
+    let identity: IOSVaultIdentity
     do {
-      guard try IOSVaultStorage.withLock({ try expectations.read() }) else { return .failure(.custodyMissing) }
+      let observed = try IOSVaultStorage.withLock { try expectations.readForm() }
+      guard let observed else { return .failure(.custodyMissing) }
+      form = observed
+      switch observed {
+      case .bound(network, let adopted):
+        identity = .bound(network)
+        // Committed adoption with legacy residue blocks normal use until the
+        // explicit adoption intent proves the bound record and retires it.
+        if adopted, !phrase, try IOSVaultStorage.withLock({ try IOSVaultQueries.exists(keychain, .legacy) }) {
+          return .failure(.adoptionIncomplete)
+        }
+      // Phrase viewing is network-neutral and may read the deployed record.
+      case .legacy where phrase && network == .mainnet: identity = .legacy
+      default:
+        _ = try IOSVaultExpectationBinding.present(observed, network: network)
+        return .failure(.networkMismatch)
+      }
     } catch let failure as IOSVaultFailure { return .failure(failure.custodyReadFailure) }
     catch { return .failure(.unavailable) }
     return autoreleasepool {
       guard beginRead() else { return .failure(.cancelled) }
-      let (status, object) = keychain.copy(IOSVaultQueries.retrieval(context: context))
+      let (status, object) = keychain.copy(IOSVaultQueries.retrieval(context: context, identity: identity))
       endRead()
       guard status == errSecSuccess else { return .failure(IOSVaultFailure.keychain(status).custodyReadFailure) }
       guard isCurrent() else { return .failure(.cancelled) }
       do {
-        guard try IOSVaultStorage.withLock({ try expectations.read() }) else { return .failure(.custodyCorrupt) }
+        guard try IOSVaultStorage.withLock({ try expectations.readForm() }) == form else { return .failure(.custodyCorrupt) }
       } catch let failure as IOSVaultFailure { return .failure(failure.custodyReadFailure) }
       catch { return .failure(.unavailable) }
       guard let object, CFGetTypeID(object) == CFDataGetTypeID() else {
@@ -587,6 +1080,17 @@ private final class IOSVaultStore {
       case 0: break
       case 1: return .failure(.custodyCorrupt)
       default: return .failure(.native)
+      }
+      // A valid record for another network is typed, never corrupt, and never
+      // reaches export, review, address or signing. Phrase viewing is neutral.
+      if !phrase {
+        switch sessions.networkStatus(UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes)) {
+        case 0: break
+        case 11: return .failure(.networkMismatch)
+        case 12: return .failure(.adoptionRequired)
+        case 1: return .failure(.custodyCorrupt)
+        default: return .failure(.native)
+        }
       }
       guard isCurrent() else { return .failure(.cancelled) }
       let result: SealNativeFinishResult
@@ -702,8 +1206,17 @@ final class IOSVaultLifetime {
   private let now: () -> TimeInterval
   private var cleanupPending = 0
   private var cleanupFault = false
+  private var adoptionUncertain = false
 
   init(now: @escaping () -> TimeInterval = IOSMonotonicClock.now) { self.now = now }
+
+  /// A storage commit whose outcome this process cannot establish blocks every
+  /// custody operation until a restart reclassifies the persistent marker.
+  func latchAdoptionUncertain() {
+    lock.lock()
+    adoptionUncertain = true
+    lock.unlock()
+  }
 
   var isBusy: Bool {
     lock.lock()
@@ -720,6 +1233,7 @@ final class IOSVaultLifetime {
   var admissionFailure: IOSVaultFailure? {
     lock.lock()
     defer { lock.unlock() }
+    if adoptionUncertain { return .adoptionUncertain }
     if cleanupFault { return .storage }
     if pending != nil || cleanupPending != 0 { return .busy }
     return active ? nil : .inactive
@@ -754,7 +1268,7 @@ final class IOSVaultLifetime {
   func reserve(deadline: TimeInterval = .infinity) -> Ticket? {
     lock.lock()
     defer { lock.unlock() }
-    guard active, pending == nil, cleanupPending == 0, !cleanupFault, now() < deadline else { return nil }
+    guard active, pending == nil, cleanupPending == 0, !cleanupFault, !adoptionUncertain, now() < deadline else { return nil }
     let ticket = Ticket(generation: generation, id: UUID(), deadline: deadline)
     pending = ticket
     authenticationHandoff = false
@@ -872,6 +1386,10 @@ private final class IOSVaultAnswers {
 }
 
 protocol IOSVaultNativeSessions {
+  func networkStatus(_ protected: UnsafeBufferPointer<UInt8>) -> UInt32
+  func beginAdoption() -> SealAdoptionBeginResult
+  func adopt(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32
+  func verifyAdoption(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> UInt32
   func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult
   func beginIndependentBatch(_ binding: SealNativeBatchBinding) -> SealNativeLeaseResult
   func beginPhrase() -> SealPhraseBeginResult
@@ -883,6 +1401,20 @@ protocol IOSVaultNativeSessions {
   func abortSigning(_ lease: SealNativeToken) -> UInt32
   func cancelHandle(_ handle: SealNativeToken) -> UInt32
   func reset() -> Bool
+}
+
+/// Direct adoption ABI for sessions that do not substitute it.
+extension IOSVaultNativeSessions {
+  func networkStatus(_ protected: UnsafeBufferPointer<UInt8>) -> UInt32 {
+    seal_vault_network_status(protected.baseAddress, protected.count)
+  }
+  func beginAdoption() -> SealAdoptionBeginResult { seal_vault_adoption_begin() }
+  func adopt(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
+    seal_vault_adopt_network(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
+  }
+  func verifyAdoption(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> UInt32 {
+    seal_vault_adoption_verify(handle, protected.baseAddress, protected.count)
+  }
 }
 
 private struct IOSDirectVaultSessions: IOSVaultNativeSessions {
@@ -975,6 +1507,7 @@ final class IOSVaultCoordinator {
     case create(SealNativeToken, IOSVaultAnswers)
     case read(IOSVaultReadIntent)
     case inspect
+    case adopt(IOSAdoptionOwner)
   }
 
   private final class Custody {
@@ -997,9 +1530,12 @@ final class IOSVaultCoordinator {
     enum ResponseStage { case raw, rendering, display }
     let ticket: IOSVaultLifetime.Ticket
     let intent: Intent
-    let context: LAContext?
+    /// Adoption creates its context only when native consent is redeemed.
+    var context: LAContext?
     let custody: Custody
     var completion: NativeCompletion?
+    var awaitConsent: ((IOSAdoptionConsent) -> Void)?
+    var consent: IOSAdoptionConsent?
     var timer: DispatchWorkItem?
     var ready: Result<IOSVaultReadResult, IOSVaultFailure>?
     var response: IOSVaultReadResult?
@@ -1043,6 +1579,8 @@ final class IOSVaultCoordinator {
   private var beforeReviewDelivery: (() -> Void)?
   private var beforeAddressDelivery: (() -> Void)?
   private var beforeScanTransferDrain: (() -> Void)?
+  var beforeAdoptionReadback: (() -> Void)?
+  var beforeAdoptionCommit: (() -> Void)?
 
   init(testKeychain: IOSVaultKeychain, testExpectations: IOSVaultExpectations,
        admission: IOSRustAdmission = IOSRustAdmission(),
@@ -1050,7 +1588,7 @@ final class IOSVaultCoordinator {
        now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
        sessions: IOSVaultNativeSessions? = nil, beforeCreateCommit: (() -> Void)? = nil,
        beforeReviewDelivery: (() -> Void)? = nil, beforeScanTransferDrain: (() -> Void)? = nil,
-       beforeAddressDelivery: (() -> Void)? = nil) {
+       beforeAddressDelivery: (() -> Void)? = nil, network: IOSVaultNetwork = .selected) {
     self.admission = admission
     self.storageGate = storageGate
     self.now = now
@@ -1061,7 +1599,8 @@ final class IOSVaultCoordinator {
     self.beforeReviewDelivery = beforeReviewDelivery
     self.beforeAddressDelivery = beforeAddressDelivery
     self.beforeScanTransferDrain = beforeScanTransferDrain
-    store = IOSVaultStore(testKeychain: testKeychain, sessions: nativeSessions, expectations: testExpectations)
+    store = IOSVaultStore(testKeychain: testKeychain, sessions: nativeSessions, expectations: testExpectations,
+                          network: network)
   }
   #endif
 
@@ -1275,6 +1814,156 @@ final class IOSVaultCoordinator {
       }
     }
     return true
+  }
+
+  /// Bounded adoption of the deployed testnet-encoded record by this mainnet
+  /// build, or reconciliation of a committed adoption with legacy residue.
+  /// Flutter supplies only an exact id. This reserves the exact owners and runs
+  /// a read-only metadata preflight, then hands one-use consent evidence to
+  /// `awaitConsent` for the native sheet. No protected read, Rust adoption or
+  /// storage mutation starts until `confirmAdoption` redeems that evidence; the
+  /// OS prompt then uses a fresh context. The target is always this build's
+  /// network.
+  func adoptNetwork(id: String, deadline: TimeInterval,
+                    awaitConsent: @escaping (IOSAdoptionConsent) -> Void,
+                    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
+    precondition(Thread.isMainThread)
+    if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
+    let currentTime = now()
+    guard deadline.isFinite, deadline > currentTime, deadline - currentTime <= 120 else {
+      completion(.failure(.expired)); return
+    }
+    let custody: Custody
+    do { custody = try captureCustody() }
+    catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }
+    var retained = false
+    defer { if !retained { custody.close(released: !hasCleanupFault) } }
+    let failure: IOSVaultFailure? = admission.transitionWithTicket { _ in
+      guard let ticket = lifetime.reserve(deadline: deadline) else { return .inactive }
+      var begin = sessions.beginAdoption()
+      defer { withUnsafeMutableBytes(of: &begin) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+      let nonzero = withUnsafeBytes(of: begin.handle) { $0.contains(where: { $0 != 0 }) }
+      guard begin.status == 0, nonzero else {
+        lifetime.cancel(ticket)
+        guard !nonzero, [UInt32(4), 7, 11].contains(begin.status) else { latchCleanupFault(custody); return .storage }
+        return begin.status == 4 ? .busy : begin.status == 11 ? .networkMismatch : .unavailable
+      }
+      let owner = IOSAdoptionOwner(id: id, handle: &begin.handle)
+      let operation = Operation(ticket: ticket, intent: .adopt(owner), custody: custody, context: nil) { result in
+        switch result {
+        case .success(.adopted): completion(.success(()))
+        case .failure(let failure): completion(.failure(failure))
+        case .success: self.latchCleanupFault(); completion(.failure(.storage))
+        }
+      }
+      operation.awaitConsent = awaitConsent
+      start(operation)
+      continueAdoption(operation, owner, after: nil)
+      retained = true
+      return nil
+    }
+    if let failure { completion(.failure(failure)) }
+  }
+
+  /// Native sheet final action only. Redeems the one-use evidence for the
+  /// current exact owner, then starts the fresh authenticated read. A stale or
+  /// foreign token has no effect on the current owner; an expired or inactive
+  /// one retires it.
+  @discardableResult
+  func confirmAdoption(_ consent: IOSAdoptionConsent) -> Bool {
+    precondition(Thread.isMainThread)
+    guard let operation, case .adopt(let owner) = operation.intent, operation.consent === consent else {
+      consent.revoke(); return false
+    }
+    operation.consent = nil
+    guard consent.redeem(owner: owner, ticket: operation.ticket, now: now()) else {
+      retire(operation, failure: lifetime.currentFailure(operation.ticket) ?? .expired); return false
+    }
+    guard operation.custody.isCurrent, lifetime.commitIfActive(operation.ticket, { true }) == true else {
+      retire(operation, failure: lifetime.currentFailure(operation.ticket) ?? .cancelled); return false
+    }
+    let context = LAContext()
+    context.touchIDAuthenticationAllowableReuseDuration = 0
+    // Reconciliation changes no network; its prompt does not claim one.
+    context.localizedReason = owner.path == .adopt ? "Authenticate to keep using this vault on Zcash Mainnet."
+      : "Authenticate to finish this vault's Zcash Mainnet update."
+    operation.context = context
+    continueAdoption(operation, owner, after: .adoptionConsented)
+    return true
+  }
+
+  /// Exact-id cancellation. Before the commit point it preserves the legacy
+  /// record; afterwards the original completion reports the committed outcome.
+  func cancelAdoption(id: String) -> Bool {
+    precondition(Thread.isMainThread)
+    guard let operation, case .adopt(let owner) = operation.intent, owner.id == id else { return false }
+    retire(operation, failure: .cancelled)
+    return true
+  }
+
+  /// Runs one adoption phase on the serial worker. Each storage step runs
+  /// inside the lifetime commit gate, so background is ordered before or after
+  /// it. Authentication runs outside every lock; between phases delivery waits
+  /// for the foreground exactly like other protected results.
+  private func continueAdoption(_ operation: Operation, _ owner: IOSAdoptionOwner, after phase: IOSVaultReadResult?) {
+    let ticket = operation.ticket, custody = operation.custody
+    // Only the read-only preflight runs before a redeemed consent creates the context.
+    let context = operation.context
+    guard (phase == nil) == (context == nil) else { retire(operation, failure: .storage); return }
+    let isCurrent = { self.lifetime.isCurrent(ticket) && custody.isCurrent }
+    let beginRead = { custody.isCurrent && self.lifetime.beginProtectedRead(ticket) }
+    let endRead = { self.lifetime.endProtectedRead(ticket) }
+    let commit: (() -> Result<IOSVaultReadResult, IOSVaultFailure>) -> Result<IOSVaultReadResult, IOSVaultFailure> = { body in
+      self.lifetime.commitIfActive(ticket) { custody.isCurrent ? body() : .failure(.cancelled) }
+        ?? .failure(self.lifetime.currentFailure(ticket) ?? .cancelled)
+    }
+    worker.async {
+      var result: Result<IOSVaultReadResult, IOSVaultFailure>
+      switch phase {
+      case nil:
+        // Metadata only: marker form and attribute presence select disclosure.
+        switch self.store.adoptionPreflight() {
+        case .failure(let failure): result = .failure(failure)
+        case .success(let path):
+          owner.select(path)
+          result = isCurrent() ? .success(.adoptionPrepared) : .failure(.cancelled)
+        }
+      case .adoptionConsented?:
+        // The held storage owner excludes other mutation; a changed form still
+        // fails closed rather than reading under a disclosure the user did not see.
+        guard let context else { result = .failure(.storage); break }
+        switch self.store.adoptionPreflight() {
+        case .failure(let failure): result = .failure(failure)
+        case .success(let path) where path == owner.path:
+          result = isCurrent() ? self.store.adoptionRead(owner, context: context, isCurrent: isCurrent,
+                                                         beginRead: beginRead, endRead: endRead) : .failure(.cancelled)
+        case .success: result = .failure(.storage)
+        }
+      case .adoptionRead?:
+        guard let context else { result = .failure(.storage); break }
+        result = commit { self.store.stageAdoption(owner).map { .adoptionRead } }
+        if case .success = result {
+          #if DEBUG
+          self.beforeAdoptionReadback?()
+          #endif
+          result = self.store.verifyStaged(owner, context: context, isCurrent: isCurrent,
+                                           beginRead: beginRead, endRead: endRead)
+        }
+      case .adoptionVerified?:
+        #if DEBUG
+        self.beforeAdoptionCommit?()
+        #endif
+        result = commit { self.store.commitAdoption(owner) }
+      default: result = .failure(.storage)
+      }
+      if case .failure = result { self.store.rollbackStaged(owner) }
+      DispatchQueue.main.async {
+        if case .failure(.adoptionUncertain) = result { self.lifetime.latchAdoptionUncertain() }
+        guard self.operation === operation else { return }
+        operation.ready = result
+        self.deliver(operation, result)
+      }
+    }
   }
 
   func finishSigning(binding: SealNativeBinding, deadline: TimeInterval,
@@ -1607,6 +2296,24 @@ final class IOSVaultCoordinator {
     case .failure(let failure):
       if case .read(.phrase) = operation.intent, failure == .storage { latchCleanupFault() }
       retire(operation, failure: failure)
+    case .success(.adoptionPrepared):
+      // Hand one-use evidence to the native sheet only while active and current.
+      guard case .adopt(let owner) = operation.intent, operation.consent == nil,
+            let awaitConsent = operation.awaitConsent else { retire(operation, failure: .storage); return }
+      operation.ready = nil
+      operation.awaitConsent = nil
+      let consent = IOSAdoptionConsent(owner: owner, disclosure: owner.path == .adopt ? .useOnMainnet : .finishUpdate,
+                                       ticket: operation.ticket)
+      operation.consent = consent
+      awaitConsent(consent)
+    case .success(.adoptionConsented):
+      retire(operation, failure: .storage)
+    case .success(.adoptionRead), .success(.adoptionVerified):
+      guard case .adopt(let owner) = operation.intent, case .success(let phase) = result else {
+        retire(operation, failure: .storage); return
+      }
+      operation.ready = nil
+      continueAdoption(operation, owner, after: phase)
     case .success(let response):
       operation.ready = nil
       operation.context?.invalidate()
@@ -1615,6 +2322,26 @@ final class IOSVaultCoordinator {
       let releaseImmediately: Bool
       switch response {
       case .created, .inventory: releaseImmediately = true
+      case .adopted:
+        guard case .adopt(let owner) = operation.intent else {
+          operation.completion = callback
+          latchCleanupFault(); retire(operation, failure: .storage); return
+        }
+        // The exact Rust owner is retired before custody admission reopens.
+        self.operation = nil
+        operation.timer?.cancel()
+        lifetime.beginCleanup(operation.ticket)
+        let released = admission.transition { owner.cancel(sessions) }
+        worker.async {
+          owner.eraseRecord()
+          DispatchQueue.main.async {
+            self.lifetime.finishCleanup(released: released)
+            operation.custody.close(released: released && !self.hasCleanupFault)
+            self.notifyCleanupWaiters()
+            callback?(released ? .success(.adopted) : .failure(.storage))
+          }
+        }
+        return
       default: releaseImmediately = false
       }
       if releaseImmediately {
@@ -1636,6 +2363,9 @@ final class IOSVaultCoordinator {
     self.operation = nil
     operation.timer?.cancel()
     operation.context?.invalidate()
+    operation.consent?.revoke()
+    operation.consent = nil
+    operation.awaitConsent = nil
     if case .read(.phrase(let owner)) = operation.intent {
       retiringPhraseId = owner.id
       owner.conceal(failure ?? .cancelled)
@@ -1647,6 +2377,16 @@ final class IOSVaultCoordinator {
     let released = admission.transition { releaseNative(operation.intent) }
     let callback = operation.completion
     operation.completion = nil
+    // After the commit point cancellation cannot undo adoption: report the
+    // committed outcome instead of a cancellation.
+    var failure = failure
+    var committedAdoption = false
+    if case .adopt(let owner) = operation.intent, let outcome = owner.committed {
+      switch outcome {
+      case .success: committedAdoption = true; failure = nil
+      case .failure(let committed): failure = committed
+      }
+    }
     // Never wait for the C-ABI confirmation lock on the lifecycle/main thread.
     // The serial worker erases borrowed answers after in-flight derivation.
     worker.async {
@@ -1654,6 +2394,7 @@ final class IOSVaultCoordinator {
       if case .read(.sign(let lease)) = operation.intent { lease.close() }
       if case .read(.addressVerify(let input)) = operation.intent { input.close() }
       if case .read(.phrase(let owner)) = operation.intent { owner.close() }
+      if case .adopt(let owner) = operation.intent { self.store.rollbackStaged(owner) }
       let exactReleased: Bool
       if case .read(.reviewScan(let owner, _)) = operation.intent { exactReleased = owner.close() }
       else { exactReleased = true }
@@ -1663,7 +2404,8 @@ final class IOSVaultCoordinator {
         operation.custody.close(released: verifiedRelease && !self.hasCleanupFault)
         if case .read(.phrase(let owner)) = operation.intent, self.retiringPhraseId == owner.id { self.retiringPhraseId = nil }
         self.notifyCleanupWaiters()
-        if let failure { callback?(.failure(self.hasCleanupFault ? .storage : failure)) }
+        if committedAdoption { callback?(self.hasCleanupFault ? .failure(.storage) : .success(.adopted)) }
+        else if let failure { callback?(.failure(self.hasCleanupFault ? .storage : failure)) }
       }
     }
   }
@@ -1682,6 +2424,7 @@ final class IOSVaultCoordinator {
     case .read(.reviewScan): return true
     case .read(.addressVerify(let input)):
       return input.withToken { [UInt32(0), 2, 5].contains(sessions.cancelHandle($0)) } ?? false
+    case .adopt(let owner): return owner.cancel(sessions)
     }
     // One verified reset releases both the exact custody operation and any
     // generic review/scan state, including an export with no signing lease.
@@ -1694,7 +2437,9 @@ final class IOSVaultCoordinator {
       case .failure(let failure): completion(.failure(failure))
       case .success(.created): completion(.success(nil))
       case .success(.display(let buffer)): completion(.success(buffer))
-      case .success(.reviewScan), .success(.address), .success(.phrase), .success(.inventory):
+      case .success(.reviewScan), .success(.address), .success(.phrase), .success(.inventory),
+           .success(.adopted), .success(.adoptionPrepared), .success(.adoptionConsented),
+           .success(.adoptionRead), .success(.adoptionVerified):
         self.latchCleanupFault()
         completion(.failure(.storage))
       }

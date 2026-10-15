@@ -164,8 +164,8 @@ private final class InventoryKeychain: IOSVaultKeychain {
 private func protectedInventoryAttributes() -> CFDictionary {
   let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .userPresence, nil)!
   return [
-    kSecAttrService as String: "com.chainapsis.seal.vault.v1",
-    kSecAttrAccount as String: "bip39-english-24-testnet-0",
+    kSecAttrService as String: IOSVaultIdentity.bound(.selected).service,
+    kSecAttrAccount as String: IOSVaultIdentity.bound(.selected).account,
     kSecAttrSynchronizable as String: false,
     kSecAttrAccessible as String: kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
     kSecAttrAccessControl as String: access,
@@ -2214,7 +2214,10 @@ final class VaultTests: XCTestCase {
     let metadata = keychain.additionMetadata[0]
     XCTAssertEqual(metadata[kSecAttrSynchronizable as String] as? Bool, false)
     XCTAssertEqual(metadata[kSecUseDataProtectionKeychain as String] as? Bool, true)
-    XCTAssertEqual(metadata[kSecAttrService as String] as? String, "com.chainapsis.seal.vault.v1")
+    // Fresh custody uses only the identity bound to the build network.
+    XCTAssertEqual(metadata[kSecAttrService as String] as? String, "com.chainapsis.seal.vault.v2")
+    XCTAssertEqual(metadata[kSecAttrAccount as String] as? String,
+                   "bip39-english-24-\(IOSVaultNetwork.selected.label)-0")
     XCTAssertNotNil(metadata[kSecAttrAccessControl as String])
     XCTAssertEqual(metadata[kSecAttrGeneric as String] as? Data, IOSVaultQueries.policyMarker)
     XCTAssertTrue(keychain.creationPolicies[0].noninteractive)
@@ -2262,8 +2265,8 @@ final class VaultTests: XCTestCase {
     let keychain = InventoryKeychain()
     let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .userPresence, nil)!
     let attributes: [String: Any] = [
-      kSecAttrService as String: "com.chainapsis.seal.vault.v1",
-      kSecAttrAccount as String: "bip39-english-24-testnet-0",
+      kSecAttrService as String: IOSVaultIdentity.bound(.selected).service,
+      kSecAttrAccount as String: IOSVaultIdentity.bound(.selected).account,
       kSecAttrSynchronizable as String: false,
       kSecAttrAccessible as String: kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
       kSecAttrAccessControl as String: access,
@@ -2333,7 +2336,8 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(observed.state, expected)
       XCTAssertEqual(observed.issue, issue)
     }
-    XCTAssertEqual(keychain.copies, 8)
+    // An empty result also proves the legacy identity is absent.
+    XCTAssertEqual(keychain.copies, 9)
     XCTAssertEqual(Set(IOSVaultInventory.empty.wire.keys), ["version", "state"])
   }
 
@@ -2519,14 +2523,23 @@ final class VaultTests: XCTestCase {
   }
 
   func testExpectationCodecRejectsEveryExpandedOrAlteredField() throws {
-    let bytes = IOSVaultExpectationCodec.encode()
-    XCTAssertEqual(bytes.count, 16)
-    XCTAssertNoThrow(try IOSVaultExpectationCodec.validate(bytes))
-    for index in bytes.indices {
-      var altered = bytes
-      altered[index] ^= 1
-      XCTAssertThrowsError(try IOSVaultExpectationCodec.validate(altered)) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
+    for network in [IOSVaultNetwork.mainnet, .testnet] {
+      let bytes = IOSVaultExpectationCodec.encode(network)
+      XCTAssertEqual(bytes, Data([83, 69, 65, 76, 69, 88, 80, 0, 0, 2, 3, UInt8(network.rawValue), 0, 0, 0, 0]))
+      XCTAssertEqual(try IOSVaultExpectationCodec.decode(bytes), .bound(network, adopted: false))
+      for index in bytes.indices {
+        var altered = bytes
+        altered[index] ^= 1
+        // The origin byte is the only field with a second valid value.
+        if index == 12 {
+          XCTAssertEqual(try IOSVaultExpectationCodec.decode(altered), .bound(network, adopted: true))
+        } else {
+          XCTAssertThrowsError(try IOSVaultExpectationCodec.validate(altered)) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
+        }
+      }
     }
+    XCTAssertEqual(IOSVaultExpectationCodec.legacy, Data([83, 69, 65, 76, 69, 88, 80, 0, 0, 1, 3, 0, 0, 0, 0, 0]))
+    XCTAssertEqual(try IOSVaultExpectationCodec.decode(IOSVaultExpectationCodec.legacy), .legacy)
     for length in [0, 15, 17, 32] {
       XCTAssertThrowsError(try IOSVaultExpectationCodec.validate(Data(repeating: 0, count: length)))
     }
@@ -2535,7 +2548,7 @@ final class VaultTests: XCTestCase {
   func testProductionFileExpectationNeverSubstitutesMissingSystemProtection() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     defer { try? FileManager.default.removeItem(at: root) }
-    let marker = IOSFileVaultExpectations(directory: root.appendingPathComponent("vault", isDirectory: true))
+    let marker = IOSFileVaultExpectations(directory: root.appendingPathComponent("vault", isDirectory: true), network: .selected)
     do {
       try marker.commitNew()
       XCTAssertTrue(try marker.read())
@@ -2565,7 +2578,7 @@ final class VaultTests: XCTestCase {
     let bytes = try Data(contentsOf: path)
     let modified = try FileManager.default.attributesOfItem(atPath: path.path)[.modificationDate] as! Date
     XCTAssertTrue(try IOSFileVaultExpectations(testDirectory: directory, testProtection: protection).read())
-    XCTAssertEqual(try Data(contentsOf: path), IOSVaultExpectationCodec.encode())
+    XCTAssertEqual(try Data(contentsOf: path), IOSVaultExpectationCodec.encode(.selected))
     XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: path.path)[.modificationDate] as? Date, modified)
     XCTAssertThrowsError(try marker.commitNew())
     XCTAssertEqual(try Data(contentsOf: path), bytes)
@@ -4495,6 +4508,922 @@ final class VaultTests: XCTestCase {
 
   private func onMain(_ action: () -> Void) {
     if Thread.isMainThread { action() } else { DispatchQueue.main.sync(execute: action) }
+  }
+}
+
+// Public synthetic BIP39 entropy-zero records. The testnet record is the
+// deployed legacy shape; the mainnet record is its exact adoption output.
+private enum NetworkAdoptionFixture {
+  static let legacyRecord = bytes("565a4f464656310000010200000000010000000000000000000000000000000000000000000000000000000000000000275e8f875703f3e575376f44233cff14d7feb0e4f9ec18838b0587a2c4129d44")
+  static let adoptedRecord = bytes("565a4f4646563100000101000000000100000000000000000000000000000000000000000000000000000000000000000213d2bcd0895a303067930e5bda1fe79057b95da0b42fff7adefdd915ca44df")
+  static let id = String(repeating: "a", count: 64)
+  static let reason = "Authenticate to keep using this vault on Zcash Mainnet."
+  static let reconcileReason = "Authenticate to finish this vault's Zcash Mainnet update."
+
+  static func bytes(_ hex: String) -> Data {
+    Data(stride(from: 0, to: hex.count, by: 2).map { index -> UInt8 in
+      let start = hex.index(hex.startIndex, offsetBy: index)
+      return UInt8(hex[start..<hex.index(start, offsetBy: 2)], radix: 16)!
+    })
+  }
+
+  static func attributes(_ identity: IOSVaultIdentity) -> [String: Any] {
+    var values = IOSVaultQueries.addition(Data([0]) as CFData, context: LAContext(), identity: identity)! as! [String: Any]
+    values.removeValue(forKey: kSecValueData as String)
+    values.removeValue(forKey: kSecUseAuthenticationContext as String)
+    values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
+    return values
+  }
+
+  /// A protected, backup-excluded real marker file with exact bytes.
+  static func writeMarker(_ bytes: Data, in directory: URL, protection: SyntheticVaultFileProtection) throws {
+    let excluded: URLResourceValues = { var values = URLResourceValues(); values.isExcludedFromBackup = true; return values }()
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                            attributes: [.posixPermissions: 0o700])
+    try protection.apply(directory)
+    var folder = directory; try folder.setResourceValues(excluded)
+    let path = directory.appendingPathComponent("vault.expected")
+    XCTAssertTrue(FileManager.default.createFile(atPath: path.path, contents: bytes, attributes: [.posixPermissions: 0o600]))
+    try protection.apply(path)
+    var file = path; try file.setResourceValues(excluded)
+  }
+}
+
+/// Test-only Keychain keyed by service and account. No OS authentication is
+/// modelled; reads record the exact context and reason only.
+private final class NetworkVaultKeychain: IOSVaultKeychain {
+  private struct Item { var data: Data; var attributes: [String: Any] }
+  private let lock = NSLock()
+  private var items: [String: Item] = [:]
+  private(set) var events: [String] = []
+  private(set) var reads: [(identity: String, context: LAContext, reason: String)] = []
+  var readStatus: [String: OSStatus] = [:]
+  var deleteStatus: [String: OSStatus] = [:]
+  var addStatus: OSStatus?
+  var onRead: ((String) -> Void)?
+
+  static func key(_ identity: IOSVaultIdentity) -> String { "\(identity.service)|\(identity.account)" }
+  private static func key(_ values: [String: Any]) -> String {
+    "\(values[kSecAttrService as String] as! String)|\(values[kSecAttrAccount as String] as! String)"
+  }
+
+  func seed(_ identity: IOSVaultIdentity, _ data: Data) {
+    lock.lock(); defer { lock.unlock() }
+    items[Self.key(identity)] = Item(data: data, attributes: NetworkAdoptionFixture.attributes(identity))
+  }
+  func data(_ identity: IOSVaultIdentity) -> Data? {
+    lock.lock(); defer { lock.unlock() }
+    return items[Self.key(identity)]?.data
+  }
+  func attributes(_ identity: IOSVaultIdentity) -> [String: Any]? {
+    lock.lock(); defer { lock.unlock() }
+    return items[Self.key(identity)]?.attributes
+  }
+  var identities: Set<String> { lock.lock(); defer { lock.unlock() }; return Set(items.keys) }
+
+  func add(_ query: CFDictionary) -> OSStatus {
+    var values = query as! [String: Any]
+    let context = values.removeValue(forKey: kSecUseAuthenticationContext as String) as! LAContext
+    XCTAssertTrue(context.interactionNotAllowed)
+    XCTAssertEqual(context.touchIDAuthenticationAllowableReuseDuration, 0)
+    let key = Self.key(values)
+    lock.lock(); defer { lock.unlock() }
+    events.append("add:\(key)")
+    if let addStatus { return addStatus }
+    guard items[key] == nil else { return errSecDuplicateItem }
+    let value = values.removeValue(forKey: kSecValueData as String) as! CFData
+    values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
+    items[key] = Item(data: Data(bytes: CFDataGetBytePtr(value)!, count: CFDataGetLength(value)), attributes: values)
+    return errSecSuccess
+  }
+
+  func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
+    let values = query as! [String: Any]
+    let context = values[kSecUseAuthenticationContext as String] as! LAContext
+    let key = Self.key(values)
+    guard values[kSecReturnData as String] as? Bool == true else {
+      XCTAssertNil(values[kSecReturnData as String])
+      lock.lock(); defer { lock.unlock() }
+      return items[key].map { (errSecSuccess, $0.attributes as CFDictionary) } ?? (errSecItemNotFound, nil)
+    }
+    XCTAssertFalse(context.interactionNotAllowed)
+    lock.lock()
+    events.append("read:\(key)")
+    reads.append((key, context, context.localizedReason))
+    let status = readStatus[key]
+    let item = items[key]
+    let hook = onRead
+    lock.unlock()
+    hook?(key)
+    if let status { return (status, nil) }
+    return item.map { (errSecSuccess, $0.data as CFData) } ?? (errSecItemNotFound, nil)
+  }
+
+  func delete(_ query: CFDictionary) -> OSStatus {
+    let values = query as! [String: Any]
+    XCTAssertNil(values[kSecValueData as String])
+    let key = Self.key(values)
+    lock.lock(); defer { lock.unlock() }
+    events.append("delete:\(key)")
+    if let status = deleteStatus[key] { return status }
+    return items.removeValue(forKey: key) == nil ? errSecItemNotFound : errSecSuccess
+  }
+}
+
+/// Simulates the mainnet adoption ABI over the test-linked library. Every
+/// other native call, including phrase derivation and integrity, is real.
+private final class AdoptionVaultSessions: IOSVaultNativeSessions {
+  private let lock = NSLock()
+  private let token: SealNativeToken = {
+    var value = SealNativeToken()
+    withUnsafeMutableBytes(of: &value.bytes) { _ = $0.initializeMemory(as: UInt8.self, repeating: 0x5a) }
+    return value
+  }()
+  private var active = false
+  var beginStatus: UInt32?
+  var adoptStatus: UInt32?
+  var verifyStatus: UInt32?
+  var adoptedRecord = NetworkAdoptionFixture.adoptedRecord
+  private(set) var begins = 0, adoptions = 0, verifications = 0, retirements = 0
+  var isActive: Bool { lock.lock(); defer { lock.unlock() }; return active }
+
+  private func exact(_ handle: SealNativeToken) -> Bool {
+    withUnsafeBytes(of: handle.bytes) { a in withUnsafeBytes(of: token.bytes) { a.elementsEqual($0) } }
+  }
+  func beginAdoption() -> SealAdoptionBeginResult {
+    lock.lock(); defer { lock.unlock() }
+    begins += 1
+    if let beginStatus { return SealAdoptionBeginResult(status: beginStatus, handle: SealNativeToken()) }
+    guard !active else { return SealAdoptionBeginResult(status: 4, handle: SealNativeToken()) }
+    active = true
+    return SealAdoptionBeginResult(status: 0, handle: token)
+  }
+  func adopt(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
+    lock.lock(); defer { lock.unlock() }
+    adoptions += 1
+    output.initialize(repeating: 0)
+    guard active, exact(handle) else { return 2 }
+    if let adoptStatus { active = false; return adoptStatus }
+    guard Data(buffer: protected) == NetworkAdoptionFixture.legacyRecord else { active = false; return 11 }
+    _ = adoptedRecord.copyBytes(to: output)
+    return 0
+  }
+  func verifyAdoption(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> UInt32 {
+    lock.lock(); defer { lock.unlock() }
+    verifications += 1
+    guard active, exact(handle) else { return 2 }
+    if let verifyStatus { active = false; return verifyStatus }
+    guard Data(buffer: protected) == adoptedRecord else { active = false; return 3 }
+    return 0
+  }
+  /// The mainnet library's typing for these two public records.
+  func networkStatus(_ protected: UnsafeBufferPointer<UInt8>) -> UInt32 {
+    switch Data(buffer: protected) {
+    case NetworkAdoptionFixture.adoptedRecord: return 0
+    case NetworkAdoptionFixture.legacyRecord: return 12
+    default: return seal_vault_network_status(protected.baseAddress, protected.count)
+    }
+  }
+  func cancelHandle(_ handle: SealNativeToken) -> UInt32 {
+    lock.lock()
+    if exact(handle) {
+      defer { lock.unlock() }
+      retirements += 1
+      let released = active
+      active = false
+      return released ? 0 : 2
+    }
+    lock.unlock()
+    return seal_native_cancel_handle(handle)
+  }
+  func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult { seal_native_begin(binding) }
+  func beginIndependentBatch(_ binding: SealNativeBatchBinding) -> SealNativeLeaseResult {
+    seal_native_begin_independent_batch(binding)
+  }
+  func beginPhrase() -> SealPhraseBeginResult { seal_phrase_reveal_begin() }
+  func beginReviewScan(_ profile: IOSVaultReviewProfile, _ protected: UnsafeBufferPointer<UInt8>) -> SealVaultScanResult {
+    seal_vault_begin_review_scan(protected.baseAddress, protected.count)
+  }
+  func revealPhrase(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
+    seal_vault_reveal_phrase(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
+  }
+  func finish(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
+    seal_native_finish(lease, protected.baseAddress, protected.count)
+  }
+  func renderResponse(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
+    seal_native_render_response(lease, response.baseAddress, response.count)
+  }
+  func abortDraft(_ token: SealNativeToken) -> UInt32 { seal_vault_abort(token) }
+  func abortSigning(_ lease: SealNativeToken) -> UInt32 { seal_native_abort(lease, 1) }
+  func reset() -> Bool { IOSNativeOwner.reset() }
+}
+
+/// Network custody binding and the bounded adoption of the deployed record.
+/// Simulator/host results are not OS authentication or physical evidence.
+extension VaultTests {
+  private struct AdoptionHarness {
+    let root: URL
+    let directory: URL
+    let protection = SyntheticVaultFileProtection()
+    let keychain = NetworkVaultKeychain()
+    let sessions = AdoptionVaultSessions()
+    let marker: IOSFileVaultExpectations
+    let network: IOSVaultNetwork
+
+    init(network: IOSVaultNetwork = .mainnet, legacy: Bool = true) throws {
+      root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      directory = root.appendingPathComponent("vault", isDirectory: true)
+      self.network = network
+      marker = IOSFileVaultExpectations(testDirectory: directory, testProtection: protection, network: network)
+      if legacy {
+        try NetworkAdoptionFixture.writeMarker(IOSVaultExpectationCodec.legacy, in: directory, protection: protection)
+        keychain.seed(.legacy, NetworkAdoptionFixture.legacyRecord)
+      }
+    }
+
+    func coordinator(now: @escaping () -> TimeInterval = IOSMonotonicClock.now) -> IOSVaultCoordinator {
+      IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker, now: now, sessions: sessions, network: network)
+    }
+    func markerBytes() throws -> Data { try Data(contentsOf: directory.appendingPathComponent("vault.expected")) }
+    func inventory() -> IOSVaultInventoryObservation {
+      IOSVaultInventory.observe(keychain: keychain, expectations: marker, network: network)
+    }
+    /// The original contract is intact: exact legacy marker and record, no
+    /// bound item and no adoption owner.
+    func requireLegacyPreserved(file: StaticString = #filePath, line: UInt = #line) throws {
+      XCTAssertEqual(try markerBytes(), IOSVaultExpectationCodec.legacy, file: file, line: line)
+      XCTAssertEqual(keychain.data(.legacy), NetworkAdoptionFixture.legacyRecord, file: file, line: line)
+      XCTAssertNil(keychain.data(.bound(.mainnet)), file: file, line: line)
+      XCTAssertEqual(inventory().state, .adoptionRequired, file: file, line: line)
+      XCTAssertFalse(sessions.isActive, file: file, line: line)
+    }
+    func cleanup() { try? FileManager.default.removeItem(at: root) }
+  }
+
+  /// Drives one intent through the native consent step the sheet would take.
+  /// With a harness, it proves no protected read, Rust adoption or storage
+  /// event happened before that consent and that the evidence is one-use.
+  @discardableResult
+  private func adopt(_ coordinator: IOSVaultCoordinator, id: String = NetworkAdoptionFixture.id,
+                     expected: IOSVaultFailure? = nil, disclosure: IOSAdoptionDisclosure? = nil,
+                     harness: AdoptionHarness? = nil) -> Bool {
+    let done = expectation(description: "adoption terminal reply")
+    var adopted = false
+    let reads = harness?.keychain.reads.count, events = harness?.keychain.events.count
+    let adoptions = harness?.sessions.adoptions
+    onMain {
+      coordinator.adoptNetwork(id: id, deadline: IOSMonotonicClock.now() + 120, awaitConsent: { consent in
+        if let harness {
+          XCTAssertEqual(harness.keychain.reads.count, reads)
+          XCTAssertEqual(harness.keychain.events.count, events)
+          XCTAssertEqual(harness.sessions.adoptions, adoptions)
+          XCTAssertTrue(harness.sessions.isActive)
+        }
+        if let disclosure { XCTAssertEqual(consent.disclosure, disclosure) }
+        XCTAssertEqual(consent.id, id)
+        XCTAssertTrue(consent.isIssued)
+        XCTAssertTrue(coordinator.confirmAdoption(consent))
+        XCTAssertFalse(consent.isIssued)
+        XCTAssertFalse(coordinator.confirmAdoption(consent))
+      }) { result in
+        XCTAssertEqual(result.failure, expected)
+        if case .success = result { adopted = true }
+        done.fulfill()
+      }
+    }
+    wait(for: [done], timeout: 8)
+    return adopted
+  }
+
+  func testMainnetInventoryRecognisesOnlyTheExactDeployedRecordAndNeverReportsEmpty() throws {
+    let h = try AdoptionHarness()
+    defer { h.cleanup() }
+    let required = h.inventory()
+    XCTAssertEqual(required.state, .adoptionRequired)
+    XCTAssertNil(required.issue)
+    XCTAssertEqual(required.wire["state"] as? String, "adoptionRequired")
+    XCTAssertEqual(required.wire["profile"] as? String, "ios-keychain-user-presence")
+    // A staged item from an interrupted attempt is not authoritative.
+    h.keychain.seed(.bound(.mainnet), Data(repeating: 7, count: 80))
+    XCTAssertEqual(h.inventory().state, .adoptionRequired)
+    // The testnet build cannot adopt the unbound record and never sees it empty.
+    let testnet = IOSFileVaultExpectations(testDirectory: h.directory, testProtection: h.protection, network: .testnet)
+    let foreign = IOSVaultInventory.observe(keychain: h.keychain, expectations: testnet, network: .testnet)
+    XCTAssertEqual(foreign.state, .networkMismatch)
+    XCTAssertEqual(foreign.issue, .legacyNotAdoptable)
+    XCTAssertThrowsError(try testnet.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .networkMismatch) }
+    XCTAssertThrowsError(try h.marker.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .adoptionRequired) }
+    // Any altered legacy attribute is inconsistent, not adoptable.
+    var altered = NetworkAdoptionFixture.attributes(.legacy)
+    altered[kSecAttrGeneric as String] = IOSVaultIdentity.bound(.mainnet).marker
+    let keychain = InventoryKeychain()
+    keychain.result = altered as CFDictionary
+    let inconsistent = IOSVaultInventory.observe(keychain: keychain, expectations: h.marker, network: .mainnet)
+    XCTAssertEqual(inconsistent.state, .inconsistent)
+    XCTAssertEqual(inconsistent.issue, .policyMismatch)
+    // A legacy marker without its item is missing custody.
+    let empty = NetworkVaultKeychain()
+    XCTAssertEqual(IOSVaultInventory.observe(keychain: empty, expectations: h.marker, network: .mainnet).state, .missing)
+    // An unmarked legacy item is inconsistent on either build.
+    let unmarked = NetworkVaultKeychain()
+    unmarked.seed(.legacy, NetworkAdoptionFixture.legacyRecord)
+    for network in [IOSVaultNetwork.mainnet, .testnet] {
+      XCTAssertEqual(IOSVaultInventory.observe(keychain: unmarked, expectations: SyntheticVaultExpectations(),
+                                               network: network).state, .inconsistent)
+    }
+  }
+
+  func testBoundCustodyForAnotherNetworkIsATypedMismatch() throws {
+    let h = try AdoptionHarness(network: .testnet, legacy: false)
+    defer { h.cleanup() }
+    try NetworkAdoptionFixture.writeMarker(IOSVaultExpectationCodec.encode(.mainnet), in: h.directory, protection: h.protection)
+    h.keychain.seed(.bound(.mainnet), NetworkAdoptionFixture.adoptedRecord)
+    let observed = h.inventory()
+    XCTAssertEqual(observed.state, .networkMismatch)
+    XCTAssertEqual(observed.issue, .foreignNetwork)
+    let coordinator = h.coordinator()
+    onMain { coordinator.didBecomeActive() }
+    XCTAssertNil(export(coordinator, expected: .networkMismatch))
+    XCTAssertTrue(h.keychain.reads.isEmpty)
+    XCTAssertEqual(h.keychain.data(.bound(.mainnet)), NetworkAdoptionFixture.adoptedRecord)
+  }
+
+  func testLegacyRecordBlocksNormalUseBeforeAuthenticationButPhraseStaysNeutral() throws {
+    let h = try AdoptionHarness()
+    defer { h.cleanup() }
+    let coordinator = h.coordinator()
+    onMain { coordinator.didBecomeActive() }
+    XCTAssertNil(export(coordinator, expected: .adoptionRequired))
+    create(coordinator, expected: .alreadyExists)
+    XCTAssertTrue(h.keychain.reads.isEmpty)
+    let words = try XCTUnwrap(revealPhrase(coordinator))
+    for position in 0..<24 { XCTAssertEqual(words.wordIndex(at: position), position == 23 ? 102 : 0) }
+    closePhrase(coordinator)
+    XCTAssertEqual(h.keychain.reads.map(\.identity), [NetworkVaultKeychain.key(.legacy)])
+    try h.requireLegacyPreserved()
+    XCTAssertEqual(h.sessions.begins, 0)
+  }
+
+  func testValidRecordForAnotherNetworkAtTheBoundIdentityIsTypedNotCorrupt() throws {
+    try XCTSkipUnless(IOSVaultNetwork.selected == .testnet, "Uses the testnet-linked library's typing.")
+    let keychain = SyntheticVaultKeychain(), marker = SyntheticVaultExpectations()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker, sessions: FaultVaultSessions())
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    keychain.replaceSyntheticRecord(NetworkAdoptionFixture.adoptedRecord)
+    XCTAssertNil(export(coordinator, expected: .networkMismatch))
+    XCTAssertTrue(marker.present)
+    XCTAssertNotNil(revealPhrase(coordinator))
+    closePhrase(coordinator)
+  }
+
+  func testAdoptionCommitsTheVerifiedBoundRecordThenRetiresLegacyCustody() throws {
+    let h = try AdoptionHarness()
+    defer { h.cleanup() }
+    let coordinator = h.coordinator()
+    onMain { coordinator.didBecomeActive() }
+    XCTAssertTrue(adopt(coordinator, disclosure: .useOnMainnet, harness: h))
+    // Persistent state: one bound mainnet item with the exact adopted record.
+    XCTAssertEqual(try h.markerBytes(), IOSVaultExpectationCodec.encode(.mainnet, adopted: true))
+    XCTAssertEqual(h.keychain.identities, [NetworkVaultKeychain.key(.bound(.mainnet))])
+    XCTAssertEqual(h.keychain.data(.bound(.mainnet)), NetworkAdoptionFixture.adoptedRecord)
+    let attributes = try XCTUnwrap(h.keychain.attributes(.bound(.mainnet)))
+    XCTAssertEqual(attributes[kSecAttrService as String] as? String, "com.chainapsis.seal.vault.v2")
+    XCTAssertEqual(attributes[kSecAttrAccount as String] as? String, "bip39-english-24-mainnet-0")
+    XCTAssertEqual(attributes[kSecAttrGeneric as String] as? Data,
+                   Data("seal-vault-v2/bip39-english-24/mainnet/0/80/user-presence".utf8))
+    XCTAssertEqual(attributes[kSecAttrSynchronizable as String] as? Bool, false)
+    XCTAssertEqual(attributes[kSecUseDataProtectionKeychain as String] as? Bool, true)
+    XCTAssertNotNil(attributes[kSecAttrAccessControl as String])
+    // One fresh context: authenticated legacy read, then the staged readback.
+    let legacyKey = NetworkVaultKeychain.key(.legacy), boundKey = NetworkVaultKeychain.key(.bound(.mainnet))
+    XCTAssertEqual(h.keychain.reads.map(\.identity), [legacyKey, boundKey])
+    XCTAssertTrue(h.keychain.reads[0].context === h.keychain.reads[1].context)
+    XCTAssertEqual(h.keychain.reads[0].reason, NetworkAdoptionFixture.reason)
+    // The old item is removed only after the commit and the verified readback.
+    XCTAssertEqual(h.keychain.events, ["read:\(legacyKey)", "delete:\(boundKey)", "add:\(boundKey)",
+                                       "read:\(boundKey)", "delete:\(legacyKey)"])
+    XCTAssertEqual(h.sessions.adoptions, 1); XCTAssertEqual(h.sessions.verifications, 1)
+    XCTAssertEqual(h.sessions.retirements, 1); XCTAssertFalse(h.sessions.isActive)
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertEqual(h.inventory().state, .locked)
+    // Entropy is preserved: the adopted record derives the same public words.
+    let words = try XCTUnwrap(revealPhrase(coordinator))
+    for position in 0..<24 { XCTAssertEqual(words.wordIndex(at: position), position == 23 ? 102 : 0) }
+    closePhrase(coordinator)
+    // A replay of the same intent is not an adoption.
+    adopt(coordinator, expected: .adoptionNotRequired)
+    XCTAssertEqual(h.keychain.data(.bound(.mainnet)), NetworkAdoptionFixture.adoptedRecord)
+    XCTAssertFalse(coordinator.isBusy)
+  }
+
+  func testDenialCancellationAndEveryPrecommitFailurePreserveTheLegacyContract() throws {
+    let boundKey = NetworkVaultKeychain.key(.bound(.mainnet)), legacyKey = NetworkVaultKeychain.key(.legacy)
+    let cases: [(String, IOSVaultFailure, (AdoptionHarness) -> Void)] = [
+      ("cancel", .cancelled, { $0.keychain.readStatus[legacyKey] = errSecUserCanceled }),
+      ("deny", .denied, { $0.keychain.readStatus[legacyKey] = errSecAuthFailed }),
+      ("not adoptable", .networkMismatch, { $0.sessions.adoptStatus = 11 }),
+      ("stage", .storage, { $0.keychain.addStatus = errSecInteractionNotAllowed }),
+      ("readback cancel", .cancelled, { $0.keychain.readStatus[boundKey] = errSecUserCanceled }),
+      ("readback deny", .denied, { $0.keychain.readStatus[boundKey] = errSecAuthFailed }),
+      ("readback missing", .storage, { $0.keychain.readStatus[boundKey] = errSecItemNotFound }),
+      ("different readback", .storage, { $0.sessions.verifyStatus = 3 }),
+      ("swap", .storage, { $0.marker.testAdoptionStep = { if $0 == "swap" { throw IOSVaultFailure.storage } } }),
+    ]
+    for (name, failure, configure) in cases {
+      let h = try AdoptionHarness()
+      defer { h.cleanup() }
+      configure(h)
+      let coordinator = h.coordinator()
+      onMain { coordinator.didBecomeActive() }
+      adopt(coordinator, expected: failure, disclosure: .useOnMainnet, harness: h)
+      XCTAssertFalse(coordinator.isBusy, name)
+      XCTAssertFalse(coordinator.hasCleanupFault, name)
+      h.keychain.readStatus = [:]; h.keychain.addStatus = nil
+      try h.requireLegacyPreserved()
+      XCTAssertEqual(h.sessions.retirements, 1, name)
+      // The original contract remains usable and adoption can be retried.
+      h.sessions.adoptStatus = nil; h.sessions.verifyStatus = nil; h.marker.testAdoptionStep = nil
+      XCTAssertTrue(adopt(coordinator), name)
+      XCTAssertEqual(h.inventory().state, .locked, name)
+    }
+  }
+
+  func testBackgroundIsOrderedBeforeOrAfterTheCommitPoint() throws {
+    do {
+      let h = try AdoptionHarness()
+      defer { h.cleanup() }
+      let coordinator = h.coordinator()
+      coordinator.beforeAdoptionCommit = { DispatchQueue.main.sync { coordinator.didEnterBackground(allowIdleReset: false) } }
+      onMain { coordinator.didBecomeActive() }
+      adopt(coordinator, expected: .cancelled)
+      try h.requireLegacyPreserved()
+      XCTAssertFalse(coordinator.isBusy)
+    }
+    do {
+      let h = try AdoptionHarness()
+      defer { h.cleanup() }
+      let coordinator = h.coordinator()
+      h.marker.testAdoptionStep = { step in
+        if step == "retire-marker" { DispatchQueue.main.async { coordinator.didEnterBackground(allowIdleReset: false) } }
+      }
+      onMain { coordinator.didBecomeActive() }
+      // The commit completes; a later cancellation reports it, not a cancel.
+      XCTAssertTrue(adopt(coordinator))
+      XCTAssertEqual(try h.markerBytes(), IOSVaultExpectationCodec.encode(.mainnet, adopted: true))
+      XCTAssertNil(h.keychain.data(.legacy))
+      XCTAssertEqual(h.inventory().state, .locked)
+    }
+  }
+
+  func testUncertainCommitBlocksUseUntilRestartThenReconcilesWithoutReset() throws {
+    for step in ["retire-marker", "sync"] {
+      let h = try AdoptionHarness()
+      defer { h.cleanup() }
+      h.marker.testAdoptionStep = { if $0 == step { throw IOSVaultFailure.storage } }
+      let coordinator = h.coordinator()
+      onMain { coordinator.didBecomeActive() }
+      adopt(coordinator, expected: .adoptionUncertain)
+      // Nothing is rolled back or deleted after the commit point.
+      XCTAssertNotNil(h.keychain.data(.legacy))
+      XCTAssertEqual(h.keychain.data(.bound(.mainnet)), NetworkAdoptionFixture.adoptedRecord)
+      XCTAssertNil(export(coordinator, expected: .adoptionUncertain))
+      adopt(coordinator, expected: .adoptionUncertain)
+      XCTAssertNil(revealPhrase(coordinator, expected: .adoptionUncertain))
+      // A restarted process reads the committed marker and blocks normal use.
+      h.marker.testAdoptionStep = nil
+      let restarted = h.coordinator()
+      onMain { restarted.didBecomeActive() }
+      let incomplete = h.inventory()
+      XCTAssertEqual(incomplete.state, .adoptionIncomplete)
+      XCTAssertEqual(incomplete.issue, .legacyResidue)
+      XCTAssertNil(export(restarted, expected: .adoptionIncomplete))
+      // Reconciliation proves the bound record before retiring legacy custody.
+      // Its disclosure and prompt do not claim a pending network change.
+      let readsBefore = h.keychain.reads.count
+      XCTAssertTrue(adopt(restarted, disclosure: .finishUpdate, harness: h))
+      XCTAssertEqual(h.keychain.reads.dropFirst(readsBefore).map(\.identity), [NetworkVaultKeychain.key(.bound(.mainnet))])
+      XCTAssertEqual(h.keychain.reads.last?.reason, NetworkAdoptionFixture.reconcileReason)
+      XCTAssertNil(h.keychain.data(.legacy))
+      XCTAssertEqual(h.inventory().state, .locked)
+    }
+  }
+
+  func testFailedLegacyRetirementIsCommittedAndReconciledExplicitly() throws {
+    let h = try AdoptionHarness()
+    defer { h.cleanup() }
+    h.keychain.deleteStatus[NetworkVaultKeychain.key(.legacy)] = errSecInteractionNotAllowed
+    let coordinator = h.coordinator()
+    onMain { coordinator.didBecomeActive() }
+    adopt(coordinator, expected: .adoptionIncomplete)
+    XCTAssertEqual(try h.markerBytes(), IOSVaultExpectationCodec.encode(.mainnet, adopted: true))
+    XCTAssertEqual(h.inventory().state, .adoptionIncomplete)
+    XCTAssertNil(export(coordinator, expected: .adoptionIncomplete))
+    // A failed reconciliation read leaves the committed state untouched.
+    h.keychain.readStatus[NetworkVaultKeychain.key(.bound(.mainnet))] = errSecUserCanceled
+    adopt(coordinator, expected: .cancelled, disclosure: .finishUpdate, harness: h)
+    XCTAssertNotNil(h.keychain.data(.legacy))
+    h.keychain.readStatus = [:]
+    h.keychain.deleteStatus = [:]
+    XCTAssertTrue(adopt(coordinator, disclosure: .finishUpdate, harness: h))
+    XCTAssertEqual(h.inventory().state, .locked)
+  }
+
+  func testInterruptedStagingIsReplacedAfterAFreshValidatedLegacyRead() throws {
+    let h = try AdoptionHarness()
+    defer { h.cleanup() }
+    h.keychain.seed(.bound(.mainnet), Data(repeating: 9, count: 80))
+    let coordinator = h.coordinator()
+    onMain { coordinator.didBecomeActive() }
+    XCTAssertTrue(adopt(coordinator))
+    XCTAssertEqual(h.keychain.data(.bound(.mainnet)), NetworkAdoptionFixture.adoptedRecord)
+    XCTAssertEqual(h.inventory().state, .locked)
+  }
+
+  func testAdoptionRefusesTestnetBuildsBoundOrMissingCustodyWithoutMutation() throws {
+    do {
+      let h = try AdoptionHarness(network: .testnet)
+      defer { h.cleanup() }
+      h.sessions.beginStatus = 11
+      let coordinator = h.coordinator()
+      onMain { coordinator.didBecomeActive() }
+      adopt(coordinator, expected: .networkMismatch)
+      XCTAssertEqual(try h.markerBytes(), IOSVaultExpectationCodec.legacy)
+      XCTAssertTrue(h.keychain.reads.isEmpty)
+      XCTAssertFalse(coordinator.isBusy)
+    }
+    do {
+      let h = try AdoptionHarness(legacy: false)
+      defer { h.cleanup() }
+      try h.marker.commitNew()
+      h.keychain.seed(.bound(.mainnet), NetworkAdoptionFixture.adoptedRecord)
+      let coordinator = h.coordinator()
+      onMain { coordinator.didBecomeActive() }
+      adopt(coordinator, expected: .adoptionNotRequired)
+      XCTAssertTrue(h.keychain.reads.isEmpty)
+      XCTAssertEqual(h.keychain.events, [])
+      XCTAssertEqual(h.sessions.retirements, 1)
+    }
+    do {
+      let h = try AdoptionHarness()
+      defer { h.cleanup() }
+      _ = h.keychain.delete(IOSVaultQueries.removal(context: LAContext(), identity: .legacy))
+      let coordinator = h.coordinator()
+      onMain { coordinator.didBecomeActive() }
+      adopt(coordinator, expected: .custodyMissing)
+      XCTAssertEqual(try h.markerBytes(), IOSVaultExpectationCodec.legacy)
+      XCTAssertTrue(h.keychain.reads.isEmpty)
+    }
+  }
+
+  func testExactIdCancellationAndBusyOwnerRejectForeignRequests() throws {
+    let h = try AdoptionHarness()
+    defer { h.cleanup() }
+    let coordinator = h.coordinator()
+    var foreign: Bool?, exact: Bool?
+    h.keychain.onRead = { _ in
+      DispatchQueue.main.sync {
+        foreign = coordinator.cancelAdoption(id: String(repeating: "b", count: 64))
+        exact = coordinator.cancelAdoption(id: NetworkAdoptionFixture.id)
+      }
+    }
+    onMain { coordinator.didBecomeActive() }
+    adopt(coordinator, expected: .cancelled)
+    XCTAssertEqual(foreign, false); XCTAssertEqual(exact, true)
+    try h.requireLegacyPreserved()
+    h.keychain.onRead = nil
+    // A concurrent adoption intent cannot replace an active owner.
+    let done = expectation(description: "busy second intent")
+    onMain {
+      coordinator.adoptNetwork(id: NetworkAdoptionFixture.id, deadline: IOSMonotonicClock.now() + 120,
+                               awaitConsent: { _ in }) { _ in }
+      coordinator.adoptNetwork(id: String(repeating: "c", count: 64), deadline: IOSMonotonicClock.now() + 120,
+                               awaitConsent: { _ in XCTFail("A busy intent never receives consent") }) {
+        XCTAssertEqual($0.failure, .busy); done.fulfill()
+      }
+    }
+    wait(for: [done], timeout: 8)
+    awaitCleanup(coordinator)
+    XCTAssertFalse(coordinator.isBusy)
+    // The original deadline is bounded before any reservation.
+    let late = expectation(description: "unbounded deadline rejected")
+    onMain { coordinator.adoptNetwork(id: NetworkAdoptionFixture.id, deadline: IOSMonotonicClock.now() + 121,
+                                      awaitConsent: { _ in XCTFail("Unbounded intent never receives consent") }) {
+      XCTAssertEqual($0.failure, .expired); late.fulfill()
+    } }
+    wait(for: [late], timeout: 8)
+    try h.requireLegacyPreserved()
+  }
+
+  func testRemovalRetiresEveryIdentityOwnedByTheHeldMarkerForm() throws {
+    for form in [IOSVaultExpectationForm.legacy, .bound(.mainnet, adopted: true)] {
+      let h = try AdoptionHarness(legacy: false)
+      defer { h.cleanup() }
+      let bytes: Data
+      if case .legacy = form { bytes = IOSVaultExpectationCodec.legacy } else { bytes = IOSVaultExpectationCodec.encode(.mainnet, adopted: true) }
+      try NetworkAdoptionFixture.writeMarker(bytes, in: h.directory, protection: h.protection)
+      h.keychain.seed(.legacy, NetworkAdoptionFixture.legacyRecord)
+      h.keychain.seed(.bound(.mainnet), NetworkAdoptionFixture.adoptedRecord)
+      let prepared = try IOSVaultStorage.withLock { try h.marker.prepareRemoval() }
+      XCTAssertEqual(prepared.form, form)
+      XCTAssertEqual(Set(IOSVaultRemoval.identities(for: form).map(NetworkVaultKeychain.key)),
+                     [NetworkVaultKeychain.key(.legacy), NetworkVaultKeychain.key(.bound(.mainnet))])
+      XCTAssertNoThrow(try IOSVaultRemoval.perform(keychain: h.keychain, prepared: prepared).get())
+      XCTAssertTrue(h.keychain.identities.isEmpty)
+      XCTAssertEqual(h.inventory().state, .empty)
+    }
+  }
+
+  func testAdoptionChannelAcceptsOnlyAnExactVersionAndIdentifier() {
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: NetworkVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+                                          admission: admission, sessions: AdoptionVaultSessions(), network: .mainnet)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission)
+    let messenger = NativeBridgeTestMessenger()
+    onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+    for arguments: Any? in [nil, ["version": 1], ["version": 1, "id": "short"], ["version": true, "id": NetworkAdoptionFixture.id],
+                            ["version": 1, "id": NetworkAdoptionFixture.id, "consent": true],
+                            ["version": 1, "id": NetworkAdoptionFixture.id, "network": "mainnet"]] {
+      for method in ["adoptVaultNetwork", "cancelVaultAdoption"] {
+        XCTAssertEqual((bridgeCall(messenger, method, arguments) as? FlutterError)?.code, "invalid_argument")
+      }
+    }
+    let absent = bridgeCall(messenger, "cancelVaultAdoption", ["version": 1, "id": NetworkAdoptionFixture.id]) as? [String: Any]
+    XCTAssertEqual(absent?["status"] as? String, "absent")
+  }
+
+  func testAdoptionLaunchWithoutANativeSheetReservesNoOwner() {
+    let admission = IOSRustAdmission(), sessions = AdoptionVaultSessions(), keychain = NetworkVaultKeychain()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(),
+                                          admission: admission, sessions: sessions, network: .mainnet)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission, testPresentationSafe: { true })
+    let messenger = NativeBridgeTestMessenger()
+    onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+    let launched = bridgeCall(messenger, "adoptVaultNetwork", ["version": 1, "id": NetworkAdoptionFixture.id])
+    XCTAssertEqual((launched as? FlutterError)?.code, "vault_inactive")
+    XCTAssertEqual(sessions.begins, 0)
+    XCTAssertTrue(keychain.reads.isEmpty)
+    XCTAssertFalse(coordinator.isBusy)
+  }
+
+  // MARK: Native consent evidence
+
+  /// Starts an intent and returns its consent evidence without redeeming it.
+  private func awaitConsent(_ coordinator: IOSVaultCoordinator, id: String = NetworkAdoptionFixture.id,
+                            deadline: TimeInterval = IOSMonotonicClock.now() + 120,
+                            completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> IOSAdoptionConsent? {
+    let issued = expectation(description: "consent evidence issued")
+    var evidence: IOSAdoptionConsent?
+    onMain {
+      coordinator.adoptNetwork(id: id, deadline: deadline, awaitConsent: { evidence = $0; issued.fulfill() },
+                               completion: completion)
+    }
+    wait(for: [issued], timeout: 8)
+    return evidence
+  }
+
+  func testNoProtectedReadRustAdoptionOrMutationPrecedesNativeConsent() throws {
+    let h = try AdoptionHarness()
+    defer { h.cleanup() }
+    let coordinator = h.coordinator()
+    onMain { coordinator.didBecomeActive() }
+    let done = expectation(description: "cancelled before consent")
+    let consent = try XCTUnwrap(awaitConsent(coordinator) { XCTAssertEqual($0.failure, .cancelled); done.fulfill() })
+    // Owners are reserved; nothing protected or persistent has been touched.
+    XCTAssertEqual(consent.disclosure, .useOnMainnet)
+    XCTAssertEqual(consent.id, NetworkAdoptionFixture.id)
+    XCTAssertTrue(consent.isIssued)
+    XCTAssertTrue(h.sessions.isActive)
+    XCTAssertTrue(coordinator.isBusy)
+    XCTAssertTrue(h.keychain.reads.isEmpty)
+    XCTAssertTrue(h.keychain.events.isEmpty)
+    XCTAssertEqual(h.sessions.adoptions, 0)
+    XCTAssertEqual(h.sessions.verifications, 0)
+    // The exact cancellation retires the owner and revokes the evidence.
+    onMain { XCTAssertTrue(coordinator.cancelAdoption(id: NetworkAdoptionFixture.id)) }
+    wait(for: [done], timeout: 8)
+    onMain {
+      XCTAssertFalse(consent.isIssued)
+      XCTAssertFalse(coordinator.confirmAdoption(consent))
+    }
+    XCTAssertEqual(h.sessions.retirements, 1)
+    XCTAssertTrue(h.keychain.reads.isEmpty)
+    try h.requireLegacyPreserved()
+  }
+
+  func testConsentEvidenceIsOneUseAndBoundToItsExactOwner() throws {
+    let h = try AdoptionHarness()
+    defer { h.cleanup() }
+    let coordinator = h.coordinator()
+    onMain { coordinator.didBecomeActive() }
+    let first = expectation(description: "first owner cancelled")
+    let stale = try XCTUnwrap(awaitConsent(coordinator) { XCTAssertEqual($0.failure, .cancelled); first.fulfill() })
+    onMain { _ = coordinator.cancelAdoption(id: NetworkAdoptionFixture.id) }
+    wait(for: [first], timeout: 8)
+    // A second owner with the same id: the earlier evidence never redeems it.
+    let second = expectation(description: "second owner adopted")
+    let current = try XCTUnwrap(awaitConsent(coordinator) { XCTAssertNil($0.failure); second.fulfill() })
+    XCTAssertFalse(stale === current)
+    onMain {
+      XCTAssertFalse(coordinator.confirmAdoption(stale))
+      XCTAssertTrue(current.isIssued)
+      XCTAssertTrue(coordinator.isBusy)
+    }
+    XCTAssertTrue(h.keychain.reads.isEmpty)
+    onMain {
+      XCTAssertTrue(coordinator.confirmAdoption(current))
+      XCTAssertFalse(coordinator.confirmAdoption(current))
+    }
+    wait(for: [second], timeout: 8)
+    // Exactly one fresh authenticated legacy read followed the consent.
+    XCTAssertEqual(h.keychain.reads.map(\.identity),
+                   [NetworkVaultKeychain.key(.legacy), NetworkVaultKeychain.key(.bound(.mainnet))])
+    XCTAssertEqual(h.keychain.reads.first?.context.touchIDAuthenticationAllowableReuseDuration, 0)
+    XCTAssertEqual(h.sessions.adoptions, 1)
+    XCTAssertEqual(h.inventory().state, .locked)
+  }
+
+  func testBackgroundResignOrExpiryRevokesPendingConsentWithoutAuthentication() throws {
+    for interruption in ["background", "resign", "expiry"] {
+      let h = try AdoptionHarness()
+      defer { h.cleanup() }
+      let clock = VaultTestClock()
+      let coordinator = h.coordinator(now: clock.now)
+      onMain { coordinator.didBecomeActive() }
+      let expected: IOSVaultFailure = interruption == "expiry" ? .expired : .cancelled
+      let done = expectation(description: "pending consent \(interruption)")
+      let consent = try XCTUnwrap(awaitConsent(coordinator, deadline: clock.now() + 120) {
+        XCTAssertEqual($0.failure, expected, interruption); done.fulfill()
+      })
+      onMain {
+        switch interruption {
+        case "background": coordinator.didEnterBackground(allowIdleReset: false)
+        case "resign": XCTAssertFalse(coordinator.willResignActive(allowIdleReset: false))
+        default:
+          clock.set(220)
+          XCTAssertFalse(coordinator.confirmAdoption(consent), interruption)
+        }
+      }
+      wait(for: [done], timeout: 8)
+      onMain {
+        XCTAssertFalse(consent.isIssued, interruption)
+        coordinator.didBecomeActive()
+        XCTAssertFalse(coordinator.confirmAdoption(consent), interruption)
+      }
+      XCTAssertTrue(h.keychain.reads.isEmpty, interruption)
+      XCTAssertEqual(h.sessions.adoptions, 0, interruption)
+      try h.requireLegacyPreserved()
+    }
+  }
+
+  func testReconciliationConsentDisclosesNoPendingNetworkChange() throws {
+    let h = try AdoptionHarness(legacy: false)
+    defer { h.cleanup() }
+    try NetworkAdoptionFixture.writeMarker(IOSVaultExpectationCodec.encode(.mainnet, adopted: true),
+                                           in: h.directory, protection: h.protection)
+    h.keychain.seed(.legacy, NetworkAdoptionFixture.legacyRecord)
+    h.keychain.seed(.bound(.mainnet), NetworkAdoptionFixture.adoptedRecord)
+    let coordinator = h.coordinator()
+    onMain { coordinator.didBecomeActive() }
+    let done = expectation(description: "reconciliation cancelled")
+    let consent = try XCTUnwrap(awaitConsent(coordinator) { XCTAssertEqual($0.failure, .cancelled); done.fulfill() })
+    XCTAssertEqual(consent.disclosure, .finishUpdate)
+    let copy = IOSNetworkAdoptionViewController.copy(for: consent.disclosure)
+    XCTAssertFalse((copy.body + [copy.title, copy.note, copy.action]).contains { $0.contains("Use on Mainnet") })
+    XCTAssertTrue(copy.body.contains { $0.contains("Nothing about the network changes") })
+    onMain { _ = coordinator.cancelAdoption(id: NetworkAdoptionFixture.id) }
+    wait(for: [done], timeout: 8)
+    XCTAssertTrue(h.keychain.reads.isEmpty)
+    XCTAssertEqual(h.keychain.data(.legacy), NetworkAdoptionFixture.legacyRecord)
+    XCTAssertEqual(h.inventory().state, .adoptionIncomplete)
+  }
+
+  func testAdoptionCopyDisclosesSameWordsAndPairingWithoutSecrets() {
+    let copy = IOSNetworkAdoptionViewController.copy(for: .useOnMainnet)
+    XCTAssertEqual(copy.action, "Use on Mainnet")
+    XCTAssertTrue(copy.body.contains { $0.contains("recovery words stay the same") })
+    XCTAssertTrue(copy.body.contains { $0.contains("do not need to pair again") })
+    XCTAssertTrue(copy.body.contains { $0.contains("earlier copy stays in place") })
+    XCTAssertEqual(IOSNetworkAdoptionViewController.copy(for: .finishUpdate).action, "Finish update")
+  }
+
+  // MARK: Native flow ordering (sheet stand-in; no UIKit presentation)
+
+  private final class AdoptionFlowRig {
+    var foreground = true, presentationCurrent = true, presentationFailure = false
+    var dismissalResult: Result<Void, IOSVaultFailure> = .success(())
+    var holdDismissal = false
+    var presentations: [IOSAdoptionDisclosure] = [], disables = 0
+    var confirm: (() -> Void)?, cancel: (() -> Void)?
+    var pendingDismissal: ((Result<Void, IOSVaultFailure>) -> Void)?
+    func flow(_ coordinator: IOSVaultCoordinator, id: String = NetworkAdoptionFixture.id) -> IOSVaultAdoptionFlow {
+      IOSVaultAdoptionFlow(id: id,
+        begin: { awaitConsent, completion in
+          coordinator.adoptNetwork(id: id, deadline: IOSMonotonicClock.now() + 120,
+                                   awaitConsent: awaitConsent, completion: completion)
+        }, redeem: coordinator.confirmAdoption, cancelOwner: coordinator.cancelAdoption,
+        foreground: { self.foreground }, presentationCurrent: { self.presentationCurrent },
+        present: { disclosure, confirm, cancel in
+          self.presentations.append(disclosure)
+          if self.presentationFailure { throw IOSVaultFailure.inactive }
+          self.confirm = confirm; self.cancel = cancel
+        }, disable: { self.disables += 1; self.confirm = nil; self.cancel = nil },
+        dismiss: { closed in
+          if self.holdDismissal { self.pendingDismissal = closed } else { closed(self.dismissalResult) }
+        })
+    }
+  }
+
+  private func waitUntil(_ description: String, _ condition: @escaping () -> Bool) {
+    let deadline = Date().addingTimeInterval(8)
+    while !condition() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    XCTAssertTrue(condition(), description)
+  }
+
+  func testAdoptionFlowRedeemsOnlyAfterTheSheetActionAndDismissesBeforeReplying() throws {
+    let h = try AdoptionHarness()
+    defer { h.cleanup() }
+    let coordinator = h.coordinator(), rig = AdoptionFlowRig(), registry = IOSVaultAdoptionRegistry()
+    rig.holdDismissal = true
+    onMain { coordinator.didBecomeActive() }
+    var reply: Result<Void, IOSVaultFailure>?
+    onMain { registry.launch(id: NetworkAdoptionFixture.id, create: { rig.flow(coordinator) }) { reply = $0 } }
+    waitUntil("sheet presented") { rig.confirm != nil }
+    XCTAssertEqual(rig.presentations, [.useOnMainnet])
+    XCTAssertTrue(h.keychain.reads.isEmpty)
+    // Another intent, id or channel cancellation for a foreign id cannot interfere.
+    onMain {
+      XCTAssertTrue(registry.hasOwner)
+      XCTAssertFalse(registry.cancel(id: String(repeating: "b", count: 64)))
+      registry.launch(id: String(repeating: "c", count: 64), create: { XCTFail("Replaced owner"); return rig.flow(coordinator) }) {
+        XCTAssertEqual($0.failure, .busy)
+      }
+    }
+    // An interruption after consent (an OS prompt) does not cancel through the flow.
+    h.keychain.onRead = { _ in DispatchQueue.main.sync { registry.interrupt() } }
+    onMain { rig.confirm?() }
+    XCTAssertEqual(rig.disables, 1)
+    XCTAssertNil(rig.cancel)
+    waitUntil("terminal owner waits for dismissal") { rig.pendingDismissal != nil }
+    XCTAssertNil(reply)
+    XCTAssertTrue(registry.hasOwner)
+    onMain { rig.pendingDismissal?(.success(())) }
+    XCTAssertNil(reply?.failure)
+    XCTAssertNotNil(reply)
+    XCTAssertFalse(registry.hasOwner)
+    XCTAssertEqual(h.inventory().state, .locked)
+    XCTAssertEqual(h.keychain.reads.count, 2)
+    // Exact-id replay returns the immutable outcome without a new owner.
+    var replay: Result<Void, IOSVaultFailure>?
+    onMain { registry.launch(id: NetworkAdoptionFixture.id, create: { XCTFail("Replay created"); return rig.flow(coordinator) }) { replay = $0 } }
+    XCTAssertNotNil(replay); XCTAssertNil(replay?.failure)
+    XCTAssertEqual(h.sessions.begins, 1)
+  }
+
+  func testAdoptionFlowCancelPresentationLossAndPresentFailureNeverAuthenticate() throws {
+    for scenario in ["sheet cancel", "presentation lost", "present failed", "background", "channel cancel"] {
+      let h = try AdoptionHarness()
+      defer { h.cleanup() }
+      let coordinator = h.coordinator(), rig = AdoptionFlowRig(), registry = IOSVaultAdoptionRegistry()
+      rig.presentationFailure = scenario == "present failed"
+      onMain { coordinator.didBecomeActive() }
+      var reply: Result<Void, IOSVaultFailure>?
+      onMain { registry.launch(id: NetworkAdoptionFixture.id, create: { rig.flow(coordinator) }) { reply = $0 } }
+      waitUntil("presentation attempted \(scenario)") { !rig.presentations.isEmpty }
+      onMain {
+        switch scenario {
+        case "sheet cancel": rig.cancel?()
+        case "presentation lost": rig.presentationCurrent = false; rig.confirm?()
+        case "background": registry.interrupt(); coordinator.didEnterBackground(allowIdleReset: false)
+        case "channel cancel": XCTAssertTrue(registry.cancel(id: NetworkAdoptionFixture.id))
+        default: break
+        }
+      }
+      waitUntil("terminal reply \(scenario)") { reply != nil }
+      XCTAssertEqual(reply?.failure, .cancelled, scenario)
+      XCTAssertFalse(registry.hasOwner, scenario)
+      XCTAssertTrue(h.keychain.reads.isEmpty, scenario)
+      XCTAssertEqual(h.sessions.adoptions, 0, scenario)
+      try h.requireLegacyPreserved()
+    }
+  }
+
+  func testAdoptionFlowDismissalFailureNeverRewritesACommittedOutcome() throws {
+    for commit in [false, true] {
+      let h = try AdoptionHarness()
+      defer { h.cleanup() }
+      let coordinator = h.coordinator(), rig = AdoptionFlowRig(), registry = IOSVaultAdoptionRegistry()
+      rig.dismissalResult = .failure(.storage)
+      onMain { coordinator.didBecomeActive() }
+      var reply: Result<Void, IOSVaultFailure>?
+      onMain { registry.launch(id: NetworkAdoptionFixture.id, create: { rig.flow(coordinator) }) { reply = $0 } }
+      waitUntil("sheet presented") { rig.confirm != nil }
+      onMain { if commit { rig.confirm?() } else { rig.cancel?() } }
+      waitUntil("terminal reply") { reply != nil }
+      // A precommit outcome becomes a storage failure; the commit stays reported.
+      XCTAssertEqual(reply?.failure, commit ? nil : .storage)
+      XCTAssertEqual(h.inventory().state, commit ? .locked : .adoptionRequired)
+    }
   }
 }
 
