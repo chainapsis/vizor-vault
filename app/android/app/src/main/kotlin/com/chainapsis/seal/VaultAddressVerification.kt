@@ -6,8 +6,8 @@ import java.nio.ByteBuffer
 internal class VaultAddressVerification private constructor(
     val ownership: Int, private val address: ByteArray,
 ) : AutoCloseable {
-    fun presentation(handle: String): Map<String, Any> = mapOf(
-        "handle" to handle, "network" to NativeBridge.signerNetworkName(), "accountIndex" to 0,
+    fun presentation(handle: String, network: String): Map<String, Any> = mapOf(
+        "handle" to handle, "network" to network, "accountIndex" to 0,
         "ownership" to when (ownership) { 1 -> "external"; 2 -> "internal"; else -> "notOwned" },
         "address" to address.toString(Charsets.US_ASCII),
     )
@@ -54,6 +54,7 @@ internal class AndroidVaultAddressScan(
     private val clearCamera: (String) -> Unit,
     private val cancelNative: (ByteArray) -> Int,
     private val revoke: (String) -> Unit,
+    private val networkName: () -> String,
 ) {
     private enum class Phase { PREPARING, SCANNING, COMPLETING, STOPPING_CAMERA, CANDIDATE, AUTHORIZING, PRESENTING, RETIRING }
     private class Operation(val id: String, val deadline: Long) {
@@ -167,7 +168,7 @@ internal class AndroidVaultAddressScan(
                     current.candidate?.fill(0); current.candidate = null
                     current.phase = Phase.PRESENTING
                     val callback = current.completion; current.completion = null
-                    if (runCatching { callback?.invoke(Result.success(current.result!!.presentation(current.hex!!))) }.isFailure) {
+                    if (runCatching { callback?.invoke(Result.success(current.result!!.presentation(current.hex!!, networkName()))) }.isFailure) {
                         retire(current, VaultFailureCode.NATIVE)
                     }
                 }

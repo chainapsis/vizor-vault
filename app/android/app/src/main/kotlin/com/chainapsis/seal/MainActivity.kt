@@ -69,6 +69,7 @@ open class MainActivity : FlutterActivity() {
             coverReviewDisplay()
             accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "addressScan", "id" to id))
         },
+        NativeBridge::signerNetworkName,
     ) }
     internal open fun createNativeVault(
         admission: AndroidRustAdmission, owner: () -> AndroidVaultStorageGate.Owner,

@@ -187,7 +187,7 @@ class VaultCoordinatorTest {
             addressBeginOverride?.copyOf() ?: ByteBuffer.allocate(36).putInt(0).put(token).array()
         }, native::validateAddressCandidate,
             { cameras.beginScan(it, CameraPurpose.RECEIVE_ADDRESS) },
-            { cameras.clearHandle(it)?.invoke() }, native::cancelHandle, { revocations++ })
+            { cameras.clearHandle(it)?.invoke() }, native::cancelHandle, { revocations++ }, { "testnet" })
         val reviewScans = AndroidVaultReviewScan(coordinator, scheduler, { foreground }, { cameras.hasOwner }, { handle ->
             admission.transition {
                 if (registerThrows) throw IllegalStateException()
@@ -510,6 +510,7 @@ class VaultCoordinatorTest {
             val result = f.addressResults.single().getOrThrow()
             assertEquals(setOf("handle", "network", "accountIndex", "ownership", "address"), result.keys)
             assertEquals(handle, result["handle"])
+            assertEquals("testnet", result["network"])
             assertEquals(expected, result["ownership"])
             assertEquals(syntheticReceiveAddress().decodeToString(), result["address"])
             assertEquals(1, f.native.addressVerifications)
