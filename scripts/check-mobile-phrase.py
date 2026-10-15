@@ -18,20 +18,20 @@ def main():
     report = ROOT / "artifacts/mobile-phrase-abi.json"
     report.unlink(missing_ok=True)
     suffix = ".dylib" if sys.platform == "darwin" else ".so"
-    library = ctypes.CDLL(str(ROOT / "target/debug" / ("libseal_mobile" + suffix)))
+    library = ctypes.CDLL(str(ROOT / "target/debug" / ("libhaze_mobile" + suffix)))
     pointer = ctypes.POINTER(ctypes.c_uint8)
     functions = {
-        "seal_mobile_call": ([pointer, ctypes.c_size_t], Buffer),
-        "seal_mobile_free": ([Buffer], None),
-        "seal_phrase_reveal_begin": ([], ScanResult),
-        "seal_vault_reveal_phrase": ([Token, pointer, ctypes.c_size_t, pointer, ctypes.c_size_t], ctypes.c_uint32),
-        "seal_native_cancel_handle": ([Token], ctypes.c_uint32),
-        "seal_native_begin": ([Binding], LeaseResult),
-        "seal_address_scan_begin": ([], ScanResult),
-        "seal_vault_create": ([], LeaseResult),
-        "seal_vault_restore": ([pointer, ctypes.c_size_t], LeaseResult),
-        "seal_vault_challenge": ([Token], FinishResult),
-        "seal_vault_confirm": ([Token, pointer, ctypes.c_size_t], FinishResult),
+        "haze_mobile_call": ([pointer, ctypes.c_size_t], Buffer),
+        "haze_mobile_free": ([Buffer], None),
+        "haze_phrase_reveal_begin": ([], ScanResult),
+        "haze_vault_reveal_phrase": ([Token, pointer, ctypes.c_size_t, pointer, ctypes.c_size_t], ctypes.c_uint32),
+        "haze_native_cancel_handle": ([Token], ctypes.c_uint32),
+        "haze_native_begin": ([Binding], LeaseResult),
+        "haze_address_scan_begin": ([], ScanResult),
+        "haze_vault_create": ([], LeaseResult),
+        "haze_vault_restore": ([pointer, ctypes.c_size_t], LeaseResult),
+        "haze_vault_challenge": ([Token], FinishResult),
+        "haze_vault_confirm": ([Token, pointer, ctypes.c_size_t], FinishResult),
     }
     for name, (arguments, result) in functions.items():
         function = getattr(library, name)
@@ -46,12 +46,12 @@ def main():
 
     def call(command):
         source = array(json.dumps(command).encode())
-        result = library.seal_mobile_call(source, len(source))
+        result = library.haze_mobile_call(source, len(source))
         try:
             assert result.data and 0 < result.len <= 256 * 1024
             return json.loads(ctypes.string_at(result.data, result.len))
         finally:
-            library.seal_mobile_free(result)
+            library.haze_mobile_free(result)
             erase(source)
 
     def take(result):
@@ -59,15 +59,15 @@ def main():
             assert result.status == 0 and result.response.data and 0 < result.response.len <= 80
             return array(ctypes.string_at(result.response.data, result.response.len))
         finally:
-            library.seal_mobile_free(result.response)
+            library.haze_mobile_free(result.response)
 
     def begin():
-        result = library.seal_phrase_reveal_begin()
+        result = library.haze_phrase_reveal_begin()
         assert result.status == 0 and any(result.handle.bytes)
         return result.handle
 
     def pending():
-        result = library.seal_phrase_reveal_begin()
+        result = library.haze_phrase_reveal_begin()
         assert result.status == 4 and not any(result.handle.bytes)
 
     def reveal(handle, source, expected_status, length=None):
@@ -76,7 +76,7 @@ def main():
         output = ctypes.cast(ctypes.byref(destination, 1), pointer)
         try:
             count = len(source) if length is None and source is not None else length
-            status = library.seal_vault_reveal_phrase(handle, source, count, output, 48)
+            status = library.haze_vault_reveal_phrase(handle, source, count, output, 48)
             assert status == expected_status
             assert destination[0] == destination[49] == 0xa5
             if status == 0:
@@ -91,25 +91,25 @@ def main():
     words = array(b"\0\0" * 23 + b"\0\x66")
     payload = None
     try:
-        draft = library.seal_vault_restore(words, len(words))
+        draft = library.haze_vault_restore(words, len(words))
         assert draft.status == 0
         pending()
-        positions = take(library.seal_vault_challenge(draft.lease))
+        positions = take(library.haze_vault_challenge(draft.lease))
         answers = array(b"".join(bytes(words[position * 2:position * 2 + 2]) for position in positions))
         try:
-            payload = take(library.seal_vault_confirm(draft.lease, answers, len(answers)))
+            payload = take(library.haze_vault_confirm(draft.lease, answers, len(answers)))
         finally:
             erase(positions)
             erase(answers)
         assert len(payload) == 80
         handle = begin()
         pending()
-        assert library.seal_vault_create().status == 4
-        assert library.seal_vault_restore(words, len(words)).status == 4
-        assert library.seal_address_scan_begin().status == 4
+        assert library.haze_vault_create().status == 4
+        assert library.haze_vault_restore(words, len(words)).status == 4
+        assert library.haze_address_scan_begin().status == 4
         binding = Binding()
         binding.handle = handle
-        assert library.seal_native_begin(binding).status == 2
+        assert library.haze_native_begin(binding).status == 2
         account = (ROOT / "fixtures/native-vault/account-export.cbor").read_bytes().hex()
         assert call({"op": "scanbegin", "account": account}) == {"ok": False, "error": "session_pending"}
         for operation in ("phrase", "words", "revealphrase", "reveal", "seed", "recover"):
@@ -121,16 +121,16 @@ def main():
             reveal(handle, payload, 1, count)
         untouched = array(b"\xa5" * 49)
         try:
-            assert library.seal_vault_reveal_phrase(handle, payload, len(payload), None, 48) == 1
+            assert library.haze_vault_reveal_phrase(handle, payload, len(payload), None, 48) == 1
             for count in (0, 47, 49):
-                assert library.seal_vault_reveal_phrase(handle, payload, len(payload), untouched, count) == 1
+                assert library.haze_vault_reveal_phrase(handle, payload, len(payload), untouched, count) == 1
                 assert all(byte == 0xa5 for byte in untouched)
         finally:
             erase(untouched)
         reveal(handle, payload, 0)
         reveal(handle, payload, 4)
         pending()
-        assert library.seal_native_cancel_handle(handle) == 0
+        assert library.haze_native_cancel_handle(handle) == 0
         reveal(handle, payload, 2)
 
         for offset in (0, 8, 10, 11, 15, 16, 48, 79):
@@ -140,21 +140,21 @@ def main():
             try:
                 reveal(handle, bad, 1)
                 reveal(handle, payload, 2)
-                assert library.seal_native_cancel_handle(handle) == 2
+                assert library.haze_native_cancel_handle(handle) == 2
             finally:
                 erase(bad)
 
         stale = begin()
-        assert library.seal_native_cancel_handle(stale) == 0
+        assert library.haze_native_cancel_handle(stale) == 0
         current = begin()
         reveal(stale, payload, 2)
-        assert library.seal_native_cancel_handle(stale) == 2
+        assert library.haze_native_cancel_handle(stale) == 2
         reveal(current, payload, 0)
-        assert library.seal_native_cancel_handle(current) == 0
-        address = library.seal_address_scan_begin()
+        assert library.haze_native_cancel_handle(current) == 0
+        address = library.haze_address_scan_begin()
         assert address.status == 0
         pending()
-        assert library.seal_native_cancel_handle(address.handle) == 0
+        assert library.haze_native_cancel_handle(address.handle) == 0
         request = call({"op": "scanbegin", "account": account})
         assert request["ok"] is True
         pending()

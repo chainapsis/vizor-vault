@@ -1,5 +1,5 @@
 [package]
-name = "seal-mobile"
+name = "haze-mobile"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -129,7 +129,8 @@ class ResponseChromeEvidenceTest(unittest.TestCase):
     def test_all_fixed_profiles_retain_separate_contrast_evidence(self):
         for namespace, profile in (("Ordinary", "ordinary_send_v1"),
                                    ("MultipleRecipient", "multiple_recipient_v1"),
-                                   ("IndependentBatch", "independent_transaction_batch_v1")):
+                                   ("IndependentBatch", "independent_transaction_batch_v1"),
+                                   ("MixedPool", "mixed_pool_v1")):
             for light in (True, False):
                 with self.subTest(profile=profile, light=light):
                     evidence = lane["verify_response_chrome"](self.raw(namespace, light, light), profile)

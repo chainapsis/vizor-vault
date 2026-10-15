@@ -3,13 +3,15 @@
 use std::{fs, path::Path};
 
 use anyhow::{Context, Result, ensure};
-use haze_protocol::{Message, UrFragmentEncoder};
+use haze_protocol::{AccountCapabilities, Message, UrFragmentEncoder};
 use qrcode::{Color, EcLevel, QrCode, render::svg};
 use serde_json::json;
 
 const REQUEST: &[u8] = include_bytes!("../../../fixtures/ordinary-send/request.cbor");
 const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
 const VAULT_REQUEST: &[u8] = include_bytes!("../../../fixtures/native-vault/request.cbor");
+const FROZEN_ACCOUNT_CAPABILITIES: u32 = 3;
+const ADVANCED_ACCOUNT_CAPABILITIES: u32 = 7;
 const MAX_FRAGMENT_DATA_BYTES: usize = 250;
 const SCALE: usize = 4;
 const QUIET: usize = 4;
@@ -25,6 +27,66 @@ pub fn write_fixture(destination: &Path) -> Result<()> {
 
 pub fn write_account_fixture(destination: &Path) -> Result<()> {
     write_message(destination, ACCOUNT, 256, "AccountExport")
+}
+
+pub fn write_advanced_account_fixture(destination: &Path) -> Result<()> {
+    let account = advanced_account_bytes()?;
+    write_message(destination, &account, 256, "AccountExport")?;
+    fs::write(destination.join("account-export.cbor"), account)?;
+    Ok(())
+}
+
+fn advanced_account_bytes() -> Result<Vec<u8>> {
+    advanced_account_bytes_from(ACCOUNT)
+}
+
+fn advanced_account_bytes_from(frozen: &[u8]) -> Result<Vec<u8>> {
+    let Message::AccountExport(mut account) = Message::decode(frozen)? else {
+        anyhow::bail!("expected frozen account export");
+    };
+    ensure!(
+        frozen == ACCOUNT,
+        "expected exact frozen native-vault account"
+    );
+    let known_baseline =
+        AccountCapabilities::VERIFY_ORCHARD_RECEIVE | AccountCapabilities::SIGN_IRONWOOD;
+    ensure!(
+        known_baseline == FROZEN_ACCOUNT_CAPABILITIES
+            && account.capabilities.0 == FROZEN_ACCOUNT_CAPABILITIES,
+        "expected frozen native-vault capability 3"
+    );
+    let identity = (
+        account.network,
+        account.account_index,
+        account.seed_fingerprint,
+        account.canonical_ufvk.clone(),
+        account.account_commitment,
+    );
+    let fixed_advanced = known_baseline | AccountCapabilities::SIGN_MIXED_POOL_V1;
+    ensure!(
+        fixed_advanced == ADVANCED_ACCOUNT_CAPABILITIES,
+        "expected fixed advanced capability 7"
+    );
+    account.capabilities = AccountCapabilities::new(fixed_advanced)?;
+    let advanced = Message::AccountExport(account).encode()?;
+    let Message::AccountExport(decoded) = Message::decode(&advanced)? else {
+        anyhow::bail!("expected advanced account export");
+    };
+    ensure!(
+        decoded.capabilities.0 == ADVANCED_ACCOUNT_CAPABILITIES,
+        "expected fixed advanced capability 7"
+    );
+    ensure!(
+        (
+            decoded.network,
+            decoded.account_index,
+            decoded.seed_fingerprint,
+            decoded.canonical_ufvk,
+            decoded.account_commitment,
+        ) == identity,
+        "advanced account identity differs from frozen native-vault account"
+    );
+    Ok(advanced)
 }
 
 /// Export deterministic public vectors for an independent companion codec.
@@ -168,6 +230,10 @@ draw();setInterval(()=>{{if(!paused&&!document.hidden){{index=(index+1)%frames.l
 
 pub fn verify_account_frames(path: &Path) -> Result<()> {
     verify_frames(path, ACCOUNT, 6)
+}
+
+pub fn verify_advanced_account_frames(path: &Path) -> Result<()> {
+    verify_frames(path, &advanced_account_bytes()?, 6)
 }
 
 pub fn verify_vault_request_frames(path: &Path) -> Result<()> {
@@ -384,6 +450,74 @@ mod tests {
     }
 
     #[test]
+    fn advanced_account_qr_is_canonical_capability_seven_and_cross_rejected() {
+        let advanced = advanced_account_bytes().unwrap();
+        let Message::AccountExport(advanced_export) = Message::decode(&advanced).unwrap() else {
+            panic!("expected advanced account export")
+        };
+        let Message::AccountExport(frozen_export) = Message::decode(ACCOUNT).unwrap() else {
+            panic!("expected frozen account export")
+        };
+        assert_eq!(
+            advanced_export.capabilities.0,
+            ADVANCED_ACCOUNT_CAPABILITIES
+        );
+        assert_eq!(frozen_export.capabilities.0, FROZEN_ACCOUNT_CAPABILITIES);
+        assert_eq!(advanced_export.network, frozen_export.network);
+        assert_eq!(advanced_export.account_index, frozen_export.account_index);
+        assert_eq!(
+            advanced_export.seed_fingerprint,
+            frozen_export.seed_fingerprint
+        );
+        assert_eq!(advanced_export.canonical_ufvk, frozen_export.canonical_ufvk);
+        assert_eq!(
+            advanced_export.account_commitment,
+            frozen_export.account_commitment
+        );
+        assert_eq!(
+            Message::decode(&advanced).unwrap().encode().unwrap(),
+            advanced
+        );
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("frames.json");
+        write_advanced_account_fixture(directory.path()).unwrap();
+        let written = fs::read(directory.path().join("account-export.cbor")).unwrap();
+        assert_eq!(written, advanced);
+        let Message::AccountExport(written_export) = Message::decode(&written).unwrap() else {
+            panic!("expected written advanced account export")
+        };
+        assert_eq!(written_export.capabilities.0, ADVANCED_ACCOUNT_CAPABILITIES);
+        assert_eq!(
+            Message::AccountExport(written_export).encode().unwrap(),
+            written
+        );
+        verify_advanced_account_frames(&path).unwrap();
+        assert!(verify_account_frames(&path).is_err());
+        write_account_fixture(directory.path()).unwrap();
+        verify_account_frames(&path).unwrap();
+        assert!(verify_advanced_account_frames(&path).is_err());
+    }
+
+    #[test]
+    fn advanced_account_derivation_rejects_unknown_capability_and_other_account() {
+        let mut unknown = ACCOUNT.to_vec();
+        // Canonical CBOR encodes this small capability in one byte, before bstr32.
+        let capability = unknown.len() - 35;
+        assert_eq!(&unknown[capability..capability + 3], &[3, 0x58, 0x20]);
+        unknown[capability] = 8;
+        assert!(Message::decode(&unknown).is_err());
+        assert!(advanced_account_bytes_from(&unknown).is_err());
+        let other = include_bytes!("../../../fixtures/ordinary-send/account-export.cbor");
+        assert!(advanced_account_bytes_from(other).is_err());
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("frames.json");
+        write_message(directory.path(), other, 256, "AccountExport").unwrap();
+        assert!(verify_advanced_account_frames(&path).is_err());
+    }
+
+    #[test]
     fn vault_request_frames_require_the_original_vault_account_request() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("frames.json");
@@ -434,7 +568,7 @@ mod tests {
     #[test]
     fn independent_response_frames_require_the_exact_complete_profile() {
         let original = include_bytes!(
-            "../../seal-mobile/test-fixtures/independent-batch-native-vault/response.cbor"
+            "../../haze-mobile/test-fixtures/independent-batch-native-vault/response.cbor"
         );
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("frames.json");

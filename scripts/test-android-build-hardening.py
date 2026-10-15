@@ -74,7 +74,7 @@ class AndroidBuildHardeningTests(unittest.TestCase):
 
     def test_exact_non_debug_release_certificate_is_accepted(self):
         result = ASSESS_SIGNING(
-            "release", 0, release_output("CN=Seal Release,O=Chainapsis", "a" * 64), "a" * 64
+            "release", 0, release_output("CN=Haze Release,O=Chainapsis", "a" * 64), "a" * 64
         )
         self.assertTrue(result["valid"])
         self.assertTrue(result["productionReleaseIdentityValidated"])

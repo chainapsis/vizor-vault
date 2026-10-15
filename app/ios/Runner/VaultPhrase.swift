@@ -53,13 +53,13 @@ final class IOSPhraseOwner {
   let deadline: TimeInterval
   let conceal: (IOSVaultFailure) -> Void
   private let lock = NSLock()
-  private var handle: SealNativeToken
+  private var handle: HazeNativeToken
   private var closed = false
-  init(id: String, deadline: TimeInterval, handle: inout SealNativeToken, conceal: @escaping (IOSVaultFailure) -> Void) {
+  init(id: String, deadline: TimeInterval, handle: inout HazeNativeToken, conceal: @escaping (IOSVaultFailure) -> Void) {
     self.id = id; self.deadline = deadline; self.handle = handle; self.conceal = conceal
     withUnsafeMutableBytes(of: &handle) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
   }
-  func withHandle<T>(_ body: (SealNativeToken) -> T) -> T? {
+  func withHandle<T>(_ body: (HazeNativeToken) -> T) -> T? {
     lock.lock()
     if closed { lock.unlock(); return nil }
     var borrowed = handle
@@ -77,8 +77,8 @@ final class IOSPhraseOwner {
 
 enum IOSRecoveryDictionary {
   static func load() throws -> [String] {
-    let result = seal_vault_dictionary()
-    defer { seal_mobile_free(result.response) }
+    let result = haze_vault_dictionary()
+    defer { haze_mobile_free(result.response) }
     guard result.status == 0, let pointer = result.response.data, (1...20 * 1024).contains(result.response.len),
           let text = String(bytes: UnsafeBufferPointer(start: pointer, count: result.response.len), encoding: .ascii), text.last == "\n"
     else { throw IOSVaultFailure.native }

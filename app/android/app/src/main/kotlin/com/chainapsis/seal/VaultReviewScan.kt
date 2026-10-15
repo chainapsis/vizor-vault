@@ -12,6 +12,7 @@ internal object VaultReviewScanRequest {
 internal enum class VaultReviewProfile(val wireName: String) {
     ORDINARY("ordinary_v1"),
     MULTIPLE_RECIPIENT_V1("multiple_recipient_v1"),
+    MIXED_POOL_V1("mixed_pool_v1"),
     INDEPENDENT_TRANSACTION_BATCH_V1("independent_transaction_batch_v1");
 }
 
@@ -65,10 +66,17 @@ internal class VaultReviewApproval private constructor(val id: String, val handl
     companion object {
         fun parse(arguments: Any?, profile: VaultReviewProfile = VaultReviewProfile.ORDINARY): VaultReviewApproval? {
             val source = arguments as? Map<*, *> ?: return null
-            val keys = if (profile == VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1)
-                setOf("version", "id", "handle", "profile", "batchDigest", "reviewHash")
-            else setOf("version", "id", "handle", "requestDigest", "reviewHash", "effectHash")
-            if (source.keys != keys || (profile == VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1 && source["profile"] != profile.wireName)) return null
+            val keys = when (profile) {
+                VaultReviewProfile.ORDINARY, VaultReviewProfile.MULTIPLE_RECIPIENT_V1 ->
+                    setOf("version", "id", "handle", "requestDigest", "reviewHash", "effectHash")
+                VaultReviewProfile.MIXED_POOL_V1 ->
+                    setOf("version", "id", "handle", "profile", "requestDigest", "reviewHash", "effectHash")
+                VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1 ->
+                    setOf("version", "id", "handle", "profile", "batchDigest", "reviewHash")
+            }
+            if (source.keys != keys ||
+                (profile in setOf(VaultReviewProfile.MIXED_POOL_V1, VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1) &&
+                    source["profile"] != profile.wireName)) return null
             val id = VaultReviewScanRequest.parse(mapOf("version" to source["version"], "id" to source["id"])) ?: return null
             val binding = VaultReviewBinding.fromApproval(source, profile) ?: return null
             return VaultReviewApproval(id, source["handle"] as String, binding)
@@ -129,6 +137,7 @@ internal class AndroidVaultReviewScan(
         val begin: (((Result<ByteArray?>) -> Unit) -> Unit) = when (profile) {
             VaultReviewProfile.ORDINARY -> coordinator::beginReviewScan
             VaultReviewProfile.MULTIPLE_RECIPIENT_V1 -> coordinator::beginMultipleRecipientReviewScan
+            VaultReviewProfile.MIXED_POOL_V1 -> coordinator::beginMixedPoolReviewScan
             VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1 -> coordinator::beginIndependentBatchReviewScan
         }
         begin { result ->
@@ -208,7 +217,7 @@ internal class AndroidVaultReviewScan(
         return when (profile) {
             VaultReviewProfile.ORDINARY, VaultReviewProfile.MULTIPLE_RECIPIENT_V1 ->
                 VaultReviewApproval.parse(arguments, profile)
-            VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1 -> null
+            VaultReviewProfile.MIXED_POOL_V1, VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1 -> null
         }
     }
 

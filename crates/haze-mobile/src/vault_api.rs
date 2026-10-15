@@ -10,16 +10,16 @@ static DRAFT: OnceLock<Mutex<DraftOwner>> = OnceLock::new();
 
 /// A viewing-session handle, distinct from a recovery token or signing lease.
 #[repr(C)]
-pub struct SealVaultScanResult {
-    pub status: SealNativeStatus,
-    pub handle: SealNativeToken,
+pub struct HazeVaultScanResult {
+    pub status: HazeNativeStatus,
+    pub handle: HazeNativeToken,
 }
 
-impl SealVaultScanResult {
-    fn failure(status: SealNativeStatus) -> Self {
+impl HazeVaultScanResult {
+    fn failure(status: HazeNativeStatus) -> Self {
         Self {
             status,
-            handle: SealNativeToken {
+            handle: HazeNativeToken {
                 bytes: [0; HANDLE_BYTES],
             },
         }
@@ -28,24 +28,24 @@ impl SealVaultScanResult {
 
 #[cfg(any(test, target_os = "android"))]
 pub(super) fn deliver_scan_handle<T>(
-    result: SealVaultScanResult,
-    deliver: impl FnOnce(SealNativeStatus, &[u8]) -> Result<T, SealNativeStatus>,
-    cancel: impl FnOnce(SealNativeToken) -> SealNativeStatus,
-) -> Result<T, SealNativeStatus> {
+    result: HazeVaultScanResult,
+    deliver: impl FnOnce(HazeNativeStatus, &[u8]) -> Result<T, HazeNativeStatus>,
+    cancel: impl FnOnce(HazeNativeToken) -> HazeNativeStatus,
+) -> Result<T, HazeNativeStatus> {
     let delivered = catch_unwind(AssertUnwindSafe(|| {
         deliver(result.status, &result.handle.bytes)
     }))
-    .unwrap_or(Err(SealNativeStatus::Internal));
-    if delivered.is_err() && result.status == SealNativeStatus::Ok {
+    .unwrap_or(Err(HazeNativeStatus::Internal));
+    if delivered.is_err() && result.status == HazeNativeStatus::Ok {
         // Attempt exact cleanup before reporting failed delivery. A stale
         // handle cancellation still preserves any independently replaced owner.
         let cleaned = catch_unwind(AssertUnwindSafe(|| cancel(result.handle)))
-            .unwrap_or(SealNativeStatus::Internal);
+            .unwrap_or(HazeNativeStatus::Internal);
         if !matches!(
             cleaned,
-            SealNativeStatus::Ok | SealNativeStatus::Expired | SealNativeStatus::InvalidHandle
+            HazeNativeStatus::Ok | HazeNativeStatus::Expired | HazeNativeStatus::InvalidHandle
         ) {
-            return Err(SealNativeStatus::Internal);
+            return Err(HazeNativeStatus::Internal);
         }
     }
     delivered
@@ -89,57 +89,57 @@ impl DraftOwner {
         &mut self,
         words: Option<&[u16]>,
         now: Instant,
-    ) -> Result<SealNativeToken, SealNativeStatus> {
+    ) -> Result<HazeNativeToken, HazeNativeStatus> {
         self.expire(now);
         if self.pending.is_some() || self.confirming.is_some() {
-            return Err(SealNativeStatus::Pending);
+            return Err(HazeNativeStatus::Pending);
         }
         let draft = match words {
             Some(words) => {
-                VaultDraft::restore(words).map_err(|_| SealNativeStatus::InvalidInput)?
+                VaultDraft::restore(words).map_err(|_| HazeNativeStatus::InvalidInput)?
             }
-            None => VaultDraft::generate().map_err(|_| SealNativeStatus::Unavailable)?,
+            None => VaultDraft::generate().map_err(|_| HazeNativeStatus::Unavailable)?,
         };
-        let token = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
+        let token = random_handle().map_err(|_| HazeNativeStatus::Unavailable)?;
         self.pending = Some(PendingDraft {
             token: Zeroizing::new(token),
             opened_at: now,
             draft,
         });
-        Ok(SealNativeToken { bytes: token })
+        Ok(HazeNativeToken { bytes: token })
     }
 
     fn current(
         &mut self,
-        token: SealNativeToken,
+        token: HazeNativeToken,
         now: Instant,
-    ) -> Result<&PendingDraft, SealNativeStatus> {
+    ) -> Result<&PendingDraft, HazeNativeStatus> {
         if self.expire(now) {
-            return Err(SealNativeStatus::Expired);
+            return Err(HazeNativeStatus::Expired);
         }
         if self
             .confirming
             .as_ref()
             .is_some_and(|pending| *pending.token == token.bytes)
         {
-            return Err(SealNativeStatus::Pending);
+            return Err(HazeNativeStatus::Pending);
         }
         self.pending
             .as_ref()
             .filter(|pending| *pending.token == token.bytes)
-            .ok_or(SealNativeStatus::InvalidLease)
+            .ok_or(HazeNativeStatus::InvalidLease)
     }
 
     fn words(
         &mut self,
-        token: SealNativeToken,
+        token: HazeNativeToken,
         now: Instant,
-    ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+    ) -> Result<Zeroizing<Vec<u8>>, HazeNativeStatus> {
         let words = self
             .current(token, now)?
             .draft
             .word_indices()
-            .map_err(|_| SealNativeStatus::Internal)?;
+            .map_err(|_| HazeNativeStatus::Internal)?;
         let mut bytes = Zeroizing::new(Vec::with_capacity(WORD_COUNT * 2));
         for word in words.iter() {
             bytes.extend_from_slice(&word.to_be_bytes());
@@ -149,9 +149,9 @@ impl DraftOwner {
 
     fn challenge(
         &mut self,
-        token: SealNativeToken,
+        token: HazeNativeToken,
         now: Instant,
-    ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+    ) -> Result<Zeroizing<Vec<u8>>, HazeNativeStatus> {
         Ok(Zeroizing::new(
             self.current(token, now)?
                 .draft
@@ -162,11 +162,11 @@ impl DraftOwner {
 
     fn take_confirmation(
         &mut self,
-        token: SealNativeToken,
+        token: HazeNativeToken,
         now: Instant,
-    ) -> Result<VaultDraft, SealNativeStatus> {
+    ) -> Result<VaultDraft, HazeNativeStatus> {
         self.current(token, now)?;
-        let pending = self.pending.take().ok_or(SealNativeStatus::InvalidLease)?;
+        let pending = self.pending.take().ok_or(HazeNativeStatus::InvalidLease)?;
         self.confirming = Some(ConfirmingDraft {
             token: pending.token,
             opened_at: pending.opened_at,
@@ -176,19 +176,19 @@ impl DraftOwner {
 
     fn commit_confirmation(
         &mut self,
-        token: SealNativeToken,
-        payload: Result<Zeroizing<Vec<u8>>, SealNativeStatus>,
+        token: HazeNativeToken,
+        payload: Result<Zeroizing<Vec<u8>>, HazeNativeStatus>,
         now: Instant,
-    ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+    ) -> Result<Zeroizing<Vec<u8>>, HazeNativeStatus> {
         if self.expire(now) {
-            return Err(SealNativeStatus::Expired);
+            return Err(HazeNativeStatus::Expired);
         }
         if self
             .confirming
             .as_ref()
             .is_none_or(|pending| *pending.token != token.bytes)
         {
-            return Err(SealNativeStatus::InvalidLease);
+            return Err(HazeNativeStatus::InvalidLease);
         }
         self.confirming = None;
         payload
@@ -199,9 +199,9 @@ impl DraftOwner {
         self.confirming = None;
     }
 
-    fn abort(&mut self, token: SealNativeToken, now: Instant) -> SealNativeStatus {
+    fn abort(&mut self, token: HazeNativeToken, now: Instant) -> HazeNativeStatus {
         if self.expire(now) {
-            return SealNativeStatus::Expired;
+            return HazeNativeStatus::Expired;
         }
         let matches = self
             .pending
@@ -212,18 +212,18 @@ impl DraftOwner {
                 .as_ref()
                 .is_some_and(|pending| *pending.token == token.bytes);
         if !matches {
-            return SealNativeStatus::InvalidLease;
+            return HazeNativeStatus::InvalidLease;
         }
         self.reset();
-        SealNativeStatus::Ok
+        HazeNativeStatus::Ok
     }
 }
 
-fn with_draft<T>(f: impl FnOnce(&mut DraftOwner) -> T) -> Result<T, SealNativeStatus> {
+fn with_draft<T>(f: impl FnOnce(&mut DraftOwner) -> T) -> Result<T, HazeNativeStatus> {
     let mut draft = DRAFT
         .get_or_init(|| Mutex::new(DraftOwner::default()))
         .lock()
-        .map_err(|_| SealNativeStatus::Internal)?;
+        .map_err(|_| HazeNativeStatus::Internal)?;
     Ok(f(&mut draft))
 }
 
@@ -242,81 +242,81 @@ pub(super) fn has_draft(now: Instant) -> bool {
 fn derive_confirmed_payload(
     draft: VaultDraft,
     answers: &[u16],
-) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+) -> Result<Zeroizing<Vec<u8>>, HazeNativeStatus> {
     let material = draft
         .confirm(answers)
-        .map_err(|_| SealNativeStatus::InvalidInput)?;
+        .map_err(|_| HazeNativeStatus::InvalidInput)?;
     let payload = material
         .protected_payload()
-        .map_err(|_| SealNativeStatus::Internal)?;
+        .map_err(|_| HazeNativeStatus::Internal)?;
     Ok(Zeroizing::new(payload.to_vec()))
 }
 
-fn begin(words: Option<&[u16]>) -> Result<SealNativeToken, SealNativeStatus> {
+fn begin(words: Option<&[u16]>) -> Result<HazeNativeToken, HazeNativeStatus> {
     // All cross-owner acquisition uses request -> draft order.
     native_api::with_owner(|owner| {
         owner.clear_expired(Instant::now());
         if !matches!(owner.state, SessionState::Idle) {
-            return Err(SealNativeStatus::Pending);
+            return Err(HazeNativeStatus::Pending);
         }
         with_draft(|draft| draft.begin(words, Instant::now()))?
     })?
 }
 
-fn lease_result(result: Result<SealNativeToken, SealNativeStatus>) -> SealNativeLeaseResult {
+fn lease_result(result: Result<HazeNativeToken, HazeNativeStatus>) -> HazeNativeLeaseResult {
     match result {
-        Ok(lease) => SealNativeLeaseResult {
-            status: SealNativeStatus::Ok,
+        Ok(lease) => HazeNativeLeaseResult {
+            status: HazeNativeStatus::Ok,
             lease,
         },
-        Err(status) => SealNativeLeaseResult::failure(status),
+        Err(status) => HazeNativeLeaseResult::failure(status),
     }
 }
 
-fn buffer_result(result: Result<Zeroizing<Vec<u8>>, SealNativeStatus>) -> SealNativeFinishResult {
+fn buffer_result(result: Result<Zeroizing<Vec<u8>>, HazeNativeStatus>) -> HazeNativeFinishResult {
     match result {
-        Ok(mut bytes) => SealNativeFinishResult {
-            status: SealNativeStatus::Ok,
+        Ok(mut bytes) => HazeNativeFinishResult {
+            status: HazeNativeStatus::Ok,
             response: into_buffer(std::mem::take(&mut *bytes)),
         },
-        Err(status) => SealNativeFinishResult::failure(status),
+        Err(status) => HazeNativeFinishResult::failure(status),
     }
 }
 
 /// Public English dictionary only; individual words are static public data.
 #[unsafe(no_mangle)]
-pub extern "C" fn seal_vault_dictionary() -> SealNativeFinishResult {
+pub extern "C" fn haze_vault_dictionary() -> HazeNativeFinishResult {
     buffer_result(
         catch_unwind(|| {
             let mut bytes = Zeroizing::new(Vec::with_capacity(16 * 1024));
             for index in 0..2048 {
                 bytes.extend_from_slice(
                     english_word(index)
-                        .ok_or(SealNativeStatus::Internal)?
+                        .ok_or(HazeNativeStatus::Internal)?
                         .as_bytes(),
                 );
                 bytes.push(b'\n');
             }
             Ok(bytes)
         })
-        .unwrap_or(Err(SealNativeStatus::Internal)),
+        .unwrap_or(Err(HazeNativeStatus::Internal)),
     )
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn seal_vault_create() -> SealNativeLeaseResult {
-    lease_result(catch_unwind(|| begin(None)).unwrap_or(Err(SealNativeStatus::Internal)))
+pub extern "C" fn haze_vault_create() -> HazeNativeLeaseResult {
+    lease_result(catch_unwind(|| begin(None)).unwrap_or(Err(HazeNativeStatus::Internal)))
 }
 
-fn decode_words(bytes: &[u8], count: usize) -> Result<Zeroizing<Vec<u16>>, SealNativeStatus> {
+fn decode_words(bytes: &[u8], count: usize) -> Result<Zeroizing<Vec<u16>>, HazeNativeStatus> {
     if bytes.len() != count * 2 {
-        return Err(SealNativeStatus::InvalidInput);
+        return Err(HazeNativeStatus::InvalidInput);
     }
     let mut words = Zeroizing::new(Vec::with_capacity(count));
     for pair in bytes.chunks_exact(2) {
         let word = u16::from_be_bytes([pair[0], pair[1]]);
         if word >= 2048 {
-            return Err(SealNativeStatus::InvalidInput);
+            return Err(HazeNativeStatus::InvalidInput);
         }
         words.push(word);
     }
@@ -326,11 +326,11 @@ fn decode_words(bytes: &[u8], count: usize) -> Result<Zeroizing<Vec<u16>>, SealN
 /// # Safety
 /// `input` must be readable for `len` bytes. Native caller clears it afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_vault_restore(input: *const u8, len: usize) -> SealNativeLeaseResult {
+pub unsafe extern "C" fn haze_vault_restore(input: *const u8, len: usize) -> HazeNativeLeaseResult {
     lease_result(
         catch_unwind(AssertUnwindSafe(|| {
             if input.is_null() || len != WORD_COUNT * 2 {
-                return Err(SealNativeStatus::InvalidInput);
+                return Err(HazeNativeStatus::InvalidInput);
             }
             // SAFETY: Native caller's borrowed region is valid for the call.
             let words = decode_words(
@@ -339,38 +339,38 @@ pub unsafe extern "C" fn seal_vault_restore(input: *const u8, len: usize) -> Sea
             )?;
             begin(Some(&words))
         }))
-        .unwrap_or(Err(SealNativeStatus::Internal)),
+        .unwrap_or(Err(HazeNativeStatus::Internal)),
     )
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn seal_vault_words(token: SealNativeToken) -> SealNativeFinishResult {
+pub extern "C" fn haze_vault_words(token: HazeNativeToken) -> HazeNativeFinishResult {
     buffer_result(
         catch_unwind(|| with_draft(|draft| draft.words(token, Instant::now()))?)
-            .unwrap_or(Err(SealNativeStatus::Internal)),
+            .unwrap_or(Err(HazeNativeStatus::Internal)),
     )
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn seal_vault_challenge(token: SealNativeToken) -> SealNativeFinishResult {
+pub extern "C" fn haze_vault_challenge(token: HazeNativeToken) -> HazeNativeFinishResult {
     buffer_result(
         catch_unwind(|| with_draft(|draft| draft.challenge(token, Instant::now()))?)
-            .unwrap_or(Err(SealNativeStatus::Internal)),
+            .unwrap_or(Err(HazeNativeStatus::Internal)),
     )
 }
 
 /// # Safety
 /// `input` must be readable for `len` bytes. Three big-endian word indices only.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_vault_confirm(
-    token: SealNativeToken,
+pub unsafe extern "C" fn haze_vault_confirm(
+    token: HazeNativeToken,
     input: *const u8,
     len: usize,
-) -> SealNativeFinishResult {
+) -> HazeNativeFinishResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
         if input.is_null() || len != CONFIRMATION_COUNT * 2 {
             let _ = with_draft(|draft| draft.abort(token, Instant::now()));
-            return Err(SealNativeStatus::InvalidInput);
+            return Err(HazeNativeStatus::InvalidInput);
         }
         // SAFETY: Native caller's borrowed region is valid for the call.
         let words = match decode_words(
@@ -390,43 +390,43 @@ pub unsafe extern "C" fn seal_vault_confirm(
     }))
     .unwrap_or_else(|_| {
         let _ = with_draft(|draft| draft.abort(token, Instant::now()));
-        Err(SealNativeStatus::Internal)
+        Err(HazeNativeStatus::Internal)
     });
     buffer_result(result)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn seal_vault_abort(token: SealNativeToken) -> SealNativeStatus {
+pub extern "C" fn haze_vault_abort(token: HazeNativeToken) -> HazeNativeStatus {
     catch_unwind(|| {
-        with_draft(|draft| draft.abort(token, Instant::now())).unwrap_or(SealNativeStatus::Internal)
+        with_draft(|draft| draft.abort(token, Instant::now())).unwrap_or(HazeNativeStatus::Internal)
     })
-    .unwrap_or(SealNativeStatus::Internal)
+    .unwrap_or(HazeNativeStatus::Internal)
 }
 
 /// Protected payload only; no seed or entropy bytes are returned to callers.
 /// # Safety
 /// `input` must be readable for `len` bytes and cleared by the native caller.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_vault_export(input: *const u8, len: usize) -> SealNativeFinishResult {
+pub unsafe extern "C" fn haze_vault_export(input: *const u8, len: usize) -> HazeNativeFinishResult {
     buffer_result(
         catch_unwind(AssertUnwindSafe(|| {
             if input.is_null() || len != PAYLOAD_BYTES {
-                return Err(SealNativeStatus::InvalidInput);
+                return Err(HazeNativeStatus::InvalidInput);
             }
             // SAFETY: Native caller's borrowed region is valid for the call.
             let material = VaultMaterial::from_protected_payload(unsafe {
                 std::slice::from_raw_parts(input, len)
             })
-            .map_err(|_| SealNativeStatus::InvalidInput)?;
+            .map_err(|_| HazeNativeStatus::InvalidInput)?;
             let export = material
                 .account_export()
-                .map_err(|_| SealNativeStatus::Internal)?;
+                .map_err(|_| HazeNativeStatus::Internal)?;
             Message::AccountExport(export)
                 .encode()
                 .map(Zeroizing::new)
-                .map_err(|_| SealNativeStatus::ResponseLimit)
+                .map_err(|_| HazeNativeStatus::ResponseLimit)
         }))
-        .unwrap_or(Err(SealNativeStatus::Internal)),
+        .unwrap_or(Err(HazeNativeStatus::Internal)),
     )
 }
 
@@ -435,21 +435,21 @@ fn begin_review_scan(
     payload: &[u8],
     profile: SigningProfile,
     now: Instant,
-) -> Result<SealNativeToken, SealNativeStatus> {
+) -> Result<HazeNativeToken, HazeNativeStatus> {
     owner.clear_expired(now);
     if !matches!(owner.state, SessionState::Idle) || has_draft(now) {
-        return Err(SealNativeStatus::Pending);
+        return Err(HazeNativeStatus::Pending);
     }
     let context = VaultMaterial::from_protected_payload(payload)
-        .map_err(|_| SealNativeStatus::InvalidInput)?
+        .map_err(|_| HazeNativeStatus::InvalidInput)?
         .into_review_context()
-        .map_err(|_| SealNativeStatus::Internal)?;
+        .map_err(|_| HazeNativeStatus::Internal)?;
     owner
         .scan_begin_account(context, profile, now)
-        .map(|bytes| SealNativeToken { bytes })
+        .map(|bytes| HazeNativeToken { bytes })
         .map_err(|error| match error {
-            StableError::SessionPending => SealNativeStatus::Pending,
-            _ => SealNativeStatus::Internal,
+            StableError::SessionPending => HazeNativeStatus::Pending,
+            _ => HazeNativeStatus::Internal,
         })
 }
 
@@ -459,13 +459,13 @@ fn begin_review_scan(
 /// # Safety
 /// `input` must be readable for `len` bytes and cleared by the native caller.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_vault_begin_review_scan(
+pub unsafe extern "C" fn haze_vault_begin_review_scan(
     input: *const u8,
     len: usize,
-) -> SealVaultScanResult {
+) -> HazeVaultScanResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
         if input.is_null() || len != PAYLOAD_BYTES {
-            return Err(SealNativeStatus::InvalidInput);
+            return Err(HazeNativeStatus::InvalidInput);
         }
         // SAFETY: The native caller borrows this fixed payload for the call.
         let payload = unsafe { std::slice::from_raw_parts(input, len) };
@@ -473,13 +473,13 @@ pub unsafe extern "C" fn seal_vault_begin_review_scan(
             begin_review_scan(owner, payload, SigningProfile::Ordinary, Instant::now())
         })?
     }))
-    .unwrap_or(Err(SealNativeStatus::Internal));
+    .unwrap_or(Err(HazeNativeStatus::Internal));
     match result {
-        Ok(handle) => SealVaultScanResult {
-            status: SealNativeStatus::Ok,
+        Ok(handle) => HazeVaultScanResult {
+            status: HazeNativeStatus::Ok,
             handle,
         },
-        Err(status) => SealVaultScanResult::failure(status),
+        Err(status) => HazeVaultScanResult::failure(status),
     }
 }
 
@@ -488,13 +488,13 @@ pub unsafe extern "C" fn seal_vault_begin_review_scan(
 /// # Safety
 /// `input` must be readable for `len` bytes and cleared by the native caller.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_vault_begin_multiple_recipient_review_scan(
+pub unsafe extern "C" fn haze_vault_begin_multiple_recipient_review_scan(
     input: *const u8,
     len: usize,
-) -> SealVaultScanResult {
+) -> HazeVaultScanResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
         if input.is_null() || len != PAYLOAD_BYTES {
-            return Err(SealNativeStatus::InvalidInput);
+            return Err(HazeNativeStatus::InvalidInput);
         }
         // SAFETY: The native caller borrows this fixed payload for the call.
         let payload = unsafe { std::slice::from_raw_parts(input, len) };
@@ -507,13 +507,13 @@ pub unsafe extern "C" fn seal_vault_begin_multiple_recipient_review_scan(
             )
         })?
     }))
-    .unwrap_or(Err(SealNativeStatus::Internal));
+    .unwrap_or(Err(HazeNativeStatus::Internal));
     match result {
-        Ok(handle) => SealVaultScanResult {
-            status: SealNativeStatus::Ok,
+        Ok(handle) => HazeVaultScanResult {
+            status: HazeNativeStatus::Ok,
             handle,
         },
-        Err(status) => SealVaultScanResult::failure(status),
+        Err(status) => HazeVaultScanResult::failure(status),
     }
 }
 
@@ -523,13 +523,13 @@ pub unsafe extern "C" fn seal_vault_begin_multiple_recipient_review_scan(
 /// # Safety
 /// `input` must be readable for `len` bytes and cleared by the native caller.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_vault_begin_mixed_pool_review_scan(
+pub unsafe extern "C" fn haze_vault_begin_mixed_pool_review_scan(
     input: *const u8,
     len: usize,
-) -> SealVaultScanResult {
+) -> HazeVaultScanResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
         if input.is_null() || len != PAYLOAD_BYTES {
-            return Err(SealNativeStatus::InvalidInput);
+            return Err(HazeNativeStatus::InvalidInput);
         }
         // SAFETY: The native caller borrows this fixed payload for the call.
         let payload = unsafe { std::slice::from_raw_parts(input, len) };
@@ -537,13 +537,13 @@ pub unsafe extern "C" fn seal_vault_begin_mixed_pool_review_scan(
             begin_review_scan(owner, payload, SigningProfile::MixedPoolV1, Instant::now())
         })?
     }))
-    .unwrap_or(Err(SealNativeStatus::Internal));
+    .unwrap_or(Err(HazeNativeStatus::Internal));
     match result {
-        Ok(handle) => SealVaultScanResult {
-            status: SealNativeStatus::Ok,
+        Ok(handle) => HazeVaultScanResult {
+            status: HazeNativeStatus::Ok,
             handle,
         },
-        Err(status) => SealVaultScanResult::failure(status),
+        Err(status) => HazeVaultScanResult::failure(status),
     }
 }
 
@@ -552,13 +552,13 @@ pub unsafe extern "C" fn seal_vault_begin_mixed_pool_review_scan(
 /// # Safety
 /// `input` must be readable for `len` bytes and cleared by the native caller.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_vault_begin_independent_batch_review_scan(
+pub unsafe extern "C" fn haze_vault_begin_independent_batch_review_scan(
     input: *const u8,
     len: usize,
-) -> SealVaultScanResult {
+) -> HazeVaultScanResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
         if input.is_null() || len != PAYLOAD_BYTES {
-            return Err(SealNativeStatus::InvalidInput);
+            return Err(HazeNativeStatus::InvalidInput);
         }
         // SAFETY: The native caller borrows this fixed payload for the call.
         let payload = unsafe { std::slice::from_raw_parts(input, len) };
@@ -571,13 +571,13 @@ pub unsafe extern "C" fn seal_vault_begin_independent_batch_review_scan(
             )
         })?
     }))
-    .unwrap_or(Err(SealNativeStatus::Internal));
+    .unwrap_or(Err(HazeNativeStatus::Internal));
     match result {
-        Ok(handle) => SealVaultScanResult {
-            status: SealNativeStatus::Ok,
+        Ok(handle) => HazeVaultScanResult {
+            status: HazeNativeStatus::Ok,
             handle,
         },
-        Err(status) => SealVaultScanResult::failure(status),
+        Err(status) => HazeVaultScanResult::failure(status),
     }
 }
 
@@ -585,20 +585,20 @@ pub unsafe extern "C" fn seal_vault_begin_independent_batch_review_scan(
 /// # Safety
 /// `input` must be readable for `len` bytes and cleared by the native caller.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_vault_validate(input: *const u8, len: usize) -> SealNativeStatus {
+pub unsafe extern "C" fn haze_vault_validate(input: *const u8, len: usize) -> HazeNativeStatus {
     catch_unwind(AssertUnwindSafe(|| {
         if input.is_null() || len != PAYLOAD_BYTES {
-            return SealNativeStatus::InvalidInput;
+            return HazeNativeStatus::InvalidInput;
         }
         // SAFETY: Native caller's borrowed region is valid for the call.
         match VaultMaterial::from_protected_payload(unsafe {
             std::slice::from_raw_parts(input, len)
         }) {
-            Ok(_) => SealNativeStatus::Ok,
-            Err(_) => SealNativeStatus::InvalidInput,
+            Ok(_) => HazeNativeStatus::Ok,
+            Err(_) => HazeNativeStatus::InvalidInput,
         }
     }))
-    .unwrap_or(SealNativeStatus::Internal)
+    .unwrap_or(HazeNativeStatus::Internal)
 }
 
 #[cfg(test)]
@@ -607,10 +607,10 @@ mod tests {
 
     fn confirm(
         owner: &mut DraftOwner,
-        token: SealNativeToken,
+        token: HazeNativeToken,
         answers: &[u16],
         now: Instant,
-    ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+    ) -> Result<Zeroizing<Vec<u8>>, HazeNativeStatus> {
         let draft = owner.take_confirmation(token, now)?;
         let payload = derive_confirmed_payload(draft, answers);
         owner.commit_confirmation(token, payload, now)
@@ -752,7 +752,7 @@ mod tests {
             invalid[..count].copy_from_slice(&payload[..count]);
             assert!(matches!(
                 begin_review_scan(&mut owner, &invalid, SigningProfile::Ordinary, now),
-                Err(SealNativeStatus::InvalidInput)
+                Err(HazeNativeStatus::InvalidInput)
             ));
             assert!(matches!(owner.state, SessionState::Idle));
         }
@@ -766,7 +766,7 @@ mod tests {
                     SigningProfile::Ordinary,
                     now
                 ),
-                Err(SealNativeStatus::InvalidInput)
+                Err(HazeNativeStatus::InvalidInput)
             ));
             assert!(matches!(owner.state, SessionState::Idle));
         }
@@ -784,7 +784,7 @@ mod tests {
                 SigningProfile::Ordinary,
                 now
             ),
-            Err(SealNativeStatus::Pending)
+            Err(HazeNativeStatus::Pending)
         ));
         owner.cancel(&hex::encode(first.bytes), now).unwrap();
         let second = begin_review_scan(
@@ -847,16 +847,16 @@ mod tests {
 
     #[test]
     fn scan_abi_is_handle_only_and_rejects_invalid_regions_with_zero_output() {
-        assert_eq!(std::mem::size_of::<SealVaultScanResult>(), 36);
+        assert_eq!(std::mem::size_of::<HazeVaultScanResult>(), 36);
         for length in [0, 32, 64, 79, 80, 81, usize::MAX] {
             // SAFETY: Null regions are rejected before any dereference.
-            let result = unsafe { seal_vault_begin_review_scan(std::ptr::null(), length) };
-            assert_eq!(result.status, SealNativeStatus::InvalidInput);
+            let result = unsafe { haze_vault_begin_review_scan(std::ptr::null(), length) };
+            assert_eq!(result.status, HazeNativeStatus::InvalidInput);
             assert_eq!(result.handle.bytes, [0; HANDLE_BYTES]);
             // SAFETY: The dedicated mixed-pool entry applies the same region contract.
             let result =
-                unsafe { seal_vault_begin_mixed_pool_review_scan(std::ptr::null(), length) };
-            assert_eq!(result.status, SealNativeStatus::InvalidInput);
+                unsafe { haze_vault_begin_mixed_pool_review_scan(std::ptr::null(), length) };
+            assert_eq!(result.status, HazeNativeStatus::InvalidInput);
             assert_eq!(result.handle.bytes, [0; HANDLE_BYTES]);
         }
     }
@@ -874,23 +874,23 @@ mod tests {
                 now,
             )
             .unwrap();
-            let result: Result<(), SealNativeStatus> = deliver_scan_handle(
-                SealVaultScanResult {
-                    status: SealNativeStatus::Ok,
+            let result: Result<(), HazeNativeStatus> = deliver_scan_handle(
+                HazeVaultScanResult {
+                    status: HazeNativeStatus::Ok,
                     handle,
                 },
                 |_, _| {
                     if panic_delivery {
                         panic!("controlled native packet failure");
                     }
-                    Err(SealNativeStatus::Internal)
+                    Err(HazeNativeStatus::Internal)
                 },
                 |handle| match owner.cancel_handle(handle.bytes, now) {
-                    Ok(()) => SealNativeStatus::Ok,
-                    Err(_) => SealNativeStatus::Internal,
+                    Ok(()) => HazeNativeStatus::Ok,
+                    Err(_) => HazeNativeStatus::Internal,
                 },
             );
-            assert_eq!(result, Err(SealNativeStatus::Internal));
+            assert_eq!(result, Err(HazeNativeStatus::Internal));
             assert!(matches!(owner.state, SessionState::Idle));
         }
         let mut owner = SessionOwner::default();
@@ -909,18 +909,18 @@ mod tests {
             now,
         )
         .unwrap();
-        let result: Result<(), SealNativeStatus> = deliver_scan_handle(
-            SealVaultScanResult {
-                status: SealNativeStatus::Ok,
+        let result: Result<(), HazeNativeStatus> = deliver_scan_handle(
+            HazeVaultScanResult {
+                status: HazeNativeStatus::Ok,
                 handle: first,
             },
-            |_, _| Err(SealNativeStatus::Internal),
+            |_, _| Err(HazeNativeStatus::Internal),
             |handle| match owner.cancel_handle(handle.bytes, now) {
-                Err(StableError::InvalidHandle) => SealNativeStatus::InvalidHandle,
+                Err(StableError::InvalidHandle) => HazeNativeStatus::InvalidHandle,
                 _ => panic!("stale cancellation changed owner"),
             },
         );
-        assert_eq!(result, Err(SealNativeStatus::Internal));
+        assert_eq!(result, Err(HazeNativeStatus::Internal));
         assert!(matches!(&owner.state, SessionState::Scanning(scan) if scan.handle == newer.bytes));
     }
 
@@ -932,7 +932,7 @@ mod tests {
         let token = owner.begin(Some(&words), now).unwrap();
         assert_eq!(
             owner.begin(None, now).err(),
-            Some(SealNativeStatus::Pending)
+            Some(HazeNativeStatus::Pending)
         );
         let positions = owner.challenge(token, now).unwrap();
         assert_eq!(*owner.challenge(token, now).unwrap(), *positions);
@@ -947,16 +947,16 @@ mod tests {
         assert!(VaultMaterial::from_protected_payload(&payload).is_ok());
         assert_eq!(
             confirm(&mut owner, token, &answers, now).err(),
-            Some(SealNativeStatus::InvalidLease)
+            Some(HazeNativeStatus::InvalidLease)
         );
         let next = owner.begin(Some(&words), now).unwrap();
-        assert_eq!(owner.abort(token, now), SealNativeStatus::InvalidLease);
+        assert_eq!(owner.abort(token, now), HazeNativeStatus::InvalidLease);
         assert_eq!(
             owner.words(token, now).err(),
-            Some(SealNativeStatus::InvalidLease)
+            Some(HazeNativeStatus::InvalidLease)
         );
         assert!(owner.words(next, now).is_ok());
-        assert_eq!(owner.abort(next, now), SealNativeStatus::Ok);
+        assert_eq!(owner.abort(next, now), HazeNativeStatus::Ok);
     }
 
     #[test]
@@ -966,7 +966,7 @@ mod tests {
         let token = owner.begin(Some(&words()), now).unwrap();
         assert_eq!(
             confirm(&mut owner, token, &[2047; 3], now).err(),
-            Some(SealNativeStatus::InvalidInput)
+            Some(HazeNativeStatus::InvalidInput)
         );
         assert!(owner.pending.is_none());
         let token = owner.begin(None, now).unwrap();
@@ -977,14 +977,14 @@ mod tests {
         );
         assert_eq!(
             owner.words(token, now + DRAFT_TIMEOUT).err(),
-            Some(SealNativeStatus::Expired)
+            Some(HazeNativeStatus::Expired)
         );
         assert!(owner.pending.is_none());
         let token = owner.begin(None, now).unwrap();
         owner.reset();
         assert_eq!(
             owner.words(token, now).err(),
-            Some(SealNativeStatus::InvalidLease)
+            Some(HazeNativeStatus::InvalidLease)
         );
     }
 
@@ -1014,11 +1014,11 @@ mod tests {
             let draft = owner.take_confirmation(token, now).unwrap();
             assert!(matches!(
                 owner.take_confirmation(token, now),
-                Err(SealNativeStatus::Pending)
+                Err(HazeNativeStatus::Pending)
             ));
             assert_eq!(
                 owner.begin(None, now).err(),
-                Some(SealNativeStatus::Pending)
+                Some(HazeNativeStatus::Pending)
             );
             let later = if interruption == 2 {
                 now + DRAFT_TIMEOUT
@@ -1027,14 +1027,14 @@ mod tests {
             };
             match interruption {
                 0 => owner.reset(),
-                1 => assert_eq!(owner.abort(token, now), SealNativeStatus::Ok),
+                1 => assert_eq!(owner.abort(token, now), HazeNativeStatus::Ok),
                 _ => assert!(owner.expire(later)),
             }
             let next = owner.begin(Some(&words), later).unwrap();
             let payload = derive_confirmed_payload(draft, &answers);
             assert_eq!(
                 owner.commit_confirmation(token, payload, later).err(),
-                Some(SealNativeStatus::InvalidLease)
+                Some(HazeNativeStatus::InvalidLease)
             );
             assert!(owner.words(next, later).is_ok());
         }

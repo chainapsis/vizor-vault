@@ -37,7 +37,7 @@ def raster(frame):
 def main():
     OUTPUT.mkdir(parents=True, exist_ok=True)
     (OUTPUT / "report.json").unlink(missing_ok=True)
-    run(["cargo", "build", "--locked", "-p", "seal-mobile"])
+    run(["cargo", "build", "--locked", "-p", "haze-mobile"])
     run(["python3", "scripts/check-mobile-abi.py"])
     response = ROOT / "artifacts/mobile-response.cbor"
     display = ROOT / "artifacts/mobile-response-display.json"

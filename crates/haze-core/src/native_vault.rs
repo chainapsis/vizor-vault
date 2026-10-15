@@ -167,7 +167,9 @@ impl VaultMaterial {
         let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed.as_slice())
             .ok_or(VaultError::DerivationFailed)?;
         let capabilities = AccountCapabilities::new(
-            AccountCapabilities::VERIFY_ORCHARD_RECEIVE | AccountCapabilities::SIGN_IRONWOOD,
+            AccountCapabilities::VERIFY_ORCHARD_RECEIVE
+                | AccountCapabilities::SIGN_IRONWOOD
+                | AccountCapabilities::SIGN_MIXED_POOL_V1,
         )
         .map_err(|_| VaultError::DerivationFailed)?;
         AccountExport::new(
@@ -461,15 +463,30 @@ mod tests {
     }
 
     #[test]
-    fn export_is_the_fixed_orchard_only_account_in_any_feature_graph() {
+    fn export_keeps_the_fixed_orchard_account_identity_with_mixed_capability() {
         let vault = confirmed(&synthetic_words());
         let export = vault.account_export().unwrap();
-        let actual = haze_protocol::Message::AccountExport(export)
-            .encode()
-            .unwrap();
         assert_eq!(
-            actual,
-            include_bytes!("../../../fixtures/native-vault/account-export.cbor")
+            export.capabilities.0,
+            AccountCapabilities::VERIFY_ORCHARD_RECEIVE
+                | AccountCapabilities::SIGN_IRONWOOD
+                | AccountCapabilities::SIGN_MIXED_POOL_V1
         );
+
+        let haze_protocol::Message::AccountExport(frozen) = haze_protocol::Message::decode(
+            include_bytes!("../../../fixtures/native-vault/account-export.cbor"),
+        )
+        .unwrap() else {
+            panic!("expected frozen account export")
+        };
+        assert_eq!(
+            frozen.capabilities.0,
+            AccountCapabilities::VERIFY_ORCHARD_RECEIVE | AccountCapabilities::SIGN_IRONWOOD
+        );
+        assert_eq!(export.network, frozen.network);
+        assert_eq!(export.account_index, frozen.account_index);
+        assert_eq!(export.seed_fingerprint, frozen.seed_fingerprint);
+        assert_eq!(export.canonical_ufvk, frozen.canonical_ufvk);
+        assert_eq!(export.account_commitment, frozen.account_commitment);
     }
 }

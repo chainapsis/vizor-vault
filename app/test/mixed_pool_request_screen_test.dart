@@ -158,6 +158,85 @@ void main() {
       );
     }
   }
+
+  testWidgets(
+    'selects mixed-pool explicitly and keeps its binding through response',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final service = RecordingReviewScanService();
+      MixedPoolReview? approvedReview;
+      service.onApprove = (id, review) async {
+        expect(id, isNotEmpty);
+        expect(review, isA<MixedPoolReview>());
+        approvedReview = review as MixedPoolReview;
+        return responseDisplayFixture(id, review);
+      };
+      final controller = RequestController(
+        service,
+        camera: RequestCamera(),
+        waitForHiddenFrame: () async {},
+      );
+      addTearDown(() async {
+        await controller.close();
+        controller.dispose();
+        await service.privacy.close();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.dark),
+          home: RequestScreen(controller: controller, onExit: () async {}),
+        ),
+      );
+      await tester.pump();
+
+      expect(controller.selectedProfile, ReviewScanProfile.ordinary);
+      await tester.scrollUntilVisible(
+        find.text('Mixed-pool transaction').hitTestable(),
+        180,
+      );
+      await tester.tap(find.text('Mixed-pool transaction'));
+      await tester.pump();
+      expect(controller.selectedProfile, ReviewScanProfile.mixedPoolV1);
+
+      await tester.scrollUntilVisible(
+        find.text('Start scan').hitTestable(),
+        180,
+      );
+      await tester.tap(find.text('Start scan'));
+      await tester.pumpAndSettle();
+      expect(service.startProfiles, [ReviewScanProfile.mixedPoolV1]);
+      expect(controller.operationProfile, ReviewScanProfile.mixedPoolV1);
+
+      final id = controller.operationId!;
+      final handle = controller.scanHandle!;
+      controller.acceptCameraResult(id, handle, mixedPoolReviewFixture(handle));
+      await tester.pumpAndSettle();
+      final review = controller.review! as MixedPoolReview;
+      expect(find.text('Review mixed-pool payment'), findsOneWidget);
+
+      final hold = find.byType(HoldToApprove);
+      await tester.scrollUntilVisible(hold.hitTestable(), 220);
+      await tester.pumpAndSettle();
+      final gesture = await tester.startGesture(tester.getCenter(hold));
+      await tester.pump(const Duration(milliseconds: 1250));
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      expect(service.approvals, [id]);
+      expect(approvedReview, same(review));
+      expect(controller.operationProfile, ReviewScanProfile.mixedPoolV1);
+      expect(controller.review, same(review));
+      expect(controller.response, isNotNull);
+      expect(controller.response!.requestId, 'a' * 64);
+      expect(find.text('Signed response'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await controller.close();
+      await tester.pumpAndSettle();
+    },
+  );
 }
 
 Future<void> _capture(

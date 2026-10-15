@@ -85,7 +85,7 @@ final class NativeBridge {
       close?()
     },
     cancelNative: { [unowned self] handle in
-      self.rustAdmission.transition { seal_native_cancel_handle(handle) }
+      self.rustAdmission.transition { haze_native_cancel_handle(handle) }
     },
     revoke: { [unowned self] id in
       NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
@@ -94,12 +94,12 @@ final class NativeBridge {
   private lazy var addressScans = IOSVaultAddressScan(coordinator: vault,
     foreground: { [unowned self] in self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe },
     cameraOccupied: { [unowned self] in self.cameraAdmissions.hasOwner },
-    beginNative: { [unowned self] in self.rustAdmission.transition { seal_address_scan_begin() } },
+    beginNative: { [unowned self] in self.rustAdmission.transition { haze_address_scan_begin() } },
     registerCamera: { [unowned self] handle in self.rustAdmission.transition { self.cameraAdmissions.beginScan(handle, purpose: .receiveAddress) } },
     clearCamera: { [unowned self] handle in
       let close = self.rustAdmission.transition { self.cameraAdmissions.clearHandle(handle) }; close?()
     },
-    cancelNative: { [unowned self] handle in self.rustAdmission.transition { seal_native_cancel_handle(handle) } },
+    cancelNative: { [unowned self] handle in self.rustAdmission.transition { haze_native_cancel_handle(handle) } },
     revoke: { [unowned self] id in
       NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
       self.channel?.invokeMethod("privacyRevoked", arguments: ["version": 1, "kind": "addressScan", "id": id])
@@ -380,7 +380,7 @@ final class NativeBridge {
     if reviewScans.ownsHandle(admission.handle) { reviewScans.cancelHandle(admission.handle) }
     else if addressScans.ownsHandle(admission.handle) { addressScans.cancelHandle(admission.handle) }
     else if let token = Self.nativeToken(admission.handle) {
-      let status = rustAdmission.transition { seal_native_cancel_handle(token) }
+      let status = rustAdmission.transition { haze_native_cancel_handle(token) }
       let released = [UInt32(0), 2, 5].contains(status)
       genericWork.interrupt(verified: released)
       if !released { recoveryAdmission.latchFault() }
@@ -629,6 +629,29 @@ final class NativeBridge {
           result(Self.flutterError(code: failure.channelCode, message: "Review scan did not complete."))
         }
       }
+    case "startVaultMixedPoolReviewScan":
+      guard let id = IOSAccountReveal.parse(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid mixed-pool review scan.")); return
+      }
+      guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault, !recoveryAdmission.hasFault, !phraseAdmission.hasFault else {
+        result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
+      }
+      guard !custodyUnavailable, !cameraAdmissions.hasOwner else {
+        result(Self.flutterError(code: "vault_busy", message: "Review scan is unavailable now.")); return
+      }
+      guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe, cameraAuthorized else {
+        result(Self.flutterError(code: "vault_unavailable", message: "Private camera is unavailable now.")); return
+      }
+      reviewScans.start(id: id, profile: .mixedPoolV1) { completion in
+        switch completion {
+        case .success(let handle): result([
+          "version": 1, "id": id, "handle": handle,
+          "profile": IOSVaultReviewProfile.mixedPoolV1.wireName,
+        ])
+        case .failure(let failure):
+          result(Self.flutterError(code: failure.channelCode, message: "Review scan did not complete."))
+        }
+      }
     case "startVaultIndependentTransactionBatchReviewScan":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid independent batch review scan.")); return
@@ -655,6 +678,22 @@ final class NativeBridge {
     case "approveVaultReview":
       guard let approval = reviewScans.parseTransactionApproval(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid review approval.")); return
+      }
+      reviewScans.approve(approval) { completion in
+        switch completion {
+        case .failure(let failure):
+          result(Self.flutterError(code: failure.channelCode, message: "Signing did not complete. Scan a new request."))
+        case .success(let display):
+          guard let payload = display?.withBytes({ Data(buffer: $0) }) else {
+            self.reviewScans.cancel(id: approval.id)
+            result(Self.flutterError(code: "vault_native", message: "Signed response is unavailable. Scan a new request.")); return
+          }
+          result(["version": 1, "id": approval.id, "display": FlutterStandardTypedData(bytes: payload)])
+        }
+      }
+    case "approveVaultMixedPoolReview":
+      guard let approval = IOSVaultReviewApproval.parse(call.arguments, profile: .mixedPoolV1) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid mixed-pool review approval.")); return
       }
       reviewScans.approve(approval) { completion in
         switch completion {
@@ -1146,10 +1185,10 @@ final class NativeBridge {
     }
   }
 
-  private static func nativeToken(_ hex: String) -> SealNativeToken? {
+  private static func nativeToken(_ hex: String) -> HazeNativeToken? {
     guard IOSQrFrameValidator.isValidHandle(hex) else { return nil }
     let bytes = Array(hex.utf8)
-    var token = SealNativeToken()
+    var token = HazeNativeToken()
     func nibble(_ byte: UInt8) -> UInt8 { byte <= 57 ? byte - 48 : byte - 87 }
     withUnsafeMutableBytes(of: &token.bytes) { target in
       for index in 0..<32 { target[index] = nibble(bytes[index * 2]) * 16 + nibble(bytes[index * 2 + 1]) }
@@ -1160,9 +1199,9 @@ final class NativeBridge {
   @discardableResult
   private static func callRust(_ input: Data) -> Data? {
     let output = input.withUnsafeBytes { bytes in
-      seal_mobile_call(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+      haze_mobile_call(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
     }
-    defer { seal_mobile_free(output) }
+    defer { haze_mobile_free(output) }
     guard output.len > 0,
           output.len <= Self.maximumPayloadBytes,
           let pointer = output.data else { return nil }

@@ -45,12 +45,12 @@ vizor-offline-wallet-poc/
     haze-core/          # PCZT policy, ownership, review model, signing
     haze-protocol/      # bounded envelope/framing and response binding
     haze-test-host/     # synthetic fixtures, proofs, finalization, verification
-    seal-mobile/        # G2.1: single review owner, C ABI and Android JNI
+    haze-mobile/        # G2.1: single review owner, C ABI and Android JNI
   app/                 # G2.1: synthetic Flutter review and native platform probes
   docs/
 ```
 
-G1 provides the core/protocol/host reference; G2.1 adds `seal-mobile` and `app/`. The host harness's proving dependencies must not flow into either mobile app. Neither stage modifies Vizor or connects the two repositories with path dependencies. They use upstream APIs directly and record the license, source, and revision of reused code.
+G1 provides the core/protocol/host reference; G2.1 adds `haze-mobile` and `app/`. The host harness's proving dependencies must not flow into either mobile app. Neither stage modifies Vizor or connects the two repositories with path dependencies. They use upstream APIs directly and record the license, source, and revision of reused code.
 
 The exact upstream baseline is the version pinned by the current local Vizor: `zakura-pczt 0.1.0-rc4` and `zakura-orchard 2.0.0`. A newer cached crate, including `zakura-orchard 2.2.0`, is not evidence for this baseline.
 

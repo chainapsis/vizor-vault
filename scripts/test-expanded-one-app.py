@@ -89,7 +89,7 @@ class ExpandedOneAppRunnerTests(unittest.TestCase):
     def test_profiles_are_fixed_to_public_expanded_fixtures(self):
         profiles = RUNNER["PROFILES"]
         self.assertEqual(set(profiles), {
-            "multiple_recipient_v1", "independent_transaction_batch_v1",
+            "multiple_recipient_v1", "independent_transaction_batch_v1", "mixed_pool_v1",
         })
         self.assertEqual(profiles["multiple_recipient_v1"]["scope"], {
             "transactions": 1, "recipients": 4,
@@ -97,6 +97,13 @@ class ExpandedOneAppRunnerTests(unittest.TestCase):
         self.assertEqual(profiles["independent_transaction_batch_v1"]["scope"], {
             "transactions": 3, "recipientsPerTransaction": 1,
         })
+        self.assertEqual(profiles["mixed_pool_v1"]["scope"], {
+            "transactions": 1, "recipients": 1, "inputPools": ["orchard", "ironwood"],
+        })
+        self.assertEqual(profiles["mixed_pool_v1"]["verifier"],
+                         "verify_native_vault_mixed_pool_response")
+        self.assertEqual(profiles["mixed_pool_v1"]["transport_verifier"],
+                         "verify-response-transport")
         self.assertEqual(profiles["multiple_recipient_v1"]["transport_verifier"],
                          "verify-response-transport")
         self.assertEqual(profiles["independent_transaction_batch_v1"]["transport_verifier"],

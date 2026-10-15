@@ -28,26 +28,26 @@ struct IOSRecoveryLaunch {
 }
 
 protocol IOSRecoveryNative {
-  func dictionary() -> SealNativeFinishResult
-  func create() -> SealNativeLeaseResult
-  func restore(_ bytes: UnsafeRawBufferPointer) -> SealNativeLeaseResult
-  func words(_ token: SealNativeToken) -> SealNativeFinishResult
-  func challenge(_ token: SealNativeToken) -> SealNativeFinishResult
-  func abort(_ token: SealNativeToken) -> UInt32
+  func dictionary() -> HazeNativeFinishResult
+  func create() -> HazeNativeLeaseResult
+  func restore(_ bytes: UnsafeRawBufferPointer) -> HazeNativeLeaseResult
+  func words(_ token: HazeNativeToken) -> HazeNativeFinishResult
+  func challenge(_ token: HazeNativeToken) -> HazeNativeFinishResult
+  func abort(_ token: HazeNativeToken) -> UInt32
   func reset() -> Bool
 }
 
 struct IOSDirectRecoveryNative: IOSRecoveryNative {
   private let resetIfOwned: () -> Bool
   init(resetIfOwned: @escaping () -> Bool = { false }) { self.resetIfOwned = resetIfOwned }
-  func dictionary() -> SealNativeFinishResult { seal_vault_dictionary() }
-  func create() -> SealNativeLeaseResult { seal_vault_create() }
-  func restore(_ bytes: UnsafeRawBufferPointer) -> SealNativeLeaseResult {
-    seal_vault_restore(bytes.baseAddress?.assumingMemoryBound(to: UInt8.self), bytes.count)
+  func dictionary() -> HazeNativeFinishResult { haze_vault_dictionary() }
+  func create() -> HazeNativeLeaseResult { haze_vault_create() }
+  func restore(_ bytes: UnsafeRawBufferPointer) -> HazeNativeLeaseResult {
+    haze_vault_restore(bytes.baseAddress?.assumingMemoryBound(to: UInt8.self), bytes.count)
   }
-  func words(_ token: SealNativeToken) -> SealNativeFinishResult { seal_vault_words(token) }
-  func challenge(_ token: SealNativeToken) -> SealNativeFinishResult { seal_vault_challenge(token) }
-  func abort(_ token: SealNativeToken) -> UInt32 { seal_vault_abort(token) }
+  func words(_ token: HazeNativeToken) -> HazeNativeFinishResult { haze_vault_words(token) }
+  func challenge(_ token: HazeNativeToken) -> HazeNativeFinishResult { haze_vault_challenge(token) }
+  func abort(_ token: HazeNativeToken) -> UInt32 { haze_vault_abort(token) }
   func reset() -> Bool { resetIfOwned() }
 }
 
@@ -98,7 +98,7 @@ final class IOSRecoverySession {
   private let prefix = IOSRecoveryBytes(8)
   private let positions = IOSRecoveryBytes(3)
   private var hasChallenge = false
-  private var token: SealNativeToken?
+  private var token: HazeNativeToken?
   private var terminalFailure: IOSVaultFailure?
 
   init(mode: Mode, native: IOSRecoveryNative = IOSDirectRecoveryNative(),
@@ -224,7 +224,7 @@ final class IOSRecoverySession {
 
   /// Acceptance synchronously copies the answers inside the native coordinator.
   /// Rejected admission cannot cancel a different signing/export operation.
-  func commit(_ accept: (SealNativeToken, UnsafeRawBufferPointer) -> Bool) throws -> Bool {
+  func commit(_ accept: (HazeNativeToken, UnsafeRawBufferPointer) -> Bool) throws -> Bool {
     try requireLive()
     guard phase == .confirming, answerCount == 3, let token else { throw IOSVaultFailure.corrupt }
     phase = .committing
@@ -260,7 +260,7 @@ final class IOSRecoverySession {
     indices.erase(); answers.erase(); prefix.erase(); positions.erase()
     selectedCount = 0; answerCount = 0; prefixLength = 0; hasChallenge = false
   }
-  private func takeDraft(_ result: SealNativeLeaseResult) throws {
+  private func takeDraft(_ result: HazeNativeLeaseResult) throws {
     guard result.status == 0 else {
       // Every failed begin leaves this caller without a draft. In particular,
       // Pending belongs to another owner and must never trigger global reset.
@@ -299,10 +299,10 @@ final class IOSRecoverySession {
     try requireLive()
     selectedCount = 24
   }
-  private static func withResult<T>(_ result: SealNativeFinishResult, exact: Int? = nil,
+  private static func withResult<T>(_ result: HazeNativeFinishResult, exact: Int? = nil,
                                     maximum: Int = 48,
                                     _ body: (UnsafeBufferPointer<UInt8>) throws -> T) throws -> T {
-    defer { seal_mobile_free(result.response) }
+    defer { haze_mobile_free(result.response) }
     guard result.status == 0 else { throw result.status == 5 ? IOSVaultFailure.expired : IOSVaultFailure.native }
     guard let pointer = result.response.data, result.response.len > 0, result.response.len <= maximum,
           exact == nil || result.response.len == exact else { throw IOSVaultFailure.native }

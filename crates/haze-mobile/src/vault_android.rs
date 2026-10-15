@@ -28,24 +28,24 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginVaultRemovalFi
         let opened = (|| {
             let length = env
                 .get_array_length(&directory)
-                .map_err(|_| SealNativeStatus::InvalidInput)?;
+                .map_err(|_| HazeNativeStatus::InvalidInput)?;
             if !(1..=4096).contains(&length) {
-                return Err(SealNativeStatus::InvalidInput);
+                return Err(HazeNativeStatus::InvalidInput);
             }
             let bytes = env
                 .convert_byte_array(&directory)
-                .map_err(|_| SealNativeStatus::InvalidInput)?;
-            let path = CString::new(bytes).map_err(|_| SealNativeStatus::InvalidInput)?;
+                .map_err(|_| HazeNativeStatus::InvalidInput)?;
+            let path = CString::new(bytes).map_err(|_| HazeNativeStatus::InvalidInput)?;
             REMOVAL_FILES.begin(path)
         })();
         let (status, token) = match opened {
-            Ok(token) => (SealNativeStatus::Ok, token),
+            Ok(token) => (HazeNativeStatus::Ok, token),
             Err(status) => (status, [0; 32]),
         };
         match native_packet(&env, status, &token) {
             Ok(packet) => packet,
             Err(_) => {
-                if status == SealNativeStatus::Ok {
+                if status == HazeNativeStatus::Ok {
                     let _ = REMOVAL_FILES.close(&token);
                 }
                 ptr::null_mut()
@@ -68,11 +68,11 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_stepVaultRemovalFil
             Err(status) => return status as jint,
         };
         if stage < 0 {
-            return SealNativeStatus::InvalidInput as jint;
+            return HazeNativeStatus::InvalidInput as jint;
         }
         REMOVAL_FILES.step(&token.bytes, stage as u32) as jint
     }))
-    .unwrap_or(SealNativeStatus::Internal as jint)
+    .unwrap_or(HazeNativeStatus::Internal as jint)
 }
 
 #[unsafe(no_mangle)]
@@ -85,31 +85,31 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_closeVaultRemovalFi
         Ok(token) => REMOVAL_FILES.close(&token.bytes) as jint,
         Err(status) => status as jint,
     }))
-    .unwrap_or(SealNativeStatus::Internal as jint)
+    .unwrap_or(HazeNativeStatus::Internal as jint)
 }
 
-struct NativeBuffer(SealNativeFinishResult);
+struct NativeBuffer(HazeNativeFinishResult);
 impl Drop for NativeBuffer {
     fn drop(&mut self) {
         // SAFETY: The native entry point allocated this buffer exactly once.
-        let buffer = std::mem::replace(&mut self.0.response, SealMobileBuffer::empty());
-        unsafe { seal_mobile_free(buffer) };
+        let buffer = std::mem::replace(&mut self.0.response, HazeMobileBuffer::empty());
+        unsafe { haze_mobile_free(buffer) };
     }
 }
 
 fn address_bytes(
     env: &JNIEnv<'_>,
     array: &JByteArray<'_>,
-) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+) -> Result<Zeroizing<Vec<u8>>, HazeNativeStatus> {
     let count = env
         .get_array_length(array)
-        .map_err(|_| SealNativeStatus::InvalidInput)? as usize;
+        .map_err(|_| HazeNativeStatus::InvalidInput)? as usize;
     if !(1..=haze_core::MAX_RECEIVE_ADDRESS_BYTES).contains(&count) {
-        return Err(SealNativeStatus::InvalidInput);
+        return Err(HazeNativeStatus::InvalidInput);
     }
     env.convert_byte_array(array)
         .map(Zeroizing::new)
-        .map_err(|_| SealNativeStatus::InvalidInput)
+        .map_err(|_| HazeNativeStatus::InvalidInput)
 }
 
 #[unsafe(no_mangle)]
@@ -118,13 +118,13 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginPhraseReveal<'
     _object: JObject<'local>,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let result = seal_phrase_reveal_begin();
+        let result = haze_phrase_reveal_begin();
         phrase_api::deliver_phrase_packet(
             result.status,
             result.handle,
             &result.handle.bytes,
             |status, packet| native_packet(&env, status, packet),
-            |handle| seal_native_cancel_handle(handle),
+            |handle| haze_native_cancel_handle(handle),
         )
         .unwrap_or(ptr::null_mut())
     }))
@@ -146,7 +146,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_revealVaultPhrase<'
         let status = match fixed_bytes::<PAYLOAD_BYTES>(&env, &payload) {
             // SAFETY: Separate exact owned input and output outlive this call.
             Ok(payload) => unsafe {
-                seal_vault_reveal_phrase(
+                haze_vault_reveal_phrase(
                     handle,
                     payload.as_ptr(),
                     payload.len(),
@@ -163,7 +163,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_revealVaultPhrase<'
             handle,
             words.as_slice(),
             |status, packet| native_packet(&env, status, packet),
-            |handle| seal_native_cancel_handle(handle),
+            |handle| haze_native_cancel_handle(handle),
         )
         .unwrap_or(ptr::null_mut())
     }))
@@ -177,9 +177,9 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginAddressScan<'l
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         vault_api::deliver_scan_handle(
-            seal_address_scan_begin(),
+            haze_address_scan_begin(),
             |status, handle| native_packet(&env, status, handle),
-            |handle| seal_native_cancel_handle(handle),
+            |handle| haze_native_cancel_handle(handle),
         )
         .unwrap_or(ptr::null_mut())
     }))
@@ -195,11 +195,11 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_validateAddressCand
     catch_unwind(AssertUnwindSafe(|| {
         match address_bytes(&env, &address) {
             // SAFETY: Bounded zeroizing address storage outlives the native call.
-            Ok(bytes) => unsafe { seal_address_validate_candidate(bytes.as_ptr(), bytes.len()) },
+            Ok(bytes) => unsafe { haze_address_validate_candidate(bytes.as_ptr(), bytes.len()) },
             Err(status) => status,
         }
     }))
-    .unwrap_or(SealNativeStatus::Internal) as jint
+    .unwrap_or(HazeNativeStatus::Internal) as jint
 }
 
 #[unsafe(no_mangle)]
@@ -220,7 +220,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_verifyVaultAddress<
         ) {
             // SAFETY: Both owned zeroizing inputs remain immutable through return.
             (Ok(payload), Ok(address)) => unsafe {
-                seal_vault_verify_address(
+                haze_vault_verify_address(
                     handle,
                     payload.as_ptr(),
                     payload.len(),
@@ -229,14 +229,14 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_verifyVaultAddress<
                 )
             },
             (Err(status), _) | (_, Err(status)) => {
-                address_api::SealAddressVerificationResult::failure(status)
+                address_api::HazeAddressVerificationResult::failure(status)
             }
         };
         address_api::deliver_address_result(
             result,
             handle,
             |status, packet| native_packet(&env, status, packet),
-            |handle| seal_native_cancel_handle(handle),
+            |handle| haze_native_cancel_handle(handle),
         )
         .unwrap_or(ptr::null_mut())
     }))
@@ -252,10 +252,10 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultBeginReviewSca
     catch_unwind(AssertUnwindSafe(|| {
         let result = match fixed_bytes::<PAYLOAD_BYTES>(&env, &payload) {
             // SAFETY: The owned zeroizing payload outlives this borrowed call.
-            Ok(bytes) => unsafe { seal_vault_begin_review_scan(bytes.as_ptr(), bytes.len()) },
-            Err(status) => SealVaultScanResult {
+            Ok(bytes) => unsafe { haze_vault_begin_review_scan(bytes.as_ptr(), bytes.len()) },
+            Err(status) => HazeVaultScanResult {
                 status,
-                handle: SealNativeToken {
+                handle: HazeNativeToken {
                     bytes: [0; HANDLE_BYTES],
                 },
             },
@@ -263,7 +263,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultBeginReviewSca
         vault_api::deliver_scan_handle(
             result,
             |status, handle| native_packet(&env, status, handle),
-            |handle| seal_native_cancel_handle(handle),
+            |handle| haze_native_cancel_handle(handle),
         )
         .unwrap_or(ptr::null_mut())
     }))
@@ -282,11 +282,11 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultBeginMultipleR
         let result = match fixed_bytes::<PAYLOAD_BYTES>(&env, &payload) {
             // SAFETY: The owned zeroizing payload outlives this borrowed call.
             Ok(bytes) => unsafe {
-                seal_vault_begin_multiple_recipient_review_scan(bytes.as_ptr(), bytes.len())
+                haze_vault_begin_multiple_recipient_review_scan(bytes.as_ptr(), bytes.len())
             },
-            Err(status) => SealVaultScanResult {
+            Err(status) => HazeVaultScanResult {
                 status,
-                handle: SealNativeToken {
+                handle: HazeNativeToken {
                     bytes: [0; HANDLE_BYTES],
                 },
             },
@@ -294,7 +294,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultBeginMultipleR
         vault_api::deliver_scan_handle(
             result,
             |status, handle| native_packet(&env, status, handle),
-            |handle| seal_native_cancel_handle(handle),
+            |handle| haze_native_cancel_handle(handle),
         )
         .unwrap_or(ptr::null_mut())
     }))
@@ -313,11 +313,11 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultBeginMixedPool
         let result = match fixed_bytes::<PAYLOAD_BYTES>(&env, &payload) {
             // SAFETY: The owned zeroizing payload outlives this borrowed call.
             Ok(bytes) => unsafe {
-                seal_vault_begin_mixed_pool_review_scan(bytes.as_ptr(), bytes.len())
+                haze_vault_begin_mixed_pool_review_scan(bytes.as_ptr(), bytes.len())
             },
-            Err(status) => SealVaultScanResult {
+            Err(status) => HazeVaultScanResult {
                 status,
-                handle: SealNativeToken {
+                handle: HazeNativeToken {
                     bytes: [0; HANDLE_BYTES],
                 },
             },
@@ -325,7 +325,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultBeginMixedPool
         vault_api::deliver_scan_handle(
             result,
             |status, handle| native_packet(&env, status, handle),
-            |handle| seal_native_cancel_handle(handle),
+            |handle| haze_native_cancel_handle(handle),
         )
         .unwrap_or(ptr::null_mut())
     }))
@@ -344,11 +344,11 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultBeginIndepende
         let result = match fixed_bytes::<PAYLOAD_BYTES>(&env, &payload) {
             // SAFETY: The owned zeroizing payload outlives this borrowed call.
             Ok(bytes) => unsafe {
-                seal_vault_begin_independent_batch_review_scan(bytes.as_ptr(), bytes.len())
+                haze_vault_begin_independent_batch_review_scan(bytes.as_ptr(), bytes.len())
             },
-            Err(status) => SealVaultScanResult {
+            Err(status) => HazeVaultScanResult {
                 status,
-                handle: SealNativeToken {
+                handle: HazeNativeToken {
                     bytes: [0; HANDLE_BYTES],
                 },
             },
@@ -356,7 +356,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultBeginIndepende
         vault_api::deliver_scan_handle(
             result,
             |status, handle| native_packet(&env, status, handle),
-            |handle| seal_native_cancel_handle(handle),
+            |handle| haze_native_cancel_handle(handle),
         )
         .unwrap_or(ptr::null_mut())
     }))
@@ -371,10 +371,10 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_cancelNativeHandle<
 ) -> jint {
     catch_unwind(AssertUnwindSafe(|| {
         native_token(&env, &handle)
-            .map(|handle| seal_native_cancel_handle(handle))
+            .map(|handle| haze_native_cancel_handle(handle))
             .unwrap_or_else(|status| status)
     }))
-    .unwrap_or(SealNativeStatus::Internal) as jint
+    .unwrap_or(HazeNativeStatus::Internal) as jint
 }
 
 #[unsafe(no_mangle)]
@@ -386,16 +386,16 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultValidate<'loca
     catch_unwind(AssertUnwindSafe(|| {
         match fixed_bytes::<PAYLOAD_BYTES>(&env, &payload) {
             // SAFETY: The zeroizing array remains valid for the borrowed call.
-            Ok(bytes) => unsafe { seal_vault_validate(bytes.as_ptr(), bytes.len()) },
+            Ok(bytes) => unsafe { haze_vault_validate(bytes.as_ptr(), bytes.len()) },
             Err(status) => status,
         }
     }))
-    .unwrap_or(SealNativeStatus::Internal) as jint
+    .unwrap_or(HazeNativeStatus::Internal) as jint
 }
 
-fn buffer_packet(env: &JNIEnv<'_>, result: SealNativeFinishResult) -> jbyteArray {
+fn buffer_packet(env: &JNIEnv<'_>, result: HazeNativeFinishResult) -> jbyteArray {
     let result = NativeBuffer(result);
-    let bytes = if result.0.status == SealNativeStatus::Ok {
+    let bytes = if result.0.status == HazeNativeStatus::Ok {
         if result.0.response.data.is_null() || result.0.response.len > MAX_OUTPUT_BYTES {
             return ptr::null_mut();
         }
@@ -407,10 +407,10 @@ fn buffer_packet(env: &JNIEnv<'_>, result: SealNativeFinishResult) -> jbyteArray
     native_packet(env, result.0.status, bytes).unwrap_or(ptr::null_mut())
 }
 
-fn lease_packet(env: &JNIEnv<'_>, result: SealNativeLeaseResult) -> jbyteArray {
+fn lease_packet(env: &JNIEnv<'_>, result: HazeNativeLeaseResult) -> jbyteArray {
     native_packet(env, result.status, &result.lease.bytes).unwrap_or_else(|_| {
-        if result.status == SealNativeStatus::Ok {
-            seal_vault_abort(result.lease);
+        if result.status == HazeNativeStatus::Ok {
+            haze_vault_abort(result.lease);
         }
         ptr::null_mut()
     })
@@ -422,7 +422,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultDictionary<'lo
     _object: JObject<'local>,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        buffer_packet(&env, seal_vault_dictionary())
+        buffer_packet(&env, haze_vault_dictionary())
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -432,7 +432,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultCreate<'local>
     env: JNIEnv<'local>,
     _object: JObject<'local>,
 ) -> jbyteArray {
-    catch_unwind(AssertUnwindSafe(|| lease_packet(&env, seal_vault_create())))
+    catch_unwind(AssertUnwindSafe(|| lease_packet(&env, haze_vault_create())))
         .unwrap_or(ptr::null_mut())
 }
 
@@ -445,7 +445,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultRestore<'local
     catch_unwind(AssertUnwindSafe(|| match fixed_bytes::<48>(&env, &input) {
         // SAFETY: The zeroizing array remains valid for the borrowed call.
         Ok(bytes) => lease_packet(&env, unsafe {
-            seal_vault_restore(bytes.as_ptr(), bytes.len())
+            haze_vault_restore(bytes.as_ptr(), bytes.len())
         }),
         Err(status) => native_packet(&env, status, &[]).unwrap_or(ptr::null_mut()),
     }))
@@ -455,23 +455,23 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultRestore<'local
 fn token_buffer(
     env: &JNIEnv<'_>,
     token: &JByteArray<'_>,
-    action: impl FnOnce(SealNativeToken) -> SealNativeFinishResult,
+    action: impl FnOnce(HazeNativeToken) -> HazeNativeFinishResult,
 ) -> jbyteArray {
     let mut accepted = None;
     let result = catch_unwind(AssertUnwindSafe(|| {
         let token = native_token(env, token)?;
         accepted = Some(token);
-        Ok::<_, SealNativeStatus>(buffer_packet(env, action(token)))
+        Ok::<_, HazeNativeStatus>(buffer_packet(env, action(token)))
     }));
     match result {
         Ok(Ok(bytes)) if !bytes.is_null() => bytes,
         result => {
             if let Some(token) = accepted {
-                seal_vault_abort(token);
+                haze_vault_abort(token);
             }
             let status = match result {
                 Ok(Err(status)) => status,
-                _ => SealNativeStatus::Internal,
+                _ => HazeNativeStatus::Internal,
             };
             native_packet(env, status, &[]).unwrap_or(ptr::null_mut())
         }
@@ -484,7 +484,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultWords<'local>(
     _object: JObject<'local>,
     token: JByteArray<'local>,
 ) -> jbyteArray {
-    token_buffer(&env, &token, |token| seal_vault_words(token))
+    token_buffer(&env, &token, |token| haze_vault_words(token))
 }
 
 #[unsafe(no_mangle)]
@@ -493,7 +493,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultChallenge<'loc
     _object: JObject<'local>,
     token: JByteArray<'local>,
 ) -> jbyteArray {
-    token_buffer(&env, &token, |token| seal_vault_challenge(token))
+    token_buffer(&env, &token, |token| haze_vault_challenge(token))
 }
 
 #[unsafe(no_mangle)]
@@ -506,10 +506,10 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultConfirm<'local
     token_buffer(&env, &token, |token| {
         match fixed_bytes::<6>(&env, &answers) {
             // SAFETY: The zeroizing array remains valid for the borrowed call.
-            Ok(bytes) => unsafe { seal_vault_confirm(token, bytes.as_ptr(), bytes.len()) },
+            Ok(bytes) => unsafe { haze_vault_confirm(token, bytes.as_ptr(), bytes.len()) },
             Err(status) => {
-                seal_vault_abort(token);
-                SealNativeFinishResult::failure(status)
+                haze_vault_abort(token);
+                HazeNativeFinishResult::failure(status)
             }
         }
     })
@@ -523,10 +523,10 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultAbort<'local>(
 ) -> jint {
     catch_unwind(AssertUnwindSafe(|| {
         native_token(&env, &token)
-            .map(|token| seal_vault_abort(token))
+            .map(|token| haze_vault_abort(token))
             .unwrap_or_else(|status| status)
     }))
-    .unwrap_or(SealNativeStatus::Internal) as jint
+    .unwrap_or(HazeNativeStatus::Internal) as jint
 }
 
 #[unsafe(no_mangle)]
@@ -539,7 +539,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultExport<'local>
         match fixed_bytes::<PAYLOAD_BYTES>(&env, &payload) {
             // SAFETY: The zeroizing array remains valid for the borrowed call.
             Ok(bytes) => buffer_packet(&env, unsafe {
-                seal_vault_export(bytes.as_ptr(), bytes.len())
+                haze_vault_export(bytes.as_ptr(), bytes.len())
             }),
             Err(status) => native_packet(&env, status, &[]).unwrap_or(ptr::null_mut()),
         }

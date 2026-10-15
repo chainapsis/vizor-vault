@@ -1,7 +1,7 @@
 import Foundation
 
 protocol IOSRecoveryCommitter {
-  func protectRecovery(token: SealNativeToken, answers: UnsafeRawBufferPointer, deadline: TimeInterval,
+  func protectRecovery(token: HazeNativeToken, answers: UnsafeRawBufferPointer, deadline: TimeInterval,
                        completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool
   func cancelRecovery(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void)
 }
@@ -9,7 +9,7 @@ protocol IOSRecoveryCommitter {
 struct IOSRecoveryVaultCommitter: IOSRecoveryCommitter {
   let coordinator: IOSVaultCoordinator
   let storageOwner: IOSVaultStorageGate.Owner
-  func protectRecovery(token: SealNativeToken, answers: UnsafeRawBufferPointer, deadline: TimeInterval,
+  func protectRecovery(token: HazeNativeToken, answers: UnsafeRawBufferPointer, deadline: TimeInterval,
                        completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool {
     coordinator.withStorageOwner(storageOwner) { coordinator.createConfirmedDraft(token: token, answers: answers, deadline: deadline) { result in
       switch result {

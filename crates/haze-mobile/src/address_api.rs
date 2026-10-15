@@ -28,14 +28,14 @@ impl Drop for AddressSession {
 /// All failure fields are zero. Ownership is 1 external, 2 internal, 3 not owned.
 /// Canonical address bytes are private wallet data, never a spending capability.
 #[repr(C)]
-pub struct SealAddressVerificationResult {
-    pub status: SealNativeStatus,
+pub struct HazeAddressVerificationResult {
+    pub status: HazeNativeStatus,
     pub ownership: u32,
     pub address_len: u32,
     pub canonical_address: [u8; MAX_RECEIVE_ADDRESS_BYTES],
 }
 
-impl Drop for SealAddressVerificationResult {
+impl Drop for HazeAddressVerificationResult {
     fn drop(&mut self) {
         self.canonical_address.zeroize();
         self.address_len = 0;
@@ -43,8 +43,8 @@ impl Drop for SealAddressVerificationResult {
     }
 }
 
-impl SealAddressVerificationResult {
-    pub(super) fn failure(status: SealNativeStatus) -> Self {
+impl HazeAddressVerificationResult {
+    pub(super) fn failure(status: HazeNativeStatus) -> Self {
         Self {
             status,
             ownership: 0,
@@ -53,7 +53,7 @@ impl SealAddressVerificationResult {
         }
     }
     fn completed(ownership: u32, address: &str) -> Self {
-        let mut result = Self::failure(SealNativeStatus::Ok);
+        let mut result = Self::failure(HazeNativeStatus::Ok);
         result.ownership = ownership;
         result.address_len = address.len() as u32;
         result.canonical_address[..address.len()].copy_from_slice(address.as_bytes());
@@ -63,11 +63,11 @@ impl SealAddressVerificationResult {
 
 #[cfg(any(target_os = "android", test))]
 pub(super) fn deliver_address_result<T>(
-    result: SealAddressVerificationResult,
-    handle: SealNativeToken,
-    deliver: impl FnOnce(SealNativeStatus, &[u8]) -> Result<T, SealNativeStatus>,
-    cancel: impl FnOnce(SealNativeToken) -> SealNativeStatus,
-) -> Result<T, SealNativeStatus> {
+    result: HazeAddressVerificationResult,
+    handle: HazeNativeToken,
+    deliver: impl FnOnce(HazeNativeStatus, &[u8]) -> Result<T, HazeNativeStatus>,
+    cancel: impl FnOnce(HazeNativeToken) -> HazeNativeStatus,
+) -> Result<T, HazeNativeStatus> {
     let mut packet = Zeroizing::new([0u8; 136]);
     packet[..4].copy_from_slice(&result.ownership.to_be_bytes());
     packet[4..8].copy_from_slice(&result.address_len.to_be_bytes());
@@ -75,52 +75,52 @@ pub(super) fn deliver_address_result<T>(
     let delivered = catch_unwind(AssertUnwindSafe(|| {
         deliver(result.status, packet.as_slice())
     }))
-    .unwrap_or(Err(SealNativeStatus::Internal));
-    if result.status == SealNativeStatus::Ok && delivered.is_err() {
+    .unwrap_or(Err(HazeNativeStatus::Internal));
+    if result.status == HazeNativeStatus::Ok && delivered.is_err() {
         let cleaned =
-            catch_unwind(AssertUnwindSafe(|| cancel(handle))).unwrap_or(SealNativeStatus::Internal);
+            catch_unwind(AssertUnwindSafe(|| cancel(handle))).unwrap_or(HazeNativeStatus::Internal);
         if !matches!(
             cleaned,
-            SealNativeStatus::Ok | SealNativeStatus::Expired | SealNativeStatus::InvalidHandle
+            HazeNativeStatus::Ok | HazeNativeStatus::Expired | HazeNativeStatus::InvalidHandle
         ) {
-            return Err(SealNativeStatus::Internal);
+            return Err(HazeNativeStatus::Internal);
         }
     }
     delivered
 }
 
 impl SessionOwner {
-    fn address_begin(&mut self, now: Instant) -> Result<SealNativeToken, SealNativeStatus> {
+    fn address_begin(&mut self, now: Instant) -> Result<HazeNativeToken, HazeNativeStatus> {
         self.clear_expired(now);
         if !matches!(self.state, SessionState::Idle) || vault_api::has_draft(now) {
-            return Err(SealNativeStatus::Pending);
+            return Err(HazeNativeStatus::Pending);
         }
-        let handle = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
+        let handle = random_handle().map_err(|_| HazeNativeStatus::Unavailable)?;
         self.state = SessionState::Address(AddressSession {
             handle,
             opened_at: now,
             stage: AddressStage::Scanning,
         });
-        Ok(SealNativeToken { bytes: handle })
+        Ok(HazeNativeToken { bytes: handle })
     }
 
     fn address_claim(
         &mut self,
-        handle: SealNativeToken,
+        handle: HazeNativeToken,
         now: Instant,
-    ) -> Result<(), SealNativeStatus> {
+    ) -> Result<(), HazeNativeStatus> {
         if self.is_expired(now) {
             self.state = SessionState::Idle;
-            return Err(SealNativeStatus::Expired);
+            return Err(HazeNativeStatus::Expired);
         }
         let SessionState::Address(current) = &mut self.state else {
-            return Err(SealNativeStatus::InvalidHandle);
+            return Err(HazeNativeStatus::InvalidHandle);
         };
         if current.handle != handle.bytes {
-            return Err(SealNativeStatus::InvalidHandle);
+            return Err(HazeNativeStatus::InvalidHandle);
         }
         if current.stage != AddressStage::Scanning {
-            return Err(SealNativeStatus::Pending);
+            return Err(HazeNativeStatus::Pending);
         }
         current.stage = AddressStage::Verifying;
         Ok(())
@@ -128,19 +128,19 @@ impl SessionOwner {
 
     fn address_commit(
         &mut self,
-        handle: SealNativeToken,
-        computed: Result<SealAddressVerificationResult, SealNativeStatus>,
+        handle: HazeNativeToken,
+        computed: Result<HazeAddressVerificationResult, HazeNativeStatus>,
         now: Instant,
-    ) -> Result<SealAddressVerificationResult, SealNativeStatus> {
+    ) -> Result<HazeAddressVerificationResult, HazeNativeStatus> {
         if self.is_expired(now) {
             self.state = SessionState::Idle;
-            return Err(SealNativeStatus::Expired);
+            return Err(HazeNativeStatus::Expired);
         }
         let SessionState::Address(current) = &mut self.state else {
-            return Err(SealNativeStatus::InvalidHandle);
+            return Err(HazeNativeStatus::InvalidHandle);
         };
         if current.handle != handle.bytes || current.stage != AddressStage::Verifying {
-            return Err(SealNativeStatus::InvalidHandle);
+            return Err(HazeNativeStatus::InvalidHandle);
         }
         match computed {
             Ok(result) => {
@@ -155,57 +155,57 @@ impl SessionOwner {
     }
 }
 
-fn candidate(input: &[u8]) -> Result<&str, SealNativeStatus> {
+fn candidate(input: &[u8]) -> Result<&str, HazeNativeStatus> {
     if input.is_empty() || input.len() > MAX_RECEIVE_ADDRESS_BYTES {
-        return Err(SealNativeStatus::InvalidInput);
+        return Err(HazeNativeStatus::InvalidInput);
     }
-    let address = std::str::from_utf8(input).map_err(|_| SealNativeStatus::InvalidInput)?;
+    let address = std::str::from_utf8(input).map_err(|_| HazeNativeStatus::InvalidInput)?;
     haze_core::validate_orchard_only_address_format(NetworkId::Testnet, address)
-        .map_err(|_| SealNativeStatus::InvalidInput)?;
+        .map_err(|_| HazeNativeStatus::InvalidInput)?;
     Ok(address)
 }
 
 fn compute(
     payload: &[u8],
     address: &str,
-) -> Result<SealAddressVerificationResult, SealNativeStatus> {
+) -> Result<HazeAddressVerificationResult, HazeNativeStatus> {
     let material = VaultMaterial::from_protected_payload(payload)
-        .map_err(|_| SealNativeStatus::InvalidInput)?;
+        .map_err(|_| HazeNativeStatus::InvalidInput)?;
     match material.verify_address(address) {
         Ok(mut owned) => {
             let ownership = match owned.scope {
                 AddressScope::External => 1,
                 AddressScope::Internal => 2,
             };
-            let result = SealAddressVerificationResult::completed(ownership, &owned.address);
+            let result = HazeAddressVerificationResult::completed(ownership, &owned.address);
             owned.address.zeroize();
             owned.diversifier_index.zeroize();
             Ok(result)
         }
         Err(VaultAddressError::NotOwned) => {
-            Ok(SealAddressVerificationResult::completed(3, address))
+            Ok(HazeAddressVerificationResult::completed(3, address))
         }
         Err(VaultAddressError::InvalidAddress | VaultAddressError::UnsupportedReceiverSet) => {
-            Err(SealNativeStatus::InvalidInput)
+            Err(HazeNativeStatus::InvalidInput)
         }
-        Err(VaultAddressError::DerivationFailed) => Err(SealNativeStatus::Internal),
+        Err(VaultAddressError::DerivationFailed) => Err(HazeNativeStatus::Internal),
     }
 }
 
 /// Reserves the shared owner before camera capture, without retrieving a key.
 #[unsafe(no_mangle)]
-pub extern "C" fn seal_address_scan_begin() -> SealVaultScanResult {
+pub extern "C" fn haze_address_scan_begin() -> HazeVaultScanResult {
     let result =
         catch_unwind(|| native_api::with_owner(|owner| owner.address_begin(Instant::now()))?)
-            .unwrap_or(Err(SealNativeStatus::Internal));
+            .unwrap_or(Err(HazeNativeStatus::Internal));
     match result {
-        Ok(handle) => SealVaultScanResult {
-            status: SealNativeStatus::Ok,
+        Ok(handle) => HazeVaultScanResult {
+            status: HazeNativeStatus::Ok,
             handle,
         },
-        Err(status) => SealVaultScanResult {
+        Err(status) => HazeVaultScanResult {
             status,
-            handle: SealNativeToken {
+            handle: HazeNativeToken {
                 bytes: [0; HANDLE_BYTES],
             },
         },
@@ -216,20 +216,20 @@ pub extern "C" fn seal_address_scan_begin() -> SealVaultScanResult {
 /// # Safety
 /// `input` must be readable and unchanged for `len` bytes during this call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_address_validate_candidate(
+pub unsafe extern "C" fn haze_address_validate_candidate(
     input: *const u8,
     len: usize,
-) -> SealNativeStatus {
+) -> HazeNativeStatus {
     catch_unwind(AssertUnwindSafe(|| {
         if input.is_null() || len == 0 || len > MAX_RECEIVE_ADDRESS_BYTES {
-            return SealNativeStatus::InvalidInput;
+            return HazeNativeStatus::InvalidInput;
         }
         // SAFETY: Native camera caller supplies the bounded immutable candidate.
         candidate(unsafe { std::slice::from_raw_parts(input, len) })
-            .map(|_| SealNativeStatus::Ok)
+            .map(|_| HazeNativeStatus::Ok)
             .unwrap_or_else(|status| status)
     }))
-    .unwrap_or(SealNativeStatus::Internal)
+    .unwrap_or(HazeNativeStatus::Internal)
 }
 
 /// Requires fresh native protected retrieval for the frozen camera candidate.
@@ -238,13 +238,13 @@ pub unsafe extern "C" fn seal_address_validate_candidate(
 /// Both input regions must remain readable and unchanged for their exact lengths
 /// during the call. The native caller must clear protected bytes after return.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_vault_verify_address(
-    handle: SealNativeToken,
+pub unsafe extern "C" fn haze_vault_verify_address(
+    handle: HazeNativeToken,
     payload: *const u8,
     payload_len: usize,
     address: *const u8,
     address_len: usize,
-) -> SealAddressVerificationResult {
+) -> HazeAddressVerificationResult {
     let mut admitted = false;
     let result = catch_unwind(AssertUnwindSafe(|| {
         if payload.is_null()
@@ -253,7 +253,7 @@ pub unsafe extern "C" fn seal_vault_verify_address(
             || address_len == 0
             || address_len > MAX_RECEIVE_ADDRESS_BYTES
         {
-            return Err(SealNativeStatus::InvalidInput);
+            return Err(HazeNativeStatus::InvalidInput);
         }
         // SAFETY: The native caller owns both immutable borrowed input regions.
         let address = candidate(unsafe { std::slice::from_raw_parts(address, address_len) })?;
@@ -266,14 +266,14 @@ pub unsafe extern "C" fn seal_vault_verify_address(
         );
         native_api::with_owner(|owner| owner.address_commit(handle, result, Instant::now()))?
     }))
-    .unwrap_or(Err(SealNativeStatus::Internal));
+    .unwrap_or(Err(HazeNativeStatus::Internal));
     match result {
         Ok(result) => result,
         Err(status) => {
             if admitted {
-                let _ = seal_native_cancel_handle(handle);
+                let _ = haze_native_cancel_handle(handle);
             }
-            SealAddressVerificationResult::failure(status)
+            HazeAddressVerificationResult::failure(status)
         }
     }
 }
@@ -322,7 +322,7 @@ mod tests {
             let result = owner
                 .address_commit(token, compute(payload.as_slice(), address), now)
                 .unwrap();
-            assert_eq!(result.status, SealNativeStatus::Ok);
+            assert_eq!(result.status, HazeNativeStatus::Ok);
             assert_eq!(
                 result.ownership,
                 match case["ownership"].as_str().unwrap() {
@@ -343,7 +343,7 @@ mod tests {
             );
             assert_eq!(
                 owner.address_claim(token, now),
-                Err(SealNativeStatus::Pending)
+                Err(HazeNativeStatus::Pending)
             );
             assert_eq!(owner.active_handle(), Some(token.bytes));
             owner.cancel_handle(token.bytes, now).unwrap();
@@ -372,7 +372,7 @@ mod tests {
             }
         }
         for input in inputs {
-            assert_eq!(candidate(&input), Err(SealNativeStatus::InvalidInput));
+            assert_eq!(candidate(&input), Err(HazeNativeStatus::InvalidInput));
         }
     }
 
@@ -382,13 +382,13 @@ mod tests {
         let mut owner = SessionOwner::default();
         let token = owner.address_begin(now).unwrap();
         assert_eq!(
-            owner.address_claim(SealNativeToken { bytes: [0; 32] }, now),
-            Err(SealNativeStatus::InvalidHandle)
+            owner.address_claim(HazeNativeToken { bytes: [0; 32] }, now),
+            Err(HazeNativeStatus::InvalidHandle)
         );
         owner.address_claim(token, now).unwrap();
         assert_eq!(
             owner.address_claim(token, now),
-            Err(SealNativeStatus::Pending)
+            Err(HazeNativeStatus::Pending)
         );
         assert!(
             matches!(&owner.state, SessionState::Address(current) if current.stage == AddressStage::Verifying)
@@ -405,7 +405,7 @@ mod tests {
             if at_claim {
                 assert_eq!(
                     owner.address_claim(token, now + SESSION_TIMEOUT),
-                    Err(SealNativeStatus::Expired)
+                    Err(HazeNativeStatus::Expired)
                 );
             } else {
                 owner
@@ -415,11 +415,11 @@ mod tests {
                     owner
                         .address_commit(
                             token,
-                            Ok(SealAddressVerificationResult::completed(1, &address())),
+                            Ok(HazeAddressVerificationResult::completed(1, &address())),
                             now + SESSION_TIMEOUT
                         )
                         .err(),
-                    Some(SealNativeStatus::Expired)
+                    Some(HazeNativeStatus::Expired)
                 );
             }
             assert!(matches!(owner.state, SessionState::Idle));
@@ -438,7 +438,7 @@ mod tests {
         assert_ne!(old.bytes, replacement.bytes);
         assert_eq!(
             owner.address_commit(old, computed, now).err(),
-            Some(SealNativeStatus::InvalidHandle)
+            Some(HazeNativeStatus::InvalidHandle)
         );
         assert_eq!(owner.active_handle(), Some(replacement.bytes));
         assert!(owner.cancel_handle(old.bytes, now).is_err());
@@ -457,17 +457,17 @@ mod tests {
             owner
                 .address_commit(token, compute(bytes.as_slice(), &address()), now)
                 .err(),
-            Some(SealNativeStatus::InvalidInput)
+            Some(HazeNativeStatus::InvalidInput)
         );
         assert!(matches!(owner.state, SessionState::Idle));
-        let result = SealAddressVerificationResult::failure(SealNativeStatus::InvalidInput);
+        let result = HazeAddressVerificationResult::failure(HazeNativeStatus::InvalidInput);
         assert_eq!(result.ownership, 0);
         assert_eq!(result.address_len, 0);
         assert!(result.canonical_address.iter().all(|byte| *byte == 0));
-        assert_eq!(std::mem::size_of::<SealAddressVerificationResult>(), 140);
-        assert_eq!(std::mem::align_of::<SealAddressVerificationResult>(), 4);
+        assert_eq!(std::mem::size_of::<HazeAddressVerificationResult>(), 140);
+        assert_eq!(std::mem::align_of::<HazeAddressVerificationResult>(), 4);
         assert_eq!(
-            std::mem::offset_of!(SealAddressVerificationResult, canonical_address),
+            std::mem::offset_of!(HazeAddressVerificationResult, canonical_address),
             12
         );
     }
@@ -490,7 +490,7 @@ mod tests {
         ));
         assert_eq!(
             owner.address_begin(now).err(),
-            Some(SealNativeStatus::Pending)
+            Some(HazeNativeStatus::Pending)
         );
         assert_eq!(owner.active_handle(), Some(token.bytes));
     }
@@ -498,11 +498,11 @@ mod tests {
     #[test]
     fn failed_result_packaging_cancels_only_a_successfully_completed_address() {
         for completed in [false, true] {
-            let handle = SealNativeToken { bytes: [7; 32] };
+            let handle = HazeNativeToken { bytes: [7; 32] };
             let result = if completed {
-                SealAddressVerificationResult::completed(1, &address())
+                HazeAddressVerificationResult::completed(1, &address())
             } else {
-                SealAddressVerificationResult::failure(SealNativeStatus::InvalidHandle)
+                HazeAddressVerificationResult::failure(HazeNativeStatus::InvalidHandle)
             };
             let mut cancelled = false;
             let delivered: Result<(), _> = deliver_address_result(
@@ -510,15 +510,15 @@ mod tests {
                 handle,
                 |_, bytes| {
                     assert_eq!(bytes.len(), 136);
-                    Err(SealNativeStatus::Internal)
+                    Err(HazeNativeStatus::Internal)
                 },
                 |exact| {
                     assert_eq!(exact.bytes, handle.bytes);
                     cancelled = true;
-                    SealNativeStatus::Ok
+                    HazeNativeStatus::Ok
                 },
             );
-            assert_eq!(delivered, Err(SealNativeStatus::Internal));
+            assert_eq!(delivered, Err(HazeNativeStatus::Internal));
             assert_eq!(cancelled, completed);
         }
     }
@@ -526,16 +526,16 @@ mod tests {
     #[test]
     fn failed_result_packaging_reports_uncertain_or_panicking_cleanup() {
         for cleaned in [
-            SealNativeStatus::Ok,
-            SealNativeStatus::Expired,
-            SealNativeStatus::InvalidHandle,
-            SealNativeStatus::Internal,
-            SealNativeStatus::Pending,
+            HazeNativeStatus::Ok,
+            HazeNativeStatus::Expired,
+            HazeNativeStatus::InvalidHandle,
+            HazeNativeStatus::Internal,
+            HazeNativeStatus::Pending,
         ] {
             let delivered: Result<(), _> = deliver_address_result(
-                SealAddressVerificationResult::completed(1, &address()),
-                SealNativeToken { bytes: [7; 32] },
-                |_, _| Err(SealNativeStatus::Unavailable),
+                HazeAddressVerificationResult::completed(1, &address()),
+                HazeNativeToken { bytes: [7; 32] },
+                |_, _| Err(HazeNativeStatus::Unavailable),
                 |_| cleaned,
             );
             assert_eq!(
@@ -543,24 +543,24 @@ mod tests {
                 Err(
                     if matches!(
                         cleaned,
-                        SealNativeStatus::Ok
-                            | SealNativeStatus::Expired
-                            | SealNativeStatus::InvalidHandle
+                        HazeNativeStatus::Ok
+                            | HazeNativeStatus::Expired
+                            | HazeNativeStatus::InvalidHandle
                     ) {
-                        SealNativeStatus::Unavailable
+                        HazeNativeStatus::Unavailable
                     } else {
-                        SealNativeStatus::Internal
+                        HazeNativeStatus::Internal
                     }
                 )
             );
         }
         let delivered: Result<(), _> = deliver_address_result(
-            SealAddressVerificationResult::completed(1, &address()),
-            SealNativeToken { bytes: [7; 32] },
-            |_, _| Err(SealNativeStatus::Unavailable),
+            HazeAddressVerificationResult::completed(1, &address()),
+            HazeNativeToken { bytes: [7; 32] },
+            |_, _| Err(HazeNativeStatus::Unavailable),
             |_| panic!("synthetic cleanup failure"),
         );
-        assert_eq!(delivered, Err(SealNativeStatus::Internal));
+        assert_eq!(delivered, Err(HazeNativeStatus::Internal));
     }
 
     #[test]
@@ -571,21 +571,21 @@ mod tests {
         owner.cancel_handle(stale.bytes, now).unwrap();
         let replacement = owner.address_begin(now).unwrap();
         let delivered: Result<(), _> = deliver_address_result(
-            SealAddressVerificationResult::completed(1, &address()),
+            HazeAddressVerificationResult::completed(1, &address()),
             stale,
-            |_, _| Err(SealNativeStatus::Unavailable),
+            |_, _| Err(HazeNativeStatus::Unavailable),
             |exact| {
                 owner
                     .cancel_handle(exact.bytes, now)
-                    .map(|_| SealNativeStatus::Ok)
+                    .map(|_| HazeNativeStatus::Ok)
                     .unwrap_or_else(|error| match error {
-                        StableError::InvalidHandle => SealNativeStatus::InvalidHandle,
-                        StableError::SessionExpired => SealNativeStatus::Expired,
-                        _ => SealNativeStatus::Internal,
+                        StableError::InvalidHandle => HazeNativeStatus::InvalidHandle,
+                        StableError::SessionExpired => HazeNativeStatus::Expired,
+                        _ => HazeNativeStatus::Internal,
                     })
             },
         );
-        assert_eq!(delivered, Err(SealNativeStatus::Unavailable));
+        assert_eq!(delivered, Err(HazeNativeStatus::Unavailable));
         assert_eq!(owner.active_handle(), Some(replacement.bytes));
     }
 }

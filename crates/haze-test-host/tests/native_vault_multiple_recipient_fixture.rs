@@ -34,7 +34,7 @@ fn public_native_vault_fixture_matches_account_and_finalizes_its_original_pczt()
     let destination = temporary.path().join("fixture");
     write_public_native_vault_fixture(&destination).unwrap();
 
-    let checked = "../seal-mobile/test-fixtures/multiple-recipient-native-vault";
+    let checked = "../haze-mobile/test-fixtures/multiple-recipient-native-vault";
     // The upstream builder randomizes padded authorization material, so each
     // generated request has fresh bytes. Public account ownership and the
     // derived human review remain stable across runs.
@@ -332,7 +332,7 @@ fn dynamic_verifier_binds_runtime_shaped_signed_and_proven_checkpoints() {
 
 #[test]
 fn captured_response_verifiers_reject_files_over_the_mobile_display_bound() {
-    let fixture = Path::new("../seal-mobile/test-fixtures/multiple-recipient-native-vault");
+    let fixture = Path::new("../haze-mobile/test-fixtures/multiple-recipient-native-vault");
     let temporary = tempfile::tempdir().unwrap();
     let response = temporary.path().join("oversized-response.cbor");
     fs::write(&response, vec![0; 1_537]).unwrap();

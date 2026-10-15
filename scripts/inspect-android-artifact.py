@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect the final Seal APK without installing or running it."""
+"""Inspect the final Haze APK without installing or running it."""
 
 import argparse
 import hashlib
@@ -31,7 +31,7 @@ def expected_permissions(signature_permission):
 EXPECTED_LIBRARIES = {
     "lib/arm64-v8a/libapp.so",
     "lib/arm64-v8a/libflutter.so",
-    "lib/arm64-v8a/libseal_mobile.so",
+    "lib/arm64-v8a/libhaze_mobile.so",
     "lib/arm64-v8a/libimage_processing_util_jni.so",
     "lib/arm64-v8a/libsurface_util_jni.so",
 }

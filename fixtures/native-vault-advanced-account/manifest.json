@@ -1,0 +1,21 @@
+{
+  "schema": "haze.native-vault-advanced-account-fixture.v1",
+  "synthetic_only": true,
+  "synthetic_seed_public": true,
+  "capability_bits": 7,
+  "baseline_capability_bits": 3,
+  "baseline_account": "fixtures/native-vault/account-export.cbor",
+  "baseline_sha256": "dc0f7301851bd3c0f6a8416d182afb0551337d15b578bda45f023f6a2c751292",
+  "artifacts": {
+    "account-export-advanced.cbor": {
+      "bytes": 275,
+      "sha256": "c09103820f0ee1432397ad596b156e71a2b733a6be5eb834b9c442302433d07f"
+    }
+  },
+  "generator": {
+    "command": "cargo run --locked -p haze-test-host -- advanced-account-qr-fixture <output>",
+    "source": "crates/haze-test-host/src/qr_fixture.rs",
+    "sha256": "64e6df942cb553572d9401ae265baaaf79e3d68ec3995b7e0d06f553f8a123dc"
+  },
+  "identity_contract": "Only the fixed capability metadata changes; network, account index, seed fingerprint, UFVK and account commitment equal the frozen baseline."
+}

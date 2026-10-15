@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/haze-core", "crates/haze-protocol", "crates/haze-test-host", "crates/seal-mobile"]
+members = ["crates/haze-core", "crates/haze-protocol", "crates/haze-test-host", "crates/haze-mobile"]
 default-members = ["crates/haze-core", "crates/haze-protocol"]
 # Guarded companion assemblies below ignored artifacts keep their own workspace.
 exclude = ["artifacts"]

@@ -25,6 +25,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var appFlow = false
     private var multipleRecipient = false
     private var independentBatch = false
+    private var mixedPool = false
     private var twoAppNamespace: String? = null
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -35,13 +36,16 @@ class RecoveryInstrumentation : Instrumentation() {
             requestedProfile == null || requestedProfile in setOf(
                 "multiple_recipient_v1",
                 "independent_transaction_batch_v1",
+                "mixed_pool_v1",
             ),
         ) { "Unsupported excluded profile" }
         multipleRecipient = requestedProfile == "multiple_recipient_v1"
         independentBatch = requestedProfile == "independent_transaction_batch_v1"
-        check(!(multipleRecipient && independentBatch))
+        mixedPool = requestedProfile == "mixed_pool_v1"
+        check(listOf(multipleRecipient, independentBatch, mixedPool).count { it } <= 1)
         check(!independentBatch || appFlow || lane == "two-app")
         check(!multipleRecipient || appFlow || lane == "two-app")
+        check(!mixedPool || appFlow) { "Mixed-pool profile is unavailable in the two-app lane" }
         if (lane == "two-app") {
             twoAppNamespace = arguments.getString("namespace")
                 ?: error("Two-app lane requires an explicit namespace")
@@ -58,6 +62,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     when {
                         multipleRecipient -> TwoAppSigningProfile.MULTIPLE_RECIPIENT
                         independentBatch -> TwoAppSigningProfile.INDEPENDENT_BATCH
+                        mixedPool -> error("Mixed-pool profile must not fall back to ordinary two-app signing")
                         else -> TwoAppSigningProfile.ORDINARY
                     },
                     report,
@@ -74,7 +79,8 @@ class RecoveryInstrumentation : Instrumentation() {
             var activity = startActivitySync(fixtureIntent()
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra("sealMultipleRecipient", multipleRecipient)
-                .putExtra("sealIndependentBatch", independentBatch)) as E2EMainActivity
+                .putExtra("sealIndependentBatch", independentBatch)
+                .putExtra("sealMixedPool", mixedPool)) as E2EMainActivity
             currentActivity = activity
             var accessibilitySibling: View? = null
             waitForIdleSync()
@@ -156,7 +162,7 @@ class RecoveryInstrumentation : Instrumentation() {
             mainNow { activity.nativeVault.exportAccount { account = it.getOrThrow() } }
             allow(activity)
             await { account != null }
-            val expected = targetContext.assets.open("native-vault/account-export.cbor").use { it.readBytes() }
+            val expected = targetContext.assets.open("native-vault-advanced-account/account-export-advanced.cbor").use { it.readBytes() }
             check(account!!.contentEquals(expected))
             mainNow { activity.nativeVault.discardResponse { check(it.isSuccess) } }
             await { !activity.nativeVault.isBusy }
@@ -236,6 +242,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun fixtureIntent() = Intent(targetContext, E2EMainActivity::class.java)
         .putExtra("sealMultipleRecipient", multipleRecipient)
         .putExtra("sealIndependentBatch", independentBatch)
+        .putExtra("sealMixedPool", mixedPool)
 
     private fun runTwoAppSigning(
         namespace: String,
@@ -276,6 +283,7 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.intent.getBooleanExtra("sealIndependentBatch", false) ==
                 (profile == TwoAppSigningProfile.INDEPENDENT_BATCH),
         )
+        check(!activity.intent.getBooleanExtra("sealMixedPool", false))
         fun publish(
             state: String,
             responseBytes: Int? = null,
@@ -818,6 +826,10 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun verifyRequestNavigation(activity: E2EMainActivity, report: Bundle) {
+        if (mixedPool) {
+            verifyMixedPoolRequestNavigation(activity, report)
+            return
+        }
         if (independentBatch) {
             verifyIndependentBatchRequestNavigation(activity, report)
             return
@@ -899,6 +911,100 @@ class RecoveryInstrumentation : Instrumentation() {
             captures.getJSONObject(1).getString("handle"))
         report.putString("flutterReviewCaptures", captures.toString())
         report.putBoolean("flutterReviewFlow", true)
+    }
+
+    private fun verifyMixedPoolRequestNavigation(activity: E2EMainActivity, report: Bundle) {
+        val expected = targetContext.assets.open("native-vault-mixed-pool/review.json").use {
+            JSONObject(it.readBytes().toString(Charsets.UTF_8))
+        }
+        val manifest = targetContext.assets.open("native-vault-mixed-pool/manifest.json").use {
+            JSONObject(it.readBytes().toString(Charsets.UTF_8))
+        }
+        check(manifest.getString("profile") == "mixed_pool_v1")
+        val inputs = expected.getJSONArray("inputs")
+        val orchard = (0 until inputs.length()).map { inputs.getJSONObject(it) }
+            .single { it.getString("pool") == "orchard" }
+        val ironwood = (0 until inputs.length()).map { inputs.getJSONObject(it) }
+            .single { it.getString("pool") == "ironwood" }
+        val external = expected.getJSONObject("external")
+        val change = expected.getJSONObject("change")
+
+        scrollFlutterToTop()
+        clickFlutter("Scan request")
+        awaitFlutter("Review before you sign")
+        clickFlutter("Mixed-pool transaction")
+        clickFlutter("Start scan")
+        allow(activity)
+        awaitFlutter("Review mixed-pool payment")
+        await { activity.requestCaptures.snapshot().length() == 1 &&
+            activity.requestCaptures.snapshot().getJSONObject(0).has("final") }
+        val final = activity.requestCaptures.snapshot().getJSONObject(0).getJSONObject("final")
+        check(final.getString("profile") == manifest.getString("profile"))
+        val actual = final.getJSONObject("review")
+        val actualInputs = actual.getJSONArray("inputs")
+        val actualOrchard = (0 until actualInputs.length()).map { actualInputs.getJSONObject(it) }
+            .single { it.getString("pool") == "orchard" }
+        val actualIronwood = (0 until actualInputs.length()).map { actualInputs.getJSONObject(it) }
+            .single { it.getString("pool") == "ironwood" }
+        check(actualOrchard.getLong("value_zat") == orchard.getLong("value_zat"))
+        check(actualIronwood.getLong("value_zat") == ironwood.getLong("value_zat"))
+        for (field in listOf(
+            "orchard_value_balance_zat",
+            "ironwood_value_balance_zat",
+            "recipient_zat",
+            "fee_zat",
+            "total_debit_zat",
+            "expiry_height",
+        )) check(actual.getLong(field) == expected.getLong(field))
+        check(actual.getJSONObject("external").getLong("amount_zat") == external.getLong("amount_zat"))
+        check(actual.getJSONObject("external").getString("address") == external.getString("address"))
+        check(actual.getJSONObject("change").getLong("amount_zat") == change.getLong("amount_zat"))
+        check(actual.getJSONObject("change").getString("address") == change.getString("address"))
+        val bindings = manifest.getJSONObject("bindings")
+        check(final.getString("requestDigest") == bindings.getString("request_digest"))
+        check(final.getString("reviewHash") == bindings.getString("review_hash"))
+        check(final.getString("effectHash") == bindings.getString("effect_hash"))
+
+        for (label in listOf(
+            "Cross-pool amounts are public",
+            "Orchard input, ${amount(orchard.getLong("value_zat"))}",
+            "Ironwood input, ${amount(ironwood.getLong("value_zat"))}",
+            "Selected input, ${amount(orchard.getLong("value_zat") + ironwood.getLong("value_zat"))}",
+            "Recipient receives",
+            amount(expected.getLong("recipient_zat")),
+            "Recipient output · Ironwood",
+            "Recipient address, ${external.getString("address")}",
+            "Network fee, ${amount(expected.getLong("fee_zat"))}",
+            "Change retained, ${amount(change.getLong("amount_zat"))}",
+            "Change address, ${change.getString("address")}",
+            "Total leaving Account 0, ${amount(expected.getLong("total_debit_zat"))}",
+        )) revealFlutter(label)
+        clickFlutter("Pool balance details")
+        for (label in listOf(
+            "Orchard · Net out",
+            "+${amount(expected.getLong("orchard_value_balance_zat"))}",
+            "Ironwood · Net in",
+            "−${amount(-expected.getLong("ironwood_value_balance_zat"))}",
+        )) revealFlutter(label)
+        clickFlutter("Request details")
+        revealFlutter("Expiry height, ${expected.getLong("expiry_height")}")
+
+        stage = "Flutter mixed-pool deliberate approval"
+        holdFlutterApproval()
+        allow(activity)
+        awaitFlutter("Signed response")
+        captureExpandedResponseQr(activity, report, "MixedPool")
+        val signed = activity.signedFixtureResponse ?: error("No fresh mixed-pool response")
+        check(signed.size in 1..1536)
+        report.putString("flutterMixedPoolResponseHex", hex(signed))
+        signed.fill(0)
+        activity.signedFixtureResponse = null
+        clickFlutter("Vizor scanned it")
+        awaitFlutter("Signed locally")
+        check(flutterNode("Vizor scanned it") == null)
+        clickFlutter("Back to home")
+        awaitLockedHome()
+        report.putBoolean("flutterMixedPoolFlow", true)
     }
 
     private fun amount(value: Long) = "%d.%08d ZEC".format(
@@ -1105,6 +1211,7 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun revealFlutter(label: String) {
+        stage = "Flutter review field: $label"
         repeat(40) {
             if (flutterNode(label)?.isVisibleToUser == true) return
             if (!scrollFlutterForward()) error("Review field unavailable")

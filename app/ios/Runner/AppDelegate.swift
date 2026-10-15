@@ -16,7 +16,7 @@ import UIKit
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let registrar = engineBridge.applicationRegistrar
     let messenger = registrar.messenger()
-    let presentationRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "SealNativeRecovery")
+    let presentationRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "HazeNativeRecovery")
     NativeBridge.shared.configure(messenger: messenger, presenter: { [weak presentationRegistrar] in
       presentationRegistrar?.viewController
     })

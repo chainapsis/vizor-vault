@@ -26,43 +26,43 @@ impl Drop for PhraseSession {
 
 /// Keyless viewing reservation, distinct from draft and signing authorization.
 #[repr(C)]
-pub struct SealPhraseBeginResult {
-    pub status: SealNativeStatus,
-    pub handle: SealNativeToken,
+pub struct HazePhraseBeginResult {
+    pub status: HazeNativeStatus,
+    pub handle: HazeNativeToken,
 }
 
 impl SessionOwner {
-    fn phrase_begin(&mut self, now: Instant) -> Result<SealNativeToken, SealNativeStatus> {
+    fn phrase_begin(&mut self, now: Instant) -> Result<HazeNativeToken, HazeNativeStatus> {
         self.clear_expired(now);
         if !matches!(self.state, SessionState::Idle) || vault_api::has_draft(now) {
-            return Err(SealNativeStatus::Pending);
+            return Err(HazeNativeStatus::Pending);
         }
-        let handle = random_handle().map_err(|_| SealNativeStatus::Unavailable)?;
+        let handle = random_handle().map_err(|_| HazeNativeStatus::Unavailable)?;
         self.state = SessionState::Phrase(PhraseSession {
             handle,
             opened_at: now,
             stage: PhraseStage::Reserved,
         });
-        Ok(SealNativeToken { bytes: handle })
+        Ok(HazeNativeToken { bytes: handle })
     }
 
     fn phrase_claim(
         &mut self,
-        handle: SealNativeToken,
+        handle: HazeNativeToken,
         now: Instant,
-    ) -> Result<(), SealNativeStatus> {
+    ) -> Result<(), HazeNativeStatus> {
         if self.is_expired(now) {
             self.state = SessionState::Idle;
-            return Err(SealNativeStatus::Expired);
+            return Err(HazeNativeStatus::Expired);
         }
         let SessionState::Phrase(current) = &mut self.state else {
-            return Err(SealNativeStatus::InvalidHandle);
+            return Err(HazeNativeStatus::InvalidHandle);
         };
         if current.handle != handle.bytes {
-            return Err(SealNativeStatus::InvalidHandle);
+            return Err(HazeNativeStatus::InvalidHandle);
         }
         if current.stage != PhraseStage::Reserved {
-            return Err(SealNativeStatus::Pending);
+            return Err(HazeNativeStatus::Pending);
         }
         current.stage = PhraseStage::Deriving;
         Ok(())
@@ -70,19 +70,19 @@ impl SessionOwner {
 
     fn phrase_commit(
         &mut self,
-        handle: SealNativeToken,
-        computed: Result<Zeroizing<[u8; WORD_BYTES]>, SealNativeStatus>,
+        handle: HazeNativeToken,
+        computed: Result<Zeroizing<[u8; WORD_BYTES]>, HazeNativeStatus>,
         now: Instant,
-    ) -> Result<Zeroizing<[u8; WORD_BYTES]>, SealNativeStatus> {
+    ) -> Result<Zeroizing<[u8; WORD_BYTES]>, HazeNativeStatus> {
         if self.is_expired(now) {
             self.state = SessionState::Idle;
-            return Err(SealNativeStatus::Expired);
+            return Err(HazeNativeStatus::Expired);
         }
         let SessionState::Phrase(current) = &mut self.state else {
-            return Err(SealNativeStatus::InvalidHandle);
+            return Err(HazeNativeStatus::InvalidHandle);
         };
         if current.handle != handle.bytes || current.stage != PhraseStage::Deriving {
-            return Err(SealNativeStatus::InvalidHandle);
+            return Err(HazeNativeStatus::InvalidHandle);
         }
         match computed {
             Ok(words) => {
@@ -97,12 +97,12 @@ impl SessionOwner {
     }
 }
 
-fn compute(payload: &[u8]) -> Result<Zeroizing<[u8; WORD_BYTES]>, SealNativeStatus> {
+fn compute(payload: &[u8]) -> Result<Zeroizing<[u8; WORD_BYTES]>, HazeNativeStatus> {
     let material = VaultMaterial::from_protected_payload(payload)
-        .map_err(|_| SealNativeStatus::InvalidInput)?;
+        .map_err(|_| HazeNativeStatus::InvalidInput)?;
     let words = material
         .word_indices()
-        .map_err(|_| SealNativeStatus::Internal)?;
+        .map_err(|_| HazeNativeStatus::Internal)?;
     let mut encoded = Zeroizing::new([0; WORD_BYTES]);
     for (target, word) in encoded.chunks_exact_mut(2).zip(words.iter()) {
         target.copy_from_slice(&word.to_be_bytes());
@@ -112,18 +112,18 @@ fn compute(payload: &[u8]) -> Result<Zeroizing<[u8; WORD_BYTES]>, SealNativeStat
 
 /// Reserves an exclusive native viewing owner without retrieving a key.
 #[unsafe(no_mangle)]
-pub extern "C" fn seal_phrase_reveal_begin() -> SealPhraseBeginResult {
+pub extern "C" fn haze_phrase_reveal_begin() -> HazePhraseBeginResult {
     let result =
         catch_unwind(|| native_api::with_owner(|owner| owner.phrase_begin(Instant::now()))?)
-            .unwrap_or(Err(SealNativeStatus::Internal));
+            .unwrap_or(Err(HazeNativeStatus::Internal));
     match result {
-        Ok(handle) => SealPhraseBeginResult {
-            status: SealNativeStatus::Ok,
+        Ok(handle) => HazePhraseBeginResult {
+            status: HazeNativeStatus::Ok,
             handle,
         },
-        Err(status) => SealPhraseBeginResult {
+        Err(status) => HazePhraseBeginResult {
             status,
-            handle: SealNativeToken {
+            handle: HazeNativeToken {
                 bytes: [0; HANDLE_BYTES],
             },
         },
@@ -140,22 +140,22 @@ pub extern "C" fn seal_phrase_reveal_begin() -> SealPhraseBeginResult {
 /// The 80-byte payload must remain readable and unchanged during this call.
 /// Native callers must erase the output and protected record on every path.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_vault_reveal_phrase(
-    handle: SealNativeToken,
+pub unsafe extern "C" fn haze_vault_reveal_phrase(
+    handle: HazeNativeToken,
     payload: *const u8,
     payload_len: usize,
     output: *mut u8,
     output_len: usize,
-) -> SealNativeStatus {
+) -> HazeNativeStatus {
     if output.is_null() || output_len != WORD_BYTES {
-        return SealNativeStatus::InvalidInput;
+        return HazeNativeStatus::InvalidInput;
     }
     // SAFETY: The caller supplies the exact nonoverlapping writable output.
     unsafe { std::slice::from_raw_parts_mut(output, output_len) }.zeroize();
     let mut admitted = false;
     let result = catch_unwind(AssertUnwindSafe(|| {
         if payload.is_null() || payload_len != PAYLOAD_BYTES {
-            return Err(SealNativeStatus::InvalidInput);
+            return Err(HazeNativeStatus::InvalidInput);
         }
         native_api::with_owner(|owner| owner.phrase_claim(handle, Instant::now()))??;
         admitted = true;
@@ -170,12 +170,12 @@ pub unsafe extern "C" fn seal_vault_reveal_phrase(
             Ok(())
         })?
     }))
-    .unwrap_or(Err(SealNativeStatus::Internal));
+    .unwrap_or(Err(HazeNativeStatus::Internal));
     match result {
-        Ok(()) => SealNativeStatus::Ok,
+        Ok(()) => HazeNativeStatus::Ok,
         Err(status) => {
             if admitted {
-                let _ = seal_native_cancel_handle(handle);
+                let _ = haze_native_cancel_handle(handle);
             }
             status
         }
@@ -184,22 +184,22 @@ pub unsafe extern "C" fn seal_vault_reveal_phrase(
 
 #[cfg(any(target_os = "android", test))]
 pub(super) fn deliver_phrase_packet<T>(
-    status: SealNativeStatus,
-    handle: SealNativeToken,
+    status: HazeNativeStatus,
+    handle: HazeNativeToken,
     packet: &[u8],
-    deliver: impl FnOnce(SealNativeStatus, &[u8]) -> Result<T, SealNativeStatus>,
-    cancel: impl FnOnce(SealNativeToken) -> SealNativeStatus,
-) -> Result<T, SealNativeStatus> {
+    deliver: impl FnOnce(HazeNativeStatus, &[u8]) -> Result<T, HazeNativeStatus>,
+    cancel: impl FnOnce(HazeNativeToken) -> HazeNativeStatus,
+) -> Result<T, HazeNativeStatus> {
     let delivered = catch_unwind(AssertUnwindSafe(|| deliver(status, packet)))
-        .unwrap_or(Err(SealNativeStatus::Internal));
-    if status == SealNativeStatus::Ok && delivered.is_err() {
+        .unwrap_or(Err(HazeNativeStatus::Internal));
+    if status == HazeNativeStatus::Ok && delivered.is_err() {
         let cleaned =
-            catch_unwind(AssertUnwindSafe(|| cancel(handle))).unwrap_or(SealNativeStatus::Internal);
+            catch_unwind(AssertUnwindSafe(|| cancel(handle))).unwrap_or(HazeNativeStatus::Internal);
         if !matches!(
             cleaned,
-            SealNativeStatus::Ok | SealNativeStatus::Expired | SealNativeStatus::InvalidHandle
+            HazeNativeStatus::Ok | HazeNativeStatus::Expired | HazeNativeStatus::InvalidHandle
         ) {
-            return Err(SealNativeStatus::Internal);
+            return Err(HazeNativeStatus::Internal);
         }
     }
     delivered
@@ -241,7 +241,7 @@ mod tests {
         );
         assert_eq!(
             owner.phrase_claim(token, now),
-            Err(SealNativeStatus::Pending)
+            Err(HazeNativeStatus::Pending)
         );
         assert!(
             matches!(&owner.state, SessionState::Phrase(phrase) if phrase.stage == PhraseStage::Revealed && phrase.opened_at == now)
@@ -249,11 +249,11 @@ mod tests {
         owner.cancel_handle(token.bytes, now).unwrap();
         assert_eq!(
             owner.phrase_claim(token, now),
-            Err(SealNativeStatus::InvalidHandle)
+            Err(HazeNativeStatus::InvalidHandle)
         );
-        assert_eq!(std::mem::size_of::<SealPhraseBeginResult>(), 36);
-        assert_eq!(std::mem::align_of::<SealPhraseBeginResult>(), 4);
-        assert_eq!(std::mem::offset_of!(SealPhraseBeginResult, handle), 4);
+        assert_eq!(std::mem::size_of::<HazePhraseBeginResult>(), 36);
+        assert_eq!(std::mem::align_of::<HazePhraseBeginResult>(), 4);
+        assert_eq!(std::mem::offset_of!(HazePhraseBeginResult, handle), 4);
     }
 
     #[test]
@@ -265,7 +265,7 @@ mod tests {
             if at_claim {
                 assert_eq!(
                     owner.phrase_claim(token, now + SESSION_TIMEOUT),
-                    Err(SealNativeStatus::Expired)
+                    Err(HazeNativeStatus::Expired)
                 );
             } else {
                 owner
@@ -275,7 +275,7 @@ mod tests {
                     owner
                         .phrase_commit(token, compute(payload().as_slice()), now + SESSION_TIMEOUT)
                         .err(),
-                    Some(SealNativeStatus::Expired)
+                    Some(HazeNativeStatus::Expired)
                 );
             }
             assert!(matches!(owner.state, SessionState::Idle));
@@ -298,11 +298,11 @@ mod tests {
             let mut owner = SessionOwner::default();
             let old = owner.phrase_begin(now).unwrap();
             assert_eq!(
-                owner.phrase_claim(SealNativeToken { bytes: [0; 32] }, now),
-                Err(SealNativeStatus::InvalidHandle)
+                owner.phrase_claim(HazeNativeToken { bytes: [0; 32] }, now),
+                Err(HazeNativeStatus::InvalidHandle)
             );
             owner.phrase_claim(old, now).unwrap();
-            assert_eq!(owner.phrase_claim(old, now), Err(SealNativeStatus::Pending));
+            assert_eq!(owner.phrase_claim(old, now), Err(HazeNativeStatus::Pending));
             let computed = compute(payload().as_slice());
             let later = if expired { now + SESSION_TIMEOUT } else { now };
             if !expired {
@@ -311,7 +311,7 @@ mod tests {
             let replacement = owner.phrase_begin(later).unwrap();
             assert_eq!(
                 owner.phrase_commit(old, computed, later).err(),
-                Some(SealNativeStatus::InvalidHandle)
+                Some(HazeNativeStatus::InvalidHandle)
             );
             assert_eq!(owner.active_handle(), Some(replacement.bytes));
             assert!(owner.cancel_handle(old.bytes, later).is_err());
@@ -325,9 +325,9 @@ mod tests {
         corrupted[48] ^= 1;
         assert_eq!(
             compute(corrupted.as_slice()).err(),
-            Some(SealNativeStatus::InvalidInput)
+            Some(HazeNativeStatus::InvalidInput)
         );
-        for error in [SealNativeStatus::InvalidInput, SealNativeStatus::Internal] {
+        for error in [HazeNativeStatus::InvalidInput, HazeNativeStatus::Internal] {
             let now = Instant::now();
             let mut owner = SessionOwner::default();
             let token = owner.phrase_begin(now).unwrap();
@@ -339,7 +339,7 @@ mod tests {
             assert!(matches!(owner.state, SessionState::Idle));
             assert_eq!(
                 owner.phrase_claim(token, now),
-                Err(SealNativeStatus::InvalidHandle)
+                Err(HazeNativeStatus::InvalidHandle)
             );
         }
     }
@@ -358,7 +358,7 @@ mod tests {
         ));
         assert_eq!(
             owner.phrase_begin(now).err(),
-            Some(SealNativeStatus::Pending)
+            Some(HazeNativeStatus::Pending)
         );
         assert!(owner.review(&hex::encode(phrase.bytes), now).is_err());
         owner.cancel_handle(phrase.bytes, now).unwrap();
@@ -366,7 +366,7 @@ mod tests {
         let request = owner.active_handle().unwrap();
         assert_eq!(
             owner.phrase_begin(now).err(),
-            Some(SealNativeStatus::Pending)
+            Some(HazeNativeStatus::Pending)
         );
         assert!(owner.phrase_claim(phrase, now).is_err());
         assert_eq!(owner.active_handle(), Some(request));
@@ -374,15 +374,15 @@ mod tests {
 
     #[test]
     fn failed_delivery_retires_only_successful_exact_ownership() {
-        let handle = SealNativeToken { bytes: [7; 32] };
+        let handle = HazeNativeToken { bytes: [7; 32] };
         for success in [false, true] {
             for panicked in [false, true] {
                 let mut cancelled = false;
                 let delivered: Result<(), _> = deliver_phrase_packet(
                     if success {
-                        SealNativeStatus::Ok
+                        HazeNativeStatus::Ok
                     } else {
-                        SealNativeStatus::InvalidHandle
+                        HazeNativeStatus::InvalidHandle
                     },
                     handle,
                     &[0; 48],
@@ -390,37 +390,37 @@ mod tests {
                         if panicked {
                             panic!("synthetic delivery failure");
                         }
-                        Err(SealNativeStatus::Unavailable)
+                        Err(HazeNativeStatus::Unavailable)
                     },
                     |exact| {
                         assert_eq!(exact.bytes, handle.bytes);
                         cancelled = true;
-                        SealNativeStatus::Ok
+                        HazeNativeStatus::Ok
                     },
                 );
                 assert_eq!(cancelled, success);
                 assert_eq!(
                     delivered,
                     Err(if panicked {
-                        SealNativeStatus::Internal
+                        HazeNativeStatus::Internal
                     } else {
-                        SealNativeStatus::Unavailable
+                        HazeNativeStatus::Unavailable
                     })
                 );
             }
         }
         for cleaned in [
-            SealNativeStatus::Ok,
-            SealNativeStatus::InvalidHandle,
-            SealNativeStatus::Expired,
-            SealNativeStatus::Pending,
-            SealNativeStatus::Internal,
+            HazeNativeStatus::Ok,
+            HazeNativeStatus::InvalidHandle,
+            HazeNativeStatus::Expired,
+            HazeNativeStatus::Pending,
+            HazeNativeStatus::Internal,
         ] {
             let delivered: Result<(), _> = deliver_phrase_packet(
-                SealNativeStatus::Ok,
+                HazeNativeStatus::Ok,
                 handle,
                 &[0; 48],
-                |_, _| Err(SealNativeStatus::Unavailable),
+                |_, _| Err(HazeNativeStatus::Unavailable),
                 |_| cleaned,
             );
             assert_eq!(
@@ -428,25 +428,25 @@ mod tests {
                 Err(
                     if matches!(
                         cleaned,
-                        SealNativeStatus::Ok
-                            | SealNativeStatus::InvalidHandle
-                            | SealNativeStatus::Expired
+                        HazeNativeStatus::Ok
+                            | HazeNativeStatus::InvalidHandle
+                            | HazeNativeStatus::Expired
                     ) {
-                        SealNativeStatus::Unavailable
+                        HazeNativeStatus::Unavailable
                     } else {
-                        SealNativeStatus::Internal
+                        HazeNativeStatus::Internal
                     }
                 )
             );
         }
         let delivered: Result<(), _> = deliver_phrase_packet(
-            SealNativeStatus::Ok,
+            HazeNativeStatus::Ok,
             handle,
             &[0; 48],
-            |_, _| Err(SealNativeStatus::Unavailable),
+            |_, _| Err(HazeNativeStatus::Unavailable),
             |_| panic!("synthetic cleanup failure"),
         );
-        assert_eq!(delivered, Err(SealNativeStatus::Internal));
+        assert_eq!(delivered, Err(HazeNativeStatus::Internal));
     }
 
     #[test]
@@ -461,19 +461,19 @@ mod tests {
         owner.cancel_handle(old.bytes, now).unwrap();
         let replacement = owner.phrase_begin(now).unwrap();
         let delivered: Result<(), _> = deliver_phrase_packet(
-            SealNativeStatus::Ok,
+            HazeNativeStatus::Ok,
             old,
             words.as_slice(),
-            |_, _| Err(SealNativeStatus::Unavailable),
+            |_, _| Err(HazeNativeStatus::Unavailable),
             |exact| {
                 if owner.cancel_handle(exact.bytes, now).is_err() {
-                    SealNativeStatus::InvalidHandle
+                    HazeNativeStatus::InvalidHandle
                 } else {
-                    SealNativeStatus::Ok
+                    HazeNativeStatus::Ok
                 }
             },
         );
-        assert_eq!(delivered, Err(SealNativeStatus::Unavailable));
+        assert_eq!(delivered, Err(HazeNativeStatus::Unavailable));
         assert_eq!(owner.active_handle(), Some(replacement.bytes));
     }
 }

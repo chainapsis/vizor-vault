@@ -15,10 +15,10 @@ fi
 
 if [[ "$lane" == host || "$lane" == all ]]; then
   cargo fmt --all -- --check
-  cargo test --locked -p seal-mobile
+  cargo test --locked -p haze-mobile
   cargo test --locked -p haze-core --features native-vault
-  cargo clippy --locked -p seal-mobile --all-targets -- -D warnings
-  cargo build --locked -p seal-mobile --target-dir "$task_root/target"
+  cargo clippy --locked -p haze-mobile --all-targets -- -D warnings
+  cargo build --locked -p haze-mobile --target-dir "$task_root/target"
   python3 scripts/check-mobile-abi.py
   python3 scripts/check-mobile-address.py
   python3 scripts/check-mobile-phrase.py

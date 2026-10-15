@@ -1977,7 +1977,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "seal-mobile"
+name = "haze-mobile"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.3.4",

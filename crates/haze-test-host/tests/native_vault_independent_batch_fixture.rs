@@ -96,7 +96,7 @@ fn public_native_vault_batch_finalizes_every_original_pczt_as_one_complete_set()
 
 #[test]
 fn captured_batch_verifier_rejects_files_over_the_mobile_display_bound() {
-    let fixture = Path::new("../seal-mobile/test-fixtures/independent-batch-native-vault");
+    let fixture = Path::new("../haze-mobile/test-fixtures/independent-batch-native-vault");
     let temporary = tempfile::tempdir().unwrap();
     let response = temporary.path().join("oversized-response.cbor");
     fs::write(&response, vec![0; 1_537]).unwrap();

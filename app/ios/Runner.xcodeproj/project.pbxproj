@@ -29,6 +29,7 @@
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		7D5345414C00000100000004 /* VaultTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000004 /* VaultTests.swift */; };
 		7D5345414C00000100000005 /* account-export.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000005 /* account-export.cbor */; };
+		7D48415A4500000100000031 /* account-export-advanced.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D48415A4500000200000031 /* account-export-advanced.cbor */; };
 		7D5345414C00000100000006 /* request.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000006 /* request.cbor */; };
 		7D5345414C0000010000000D /* request-frames.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000000D /* request-frames.json */; };
 		7D5345414C00000100000030 /* multiple-recipient-request-frames.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000030 /* multiple-recipient-request-frames.json */; };
@@ -110,9 +111,10 @@
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		7D5345414C00000200000004 /* VaultTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultTests.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000005 /* account-export.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault/account-export.cbor"; sourceTree = "<group>"; };
+		7D48415A4500000200000031 /* account-export-advanced.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault-advanced-account/account-export-advanced.cbor"; sourceTree = "<group>"; };
 		7D5345414C00000200000006 /* request.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault/request.cbor"; sourceTree = "<group>"; };
 		7D5345414C0000020000000D /* request-frames.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault/request-frames.json"; sourceTree = "<group>"; };
-		7D5345414C00000200000030 /* multiple-recipient-request-frames.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../crates/seal-mobile/test-fixtures/multiple-recipient-native-vault/multiple-recipient-request-frames.json"; sourceTree = "<group>"; };
+		7D5345414C00000200000030 /* multiple-recipient-request-frames.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../crates/haze-mobile/test-fixtures/multiple-recipient-native-vault/multiple-recipient-request-frames.json"; sourceTree = "<group>"; };
 		7D5345414C00000200000021 /* receive-addresses.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault/receive-addresses.json"; sourceTree = "<group>"; };
 		7D5345414C00000200000007 /* RecoverySession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoverySession.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000008 /* RecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryTests.swift; sourceTree = "<group>"; };
@@ -160,6 +162,7 @@
 				7D5345414C0000020000002C /* RetirementTests.swift */,
 				7D5345414C00000200000008 /* RecoveryTests.swift */,
 				7D5345414C00000200000005 /* account-export.cbor */,
+				7D48415A4500000200000031 /* account-export-advanced.cbor */,
 				7D5345414C00000200000006 /* request.cbor */,
 				7D5345414C0000020000000D /* request-frames.json */,
 				7D5345414C00000200000030 /* multiple-recipient-request-frames.json */,
@@ -313,7 +316,7 @@
 			buildConfigurationList = 97C147051CF9000F007C117D /* Build configuration list for PBXNativeTarget "Runner" */;
 			buildPhases = (
 				9740EEB61CF901F6004384FC /* Run Script */,
-				7D5345414C00000300000001 /* Build Seal Mobile Native */,
+				7D5345414C00000300000001 /* Build Haze Mobile Native */,
 				97C146EA1CF9000F007C117D /* Sources */,
 				97C146EB1CF9000F007C117D /* Frameworks */,
 				97C146EC1CF9000F007C117D /* Resources */,
@@ -386,6 +389,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				7D5345414C00000100000005 /* account-export.cbor in Resources */,
+				7D48415A4500000100000031 /* account-export-advanced.cbor in Resources */,
 				7D5345414C00000100000006 /* request.cbor in Resources */,
 				7D5345414C0000010000000D /* request-frames.json in Resources */,
 				7D5345414C00000100000030 /* multiple-recipient-request-frames.json in Resources */,
@@ -451,19 +455,19 @@
 			shellPath = /bin/sh;
 			shellScript = "python3 \"$SRCROOT/../../scripts/prepare-ios-app-e2e.py\"";
 		};
-		7D5345414C00000300000001 /* Build Seal Mobile Native */ = {
+		7D5345414C00000300000001 /* Build Haze Mobile Native */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
 			inputPaths = (
-				"$(SRCROOT)/../../crates/seal-mobile/src/lib.rs",
-				"$(SRCROOT)/../../crates/seal-mobile/Cargo.toml",
+				"$(SRCROOT)/../../crates/haze-mobile/src/lib.rs",
+				"$(SRCROOT)/../../crates/haze-mobile/Cargo.toml",
 			);
-			name = "Build Seal Mobile Native";
+			name = "Build Haze Mobile Native";
 			outputPaths = (
-				"$(SRCROOT)/Native/$(PLATFORM_NAME)/libseal_mobile.a",
+				"$(SRCROOT)/Native/$(PLATFORM_NAME)/libhaze_mobile.a",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
@@ -644,7 +648,7 @@
 				);
 				OTHER_LDFLAGS = (
 					"$(inherited)",
-					"-lseal_mobile",
+					"-lhaze_mobile",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(SEAL_APP_BUNDLE_IDENTIFIER)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -870,7 +874,7 @@
 				);
 				OTHER_LDFLAGS = (
 					"$(inherited)",
-					"-lseal_mobile",
+					"-lhaze_mobile",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(SEAL_APP_BUNDLE_IDENTIFIER)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -903,7 +907,7 @@
 				);
 				OTHER_LDFLAGS = (
 					"$(inherited)",
-					"-lseal_mobile",
+					"-lhaze_mobile",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(SEAL_APP_BUNDLE_IDENTIFIER)";
 				PRODUCT_NAME = "$(TARGET_NAME)";

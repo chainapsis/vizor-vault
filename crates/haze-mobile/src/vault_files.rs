@@ -304,8 +304,8 @@ impl VaultFileOwners {
         Self(std::sync::Mutex::new(None))
     }
 
-    pub(super) fn begin(&self, path: CString) -> Result<[u8; 32], super::SealNativeStatus> {
-        use super::SealNativeStatus as Status;
+    pub(super) fn begin(&self, path: CString) -> Result<[u8; 32], super::HazeNativeStatus> {
+        use super::HazeNativeStatus as Status;
         let mut slot = self.0.lock().map_err(|_| Status::Internal)?;
         if slot.is_some() {
             return Err(Status::Pending);
@@ -320,8 +320,8 @@ impl VaultFileOwners {
         Ok(token)
     }
 
-    pub(super) fn step(&self, token: &[u8; 32], stage: u32) -> super::SealNativeStatus {
-        use super::SealNativeStatus as Status;
+    pub(super) fn step(&self, token: &[u8; 32], stage: u32) -> super::HazeNativeStatus {
+        use super::HazeNativeStatus as Status;
         let Ok(slot) = self.0.lock() else {
             return Status::Internal;
         };
@@ -353,8 +353,8 @@ impl VaultFileOwners {
         }
     }
 
-    pub(super) fn close(&self, token: &[u8; 32]) -> super::SealNativeStatus {
-        use super::SealNativeStatus as Status;
+    pub(super) fn close(&self, token: &[u8; 32]) -> super::HazeNativeStatus {
+        use super::HazeNativeStatus as Status;
         let Ok(mut slot) = self.0.lock() else {
             return Status::Internal;
         };
@@ -675,7 +675,7 @@ mod tests {
 
     #[test]
     fn native_file_ownership_rejects_stale_steps_and_close_without_touching_replacement() {
-        use super::super::SealNativeStatus as Status;
+        use super::super::HazeNativeStatus as Status;
         let first = Fixture::new();
         let second = Fixture::new();
         let owners = VaultFileOwners::new();

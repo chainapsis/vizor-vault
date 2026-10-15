@@ -76,10 +76,16 @@ fn run() -> Result<()> {
             }
             verify_mobile_response(path, command == "verify-vault-response")
         }
-        Some(command @ ("qr-fixture" | "account-qr-fixture" | "vault-request-qr-fixture")) => {
+        Some(
+            command @ ("qr-fixture"
+            | "account-qr-fixture"
+            | "advanced-account-qr-fixture"
+            | "vault-request-qr-fixture"),
+        ) => {
             let destination = args.next().map(PathBuf::from).unwrap_or_else(|| {
                 PathBuf::from(match command {
                     "account-qr-fixture" => "artifacts/account-qr/expected",
+                    "advanced-account-qr-fixture" => "artifacts/advanced-account-qr/expected",
                     "vault-request-qr-fixture" => "artifacts/vault-request-qr/expected",
                     _ => "artifacts/qr-fixture",
                 })
@@ -89,13 +95,19 @@ fn run() -> Result<()> {
             }
             if command == "account-qr-fixture" {
                 haze_test_host::qr_fixture::write_account_fixture(&destination)
+            } else if command == "advanced-account-qr-fixture" {
+                haze_test_host::qr_fixture::write_advanced_account_fixture(&destination)
             } else if command == "vault-request-qr-fixture" {
                 haze_test_host::qr_fixture::write_vault_request_fixture(&destination)
             } else {
                 haze_test_host::qr_fixture::write_fixture(&destination)
             }
         }
-        Some(command @ ("verify-account-frames" | "verify-vault-request-frames")) => {
+        Some(
+            command @ ("verify-account-frames"
+            | "verify-advanced-account-frames"
+            | "verify-vault-request-frames"),
+        ) => {
             let path = args.next().map(PathBuf::from).with_context(|| {
                 format!("usage: haze-test-host {command} <decoded-frames.json>")
             })?;
@@ -104,6 +116,8 @@ fn run() -> Result<()> {
             }
             if command == "verify-account-frames" {
                 haze_test_host::qr_fixture::verify_account_frames(&path)
+            } else if command == "verify-advanced-account-frames" {
+                haze_test_host::qr_fixture::verify_advanced_account_frames(&path)
             } else {
                 haze_test_host::qr_fixture::verify_vault_request_frames(&path)
             }
@@ -173,7 +187,7 @@ fn run() -> Result<()> {
             reprove(base)
         }
         _ => bail!(
-            "usage: haze-test-host <companion-account-vectors <destination.json> | generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-response-transport <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | vault-fixture [destination] | verify-mobile-response <response.cbor> | verify-vault-response <response.cbor>>"
+            "usage: haze-test-host <companion-account-vectors <destination.json> | generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | advanced-account-qr-fixture [destination] | vault-request-qr-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-response-transport <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-advanced-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | vault-fixture [destination] | verify-mobile-response <response.cbor> | verify-vault-response <response.cbor>>"
         ),
     }
 }

@@ -134,6 +134,8 @@ abstract class GenerateE2eAssets : DefaultTask() {
     @get:InputDirectory abstract val source: DirectoryProperty
     @get:InputDirectory abstract val multipleRecipientSource: DirectoryProperty
     @get:InputDirectory abstract val independentBatchSource: DirectoryProperty
+    @get:InputDirectory abstract val mixedPoolSource: DirectoryProperty
+    @get:InputDirectory abstract val advancedAccountSource: DirectoryProperty
     @get:InputDirectory abstract val requestQr: DirectoryProperty
     @get:OutputDirectory abstract val output: DirectoryProperty
     @get:Inject abstract val files: FileSystemOperations
@@ -156,6 +158,16 @@ abstract class GenerateE2eAssets : DefaultTask() {
                 include("account-export.cbor", "request.cbor", "review.json", "request-frames.json")
             }
             into(output.dir("independent-batch-native-vault"))
+        }
+        files.sync {
+            from(mixedPoolSource) {
+                include("account-export.cbor", "request.cbor", "review.json", "request-frames.json", "manifest.json")
+            }
+            into(output.dir("native-vault-mixed-pool"))
+        }
+        files.sync {
+            from(advancedAccountSource) { include("account-export-advanced.cbor") }
+            into(output.dir("native-vault-advanced-account"))
         }
     }
 }
@@ -182,8 +194,10 @@ val generateE2eReceiveQr by tasks.registering(Exec::class) {
 val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
     dependsOn(generateE2eReceiveQr)
     source.set(rootProject.file("../../fixtures/native-vault"))
-    multipleRecipientSource.set(rootProject.file("../../crates/seal-mobile/test-fixtures/multiple-recipient-native-vault"))
-    independentBatchSource.set(rootProject.file("../../crates/seal-mobile/test-fixtures/independent-batch-native-vault"))
+    multipleRecipientSource.set(rootProject.file("../../crates/haze-mobile/test-fixtures/multiple-recipient-native-vault"))
+    independentBatchSource.set(rootProject.file("../../crates/haze-mobile/test-fixtures/independent-batch-native-vault"))
+    mixedPoolSource.set(rootProject.file("../../fixtures/native-vault-mixed-pool"))
+    advancedAccountSource.set(rootProject.file("../../fixtures/native-vault-advanced-account"))
     requestQr.set(e2eRequestQr)
     output.set(layout.buildDirectory.dir("generated/e2eAssets"))
 }
@@ -191,23 +205,23 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("e2e")) 
     variant.sources.assets?.addGeneratedSourceDirectory(prepareE2eFixtures, GenerateE2eAssets::output)
 }
 
-val buildSealMobileNative by tasks.registering(Exec::class) {
+val buildHazeMobileNative by tasks.registering(Exec::class) {
     group = "build"
-    description = "Builds the arm64 Android seal_mobile native library."
+    description = "Builds the arm64 Android haze_mobile native library."
     workingDir = rootProject.file("../..")
     commandLine(
         "bash",
         rootProject.file("../../scripts/build-mobile-native.sh").absolutePath,
         "android",
     )
-    outputs.file(layout.projectDirectory.file("src/main/jniLibs/arm64-v8a/libseal_mobile.so"))
+    outputs.file(layout.projectDirectory.file("src/main/jniLibs/arm64-v8a/libhaze_mobile.so"))
     // The script delegates incremental work to Cargo. Always execute it so a
     // changed Rust source cannot be hidden behind a stale copied .so output.
     outputs.upToDateWhen { false }
 }
 
 tasks.named("preBuild").configure {
-    dependsOn(buildSealMobileNative)
+    dependsOn(buildHazeMobileNative)
 }
 
 kotlin {

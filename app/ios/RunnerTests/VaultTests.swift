@@ -208,7 +208,7 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   var beginStatus: UInt32?
   var beginHasToken = false
   var begins = 0
-  var phraseBeginOverride: (() -> SealPhraseBeginResult)?
+  var phraseBeginOverride: (() -> HazePhraseBeginResult)?
   var phraseWriteOverride: ((UnsafeMutableBufferPointer<UInt8>) -> UInt32)?
   var beforePhraseWrite: (() -> Void)?
   var afterPhraseWrite: (() -> Void)?
@@ -222,62 +222,64 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   var afterRender: (() -> Void)?
   var renderFailure: UInt32?
   var abortAfterRender = false
-  var finishOverride: (() -> SealNativeFinishResult)?
-  var renderOverride: (() -> SealNativeDisplayResult)?
-  func finish(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
-    finishOverride?() ?? seal_native_finish(lease, protected.baseAddress, protected.count)
+  var finishOverride: (() -> HazeNativeFinishResult)?
+  var renderOverride: (() -> HazeNativeDisplayResult)?
+  func finish(_ lease: HazeNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> HazeNativeFinishResult {
+    finishOverride?() ?? haze_native_finish(lease, protected.baseAddress, protected.count)
   }
-  func renderResponse(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
+  func renderResponse(_ lease: HazeNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> HazeNativeDisplayResult {
     renderedResponses.append(Data(buffer: response))
     renderedLeases.append(withUnsafeBytes(of: lease.bytes) { Data($0) })
     beforeRender?()
     if let renderOverride { return renderOverride() }
-    let result = seal_native_render_response(lease, response.baseAddress, response.count)
-    if abortAfterRender { _ = seal_native_abort(lease, 1) }
+    let result = haze_native_render_response(lease, response.baseAddress, response.count)
+    if abortAfterRender { _ = haze_native_abort(lease, 1) }
     afterRender?()
     if let renderFailure {
-      seal_mobile_free(result.display)
-      return SealNativeDisplayResult(status: renderFailure, display: SealMobileBuffer(data: nil, len: 0))
+      haze_mobile_free(result.display)
+      return HazeNativeDisplayResult(status: renderFailure, display: HazeMobileBuffer(data: nil, len: 0))
     }
     return result
   }
-  func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult {
+  func begin(_ binding: HazeNativeBinding) -> HazeNativeLeaseResult {
     begins += 1
     if let beginStatus {
-      var token = SealNativeToken()
+      var token = HazeNativeToken()
       if beginHasToken { withUnsafeMutableBytes(of: &token.bytes) { $0[0] = 1 } }
-      return SealNativeLeaseResult(status: beginStatus, lease: token)
+      return HazeNativeLeaseResult(status: beginStatus, lease: token)
     }
-    return seal_native_begin(binding)
+    return haze_native_begin(binding)
   }
-  func beginIndependentBatch(_ binding: SealNativeBatchBinding) -> SealNativeLeaseResult {
+  func beginIndependentBatch(_ binding: HazeNativeBatchBinding) -> HazeNativeLeaseResult {
     begins += 1
-    return seal_native_begin_independent_batch(binding)
+    return haze_native_begin_independent_batch(binding)
   }
-  func beginPhrase() -> SealPhraseBeginResult { phraseBegins += 1; return phraseBeginOverride?() ?? seal_phrase_reveal_begin() }
-  func beginReviewScan(_ profile: IOSVaultReviewProfile, _ protected: UnsafeBufferPointer<UInt8>) -> SealVaultScanResult {
+  func beginPhrase() -> HazePhraseBeginResult { phraseBegins += 1; return phraseBeginOverride?() ?? haze_phrase_reveal_begin() }
+  func beginReviewScan(_ profile: IOSVaultReviewProfile, _ protected: UnsafeBufferPointer<UInt8>) -> HazeVaultScanResult {
     reviewProfiles.append(profile)
     switch profile {
-    case .ordinary: return seal_vault_begin_review_scan(protected.baseAddress, protected.count)
+    case .ordinary: return haze_vault_begin_review_scan(protected.baseAddress, protected.count)
     case .multipleRecipientV1:
-      return seal_vault_begin_multiple_recipient_review_scan(protected.baseAddress, protected.count)
+      return haze_vault_begin_multiple_recipient_review_scan(protected.baseAddress, protected.count)
+    case .mixedPoolV1:
+      return haze_vault_begin_mixed_pool_review_scan(protected.baseAddress, protected.count)
     case .independentTransactionBatchV1:
-      return seal_vault_begin_independent_batch_review_scan(protected.baseAddress, protected.count)
+      return haze_vault_begin_independent_batch_review_scan(protected.baseAddress, protected.count)
     }
   }
-  func revealPhrase(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
+  func revealPhrase(_ handle: HazeNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
     phraseWrites += 1
     beforePhraseWrite?()
-    let status = phraseWriteOverride?(output) ?? seal_vault_reveal_phrase(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
+    let status = phraseWriteOverride?(output) ?? haze_vault_reveal_phrase(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
     afterPhraseWrite?()
     return status
   }
-  func abortDraft(_ token: SealNativeToken) -> UInt32 { abortStatus ?? seal_vault_abort(token) }
-  func abortSigning(_ lease: SealNativeToken) -> UInt32 { abortStatus ?? seal_native_abort(lease, 1) }
-  func cancelHandle(_ handle: SealNativeToken) -> UInt32 {
+  func abortDraft(_ token: HazeNativeToken) -> UInt32 { abortStatus ?? haze_vault_abort(token) }
+  func abortSigning(_ lease: HazeNativeToken) -> UInt32 { abortStatus ?? haze_native_abort(lease, 1) }
+  func cancelHandle(_ handle: HazeNativeToken) -> UInt32 {
     cancellations += 1
     onCancel?()
-    return cancelStatus ?? seal_native_cancel_handle(handle)
+    return cancelStatus ?? haze_native_cancel_handle(handle)
   }
   func reset() -> Bool { resets += 1; return resetSucceeds && IOSNativeOwner.reset() }
 }
@@ -535,7 +537,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(invalid?["ok"] as? Bool, false)
     onMain { XCTAssertNil(bridge.reserveCamera(viewId: 32, handle: handle)) }
     let removal = try gate.reserveRemoval(); removal.close()
-    XCTAssertEqual(seal_vault_create().status, 0)
+    XCTAssertEqual(haze_vault_create().status, 0)
     _ = nativeJSON(["op": "reset"])
   }
 
@@ -560,7 +562,7 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(expired?["error"] as? String, "session_expired")
       XCTAssertEqual(resets, 1)
       let removal = try gate.reserveRemoval(); removal.close()
-      XCTAssertEqual(seal_vault_create().status, 0)
+      XCTAssertEqual(haze_vault_create().status, 0)
       _ = nativeJSON(["op": "reset"])
     }
   }
@@ -643,7 +645,7 @@ final class VaultTests: XCTestCase {
     expectRemovalBlocked(gate, by: .busy)
     release.signal(); wait(for: [replied], timeout: 8)
     let removal = try gate.reserveRemoval(); removal.close()
-    XCTAssertEqual(seal_vault_create().status, 0)
+    XCTAssertEqual(haze_vault_create().status, 0)
     _ = nativeJSON(["op": "reset"])
   }
 
@@ -804,18 +806,18 @@ final class VaultTests: XCTestCase {
       coordinator.didBecomeActive()
       for owner in [foreign, stale] {
         coordinator.withStorageOwner(owner) {
-          coordinator.finishSigning(binding: SealNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
+          coordinator.finishSigning(binding: HazeNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
             XCTAssertEqual($0.failure, .cancelled)
           }
         }
       }
       XCTAssertEqual(sessions.begins, 0)
       coordinator.withStorageOwner(current) {
-        coordinator.finishSigning(binding: SealNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
+        coordinator.finishSigning(binding: HazeNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
           XCTAssertEqual($0.failure, .busy)
         }
       }
-      coordinator.finishSigning(binding: SealNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
+      coordinator.finishSigning(binding: HazeNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
         XCTAssertEqual($0.failure, .busy)
       }
     }
@@ -838,14 +840,14 @@ final class VaultTests: XCTestCase {
       onMain {
         coordinator.didBecomeActive()
         coordinator.exportAccount { XCTAssertEqual($0.failure, .busy) }
-        coordinator.finishSigning(binding: SealNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
+        coordinator.finishSigning(binding: HazeNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
           XCTAssertEqual($0.failure, .busy)
         }
         coordinator.revealPhrase(id: String(repeating: "a", count: 64), deadline: IOSMonotonicClock.now() + 120,
           conceal: { _ in XCTFail("Rejected custody cannot conceal another owner") }) { XCTAssertEqual($0.failure, .busy) }
         coordinator.beginReviewScan(deadline: IOSMonotonicClock.now() + 120) { XCTAssertEqual($0.failure, .busy) }
         let accepted = Data(repeating: 0, count: 6).withUnsafeBytes {
-          coordinator.createConfirmedDraft(token: SealNativeToken(), answers: $0, deadline: IOSMonotonicClock.now() + 300) {
+          coordinator.createConfirmedDraft(token: HazeNativeToken(), answers: $0, deadline: IOSMonotonicClock.now() + 300) {
             XCTAssertEqual($0.failure, .busy)
           }
         }
@@ -933,7 +935,7 @@ final class VaultTests: XCTestCase {
     let second = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), storageGate: gate)
     onMain {
       first.didBecomeActive(); second.didBecomeActive()
-      first.finishSigning(binding: SealNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
+      first.finishSigning(binding: HazeNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
         XCTAssertEqual($0.failure, .storage)
       }
       second.exportAccount { XCTAssertEqual($0.failure, .storage) }
@@ -949,7 +951,7 @@ final class VaultTests: XCTestCase {
       let gate = IOSVaultStorageGate(), keychain = SyntheticVaultKeychain()
       let firstSessions = FaultVaultSessions(), secondSessions = FaultVaultSessions()
       firstSessions.beginStatus = 99
-      firstSessions.phraseBeginOverride = { SealPhraseBeginResult(status: 99, handle: SealNativeToken()) }
+      firstSessions.phraseBeginOverride = { HazePhraseBeginResult(status: 99, handle: HazeNativeToken()) }
       secondSessions.beginStatus = 4
       let first = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(),
         storageGate: gate, sessions: firstSessions)
@@ -962,14 +964,14 @@ final class VaultTests: XCTestCase {
           XCTAssertEqual(failure, .storage)
           XCTAssertTrue(gate.hasCleanupFault)
           second.withStorageOwner(root) {
-            second.finishSigning(binding: SealNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
+            second.finishSigning(binding: HazeNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
               XCTAssertEqual($0.failure, .storage)
             }
           }
         }
         first.withStorageOwner(root) {
           if purpose == "sign" {
-            first.finishSigning(binding: SealNativeBinding(), deadline: IOSMonotonicClock.now() + 120) { rejected($0.failure) }
+            first.finishSigning(binding: HazeNativeBinding(), deadline: IOSMonotonicClock.now() + 120) { rejected($0.failure) }
           } else {
             first.revealPhrase(id: String(repeating: "a", count: 64), deadline: IOSMonotonicClock.now() + 120,
               conceal: { _ in XCTFail("Ambiguous begin cannot present words") }) { rejected($0.failure) }
@@ -1031,7 +1033,7 @@ final class VaultTests: XCTestCase {
     let root = try gate.reserveOwner()
     let prepared = expectation(description: "borrowed scan prepared")
     let transferred = expectation(description: "borrowed scan transfer drained")
-    var handle: SealNativeToken?
+    var handle: HazeNativeToken?
     onMain {
       coordinator.withStorageOwner(root) {
         coordinator.beginReviewScan(deadline: IOSMonotonicClock.now() + 120) { result in
@@ -1052,8 +1054,8 @@ final class VaultTests: XCTestCase {
       }
     }
     wait(for: [transferred], timeout: 8)
-    XCTAssertEqual(seal_native_status(exact), 6)
-    XCTAssertEqual(seal_native_cancel_handle(exact), 0)
+    XCTAssertEqual(haze_native_status(exact), 6)
+    XCTAssertEqual(haze_native_cancel_handle(exact), 0)
     root.close()
     let removal = try gate.reserveRemoval(); removal.close()
   }
@@ -1108,6 +1110,35 @@ final class VaultTests: XCTestCase {
     wait(for: [finished], timeout: 8)
     XCTAssertEqual(sessions.reviewProfiles.count, 1)
     guard case .independentTransactionBatchV1? = sessions.reviewProfiles.last else {
+      return XCTFail("wrong native review profile")
+    }
+    XCTAssertNotNil(scanOwner?.copyHandle())
+    onMain { coordinator.didEnterBackground() }
+    awaitCleanup(coordinator)
+    XCTAssertEqual(sessions.cancellations, 1)
+  }
+
+  func testCoordinatorSelectsOnlyTheExplicitMixedPoolNativeProfile() {
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(),
+      sessions: sessions
+    )
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    let finished = expectation(description: "mixed pool scan prepared")
+    var scanOwner: IOSVaultScanHandleOwner?
+    onMain {
+      coordinator.beginMixedPoolReviewScan(deadline: IOSMonotonicClock.now() + 120) { result in
+        XCTAssertNil(result.failure)
+        scanOwner = try? result.get()
+        finished.fulfill()
+      }
+    }
+    wait(for: [finished], timeout: 8)
+    XCTAssertEqual(sessions.reviewProfiles.count, 1)
+    guard case .mixedPoolV1? = sessions.reviewProfiles.last else {
       return XCTFail("wrong native review profile")
     }
     XCTAssertNotNil(scanOwner?.copyHandle())
@@ -1509,11 +1540,11 @@ final class VaultTests: XCTestCase {
 
   private func addressOwner(_ coordinator: IOSVaultCoordinator, registry: IOSCameraAdmissionRegistry,
                             clock: VaultTestClock, foreground: @escaping () -> Bool = { true },
-                            begin: @escaping () -> SealVaultScanResult = seal_address_scan_begin) -> IOSVaultAddressScan {
+                            begin: @escaping () -> HazeVaultScanResult = haze_address_scan_begin) -> IOSVaultAddressScan {
     IOSVaultAddressScan(coordinator: coordinator, now: clock.now, foreground: foreground,
       cameraOccupied: { registry.hasOwner }, beginNative: begin,
       registerCamera: { registry.beginScan($0, purpose: .receiveAddress) },
-      clearCamera: { registry.clearHandle($0)?() }, cancelNative: seal_native_cancel_handle, revoke: { _ in })
+      clearCamera: { registry.clearHandle($0)?() }, cancelNative: haze_native_cancel_handle, revoke: { _ in })
   }
 
   private func acceptAddress(_ owner: IOSVaultAddressScan, registry: IOSCameraAdmissionRegistry,
@@ -1567,8 +1598,8 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(coordinator.isBusy)
       for position in 0..<24 { XCTAssertEqual(words.wordIndex(at: position), position == 23 ? 102 : 0) }
       XCTAssertNil(words.wordIndex(at: -1)); XCTAssertNil(words.wordIndex(at: 24))
-      XCTAssertEqual(seal_phrase_reveal_begin().status, 4)
-      XCTAssertEqual(seal_vault_create().status, 4)
+      XCTAssertEqual(haze_phrase_reveal_begin().status, 4)
+      XCTAssertEqual(haze_vault_create().status, 4)
       closePhrase(coordinator)
       XCTAssertNil(words.wordIndex(at: 0)); XCTAssertFalse(coordinator.isBusy)
     }
@@ -1689,7 +1720,7 @@ final class VaultTests: XCTestCase {
       let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
       let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
       onMain { coordinator.didBecomeActive() }; create(coordinator)
-      sessions.phraseBeginOverride = { SealPhraseBeginResult(status: status, handle: SealNativeToken()) }
+      sessions.phraseBeginOverride = { HazePhraseBeginResult(status: status, handle: HazeNativeToken()) }
       XCTAssertNil(revealPhrase(coordinator, expected: status == 4 ? .busy : .unavailable))
       XCTAssertTrue(keychain.readPolicies.isEmpty); XCTAssertFalse(coordinator.isBusy)
       XCTAssertFalse(coordinator.hasCleanupFault); XCTAssertEqual(sessions.resets, 0)
@@ -1702,8 +1733,8 @@ final class VaultTests: XCTestCase {
       let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
       onMain { coordinator.didBecomeActive() }; create(coordinator)
       sessions.phraseBeginOverride = {
-        var token = SealNativeToken(); if nonzero { withUnsafeMutableBytes(of: &token) { $0[0] = 1 } }
-        return SealPhraseBeginResult(status: status, handle: token)
+        var token = HazeNativeToken(); if nonzero { withUnsafeMutableBytes(of: &token) { $0[0] = 1 } }
+        return HazePhraseBeginResult(status: status, handle: token)
       }
       XCTAssertNil(revealPhrase(coordinator, expected: .storage))
       XCTAssertTrue(coordinator.hasCleanupFault); XCTAssertTrue(keychain.readPolicies.isEmpty); XCTAssertEqual(sessions.resets, 0)
@@ -2077,6 +2108,7 @@ final class VaultTests: XCTestCase {
   func testReviewScanProfilesHaveClosedWireIdentities() {
     XCTAssertEqual(IOSVaultReviewProfile.ordinary.wireName, "ordinary_v1")
     XCTAssertEqual(IOSVaultReviewProfile.multipleRecipientV1.wireName, "multiple_recipient_v1")
+    XCTAssertEqual(IOSVaultReviewProfile.mixedPoolV1.wireName, "mixed_pool_v1")
     XCTAssertEqual(IOSVaultReviewProfile.independentTransactionBatchV1.wireName, "independent_transaction_batch_v1")
   }
 
@@ -2087,6 +2119,8 @@ final class VaultTests: XCTestCase {
       "effectHash": String(repeating: "03", count: 32)]
     var multiple = ordinary
     multiple["profile"] = "multiple_recipient_v1"
+    var mixed = ordinary
+    mixed["profile"] = "mixed_pool_v1"
     let batch: [String: Any] = ["ok": true, "handle": handle, "review": [String: Any](),
       "profile": "independent_transaction_batch_v1", "batchDigest": String(repeating: "04", count: 32),
       "reviewHash": String(repeating: "05", count: 32)]
@@ -2094,6 +2128,8 @@ final class VaultTests: XCTestCase {
     XCTAssertNil(IOSVaultReviewBinding.fromCompleted(multiple, handle: handle, profile: .ordinary))
     XCTAssertNotNil(IOSVaultReviewBinding.fromCompleted(multiple, handle: handle, profile: .multipleRecipientV1))
     XCTAssertNil(IOSVaultReviewBinding.fromCompleted(ordinary, handle: handle, profile: .multipleRecipientV1))
+    XCTAssertNotNil(IOSVaultReviewBinding.fromCompleted(mixed, handle: handle, profile: .mixedPoolV1))
+    XCTAssertNil(IOSVaultReviewBinding.fromCompleted(ordinary, handle: handle, profile: .mixedPoolV1))
     XCTAssertNotNil(IOSVaultReviewBinding.fromCompleted(batch, handle: handle, profile: .independentTransactionBatchV1))
     XCTAssertNil(IOSVaultReviewBinding.fromCompleted(multiple, handle: handle, profile: .independentTransactionBatchV1))
   }
@@ -2203,9 +2239,9 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(metadata[kSecAttrGeneric as String] as? Data, IOSVaultQueries.policyMarker)
     XCTAssertTrue(keychain.creationPolicies[0].noninteractive)
     XCTAssertEqual(keychain.creationPolicies[0].reuse, 0)
-    XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
+    XCTAssertEqual(export(coordinator), fixture("account-export-advanced", "cbor"))
     create(coordinator, expected: .alreadyExists)
-    XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
+    XCTAssertEqual(export(coordinator), fixture("account-export-advanced", "cbor"))
     XCTAssertEqual(keychain.additionMetadata.count, 1)
     XCTAssertEqual(keychain.contexts.count, 2)
     XCTAssertFalse(keychain.contexts[0] === keychain.contexts[1])
@@ -2236,8 +2272,8 @@ final class VaultTests: XCTestCase {
     }
     wait(for: [done], timeout: 8)
     XCTAssertEqual(keychain.additionMetadata.count, 0)
-    let result = seal_vault_words(token)
-    defer { seal_mobile_free(result.response) }
+    let result = haze_vault_words(token)
+    defer { haze_mobile_free(result.response) }
     XCTAssertNotEqual(result.status, 0)
   }
 
@@ -2494,7 +2530,7 @@ final class VaultTests: XCTestCase {
     var finishes = 0
     sessions.finishOverride = {
       finishes += 1
-      return SealNativeFinishResult(status: 1, response: SealMobileBuffer(data: nil, len: 0))
+      return HazeNativeFinishResult(status: 1, response: HazeMobileBuffer(data: nil, len: 0))
     }
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }
@@ -2507,7 +2543,7 @@ final class VaultTests: XCTestCase {
     let address = Array((receiveCases()[1]["address"] as! String).utf8)
     let candidate = address.withUnsafeBufferPointer { IOSAddressBytes($0) }
     defer { candidate.close() }
-    var addressHandle = seal_address_scan_begin().handle
+    var addressHandle = haze_address_scan_begin().handle
     defer { withUnsafeMutableBytes(of: &addressHandle) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
     let addressDone = expectation(description: "protected record rejected before address purpose")
     onMain { coordinator.verifyAddress(handle: addressHandle, candidate: candidate, deadline: IOSMonotonicClock.now() + 120) {
@@ -2537,7 +2573,7 @@ final class VaultTests: XCTestCase {
     var finishes = 0
     sessions.finishOverride = {
       finishes += 1
-      return SealNativeFinishResult(status: 1, response: SealMobileBuffer(data: nil, len: 0))
+      return HazeNativeFinishResult(status: 1, response: HazeMobileBuffer(data: nil, len: 0))
     }
     let reviewed = reviewedSigningOperation()
     let done = expectation(description: "generic rejection remains operation local")
@@ -2548,16 +2584,16 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(finishes, 1)
     XCTAssertFalse(coordinator.hasCleanupFault)
     XCTAssertFalse(coordinator.isBusy)
-    XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
+    XCTAssertEqual(export(coordinator), fixture("account-export-advanced", "cbor"))
   }
 
   func testNativeAddressStatusOneDoesNotClassifyValidCustodyAsCorrupt() {
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
     onMain { coordinator.didBecomeActive() }; create(coordinator)
-    XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
+    XCTAssertEqual(export(coordinator), fixture("account-export-advanced", "cbor"))
     let address = Array((receiveCases()[1]["address"] as! String).utf8)
     address.withUnsafeBufferPointer { candidate in
-      var result = SealAddressVerificationResult()
+      var result = HazeAddressVerificationResult()
       result.status = 1
       XCTAssertEqual(IOSAddressVerificationResult.accept(&result, expected: candidate).failure, .native)
     }
@@ -2601,7 +2637,7 @@ final class VaultTests: XCTestCase {
     let done = expectation(description: "delivered when active")
     onMain {
       coordinator.exportAccount { result in
-        XCTAssertEqual((try? result.get())?.withBytes { Data(buffer: $0) }, self.fixture("account-export", "cbor"))
+        XCTAssertEqual((try? result.get())?.withBytes { Data(buffer: $0) }, self.fixture("account-export-advanced", "cbor"))
         exports += 1
         done.fulfill()
       }
@@ -2645,7 +2681,7 @@ final class VaultTests: XCTestCase {
     keychain.onCopy = nil
     resume.signal()
     awaitCleanup(coordinator)
-    XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
+    XCTAssertEqual(export(coordinator), fixture("account-export-advanced", "cbor"))
     XCTAssertEqual(cancelled, 1)
   }
 
@@ -2730,7 +2766,7 @@ final class VaultTests: XCTestCase {
     onMain {
       XCTAssertTrue(coordinator.isBusy)
       coordinator.renderSigningResponse { XCTAssertEqual($0.failure, .busy) }
-      coordinator.finishSigning(binding: SealNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
+      coordinator.finishSigning(binding: HazeNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
         XCTAssertEqual($0.failure, .busy)
       }
     }
@@ -2757,8 +2793,24 @@ final class VaultTests: XCTestCase {
     XCTAssertNil(IOSVaultReviewApproval.parse(missing))
   }
 
-  func testTransactionApprovalUsesTheStoredOrdinaryOrMultipleOwnerProfileOnly() {
-    for profile in [IOSVaultReviewProfile.ordinary, .multipleRecipientV1] {
+  func testMixedPoolApprovalRequiresExactProfileAndOrdinaryBindingShape() {
+    let exact: [String: Any] = [
+      "version": 1, "id": String(repeating: "ab", count: 32),
+      "handle": String(repeating: "cd", count: 32), "profile": "mixed_pool_v1",
+      "requestDigest": String(repeating: "01", count: 32),
+      "reviewHash": String(repeating: "02", count: 32),
+      "effectHash": String(repeating: "03", count: 32),
+    ]
+    XCTAssertNotNil(IOSVaultReviewApproval.parse(exact, profile: .mixedPoolV1))
+    var missing = exact; missing.removeValue(forKey: "profile")
+    XCTAssertNil(IOSVaultReviewApproval.parse(missing, profile: .mixedPoolV1))
+    var wrong = exact; wrong["profile"] = "ordinary_v1"
+    XCTAssertNil(IOSVaultReviewApproval.parse(wrong, profile: .mixedPoolV1))
+    XCTAssertNil(IOSVaultReviewApproval.parse(exact, profile: .ordinary))
+  }
+
+  func testTransactionApprovalUsesStoredProfileAndDedicatedMixedPoolRoute() {
+    for profile in [IOSVaultReviewProfile.ordinary, .multipleRecipientV1, .mixedPoolV1] {
       let sessions = FaultVaultSessions()
       let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
         testExpectations: SyntheticVaultExpectations(), sessions: sessions)
@@ -2768,44 +2820,69 @@ final class VaultTests: XCTestCase {
       create(coordinator)
       let id = String(repeating: "ab", count: 32)
       let handle = startReview(owner, id: id, profile: profile)!
-      let fields: [String: Any] = ["version": 1, "id": id, "handle": handle,
+      var fields: [String: Any] = ["version": 1, "id": id, "handle": handle,
         "requestDigest": String(repeating: "01", count: 32),
         "reviewHash": String(repeating: "02", count: 32),
         "effectHash": String(repeating: "03", count: 32)]
+      if profile == .mixedPoolV1 { fields["profile"] = profile.wireName }
+      let parse: ([String: Any]) -> IOSVaultReviewApproval?
+      if profile == .mixedPoolV1 {
+        parse = { IOSVaultReviewApproval.parse($0, profile: .mixedPoolV1) }
+      } else {
+        parse = { owner.parseTransactionApproval($0) }
+      }
 
       onMain {
-        XCTAssertNil(owner.parseTransactionApproval(
-          fields.merging(["handle": String(repeating: "ee", count: 32)]) { _, replacement in replacement }
-        ))
-        XCTAssertNil(owner.parseTransactionApproval(
+        if profile == .mixedPoolV1 {
+          XCTAssertNil(owner.parseTransactionApproval(fields))
+        } else {
+          XCTAssertNil(parse(
+            fields.merging(["handle": String(repeating: "ee", count: 32)]) { _, replacement in replacement }
+          ))
+        }
+        XCTAssertNil(parse(
           fields.merging(["reviewHash": String(repeating: "f", count: 63)]) { _, replacement in replacement }
         ))
-        let changedHash = owner.parseTransactionApproval(
+        let changedHash = parse(
           fields.merging(["reviewHash": String(repeating: "ee", count: 32)]) { _, replacement in replacement }
         )!
         XCTAssertEqual(changedHash.binding.profile, profile)
         changedHash.close()
       }
 
+      if profile == .mixedPoolV1 {
+        let staleHandle = expectation(description: "dedicated mixed parser reaches the stale handle guard")
+        onMain {
+          let approval = parse(
+            fields.merging(["handle": String(repeating: "ee", count: 32)]) { _, replacement in replacement }
+          )!
+          owner.approve(approval) { XCTAssertEqual($0.failure, .cancelled); staleHandle.fulfill() }
+        }
+        wait(for: [staleHandle], timeout: 8)
+        onMain { XCTAssertTrue(owner.hasOwner) }
+      }
+
       let stale = expectation(description: "stored profile keeps stale id in the approval guard")
       onMain {
-        let approval = owner.parseTransactionApproval(
+        let approval = parse(
           fields.merging(["id": String(repeating: "ee", count: 32)]) { _, replacement in replacement }
         )!
         XCTAssertEqual(approval.binding.profile, profile)
         owner.approve(approval) { XCTAssertEqual($0.failure, .cancelled); stale.fulfill() }
       }
       wait(for: [stale], timeout: 8)
+      onMain { XCTAssertTrue(owner.hasOwner) }
 
       let current = expectation(description: "stored profile reaches the current owner guard")
       onMain {
-        let approval = owner.parseTransactionApproval(fields)!
+        let approval = parse(fields)!
         XCTAssertEqual(approval.binding.profile, profile)
         owner.approve(approval) { XCTAssertEqual($0.failure, .busy); current.fulfill() }
       }
       wait(for: [current], timeout: 8)
       onMain { XCTAssertTrue(owner.cancel(id: id)) }
       acknowledgeReview(owner, id: id)
+      onMain { XCTAssertFalse(owner.hasOwner) }
     }
 
     let sessions = FaultVaultSessions()
@@ -2963,9 +3040,9 @@ final class VaultTests: XCTestCase {
       onMain { coordinator.didBecomeActive() }
       create(coordinator)
       sessions.finishOverride = {
-        let buffer = oversized ? seal_vault_dictionary().response : SealMobileBuffer(data: nil, len: 0)
+        let buffer = oversized ? haze_vault_dictionary().response : HazeMobileBuffer(data: nil, len: 0)
         if oversized { XCTAssertGreaterThan(buffer.len, 1536) }
-        return SealNativeFinishResult(status: 0, response: buffer)
+        return HazeNativeFinishResult(status: 0, response: buffer)
       }
       let reviewed = reviewedSigningOperation()
       let rejected = expectation(description: "invalid response shape cannot signal readiness")
@@ -2977,9 +3054,9 @@ final class VaultTests: XCTestCase {
       XCTAssertFalse(coordinator.isBusy)
       XCTAssertFalse(coordinator.hasCleanupFault)
       XCTAssertEqual(sessions.resets, 0)
-      let replacement = seal_vault_create()
+      let replacement = haze_vault_create()
       XCTAssertEqual(replacement.status, 0)
-      XCTAssertEqual(seal_vault_abort(replacement.lease), 0)
+      XCTAssertEqual(haze_vault_abort(replacement.lease), 0)
     }
   }
 
@@ -2991,16 +3068,16 @@ final class VaultTests: XCTestCase {
       create(coordinator)
       signReady(coordinator)
       sessions.renderOverride = {
-        let buffer = nonemptyFailure ? seal_vault_dictionary().response : SealMobileBuffer(data: nil, len: 0)
-        return SealNativeDisplayResult(status: nonemptyFailure ? 9 : 0, display: buffer)
+        let buffer = nonemptyFailure ? haze_vault_dictionary().response : HazeMobileBuffer(data: nil, len: 0)
+        return HazeNativeDisplayResult(status: nonemptyFailure ? 9 : 0, display: buffer)
       }
       XCTAssertNil(render(coordinator, expected: .native))
       XCTAssertFalse(coordinator.isBusy)
       XCTAssertFalse(coordinator.hasCleanupFault)
       XCTAssertEqual(sessions.resets, 0)
-      let replacement = seal_vault_create()
+      let replacement = haze_vault_create()
       XCTAssertEqual(replacement.status, 0)
-      XCTAssertEqual(seal_vault_abort(replacement.lease), 0)
+      XCTAssertEqual(haze_vault_abort(replacement.lease), 0)
     }
   }
 
@@ -3041,9 +3118,9 @@ final class VaultTests: XCTestCase {
       XCTAssertFalse(coordinator.hasCleanupFault)
       XCTAssertEqual(sessions.resets, 0)
       XCTAssertEqual(sessions.begins, 1)
-      let replacement = seal_vault_create()
+      let replacement = haze_vault_create()
       XCTAssertEqual(replacement.status, 0)
-      XCTAssertEqual(seal_vault_abort(replacement.lease), 0)
+      XCTAssertEqual(haze_vault_abort(replacement.lease), 0)
     }
   }
 
@@ -3117,7 +3194,7 @@ final class VaultTests: XCTestCase {
       coordinator.didBecomeActive()
       let deadlines: [TimeInterval] = [99, 100, 220.01, .infinity, -.infinity, .nan]
       for deadline in deadlines {
-        coordinator.finishSigning(binding: SealNativeBinding(), deadline: deadline) {
+        coordinator.finishSigning(binding: HazeNativeBinding(), deadline: deadline) {
           XCTAssertEqual($0.failure, .expired)
         }
       }
@@ -3146,9 +3223,9 @@ final class VaultTests: XCTestCase {
     wait(for: [done], timeout: 8)
     XCTAssertEqual(keychain.readPolicies.count, 1)
     XCTAssertFalse(coordinator.isBusy)
-    let draft = seal_vault_create()
+    let draft = haze_vault_create()
     XCTAssertEqual(draft.status, 0)
-    XCTAssertEqual(seal_vault_abort(draft.lease), 0)
+    XCTAssertEqual(haze_vault_abort(draft.lease), 0)
   }
 
   func testKnownBeginRejectionsNeverResetButUnknownStatusBlocksCustody() {
@@ -3161,7 +3238,7 @@ final class VaultTests: XCTestCase {
       let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
       onMain {
         coordinator.didBecomeActive()
-        coordinator.finishSigning(binding: SealNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
+        coordinator.finishSigning(binding: HazeNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
           XCTAssertEqual($0.failure, expected)
         }
       }
@@ -3184,7 +3261,7 @@ final class VaultTests: XCTestCase {
       let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
       onMain {
         coordinator.didBecomeActive()
-        coordinator.finishSigning(binding: SealNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
+        coordinator.finishSigning(binding: HazeNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
           XCTAssertEqual($0.failure, .storage)
         }
         coordinator.exportAccount { XCTAssertEqual($0.failure, .storage) }
@@ -3230,7 +3307,7 @@ final class VaultTests: XCTestCase {
     }
     if let failure { throw failure }
     wait(for: [done], timeout: 8)
-    XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
+    XCTAssertEqual(export(coordinator), fixture("account-export-advanced", "cbor"))
     let signed = expectation(description: "restored native vault signs original PCZT")
     let reviewed = reviewedSigningOperation()
     onMain { coordinator.finishSigning(binding: reviewed.binding, deadline: reviewed.deadline) { result in
@@ -3348,7 +3425,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.resets, 1)
     XCTAssertFalse(coordinator.hasCleanupFault)
     create(coordinator)
-    XCTAssertEqual(export(coordinator), fixture("account-export", "cbor"))
+    XCTAssertEqual(export(coordinator), fixture("account-export-advanced", "cbor"))
   }
 
   func testBackgroundDuringPendingCleanupCannotStartAnUnacknowledgedSecondReset() {
@@ -3493,11 +3570,11 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(owner.deadline, 220)
     let handle = owner.copyHandle()!
     XCTAssertEqual(withUnsafeBytes(of: handle.bytes) { $0.count }, 32)
-    XCTAssertEqual(seal_native_status(handle), 6)
+    XCTAssertEqual(haze_native_status(handle), 6)
     XCTAssertEqual(keychain.readPolicies.last?.reuse, 0)
     XCTAssertEqual(keychain.readPolicies.last?.reason, "Authenticate to review a request for this account.")
     XCTAssertEqual(nativeJSON(["op": "scanbegin", "account": fixture("account-export", "cbor").hex])["error"] as? String, "session_pending")
-    XCTAssertEqual(seal_vault_create().status, 4)
+    XCTAssertEqual(haze_vault_create().status, 4)
     XCTAssertTrue(coordinator.isBusy)
     awaitCleanup(coordinator)
     XCTAssertNil(owner.copyHandle())
@@ -3513,7 +3590,7 @@ final class VaultTests: XCTestCase {
     create(coordinator)
     let owner = scan(coordinator)!
     let handle = owner.copyHandle()!
-    onMain { coordinator.transferReviewScan(handle: SealNativeToken()) { XCTAssertEqual($0.failure, .cancelled) } }
+    onMain { coordinator.transferReviewScan(handle: HazeNativeToken()) { XCTAssertEqual($0.failure, .cancelled) } }
     XCTAssertNotNil(owner.copyHandle())
     XCTAssertTrue(coordinator.isBusy)
     let transferred = expectation(description: "protected read drained without reset")
@@ -3527,13 +3604,13 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.cancellations, 0)
     XCTAssertEqual(sessions.resets, 0)
     XCTAssertEqual(nativeJSON(["op": "scanbegin", "account": fixture("account-export", "cbor").hex])["error"] as? String, "session_pending")
-    XCTAssertEqual(seal_native_cancel_handle(handle), 0)
+    XCTAssertEqual(haze_native_cancel_handle(handle), 0)
     let replacement = scan(coordinator)!
     let nextHandle = replacement.copyHandle()!
     XCTAssertNotEqual(withUnsafeBytes(of: handle.bytes) { Data($0) }, withUnsafeBytes(of: nextHandle.bytes) { Data($0) })
-    XCTAssertEqual(seal_native_cancel_handle(handle), 2)
+    XCTAssertEqual(haze_native_cancel_handle(handle), 2)
     XCTAssertNotNil(replacement.copyHandle())
-    XCTAssertEqual(seal_vault_create().status, 4)
+    XCTAssertEqual(haze_vault_create().status, 4)
     awaitCleanup(coordinator)
     XCTAssertEqual(sessions.resets, 0)
   }
@@ -3552,15 +3629,15 @@ final class VaultTests: XCTestCase {
       XCTAssertNil(scan(coordinator, expected: .custodyCorrupt))
     }
     let (token, answers) = draft()
-    let confirmed = answers.withUnsafeBytes { seal_vault_confirm(token, $0.baseAddress, $0.count) }
-    defer { seal_mobile_free(confirmed.response) }
+    let confirmed = answers.withUnsafeBytes { haze_vault_confirm(token, $0.baseAddress, $0.count) }
+    defer { haze_mobile_free(confirmed.response) }
     XCTAssertEqual(confirmed.status, 0)
     keychain.replaceSyntheticRecord(Data(bytes: confirmed.response.data!, count: confirmed.response.len))
     let binding = reviewedBinding()
     XCTAssertNil(scan(coordinator, expected: .native))
-    let original = seal_native_begin(binding)
+    let original = haze_native_begin(binding)
     XCTAssertEqual(original.status, 0)
-    XCTAssertEqual(seal_native_abort(original.lease, 1), 0)
+    XCTAssertEqual(haze_native_abort(original.lease, 1), 0)
     XCTAssertEqual(sessions.cancellations, 0)
     XCTAssertEqual(sessions.resets, 0)
     XCTAssertFalse(coordinator.hasCleanupFault)
@@ -3617,7 +3694,7 @@ final class VaultTests: XCTestCase {
       cancelled.fulfill()
     } }
     wait(for: [derived], timeout: 8)
-    XCTAssertEqual(seal_vault_create().status, 4)
+    XCTAssertEqual(haze_vault_create().status, 4)
     onMain {
       coordinator.didEnterBackground()
       coordinator.didBecomeActive()
@@ -3646,9 +3723,9 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(sessions.cancellations, afterAdoption ? 1 : 0)
       XCTAssertEqual(sessions.resets, 0)
       XCTAssertFalse(coordinator.isBusy)
-      let draft = seal_vault_create()
+      let draft = haze_vault_create()
       XCTAssertEqual(draft.status, 0)
-      XCTAssertEqual(seal_vault_abort(draft.lease), 0)
+      XCTAssertEqual(haze_vault_abort(draft.lease), 0)
     }
   }
 
@@ -3688,7 +3765,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.resets, 0)
     sessions.cancelStatus = nil
     XCTAssertTrue(owner.close())
-    XCTAssertEqual(seal_native_status(handle), 6)
+    XCTAssertEqual(haze_native_status(handle), 6)
     XCTAssertTrue(coordinator.hasCleanupFault)
   }
 
@@ -3697,7 +3774,7 @@ final class VaultTests: XCTestCase {
       var cancelled = 0
       let owner = IOSVaultScanHandleOwner(deadline: 220) { _ in cancelled += 1; return 0 }
       XCTAssertTrue(owner.beginAdoption())
-      var result = SealVaultScanResult()
+      var result = HazeVaultScanResult()
       result.status = status
       if nonzero { withUnsafeMutableBytes(of: &result.handle.bytes) { $0.initializeMemory(as: UInt8.self, repeating: 7) } }
       XCTAssertEqual(owner.accept(result).failure, .storage)
@@ -3710,7 +3787,7 @@ final class VaultTests: XCTestCase {
     for status: UInt32 in [1, 4, 9] {
       let owner = IOSVaultScanHandleOwner(deadline: 220) { _ in XCTFail("Rejected input has no handle to cancel"); return 9 }
       XCTAssertTrue(owner.beginAdoption())
-      var result = SealVaultScanResult()
+      var result = HazeVaultScanResult()
       result.status = status
       XCTAssertEqual(owner.accept(result).failure, .native)
       XCTAssertTrue(owner.close())
@@ -3974,57 +4051,71 @@ final class VaultTests: XCTestCase {
   }
 
   func testNativeReviewChannelRequiresPermissionAndSeparateHiddenAck() {
-    let keychain = SyntheticVaultKeychain()
-    let sessions = FaultVaultSessions()
-    let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
-    var permitted = false
-    let bridge = NativeBridge(testVault: coordinator, admission: admission,
-      testPresentationSafe: { true }, testCameraAuthorized: { permitted })
-    let messenger = NativeBridgeTestMessenger()
-    onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
-    create(coordinator)
-    let id = String(repeating: "a", count: 64)
-    let arguments: [String: Any] = ["version": 1, "id": id]
-    XCTAssertEqual((bridgeCall(messenger, "startVaultReviewScan", arguments) as? FlutterError)?.code, "vault_unavailable")
-    XCTAssertTrue(keychain.readPolicies.isEmpty)
-    XCTAssertEqual((bridgeCall(messenger, "startVaultReviewScan", ["version": true, "id": id]) as? FlutterError)?.code, "invalid_argument")
-    permitted = true
-    let reply = bridgeCall(messenger, "startVaultReviewScan", arguments) as! [String: Any]
-    XCTAssertEqual(Set(reply.keys), ["version", "id", "handle"])
-    XCTAssertEqual(reply["id"] as? String, id)
-    let handle = reply["handle"] as! String
-    XCTAssertTrue(IOSQrFrameValidator.isValidHandle(handle))
-    XCTAssertEqual((bridgeCall(messenger, "acknowledgeVaultReviewScanHidden", arguments) as? FlutterError)?.code, "vault_busy")
-    let reset = FlutterStandardTypedData(bytes: try! JSONSerialization.data(withJSONObject: ["op": "reset"]))
-    XCTAssertEqual((bridgeCall(messenger, "nativeCall", reset) as? FlutterError)?.code, "session_pending")
-    var events: [String] = []
-    let shield = NotificationCenter.default.addObserver(forName: NativeBridge.accountDisplayRevoked,
-      object: nil, queue: .main) { _ in events.append("shield") }
-    defer { NotificationCenter.default.removeObserver(shield) }
-    messenger.outbound = { call in
-      XCTAssertEqual(call.method, "privacyRevoked")
-      let event = call.arguments as! [String: Any]
-      XCTAssertEqual(event["kind"] as? String, "reviewScan")
-      XCTAssertEqual(event["id"] as? String, id)
-      events.append("revoked")
+    for testCase in [
+      (method: "startVaultReviewScan", profile: nil as String?),
+      (method: "startVaultMixedPoolReviewScan", profile: "mixed_pool_v1" as String?),
+    ] {
+      let keychain = SyntheticVaultKeychain()
+      let sessions = FaultVaultSessions()
+      let admission = IOSRustAdmission()
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain,
+        testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
+      var permitted = false
+      let bridge = NativeBridge(testVault: coordinator, admission: admission,
+        testPresentationSafe: { true }, testCameraAuthorized: { permitted })
+      let messenger = NativeBridgeTestMessenger()
+      onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+      create(coordinator)
+      let id = String(repeating: "a", count: 64)
+      let arguments: [String: Any] = ["version": 1, "id": id]
+      XCTAssertEqual((bridgeCall(messenger, testCase.method, arguments) as? FlutterError)?.code, "vault_unavailable")
+      XCTAssertTrue(keychain.readPolicies.isEmpty)
+      XCTAssertEqual((bridgeCall(messenger, testCase.method,
+        ["version": true, "id": id]) as? FlutterError)?.code, "invalid_argument")
+      permitted = true
+      let reply = bridgeCall(messenger, testCase.method, arguments) as! [String: Any]
+      let expectedKeys = testCase.profile == nil
+        ? Set(["version", "id", "handle"])
+        : Set(["version", "id", "handle", "profile"])
+      XCTAssertEqual(Set(reply.keys), expectedKeys)
+      XCTAssertEqual(reply["id"] as? String, id)
+      XCTAssertEqual(reply["profile"] as? String, testCase.profile)
+      let handle = reply["handle"] as! String
+      XCTAssertTrue(IOSQrFrameValidator.isValidHandle(handle))
+      XCTAssertEqual((bridgeCall(messenger, "acknowledgeVaultReviewScanHidden",
+        arguments) as? FlutterError)?.code, "vault_busy")
+      let reset = FlutterStandardTypedData(bytes: try! JSONSerialization.data(withJSONObject: ["op": "reset"]))
+      XCTAssertEqual((bridgeCall(messenger, "nativeCall", reset) as? FlutterError)?.code, "session_pending")
+      var events: [String] = []
+      let shield = NotificationCenter.default.addObserver(forName: NativeBridge.accountDisplayRevoked,
+        object: nil, queue: .main) { _ in events.append("shield") }
+      messenger.outbound = { call in
+        XCTAssertEqual(call.method, "privacyRevoked")
+        let event = call.arguments as! [String: Any]
+        XCTAssertEqual(event["kind"] as? String, "reviewScan")
+        XCTAssertEqual(event["id"] as? String, id)
+        events.append("revoked")
+      }
+      var camera: IOSCameraAdmission!
+      onMain {
+        camera = bridge.reserveCamera(viewId: 8, handle: handle)
+        XCTAssertNotNil(camera)
+        XCTAssertTrue(bridge.attachCamera(camera) { events.append("camera-closed") })
+        XCTAssertTrue(bridge.canStartCamera(camera))
+      }
+      XCTAssertEqual((bridgeCall(messenger, "cancelVaultReviewScan",
+        arguments) as? [String: Any])?["status"] as? String, "revoked")
+      onMain {
+        XCTAssertTrue(bridge.requiresPrivacyCover)
+        XCTAssertFalse(bridge.canStartCamera(camera))
+      }
+      XCTAssertEqual(events, ["shield", "revoked", "camera-closed"])
+      XCTAssertEqual((bridgeCall(messenger, "acknowledgeVaultReviewScanHidden",
+        arguments) as? [String: Any])?["status"] as? String, "closed")
+      onMain { XCTAssertFalse(bridge.requiresPrivacyCover); XCTAssertFalse(bridge.hasPrivatePresentation) }
+      XCTAssertEqual(sessions.resets, 0)
+      NotificationCenter.default.removeObserver(shield)
     }
-    var camera: IOSCameraAdmission!
-    onMain {
-      camera = bridge.reserveCamera(viewId: 8, handle: handle)
-      XCTAssertNotNil(camera)
-      XCTAssertTrue(bridge.attachCamera(camera) { events.append("camera-closed") })
-      XCTAssertTrue(bridge.canStartCamera(camera))
-    }
-    XCTAssertEqual((bridgeCall(messenger, "cancelVaultReviewScan", arguments) as? [String: Any])?["status"] as? String, "revoked")
-    onMain {
-      XCTAssertTrue(bridge.requiresPrivacyCover)
-      XCTAssertFalse(bridge.canStartCamera(camera))
-    }
-    XCTAssertEqual(events, ["shield", "revoked", "camera-closed"])
-    XCTAssertEqual((bridgeCall(messenger, "acknowledgeVaultReviewScanHidden", arguments) as? [String: Any])?["status"] as? String, "closed")
-    onMain { XCTAssertFalse(bridge.requiresPrivacyCover); XCTAssertFalse(bridge.hasPrivatePresentation) }
-    XCTAssertEqual(sessions.resets, 0)
   }
 
   func testNativeGenericCameraLifecycleExactCleanupPreservesReplacement() {
@@ -4057,9 +4148,9 @@ final class VaultTests: XCTestCase {
     }
     XCTAssertEqual(sessions.resets, 0)
     XCTAssertEqual(closed, 1)
-    let available = seal_vault_create()
+    let available = haze_vault_create()
     XCTAssertEqual(available.status, 0)
-    XCTAssertEqual(seal_vault_abort(available.lease), 0)
+    XCTAssertEqual(haze_vault_abort(available.lease), 0)
     onMain { bridge.didBecomeActive() }
     let second = startGeneric()
     onMain {
@@ -4067,7 +4158,7 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(bridge.attachCamera(current) {})
       bridge.releaseCamera(old)
       XCTAssertTrue(bridge.canStartCamera(current))
-      XCTAssertEqual(seal_vault_create().status, 4)
+      XCTAssertEqual(haze_vault_create().status, 4)
       bridge.releaseCamera(current)
       XCTAssertFalse(bridge.canStartCamera(current))
     }
@@ -4277,12 +4368,12 @@ final class VaultTests: XCTestCase {
     wait(for: [done], timeout: 8)
   }
 
-  private func draft() -> (SealNativeToken, Data) {
+  private func draft() -> (HazeNativeToken, Data) {
     let words = Data(repeating: 0, count: 47) + Data([102])
-    let draft = words.withUnsafeBytes { seal_vault_restore($0.baseAddress, $0.count) }
+    let draft = words.withUnsafeBytes { haze_vault_restore($0.baseAddress, $0.count) }
     XCTAssertEqual(draft.status, 0)
-    let challenge = seal_vault_challenge(draft.lease)
-    defer { seal_mobile_free(challenge.response) }
+    let challenge = haze_vault_challenge(draft.lease)
+    defer { haze_mobile_free(challenge.response) }
     XCTAssertEqual(challenge.status, 0)
     XCTAssertEqual(challenge.response.len, 3)
     let positions = UnsafeBufferPointer(start: challenge.response.data!, count: 3)
@@ -4290,7 +4381,7 @@ final class VaultTests: XCTestCase {
     return (draft.lease, answers)
   }
 
-  private func reviewedSigningOperation() -> (binding: SealNativeBinding, deadline: TimeInterval) {
+  private func reviewedSigningOperation() -> (binding: HazeNativeBinding, deadline: TimeInterval) {
     let deadline = IOSMonotonicClock.now() + 120
     return (reviewedBinding(), deadline)
   }
@@ -4301,11 +4392,11 @@ final class VaultTests: XCTestCase {
       "effectHash": String(repeating: "03", count: 32)], handle: handle)!
   }
 
-  private func reviewedBinding() -> SealNativeBinding {
+  private func reviewedBinding() -> HazeNativeBinding {
     let review = nativeJSON(["op": "open", "account": fixture("account-export", "cbor").hex,
                              "request": fixture("request", "cbor").hex])
     XCTAssertEqual(review["ok"] as? Bool, true)
-    var binding = SealNativeBinding()
+    var binding = HazeNativeBinding()
     func copy<T>(_ key: String, _ value: inout T) {
       let hex = review[key] as! String
       let bytes = stride(from: 0, to: hex.count, by: 2).map { index -> UInt8 in
@@ -4330,8 +4421,8 @@ final class VaultTests: XCTestCase {
   private func nativeJSON(_ object: [String: Any]) -> [String: Any] {
     let data = try! JSONSerialization.data(withJSONObject: object)
     return data.withUnsafeBytes {
-      let response = seal_mobile_call($0.baseAddress, $0.count)
-      defer { seal_mobile_free(response) }
+      let response = haze_mobile_call($0.baseAddress, $0.count)
+      defer { haze_mobile_free(response) }
       let result = Data(bytes: response.data!, count: response.len)
       return try! JSONSerialization.jsonObject(with: result) as! [String: Any]
     }

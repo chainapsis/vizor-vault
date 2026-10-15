@@ -125,6 +125,7 @@ def verify_response_chrome(raw, profile="ordinary_send_v1"):
         "ordinary_send_v1": "Ordinary",
         "multiple_recipient_v1": "MultipleRecipient",
         "independent_transaction_batch_v1": "IndependentBatch",
+        "mixed_pool_v1": "MixedPool",
     }
     if profile not in namespaces:
         raise RuntimeError("Unsupported response chrome evidence profile")
@@ -414,11 +415,11 @@ def main():
         run(["cargo", "run", "--locked", "-p", "haze-test-host", "--",
              "verify-vault-request-frames", request_frames], timeout=180)
         qr_output = output / "account-qr"
-        run(["cargo", "run", "--locked", "-p", "haze-test-host", "--", "account-qr-fixture", qr_output], timeout=180)
+        run(["cargo", "run", "--locked", "-p", "haze-test-host", "--", "advanced-account-qr-fixture", qr_output], timeout=180)
         for index in (1, 2):
             (qr_output / f"frame-{index - 1:03}.png").write_bytes(decode_capture_packets(raw, index))
         run(["swift", ROOT / "scripts/decode-qr-raster.swift", qr_output], timeout=180)
-        run(["cargo", "run", "--locked", "-p", "haze-test-host", "--", "verify-account-frames", qr_output / "decoded-frames.json"], timeout=180)
+        run(["cargo", "run", "--locked", "-p", "haze-test-host", "--", "verify-advanced-account-frames", qr_output / "decoded-frames.json"], timeout=180)
         report["verified"].remove("modal touch isolation")
         report["verified"] += ["Flutter bootstrap and preparation", "Flutter exact-profile launch channel", "native creation cancellation returned to Flutter", "native restoration completion returned to locked Flutter Home", "fresh post-recovery inventory", "explicit viewing-key warning and acknowledgement", "denied account reveal", "actual Android Flutter QR pixels decoded to exact original public account CBOR", "hide releases native display before a second protected reveal",
                                "actual Flutter request route and native protected scan owner", "native camera admission, injected UR frame dispatch and immutable review publication", "full visible recipient, amount, fee, debit, change, memo, network and expiry", "independent exact original review and request/review/effect bindings", "discard and hidden ACK release ownership before a second distinct request"]

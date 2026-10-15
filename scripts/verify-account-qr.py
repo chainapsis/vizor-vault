@@ -17,7 +17,7 @@ def main():
     OUTPUT.mkdir(parents=True, exist_ok=True)
     (OUTPUT / "report.json").unlink(missing_ok=True)
     expected = OUTPUT / "expected"
-    run(["cargo", "test", "--locked", "-p", "seal-mobile", "display::tests::account_display_is_bounded_and_contains_exact_encoded_qr_modules"])
+    run(["cargo", "test", "--locked", "-p", "haze-mobile", "display::tests::account_display_is_bounded_and_contains_exact_encoded_qr_modules"])
     run(["cargo", "run", "--locked", "-p", "haze-test-host", "--", "account-qr-fixture", str(expected)])
     run(["fvm", "flutter", "test", "--no-pub", "--reporter", "expanded", "test/account_screen_test.dart"], ROOT / "app")
     for width in (308, 342, 272):

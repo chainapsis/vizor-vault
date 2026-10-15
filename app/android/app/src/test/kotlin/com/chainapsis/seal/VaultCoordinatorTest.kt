@@ -654,29 +654,52 @@ class VaultCoordinatorTest {
         val handle = opened!!
         val camera = f.cameras.reserve(1, handle)!!
         assertTrue(f.reviewScans.completeReview(handle, reviewBinding(handle, profile)) { f.cameras.complete(camera) })
-        return mapOf("version" to 1, "id" to id, "handle" to handle,
+        val fields = mapOf<String, Any>("version" to 1, "id" to id, "handle" to handle,
             "requestDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32), "effectHash" to "03".repeat(32))
+        return if (profile == VaultReviewProfile.MIXED_POOL_V1) {
+            fields + ("profile" to profile.wireName)
+        } else {
+            fields
+        }
     }
 
-    @Test fun transactionApprovalUsesTheStoredOrdinaryOrMultipleOwnerProfileOnly() {
-        for (profile in listOf(VaultReviewProfile.ORDINARY, VaultReviewProfile.MULTIPLE_RECIPIENT_V1)) {
+    @Test fun transactionApprovalUsesStoredProfileAndDedicatedMixedPoolRoute() {
+        for (profile in listOf(
+            VaultReviewProfile.ORDINARY,
+            VaultReviewProfile.MULTIPLE_RECIPIENT_V1,
+            VaultReviewProfile.MIXED_POOL_V1,
+        )) {
             val f = fixture()
             val fields = reviewed(f, profile = profile)
-            assertNull(f.reviewScans.parseTransactionApproval(fields + ("handle" to "ee".repeat(32))))
-            assertNull(f.reviewScans.parseTransactionApproval(fields + ("reviewHash" to "f".repeat(63))))
-            f.reviewScans.parseTransactionApproval(fields + ("reviewHash" to "ee".repeat(32)))!!.also {
+            val parse: (Map<String, Any>) -> VaultReviewApproval? = if (profile == VaultReviewProfile.MIXED_POOL_V1) {
+                { VaultReviewApproval.parse(it, VaultReviewProfile.MIXED_POOL_V1) }
+            } else {
+                { f.reviewScans.parseTransactionApproval(it) }
+            }
+            if (profile == VaultReviewProfile.MIXED_POOL_V1) {
+                assertNull(f.reviewScans.parseTransactionApproval(fields))
+                val staleHandle = parse(fields + ("handle" to "ee".repeat(32)))!!
+                f.reviewScans.approve(staleHandle) {
+                    assertEquals(VaultFailureCode.CANCELLED, (it.exceptionOrNull() as VaultFailure).code)
+                }
+                assertTrue(f.reviewScans.hasOwner)
+            } else {
+                assertNull(parse(fields + ("handle" to "ee".repeat(32))))
+            }
+            assertNull(parse(fields + ("reviewHash" to "f".repeat(63))))
+            parse(fields + ("reviewHash" to "ee".repeat(32)))!!.also {
                 assertEquals(profile, it.profile)
                 it.close()
             }
 
-            val staleId = f.reviewScans.parseTransactionApproval(fields + ("id" to "ee".repeat(32)))!!
+            val staleId = parse(fields + ("id" to "ee".repeat(32)))!!
             assertEquals(profile, staleId.profile)
             f.reviewScans.approve(staleId) {
                 assertEquals(VaultFailureCode.CANCELLED, (it.exceptionOrNull() as VaultFailure).code)
             }
             assertTrue(f.reviewScans.hasOwner)
 
-            val approval = f.reviewScans.parseTransactionApproval(fields)!!
+            val approval = parse(fields)!!
             assertEquals(profile, approval.profile)
             f.reviewScans.approve(approval, f.results::add)
             f.scheduler.drain()
@@ -684,6 +707,7 @@ class VaultCoordinatorTest {
             assertTrue(f.results.single().isSuccess)
             assertTrue(f.reviewScans.cancel(fields["id"] as String))
             acknowledgeReview(f, fields["id"] as String)
+            assertFalse(f.reviewScans.hasOwner)
         }
 
         val batch = fixture()
@@ -1032,6 +1056,7 @@ class VaultCoordinatorTest {
         val fields = when (profile) {
             VaultReviewProfile.ORDINARY -> ordinary
             VaultReviewProfile.MULTIPLE_RECIPIENT_V1 -> ordinary + ("profile" to profile.wireName)
+            VaultReviewProfile.MIXED_POOL_V1 -> ordinary + ("profile" to profile.wireName)
             VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1 -> mapOf(
                 "ok" to true, "handle" to handle, "review" to emptyMap<String, Any>(),
                 "profile" to profile.wireName, "batchDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32),
@@ -1054,6 +1079,7 @@ class VaultCoordinatorTest {
         val ordinary = mapOf<String, Any>("ok" to true, "handle" to handle, "review" to emptyMap<String, Any>(),
             "requestDigest" to "01".repeat(32), "reviewHash" to "02".repeat(32), "effectHash" to "03".repeat(32))
         val multiple = ordinary + ("profile" to "multiple_recipient_v1")
+        val mixed = ordinary + ("profile" to "mixed_pool_v1")
         val batch = mapOf<String, Any>("ok" to true, "handle" to handle, "review" to emptyMap<String, Any>(),
             "profile" to "independent_transaction_batch_v1", "batchDigest" to "04".repeat(32),
             "reviewHash" to "05".repeat(32))
@@ -1061,6 +1087,8 @@ class VaultCoordinatorTest {
         assertNull(VaultReviewBinding.fromCompleted(multiple, handle, VaultReviewProfile.ORDINARY))
         assertNotNull(VaultReviewBinding.fromCompleted(multiple, handle, VaultReviewProfile.MULTIPLE_RECIPIENT_V1))
         assertNull(VaultReviewBinding.fromCompleted(ordinary, handle, VaultReviewProfile.MULTIPLE_RECIPIENT_V1))
+        assertNotNull(VaultReviewBinding.fromCompleted(mixed, handle, VaultReviewProfile.MIXED_POOL_V1))
+        assertNull(VaultReviewBinding.fromCompleted(ordinary, handle, VaultReviewProfile.MIXED_POOL_V1))
         assertNotNull(VaultReviewBinding.fromCompleted(batch, handle, VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1))
         assertNull(VaultReviewBinding.fromCompleted(multiple, handle, VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1))
     }
@@ -1075,6 +1103,16 @@ class VaultCoordinatorTest {
         assertNull(VaultReviewApproval.parse(exact - "batchDigest", VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1))
         assertNull(VaultReviewApproval.parse(exact + ("profile" to "multiple_recipient_v1"), VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1))
         assertNull(VaultReviewApproval.parse(exact + ("effectHash" to "03".repeat(32)), VaultReviewProfile.INDEPENDENT_TRANSACTION_BATCH_V1))
+    }
+
+    @Test fun mixedPoolApprovalRequiresExactProfileAndOrdinaryBindingShape() {
+        val exact = mapOf<String, Any>("version" to 1, "id" to "ab".repeat(32), "handle" to "cd".repeat(32),
+            "profile" to "mixed_pool_v1", "requestDigest" to "01".repeat(32),
+            "reviewHash" to "02".repeat(32), "effectHash" to "03".repeat(32))
+        assertNotNull(VaultReviewApproval.parse(exact, VaultReviewProfile.MIXED_POOL_V1)?.also { it.close() })
+        assertNull(VaultReviewApproval.parse(exact - "profile", VaultReviewProfile.MIXED_POOL_V1))
+        assertNull(VaultReviewApproval.parse(exact + ("profile" to "ordinary_v1"), VaultReviewProfile.MIXED_POOL_V1))
+        assertNull(VaultReviewApproval.parse(exact, VaultReviewProfile.ORDINARY))
     }
 
     @Test fun completedReviewBindingIsExactImmutableAndErasedOnClose() {

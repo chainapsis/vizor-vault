@@ -19,13 +19,13 @@ final class IOSAddressBytes {
 
 final class IOSAddressVerificationInput {
   private let lock = NSLock()
-  private var handle: SealNativeToken
+  private var handle: HazeNativeToken
   private var closed = false
   private let candidate: IOSAddressBytes
-  init(_ handle: SealNativeToken, _ candidate: UnsafeBufferPointer<UInt8>) {
+  init(_ handle: HazeNativeToken, _ candidate: UnsafeBufferPointer<UInt8>) {
     self.handle = handle; self.candidate = IOSAddressBytes(candidate)
   }
-  func withToken<T>(_ body: (SealNativeToken) -> T) -> T? {
+  func withToken<T>(_ body: (HazeNativeToken) -> T) -> T? {
     lock.lock()
     if closed { lock.unlock(); return nil }
     var copy = handle
@@ -33,7 +33,7 @@ final class IOSAddressVerificationInput {
     defer { withUnsafeMutableBytes(of: &copy) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
     return body(copy)
   }
-  func withInputs<T>(_ body: (SealNativeToken, UnsafeBufferPointer<UInt8>) -> T) -> T? {
+  func withInputs<T>(_ body: (HazeNativeToken, UnsafeBufferPointer<UInt8>) -> T) -> T? {
     withToken { token in candidate.withBytes { body(token, $0) } } ?? nil
   }
   // Call only after the protected serial worker has drained.
@@ -52,7 +52,7 @@ final class IOSAddressVerificationResult {
   private init(_ ownership: UInt32, _ address: UnsafeBufferPointer<UInt8>) {
     self.ownership = ownership; self.address = IOSAddressBytes(address)
   }
-  static func accept(_ result: inout SealAddressVerificationResult, expected: UnsafeBufferPointer<UInt8>) -> Result<IOSAddressVerificationResult, IOSVaultFailure> {
+  static func accept(_ result: inout HazeAddressVerificationResult, expected: UnsafeBufferPointer<UInt8>) -> Result<IOSAddressVerificationResult, IOSVaultFailure> {
     let status = result.status, ownership = result.ownership, count = result.address_len
     return withUnsafeBytes(of: &result.canonical_address) { bytes in
       guard status == 0 else {
@@ -86,7 +86,7 @@ final class IOSVaultAddressScan {
     let deadline: TimeInterval
     let storageOwner: IOSVaultStorageGate.Owner
     var phase = Phase.preparing
-    var handle: SealNativeToken?
+    var handle: HazeNativeToken?
     var hex: String?
     var candidate: IOSAddressBytes?
     var result: IOSAddressVerificationResult?
@@ -106,10 +106,10 @@ final class IOSVaultAddressScan {
   private let now: () -> TimeInterval
   private let foreground: () -> Bool
   private let cameraOccupied: () -> Bool
-  private let beginNative: () -> SealVaultScanResult
+  private let beginNative: () -> HazeVaultScanResult
   private let registerCamera: (String) -> Bool
   private let clearCamera: (String) -> Void
-  private let cancelNative: (SealNativeToken) -> UInt32
+  private let cancelNative: (HazeNativeToken) -> UInt32
   private let revoke: (String) -> Void
   private var operation: Operation?
   private var cleanupFault = false
@@ -119,8 +119,8 @@ final class IOSVaultAddressScan {
 
   init(coordinator: IOSVaultCoordinator, now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
        foreground: @escaping () -> Bool, cameraOccupied: @escaping () -> Bool,
-       beginNative: @escaping () -> SealVaultScanResult, registerCamera: @escaping (String) -> Bool,
-       clearCamera: @escaping (String) -> Void, cancelNative: @escaping (SealNativeToken) -> UInt32,
+       beginNative: @escaping () -> HazeVaultScanResult, registerCamera: @escaping (String) -> Bool,
+       clearCamera: @escaping (String) -> Void, cancelNative: @escaping (HazeNativeToken) -> UInt32,
        revoke: @escaping (String) -> Void) {
     self.coordinator = coordinator; self.now = now; self.foreground = foreground; self.cameraOccupied = cameraOccupied
     self.beginNative = beginNative; self.registerCamera = registerCamera; self.clearCamera = clearCamera
@@ -179,7 +179,7 @@ final class IOSVaultAddressScan {
     guard (1...128).contains(text.utf8.count), text.utf8.allSatisfy({ $0 < 128 }) else { return false }
     var bytes = Array(text.utf8)
     defer { bytes.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-    let status = bytes.withUnsafeBufferPointer { seal_address_validate_candidate($0.baseAddress, $0.count) }
+    let status = bytes.withUnsafeBufferPointer { haze_address_validate_candidate($0.baseAddress, $0.count) }
     guard status == 0 else { if status != 1 { retire(current, reason: .native) }; return false }
     current.candidate = bytes.withUnsafeBufferPointer { IOSAddressBytes($0) }
     current.phase = .completing

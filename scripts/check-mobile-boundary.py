@@ -15,7 +15,7 @@ def validate_mobile_privileges(metadata, reachable_packages):
         if package["name"] in reachable_packages
         and any(dependency["name"] == "haze-core" and "native-vault" in dependency["features"]
                 for dependency in package["dependencies"]))
-    if consumers != ["seal-mobile"]:
+    if consumers != ["haze-mobile"]:
         raise AssertionError(consumers)
     return consumers
 
@@ -30,7 +30,7 @@ def main():
         cwd=ROOT, text=True))
     records = []
     for target in ("aarch64-linux-android", "aarch64-apple-ios", "aarch64-apple-ios-sim"):
-        command = ["cargo", "tree", "--locked", "-p", "seal-mobile", "--target", target,
+        command = ["cargo", "tree", "--locked", "-p", "haze-mobile", "--target", target,
                    "--edges", "normal,build", "--prefix", "none", "--format", "{p}|{f}"]
         output = subprocess.check_output(command, cwd=ROOT, text=True)
         packages = set()

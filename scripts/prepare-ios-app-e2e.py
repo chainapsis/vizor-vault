@@ -30,18 +30,28 @@ if enabled:
     shutil.copyfile(generated / "receive-qr-decoded.json", output / "receive-qr-decoded.json")
     shutil.copyfile(
         ROOT
-        / "crates/seal-mobile/test-fixtures/multiple-recipient-native-vault/request-frames.json",
+        / "crates/haze-mobile/test-fixtures/multiple-recipient-native-vault/request-frames.json",
         output / "multiple-recipient-request-frames.json",
     )
     shutil.copyfile(
         ROOT
-        / "crates/seal-mobile/test-fixtures/independent-batch-native-vault/request-frames.json",
+        / "crates/haze-mobile/test-fixtures/independent-batch-native-vault/request-frames.json",
         output / "independent-batch-request-frames.json",
     )
+    shutil.copyfile(
+        ROOT
+        / "fixtures/native-vault-mixed-pool/request-frames.json",
+        output / "mixed-pool-request-frames.json",
+    )
     for profile in ("multiple-recipient", "independent-batch"):
-        fixture = ROOT / "crates/seal-mobile/test-fixtures" / f"{profile}-native-vault"
+        fixture = ROOT / "crates/haze-mobile/test-fixtures" / f"{profile}-native-vault"
         for name in ("review.json", "manifest.json"):
             shutil.copyfile(fixture / name, output / f"{profile}-{name}")
+    for name in ("review.json", "manifest.json"):
+        shutil.copyfile(
+            ROOT / "fixtures/native-vault-mixed-pool" / name,
+            output / f"mixed-pool-{name}",
+        )
     for name in ("review.json", "manifest.json"):
         shutil.copyfile(ROOT / "fixtures/native-vault" / name, output / name)
     print(json.dumps({"testFixtures": "public native-vault QR/review only", "isolatedSimulatorApp": True}))

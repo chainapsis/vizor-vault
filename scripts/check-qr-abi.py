@@ -20,22 +20,22 @@ def main():
     assert 1 < len(frames) <= 128
     assert all(isinstance(frame, str) and len(frame.encode()) <= 4096 for frame in frames)
     suffix = ".dylib" if sys.platform == "darwin" else ".so"
-    library = ctypes.CDLL(str(ROOT / "target/debug" / ("libseal_mobile" + suffix)))
-    library.seal_mobile_call.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
-    library.seal_mobile_call.restype = mobile_abi.Buffer
-    library.seal_mobile_free.argtypes = [mobile_abi.Buffer]
-    library.seal_mobile_free.restype = None
+    library = ctypes.CDLL(str(ROOT / "target/debug" / ("libhaze_mobile" + suffix)))
+    library.haze_mobile_call.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
+    library.haze_mobile_call.restype = mobile_abi.Buffer
+    library.haze_mobile_free.argtypes = [mobile_abi.Buffer]
+    library.haze_mobile_free.restype = None
 
     def call(command):
         encoded = json.dumps(command, separators=(",", ":")).encode()
         assert len(encoded) <= mobile_abi.CAP
         payload = (ctypes.c_uint8 * len(encoded)).from_buffer_copy(encoded)
-        result = library.seal_mobile_call(payload, len(encoded))
+        result = library.haze_mobile_call(payload, len(encoded))
         try:
             assert result.data and 0 < result.len <= 128 * 1024
             return json.loads(ctypes.string_at(result.data, result.len))
         finally:
-            library.seal_mobile_free(result)
+            library.haze_mobile_free(result)
 
     fixture = ROOT / "fixtures/ordinary-send"
     account = (fixture / "account-export.cbor").read_bytes().hex()

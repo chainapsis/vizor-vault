@@ -2,7 +2,7 @@ package com.chainapsis.seal
 
 internal object NativeBridge {
     init {
-        System.loadLibrary("seal_mobile")
+        System.loadLibrary("haze_mobile")
     }
 
     external fun call(payload: ByteArray): ByteArray
@@ -24,6 +24,7 @@ internal object NativeBridge {
     external fun vaultExport(authenticated: ByteArray): ByteArray
     external fun vaultBeginReviewScan(authenticated: ByteArray): ByteArray
     external fun vaultBeginMultipleRecipientReviewScan(authenticated: ByteArray): ByteArray
+    external fun vaultBeginMixedPoolReviewScan(authenticated: ByteArray): ByteArray
     external fun vaultBeginIndependentBatchReviewScan(authenticated: ByteArray): ByteArray
     external fun beginPhraseReveal(): ByteArray
     // Fixed status + 48 secret bytes, native-only; the caller must clear it.

@@ -21,21 +21,21 @@ class AddressResult(ctypes.Structure):
 def main():
     output = ROOT / "artifacts/mobile-address-abi.json"
     output.unlink(missing_ok=True)
-    library = ctypes.CDLL(str(ROOT / "target/debug" / ("libseal_mobile.dylib" if sys.platform == "darwin" else "libseal_mobile.so")))
+    library = ctypes.CDLL(str(ROOT / "target/debug" / ("libhaze_mobile.dylib" if sys.platform == "darwin" else "libhaze_mobile.so")))
     pointer = ctypes.POINTER(ctypes.c_uint8)
     functions = {
-        "seal_mobile_call": ([pointer, ctypes.c_size_t], Buffer),
-        "seal_mobile_free": ([Buffer], None),
-        "seal_address_scan_begin": ([], ScanResult),
-        "seal_address_validate_candidate": ([pointer, ctypes.c_size_t], ctypes.c_uint32),
-        "seal_vault_verify_address": ([Token, pointer, ctypes.c_size_t, pointer, ctypes.c_size_t], AddressResult),
-        "seal_native_cancel_handle": ([Token], ctypes.c_uint32),
-        "seal_native_begin": ([Binding], LeaseResult),
-        "seal_vault_create": ([], LeaseResult),
-        "seal_vault_restore": ([pointer, ctypes.c_size_t], LeaseResult),
-        "seal_vault_challenge": ([Token], FinishResult),
-        "seal_vault_confirm": ([Token, pointer, ctypes.c_size_t], FinishResult),
-        "seal_vault_abort": ([Token], ctypes.c_uint32),
+        "haze_mobile_call": ([pointer, ctypes.c_size_t], Buffer),
+        "haze_mobile_free": ([Buffer], None),
+        "haze_address_scan_begin": ([], ScanResult),
+        "haze_address_validate_candidate": ([pointer, ctypes.c_size_t], ctypes.c_uint32),
+        "haze_vault_verify_address": ([Token, pointer, ctypes.c_size_t, pointer, ctypes.c_size_t], AddressResult),
+        "haze_native_cancel_handle": ([Token], ctypes.c_uint32),
+        "haze_native_begin": ([Binding], LeaseResult),
+        "haze_vault_create": ([], LeaseResult),
+        "haze_vault_restore": ([pointer, ctypes.c_size_t], LeaseResult),
+        "haze_vault_challenge": ([Token], FinishResult),
+        "haze_vault_confirm": ([Token, pointer, ctypes.c_size_t], FinishResult),
+        "haze_vault_abort": ([Token], ctypes.c_uint32),
     }
     for name, (arguments, result) in functions.items():
         function = getattr(library, name)
@@ -48,12 +48,12 @@ def main():
     def call(command):
         encoded = json.dumps(command).encode()
         source = bytes_array(encoded)
-        result = library.seal_mobile_call(source, len(source))
+        result = library.haze_mobile_call(source, len(source))
         try:
             assert result.data and 0 < result.len <= 256 * 1024
             return json.loads(ctypes.string_at(result.data, result.len))
         finally:
-            library.seal_mobile_free(result)
+            library.haze_mobile_free(result)
             ctypes.memset(source, 0, len(source))
 
     def take(result):
@@ -61,17 +61,17 @@ def main():
             assert result.status == 0 and result.response.data and 0 < result.response.len <= 80
             return ctypes.string_at(result.response.data, result.response.len)
         finally:
-            library.seal_mobile_free(result.response)
+            library.haze_mobile_free(result.response)
 
     def begin():
-        result = library.seal_address_scan_begin()
+        result = library.haze_address_scan_begin()
         assert result.status == 0 and any(result.handle.bytes)
         return result.handle
 
     def verify(handle, payload, address):
         source = bytes_array(address)
         try:
-            return library.seal_vault_verify_address(handle, payload, len(payload), source, len(source))
+            return library.haze_vault_verify_address(handle, payload, len(payload), source, len(source))
         finally:
             ctypes.memset(source, 0, len(source))
 
@@ -84,15 +84,15 @@ def main():
     payload = None
     results = []
     try:
-        draft = library.seal_vault_restore(words, len(words))
+        draft = library.haze_vault_restore(words, len(words))
         assert draft.status == 0
-        occupied = library.seal_address_scan_begin()
+        occupied = library.haze_address_scan_begin()
         assert occupied.status == 4 and not any(occupied.handle.bytes)
-        positions = take(library.seal_vault_challenge(draft.lease))
+        positions = take(library.haze_vault_challenge(draft.lease))
         assert len(positions) == 3
         answers = bytes_array(b"".join(bytes(words[position * 2:position * 2 + 2]) for position in positions))
         try:
-            payload = bytes_array(take(library.seal_vault_confirm(draft.lease, answers, len(answers))))
+            payload = bytes_array(take(library.haze_vault_confirm(draft.lease, answers, len(answers))))
         finally:
             ctypes.memset(answers, 0, len(answers))
         assert len(payload) == 80
@@ -111,20 +111,20 @@ def main():
             handle = begin()
             encoded = case["address"].encode()
             source = bytes_array(encoded)
-            assert library.seal_address_validate_candidate(source, len(source)) == 0
+            assert library.haze_address_validate_candidate(source, len(source)) == 0
             ctypes.memset(source, 0, len(source))
             # An address handle must never acquire spending authority.
             binding = Binding()
             binding.handle = handle
-            assert library.seal_native_begin(binding).status == 2
-            assert library.seal_vault_create().status == 4
+            assert library.haze_native_begin(binding).status == 2
+            assert library.haze_vault_create().status == 4
             result = verify(handle, payload, encoded)
             assert result.status == 0 and result.ownership == {"external":1,"internal":2,"not_owned":3}[expected[case["name"]]]
             assert bytes(result.canonical_address[:result.address_len]) == encoded
             assert not any(result.canonical_address[result.address_len:])
             failed(verify(handle, payload, encoded), 4)
             assert not call({"op":"verifyaddress","handle":bytes(handle.bytes).hex(),"address":case["address"]})["ok"]
-            assert library.seal_native_cancel_handle(handle) == 0
+            assert library.haze_native_cancel_handle(handle) == 0
             ctypes.memset(ctypes.addressof(result), 0, ctypes.sizeof(result))
             results.append({"name":case["name"],"ownership":case["ownership"]})
         address = vectors["cases"][0]["address"].encode()
@@ -133,13 +133,13 @@ def main():
         malformed += [case["address"].encode() for case in unsupported["invalid"] if case["expected_error"] != "address_not_owned"]
         for raw in malformed:
             source = bytes_array(raw)
-            assert library.seal_address_validate_candidate(source, len(source)) == 1
+            assert library.haze_address_validate_candidate(source, len(source)) == 1
             ctypes.memset(source, 0, len(source))
             handle = begin()
             failed(verify(handle, payload, raw), 1)
-            assert library.seal_native_cancel_handle(handle) == 0
+            assert library.haze_native_cancel_handle(handle) == 0
         handle = begin()
-        failed(library.seal_vault_verify_address(handle, None, 80, None, 110), 1)
+        failed(library.haze_vault_verify_address(handle, None, 80, None, 110), 1)
         for count in (79, 81):
             bad_length = bytes_array((bytes(payload) + b"\0")[:count])
             try:
@@ -154,14 +154,14 @@ def main():
         finally:
             ctypes.memset(bad, 0, len(bad))
         stale = begin()
-        assert library.seal_native_cancel_handle(stale) == 0
+        assert library.haze_native_cancel_handle(stale) == 0
         current = begin()
         failed(verify(stale, payload, address), 2)
-        assert library.seal_native_cancel_handle(stale) == 2
+        assert library.haze_native_cancel_handle(stale) == 2
         result = verify(current, payload, address)
         assert result.status == 0 and result.ownership == 1
         ctypes.memset(ctypes.addressof(result), 0, ctypes.sizeof(result))
-        assert library.seal_native_cancel_handle(current) == 0
+        assert library.haze_native_cancel_handle(current) == 0
     finally:
         if payload is not None:
             ctypes.memset(payload, 0, len(payload))

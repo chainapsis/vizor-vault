@@ -74,8 +74,8 @@ impl NativeSigningOperation {
 
 #[derive(Clone, Copy)]
 pub(super) enum NativeDisplayBinding {
-    Ordinary(SealNativeBinding),
-    IndependentBatch(SealNativeBatchBinding),
+    Ordinary(HazeNativeBinding),
+    IndependentBatch(HazeNativeBatchBinding),
 }
 
 impl Zeroize for NativeDisplayBinding {
@@ -89,14 +89,14 @@ impl Zeroize for NativeDisplayBinding {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct SealNativeToken {
+pub struct HazeNativeToken {
     pub bytes: [u8; HANDLE_BYTES],
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct SealNativeBinding {
-    pub handle: SealNativeToken,
+pub struct HazeNativeBinding {
+    pub handle: HazeNativeToken,
     pub request_digest: [u8; 32],
     pub review_hash: [u8; 32],
     pub effect_hash: [u8; 32],
@@ -104,19 +104,19 @@ pub struct SealNativeBinding {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct SealNativeBatchBinding {
-    pub handle: SealNativeToken,
+pub struct HazeNativeBatchBinding {
+    pub handle: HazeNativeToken,
     pub batch_digest: [u8; 32],
     pub review_hash: [u8; 32],
 }
 
-impl Zeroize for SealNativeToken {
+impl Zeroize for HazeNativeToken {
     fn zeroize(&mut self) {
         self.bytes.zeroize();
     }
 }
 
-impl Zeroize for SealNativeBinding {
+impl Zeroize for HazeNativeBinding {
     fn zeroize(&mut self) {
         self.handle.zeroize();
         self.request_digest.zeroize();
@@ -125,7 +125,7 @@ impl Zeroize for SealNativeBinding {
     }
 }
 
-impl Zeroize for SealNativeBatchBinding {
+impl Zeroize for HazeNativeBatchBinding {
     fn zeroize(&mut self) {
         self.handle.zeroize();
         self.batch_digest.zeroize();
@@ -135,7 +135,7 @@ impl Zeroize for SealNativeBatchBinding {
 
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SealNativeStatus {
+pub enum HazeNativeStatus {
     Ok = 0,
     InvalidInput = 1,
     InvalidHandle = 2,
@@ -150,48 +150,48 @@ pub enum SealNativeStatus {
 }
 
 #[repr(C)]
-pub struct SealNativeLeaseResult {
-    pub status: SealNativeStatus,
-    pub lease: SealNativeToken,
+pub struct HazeNativeLeaseResult {
+    pub status: HazeNativeStatus,
+    pub lease: HazeNativeToken,
 }
 
 #[repr(C)]
-pub struct SealNativeFinishResult {
-    pub status: SealNativeStatus,
-    pub response: SealMobileBuffer,
+pub struct HazeNativeFinishResult {
+    pub status: HazeNativeStatus,
+    pub response: HazeMobileBuffer,
 }
 
 #[repr(C)]
-pub struct SealNativeDisplayResult {
-    pub status: SealNativeStatus,
-    pub display: SealMobileBuffer,
+pub struct HazeNativeDisplayResult {
+    pub status: HazeNativeStatus,
+    pub display: HazeMobileBuffer,
 }
 
-impl SealNativeLeaseResult {
-    pub(super) fn failure(status: SealNativeStatus) -> Self {
+impl HazeNativeLeaseResult {
+    pub(super) fn failure(status: HazeNativeStatus) -> Self {
         Self {
             status,
-            lease: SealNativeToken {
+            lease: HazeNativeToken {
                 bytes: [0; HANDLE_BYTES],
             },
         }
     }
 }
 
-impl SealNativeFinishResult {
-    pub(super) fn failure(status: SealNativeStatus) -> Self {
+impl HazeNativeFinishResult {
+    pub(super) fn failure(status: HazeNativeStatus) -> Self {
         Self {
             status,
-            response: SealMobileBuffer::empty(),
+            response: HazeMobileBuffer::empty(),
         }
     }
 }
 
 impl SessionOwner {
-    fn native_expiry(&mut self, now: Instant) -> Result<(), SealNativeStatus> {
+    fn native_expiry(&mut self, now: Instant) -> Result<(), HazeNativeStatus> {
         if self.is_expired(now) {
             self.state = SessionState::Idle;
-            Err(SealNativeStatus::Expired)
+            Err(HazeNativeStatus::Expired)
         } else {
             Ok(())
         }
@@ -199,21 +199,21 @@ impl SessionOwner {
 
     fn begin_native(
         &mut self,
-        binding: SealNativeBinding,
+        binding: HazeNativeBinding,
         now: Instant,
-    ) -> Result<SealNativeToken, SealNativeStatus> {
+    ) -> Result<HazeNativeToken, HazeNativeStatus> {
         self.native_expiry(now)?;
         if matches!(
             self.state,
             SessionState::Authorizing(_) | SessionState::Signing(_)
         ) {
-            return Err(SealNativeStatus::Pending);
+            return Err(HazeNativeStatus::Pending);
         }
         let SessionState::Reviewing(pending) = &self.state else {
-            return Err(SealNativeStatus::InvalidHandle);
+            return Err(HazeNativeStatus::InvalidHandle);
         };
         if pending.handle != binding.handle.bytes {
-            return Err(SealNativeStatus::InvalidHandle);
+            return Err(HazeNativeStatus::InvalidHandle);
         }
         let SessionState::Reviewing(pending) =
             std::mem::replace(&mut self.state, SessionState::Idle)
@@ -248,11 +248,11 @@ impl SessionOwner {
             PendingRequest::IndependentBatch(_) => Err(BeginError::BindingMismatch),
         }
         .map_err(|error| match error {
-            BeginError::BindingMismatch => SealNativeStatus::BindingMismatch,
-            BeginError::EntropyUnavailable => SealNativeStatus::Unavailable,
+            BeginError::BindingMismatch => HazeNativeStatus::BindingMismatch,
+            BeginError::EntropyUnavailable => HazeNativeStatus::Unavailable,
         })
         .map(NativeSigningOperation::Ordinary)?;
-        let lease = SealNativeToken {
+        let lease = HazeNativeToken {
             bytes: *operation.lease_bytes(),
         };
         self.state = SessionState::Authorizing(AuthorizingSession {
@@ -267,21 +267,21 @@ impl SessionOwner {
 
     fn begin_native_independent_batch(
         &mut self,
-        binding: SealNativeBatchBinding,
+        binding: HazeNativeBatchBinding,
         now: Instant,
-    ) -> Result<SealNativeToken, SealNativeStatus> {
+    ) -> Result<HazeNativeToken, HazeNativeStatus> {
         self.native_expiry(now)?;
         if matches!(
             self.state,
             SessionState::Authorizing(_) | SessionState::Signing(_)
         ) {
-            return Err(SealNativeStatus::Pending);
+            return Err(HazeNativeStatus::Pending);
         }
         let SessionState::Reviewing(pending) = &self.state else {
-            return Err(SealNativeStatus::InvalidHandle);
+            return Err(HazeNativeStatus::InvalidHandle);
         };
         if pending.handle != binding.handle.bytes {
-            return Err(SealNativeStatus::InvalidHandle);
+            return Err(HazeNativeStatus::InvalidHandle);
         }
         let SessionState::Reviewing(pending) =
             std::mem::replace(&mut self.state, SessionState::Idle)
@@ -289,7 +289,7 @@ impl SessionOwner {
             unreachable!("review state checked above");
         };
         let PendingRequest::IndependentBatch(request) = pending.request else {
-            return Err(SealNativeStatus::BindingMismatch);
+            return Err(HazeNativeStatus::BindingMismatch);
         };
         let authority = ResponseAuthority {
             profile: SigningProfile::IndependentTransactionBatchV1,
@@ -301,10 +301,10 @@ impl SessionOwner {
             IndependentBatchReviewBinding::from_bytes(binding.batch_digest, binding.review_hash),
         )
         .map_err(|error| match error {
-            BeginError::BindingMismatch => SealNativeStatus::BindingMismatch,
-            BeginError::EntropyUnavailable => SealNativeStatus::Unavailable,
+            BeginError::BindingMismatch => HazeNativeStatus::BindingMismatch,
+            BeginError::EntropyUnavailable => HazeNativeStatus::Unavailable,
         })?;
-        let lease = SealNativeToken {
+        let lease = HazeNativeToken {
             bytes: *operation.lease_bytes(),
         };
         self.state = SessionState::Authorizing(AuthorizingSession {
@@ -317,7 +317,7 @@ impl SessionOwner {
         Ok(lease)
     }
 
-    fn matches_native_lease(&self, lease: SealNativeToken) -> bool {
+    fn matches_native_lease(&self, lease: HazeNativeToken) -> bool {
         match &self.state {
             SessionState::Authorizing(pending) => pending.operation.matches_lease(&lease.bytes),
             SessionState::Signing(pending) => *pending.lease == lease.bytes,
@@ -325,43 +325,43 @@ impl SessionOwner {
         }
     }
 
-    fn native_status(&mut self, lease: SealNativeToken, now: Instant) -> SealNativeStatus {
+    fn native_status(&mut self, lease: HazeNativeToken, now: Instant) -> HazeNativeStatus {
         if let Err(error) = self.native_expiry(now) {
             return error;
         }
         if !self.matches_native_lease(lease) {
-            return SealNativeStatus::InvalidLease;
+            return HazeNativeStatus::InvalidLease;
         }
         if matches!(self.state, SessionState::Signing(_)) {
-            SealNativeStatus::Pending
+            HazeNativeStatus::Pending
         } else {
-            SealNativeStatus::Ok
+            HazeNativeStatus::Ok
         }
     }
 
-    fn abort_native(&mut self, lease: SealNativeToken, now: Instant) -> SealNativeStatus {
+    fn abort_native(&mut self, lease: HazeNativeToken, now: Instant) -> HazeNativeStatus {
         if let Err(error) = self.native_expiry(now) {
             return error;
         }
         let responded = matches!(&self.state, SessionState::Responded(pending) if *pending.lease == lease.bytes);
         if !self.matches_native_lease(lease) && !responded {
-            return SealNativeStatus::InvalidLease;
+            return HazeNativeStatus::InvalidLease;
         }
         self.state = SessionState::Idle;
-        SealNativeStatus::Ok
+        HazeNativeStatus::Ok
     }
 
     fn take_native_operation(
         &mut self,
-        lease: SealNativeToken,
+        lease: HazeNativeToken,
         now: Instant,
-    ) -> Result<NativeSigningOperation, SealNativeStatus> {
+    ) -> Result<NativeSigningOperation, HazeNativeStatus> {
         self.native_expiry(now)?;
         let SessionState::Authorizing(pending) = &self.state else {
-            return Err(SealNativeStatus::InvalidLease);
+            return Err(HazeNativeStatus::InvalidLease);
         };
         if !pending.operation.matches_lease(&lease.bytes) {
-            return Err(SealNativeStatus::InvalidLease);
+            return Err(HazeNativeStatus::InvalidLease);
         }
         let SessionState::Authorizing(pending) =
             std::mem::replace(&mut self.state, SessionState::Idle)
@@ -380,16 +380,16 @@ impl SessionOwner {
 
     fn commit_native_response(
         &mut self,
-        lease: SealNativeToken,
-        response: Result<Zeroizing<Vec<u8>>, SealNativeStatus>,
+        lease: HazeNativeToken,
+        response: Result<Zeroizing<Vec<u8>>, HazeNativeStatus>,
         now: Instant,
-    ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+    ) -> Result<Zeroizing<Vec<u8>>, HazeNativeStatus> {
         self.native_expiry(now)?;
         let SessionState::Signing(pending) = &self.state else {
-            return Err(SealNativeStatus::InvalidLease);
+            return Err(HazeNativeStatus::InvalidLease);
         };
         if *pending.lease != lease.bytes {
-            return Err(SealNativeStatus::InvalidLease);
+            return Err(HazeNativeStatus::InvalidLease);
         }
         let SessionState::Signing(pending) = std::mem::replace(&mut self.state, SessionState::Idle)
         else {
@@ -397,7 +397,7 @@ impl SessionOwner {
         };
         let response = response?;
         if response.is_empty() || response.len() > MAX_OUTPUT_BYTES {
-            return Err(SealNativeStatus::ResponseLimit);
+            return Err(HazeNativeStatus::ResponseLimit);
         }
         self.state = SessionState::Responded(RespondedSession {
             handle: pending.handle,
@@ -413,26 +413,26 @@ impl SessionOwner {
 
     fn begin_response_display(
         &mut self,
-        lease: SealNativeToken,
+        lease: HazeNativeToken,
         response_sha256: &[u8; 32],
         now: Instant,
-    ) -> Result<(Zeroizing<NativeDisplayBinding>, ResponseAuthority), SealNativeStatus> {
+    ) -> Result<(Zeroizing<NativeDisplayBinding>, ResponseAuthority), HazeNativeStatus> {
         self.native_expiry(now)?;
         let SessionState::Responded(pending) = &mut self.state else {
-            return Err(SealNativeStatus::InvalidLease);
+            return Err(HazeNativeStatus::InvalidLease);
         };
         if *pending.lease != lease.bytes {
-            return Err(SealNativeStatus::InvalidLease);
+            return Err(HazeNativeStatus::InvalidLease);
         }
         if pending.render_stage != RenderStage::Ready {
             return Err(if pending.render_stage == RenderStage::Rendering {
-                SealNativeStatus::Pending
+                HazeNativeStatus::Pending
             } else {
-                SealNativeStatus::InvalidLease
+                HazeNativeStatus::InvalidLease
             });
         }
         if *pending.response_sha256 != *response_sha256 {
-            return Err(SealNativeStatus::BindingMismatch);
+            return Err(HazeNativeStatus::BindingMismatch);
         }
         pending.render_stage = RenderStage::Rendering;
         Ok((Zeroizing::new(*pending.binding), pending.authority.clone()))
@@ -440,15 +440,15 @@ impl SessionOwner {
 
     fn commit_response_display(
         &mut self,
-        lease: SealNativeToken,
+        lease: HazeNativeToken,
         now: Instant,
-    ) -> Result<(), SealNativeStatus> {
+    ) -> Result<(), HazeNativeStatus> {
         self.native_expiry(now)?;
         let SessionState::Responded(pending) = &mut self.state else {
-            return Err(SealNativeStatus::InvalidLease);
+            return Err(HazeNativeStatus::InvalidLease);
         };
         if *pending.lease != lease.bytes || pending.render_stage != RenderStage::Rendering {
-            return Err(SealNativeStatus::InvalidLease);
+            return Err(HazeNativeStatus::InvalidLease);
         }
         pending.render_stage = RenderStage::Rendered;
         Ok(())
@@ -457,35 +457,35 @@ impl SessionOwner {
 
 fn render_response_with(
     owner: &Mutex<SessionOwner>,
-    lease: SealNativeToken,
+    lease: HazeNativeToken,
     mut response: Zeroizing<Vec<u8>>,
     render: impl FnOnce(&[u8], &NativeDisplayBinding, ResponseAuthority) -> Result<Vec<u8>, StableError>,
-) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+) -> Result<Zeroizing<Vec<u8>>, HazeNativeStatus> {
     if response.is_empty() || response.len() > MAX_RESPONSE_DISPLAY_INPUT {
-        return Err(SealNativeStatus::ResponseLimit);
+        return Err(HazeNativeStatus::ResponseLimit);
     }
     let mut accepted = false;
     let result = catch_unwind(AssertUnwindSafe(|| {
         let fingerprint = Zeroizing::new(Sha256::digest(response.as_slice()).into());
         let (binding, authority) = owner
             .lock()
-            .map_err(|_| SealNativeStatus::Internal)?
+            .map_err(|_| HazeNativeStatus::Internal)?
             .begin_response_display(lease, &fingerprint, Instant::now())?;
         accepted = true;
         // QR construction never holds the owner lock or a protected seed.
         let output = render(&response, &binding, authority).map(Zeroizing::new);
         response.zeroize();
-        let output = output.map_err(|_| SealNativeStatus::ResponseLimit)?;
+        let output = output.map_err(|_| HazeNativeStatus::ResponseLimit)?;
         if output.is_empty() || output.len() > display::MAX_DISPLAY_BYTES {
-            return Err(SealNativeStatus::ResponseLimit);
+            return Err(HazeNativeStatus::ResponseLimit);
         }
         owner
             .lock()
-            .map_err(|_| SealNativeStatus::Internal)?
+            .map_err(|_| HazeNativeStatus::Internal)?
             .commit_response_display(lease, Instant::now())?;
         Ok(output)
     }))
-    .unwrap_or(Err(SealNativeStatus::Internal));
+    .unwrap_or(Err(HazeNativeStatus::Internal));
     if accepted && result.is_err() {
         let _ = owner
             .lock()
@@ -495,9 +495,9 @@ fn render_response_with(
 }
 
 pub(super) fn render_response_guarded(
-    lease: SealNativeToken,
+    lease: HazeNativeToken,
     response: Zeroizing<Vec<u8>>,
-) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+) -> Result<Zeroizing<Vec<u8>>, HazeNativeStatus> {
     let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
     render_response_with(owner, lease, response, display::signing_response_display)
 }
@@ -510,165 +510,165 @@ pub(super) fn render_response_guarded(
 /// `input` must remain readable for `len` bytes during this call. The native
 /// caller owns and erases the original CBOR after conversion, including errors.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_native_render_response(
-    lease: SealNativeToken,
+pub unsafe extern "C" fn haze_native_render_response(
+    lease: HazeNativeToken,
     input: *const u8,
     len: usize,
-) -> SealNativeDisplayResult {
+) -> HazeNativeDisplayResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
         if input.is_null() || len == 0 {
-            return Err(SealNativeStatus::InvalidInput);
+            return Err(HazeNativeStatus::InvalidInput);
         }
         if len > MAX_RESPONSE_DISPLAY_INPUT {
-            return Err(SealNativeStatus::ResponseLimit);
+            return Err(HazeNativeStatus::ResponseLimit);
         }
         // SAFETY: The native caller supplies a bounded readable borrowed region.
         let response = Zeroizing::new(unsafe { std::slice::from_raw_parts(input, len) }.to_vec());
         render_response_guarded(lease, response)
     }))
-    .unwrap_or(Err(SealNativeStatus::Internal));
+    .unwrap_or(Err(HazeNativeStatus::Internal));
     match result {
-        Ok(mut display) => SealNativeDisplayResult {
-            status: SealNativeStatus::Ok,
+        Ok(mut display) => HazeNativeDisplayResult {
+            status: HazeNativeStatus::Ok,
             display: into_buffer(std::mem::take(&mut *display)),
         },
-        Err(status) => SealNativeDisplayResult {
+        Err(status) => HazeNativeDisplayResult {
             status,
-            display: SealMobileBuffer::empty(),
+            display: HazeMobileBuffer::empty(),
         },
     }
 }
 
-pub(super) fn with_owner<T>(f: impl FnOnce(&mut SessionOwner) -> T) -> Result<T, SealNativeStatus> {
+pub(super) fn with_owner<T>(f: impl FnOnce(&mut SessionOwner) -> T) -> Result<T, HazeNativeStatus> {
     let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
-    let mut owner = owner.lock().map_err(|_| SealNativeStatus::Internal)?;
+    let mut owner = owner.lock().map_err(|_| HazeNativeStatus::Internal)?;
     Ok(f(&mut owner))
 }
 
 /// Exact request-handle cancellation; it never resets a replacement owner.
 #[unsafe(no_mangle)]
-pub extern "C" fn seal_native_cancel_handle(handle: SealNativeToken) -> SealNativeStatus {
+pub extern "C" fn haze_native_cancel_handle(handle: HazeNativeToken) -> HazeNativeStatus {
     catch_unwind(|| {
         with_owner(
             |owner| match owner.cancel_handle(handle.bytes, Instant::now()) {
-                Ok(()) => SealNativeStatus::Ok,
-                Err(StableError::SessionExpired) => SealNativeStatus::Expired,
-                Err(StableError::InvalidHandle) => SealNativeStatus::InvalidHandle,
-                Err(_) => SealNativeStatus::Internal,
+                Ok(()) => HazeNativeStatus::Ok,
+                Err(StableError::SessionExpired) => HazeNativeStatus::Expired,
+                Err(StableError::InvalidHandle) => HazeNativeStatus::InvalidHandle,
+                Err(_) => HazeNativeStatus::Internal,
             },
         )
-        .unwrap_or(SealNativeStatus::Internal)
+        .unwrap_or(HazeNativeStatus::Internal)
     })
-    .unwrap_or(SealNativeStatus::Internal)
+    .unwrap_or(HazeNativeStatus::Internal)
 }
 
 fn finish_authenticated(
     owner: &Mutex<SessionOwner>,
-    lease: SealNativeToken,
+    lease: HazeNativeToken,
     mut authenticated: Zeroizing<Vec<u8>>,
-) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+) -> Result<Zeroizing<Vec<u8>>, HazeNativeStatus> {
     let operation = owner
         .lock()
-        .map_err(|_| SealNativeStatus::Internal)?
+        .map_err(|_| HazeNativeStatus::Internal)?
         .take_native_operation(lease, Instant::now())?;
     // Signing does not hold the owner lock: background/reset can invalidate it.
     let response = haze_core::native_vault::VaultMaterial::from_protected_payload(&authenticated)
-        .map_err(|_| SealNativeStatus::SigningFailed)
+        .map_err(|_| HazeNativeStatus::SigningFailed)
         .and_then(|material| match operation {
             NativeSigningOperation::Ordinary(operation) => material
                 .finish(operation, &lease.bytes)
                 .map(Message::SigningResponse)
-                .map_err(|_| SealNativeStatus::SigningFailed),
+                .map_err(|_| HazeNativeStatus::SigningFailed),
             NativeSigningOperation::IndependentBatch(operation) => material
                 .finish_independent_batch(operation, &lease.bytes)
                 .map(Message::IndependentBatchResponse)
-                .map_err(|_| SealNativeStatus::SigningFailed),
+                .map_err(|_| HazeNativeStatus::SigningFailed),
         });
     authenticated.zeroize();
     let encoded = response.and_then(|response| {
         response
             .encode()
             .map(Zeroizing::new)
-            .map_err(|_| SealNativeStatus::ResponseLimit)
+            .map_err(|_| HazeNativeStatus::ResponseLimit)
     });
     owner
         .lock()
-        .map_err(|_| SealNativeStatus::Internal)?
+        .map_err(|_| HazeNativeStatus::Internal)?
         .commit_native_response(lease, encoded, Instant::now())
 }
 
 pub(super) fn finish_guarded(
-    lease: SealNativeToken,
+    lease: HazeNativeToken,
     authenticated: Zeroizing<Vec<u8>>,
-) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+) -> Result<Zeroizing<Vec<u8>>, HazeNativeStatus> {
     let result = catch_unwind(AssertUnwindSafe(|| {
         let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         finish_authenticated(owner, lease, authenticated)
     }));
     result.unwrap_or_else(|_| {
         let _ = with_owner(|owner| owner.abort_native(lease, Instant::now()));
-        Err(SealNativeStatus::Internal)
+        Err(HazeNativeStatus::Internal)
     })
 }
 
 /// Begins the native operation for the exact review after deliberate approval.
 /// Native callers capture these bindings from the authoritative Rust review.
 #[unsafe(no_mangle)]
-pub extern "C" fn seal_native_begin(binding: SealNativeBinding) -> SealNativeLeaseResult {
+pub extern "C" fn haze_native_begin(binding: HazeNativeBinding) -> HazeNativeLeaseResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
         with_owner(|owner| owner.begin_native(binding, Instant::now()))?
     }));
     match result {
-        Ok(Ok(lease)) => SealNativeLeaseResult {
-            status: SealNativeStatus::Ok,
+        Ok(Ok(lease)) => HazeNativeLeaseResult {
+            status: HazeNativeStatus::Ok,
             lease,
         },
-        Ok(Err(status)) => SealNativeLeaseResult::failure(status),
-        Err(_) => SealNativeLeaseResult::failure(SealNativeStatus::Internal),
+        Ok(Err(status)) => HazeNativeLeaseResult::failure(status),
+        Err(_) => HazeNativeLeaseResult::failure(HazeNativeStatus::Internal),
     }
 }
 
 /// Begins authorization for the exact complete independent transaction batch.
 /// This cannot adopt ordinary or multiple-recipient review state.
 #[unsafe(no_mangle)]
-pub extern "C" fn seal_native_begin_independent_batch(
-    binding: SealNativeBatchBinding,
-) -> SealNativeLeaseResult {
+pub extern "C" fn haze_native_begin_independent_batch(
+    binding: HazeNativeBatchBinding,
+) -> HazeNativeLeaseResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
         with_owner(|owner| owner.begin_native_independent_batch(binding, Instant::now()))?
     }));
     match result {
-        Ok(Ok(lease)) => SealNativeLeaseResult {
-            status: SealNativeStatus::Ok,
+        Ok(Ok(lease)) => HazeNativeLeaseResult {
+            status: HazeNativeStatus::Ok,
             lease,
         },
-        Ok(Err(status)) => SealNativeLeaseResult::failure(status),
-        Err(_) => SealNativeLeaseResult::failure(SealNativeStatus::Internal),
+        Ok(Err(status)) => HazeNativeLeaseResult::failure(status),
+        Err(_) => HazeNativeLeaseResult::failure(HazeNativeStatus::Internal),
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn seal_native_status(lease: SealNativeToken) -> SealNativeStatus {
+pub extern "C" fn haze_native_status(lease: HazeNativeToken) -> HazeNativeStatus {
     catch_unwind(AssertUnwindSafe(|| {
         with_owner(|owner| owner.native_status(lease, Instant::now()))
-            .unwrap_or(SealNativeStatus::Internal)
+            .unwrap_or(HazeNativeStatus::Internal)
     }))
-    .unwrap_or(SealNativeStatus::Internal)
+    .unwrap_or(HazeNativeStatus::Internal)
 }
 
 /// Reasons: 1 = user cancellation, 2 = access denied, 3 = unavailable access.
 /// No success reason exists; only protected retrieval can reach native finish.
 /// Also discards the exact completed response lease without granting reuse.
 #[unsafe(no_mangle)]
-pub extern "C" fn seal_native_abort(lease: SealNativeToken, reason: u32) -> SealNativeStatus {
+pub extern "C" fn haze_native_abort(lease: HazeNativeToken, reason: u32) -> HazeNativeStatus {
     if !(1..=3).contains(&reason) {
-        return SealNativeStatus::InvalidInput;
+        return HazeNativeStatus::InvalidInput;
     }
     catch_unwind(AssertUnwindSafe(|| {
         with_owner(|owner| owner.abort_native(lease, Instant::now()))
-            .unwrap_or(SealNativeStatus::Internal)
+            .unwrap_or(HazeNativeStatus::Internal)
     }))
-    .unwrap_or(SealNativeStatus::Internal)
+    .unwrap_or(HazeNativeStatus::Internal)
 }
 
 /// Consumes the matching native operation using protected-retrieval bytes.
@@ -678,15 +678,15 @@ pub extern "C" fn seal_native_abort(lease: SealNativeToken, reason: u32) -> Seal
 /// `input` must remain readable for `len` bytes during this call. The caller
 /// retains ownership and must clear its plaintext as soon as the call returns.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_native_finish(
-    lease: SealNativeToken,
+pub unsafe extern "C" fn haze_native_finish(
+    lease: HazeNativeToken,
     input: *const u8,
     len: usize,
-) -> SealNativeFinishResult {
+) -> HazeNativeFinishResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
         if input.is_null() || len != AUTHENTICATED_BYTES {
             let _ = with_owner(|owner| owner.abort_native(lease, Instant::now()));
-            return Err(SealNativeStatus::InvalidInput);
+            return Err(HazeNativeStatus::InvalidInput);
         }
         // SAFETY: The native caller supplies a readable borrowed region.
         let borrowed = unsafe { std::slice::from_raw_parts(input, len) };
@@ -694,14 +694,14 @@ pub unsafe extern "C" fn seal_native_finish(
         finish_guarded(lease, authenticated)
     }));
     match result {
-        Ok(Ok(mut response)) => SealNativeFinishResult {
-            status: SealNativeStatus::Ok,
+        Ok(Ok(mut response)) => HazeNativeFinishResult {
+            status: HazeNativeStatus::Ok,
             response: into_buffer(std::mem::take(&mut *response)),
         },
-        Ok(Err(status)) => SealNativeFinishResult::failure(status),
+        Ok(Err(status)) => HazeNativeFinishResult::failure(status),
         Err(_) => {
             let _ = with_owner(|owner| owner.abort_native(lease, Instant::now()));
-            SealNativeFinishResult::failure(SealNativeStatus::Internal)
+            HazeNativeFinishResult::failure(HazeNativeStatus::Internal)
         }
     }
 }
@@ -751,7 +751,7 @@ mod tests {
         .unwrap()
     }
 
-    fn reviewed(owner: &mut SessionOwner, now: Instant) -> SealNativeBinding {
+    fn reviewed(owner: &mut SessionOwner, now: Instant) -> HazeNativeBinding {
         let value = command(
             owner,
             json!({
@@ -768,8 +768,8 @@ mod tests {
                 .try_into()
                 .unwrap()
         };
-        SealNativeBinding {
-            handle: SealNativeToken {
+        HazeNativeBinding {
+            handle: HazeNativeToken {
                 bytes: field("handle"),
             },
             request_digest: field("requestDigest"),
@@ -778,7 +778,7 @@ mod tests {
         }
     }
 
-    fn reviewed_multiple(owner: &mut SessionOwner, now: Instant) -> (SealNativeBinding, Value) {
+    fn reviewed_multiple(owner: &mut SessionOwner, now: Instant) -> (HazeNativeBinding, Value) {
         let Message::AccountExport(account) = Message::decode(include_bytes!(
             "../test-fixtures/multiple-recipient-native-vault/account-export.cbor"
         ))
@@ -826,8 +826,8 @@ mod tests {
                 .unwrap()
         };
         (
-            SealNativeBinding {
-                handle: SealNativeToken {
+            HazeNativeBinding {
+                handle: HazeNativeToken {
                     bytes: field("handle"),
                 },
                 request_digest: field("requestDigest"),
@@ -838,7 +838,7 @@ mod tests {
         )
     }
 
-    fn reviewed_mixed_pool(owner: &mut SessionOwner, now: Instant) -> (SealNativeBinding, Value) {
+    fn reviewed_mixed_pool(owner: &mut SessionOwner, now: Instant) -> (HazeNativeBinding, Value) {
         let Message::AccountExport(account) = Message::decode(include_bytes!(
             "../../../fixtures/native-vault-mixed-pool/account-export.cbor"
         ))
@@ -886,8 +886,8 @@ mod tests {
                 .unwrap()
         };
         (
-            SealNativeBinding {
-                handle: SealNativeToken {
+            HazeNativeBinding {
+                handle: HazeNativeToken {
                     bytes: field("handle"),
                 },
                 request_digest: field("requestDigest"),
@@ -901,7 +901,7 @@ mod tests {
     fn reviewed_independent_batch(
         owner: &mut SessionOwner,
         now: Instant,
-    ) -> (SealNativeBatchBinding, Value) {
+    ) -> (HazeNativeBatchBinding, Value) {
         let Message::AccountExport(account) = Message::decode(include_bytes!(
             "../test-fixtures/independent-batch-native-vault/account-export.cbor"
         ))
@@ -941,8 +941,8 @@ mod tests {
                 .unwrap()
         };
         (
-            SealNativeBatchBinding {
-                handle: SealNativeToken {
+            HazeNativeBatchBinding {
+                handle: HazeNativeToken {
                     bytes: field("handle"),
                 },
                 batch_digest: field("batchDigest"),
@@ -952,7 +952,7 @@ mod tests {
         )
     }
 
-    fn begin(owner: &mut SessionOwner, now: Instant) -> (SealNativeBinding, SealNativeToken) {
+    fn begin(owner: &mut SessionOwner, now: Instant) -> (HazeNativeBinding, HazeNativeToken) {
         let binding = reviewed(owner, now);
         let lease = owner.begin_native(binding, now).unwrap();
         (binding, lease)
@@ -960,8 +960,8 @@ mod tests {
 
     fn responded() -> (
         Arc<Mutex<SessionOwner>>,
-        SealNativeBinding,
-        SealNativeToken,
+        HazeNativeBinding,
+        HazeNativeToken,
         Zeroizing<Vec<u8>>,
     ) {
         let mut owner = SessionOwner::default();
@@ -1038,7 +1038,7 @@ mod tests {
         }
         assert!(matches!(
             render_response_with(&owner, lease, response, display::signing_response_display),
-            Err(SealNativeStatus::InvalidLease)
+            Err(HazeNativeStatus::InvalidLease)
         ));
         let mut current = owner.lock().unwrap();
         assert!(
@@ -1046,11 +1046,11 @@ mod tests {
         );
         assert_eq!(
             current.native_status(lease, Instant::now()),
-            SealNativeStatus::InvalidLease
+            HazeNativeStatus::InvalidLease
         );
         assert_eq!(
             current.abort_native(lease, Instant::now()),
-            SealNativeStatus::Ok
+            HazeNativeStatus::Ok
         );
     }
 
@@ -1084,7 +1084,7 @@ mod tests {
         assert!(!display.is_empty());
         assert_eq!(
             owner.lock().unwrap().abort_native(lease, Instant::now()),
-            SealNativeStatus::Ok
+            HazeNativeStatus::Ok
         );
     }
 
@@ -1185,7 +1185,7 @@ mod tests {
         assert_eq!(display["effectHash"], hex::encode(binding.effect_hash));
         assert_eq!(
             owner.lock().unwrap().native_status(lease, now),
-            SealNativeStatus::InvalidLease
+            HazeNativeStatus::InvalidLease
         );
     }
 
@@ -1223,7 +1223,7 @@ mod tests {
         assert_eq!(display["reviewHash"], hex::encode(binding.review_hash));
         assert_eq!(
             shared.lock().unwrap().native_status(lease, now),
-            SealNativeStatus::InvalidLease
+            HazeNativeStatus::InvalidLease
         );
     }
 
@@ -1232,7 +1232,7 @@ mod tests {
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let (binding, _) = reviewed_independent_batch(&mut owner, now);
-        let ordinary = SealNativeBinding {
+        let ordinary = HazeNativeBinding {
             handle: binding.handle,
             request_digest: binding.batch_digest,
             review_hash: binding.review_hash,
@@ -1240,7 +1240,7 @@ mod tests {
         };
         assert!(matches!(
             owner.begin_native(ordinary, now),
-            Err(SealNativeStatus::BindingMismatch)
+            Err(HazeNativeStatus::BindingMismatch)
         ));
         assert!(matches!(owner.state, SessionState::Idle));
 
@@ -1248,7 +1248,7 @@ mod tests {
         binding.review_hash[0] ^= 1;
         assert!(matches!(
             owner.begin_native_independent_batch(binding, now),
-            Err(SealNativeStatus::BindingMismatch)
+            Err(HazeNativeStatus::BindingMismatch)
         ));
         assert!(matches!(owner.state, SessionState::Idle));
     }
@@ -1390,13 +1390,13 @@ mod tests {
                 response.clone(),
                 display::signing_response_display
             ),
-            Err(SealNativeStatus::InvalidLease)
+            Err(HazeNativeStatus::InvalidLease)
         ));
         let mut changed = response.clone();
         changed[0] ^= 1;
         assert!(matches!(
             render_response_with(&owner, lease, changed, display::signing_response_display),
-            Err(SealNativeStatus::BindingMismatch)
+            Err(HazeNativeStatus::BindingMismatch)
         ));
         for bytes in [vec![], vec![0; MAX_RESPONSE_DISPLAY_INPUT + 1]] {
             assert!(matches!(
@@ -1406,7 +1406,7 @@ mod tests {
                     Zeroizing::new(bytes),
                     display::signing_response_display
                 ),
-                Err(SealNativeStatus::ResponseLimit)
+                Err(HazeNativeStatus::ResponseLimit)
             ));
         }
         assert!(
@@ -1429,7 +1429,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             render_response_with(&owner, lease, response, display::signing_response_display),
-            Err(SealNativeStatus::Pending)
+            Err(HazeNativeStatus::Pending)
         ));
         owner
             .lock()
@@ -1438,7 +1438,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             owner.lock().unwrap().abort_native(lease, Instant::now()),
-            SealNativeStatus::Ok
+            HazeNativeStatus::Ok
         );
     }
 
@@ -1456,7 +1456,7 @@ mod tests {
             assert!(matches!(owner.lock().unwrap().state, SessionState::Idle));
             assert_eq!(
                 owner.lock().unwrap().native_status(lease, Instant::now()),
-                SealNativeStatus::InvalidLease
+                HazeNativeStatus::InvalidLease
             );
         }
     }
@@ -1486,28 +1486,28 @@ mod tests {
             let mut current = owner.lock().unwrap();
             assert_eq!(
                 current.abort_native(lease, Instant::now()),
-                SealNativeStatus::Ok
+                HazeNativeStatus::Ok
             );
             begin(&mut current, Instant::now()).1
         };
         resume.wait();
         assert!(matches!(
             worker.join().unwrap(),
-            Err(SealNativeStatus::InvalidLease)
+            Err(HazeNativeStatus::InvalidLease)
         ));
         assert_eq!(
             owner
                 .lock()
                 .unwrap()
                 .native_status(replacement, Instant::now()),
-            SealNativeStatus::Ok
+            HazeNativeStatus::Ok
         );
         assert_eq!(
             owner
                 .lock()
                 .unwrap()
                 .abort_native(replacement, Instant::now()),
-            SealNativeStatus::Ok
+            HazeNativeStatus::Ok
         );
     }
 
@@ -1523,7 +1523,7 @@ mod tests {
             pending.opened_at = Instant::now() - SESSION_TIMEOUT;
             Ok(output)
         });
-        assert!(matches!(result, Err(SealNativeStatus::Expired)));
+        assert!(matches!(result, Err(HazeNativeStatus::Expired)));
         assert!(matches!(owner.lock().unwrap().state, SessionState::Idle));
     }
 
@@ -1541,7 +1541,7 @@ mod tests {
         let owner = Mutex::new(current);
         assert!(matches!(
             render_response_with(&owner, lease, invalid, display::signing_response_display),
-            Err(SealNativeStatus::ResponseLimit)
+            Err(HazeNativeStatus::ResponseLimit)
         ));
         assert!(matches!(owner.lock().unwrap().state, SessionState::Idle));
     }
@@ -1555,7 +1555,7 @@ mod tests {
         wrong.handle.bytes[0] ^= 1;
         assert!(matches!(
             owner.begin_native(wrong, now),
-            Err(SealNativeStatus::InvalidHandle)
+            Err(HazeNativeStatus::InvalidHandle)
         ));
         assert!(matches!(owner.state, SessionState::Reviewing(_)));
         for field in 0..3 {
@@ -1568,7 +1568,7 @@ mod tests {
             }
             assert!(matches!(
                 owner.begin_native(binding, now),
-                Err(SealNativeStatus::BindingMismatch)
+                Err(HazeNativeStatus::BindingMismatch)
             ));
             assert!(matches!(owner.state, SessionState::Idle));
         }
@@ -1579,10 +1579,10 @@ mod tests {
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let (binding, lease) = begin(&mut owner, now);
-        assert_eq!(owner.native_status(lease, now), SealNativeStatus::Ok);
+        assert_eq!(owner.native_status(lease, now), HazeNativeStatus::Ok);
         assert!(matches!(
             owner.begin_native(binding, now),
-            Err(SealNativeStatus::Pending)
+            Err(HazeNativeStatus::Pending)
         ));
         for op in [
             "begin",
@@ -1616,7 +1616,7 @@ mod tests {
         );
         assert_eq!(
             owner.native_status(lease, now),
-            SealNativeStatus::InvalidLease
+            HazeNativeStatus::InvalidLease
         );
     }
 
@@ -1647,8 +1647,8 @@ mod tests {
             panic!("review");
         };
         let (request_digest, review_hash, effect_hash) = pending.request.binding_bytes();
-        let binding = SealNativeBinding {
-            handle: SealNativeToken {
+        let binding = HazeNativeBinding {
+            handle: HazeNativeToken {
                 bytes: pending.handle,
             },
             request_digest,
@@ -1660,12 +1660,12 @@ mod tests {
             .unwrap();
         assert_eq!(
             owner.native_status(lease, now + SESSION_TIMEOUT),
-            SealNativeStatus::Expired
+            HazeNativeStatus::Expired
         );
         assert!(matches!(owner.state, SessionState::Idle));
         assert!(matches!(
             owner.take_native_operation(lease, now + SESSION_TIMEOUT),
-            Err(SealNativeStatus::InvalidLease)
+            Err(HazeNativeStatus::InvalidLease)
         ));
     }
 
@@ -1674,18 +1674,18 @@ mod tests {
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let (_, old) = begin(&mut owner, now);
-        assert_eq!(owner.abort_native(old, now), SealNativeStatus::Ok);
+        assert_eq!(owner.abort_native(old, now), HazeNativeStatus::Ok);
         let (_, current) = begin(&mut owner, now);
         assert_eq!(
             owner.native_status(old, now),
-            SealNativeStatus::InvalidLease
+            HazeNativeStatus::InvalidLease
         );
-        assert_eq!(owner.abort_native(old, now), SealNativeStatus::InvalidLease);
+        assert_eq!(owner.abort_native(old, now), HazeNativeStatus::InvalidLease);
         assert!(matches!(
             owner.take_native_operation(old, now),
-            Err(SealNativeStatus::InvalidLease)
+            Err(HazeNativeStatus::InvalidLease)
         ));
-        assert_eq!(owner.native_status(current, now), SealNativeStatus::Ok);
+        assert_eq!(owner.native_status(current, now), HazeNativeStatus::Ok);
     }
 
     #[test]
@@ -1695,7 +1695,7 @@ mod tests {
             let mut owner = SessionOwner::default();
             let (binding, lease) = begin(&mut owner, now);
             let operation = owner.take_native_operation(lease, now).unwrap();
-            assert_eq!(owner.native_status(lease, now), SealNativeStatus::Pending);
+            assert_eq!(owner.native_status(lease, now), HazeNativeStatus::Pending);
             let interrupt = if reset {
                 json!({"op":"reset"})
             } else {
@@ -1717,9 +1717,9 @@ mod tests {
                     )),
                     now
                 ),
-                Err(SealNativeStatus::InvalidLease)
+                Err(HazeNativeStatus::InvalidLease)
             ));
-            assert_eq!(owner.native_status(newer, now), SealNativeStatus::Ok);
+            assert_eq!(owner.native_status(newer, now), HazeNativeStatus::Ok);
         }
     }
 
@@ -1730,7 +1730,7 @@ mod tests {
         let (binding, _) = reviewed_multiple(&mut owner, now);
         let lease = owner.begin_native(binding, now).unwrap();
         let operation = owner.take_native_operation(lease, now).unwrap();
-        assert_eq!(owner.native_status(lease, now), SealNativeStatus::Pending);
+        assert_eq!(owner.native_status(lease, now), HazeNativeStatus::Pending);
 
         assert_eq!(
             command(
@@ -1755,9 +1755,9 @@ mod tests {
                 )),
                 now,
             ),
-            Err(SealNativeStatus::InvalidLease)
+            Err(HazeNativeStatus::InvalidLease)
         ));
-        assert_eq!(owner.native_status(newer, now), SealNativeStatus::Ok);
+        assert_eq!(owner.native_status(newer, now), HazeNativeStatus::Ok);
     }
 
     #[test]
@@ -1781,12 +1781,12 @@ mod tests {
                     SessionState::Responded(_)
                 ));
             } else {
-                assert!(matches!(result, Err(SealNativeStatus::SigningFailed)));
+                assert!(matches!(result, Err(HazeNativeStatus::SigningFailed)));
                 assert!(matches!(owner.lock().unwrap().state, SessionState::Idle));
             }
             assert!(matches!(
                 finish_authenticated(&owner, lease, synthetic_payload(true)),
-                Err(SealNativeStatus::InvalidLease)
+                Err(HazeNativeStatus::InvalidLease)
             ));
         }
     }
@@ -1803,20 +1803,20 @@ mod tests {
         wrong.bytes[0] ^= 1;
         assert_eq!(
             owner.abort_native(wrong, now),
-            SealNativeStatus::InvalidLease
+            HazeNativeStatus::InvalidLease
         );
         assert!(matches!(owner.state, SessionState::Responded(_)));
         assert_eq!(
             owner.native_status(lease, now),
-            SealNativeStatus::InvalidLease
+            HazeNativeStatus::InvalidLease
         );
-        assert_eq!(owner.abort_native(lease, now), SealNativeStatus::Ok);
+        assert_eq!(owner.abort_native(lease, now), HazeNativeStatus::Ok);
         let (_, replacement) = begin(&mut owner, now);
         assert_eq!(
             owner.abort_native(lease, now),
-            SealNativeStatus::InvalidLease
+            HazeNativeStatus::InvalidLease
         );
-        assert_eq!(owner.native_status(replacement, now), SealNativeStatus::Ok);
+        assert_eq!(owner.native_status(replacement, now), HazeNativeStatus::Ok);
     }
 
     #[test]
@@ -1845,7 +1845,7 @@ mod tests {
         assert_eq!(
             results
                 .iter()
-                .filter(|result| matches!(result, Err(SealNativeStatus::InvalidLease)))
+                .filter(|result| matches!(result, Err(HazeNativeStatus::InvalidLease)))
                 .count(),
             1
         );
@@ -1862,12 +1862,12 @@ mod tests {
             let response = if timeout {
                 Ok(Zeroizing::new(vec![1]))
             } else {
-                Err(SealNativeStatus::ResponseLimit)
+                Err(HazeNativeStatus::ResponseLimit)
             };
             let expected = if timeout {
-                SealNativeStatus::Expired
+                HazeNativeStatus::Expired
             } else {
-                SealNativeStatus::ResponseLimit
+                HazeNativeStatus::ResponseLimit
             };
             assert!(
                 matches!(owner.commit_native_response(lease, response, completed), Err(error) if error == expected)
@@ -1875,7 +1875,7 @@ mod tests {
             assert!(matches!(owner.state, SessionState::Idle));
             assert_eq!(
                 owner.native_status(lease, completed),
-                SealNativeStatus::InvalidLease
+                HazeNativeStatus::InvalidLease
             );
         }
     }

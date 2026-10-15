@@ -10,22 +10,22 @@ mod vault_api;
 #[cfg(any(target_os = "android", all(test, unix)))]
 mod vault_files;
 pub use address_api::{
-    SealAddressVerificationResult, seal_address_scan_begin, seal_address_validate_candidate,
-    seal_vault_verify_address,
+    HazeAddressVerificationResult, haze_address_scan_begin, haze_address_validate_candidate,
+    haze_vault_verify_address,
 };
 pub use native_api::{
-    SealNativeBatchBinding, SealNativeBinding, SealNativeDisplayResult, SealNativeFinishResult,
-    SealNativeLeaseResult, SealNativeStatus, SealNativeToken, seal_native_abort, seal_native_begin,
-    seal_native_begin_independent_batch, seal_native_cancel_handle, seal_native_finish,
-    seal_native_render_response, seal_native_status,
+    HazeNativeBatchBinding, HazeNativeBinding, HazeNativeDisplayResult, HazeNativeFinishResult,
+    HazeNativeLeaseResult, HazeNativeStatus, HazeNativeToken, haze_native_abort, haze_native_begin,
+    haze_native_begin_independent_batch, haze_native_cancel_handle, haze_native_finish,
+    haze_native_render_response, haze_native_status,
 };
-pub use phrase_api::{SealPhraseBeginResult, seal_phrase_reveal_begin, seal_vault_reveal_phrase};
+pub use phrase_api::{HazePhraseBeginResult, haze_phrase_reveal_begin, haze_vault_reveal_phrase};
 pub use vault_api::{
-    SealVaultScanResult, seal_vault_abort, seal_vault_begin_independent_batch_review_scan,
-    seal_vault_begin_mixed_pool_review_scan, seal_vault_begin_multiple_recipient_review_scan,
-    seal_vault_begin_review_scan, seal_vault_challenge, seal_vault_confirm, seal_vault_create,
-    seal_vault_dictionary, seal_vault_export, seal_vault_restore, seal_vault_validate,
-    seal_vault_words,
+    HazeVaultScanResult, haze_vault_abort, haze_vault_begin_independent_batch_review_scan,
+    haze_vault_begin_mixed_pool_review_scan, haze_vault_begin_multiple_recipient_review_scan,
+    haze_vault_begin_review_scan, haze_vault_challenge, haze_vault_confirm, haze_vault_create,
+    haze_vault_dictionary, haze_vault_export, haze_vault_restore, haze_vault_validate,
+    haze_vault_words,
 };
 
 use std::{
@@ -748,14 +748,14 @@ fn dispatch_bytes(input: &[u8], now: Instant) -> Vec<u8> {
 }
 
 /// An owned response allocated by Rust. Release it exactly once with
-/// [`seal_mobile_free`].
+/// [`haze_mobile_free`].
 #[repr(C)]
-pub struct SealMobileBuffer {
+pub struct HazeMobileBuffer {
     pub data: *mut u8,
     pub len: usize,
 }
 
-impl SealMobileBuffer {
+impl HazeMobileBuffer {
     const fn empty() -> Self {
         Self {
             data: ptr::null_mut(),
@@ -764,12 +764,12 @@ impl SealMobileBuffer {
     }
 }
 
-fn into_buffer(bytes: Vec<u8>) -> SealMobileBuffer {
+fn into_buffer(bytes: Vec<u8>) -> HazeMobileBuffer {
     if bytes.is_empty() || bytes.len() > MAX_OUTPUT_BYTES {
-        return SealMobileBuffer::empty();
+        return HazeMobileBuffer::empty();
     }
     let mut boxed = bytes.into_boxed_slice();
-    let buffer = SealMobileBuffer {
+    let buffer = HazeMobileBuffer {
         data: boxed.as_mut_ptr(),
         len: boxed.len(),
     };
@@ -783,7 +783,7 @@ fn into_buffer(bytes: Vec<u8>) -> SealMobileBuffer {
 ///
 /// The caller must provide a readable `input` region of exactly `len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_mobile_call(input: *const u8, len: usize) -> SealMobileBuffer {
+pub unsafe extern "C" fn haze_mobile_call(input: *const u8, len: usize) -> HazeMobileBuffer {
     let result = catch_unwind(AssertUnwindSafe(|| {
         if len > MAX_INPUT_BYTES {
             return error_json(StableError::InputTooLarge);
@@ -805,7 +805,7 @@ pub unsafe extern "C" fn seal_mobile_call(input: *const u8, len: usize) -> SealM
 /// `buffer` must be an allocation returned by this library that has not
 /// previously been freed or modified.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn seal_mobile_free(buffer: SealMobileBuffer) {
+pub unsafe extern "C" fn haze_mobile_free(buffer: HazeMobileBuffer) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         if buffer.data.is_null() || buffer.len == 0 || buffer.len > MAX_OUTPUT_BYTES {
             return;
@@ -830,43 +830,43 @@ mod android {
     pub(super) fn fixed_bytes<const N: usize>(
         env: &JNIEnv<'_>,
         array: &JByteArray<'_>,
-    ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+    ) -> Result<Zeroizing<Vec<u8>>, HazeNativeStatus> {
         if env
             .get_array_length(array)
-            .map_err(|_| SealNativeStatus::InvalidInput)? as usize
+            .map_err(|_| HazeNativeStatus::InvalidInput)? as usize
             != N
         {
-            return Err(SealNativeStatus::InvalidInput);
+            return Err(HazeNativeStatus::InvalidInput);
         }
         env.convert_byte_array(array)
             .map(Zeroizing::new)
-            .map_err(|_| SealNativeStatus::InvalidInput)
+            .map_err(|_| HazeNativeStatus::InvalidInput)
     }
 
     pub(super) fn native_token(
         env: &JNIEnv<'_>,
         array: &JByteArray<'_>,
-    ) -> Result<SealNativeToken, SealNativeStatus> {
+    ) -> Result<HazeNativeToken, HazeNativeStatus> {
         let bytes = fixed_bytes::<HANDLE_BYTES>(env, array)?;
-        Ok(SealNativeToken {
+        Ok(HazeNativeToken {
             bytes: bytes
                 .as_slice()
                 .try_into()
-                .map_err(|_| SealNativeStatus::InvalidInput)?,
+                .map_err(|_| HazeNativeStatus::InvalidInput)?,
         })
     }
 
     pub(super) fn native_packet(
         env: &JNIEnv<'_>,
-        status: SealNativeStatus,
+        status: HazeNativeStatus,
         payload: &[u8],
-    ) -> Result<jbyteArray, SealNativeStatus> {
+    ) -> Result<jbyteArray, HazeNativeStatus> {
         let mut packet = Zeroizing::new(Vec::with_capacity(4 + payload.len()));
         packet.extend_from_slice(&(status as u32).to_be_bytes());
         packet.extend_from_slice(payload);
         env.byte_array_from_slice(&packet)
             .map(|array| array.into_raw())
-            .map_err(|_| SealNativeStatus::Internal)
+            .map_err(|_| HazeNativeStatus::Internal)
     }
 
     #[unsafe(no_mangle)]
@@ -880,10 +880,10 @@ mod android {
             let chunk = |offset| {
                 bytes[offset..offset + 32]
                     .try_into()
-                    .map_err(|_| SealNativeStatus::InvalidInput)
+                    .map_err(|_| HazeNativeStatus::InvalidInput)
             };
-            Ok::<_, SealNativeStatus>(seal_native_begin(SealNativeBinding {
-                handle: SealNativeToken { bytes: chunk(0)? },
+            Ok::<_, HazeNativeStatus>(haze_native_begin(HazeNativeBinding {
+                handle: HazeNativeToken { bytes: chunk(0)? },
                 request_digest: chunk(32)?,
                 review_hash: chunk(64)?,
                 effect_hash: chunk(96)?,
@@ -891,18 +891,18 @@ mod android {
         }));
         let result = match result {
             Ok(Ok(result)) => result,
-            Ok(Err(status)) => SealNativeLeaseResult {
+            Ok(Err(status)) => HazeNativeLeaseResult {
                 status,
-                lease: SealNativeToken { bytes: [0; 32] },
+                lease: HazeNativeToken { bytes: [0; 32] },
             },
-            Err(_) => SealNativeLeaseResult {
-                status: SealNativeStatus::Internal,
-                lease: SealNativeToken { bytes: [0; 32] },
+            Err(_) => HazeNativeLeaseResult {
+                status: HazeNativeStatus::Internal,
+                lease: HazeNativeToken { bytes: [0; 32] },
             },
         };
         native_packet(&env, result.status, &result.lease.bytes).unwrap_or_else(|_| {
-            if result.status == SealNativeStatus::Ok {
-                let _ = seal_native_abort(result.lease, 3);
+            if result.status == HazeNativeStatus::Ok {
+                let _ = haze_native_abort(result.lease, 3);
             }
             ptr::null_mut()
         })
@@ -921,11 +921,11 @@ mod android {
             let chunk = |offset| {
                 bytes[offset..offset + 32]
                     .try_into()
-                    .map_err(|_| SealNativeStatus::InvalidInput)
+                    .map_err(|_| HazeNativeStatus::InvalidInput)
             };
-            Ok::<_, SealNativeStatus>(seal_native_begin_independent_batch(
-                SealNativeBatchBinding {
-                    handle: SealNativeToken { bytes: chunk(0)? },
+            Ok::<_, HazeNativeStatus>(haze_native_begin_independent_batch(
+                HazeNativeBatchBinding {
+                    handle: HazeNativeToken { bytes: chunk(0)? },
                     batch_digest: chunk(32)?,
                     review_hash: chunk(64)?,
                 },
@@ -933,12 +933,12 @@ mod android {
         }));
         let result = match result {
             Ok(Ok(result)) => result,
-            Ok(Err(status)) => SealNativeLeaseResult::failure(status),
-            Err(_) => SealNativeLeaseResult::failure(SealNativeStatus::Internal),
+            Ok(Err(status)) => HazeNativeLeaseResult::failure(status),
+            Err(_) => HazeNativeLeaseResult::failure(HazeNativeStatus::Internal),
         };
         native_packet(&env, result.status, &result.lease.bytes).unwrap_or_else(|_| {
-            if result.status == SealNativeStatus::Ok {
-                let _ = seal_native_abort(result.lease, 3);
+            if result.status == HazeNativeStatus::Ok {
+                let _ = haze_native_abort(result.lease, 3);
             }
             ptr::null_mut()
         })
@@ -952,10 +952,10 @@ mod android {
     ) -> jint {
         catch_unwind(AssertUnwindSafe(|| {
             native_token(&env, &lease)
-                .map(|lease| seal_native_status(lease))
+                .map(|lease| haze_native_status(lease))
                 .unwrap_or_else(|status| status)
         }))
-        .unwrap_or(SealNativeStatus::Internal) as jint
+        .unwrap_or(HazeNativeStatus::Internal) as jint
     }
 
     #[unsafe(no_mangle)]
@@ -967,10 +967,10 @@ mod android {
     ) -> jint {
         catch_unwind(AssertUnwindSafe(|| {
             native_token(&env, &lease)
-                .map(|lease| seal_native_abort(lease, reason as u32))
+                .map(|lease| haze_native_abort(lease, reason as u32))
                 .unwrap_or_else(|status| status)
         }))
-        .unwrap_or(SealNativeStatus::Internal) as jint
+        .unwrap_or(HazeNativeStatus::Internal) as jint
     }
 
     #[unsafe(no_mangle)]
@@ -986,25 +986,25 @@ mod android {
             accepted_lease = Some(lease);
             let length = env
                 .get_array_length(&authenticated)
-                .map_err(|_| SealNativeStatus::InvalidInput)? as usize;
+                .map_err(|_| HazeNativeStatus::InvalidInput)? as usize;
             if length != haze_core::native_vault::PAYLOAD_BYTES {
-                return Err(SealNativeStatus::InvalidInput);
+                return Err(HazeNativeStatus::InvalidInput);
             }
             let bytes = Zeroizing::new(
                 env.convert_byte_array(&authenticated)
-                    .map_err(|_| SealNativeStatus::InvalidInput)?,
+                    .map_err(|_| HazeNativeStatus::InvalidInput)?,
             );
             native_api::finish_guarded(lease, bytes)
         }));
         if !matches!(result, Ok(Ok(_)))
             && let Some(lease) = accepted_lease
         {
-            let _ = seal_native_abort(lease, 3);
+            let _ = haze_native_abort(lease, 3);
         }
         match result {
-            Ok(Ok(response)) => native_packet(&env, SealNativeStatus::Ok, &response),
+            Ok(Ok(response)) => native_packet(&env, HazeNativeStatus::Ok, &response),
             Ok(Err(status)) => native_packet(&env, status, &[]),
-            Err(_) => native_packet(&env, SealNativeStatus::Internal, &[]),
+            Err(_) => native_packet(&env, HazeNativeStatus::Internal, &[]),
         }
         .unwrap_or(ptr::null_mut())
     }
@@ -1021,28 +1021,28 @@ mod android {
             let lease = native_token(&env, &lease)?;
             let length = env
                 .get_array_length(&response)
-                .map_err(|_| SealNativeStatus::InvalidInput)? as usize;
+                .map_err(|_| HazeNativeStatus::InvalidInput)? as usize;
             if length == 0 || length > native_api::MAX_RESPONSE_DISPLAY_INPUT {
-                return Err(SealNativeStatus::ResponseLimit);
+                return Err(HazeNativeStatus::ResponseLimit);
             }
             let bytes = Zeroizing::new(
                 env.convert_byte_array(&response)
-                    .map_err(|_| SealNativeStatus::InvalidInput)?,
+                    .map_err(|_| HazeNativeStatus::InvalidInput)?,
             );
             let display = native_api::render_response_guarded(lease, bytes)?;
             completed_lease = Some(lease);
             Ok(display)
         }));
         let packet = match result {
-            Ok(Ok(display)) => native_packet(&env, SealNativeStatus::Ok, &display),
+            Ok(Ok(display)) => native_packet(&env, HazeNativeStatus::Ok, &display),
             Ok(Err(status)) => native_packet(&env, status, &[]),
-            Err(_) => native_packet(&env, SealNativeStatus::Internal, &[]),
+            Err(_) => native_packet(&env, HazeNativeStatus::Internal, &[]),
         };
         packet.unwrap_or_else(|_| {
             // Only successful rendering consumed presentation. Pre-admission
             // errors must never abort another Ready/Rendered response owner.
             if let Some(lease) = completed_lease {
-                let _ = seal_native_abort(lease, 3);
+                let _ = haze_native_abort(lease, 3);
             }
             ptr::null_mut()
         })
@@ -1789,7 +1789,7 @@ mod tests {
         // SAFETY: Test inputs remain readable for the duration of each call,
         // and every returned allocation is copied then freed exactly once.
         unsafe {
-            let reset_buffer = seal_mobile_call(reset.as_ptr(), reset.len());
+            let reset_buffer = haze_mobile_call(reset.as_ptr(), reset.len());
             assert!(!reset_buffer.data.is_null());
             assert!(reset_buffer.len <= MAX_OUTPUT_BYTES);
             let reset_json =
@@ -1798,45 +1798,45 @@ mod tests {
                 serde_json::from_slice::<Value>(&reset_json).unwrap(),
                 json!({"ok": true})
             );
-            seal_mobile_free(reset_buffer);
+            haze_mobile_free(reset_buffer);
 
-            let invalid = seal_mobile_call(ptr::null(), 0);
+            let invalid = haze_mobile_call(ptr::null(), 0);
             let invalid_json = std::slice::from_raw_parts(invalid.data, invalid.len).to_vec();
             assert_eq!(
                 serde_json::from_slice::<Value>(&invalid_json).unwrap(),
                 json!({"ok": false, "error": "invalid_input"})
             );
-            seal_mobile_free(invalid);
+            haze_mobile_free(invalid);
 
-            let oversized = seal_mobile_call(reset.as_ptr(), MAX_INPUT_BYTES + 1);
+            let oversized = haze_mobile_call(reset.as_ptr(), MAX_INPUT_BYTES + 1);
             let oversized_json = std::slice::from_raw_parts(oversized.data, oversized.len).to_vec();
             assert_eq!(
                 serde_json::from_slice::<Value>(&oversized_json).unwrap(),
                 json!({"ok": false, "error": "input_too_large"})
             );
-            seal_mobile_free(oversized);
+            haze_mobile_free(oversized);
         }
     }
 
     #[test]
     fn public_header_keeps_json_and_fixed_native_operations_separate() {
-        let header = include_str!("../include/seal_mobile.h");
+        let header = include_str!("../include/haze_mobile.h");
         for symbol in [
-            "seal_mobile_call",
-            "seal_mobile_free",
-            "seal_native_begin",
-            "seal_native_status",
-            "seal_native_abort",
-            "seal_native_finish",
+            "haze_mobile_call",
+            "haze_mobile_free",
+            "haze_native_begin",
+            "haze_native_status",
+            "haze_native_abort",
+            "haze_native_finish",
         ] {
             assert!(header.contains(symbol));
         }
         for forbidden in [
-            "seal_mobile_sign",
-            "seal_mobile_authorize",
-            "seal_native_authorize",
-            "seal_mobile_recover",
-            "seal_mobile_seed",
+            "haze_mobile_sign",
+            "haze_mobile_authorize",
+            "haze_native_authorize",
+            "haze_mobile_recover",
+            "haze_mobile_seed",
         ] {
             assert!(!header.to_ascii_lowercase().contains(forbidden));
         }

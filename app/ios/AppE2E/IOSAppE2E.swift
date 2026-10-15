@@ -437,33 +437,35 @@ enum IOSAppE2E {
 }
 
 private struct IOSAppE2ESessions: IOSVaultNativeSessions {
-  func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult { seal_native_begin(binding) }
-  func beginIndependentBatch(_ binding: SealNativeBatchBinding) -> SealNativeLeaseResult {
-    seal_native_begin_independent_batch(binding)
+  func begin(_ binding: HazeNativeBinding) -> HazeNativeLeaseResult { haze_native_begin(binding) }
+  func beginIndependentBatch(_ binding: HazeNativeBatchBinding) -> HazeNativeLeaseResult {
+    haze_native_begin_independent_batch(binding)
   }
-  func finish(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
-    seal_native_finish(lease, protected.baseAddress, protected.count)
+  func finish(_ lease: HazeNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> HazeNativeFinishResult {
+    haze_native_finish(lease, protected.baseAddress, protected.count)
   }
-  func renderResponse(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
+  func renderResponse(_ lease: HazeNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> HazeNativeDisplayResult {
     IOSAppE2E.recordSigningResponse(response)
-    return seal_native_render_response(lease, response.baseAddress, response.count)
+    return haze_native_render_response(lease, response.baseAddress, response.count)
   }
-  func beginPhrase() -> SealPhraseBeginResult { seal_phrase_reveal_begin() }
-  func beginReviewScan(_ profile: IOSVaultReviewProfile, _ protected: UnsafeBufferPointer<UInt8>) -> SealVaultScanResult {
+  func beginPhrase() -> HazePhraseBeginResult { haze_phrase_reveal_begin() }
+  func beginReviewScan(_ profile: IOSVaultReviewProfile, _ protected: UnsafeBufferPointer<UInt8>) -> HazeVaultScanResult {
     switch profile {
-    case .ordinary: return seal_vault_begin_review_scan(protected.baseAddress, protected.count)
+    case .ordinary: return haze_vault_begin_review_scan(protected.baseAddress, protected.count)
     case .multipleRecipientV1:
-      return seal_vault_begin_multiple_recipient_review_scan(protected.baseAddress, protected.count)
+      return haze_vault_begin_multiple_recipient_review_scan(protected.baseAddress, protected.count)
+    case .mixedPoolV1:
+      return haze_vault_begin_mixed_pool_review_scan(protected.baseAddress, protected.count)
     case .independentTransactionBatchV1:
-      return seal_vault_begin_independent_batch_review_scan(protected.baseAddress, protected.count)
+      return haze_vault_begin_independent_batch_review_scan(protected.baseAddress, protected.count)
     }
   }
-  func revealPhrase(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
-    seal_vault_reveal_phrase(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
+  func revealPhrase(_ handle: HazeNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
+    haze_vault_reveal_phrase(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
   }
-  func abortDraft(_ token: SealNativeToken) -> UInt32 { seal_vault_abort(token) }
-  func abortSigning(_ lease: SealNativeToken) -> UInt32 { seal_native_abort(lease, 1) }
-  func cancelHandle(_ handle: SealNativeToken) -> UInt32 { seal_native_cancel_handle(handle) }
+  func abortDraft(_ token: HazeNativeToken) -> UInt32 { haze_vault_abort(token) }
+  func abortSigning(_ lease: HazeNativeToken) -> UInt32 { haze_native_abort(lease, 1) }
+  func cancelHandle(_ handle: HazeNativeToken) -> UInt32 { haze_native_cancel_handle(handle) }
   func reset() -> Bool { IOSNativeOwner.reset() }
 }
 
@@ -646,6 +648,8 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
           fixture = "independent-batch-request-frames"
         } else if ProcessInfo.processInfo.arguments.contains("--seal-multiple-recipient-e2e") {
           fixture = "multiple-recipient-request-frames"
+        } else if ProcessInfo.processInfo.arguments.contains("--seal-mixed-pool-e2e") {
+          fixture = "mixed-pool-request-frames"
         } else {
           fixture = "request-frames"
         }

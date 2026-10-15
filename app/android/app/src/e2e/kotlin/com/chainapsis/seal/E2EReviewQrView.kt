@@ -89,16 +89,20 @@ internal class E2EReviewQrView(
     private val capture = if (admission.purpose == CameraPurpose.REQUEST_REVIEW) captures.begin(admission.handle) else -1
     private val addressInput = if (admission.purpose == CameraPurpose.RECEIVE_ADDRESS)
         activity.addressCaptures.begin(activity, admission.handle) else null
+    private val requestAsset = run {
+        val independentBatch = activity.intent.getBooleanExtra("sealIndependentBatch", false)
+        val multipleRecipient = activity.intent.getBooleanExtra("sealMultipleRecipient", false)
+        val mixedPool = activity.intent.getBooleanExtra("sealMixedPool", false)
+        check(listOf(independentBatch, multipleRecipient, mixedPool).count { it } <= 1)
+        when {
+            independentBatch -> "independent-batch-native-vault/request-frames.json"
+            multipleRecipient -> "multiple-recipient-native-vault/request-frames.json"
+            mixedPool -> "native-vault-mixed-pool/request-frames.json"
+            else -> "native-vault/request-frames.json"
+        }
+    }
     private val frames: List<String> = if (addressInput != null) emptyList() else
-        activity.twoAppRequestFrames?.toList() ?: activity.assets.open(
-            when {
-                activity.intent.getBooleanExtra("sealIndependentBatch", false) ->
-                    "independent-batch-native-vault/request-frames.json"
-                activity.intent.getBooleanExtra("sealMultipleRecipient", false) ->
-                    "multiple-recipient-native-vault/request-frames.json"
-                else -> "native-vault/request-frames.json"
-            }
-        ).use {
+        activity.twoAppRequestFrames?.toList() ?: activity.assets.open(requestAsset).use {
             val bytes = it.readBytes()
             check(bytes.size in 1..96 * 1024)
             val array = JSONObject(bytes.toString(Charsets.UTF_8)).getJSONArray("frames")

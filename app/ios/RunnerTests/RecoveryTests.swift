@@ -52,11 +52,11 @@ final class NativeRecoveryTestUI {
 
 private final class ManualRecoveryCommitter: IOSRecoveryCommitter {
   var accept = true
-  var token: SealNativeToken?
+  var token: HazeNativeToken?
   var submitted: ((Result<Void, IOSVaultFailure>) -> Void)?
   var cleanup: ((Result<Void, IOSVaultFailure>) -> Void)?
   var cancels = 0
-  func protectRecovery(token: SealNativeToken, answers: UnsafeRawBufferPointer, deadline: TimeInterval,
+  func protectRecovery(token: HazeNativeToken, answers: UnsafeRawBufferPointer, deadline: TimeInterval,
                        completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool {
     if !accept { completion(.failure(.busy)); return false }
     XCTAssertEqual(answers.count, 6)
@@ -66,7 +66,7 @@ private final class ManualRecoveryCommitter: IOSRecoveryCommitter {
   }
   func cancelRecovery(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     cancels += 1
-    if let token { XCTAssertEqual(seal_vault_abort(token), 0); self.token = nil }
+    if let token { XCTAssertEqual(haze_vault_abort(token), 0); self.token = nil }
     cleanup = completion
   }
 }
@@ -79,16 +79,16 @@ private final class RecoveryFaultNative: IOSRecoveryNative {
   var zeroRestoreToken = false
   var aborts = 0
   var resets = 0
-  func dictionary() -> SealNativeFinishResult { direct.dictionary() }
-  func create() -> SealNativeLeaseResult { direct.create() }
-  func restore(_ bytes: UnsafeRawBufferPointer) -> SealNativeLeaseResult {
-    zeroRestoreToken ? SealNativeLeaseResult(status: 0, lease: SealNativeToken()) : direct.restore(bytes)
+  func dictionary() -> HazeNativeFinishResult { direct.dictionary() }
+  func create() -> HazeNativeLeaseResult { direct.create() }
+  func restore(_ bytes: UnsafeRawBufferPointer) -> HazeNativeLeaseResult {
+    zeroRestoreToken ? HazeNativeLeaseResult(status: 0, lease: HazeNativeToken()) : direct.restore(bytes)
   }
-  func words(_ token: SealNativeToken) -> SealNativeFinishResult {
-    failWords ? SealNativeFinishResult(status: 9, response: SealMobileBuffer(data: nil, len: 0)) : direct.words(token)
+  func words(_ token: HazeNativeToken) -> HazeNativeFinishResult {
+    failWords ? HazeNativeFinishResult(status: 9, response: HazeMobileBuffer(data: nil, len: 0)) : direct.words(token)
   }
-  func challenge(_ token: SealNativeToken) -> SealNativeFinishResult { direct.challenge(token) }
-  func abort(_ token: SealNativeToken) -> UInt32 { aborts += 1; return abortStatus ?? direct.abort(token) }
+  func challenge(_ token: HazeNativeToken) -> HazeNativeFinishResult { direct.challenge(token) }
+  func abort(_ token: HazeNativeToken) -> UInt32 { aborts += 1; return abortStatus ?? direct.abort(token) }
   func reset() -> Bool { resets += 1; return resetSucceeds && direct.reset() }
 }
 
@@ -238,8 +238,8 @@ final class RecoveryTests: XCTestCase {
     try restoreWords(session)
     try confirmWords(session)
     XCTAssertTrue(try session.commit { token, answers in
-      let result = seal_vault_confirm(token, answers.baseAddress?.assumingMemoryBound(to: UInt8.self), answers.count)
-      defer { seal_mobile_free(result.response) }
+      let result = haze_vault_confirm(token, answers.baseAddress?.assumingMemoryBound(to: UInt8.self), answers.count)
+      defer { haze_mobile_free(result.response) }
       XCTAssertEqual(result.status, 0)
       XCTAssertEqual(result.response.len, 80)
       return result.status == 0

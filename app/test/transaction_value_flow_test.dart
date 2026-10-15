@@ -438,11 +438,11 @@ Map<String, dynamic> _readFixture(String path) =>
 
 TransactionReview _canonicalMultipleRecipientReview() {
   final review = _readFixture(
-    '../crates/seal-mobile/test-fixtures/'
+    '../crates/haze-mobile/test-fixtures/'
     'multiple-recipient-native-vault/review.json',
   );
   final manifest = _readFixture(
-    '../crates/seal-mobile/test-fixtures/'
+    '../crates/haze-mobile/test-fixtures/'
     'multiple-recipient-native-vault/manifest.json',
   );
   final bindings = manifest['bindings'] as Map<String, dynamic>;
@@ -459,11 +459,11 @@ TransactionReview _canonicalMultipleRecipientReview() {
 
 IndependentBatchReview _canonicalIndependentBatchReview() {
   final review = _readFixture(
-    '../crates/seal-mobile/test-fixtures/'
+    '../crates/haze-mobile/test-fixtures/'
     'independent-batch-native-vault/review.json',
   );
   final manifest = _readFixture(
-    '../crates/seal-mobile/test-fixtures/'
+    '../crates/haze-mobile/test-fixtures/'
     'independent-batch-native-vault/manifest.json',
   );
   return IndependentBatchReview.fromNative({

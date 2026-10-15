@@ -130,6 +130,8 @@ class E2EMainActivity : MainActivity() {
             override fun beginReviewScan(payload: ByteArray) = NativeBridge.vaultBeginReviewScan(payload)
             override fun beginMultipleRecipientReviewScan(payload: ByteArray) =
                 NativeBridge.vaultBeginMultipleRecipientReviewScan(payload)
+            override fun beginMixedPoolReviewScan(payload: ByteArray) =
+                NativeBridge.vaultBeginMixedPoolReviewScan(payload)
             override fun beginIndependentBatchReviewScan(payload: ByteArray) =
                 NativeBridge.vaultBeginIndependentBatchReviewScan(payload)
             override fun validateAddressCandidate(address: ByteArray) = NativeBridge.validateAddressCandidate(address)

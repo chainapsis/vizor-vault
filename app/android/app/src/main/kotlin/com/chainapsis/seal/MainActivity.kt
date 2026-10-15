@@ -436,6 +436,18 @@ open class MainActivity : FlutterActivity() {
                             else -> startReviewScan(id, result, VaultReviewProfile.MULTIPLE_RECIPIENT_V1)
                         }
                     }
+                    "startVaultMixedPoolReviewScan" -> {
+                        val id = VaultReviewScanRequest.parse(call.arguments)
+                        when {
+                            id == null -> result.error("invalid_argument", "Invalid mixed-pool review scan.", null)
+                            !isForeground -> result.error("vault_inactive", "Review scan is unavailable now.", null)
+                            custodyFault -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
+                            custodyBusy || cameraAdmissions.hasOwner -> result.error("vault_busy", "Review scan is unavailable now.", null)
+                            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ->
+                                result.error("vault_camera_permission", "Camera permission is required.", null)
+                            else -> startReviewScan(id, result, VaultReviewProfile.MIXED_POOL_V1)
+                        }
+                    }
                     "startVaultIndependentTransactionBatchReviewScan" -> {
                         val id = VaultReviewScanRequest.parse(call.arguments)
                         when {
@@ -451,6 +463,21 @@ open class MainActivity : FlutterActivity() {
                     "approveVaultReview" -> {
                         val approval = reviewScans.parseTransactionApproval(call.arguments)
                         if (approval == null) result.error("invalid_argument", "Invalid review approval.", null)
+                        else reviewScans.approve(approval) { completion ->
+                            completion.fold({ display ->
+                                result.success(mapOf("version" to 1, "id" to approval.id, "display" to display))
+                            }, { failure ->
+                                val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
+                                result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Signing did not complete. Scan a new request.", null)
+                            })
+                        }
+                    }
+                    "approveVaultMixedPoolReview" -> {
+                        val approval = VaultReviewApproval.parse(
+                            call.arguments,
+                            VaultReviewProfile.MIXED_POOL_V1,
+                        )
+                        if (approval == null) result.error("invalid_argument", "Invalid mixed-pool review approval.", null)
                         else reviewScans.approve(approval) { completion ->
                             completion.fold({ display ->
                                 result.success(mapOf("version" to 1, "id" to approval.id, "display" to display))

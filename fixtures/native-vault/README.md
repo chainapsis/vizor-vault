@@ -6,7 +6,7 @@ The host generates a real proved PCZT, signatures and a finalized transaction. `
 
 ```bash
 cargo run --locked -p haze-test-host -- vault-fixture artifacts/native-vault-regenerated
-cargo build --locked -p seal-mobile
+cargo build --locked -p haze-mobile
 python3 scripts/check-mobile-abi.py
 cargo run --locked -p haze-test-host -- verify-vault-response artifacts/mobile-response.cbor
 ```

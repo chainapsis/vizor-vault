@@ -26,7 +26,7 @@ TEST_PACKAGE = PACKAGE + ".test"
 TEST_ID = "AppFlowUITests/testNativeRecoveryAccountSigningAndReceiveAddressOwnership()"
 PROFILES = {
     "multiple_recipient_v1": {
-        "fixture": ROOT / "crates/seal-mobile/test-fixtures/multiple-recipient-native-vault",
+        "fixture": ROOT / "crates/haze-mobile/test-fixtures/multiple-recipient-native-vault",
         "request_asset": "multiple-recipient-native-vault/request-frames.json",
         "ios_request_name": "multiple-recipient-request-frames.json",
         "android_response": "flutterMultipleRecipientResponseHex",
@@ -34,9 +34,10 @@ PROFILES = {
         "verifier": "verify_native_vault_multiple_recipient_response",
         "transport_verifier": "verify-response-transport",
         "scope": {"transactions": 1, "recipients": 4},
+        "manifest_constraints": {"recipient_count": 4},
     },
     "independent_transaction_batch_v1": {
-        "fixture": ROOT / "crates/seal-mobile/test-fixtures/independent-batch-native-vault",
+        "fixture": ROOT / "crates/haze-mobile/test-fixtures/independent-batch-native-vault",
         "request_asset": "independent-batch-native-vault/request-frames.json",
         "ios_request_name": "independent-batch-request-frames.json",
         "android_response": "flutterIndependentBatchResponseHex",
@@ -44,6 +45,18 @@ PROFILES = {
         "verifier": "verify_native_vault_independent_batch_response",
         "transport_verifier": "verify-independent-response-transport",
         "scope": {"transactions": 3, "recipientsPerTransaction": 1},
+        "manifest_constraints": {"item_count": 3},
+    },
+    "mixed_pool_v1": {
+        "fixture": ROOT / "fixtures/native-vault-mixed-pool",
+        "request_asset": "native-vault-mixed-pool/request-frames.json",
+        "ios_request_name": "mixed-pool-request-frames.json",
+        "android_response": "flutterMixedPoolResponseHex",
+        "attachment_prefix": "mixed-pool",
+        "verifier": "verify_native_vault_mixed_pool_response",
+        "transport_verifier": "verify-response-transport",
+        "scope": {"transactions": 1, "recipients": 1, "inputPools": ["orchard", "ironwood"]},
+        "manifest_constraints": {"schema": "seal-mobile-mixed-pool-native-vault-fixture-v1"},
     },
 }
 
@@ -298,9 +311,8 @@ class ExpandedOneAppRun:
                 fixture_manifest.get("synthetic_seed_public") is not True or \
                 fixture_manifest.get("profile") != self.profile:
             raise RuntimeError("Fixture manifest is outside the selected public profile")
-        count_key = "recipient_count" if self.profile == "multiple_recipient_v1" else "item_count"
-        expected_count = 4 if self.profile == "multiple_recipient_v1" else 3
-        if fixture_manifest.get(count_key) != expected_count:
+        if any(fixture_manifest.get(key) != expected
+               for key, expected in self.definition["manifest_constraints"].items()):
             raise RuntimeError("Fixture manifest is outside the exact expanded scope")
         fixture_hashes = {
             str(path.relative_to(self.fixture)): digest(path)

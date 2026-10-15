@@ -160,6 +160,7 @@ internal class AndroidVaultCoordinator(
         data object AccountExport : Intent
         data object ReviewScan : Intent
         data object MultipleRecipientReviewScan : Intent
+        data object MixedPoolReviewScan : Intent
         data object IndependentBatchReviewScan : Intent
         class Sign(val lease: ByteArray) : Intent
         class AddressVerify(val handle: ByteArray, val address: ByteArray) : Intent
@@ -170,7 +171,8 @@ internal class AndroidVaultCoordinator(
                 is Sign -> lease.fill(0)
                 is AddressVerify -> { handle.fill(0); address.fill(0) }
                 is PhraseReveal -> handle.fill(0)
-                AccountExport, ReviewScan, MultipleRecipientReviewScan, IndependentBatchReviewScan -> Unit
+                AccountExport, ReviewScan, MultipleRecipientReviewScan, MixedPoolReviewScan,
+                IndependentBatchReviewScan -> Unit
             }
         }
     }
@@ -241,6 +243,11 @@ internal class AndroidVaultCoordinator(
         start(Intent.MultipleRecipientReviewScan, completion)
     }
 
+    fun beginMixedPoolReviewScan(completion: (Result<ByteArray?>) -> Unit) {
+        scheduler.requireMain()
+        start(Intent.MixedPoolReviewScan, completion)
+    }
+
     fun beginIndependentBatchReviewScan(completion: (Result<ByteArray?>) -> Unit) {
         scheduler.requireMain()
         start(Intent.IndependentBatchReviewScan, completion)
@@ -266,7 +273,8 @@ internal class AndroidVaultCoordinator(
         scheduler.requireMain()
         val current = operation
         if (current == null || current.phase != Phase.RESPONDED ||
-            current.intent !in setOf(Intent.ReviewScan, Intent.MultipleRecipientReviewScan, Intent.IndependentBatchReviewScan) ||
+            current.intent !in setOf(Intent.ReviewScan, Intent.MultipleRecipientReviewScan,
+                Intent.MixedPoolReviewScan, Intent.IndependentBatchReviewScan) ||
             current.response?.contentEquals(handle) != true) {
             completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
             return
@@ -513,6 +521,7 @@ internal class AndroidVaultCoordinator(
                     Intent.AccountExport -> store.prepareAccountExport()
                     Intent.ReviewScan -> store.prepareReviewScan()
                     Intent.MultipleRecipientReviewScan -> store.prepareMultipleRecipientReviewScan()
+                    Intent.MixedPoolReviewScan -> store.prepareMixedPoolReviewScan()
                     Intent.IndependentBatchReviewScan -> store.prepareIndependentBatchReviewScan()
                     is Intent.AddressVerify -> store.prepareAddressVerification(intent.handle, intent.address)
                     is Intent.PhraseReveal -> store.preparePhraseReveal(intent.handle)
@@ -594,7 +603,8 @@ internal class AndroidVaultCoordinator(
                 if (result.getOrNull() != null) {
                     current.phase = Phase.RESPONDED
                     current.response = result.getOrNull()
-                    if (current.intent !in setOf(Intent.ReviewScan, Intent.MultipleRecipientReviewScan, Intent.IndependentBatchReviewScan)) {
+                    if (current.intent !in setOf(Intent.ReviewScan, Intent.MultipleRecipientReviewScan,
+                            Intent.MixedPoolReviewScan, Intent.IndependentBatchReviewScan)) {
                         current.prepared.getAndSet(null)?.let { closeLater(it, current.reservation.owner) }
                     }
                     if (cleanupFault) { retire(current, VaultFailure(VaultFailureCode.STORAGE)); return@main }
@@ -702,7 +712,8 @@ internal class AndroidVaultCoordinator(
     private fun releaseNative(intent: Intent, reason: Int = 1): Boolean = admission.transition {
         // Review adoption can still be running on the serial worker. Its Read
         // retains the handle and cancels it after derivation drains in retire.
-        if (intent in setOf(Intent.ReviewScan, Intent.MultipleRecipientReviewScan, Intent.IndependentBatchReviewScan, Intent.AccountExport)) {
+        if (intent in setOf(Intent.ReviewScan, Intent.MultipleRecipientReviewScan,
+                Intent.MixedPoolReviewScan, Intent.IndependentBatchReviewScan, Intent.AccountExport)) {
             return@transition true
         }
         if (intent is Intent.AddressVerify) {
@@ -727,7 +738,8 @@ internal class AndroidVaultCoordinator(
                 is Intent.Create -> sessions.abortDraft(intent.draft)
                 Intent.AccountExport,
                 Intent.ReviewScan,
-                Intent.MultipleRecipientReviewScan -> error("Keyless intent was released above")
+                Intent.MultipleRecipientReviewScan,
+                Intent.MixedPoolReviewScan -> error("Keyless intent was released above")
                 Intent.IndependentBatchReviewScan -> error("Keyless intent was released above")
             }
             status == 0 || status == 5
@@ -796,6 +808,7 @@ internal class AndroidVaultCoordinator(
         Intent.AccountExport -> "Reveal this account's viewing key."
         Intent.ReviewScan -> "Authenticate to review a request for this account."
         Intent.MultipleRecipientReviewScan -> "Authenticate to review multiple recipients for this account."
+        Intent.MixedPoolReviewScan -> "Authenticate to review a mixed-pool request for this account."
         Intent.IndependentBatchReviewScan -> "Authenticate to review an independent transaction batch for this account."
         is Intent.AddressVerify -> "Verify this receiving address."
         is Intent.PhraseReveal -> "View your recovery phrase on this device."

@@ -5,6 +5,7 @@ extension IOSVaultReviewProfile {
     switch self {
     case .ordinary: "ordinary_v1"
     case .multipleRecipientV1: "multiple_recipient_v1"
+    case .mixedPoolV1: "mixed_pool_v1"
     case .independentTransactionBatchV1: "independent_transaction_batch_v1"
     }
   }
@@ -12,8 +13,8 @@ extension IOSVaultReviewProfile {
 
 final class IOSVaultReviewBinding {
   private enum Value {
-    case ordinary(SealNativeBinding)
-    case independentBatch(SealNativeBatchBinding)
+    case ordinary(HazeNativeBinding)
+    case independentBatch(HazeNativeBatchBinding)
   }
   private var value: Value
   let profile: IOSVaultReviewProfile
@@ -34,8 +35,8 @@ final class IOSVaultReviewBinding {
     default: return false
     }
   }
-  func withBinding<T>(ordinary: (SealNativeBinding) -> T,
-                      independentBatch: (SealNativeBatchBinding) -> T) -> T? {
+  func withBinding<T>(ordinary: (HazeNativeBinding) -> T,
+                      independentBatch: (HazeNativeBatchBinding) -> T) -> T? {
     guard !closed else { return nil }
     switch value {
     case .ordinary(let binding): return ordinary(binding)
@@ -44,7 +45,7 @@ final class IOSVaultReviewBinding {
   }
   // Keeps the released ordinary binding accessor source-compatible while the
   // disjoint batch profile requires callers to name both variants explicitly.
-  func withBinding<T>(_ ordinary: (SealNativeBinding) -> T) -> T? {
+  func withBinding<T>(_ ordinary: (HazeNativeBinding) -> T) -> T? {
     guard !closed else { return nil }
     guard case .ordinary(let binding) = value else { return nil }
     return ordinary(binding)
@@ -96,11 +97,11 @@ final class IOSVaultReviewBinding {
       }
     }
     if profile == .independentTransactionBatchV1 {
-      var binding = SealNativeBatchBinding()
+      var binding = HazeNativeBatchBinding()
       withUnsafeMutableBytes(of: &binding, fill)
       return IOSVaultReviewBinding(.independentBatch(binding), handle: handle, profile: profile)
     }
-    var binding = SealNativeBinding()
+    var binding = HazeNativeBinding()
     withUnsafeMutableBytes(of: &binding, fill)
     return IOSVaultReviewBinding(.ordinary(binding), handle: handle, profile: profile)
   }
@@ -116,11 +117,17 @@ final class IOSVaultReviewApproval {
   func close() { binding.close() }
   deinit { close() }
   static func parse(_ arguments: Any?, profile: IOSVaultReviewProfile = .ordinary) -> IOSVaultReviewApproval? {
-    guard let source = arguments as? [String: Any],
-          Set(source.keys) == (profile == .independentTransactionBatchV1
-            ? ["version", "id", "handle", "profile", "batchDigest", "reviewHash"]
-            : ["version", "id", "handle", "requestDigest", "reviewHash", "effectHash"]),
-          profile != .independentTransactionBatchV1 || source["profile"] as? String == profile.wireName,
+    let keys: Set<String> = switch profile {
+    case .ordinary, .multipleRecipientV1:
+      ["version", "id", "handle", "requestDigest", "reviewHash", "effectHash"]
+    case .mixedPoolV1:
+      ["version", "id", "handle", "profile", "requestDigest", "reviewHash", "effectHash"]
+    case .independentTransactionBatchV1:
+      ["version", "id", "handle", "profile", "batchDigest", "reviewHash"]
+    }
+    guard let source = arguments as? [String: Any], Set(source.keys) == keys,
+          (profile != .mixedPoolV1 && profile != .independentTransactionBatchV1) ||
+            source["profile"] as? String == profile.wireName,
           let version = source["version"], let candidateId = source["id"],
           let id = IOSAccountReveal.parse(["version": version, "id": candidateId]),
           let binding = IOSVaultReviewBinding.fromApproval(source, profile: profile), let handle = source["handle"] as? String else { return nil }
@@ -138,7 +145,7 @@ final class IOSVaultReviewScan {
     let profile: IOSVaultReviewProfile
     let storageOwner: IOSVaultStorageGate.Owner
     var phase = Phase.preparing
-    var handle: SealNativeToken?
+    var handle: HazeNativeToken?
     var hex: String?
     var binding: IOSVaultReviewBinding?
     var timer: DispatchWorkItem?
@@ -160,7 +167,7 @@ final class IOSVaultReviewScan {
   private let cameraOccupied: () -> Bool
   private let registerCamera: (String) -> Bool
   private let clearCamera: (String) -> Void
-  private let cancelNative: (SealNativeToken) -> UInt32
+  private let cancelNative: (HazeNativeToken) -> UInt32
   private let revoke: (String) -> Void
   private var operation: Operation?
   private var cleanupFault = false
@@ -168,7 +175,7 @@ final class IOSVaultReviewScan {
   init(coordinator: IOSVaultCoordinator, now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
        foreground: @escaping () -> Bool, cameraOccupied: @escaping () -> Bool,
        registerCamera: @escaping (String) -> Bool, clearCamera: @escaping (String) -> Void,
-       cancelNative: @escaping (SealNativeToken) -> UInt32, revoke: @escaping (String) -> Void) {
+       cancelNative: @escaping (HazeNativeToken) -> UInt32, revoke: @escaping (String) -> Void) {
     self.coordinator = coordinator; self.now = now; self.foreground = foreground
     self.cameraOccupied = cameraOccupied; self.registerCamera = registerCamera
     self.clearCamera = clearCamera; self.cancelNative = cancelNative; self.revoke = revoke
@@ -205,6 +212,7 @@ final class IOSVaultReviewScan {
       let begin: (TimeInterval, @escaping IOSVaultCoordinator.ScanCompletion) -> Void = switch profile {
       case .ordinary: coordinator.beginReviewScan
       case .multipleRecipientV1: coordinator.beginMultipleRecipientReviewScan
+      case .mixedPoolV1: coordinator.beginMixedPoolReviewScan
       case .independentTransactionBatchV1: coordinator.beginIndependentBatchReviewScan
       }
       begin(current.deadline) { result in
@@ -253,7 +261,7 @@ final class IOSVaultReviewScan {
     switch profile {
     case .ordinary, .multipleRecipientV1:
       return IOSVaultReviewApproval.parse(arguments, profile: profile)
-    case .independentTransactionBatchV1:
+    case .mixedPoolV1, .independentTransactionBatchV1:
       return nil
     }
   }

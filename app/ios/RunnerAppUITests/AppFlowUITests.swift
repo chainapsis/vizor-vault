@@ -55,6 +55,9 @@ final class AppFlowUITests: XCTestCase {
   private var independentBatch: Bool {
     ProcessInfo.processInfo.environment["SEAL_SIGNING_PROFILE"] == "independent_transaction_batch_v1"
   }
+  private var mixedPool: Bool {
+    ProcessInfo.processInfo.environment["SEAL_SIGNING_PROFILE"] == "mixed_pool_v1"
+  }
 
   private func amount(_ value: Int64) -> String {
     String(format: "%lld.%08lld ZEC", value / 100_000_000, value % 100_000_000)
@@ -159,6 +162,8 @@ final class AppFlowUITests: XCTestCase {
       app.launchArguments += ["--seal-multiple-recipient-e2e"]
     } else if independentBatch {
       app.launchArguments += ["--seal-independent-batch-e2e"]
+    } else if mixedPool {
+      app.launchArguments += ["--seal-mixed-pool-e2e"]
     }
     allowOwnedCameraPromptIfPresent()
     app.launch()
@@ -259,7 +264,7 @@ final class AppFlowUITests: XCTestCase {
 
   private func restorePublicFixtureForDesign() throws -> String {
     XCTAssertNil(twoAppNamespace)
-    XCTAssertFalse(multipleRecipient || independentBatch)
+    XCTAssertFalse(multipleRecipient || independentBatch || mixedPool)
     let revision = try XCTUnwrap(
       ProcessInfo.processInfo.environment["SEAL_EXPECTED_SOURCE_REVISION"]
     )
@@ -435,6 +440,46 @@ final class AppFlowUITests: XCTestCase {
     for _ in 0..<6 { app.swipeDown() }
     tap("Scan request")
     wait("Review before you sign")
+    if mixedPool {
+      tap("Mixed-pool transaction")
+      tap("Start scan")
+      allowCameraIfPrompted()
+      authenticate("Allow")
+      wait("Review mixed-pool payment")
+      recordDesignScreen("haze-mixed-pool-review-top.png")
+      for label in [
+        "2 input pools",
+        "Cross-pool amounts are public",
+        "0.00600000 ZEC leaves Orchard in this transaction. This net amount is not the recipient payment.",
+        "Orchard input, 0.00600000 ZEC",
+        "Ironwood input, 0.00400000 ZEC",
+        "Selected input, 0.01000000 ZEC",
+        "Recipient receives",
+        "0.00200000 ZEC",
+        "Recipient output · Ironwood",
+        "Network fee, 0.00020000 ZEC",
+        "Change retained, 0.00780000 ZEC",
+        "Change output · Ironwood · Account 0",
+        "Total leaving Account 0, 0.00220000 ZEC",
+      ] { reveal(label) }
+      tap("Pool balance details")
+      for label in [
+        "Orchard · Net out",
+        "+0.00600000 ZEC",
+        "Ironwood · Net in",
+        "−0.00580000 ZEC",
+        "Combined balance · network fee, 0.00020000 ZEC",
+      ] { reveal(label) }
+      holdApproval(capture: "haze-mixed-pool-review-approval.png")
+      authenticate("Allow")
+      wait("Signed response")
+      captureExpandedResponse(profile: "mixed-pool")
+      tap("Vizor scanned it")
+      wait("Signed locally")
+      tap("Back to home")
+      waitForLockedHome()
+      return
+    }
     if independentBatch {
       tap("Multiple transactions")
       tap("Start scan")

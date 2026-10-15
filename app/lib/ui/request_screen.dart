@@ -390,6 +390,10 @@ class _RequestScreenState extends State<RequestScreen> {
                                           .independentTransactionBatchV1,
                                       'Multiple transactions',
                                     ),
+                                    (
+                                      ReviewScanProfile.mixedPoolV1,
+                                      'Mixed-pool transaction',
+                                    ),
                                   ])
                                     RadioListTile<ReviewScanProfile>(
                                       value: profile,
