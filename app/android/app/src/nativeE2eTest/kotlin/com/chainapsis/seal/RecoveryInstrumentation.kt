@@ -289,7 +289,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Scan request")
         await { activity.testAuth.dialog?.isShowing == true }
         mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
-        awaitFlutter("Request closed. Start a new scan when you are ready.")
+        awaitFlutter("Authentication was cancelled. Start a new scan when you are ready.")
         clickFlutter("Try again")
 
         stage = "shared-spend background cancellation and late callback"
