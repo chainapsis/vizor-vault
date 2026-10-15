@@ -28,6 +28,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var cameraPath = false
     private var sharedSpendPath = false
     private var twoAppNamespace: String? = null
+    private var accountQrFailureDiagnostic: String? = null
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         val lane = arguments?.getString("lane")
@@ -254,6 +255,9 @@ class RecoveryInstrumentation : Instrumentation() {
             report.putString("stream", "Atomic no-replace publication, held-directory file retirement, native recovery, modal isolation, confirmed vault, export, protected scan transfer, one-use JNI signing and cleanup-fault gating passed. Synthetic custody only.\n")
             finish(Activity.RESULT_OK, report)
         } catch (error: Throwable) {
+            accountQrFailureDiagnostic?.let {
+                report.putString("accountQrFailureDiagnostic", it)
+            }
             if (appFlow && !independentBatch && !multipleRecipient) {
                 currentActivity?.let { activity ->
                     val diagnostic = activity.pairingBoundaryDiagnostic.report(stage, error).toString()
@@ -1074,7 +1078,10 @@ class RecoveryInstrumentation : Instrumentation() {
                 scrollFlutterToTop()
                 awaitFlutter(label)
                 Thread.sleep(150)
-                val screen = publicScreenshot(qrPrefix = "ur:bytes/$index-2/")
+                val screen = publicScreenshot(
+                    qrPrefix = "ur:bytes/$index-2/",
+                    diagnosticFrameOrdinal = index,
+                )
                 try {
                     check(screen.width in 1..4096 && screen.height in 1..4096)
                     val output = ByteArrayOutputStream()
@@ -1585,8 +1592,12 @@ class RecoveryInstrumentation : Instrumentation() {
         qrPrefix: String? = null,
         qrTextPredicate: ((String) -> Boolean)? = null,
         checkStatusContrast: Boolean = false,
+        diagnosticFrameOrdinal: Int? = null,
     ): Bitmap {
         check(qrPrefix == null || qrTextPredicate == null)
+        check(diagnosticFrameOrdinal == null || qrPrefix != null)
+        var lastFailedImage: Bitmap? = null
+        var lastDecodeSucceeded = false
         repeat(30) {
             val image = uiAutomation.takeScreenshot()
             if (image == null) {
@@ -1597,6 +1608,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             check(image.width in 1..4096 && image.height in 1..4096)
             var visible = true
+            var decodeSucceeded = false
             if (qrPrefix != null || qrTextPredicate != null) {
                 val pixels = IntArray(image.width * image.height)
                 image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
@@ -1605,6 +1617,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     val reader = com.google.zxing.qrcode.QRCodeReader()
                     try {
                         val decoded = reader.decode(com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(source)))
+                        decodeSucceeded = true
                         decoded.text.length in 1..4096 &&
                             (qrTextPredicate?.invoke(decoded.text) ?: decoded.text.startsWith(checkNotNull(qrPrefix)))
                     } finally { reader.reset() }
@@ -1626,11 +1639,60 @@ class RecoveryInstrumentation : Instrumentation() {
                 val backgroundGray = ((background shr 16 and 255) + (background shr 8 and 255) + (background and 255)) / 3
                 visible = visible && if (backgroundGray < 128) maximum - backgroundGray >= 100 else backgroundGray - minimum >= 100
             }
-            if (visible) return image
-            image.recycle()
+            if (visible) {
+                lastFailedImage?.recycle()
+                return image
+            }
+            lastFailedImage?.recycle()
+            lastFailedImage = image
+            lastDecodeSucceeded = decodeSucceeded
             Thread.sleep(100)
         }
+        if (diagnosticFrameOrdinal != null) {
+            check(appFlow && !multipleRecipient && !independentBatch)
+            check(targetContext.packageName == "com.chainapsis.seal.e2e")
+            try {
+                sendAccountQrFailureDiagnostic(
+                    image = lastFailedImage,
+                    frameOrdinal = diagnosticFrameOrdinal,
+                    decodeSucceeded = lastDecodeSucceeded,
+                )
+            } finally {
+                lastFailedImage?.recycle()
+            }
+        } else {
+            lastFailedImage?.recycle()
+        }
         error("Public-fixture pixels did not reach the required visible state")
+    }
+
+    private fun sendAccountQrFailureDiagnostic(
+        image: Bitmap?,
+        frameOrdinal: Int,
+        decodeSucceeded: Boolean,
+    ) {
+        check(frameOrdinal in 1..2)
+        val diagnostic = JSONObject()
+            .put("success", decodeSucceeded)
+            .put("frameOrdinal", frameOrdinal)
+            .toString()
+        accountQrFailureDiagnostic = diagnostic
+        sendStatus(2, Bundle().apply {
+            putString("accountQrFailureDiagnostic", diagnostic)
+        })
+
+        if (image == null) return
+        val output = ByteArrayOutputStream()
+        check(image.compress(Bitmap.CompressFormat.PNG, 100, output))
+        val png = output.toByteArray()
+        check(png.size in 1..8 * 1024 * 1024)
+        val parts = Base64.encodeToString(png, Base64.NO_WRAP).chunked(32 * 1024)
+        check(parts.size in 1..384)
+        parts.forEachIndexed { index, value ->
+            sendStatus(2, Bundle().apply {
+                putString("accountQrFailureScreenshotPart", "$index/${parts.size}:$value")
+            })
+        }
     }
 
     private fun scrollFlutterForward(): Boolean {
