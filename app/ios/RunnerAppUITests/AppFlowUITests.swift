@@ -26,6 +26,20 @@ private final class DarwinSignal {
 }
 
 final class AppFlowUITests: XCTestCase {
+  private struct ExpectedOutput {
+    let amount: Int64
+    let address: String
+  }
+
+  private struct ExpectedFlow {
+    let input: Int64
+    let recipients: [ExpectedOutput]
+    let fee: Int64
+    let change: Int64
+    let changeAddress: String
+    let expiryHeight: Int64
+  }
+
   private var app: XCUIApplication!
   private var twoAppNamespace: String? {
     guard let value = ProcessInfo.processInfo.environment["SEAL_TWO_APP_NAMESPACE"] else { return nil }
@@ -39,6 +53,96 @@ final class AppFlowUITests: XCTestCase {
   }
   private var independentBatch: Bool {
     ProcessInfo.processInfo.environment["SEAL_SIGNING_PROFILE"] == "independent_transaction_batch_v1"
+  }
+
+  private func amount(_ value: Int64) -> String {
+    String(format: "%lld.%08lld ZEC", value / 100_000_000, value % 100_000_000)
+  }
+
+  private func verifyTransactionValueFlow(
+    _ expected: ExpectedFlow,
+    sharedFields: Bool = true,
+    includeDecisionTotal: Bool = true
+  ) {
+    if sharedFields {
+      reveal("From Account 0, selected input \(amount(expected.input)), input pool Ironwood")
+    }
+    for (index, recipient) in expected.recipients.enumerated() {
+      let role = expected.recipients.count == 1 ? "To recipient" : "Recipient \(index + 1)"
+      let summary = "\(role), \(amount(recipient.amount))"
+      reveal(summary)
+      if expected.recipients.count > 1 && index > 0 { tap(summary) }
+      if sharedFields && index == 0 { reveal("Recipient output · Ironwood") }
+      reveal("Recipient address, \(recipient.address)")
+    }
+    if sharedFields { reveal("Network fee, \(amount(expected.fee))") }
+    reveal("Change retained, \(amount(expected.change)), Returns to Account 0, " +
+      "change pool Ironwood, address \(expected.changeAddress)")
+    if sharedFields {
+      reveal("Expiry height")
+      reveal(String(expected.expiryHeight))
+    }
+    if includeDecisionTotal {
+      reveal("Total leaving Account 0")
+      reveal(amount(expected.recipients.reduce(0) { $0 + $1.amount } + expected.fee))
+    }
+  }
+
+  private func multipleRecipientFlow() -> ExpectedFlow {
+    let recipients = [
+      ExpectedOutput(
+        amount: 100_000,
+        address: "utest1synx0adsrnsph3m9rtxkv5tqlllcncaddn7nkutp0u360r0m0t8w5ehzgqhe4z3ys67aqnzkxrx0hsg7zggy3z2w73qvuy05rukd64gj"
+      ),
+      ExpectedOutput(
+        amount: 120_000,
+        address: "utest1p5jzj3xznpl0u5kh9p4qr99eferczlyz0js22xke9syj4dnctjy8c4anklu56sez0sdzegglh8jwstzkmh22hvrksmsask43hvt5nqua"
+      ),
+      ExpectedOutput(
+        amount: 110_000,
+        address: "utest1ssd8ujnd50cpxkr4enswv98sstcq3tm5rmcf7gu5qyyu509hln8amdgyzkcpx2p88nm05hgusqlax698hsm732rdskujz9k62cwyhzm8"
+      ),
+      ExpectedOutput(
+        amount: 130_000,
+        address: "utest1qhu8xk2vxvy0tx82sa5knul6yp3vhztgwm6nuw5vcd0kl32cy8m6kzus33tfd43ekna4a39t9rdtmwuh9464e79c8fkle35we5d9pzap"
+      ),
+    ]
+    return ExpectedFlow(
+      input: 1_000_000,
+      recipients: recipients,
+      fee: 25_000,
+      change: 515_000,
+      changeAddress: "utest1ha8pvk7kvp75ucl8skheqsvka4wjzdhx9dz2qtmg4qu66lsh77eugyqp5pxqvv6z0ed77qfel0jld456znzktzz2lsqrk2thwya3rkg3",
+      expiryHeight: 10_000_040
+    )
+  }
+
+  private func independentBatchFlows() -> [ExpectedFlow] {
+    let addresses = [
+      "utest1synx0adsrnsph3m9rtxkv5tqlllcncaddn7nkutp0u360r0m0t8w5ehzgqhe4z3ys67aqnzkxrx0hsg7zggy3z2w73qvuy05rukd64gj",
+      "utest1ssd8ujnd50cpxkr4enswv98sstcq3tm5rmcf7gu5qyyu509hln8amdgyzkcpx2p88nm05hgusqlax698hsm732rdskujz9k62cwyhzm8",
+      "utest1p5jzj3xznpl0u5kh9p4qr99eferczlyz0js22xke9syj4dnctjy8c4anklu56sez0sdzegglh8jwstzkmh22hvrksmsask43hvt5nqua",
+    ]
+    let changeAddresses = [
+      "utest1ha8pvk7kvp75ucl8skheqsvka4wjzdhx9dz2qtmg4qu66lsh77eugyqp5pxqvv6z0ed77qfel0jld456znzktzz2lsqrk2thwya3rkg3",
+      "utest1rm44uawkfepqfkxnm4puhy7u3tp7acxx5u6s04gy3hx4zprggm7eltcc6ma0jsa650rx8lep636ugxqlte5cvlp23lhn8g9ujvcc8wec",
+      "utest1nvfsmvtxm68pm85rw8nxrhfzufc5janhrldxwyk8gqaw8c2ev9wjqxay5p7d67gcdanqvuj0gffn8qa5n4tgs503p6zkq4hfv5l2trkv",
+    ]
+    let amounts: [Int64] = [200_000, 350_000, 100_000]
+    let changes: [Int64] = [790_000, 640_000, 890_000]
+    return (0..<3).map { index in
+      return ExpectedFlow(
+        input: 1_000_000,
+        recipients: [ExpectedOutput(
+          amount: amounts[index],
+          address: addresses[index]
+        )],
+        fee: 10_000,
+        change: changes[index],
+        changeAddress: changeAddresses[index],
+        expiryHeight: 10_000_040
+      )
+    }
   }
   override func setUpWithError() throws {
     continueAfterFailure = false
@@ -77,8 +181,12 @@ final class AppFlowUITests: XCTestCase {
     authenticate("Allow")
     wait("Review payment")
     recordDesignScreen("two-app-dynamic-review-top.png")
-    for label in ["Payment amount", "Recipient address", "Fee", "Total debit", "Verified change",
-                  "Memo", "Network / pool", "Expiry height", "Account 0 on this signer"] { reveal(label) }
+    for label in ["From Account 0", "To recipient", "Network fee", "Change retained",
+                  "Expiry height", "Technical bindings", "Total leaving Account 0"] {
+      reveal(label)
+    }
+    tap("Memo")
+    reveal("Memo contents")
     let reviewScreenshot = XCTAttachment(screenshot: app.screenshot())
     reviewScreenshot.name = "two-app-dynamic-review.png"
     reviewScreenshot.lifetime = .keepAlways
@@ -329,10 +437,21 @@ final class AppFlowUITests: XCTestCase {
       authenticate("Allow")
       wait("Review transactions")
       recordDesignScreen("haze-independent-review-top.png")
-      revealHeadingForCapture("Batch totals")
-      recordDesignScreen("haze-independent-review-batch-totals.png")
-      for label in ["Transaction 1", "Transaction 2", "Transaction 3"] {
-        revealHeadingForCapture(label)
+      let flows = independentBatchFlows()
+      let recipientTotal = flows.reduce(Int64(0)) {
+        $0 + $1.recipients.reduce(Int64(0)) { $0 + $1.amount }
+      }
+      let feeTotal = flows.reduce(Int64(0)) { $0 + $1.fee }
+      for label in ["Total leaving Account 0", amount(recipientTotal + feeTotal),
+                    "Recipients receive", amount(recipientTotal), "Network fees", amount(feeTotal),
+                    "3 independent transactions"] { reveal(label) }
+      for (index, flow) in flows.enumerated() {
+        revealHeadingForCapture("Transaction \(index + 1)")
+        verifyTransactionValueFlow(
+          flow,
+          sharedFields: index == 0,
+          includeDecisionTotal: false
+        )
       }
       holdApproval(capture: "haze-independent-review-approval.png")
       authenticate("Allow")
@@ -351,12 +470,7 @@ final class AppFlowUITests: XCTestCase {
       authenticate("Allow")
       wait("Review recipients")
       recordDesignScreen("haze-multiple-review-top.png")
-      tap("Shielded · Ironwood")
-      for label in ["Recipient 1", "Recipient 2", "Recipient 3", "Recipient 4"] {
-        revealHeadingForCapture(label)
-      }
-      revealHeadingForCapture("Fees and change")
-      recordDesignScreen("haze-multiple-review-fees-and-change.png")
+      verifyTransactionValueFlow(multipleRecipientFlow())
       holdApproval(capture: "haze-multiple-review-approval.png")
       authenticate("Allow")
       wait("Signed response")
@@ -371,26 +485,32 @@ final class AppFlowUITests: XCTestCase {
     let review = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
     let external = review["external"] as! [String: Any]
     let change = review["change"] as! [String: Any]
-    func amount(_ value: Int64) -> String { String(format: "%lld.%08lld ZEC", value / 100_000_000, value % 100_000_000) }
     let payment = (external["amount_zat"] as! NSNumber).int64Value
     let fee = (review["fee_zat"] as! NSNumber).int64Value
-    let memo = String(bytes: (external["memo"] as! [Int]).map(UInt8.init), encoding: .utf8)!.trimmingCharacters(in: CharacterSet(charactersIn: "\0"))
+    let input = (review["inputs"] as! [[String: Any]]).reduce(Int64(0)) {
+      $0 + ($1["value_zat"] as! NSNumber).int64Value
+    }
+    let expected = ExpectedFlow(
+      input: input,
+      recipients: [ExpectedOutput(
+        amount: payment,
+        address: external["address"] as! String
+      )],
+      fee: fee,
+      change: (change["amount_zat"] as! NSNumber).int64Value,
+      changeAddress: change["address"] as! String,
+      expiryHeight: (review["expiry_height"] as! NSNumber).int64Value
+    )
     for request in 0..<2 {
       tap("Start scan")
       allowCameraIfPrompted()
       authenticate("Allow")
       wait("Review payment")
-      for label in ["Payment amount", amount(payment), "Recipient address", external["address"] as! String,
-                    "Fee", amount(fee), "Total debit", amount(payment + fee), "Verified change",
-                    amount((change["amount_zat"] as! NSNumber).int64Value)] { reveal(label) }
-      tap("Change address")
-      reveal(change["address"] as! String)
-      for label in ["Memo", memo, "Network / pool", "testnet / ironwood", "Expiry height",
-                    String((review["expiry_height"] as! NSNumber).int64Value), "Account 0 on this signer"] { reveal(label) }
+      verifyTransactionValueFlow(expected)
       if request == 0 {
         tap("Close request")
         waitForLockedHome()
-        XCTAssertFalse(element("Payment amount").exists)
+        XCTAssertFalse(element("From Account 0").exists)
         tap("Scan request")
         wait("Review before you sign")
       } else {
@@ -599,8 +719,10 @@ final class AppFlowUITests: XCTestCase {
     return true
   }
   private func element(_ label: String) -> XCUIElement {
-    let predicate = NSPredicate(format: "label == %@ OR label BEGINSWITH %@ OR label ENDSWITH %@ OR label CONTAINS %@",
-      label, label + "\n", "\n" + label, "\n" + label + "\n")
+    let predicate = NSPredicate(
+      format: "label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@ OR label ENDSWITH %@ OR label CONTAINS %@",
+      label, label + "\n", label + ", ", "\n" + label, "\n" + label + "\n"
+    )
     let button = app.buttons.matching(predicate).firstMatch
     if button.exists { return button }
     return app.descendants(matching: .any).matching(predicate).firstMatch
@@ -709,7 +831,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func holdApproval(capture name: String? = nil) {
-    let label = "Hold to approve"
+    let label = "Hold to sign"
     reveal(label)
     XCTAssertTrue(element(label).isEnabled && waitForStableAction(label))
     if let name { recordDesignScreen(name) }

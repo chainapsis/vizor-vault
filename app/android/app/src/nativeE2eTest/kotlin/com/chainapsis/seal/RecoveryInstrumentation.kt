@@ -829,13 +829,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val expected = targetContext.assets.open("native-vault/review.json").use {
             JSONObject(it.readBytes().toString(Charsets.UTF_8))
         }
-        fun amount(value: Long) = "%d.%08d ZEC".format(java.util.Locale.ROOT,
-            value / 100_000_000, value % 100_000_000)
         val external = expected.getJSONObject("external")
-        val change = expected.getJSONObject("change")
-        val memo = external.getJSONArray("memo")
-        val memoText = ByteArray(memo.length()) { memo.getInt(it).toByte() }
-            .toString(Charsets.UTF_8).trimEnd('\u0000')
         scrollFlutterToTop()
         clickFlutter("Scan request")
         awaitFlutter("Review before you sign")
@@ -846,23 +840,12 @@ class RecoveryInstrumentation : Instrumentation() {
             awaitFlutter("Review payment")
             await { activity.requestCaptures.snapshot().length() == index + 1 &&
                 activity.requestCaptures.snapshot().getJSONObject(index).has("final") }
-            for (label in listOf("Payment amount", amount(external.getLong("amount_zat")),
-                "Recipient address", external.getString("address"), "Fee", amount(expected.getLong("fee_zat")),
-                "Total debit", amount(external.getLong("amount_zat") + expected.getLong("fee_zat")),
-                "Verified change", amount(change.getLong("amount_zat")))) {
-                revealFlutter(label)
-            }
-            clickFlutter("Change address")
-            revealFlutter(change.getString("address"))
-            for (label in listOf("Memo", memoText, "Network / pool", "testnet / ironwood",
-                "Expiry height", expected.getLong("expiry_height").toString(), "Source", "Account 0 on this signer")) {
-                revealFlutter(label)
-            }
+            verifyTransactionValueFlow(expected, listOf(external))
             check(flutterNode("Signed") == null)
             if (index == 0) {
                 clickFlutter("Close request")
                 awaitLockedHome()
-                check(flutterNode("Review payment") == null && flutterNode("Payment amount") == null)
+                check(flutterNode("Review payment") == null && flutterNode("From Account 0") == null)
                 scrollFlutterToTop()
                 clickFlutter("Scan request")
                 awaitFlutter("Review before you sign")
@@ -918,7 +901,58 @@ class RecoveryInstrumentation : Instrumentation() {
         report.putBoolean("flutterReviewFlow", true)
     }
 
+    private fun amount(value: Long) = "%d.%08d ZEC".format(
+        java.util.Locale.ROOT,
+        value / 100_000_000,
+        value % 100_000_000,
+    )
+
+    private fun verifyTransactionValueFlow(
+        expected: JSONObject,
+        recipients: List<JSONObject>,
+        sharedFields: Boolean = true,
+        includeDecisionTotal: Boolean = true,
+    ) {
+        check(expected.getString("pool") == "ironwood")
+        val inputs = expected.getJSONArray("inputs")
+        var inputTotal = 0L
+        repeat(inputs.length()) {
+            inputTotal += inputs.getJSONObject(it).getLong("value_zat")
+        }
+        if (sharedFields) {
+            revealFlutter(
+                "From Account 0, selected input ${amount(inputTotal)}, input pool Ironwood",
+            )
+        }
+        recipients.forEachIndexed { index, recipient ->
+            val role = if (recipients.size == 1) "To recipient" else "Recipient ${index + 1}"
+            val summary = "$role, ${amount(recipient.getLong("amount_zat"))}"
+            revealFlutter(summary)
+            if (recipients.size > 1 && index > 0) clickFlutter(summary)
+            if (sharedFields && index == 0) revealFlutter("Recipient output · Ironwood")
+            revealFlutter("Recipient address, ${recipient.getString("address")}")
+        }
+        if (sharedFields) revealFlutter("Network fee, ${amount(expected.getLong("fee_zat"))}")
+        val change = expected.getJSONObject("change")
+        revealFlutter(
+            "Change retained, ${amount(change.getLong("amount_zat"))}, " +
+                "Returns to Account 0, change pool Ironwood, address ${change.getString("address")}",
+        )
+        if (sharedFields) {
+            revealFlutter("Expiry height")
+            revealFlutter(expected.getLong("expiry_height").toString())
+        }
+        if (includeDecisionTotal) {
+            revealFlutter("Total leaving Account 0")
+            val recipientTotal = recipients.sumOf { it.getLong("amount_zat") }
+            revealFlutter(amount(recipientTotal + expected.getLong("fee_zat")))
+        }
+    }
+
     private fun verifyMultipleRecipientRequestNavigation(activity: E2EMainActivity, report: Bundle) {
+        val expected = targetContext.assets.open("multiple-recipient-native-vault/review.json").use {
+            JSONObject(it.readBytes().toString(Charsets.UTF_8))
+        }
         scrollFlutterToTop()
         clickFlutter("Scan request")
         awaitFlutter("Review before you sign")
@@ -926,10 +960,13 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Start scan")
         allow(activity)
         awaitFlutter("Review recipients")
-        clickFlutter("Shielded · Ironwood")
-        for (label in listOf("Recipient total", "One transaction · 4 recipients", "Recipient outputs",
-            "Recipient 1", "Recipient 2", "Recipient 3", "Recipient 4", "Fees and change",
-            "Total debit", "Verified change")) revealFlutter(label)
+        await { activity.requestCaptures.snapshot().length() == 1 &&
+            activity.requestCaptures.snapshot().getJSONObject(0).has("final") }
+        val recipients = expected.getJSONArray("recipients")
+        verifyTransactionValueFlow(
+            expected,
+            List(recipients.length()) { recipients.getJSONObject(it) },
+        )
         stage = "Flutter multiple-recipient deliberate approval"
         holdFlutterApproval()
         allow(activity)
@@ -947,6 +984,9 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun verifyIndependentBatchRequestNavigation(activity: E2EMainActivity, report: Bundle) {
+        val expected = targetContext.assets.open("independent-batch-native-vault/review.json").use {
+            JSONObject(it.readBytes().toString(Charsets.UTF_8))
+        }
         scrollFlutterToTop()
         clickFlutter("Scan request")
         awaitFlutter("Review before you sign")
@@ -954,11 +994,24 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("Start scan")
         allow(activity)
         awaitFlutter("Review transactions")
+        await { activity.requestCaptures.snapshot().length() == 1 &&
+            activity.requestCaptures.snapshot().getJSONObject(0).has("final") }
         for (label in listOf(
-            "Recipient total", "3 independent transactions", "Batch totals",
-            "Transaction 1", "Transaction 2", "Transaction 3", "Batch details",
-            "Total debit"
+            "Total leaving Account 0", amount(expected.getLong("total_debit_zat")),
+            "Recipients receive", amount(expected.getLong("total_recipient_zat")),
+            "Network fees", amount(expected.getLong("total_fee_zat")),
+            "3 independent transactions",
         )) revealFlutter(label)
+        val items = expected.getJSONArray("items")
+        repeat(items.length()) { index ->
+            revealFlutter("Transaction ${index + 1}")
+            verifyTransactionValueFlow(
+                items.getJSONObject(index).getJSONObject("review"),
+                listOf(items.getJSONObject(index).getJSONObject("review").getJSONObject("external")),
+                sharedFields = index == 0,
+                includeDecisionTotal = false,
+            )
+        }
         stage = "Flutter independent-batch deliberate approval"
         holdFlutterApproval()
         allow(activity)
@@ -1376,7 +1429,7 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun holdFlutterApproval() {
-        val label = "Hold to approve"
+        val label = "Hold to sign"
         revealFlutter(label)
         val node = flutterNode(label, action = true) ?: error("Missing hold approval")
         check(node.isVisibleToUser && node.isEnabled)

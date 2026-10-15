@@ -38,6 +38,10 @@ if enabled:
         / "crates/seal-mobile/test-fixtures/independent-batch-native-vault/request-frames.json",
         output / "independent-batch-request-frames.json",
     )
+    for profile in ("multiple-recipient", "independent-batch"):
+        fixture = ROOT / "crates/seal-mobile/test-fixtures" / f"{profile}-native-vault"
+        for name in ("review.json", "manifest.json"):
+            shutil.copyfile(fixture / name, output / f"{profile}-{name}")
     for name in ("review.json", "manifest.json"):
         shutil.copyfile(ROOT / "fixtures/native-vault" / name, output / name)
     print(json.dumps({"testFixtures": "public native-vault QR/review only", "isolatedSimulatorApp": True}))
