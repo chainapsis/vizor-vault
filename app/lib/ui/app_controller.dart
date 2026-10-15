@@ -466,7 +466,9 @@ class AppController extends ChangeNotifier {
         _inventoryAuthenticationEpoch = epoch;
         authenticate = true;
         inventory = observed;
-        stage = AppStage.storageBlocked;
+        // Phrase cleanup rechecks storage before restoring its public outcome.
+        // Keep that route while entry authentication runs; no words remain.
+        if (stage != AppStage.phraseView) stage = AppStage.storageBlocked;
         notifyListeners();
         observed = null;
         observed = await _vault.inspect();

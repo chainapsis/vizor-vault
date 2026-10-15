@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/native_service.dart';
 import 'package:seal/data/phrase_service.dart';
@@ -107,6 +108,40 @@ void main() {
     expect(app.phraseBusy, isFalse);
     expect(app.phraseAcknowledged, isFalse);
   });
+
+  test(
+    'fresh entry after cancelled phrase viewing preserves its public outcome',
+    () async {
+      await open();
+      app.acknowledgePhrase(true);
+      final inspection = Completer<VaultInventory>();
+      vault.onInspect = () => inspection.future;
+      phrase.onLaunch = () async {
+        app.onLifecycle(AppLifecycleState.paused);
+        app.onLifecycle(AppLifecycleState.resumed);
+        return PhraseOutcome.cancelled;
+      };
+      final viewing = app.launchPhraseView();
+      await Future<void>.delayed(Duration.zero);
+      expect(vault.authenticatedInspections, 2);
+      expect(app.stage, AppStage.phraseView);
+      expect(app.phraseBusy, isTrue);
+      expect(app.hasLockedVault, isFalse);
+      inspection.complete(
+        VaultInventory.fromNative({
+          'version': 1,
+          'state': 'locked',
+          'profile': 'android-strongbox',
+        }),
+      );
+      await viewing;
+      expect(app.stage, AppStage.phraseView);
+      expect(app.phraseMessage, 'Phrase viewing cancelled.');
+      expect(app.phraseBusy, isFalse);
+      expect(app.phraseAcknowledged, isFalse);
+      expect(app.hasLockedVault, isTrue);
+    },
+  );
 
   test('ambiguous native output requires exact cancellation and unknown cleanup blocks storage', () async {
     await open();
