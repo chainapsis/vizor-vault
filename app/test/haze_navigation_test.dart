@@ -47,12 +47,26 @@ void main() {
       expect(find.byTooltip('Settings').hitTestable(), findsOneWidget);
       await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
+      expect(find.byType(SettingsScreen), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('App information').hitTestable(),
+        140,
+      );
       expect(find.text('App information'), findsOneWidget);
-      await tester.tap(find.text('Security'));
+      await tester.scrollUntilVisible(
+        find.text('Security').hitTestable(),
+        -140,
+      );
+      await tester.tap(find.text('Security').hitTestable());
       await tester.pumpAndSettle();
       expect(find.text('Vault protected'), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
+      expect(find.byType(SettingsScreen), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('App information').hitTestable(),
+        140,
+      );
       expect(find.text('App information'), findsOneWidget);
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();

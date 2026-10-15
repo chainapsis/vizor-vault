@@ -216,7 +216,8 @@ void main() {
   testWidgets('original 120 second window includes authentication time', (
     tester,
   ) async {
-    await open();
+    // The controller is created in setUp outside the widget fake clock.
+    await tester.runAsync(open);
     final response = Completer<AccountDisplay>();
     account.onReveal = () => response.future;
     final pending = app.revealAccount();
