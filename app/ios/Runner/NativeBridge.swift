@@ -520,7 +520,11 @@ final class NativeBridge {
     // Close the admission gate before waiting on the Rust queue. A nativeCall
     // already queued for the old generation will be rejected before dispatch.
     lifecycleGate.didBecomeInactive()
-    qrPresentation?.revokeAll()
+    let qrRevoked = qrPresentation?.revokeAll() == true
+    #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+    if qrRevoked { IOSAppE2E.recordPresentationSnapshot(action: "background") }
+    else { IOSAppE2E.recordPresentationBackgroundIfPending() }
+    #endif
     retirements.interrupt()
     adoptions.interrupt()
     cameraPermission.interrupt()
@@ -540,7 +544,10 @@ final class NativeBridge {
 
   func willResignActive() {
     lifecycleGate.didBecomeInactive()
-    qrPresentation?.revokeAll()
+    let qrRevoked = qrPresentation?.revokeAll() == true
+    #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+    if qrRevoked { IOSAppE2E.recordPresentationSnapshot(action: "inactive") }
+    #endif
     retirements.interrupt()
     adoptions.interrupt()
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
@@ -1113,7 +1120,13 @@ final class NativeBridge {
       guard IOSPresentationRequest.read(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid presentation read.")); return
       }
-      do { result(try presentationResponse(name: readPresentationName())) }
+      do {
+        let name = try readPresentationName()
+        #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+        IOSAppE2E.recordPresentationName(operation: "read", name: name)
+        #endif
+        result(try presentationResponse(name: name))
+      }
       catch { result(Self.flutterError(code: "vault_storage", message: "Account name could not be read.")) }
     case "vaultPresentationWrite":
       guard let name = IOSPresentationRequest.write(call.arguments) else {
@@ -1121,7 +1134,11 @@ final class NativeBridge {
       }
       do {
         let identity = try currentPresentationIdentity()
-        result(try presentationResponse(name: presentationStore.writeName(identity: identity, value: name)))
+        let saved = try presentationStore.writeName(identity: identity, value: name)
+        #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+        IOSAppE2E.recordPresentationName(operation: "write", name: saved)
+        #endif
+        result(try presentationResponse(name: saved))
       } catch let failure as IOSPresentationFailure where failure == .invalid {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid account name."))
       } catch { result(Self.flutterError(code: "vault_storage", message: "Account name could not be saved.")) }
@@ -1134,13 +1151,20 @@ final class NativeBridge {
           authorized: { $0 == self.accountDisplayId || $0 == self.responseDisplayId }) else {
           result(Self.flutterError(code: "vault_unavailable", message: "QR presentation has no current native owner.")); return
         }
+        #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+        IOSAppE2E.recordPresentationSnapshot(action: "begin")
+        #endif
         result(["version": 1, "id": request.0, "status": "active"])
       } catch { result(Self.flutterError(code: "vault_inactive", message: "QR presentation is unavailable now.")) }
     case "endQrPresentation":
       guard let id = IOSPresentationRequest.endQR(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid QR presentation closure.")); return
       }
-      result(["version": 1, "id": id, "status": qrPresentation?.end(id: id) == true ? "ended" : "absent"])
+      let ended = qrPresentation?.end(id: id) == true
+      #if DEBUG && SEAL_APP_E2E && targetEnvironment(simulator)
+      if ended { IOSAppE2E.recordPresentationSnapshot(action: "hide") }
+      #endif
+      result(["version": 1, "id": id, "status": ended ? "ended" : "absent"])
     case "signerNetwork":
       guard call.arguments == nil else {
         result(Self.flutterError(code: "invalid_argument", message: "Network inspection takes no arguments.")); return

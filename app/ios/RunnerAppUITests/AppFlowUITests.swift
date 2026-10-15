@@ -153,6 +153,9 @@ final class AppFlowUITests: XCTestCase {
     continueAfterFailure = false
     app = XCUIApplication(bundleIdentifier: "com.chainapsis.seal.e2e")
     app.launchArguments = ["--seal-app-e2e"]
+    if name.contains("testAccountNameAndQrPresentationLifetime") {
+      app.launchArguments += ["--seal-presentation-preferences-e2e", "--seal-presentation-fresh"]
+    }
     if let twoAppNamespace {
       app.launchArguments += ["--seal-two-app-e2e", twoAppNamespace]
     } else if multipleRecipient {
@@ -311,6 +314,79 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     recordDesignScreen("basic-home-after-back.png")
+  }
+
+  func testAccountNameAndQrPresentationLifetime() throws {
+    XCTAssertNil(twoAppNamespace)
+    XCTAssertFalse(multipleRecipient || independentBatch)
+    tap("Create a wallet")
+    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
+      tap(label)
+    }
+    tap("Check device protection")
+    tap("Inspect protection")
+    restoreFixture()
+
+    tap("Settings")
+    tap("Account name")
+    let input = app.textFields.firstMatch
+    XCTAssertTrue(input.waitForExistence(timeout: 10))
+    input.tap()
+    input.typeText(String(repeating: "n", count: 49))
+    tap("Save")
+    wait("This name is too long. Try a shorter name.")
+    tap("Cancel")
+    wait("Settings")
+    reveal("Account 0")
+
+    tap("Account name")
+    let validInput = app.textFields.firstMatch
+    XCTAssertTrue(validInput.waitForExistence(timeout: 10))
+    validInput.tap()
+    validInput.typeText("Field signer")
+    tap("Save")
+    wait("Field signer")
+    tap("Back")
+    wait("Field signer (Account\u{00A0}0)")
+
+    app.terminate()
+    app.launchArguments = [
+      "--seal-app-e2e", "--seal-presentation-preferences-e2e", "--seal-presentation-resume",
+    ]
+    app.launch()
+    wait("Field signer (Account\u{00A0}0)")
+
+    revealAccountQr()
+    let brightnessApplied = DarwinSignal(
+      test: self,
+      name: "com.chainapsis.seal.presentation-e2e.manual-brightness-applied"
+    )
+    DarwinSignal.post("com.chainapsis.seal.presentation-e2e.manual-brightness")
+    wait(for: [brightnessApplied.expectation], timeout: 10)
+    tap("Hide account QR")
+    waitForNamedHome()
+
+    revealAccountQr()
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) ||
+                  app.state == .runningBackgroundSuspended)
+    app.activate()
+    waitForNamedHome()
+    XCTAssertFalse(element("Scan with your wallet app").exists)
+  }
+
+  private func waitForNamedHome() {
+    wait("Scan request")
+    wait("Field signer (Account\u{00A0}0)")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+  }
+
+  private func revealAccountQr() {
+    tap("Connect a wallet app")
+    tap("I understand this shares viewing access")
+    tap("Reveal account QR")
+    authenticate("Allow")
+    wait("Scan with your wallet app")
   }
 
   private func restorePublicFixtureForDesign() throws -> String {

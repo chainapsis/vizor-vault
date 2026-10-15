@@ -276,10 +276,12 @@ final class IOSQrPresentationController<Effects: IOSQrPresentationEffects> {
     guard let lease, lease.id == id else { return false }
     self.lease = nil; effects.end(lease.snapshot); return true
   }
-  func revokeAll() {
+  @discardableResult
+  func revokeAll() -> Bool {
     precondition(Thread.isMainThread)
-    guard let lease else { return }
+    guard let lease else { return false }
     self.lease = nil; effects.end(lease.snapshot)
+    return true
   }
 }
 

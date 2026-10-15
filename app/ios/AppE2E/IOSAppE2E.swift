@@ -12,13 +12,36 @@ private let iosAppE2ENotificationCallback: CFNotificationCallback = { _, _, name
   IOSAppE2E.handleTwoAppNotification(name)
 }
 
+private let iosPresentationE2ENotificationCallback: CFNotificationCallback = { _, _, name, _, _ in
+  IOSAppE2E.handlePresentationNotification(name)
+}
+
+private var iosPresentationE2EEnabled: Bool {
+  ProcessInfo.processInfo.arguments.contains("--seal-presentation-preferences-e2e")
+}
+
+private var iosPresentationE2EResuming: Bool {
+  ProcessInfo.processInfo.arguments.contains("--seal-presentation-resume")
+}
+
+private var iosPresentationE2EFresh: Bool {
+  ProcessInfo.processInfo.arguments.contains("--seal-presentation-fresh")
+}
+
 // Compiled only for the isolated Simulator app. No system Keychain operation
-// is performed; the only stored phrase comes from public test UI input.
+// is performed; the only stored phrase comes from public test UI input. The
+// focused presentation-preferences lane persists those public fixture bytes
+// across one process restart so it can exercise the actual app reload path.
 // Simulator file protection observations are synthetic; syscalls, backup
 // exclusion and the system protection setter still execute on actual files.
 private final class IOSAppE2EFileProtection: IOSVaultExpectationTestProtection {
   private struct Identity: Hashable { let device: Int32; let inode: UInt64 }
   private var protected: Set<Identity> = []
+  init(existing: [URL] = []) {
+    for url in existing where FileManager.default.fileExists(atPath: url.path) {
+      protected.insert(try! identity(url))
+    }
+  }
   private func identity(_ url: URL) throws -> Identity {
     var info = stat()
     guard lstat(url.path, &info) == 0 else { throw IOSVaultFailure.unavailable }
@@ -89,12 +112,18 @@ enum IOSAppE2E {
     .appendingPathComponent("seal-app-e2e-evidence.json")
   private static let signedResponse = evidence.deletingLastPathComponent()
     .appendingPathComponent("seal-app-e2e-signed-response.cbor")
+  private static let presentationEvidence = evidence.deletingLastPathComponent()
+    .appendingPathComponent("seal-ios-presentation-preferences-evidence.json")
+  private static var presentationEvents: [[String: Any]] = []
+  private static var presentationObserversInstalled = false
+  private static var presentationBackgroundPending = false
   private static let twoApp = TwoAppContext()
   private static var twoAppObserversInstalled = false
 
   static func makeBridge() -> NativeBridge {
     precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
     precondition(ProcessInfo.processInfo.arguments.contains("--seal-app-e2e"))
+    precondition(!iosPresentationE2EEnabled || iosPresentationE2EFresh != iosPresentationE2EResuming)
     try! FileManager.default.createDirectory(at: evidence.deletingLastPathComponent(), withIntermediateDirectories: true)
     for file in [evidence, signedResponse] {
       if FileManager.default.fileExists(atPath: file.path) { try! FileManager.default.removeItem(at: file) }
@@ -102,10 +131,15 @@ enum IOSAppE2E {
     // This excluded test package stores only a public fixture in memory. Reset
     // its matching installation marker together with that synthetic custody.
     let directory = IOSFileVaultExpectations.forApp().directory
-    if FileManager.default.fileExists(atPath: directory.path) {
+    let preservePresentationFixture = iosPresentationE2EEnabled && iosPresentationE2EResuming
+    if !preservePresentationFixture && FileManager.default.fileExists(atPath: directory.path) {
       try! FileManager.default.removeItem(at: directory)
     }
-    let expectations = IOSFileVaultExpectations(testDirectory: directory, testProtection: IOSAppE2EFileProtection())
+    let existingProtection = preservePresentationFixture
+      ? [directory, directory.appendingPathComponent("vault.expected")]
+      : []
+    let expectations = IOSFileVaultExpectations(testDirectory: directory,
+      testProtection: IOSAppE2EFileProtection(existing: existingProtection))
     captures = []
     addressCaptures = []
     sharedSpendEvents = []
@@ -117,6 +151,10 @@ enum IOSAppE2E {
     postFaultCustody = [:]
     retirementSnapshots = [:]; retirementTerminals = [:]
     retirementReceipts = []; retirementEmptyObservations = []
+    if iosPresentationE2EEnabled {
+      preparePresentationEvidence()
+      installPresentationObservers()
+    }
     if let twoApp {
       precondition(!FileManager.default.fileExists(atPath: twoApp.directory.path))
       try! FileManager.default.createDirectory(at: twoApp.directory, withIntermediateDirectories: true)
@@ -179,6 +217,92 @@ enum IOSAppE2E {
       context.notification("response-visible"), nil, .deliverImmediately)
     CFNotificationCenterAddObserver(center, nil, iosAppE2ENotificationCallback,
       context.notification("complete"), nil, .deliverImmediately)
+  }
+
+  private static func preparePresentationEvidence() {
+    precondition(Thread.isMainThread && iosPresentationE2EEnabled)
+    if iosPresentationE2EFresh {
+      presentationEvents = []
+      try? FileManager.default.removeItem(at: presentationEvidence)
+    } else {
+      let data = try! Data(contentsOf: presentationEvidence)
+      let object = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+      precondition(object["schema"] as? String == "seal.ios-presentation-preferences-e2e.v1")
+      presentationEvents = object["events"] as! [[String: Any]]
+    }
+    presentationEvents.append([
+      "kind": "process", "phase": iosPresentationE2EFresh ? "fresh" : "resume",
+    ])
+    writePresentationEvidence()
+  }
+
+  private static func installPresentationObservers() {
+    guard !presentationObserversInstalled else { return }
+    presentationObserversInstalled = true
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+      iosPresentationE2ENotificationCallback,
+      "com.chainapsis.seal.presentation-e2e.manual-brightness" as CFString, nil, .deliverImmediately)
+  }
+
+  fileprivate static func handlePresentationNotification(_ name: CFNotificationName?) {
+    guard iosPresentationE2EEnabled,
+          name?.rawValue as String? == "com.chainapsis.seal.presentation-e2e.manual-brightness" else { return }
+    DispatchQueue.main.async {
+      guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+        .first(where: { $0.activationState == .foregroundActive }) else {
+        preconditionFailure("Manual brightness requires the foreground E2E scene")
+      }
+      // This changes and then observes the Simulator's real UIScreen property.
+      // The host report still excludes any claim about physical display behavior.
+      scene.screen.brightness = 0.42
+      recordPresentationSnapshot(action: "manualBrightness")
+      CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+        CFNotificationName("com.chainapsis.seal.presentation-e2e.manual-brightness-applied" as CFString),
+        nil, nil, true)
+    }
+  }
+
+  static func recordPresentationName(operation: String, name: String?) {
+    guard iosPresentationE2EEnabled else { return }
+    precondition(Thread.isMainThread && ["read", "write"].contains(operation))
+    presentationEvents.append([
+      "kind": "accountName", "operation": operation, "value": name ?? NSNull(),
+    ])
+    writePresentationEvidence()
+  }
+
+  static func recordPresentationSnapshot(action: String) {
+    guard iosPresentationE2EEnabled else { return }
+    precondition(Thread.isMainThread)
+    let scenes = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+    guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first,
+          let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first else {
+      preconditionFailure("Presentation evidence requires the app scene")
+    }
+    presentationEvents.append([
+      "kind": "qr", "action": action,
+      "brightness": Double(scene.screen.brightness),
+      "idleTimerDisabled": UIApplication.shared.isIdleTimerDisabled,
+      "activationState": scene.activationState.rawValue,
+      "windowVisible": !window.isHidden,
+    ])
+    if action == "inactive" { presentationBackgroundPending = true }
+    else if action == "background" { presentationBackgroundPending = false }
+    writePresentationEvidence()
+  }
+
+  static func recordPresentationBackgroundIfPending() {
+    guard iosPresentationE2EEnabled, presentationBackgroundPending else { return }
+    recordPresentationSnapshot(action: "background")
+  }
+
+  private static func writePresentationEvidence() {
+    precondition(Thread.isMainThread)
+    writeAtomicJSON([
+      "schema": "seal.ios-presentation-preferences-e2e.v1",
+      "syntheticCustodyOnly": true,
+      "events": presentationEvents,
+    ], to: presentationEvidence)
   }
 
   fileprivate static func handleTwoAppNotification(_ name: CFNotificationName?) {
@@ -555,6 +679,43 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   private var readCount = 0
   private var corruptReadCount = 0
   private var removalCount = 0
+  private let persistedFixture: URL?
+
+  init() {
+    guard iosPresentationE2EEnabled else { persistedFixture = nil; return }
+    let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("seal-presentation-public-vault.bin")
+    persistedFixture = url
+    if iosPresentationE2EFresh {
+      try? FileManager.default.removeItem(at: url)
+      return
+    }
+    guard iosPresentationE2EResuming,
+          let bytes = try? Data(contentsOf: url), bytes.count == IOSVaultQueries.payloadBytes else {
+      preconditionFailure("Missing durable public presentation fixture")
+    }
+    record = bytes
+    metadata = Self.fixtureMetadata()
+    creationCount = 1
+  }
+
+  private static func fixtureMetadata() -> [String: Any] {
+    guard let access = SecAccessControlCreateWithFlags(
+      nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .userPresence, nil
+    ) else { preconditionFailure("Could not reconstruct public fixture metadata") }
+    let identity = IOSVaultIdentity.bound(.selected)
+    var values = IOSVaultQueries.identity(identity)
+    values[kSecAttrAccessControl as String] = access
+    values[kSecAttrGeneric as String] = identity.marker
+    values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
+    return values
+  }
+
+  private func persist(_ value: Data?) {
+    guard let persistedFixture else { return }
+    if let value { try! value.write(to: persistedFixture, options: [.atomic]) }
+    else { try? FileManager.default.removeItem(at: persistedFixture) }
+  }
   var removals: Int { lock.lock(); defer { lock.unlock() }; return removalCount }
   var creations: Int { lock.lock(); defer { lock.unlock() }; return creationCount }
   var reads: Int { lock.lock(); defer { lock.unlock() }; return readCount }
@@ -578,6 +739,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
     metadata = values
     creationCount += 1
+    persist(record)
     return errSecSuccess
   }
 
@@ -624,6 +786,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     removalCount += 1
     guard record != nil else { return errSecItemNotFound }
     record = nil; metadata = nil
+    persist(nil)
     return errSecSuccess
   }
 }
