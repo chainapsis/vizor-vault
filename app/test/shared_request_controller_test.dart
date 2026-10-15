@@ -1,0 +1,539 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/camera_service.dart';
+import 'package:seal/data/native_service.dart';
+import 'package:seal/data/shared_spend_service.dart';
+import 'package:seal/data/spend_review.dart';
+import 'package:seal/ui/request_controller.dart';
+import 'package:seal/ui/shared_request_controller.dart';
+
+const _channel = MethodChannel('com.chainapsis.seal/native');
+const _codec = StandardMethodCodec();
+const _handle =
+    'efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef';
+const _display =
+    '1212121212121212121212121212121212121212121212121212121212121212';
+const _foreign =
+    'cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd';
+
+final _review = jsonDecode(
+  File('test/fixtures/spend_v2_review.json').readAsStringSync(),
+) as Map<String, dynamic>;
+
+final class _AllowedCamera implements CameraService {
+  @override
+  Future<bool> requestPermission() async => true;
+}
+
+final class _Clock {
+  Duration value = Duration.zero;
+
+  Duration call() => value;
+
+  void advance(Duration duration) => value += duration;
+}
+
+Map<String, dynamic> _binding() => {
+  'handle': _handle,
+  'requestId': _review['request_id'],
+  'requestDigest': _review['request_digest'],
+  'accountCommitment': _review['account_commitment'],
+  'reviewHash': _review['review_hash'],
+  'effectHash': _review['effect_hash'],
+  'shieldedSighash': _review['shielded_sighash'],
+};
+
+Map<String, dynamic> _event(
+  String id,
+  String phase,
+  Map<String, dynamic> result,
+) => {
+  'version': 1,
+  'kind': 'sharedSpend',
+  'id': id,
+  'phase': phase,
+  'result': result,
+};
+
+final class _Rig {
+  _Rig({
+    this.clock,
+    this.expectedNetwork = SpendNetwork.testnet,
+    this.startReply,
+    this.finishReply,
+    this.failHiddenAck = false,
+    this.reviewDuringAck = false,
+    this.onHiddenFrame,
+  }) {
+    messenger.setMockMethodCallHandler(_channel, _handleCall);
+    controller = SharedRequestController(
+      PlatformSharedSpendService(),
+      waitForHiddenFrame: () async {
+        hiddenFrames++;
+        await onHiddenFrame?.call(hiddenFrames);
+      },
+      camera: _AllowedCamera(),
+      now: clock?.call,
+      expectedNetwork: expectedNetwork,
+    );
+  }
+
+  final _Clock? clock;
+  final SpendNetwork expectedNetwork;
+  final Completer<Map<String, dynamic>>? startReply;
+  final Completer<Map<String, dynamic>>? finishReply;
+  final bool failHiddenAck;
+  final bool reviewDuringAck;
+  final Future<void> Function(int count)? onHiddenFrame;
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  final calls = <MethodCall>[];
+  late final SharedRequestController controller;
+  String? id;
+  int hiddenFrames = 0;
+
+  Future<Object?> _handleCall(MethodCall call) async {
+    calls.add(call);
+    final arguments = Map<String, dynamic>.from(call.arguments as Map);
+    final operationId = arguments['id'] as String;
+    id ??= operationId;
+    return switch (call.method) {
+      'startSigningScan' =>
+        startReply?.future ??
+            {
+              'version': 1,
+              'id': operationId,
+              'handle': _handle,
+              'phase': 'scanning',
+              'remainingMs': 1000,
+            },
+      'acknowledgeSigningScanHidden' => _acknowledgeScanHidden(operationId),
+      'finishSharedSpend' =>
+        finishReply?.future ??
+            {
+              'version': 1,
+              'id': operationId,
+              'phase': 'response',
+              'displayId': _display,
+              'frameCount': 2,
+              'remainingMs': 1200,
+            },
+      'cancelSigningScan' => {
+        'version': 1,
+        'id': operationId,
+        'status': 'revoked',
+      },
+      'acknowledgeSharedSpendHidden' =>
+        failHiddenAck
+            ? throw PlatformException(code: 'failed')
+            : {'version': 1, 'id': operationId, 'status': 'closed'},
+      _ => throw StateError('Unexpected method ${call.method}'),
+    };
+  }
+
+  Future<Map<String, dynamic>> _acknowledgeScanHidden(
+    String operationId,
+  ) async {
+    if (reviewDuringAck) {
+      await emit(
+        _event(operationId, 'review', {
+          'binding': _binding(),
+          'review': _review,
+          'remainingMs': 1500,
+        }),
+      );
+    }
+    return {'version': 1, 'id': operationId, 'phase': 'reviewing'};
+  }
+
+  Future<void> emit(Map<String, dynamic> event) =>
+      messenger.handlePlatformMessage(
+        _channel.name,
+        _codec.encodeMethodCall(MethodCall('sharedSpendEvent', event)),
+        (_) {},
+      );
+
+  Future<void> progress({
+    int unique = 1,
+    int expected = 2,
+    int remainingMs = 900,
+  }) => emit(
+    _event(id!, 'scanProgress', {
+      'uniqueFragments': unique,
+      'expectedFragments': expected,
+      'remainingMs': remainingMs,
+    }),
+  );
+
+  Future<void> scanReady({int remainingMs = 2000}) async {
+    await emit(
+      _event(id!, 'scanReady', {'handle': _handle, 'remainingMs': remainingMs}),
+    );
+    await flush();
+  }
+
+  Future<void> reviewReady({int remainingMs = 1500}) async {
+    await emit(
+      _event(id!, 'review', {
+        'binding': _binding(),
+        'review': _review,
+        'remainingMs': remainingMs,
+      }),
+    );
+    await flush();
+  }
+
+  Future<void> flush() async {
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+  }
+
+  Future<void> waitForClosed() async {
+    for (var attempt = 0; attempt < 100 && controller.hasOwner; attempt++) {
+      await flush();
+    }
+    expect(controller.hasOwner, isFalse);
+  }
+
+  Future<void> dispose() async {
+    if (controller.hasOwner) await controller.close();
+    controller.dispose();
+    await flush();
+    messenger.setMockMethodCallHandler(_channel, null);
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final rigs = <_Rig>[];
+
+  tearDown(() async {
+    for (final rig in rigs.reversed) {
+      await rig.dispose();
+    }
+    rigs.clear();
+  });
+
+  _Rig rig({
+    _Clock? clock,
+    SpendNetwork expectedNetwork = SpendNetwork.testnet,
+    Completer<Map<String, dynamic>>? startReply,
+    Completer<Map<String, dynamic>>? finishReply,
+    bool failHiddenAck = false,
+    bool reviewDuringAck = false,
+    Future<void> Function(int count)? onHiddenFrame,
+  }) {
+    final value = _Rig(
+      clock: clock,
+      expectedNetwork: expectedNetwork,
+      startReply: startReply,
+      finishReply: finishReply,
+      failHiddenAck: failHiddenAck,
+      reviewDuringAck: reviewDuringAck,
+      onHiddenFrame: onHiddenFrame,
+    );
+    rigs.add(value);
+    return value;
+  }
+
+  test(
+    'scanReady alone stops scanning and binds the typed native review',
+    () async {
+      final value = rig();
+
+      await value.controller.start();
+      expect(value.controller.phase, RequestPhase.scanning);
+      expect(value.controller.scanHandle, _handle);
+
+      await value.progress(unique: 3, expected: 2);
+      expect(value.controller.uniqueFragments, 3);
+      expect(value.controller.phase, RequestPhase.scanning);
+
+      await value.scanReady();
+      expect(value.controller.phase, RequestPhase.authenticating);
+      expect(value.controller.scanHandle, isNull);
+      expect(value.hiddenFrames, 1);
+      expect(
+        value.calls.map((call) => call.method),
+        contains('acknowledgeSigningScanHidden'),
+      );
+
+      await value.reviewReady();
+      expect(value.controller.phase, RequestPhase.reviewing);
+      expect(value.controller.canApprove, isTrue);
+      expect(value.controller.review?.binding.handle, _handle);
+      expect(
+        value.controller.review?.review.review.network,
+        SpendNetwork.testnet,
+      );
+    },
+  );
+
+  test(
+    'same-phase grants tighten while native phase changes reset time',
+    () async {
+      final clock = _Clock();
+      final value = rig(clock: clock);
+
+      await value.controller.start();
+      expect(value.controller.remainingMs, 1000);
+
+      clock.advance(const Duration(milliseconds: 100));
+      await value.progress(remainingMs: 1000);
+      expect(value.controller.remainingMs, 900);
+
+      await value.scanReady(remainingMs: 2000);
+      expect(value.controller.remainingMs, 2000);
+      await value.reviewReady(remainingMs: 1500);
+      expect(value.controller.remainingMs, 1500);
+
+      final approving = value.controller.approve();
+      expect(value.controller.phase, RequestPhase.authorizing);
+      expect(value.controller.remainingMs, 0);
+      await approving;
+      expect(value.controller.phase, RequestPhase.responded);
+      expect(value.controller.remainingMs, 1200);
+      expect(value.controller.response?.displayId, _display);
+      expect(value.controller.response?.frameCount, 2);
+      final source = value.controller.responseSource;
+      expect(source?.frameCount, 2);
+      await value.controller.close();
+      expect(source?.isClosed, isTrue);
+      expect(value.controller.responseSource, isNull);
+    },
+  );
+
+  test(
+    'review emitted inside hidden ACK is admitted before its reply',
+    () async {
+      final value = rig(reviewDuringAck: true);
+
+      await value.controller.start();
+      await value.scanReady();
+
+      expect(value.controller.phase, RequestPhase.reviewing);
+      expect(value.controller.canApprove, isTrue);
+      expect(value.controller.review?.binding.handle, _handle);
+    },
+  );
+
+  test(
+    'foreign events are ignored and current out-of-order events fail closed',
+    () async {
+      final value = rig();
+      await value.controller.start();
+
+      await value.emit(
+        _event(_foreign, 'scanProgress', {
+          'uniqueFragments': 1,
+          'expectedFragments': 2,
+          'remainingMs': 1,
+        }),
+      );
+      expect(value.controller.phase, RequestPhase.scanning);
+
+      await value.reviewReady();
+      await value.waitForClosed();
+      expect(value.controller.phase, RequestPhase.idle);
+      expect(value.controller.message, contains('could not be verified'));
+    },
+  );
+
+  test(
+    'an exact native revocation closes without reviving its owner',
+    () async {
+      final value = rig();
+      await value.controller.start();
+
+      await value.emit(_event(value.id!, 'revoked', <String, dynamic>{}));
+      await value.waitForClosed();
+
+      expect(value.controller.phase, RequestPhase.idle);
+      expect(value.controller.hasOwner, isFalse);
+      expect(value.controller.message, contains('Request closed'));
+    },
+  );
+
+  test('wrong-network and malformed current events fail closed', () async {
+    final wrongNetwork = rig(expectedNetwork: SpendNetwork.mainnet);
+    await wrongNetwork.controller.start();
+    await wrongNetwork.scanReady();
+    await wrongNetwork.reviewReady();
+    await wrongNetwork.waitForClosed();
+    expect(
+      wrongNetwork.controller.message,
+      SharedRequestController.wrongNetworkMessage,
+    );
+
+    await wrongNetwork.dispose();
+    rigs.remove(wrongNetwork);
+
+    final malformed = rig();
+    await malformed.controller.start();
+    await malformed.emit({
+      ..._event(malformed.id!, 'scanProgress', {
+        'uniqueFragments': 1,
+        'expectedFragments': 2,
+        'remainingMs': 1,
+      }),
+      'extra': false,
+    });
+    await malformed.waitForClosed();
+    expect(malformed.controller.message, contains('could not be verified'));
+  });
+
+  test(
+    'close reclaims a finish reply that wins during the hidden frame',
+    () async {
+      final finish = Completer<Map<String, dynamic>>();
+      final concealment = Completer<void>();
+      final value = rig(
+        finishReply: finish,
+        onHiddenFrame: (count) =>
+            count == 2 ? concealment.future : Future<void>.value(),
+      );
+      await value.controller.start();
+      await value.scanReady();
+      await value.reviewReady();
+
+      final approval = value.controller.approve();
+      await value.flush();
+      expect(value.controller.phase, RequestPhase.authorizing);
+      final closing = value.controller.close();
+      await value.flush();
+      expect(value.controller.phase, RequestPhase.closing);
+      expect(
+        value.calls.map((call) => call.method),
+        contains('cancelSigningScan'),
+      );
+
+      finish.complete({
+        'version': 1,
+        'id': value.id,
+        'phase': 'response',
+        'displayId': _display,
+        'frameCount': 1,
+        'remainingMs': 1000,
+      });
+      await value.flush();
+      concealment.complete();
+      await Future.wait([approval, closing]);
+
+      expect(value.controller.phase, RequestPhase.idle);
+      expect(value.controller.response, isNull);
+      expect(value.controller.hasUnconfirmedResponse, isTrue);
+      expect(
+        value.controller.message,
+        SharedRequestController.unconfirmedResponseMessage,
+      );
+      final hiddenAck = value.calls.lastWhere(
+        (call) => call.method == 'acknowledgeSharedSpendHidden',
+      );
+      expect(hiddenAck.arguments, {
+        'version': 1,
+        'id': value.id,
+        'displayId': _display,
+      });
+    },
+  );
+
+  test(
+    'native revoke drains without a finish reply suppressed by cancellation',
+    () async {
+      final finish = Completer<Map<String, dynamic>>();
+      final value = rig(finishReply: finish);
+      await value.controller.start();
+      await value.scanReady();
+      await value.reviewReady();
+
+      final approval = value.controller.approve();
+      await value.flush();
+      await value.emit(_event(value.id!, 'revoked', <String, dynamic>{}));
+      await approval;
+      await value.waitForClosed();
+
+      expect(value.controller.phase, RequestPhase.idle);
+      expect(value.controller.hasOwner, isFalse);
+      expect(value.controller.hasUnconfirmedResponse, isFalse);
+      final hiddenAck = value.calls.lastWhere(
+        (call) => call.method == 'acknowledgeSharedSpendHidden',
+      );
+      expect(hiddenAck.arguments, {
+        'version': 1,
+        'id': value.id,
+        'displayId': null,
+      });
+
+      finish.complete({
+        'version': 1,
+        'id': value.id,
+        'phase': 'response',
+        'displayId': _display,
+        'frameCount': 1,
+        'remainingMs': 1000,
+      });
+      await value.flush();
+      expect(value.controller.hasUnconfirmedResponse, isFalse);
+      expect(value.controller.response, isNull);
+    },
+  );
+
+  test(
+    'background closes native authentication and late start cannot revive it',
+    () async {
+      final start = Completer<Map<String, dynamic>>();
+      final value = rig(startReply: start);
+      final opening = value.controller.start();
+      await value.flush();
+      expect(value.controller.phase, RequestPhase.authenticating);
+
+      value.controller.onLifecycle(AppLifecycleState.inactive);
+      expect(value.controller.hasOwner, isTrue);
+      expect(value.controller.covered, isTrue);
+      value.controller.onLifecycle(AppLifecycleState.paused);
+      await value.flush();
+
+      start.complete({
+        'version': 1,
+        'id': value.id,
+        'handle': _handle,
+        'phase': 'scanning',
+        'remainingMs': 1000,
+      });
+      await opening;
+      await value.waitForClosed();
+      value.controller.onLifecycle(AppLifecycleState.resumed);
+
+      expect(value.controller.phase, RequestPhase.idle);
+      expect(value.controller.scanHandle, isNull);
+      expect(value.controller.hasOwner, isFalse);
+    },
+  );
+
+  test('uncertain cleanup remains blocked across retirement checks', () async {
+    final value = rig(failHiddenAck: true);
+    await value.controller.start();
+
+    await value.controller.close();
+
+    expect(value.controller.phase, RequestPhase.blocked);
+    expect(value.controller.hasCleanupFault, isTrue);
+    expect(value.controller.canStart, isFalse);
+    expect(value.controller.canAcceptVerifiedRetirement, isFalse);
+    expect(
+      value.controller.acceptVerifiedVaultRetirement,
+      throwsA(
+        isA<NativeFailure>().having(
+          (failure) => failure.code,
+          'code',
+          'vault_storage',
+        ),
+      ),
+    );
+  });
+}
