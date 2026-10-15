@@ -129,7 +129,9 @@ not require a wire-version change:
 - emit primary and fountain parts iteratively instead of retaining an unbounded
   sequence of encoded strings;
 - calculate a bounded scan window as an explicit number of complete display
-  cycles plus camera-start grace;
+  cycles plus camera-start grace; reject admission when the configured cap
+  cannot fit even one complete primary cycle plus that grace, while a cap that
+  fits at least one cycle may bound a larger requested recovery allowance;
 - start a separate visible review window only after complete reassembly and
   native validation; scanning must not silently consume it;
 - reserve a bounded keyless scan/review owner before capture and retain its

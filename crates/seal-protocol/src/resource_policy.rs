@@ -51,14 +51,40 @@ pub struct PhaseBudget {
 pub enum ResourcePolicyError {
     EmptyPayload,
     EmptyFragment,
-    SourcePartLimit { required: usize, maximum: usize },
-    TransportByteLimit { required: usize, maximum: usize },
-    FragmentUtf8Limit { required: usize, maximum: usize },
-    RenderableQrLimit { required: usize, maximum: usize },
-    UniqueFragmentLimit { required: usize, maximum: usize },
-    IngestAttemptLimit { required: usize, maximum: usize },
-    CumulativeFragmentByteLimit { required: usize, maximum: usize },
+    InvalidTransportProfile,
+    SourcePartLimit {
+        required: usize,
+        maximum: usize,
+    },
+    TransportByteLimit {
+        required: usize,
+        maximum: usize,
+    },
+    FragmentUtf8Limit {
+        required: usize,
+        maximum: usize,
+    },
+    RenderableQrLimit {
+        required: usize,
+        maximum: usize,
+    },
+    UniqueFragmentLimit {
+        required: usize,
+        maximum: usize,
+    },
+    IngestAttemptLimit {
+        required: usize,
+        maximum: usize,
+    },
+    CumulativeFragmentByteLimit {
+        required: usize,
+        maximum: usize,
+    },
     InvalidPhasePolicy,
+    InsufficientScanBudget {
+        required: Duration,
+        maximum: Duration,
+    },
     DurationOverflow,
 }
 
@@ -69,6 +95,9 @@ impl QrTransportProfile {
         }
         if self.fragment_data_bytes == 0 {
             return Err(ResourcePolicyError::EmptyFragment);
+        }
+        if self.frame_interval.is_zero() {
+            return Err(ResourcePolicyError::InvalidTransportProfile);
         }
         if envelope_bytes > self.max_transport_bytes {
             return Err(ResourcePolicyError::TransportByteLimit {
@@ -89,9 +118,11 @@ impl QrTransportProfile {
                 maximum: self.max_source_parts,
             });
         }
+        let primary_parts_for_duration =
+            u32::try_from(primary_parts).map_err(|_| ResourcePolicyError::DurationOverflow)?;
         let primary_cycle = self
             .frame_interval
-            .checked_mul(primary_parts as u32)
+            .checked_mul(primary_parts_for_duration)
             .ok_or(ResourcePolicyError::DurationOverflow)?;
         Ok(QrTransportShape {
             envelope_bytes,
@@ -164,6 +195,16 @@ impl PhaseBudgetPolicy {
     pub fn budget(self, shape: QrTransportShape) -> Result<PhaseBudget, ResourcePolicyError> {
         if self.scan_cycles == 0 || self.max_scan.is_zero() || self.review.is_zero() {
             return Err(ResourcePolicyError::InvalidPhasePolicy);
+        }
+        let minimum_scan = shape
+            .primary_cycle
+            .checked_add(self.scan_grace)
+            .ok_or(ResourcePolicyError::DurationOverflow)?;
+        if self.max_scan < minimum_scan {
+            return Err(ResourcePolicyError::InsufficientScanBudget {
+                required: minimum_scan,
+                maximum: self.max_scan,
+            });
         }
         let scan_cycles = shape
             .primary_cycle

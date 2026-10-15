@@ -105,6 +105,32 @@ fn source_part_limit_is_checked_before_transport_use() {
 }
 
 #[test]
+fn rejects_part_counts_that_cannot_enter_duration_arithmetic() {
+    let permissive = QrTransportProfile {
+        fragment_data_bytes: 1,
+        max_source_parts: usize::MAX,
+        max_transport_bytes: usize::MAX,
+        ..profile()
+    };
+    assert_eq!(
+        permissive.shape(u32::MAX as usize + 1),
+        Err(ResourcePolicyError::DurationOverflow)
+    );
+}
+
+#[test]
+fn rejects_a_zero_frame_interval() {
+    let invalid = QrTransportProfile {
+        frame_interval: Duration::ZERO,
+        ..profile()
+    };
+    assert_eq!(
+        invalid.shape(20_786),
+        Err(ResourcePolicyError::InvalidTransportProfile)
+    );
+}
+
+#[test]
 fn scan_and_review_receive_distinct_deadlines() {
     let shape = profile().shape(20_786).unwrap();
     let budget = PhaseBudgetPolicy {
@@ -124,7 +150,7 @@ fn phase_budget_is_bounded_and_rejects_zero_length_phases() {
     let shape = profile().shape(70 * 1024).unwrap();
     let bounded = PhaseBudgetPolicy {
         scan_cycles: 10,
-        scan_grace: Duration::from_secs(30),
+        scan_grace: Duration::from_secs(5),
         max_scan: Duration::from_secs(45),
         review: Duration::from_secs(120),
     }
@@ -141,5 +167,23 @@ fn phase_budget_is_bounded_and_rejects_zero_length_phases() {
     assert_eq!(
         invalid.budget(shape),
         Err(ResourcePolicyError::InvalidPhasePolicy)
+    );
+}
+
+#[test]
+fn scan_cap_must_fit_one_complete_cycle_and_startup_grace() {
+    let shape = profile().shape(20_786).unwrap();
+    let insufficient = PhaseBudgetPolicy {
+        scan_cycles: 3,
+        scan_grace: Duration::from_secs(5),
+        max_scan: Duration::from_secs(10),
+        review: Duration::from_secs(120),
+    };
+    assert_eq!(
+        insufficient.budget(shape),
+        Err(ResourcePolicyError::InsufficientScanBudget {
+            required: Duration::from_millis(10_200),
+            maximum: Duration::from_secs(10),
+        })
     );
 }
