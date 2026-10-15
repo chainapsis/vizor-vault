@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/retirement_service.dart';
 import 'package:seal/data/vault_service.dart';
+import 'package:seal/ui/action_dock.dart';
 import 'package:seal/ui/app_controller.dart';
 import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/product_shell.dart';
@@ -102,6 +103,69 @@ void main() {
             }
             expect(find.byTooltip('Keep wallet'), findsOneWidget);
             expect(find.byType(CheckboxListTile), findsNothing);
+            final dock = find.byKey(
+              const ValueKey('retirement-primary-action-dock'),
+            );
+            final dockButtons = find.descendant(
+              of: dock,
+              matching: find.bySubtype<ButtonStyleButton>(),
+            );
+            final keepWallet = find.widgetWithText(TextButton, 'Keep wallet');
+            if (compact) {
+              // Large text: the dock holds only the primary.
+              expect(dockButtons, findsOneWidget);
+              expect(
+                find.descendant(of: dock, matching: find.text('Keep wallet')),
+                findsNothing,
+              );
+              await tester.scrollUntilVisible(keepWallet, 200);
+              await tester.pumpAndSettle();
+              expect(
+                find.ancestor(
+                  of: keepWallet,
+                  matching: find.byType(Scrollable),
+                ),
+                findsOneWidget,
+              );
+              expect(
+                find.ancestor(
+                  of: keepWallet,
+                  matching: find.byType(HazeActionDock),
+                ),
+                findsNothing,
+              );
+            } else {
+              expect(dockButtons, findsNWidgets(2));
+              expect(
+                find.ancestor(
+                  of: keepWallet,
+                  matching: find.byType(HazeActionDock),
+                ),
+                findsOneWidget,
+              );
+              expect(
+                find.ancestor(
+                  of: keepWallet,
+                  matching: find.byType(Scrollable),
+                ),
+                findsNothing,
+              );
+              final primaryRect = tester.getRect(
+                find.widgetWithText(
+                  FilledButton,
+                  'Review removal on this phone',
+                ),
+              );
+              final keepRect = tester.getRect(keepWallet);
+              expect(keepRect.top, greaterThanOrEqualTo(primaryRect.bottom));
+              expect(keepRect.width, closeTo(primaryRect.width, 0.5));
+              expect(keepRect.height, greaterThanOrEqualTo(48));
+              expect(keepWallet.hitTestable(), findsOneWidget);
+            }
+            expect(
+              tester.widget<TextButton>(keepWallet).onPressed,
+              app.closeRetirement,
+            );
             expect(
               find.widgetWithText(FilledButton, 'Remove wallet'),
               findsNothing,
@@ -138,6 +202,17 @@ void main() {
             expect(app.retirementBusy, isTrue);
             expect(find.byTooltip('Close removal'), findsOneWidget);
             expect(find.byTooltip('Keep wallet'), findsNothing);
+            expect(
+              find.ancestor(
+                of: find.widgetWithText(
+                  TextButton,
+                  'Close removal',
+                  skipOffstage: false,
+                ),
+                matching: find.byType(HazeActionDock),
+              ),
+              compact ? findsNothing : findsOneWidget,
+            );
             receipt.complete(RetirementStatus.cancelled);
             await tester.pumpAndSettle();
             expect(app.custodyFault, isNull);

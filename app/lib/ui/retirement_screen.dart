@@ -68,15 +68,10 @@ class RetirementScreen extends StatelessWidget {
                     Semantics(liveRegion: true, child: Text(message)),
                   ],
 
-                  const SizedBox(height: 16),
-                  TextButton(
-                    onPressed: controller.closeRetirement,
-                    child: Text(
-                      controller.retirementBusy || controller.canCheckRetirement
-                          ? 'Close removal'
-                          : 'Keep wallet',
-                    ),
-                  ),
+                  if (_largeText(context)) ...[
+                    const SizedBox(height: 16),
+                    _keepWallet(),
+                  ],
                 ],
               ),
             ),
@@ -86,18 +81,39 @@ class RetirementScreen extends StatelessWidget {
     ),
     bottomNavigationBar: HazeActionDock(
       key: const ValueKey('retirement-primary-action-dock'),
-      child: FilledButton(
-        onPressed: controller.canCheckRetirement
-            ? controller.checkRetirementAgain
-            : controller.canLaunchRetirement
-            ? controller.launchRetirement
-            : null,
-        child: Text(
-          controller.canCheckRetirement
-              ? 'Check removal again'
-              : 'Review removal on this phone',
-        ),
-      ),
+      child: _largeText(context)
+          ? _primary()
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [_primary(), const SizedBox(height: 8), _keepWallet()],
+            ),
+    ),
+  );
+
+  /// At large text the dock holds only the primary; Keep wallet scrolls.
+  static bool _largeText(BuildContext context) =>
+      MediaQuery.textScalerOf(context).scale(14) >= 21;
+
+  Widget _primary() => FilledButton(
+    onPressed: controller.canCheckRetirement
+        ? controller.checkRetirementAgain
+        : controller.canLaunchRetirement
+        ? controller.launchRetirement
+        : null,
+    child: Text(
+      controller.canCheckRetirement
+          ? 'Check removal again'
+          : 'Review removal on this phone',
+    ),
+  );
+
+  Widget _keepWallet() => TextButton(
+    onPressed: controller.closeRetirement,
+    child: Text(
+      controller.retirementBusy || controller.canCheckRetirement
+          ? 'Close removal'
+          : 'Keep wallet',
     ),
   );
 }
