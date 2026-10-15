@@ -113,6 +113,22 @@ class NativeCorpusDescriptorTests(unittest.TestCase):
                 value = shape_review(case)
                 self.assertEqual(case.verify_review(value), value)
 
+    def test_ui_descriptor_preserves_the_exact_integer_expiry_for_every_case(self):
+        for network in ("mainnet", "testnet"):
+            cases = corpus.select_cases(network)
+            reviews = {case.identifier: shape_review(case) for case in cases}
+            descriptor = corpus.decode_json(corpus.lane_descriptor(network, reviews))
+            for case, item in zip(cases, descriptor["cases"]):
+                expected = case.manifest["review"]["expiry_height"]
+                with self.subTest(case=case.identifier):
+                    self.assertIs(type(item["review"]["expiry_height"]), int)
+                    self.assertEqual(item["review"]["expiry_height"], expected)
+                for changed in (expected + 1, float(expected), True):
+                    mutated = copy.deepcopy(reviews)
+                    mutated[case.identifier]["expiry_height"] = changed
+                    with self.subTest(case=case.identifier, expiry=changed), self.assertRaises(RuntimeError):
+                        corpus.lane_descriptor(network, mutated)
+
     def test_changed_network_account_scope_amount_role_fee_inputs_and_locations_rejected(self):
         case = next(case for case in self.cases if case.identifier == "mainnet-self-payment")
         mutations = [

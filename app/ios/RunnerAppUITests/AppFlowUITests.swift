@@ -63,11 +63,13 @@ final class AppFlowUITests: XCTestCase {
     let externalPaymentZat: Int64
     let externalDebitZat: Int64
     let feeZat: Int64
+    let expiryHeight: Int
     let outputs: [NativeCorpusOutput]
     enum CodingKeys: String, CodingKey {
       case network, outputs
       case schemaVersion = "schema_version", externalPaymentZat = "external_payment_zat"
       case externalDebitZat = "external_debit_zat", feeZat = "fee_zat"
+      case expiryHeight = "expiry_height"
     }
   }
   private struct NativeCorpusCase: Decodable {
@@ -642,6 +644,10 @@ final class AppFlowUITests: XCTestCase {
     reveal(corpusZec(review.externalDebitZat))
     reveal("Signing with")
     reveal("Account 0 · Zcash \(expected.network)")
+    reveal("Expires at block")
+    XCTAssertTrue(exactElement("Expires at block").isHittable)
+    reveal(String(review.expiryHeight))
+    XCTAssertTrue(exactElement(String(review.expiryHeight)).isHittable)
     recordDesignScreen("native-producer-\(expected.profile)-review.png")
   }
 
