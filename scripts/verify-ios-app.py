@@ -238,6 +238,21 @@ def main():
     if signed_response.exists():
         raise RuntimeError("Basic iOS app lane unexpectedly produced a signing response")
     export_attachment = runpy.run_path(str(ROOT / "scripts/verify-ios-native-vault.py"))["attachment"]
+    pairing_qr = current / "pairing-context-qr"
+    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "vault-pairing-context-qr-fixture", pairing_qr], timeout=180)
+    pairing_frames = json.loads((pairing_qr / "frames.json").read_text())["frames"]
+    pairing_cbor = pairing_qr / "pairing-context.cbor"
+    if not isinstance(pairing_frames, list) or len(pairing_frames) != 2 or \
+            not 1 <= pairing_cbor.stat().st_size <= 2048:
+        raise RuntimeError("Strict pairing-context fixture exceeds its source bounds")
+    for index in range(1, len(pairing_frames) + 1):
+        capture = export_attachment(result, REQUIRED_TEST, f"*app-account-{index}*", 16 * 1024 * 1024)
+        if not capture.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise RuntimeError("Account pairing QR app capture is not PNG")
+        (pairing_qr / f"frame-{index - 1:03}.png").write_bytes(capture)
+    run(["swift", ROOT / "scripts/decode-qr-raster.swift", pairing_qr], timeout=180)
+    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-pairing-context-frames",
+         pairing_qr / "decoded-frames.json", pairing_cbor], timeout=180)
     for name in ("rotated_external", "internal_change", "other_account"):
         capture = export_attachment(result, REQUIRED_TEST, f"*app-address-{name}*", 16 * 1024 * 1024)
         if not capture.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -269,7 +284,7 @@ def main():
               "installedAppHashes": expected, "xcresult": str(result.relative_to(ROOT)),
               "nativeEvidence": str((current / "native-evidence.json").relative_to(ROOT)),
               "verified": ["actual Flutter setup and native recovery controls", "fresh native inventory and locked Home",
-                           "account reveal denial and successful protected reveal/hide",
+                           "account reveal denial and actual QR pixels decoded to the strict protected pairing-context CBOR before hide",
                            "no request review, signing operation or signing response in the basic lane"],
               "syntheticCustodyOnly": True,
               "notEstablished": ["LocalAuthentication or system Keychain custody", "physical complete-file-protection enforcement (synthetic Simulator observation)", "AVFoundation sensor capture or pixel decoding",

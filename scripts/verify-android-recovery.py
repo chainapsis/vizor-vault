@@ -420,14 +420,21 @@ def main():
             decoded_addresses = archive.read(address_input)
             verify_address_qr_input(json.loads(decoded_addresses))
             (output / "receive-qr-decoded.json").write_bytes(decoded_addresses)
-        qr_output = output / "account-qr"
-        run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "account-qr-fixture", qr_output], timeout=180)
-        for index in (1, 2):
+        qr_output = output / "pairing-context-qr"
+        run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "vault-pairing-context-qr-fixture", qr_output], timeout=180)
+        pairing_cbor = qr_output / "pairing-context.cbor"
+        pairing_frames = json.loads((qr_output / "frames.json").read_text())["frames"]
+        if not isinstance(pairing_frames, list) or len(pairing_frames) != 2 or \
+                not 1 <= pairing_cbor.stat().st_size <= 2048:
+            raise RuntimeError("Strict pairing-context fixture exceeds its source bounds")
+        frame_count = len(pairing_frames)
+        for index in range(1, frame_count + 1):
             (qr_output / f"frame-{index - 1:03}.png").write_bytes(decode_capture_packets(raw, index))
         run(["swift", ROOT / "scripts/decode-qr-raster.swift", qr_output], timeout=180)
-        run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-account-frames", qr_output / "decoded-frames.json"], timeout=180)
+        run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-pairing-context-frames",
+             qr_output / "decoded-frames.json", pairing_cbor], timeout=180)
         report["verified"].remove("modal touch isolation")
-        report["verified"] += ["Flutter bootstrap and preparation", "Flutter exact-profile launch channel", "native creation cancellation returned to Flutter", "native restoration completion returned to locked Flutter Home", "fresh post-recovery inventory", "explicit viewing-key warning and acknowledgement", "denied account reveal", "actual Android Flutter QR pixels decoded to exact original public account CBOR", "hide releases native display before a second protected reveal",
+        report["verified"] += ["Flutter bootstrap and preparation", "Flutter exact-profile launch channel", "native creation cancellation returned to Flutter", "native restoration completion returned to locked Flutter Home", "fresh post-recovery inventory", "explicit viewing-key warning and acknowledgement", "denied account reveal", "actual Android Flutter QR pixels decoded to the strict protected pairing-context CBOR", "hide releases native display before a second protected reveal",
                                "no request review, signing operation or signing response in the basic app lane"]
         report["verified"] += ["plain-address inputs generated as QR pixels and independently decoded by macOS Vision",
                                "native address scan purpose and stop acknowledgement before fresh protected read",

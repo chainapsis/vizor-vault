@@ -502,6 +502,19 @@ final class AppFlowUITests: XCTestCase {
     tap("Reveal account QR")
     authenticate("Allow")
     wait("Scan with your wallet app")
+    if !includeExpandedSigning {
+      tap("Pause QR")
+      wait("Play QR")
+      for index in 1...2 {
+        let label = "Account QR frame \(index) of 2. Scan with your wallet app."
+        if !element(label).exists { tap("Next frame") }
+        wait(label)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "app-account-\(index).png"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+      }
+    }
     tap("Hide account QR")
     waitForLockedHome()
     if includeExpandedSigning {
