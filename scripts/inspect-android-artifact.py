@@ -252,7 +252,10 @@ def validate_report_destination(source, destination):
     pending = destination.parent / (destination.name + ".pending")
     lexical_source = Path(os.path.abspath(os.fspath(source)))
     resolved_source = source.resolve(strict=False)
-    source_metadata = source.lstat()
+    try:
+        source_metadata = source.lstat()
+    except FileNotFoundError:
+        source_metadata = None
     for label, candidate in (("report", destination), ("pending report", pending)):
         lexical_candidate = Path(os.path.abspath(os.fspath(candidate)))
         resolved_candidate = candidate.resolve(strict=False)
@@ -264,7 +267,7 @@ def validate_report_destination(source, destination):
             raise RuntimeError(f"Normalized or resolved {label} path overlaps the source APK")
         if candidate.is_symlink():
             raise RuntimeError(f"{label.capitalize()} path must not be a symbolic link")
-        if candidate.exists():
+        if source_metadata is not None and candidate.exists():
             candidate_metadata = candidate.lstat()
             if (candidate_metadata.st_dev, candidate_metadata.st_ino) == (source_metadata.st_dev, source_metadata.st_ino):
                 raise RuntimeError(f"{label.capitalize()} path is a hard link to the source APK")
@@ -560,13 +563,11 @@ def main():
     apk = resolve_from_root(args.apk or default_apk)
     output = resolve_from_root(args.output)
     validate_report_destination(apk, output)
-    regular_file_identity(apk)
-    _, build_tools, aapt2, apksigner = find_build_tools()
 
-    report = write_fresh_report(
-        output,
-        apk,
-        lambda: inspect_stable_apk(
+    def collect():
+        regular_file_identity(apk)
+        _, build_tools, aapt2, apksigner = find_build_tools()
+        return inspect_stable_apk(
             apk,
             lambda snapshot: collect_apk_report(
                 snapshot,
@@ -576,7 +577,12 @@ def main():
                 aapt2,
                 apksigner,
             ),
-        ),
+        )
+
+    report = write_fresh_report(
+        output,
+        apk,
+        collect,
     )
     status = report["status"]
     artifact_path = report["artifact"]["path"]

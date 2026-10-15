@@ -7,8 +7,10 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 SCRIPT = Path(__file__).with_name("inspect-android-artifact.py")
@@ -267,6 +269,56 @@ class ReportBoundaryTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertIn("overlaps the source APK", result.stderr)
             self.assertEqual(source.read_bytes(), b"public")
+
+    def test_cli_sdk_failure_removes_stale_safe_report(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "selected.apk"
+            source.write_bytes(b"public")
+            destination = root / "report.json"
+            pending = root / "report.json.pending"
+            destination.write_text("stale pass", encoding="utf-8")
+            pending.write_text("stale pending", encoding="utf-8")
+
+            with mock.patch.object(
+                sys,
+                "argv",
+                [str(SCRIPT), "--apk", str(source), "--output", str(destination)],
+            ), mock.patch.object(
+                inspector,
+                "find_build_tools",
+                side_effect=RuntimeError("mock build-tools unavailable"),
+            ), self.assertRaisesRegex(RuntimeError, "mock build-tools unavailable"):
+                inspector.main()
+
+            self.assertFalse(destination.exists())
+            self.assertFalse(pending.exists())
+            self.assertEqual(source.read_bytes(), b"public")
+
+    def test_cli_nonregular_source_removes_stale_safe_report_without_sdk_lookup(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "selected.apk"
+            os.mkfifo(source)
+            destination = root / "report.json"
+            pending = root / "report.json.pending"
+            destination.write_text("stale pass", encoding="utf-8")
+            pending.write_text("stale pending", encoding="utf-8")
+
+            with mock.patch.object(
+                sys,
+                "argv",
+                [str(SCRIPT), "--apk", str(source), "--output", str(destination)],
+            ), mock.patch.object(inspector, "find_build_tools") as find_build_tools, self.assertRaisesRegex(
+                RuntimeError,
+                "regular non-symlink file",
+            ):
+                inspector.main()
+
+            find_build_tools.assert_not_called()
+            self.assertFalse(destination.exists())
+            self.assertFalse(pending.exists())
+            self.assertTrue(source.exists())
 
 
 if __name__ == "__main__":
