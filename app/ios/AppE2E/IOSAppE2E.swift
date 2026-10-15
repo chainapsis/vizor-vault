@@ -74,6 +74,7 @@ enum IOSAppE2E {
   private static var addressCaptures: [[String: Any]] = []
   private static var sharedSpendEvents: [[String: Any]] = []
   private static var sharedSpendCameraStops: [[String: Any]] = []
+  private static var sharedSpendRenderEvents: [[String: Any]] = []
   private static var authenticationEvents: [[String: Any]] = []
   private static var authenticationSequence = 0
   private static var postFaultObservations = 0
@@ -109,6 +110,7 @@ enum IOSAppE2E {
     addressCaptures = []
     sharedSpendEvents = []
     sharedSpendCameraStops = []
+    sharedSpendRenderEvents = []
     authenticationEvents = []
     authenticationSequence = 0
     postFaultObservations = 0
@@ -376,6 +378,21 @@ enum IOSAppE2E {
     }
   }
 
+  static func recordSharedSpendRender(
+    before: SealSpendPhaseResult, result: SealNativeDisplayResult, after: SealSpendPhaseResult
+  ) {
+    precondition(!Thread.isMainThread)
+    let event: [String: Any] = [
+      "beforeStatus": before.status, "beforePhase": before.phase,
+      "renderStatus": result.status, "displayBytes": result.display.len,
+      "afterStatus": after.status, "afterPhase": after.phase,
+    ]
+    DispatchQueue.main.async {
+      sharedSpendRenderEvents.append(event)
+      writeEvidence()
+    }
+  }
+
   private static func markTwoAppResponseVisible() {
     guard let twoApp, twoApp.state == "native_response", twoApp.nativeResponseSha256 != nil else {
       preconditionFailure("Two-app response visibility was signalled before native output")
@@ -479,6 +496,7 @@ enum IOSAppE2E {
     let bytes = try! JSONSerialization.data(withJSONObject: [
       "schema": "seal.ios-app-review.v1", "captures": captures, "addressCaptures": addressCaptures,
       "sharedSpendEvents": sharedSpendEvents, "sharedSpendCameraStops": sharedSpendCameraStops,
+      "sharedSpendRenderEvents": sharedSpendRenderEvents,
       "authenticationEvents": authenticationEvents,
       "nativeCreations": keychain.creations, "protectedReads": keychain.reads,
       "corruptFixtureReads": keychain.corruptReads,
@@ -505,7 +523,10 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   }
   func renderSpend(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
     IOSAppE2E.recordSigningResponse(response)
-    return seal_spend_render_response(lease, response.baseAddress, response.count)
+    let before = seal_spend_phase(lease)
+    let result = seal_spend_render_response(lease, response.baseAddress, response.count)
+    IOSAppE2E.recordSharedSpendRender(before: before, result: result, after: seal_spend_phase(lease))
+    return result
   }
   func beginPhrase() -> SealPhraseBeginResult { seal_phrase_reveal_begin() }
   func beginReviewScan(_ profile: IOSVaultReviewProfile, _ protected: UnsafeBufferPointer<UInt8>) -> SealVaultScanResult {
