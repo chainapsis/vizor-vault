@@ -216,7 +216,7 @@ void main() {
 
   const requestScenarios = {
     'ordinary-scan': ['Cancel scan'],
-    'ordinary-review': ['Hold to approve'],
+    'ordinary-review': ['Hold to sign'],
     'ordinary-review-hold': ['Release to cancel'],
     'ordinary-authorizing': <String>[],
     'ordinary-auth-denied': ['Start scan'],
@@ -275,7 +275,7 @@ void main() {
         Completer<SigningResponseDisplay>? pendingAuthorization;
         if (entry.key.startsWith('ordinary-review') ||
             entry.key == 'ordinary-authorizing') {
-          await _makeVisible(tester, 'Hold to approve');
+          await _makeVisible(tester, 'Hold to sign');
           final decisionKey = ValueKey(
             viewport.textScale == 2
                 ? 'ordinary-review-decision-flow'
@@ -295,11 +295,11 @@ void main() {
           expect(find.text('Discard request'), findsNothing);
           expect(find.byTooltip('Close request'), findsOneWidget);
           if (entry.key == 'ordinary-review') {
-            await tester.tap(find.text('Hold to approve'));
+            await tester.tap(find.text('Hold to sign'));
             await tester.pump();
             expect(service.approvals, isEmpty);
             final focusNode = Focus.of(
-              tester.element(find.text('Hold to approve')),
+              tester.element(find.text('Hold to sign')),
             );
             expect(focusNode.hasFocus, isTrue);
             focusEvidence = 'hold-to-approve';

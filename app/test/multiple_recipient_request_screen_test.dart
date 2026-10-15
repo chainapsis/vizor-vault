@@ -114,14 +114,28 @@ void main() {
           profile: ReviewScanProfile.multipleRecipientV1,
         ).handle;
         final nativeReview = multipleRecipientReview(handle: handle);
+        final parsedReview = TransactionReview.fromNative(nativeReview);
         cameraResult!(nativeReview);
         await tester.pumpAndSettle();
 
         expect(find.text('Review recipients'), findsOneWidget);
-        expect(find.text('One transaction · 3 recipients'), findsOneWidget);
-        expect(find.text('0.00600000 ZEC'), findsNWidgets(2));
-        expect(find.text('Recipient outputs'), findsNothing);
-        expect(find.text('Shielded · Ironwood'), findsOneWidget);
+        expect(
+          find.text('One transaction'),
+          scale == 1.0 ? findsNWidgets(2) : findsOneWidget,
+        );
+        expect(
+          find.text('3 recipients'),
+          scale == 1.0 ? findsNWidgets(2) : findsOneWidget,
+        );
+        expect(find.text('Recipient total'), findsNothing);
+        expect(find.text('0.00600000 ZEC'), findsNothing);
+        expect(find.text('From Account 0'), findsOneWidget);
+        expect(find.text('Selected input'), findsOneWidget);
+        expect(find.text('Input pool · Ironwood'), findsOneWidget);
+        expect(find.text('Recipient output · Ironwood'), findsOneWidget);
+        expect(find.text('Change output · Ironwood'), findsOneWidget);
+        expect(find.text('Network fee'), findsOneWidget);
+        expect(find.text('Change retained'), findsOneWidget);
         expect(find.byKey(const ValueKey('review-more')), findsNothing);
         expect(
           find.byKey(const ValueKey('scroll-bottom-fade')),
@@ -135,10 +149,7 @@ void main() {
 
         final reviewScroll = Scrollable.of(
           tester.element(
-            find.byKey(
-              const ValueKey('multiple-recipient-total'),
-              skipOffstage: false,
-            ),
+            find.byKey(const ValueKey('value-flow-source'), skipOffstage: false),
           ),
         ).position;
         reviewScroll.jumpTo(0);
@@ -149,38 +160,13 @@ void main() {
           'multiple-recipient-review-${size.width.toInt()}-$scale-${brightness.name}.png',
         );
 
-        await tester.tap(find.text('Shielded · Ironwood'));
-        await tester.pumpAndSettle();
-        expect(find.text('Recipient outputs'), findsOneWidget);
-        expect(find.text('Ironwood'), findsNWidgets(3));
-        await tester.tap(find.text('Shielded · Ironwood'));
-        await tester.pumpAndSettle();
-
         final semantics = tester.ensureSemantics();
         try {
-          await tester.scrollUntilVisible(find.text('Fees and change'), 220);
-          await tester.pumpAndSettle();
-          final feesHeading = find.bySemanticsLabel(
-            RegExp(r'^Fees and change$'),
-          );
-          expect(feesHeading, findsOneWidget);
-          final feesHeadingData = tester
-              .getSemantics(feesHeading)
-              .getSemanticsData();
-          expect(feesHeadingData.label, 'Fees and change');
-          expect(feesHeadingData.flagsCollection.isHeader, isTrue);
-          final feesSection = find
-              .ancestor(
-                of: find.text('Fees and change'),
-                matching: find.byType(Column),
-              )
-              .first;
+          final source = find.byKey(const ValueKey('value-flow-source'));
+          expect(source, findsOneWidget);
           expect(
-            find.descendant(
-              of: feesSection,
-              matching: find.text('0.00625000 ZEC'),
-            ),
-            findsOneWidget,
+            tester.getSemantics(source).getSemanticsData().label,
+            'From Account 0, selected input 0.01125000 ZEC, input pool Ironwood',
           );
           expect(service.approvals, isEmpty);
         } finally {
@@ -192,8 +178,19 @@ void main() {
           220,
         );
         await tester.pumpAndSettle();
-        expect(find.text('Hold to approve').hitTestable(), findsOneWidget);
-        await tester.tap(find.text('Hold to approve'));
+        expect(find.text('Hold to sign').hitTestable(), findsOneWidget);
+        expect(
+          find.byKey(
+            ValueKey(
+              scale == 1.0
+                  ? 'expanded-review-decision-dock'
+                  : 'expanded-review-decision-flow',
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Total leaving Account 0'), findsOneWidget);
+        await tester.tap(find.text('Hold to sign'));
         await tester.pump();
         expect(service.approvals, isEmpty);
         final held = await tester.startGesture(
@@ -209,24 +206,122 @@ void main() {
                 as List<dynamic>;
         for (var index = 0; index < recipients.length; index++) {
           final recipient = recipients[index] as Map<String, dynamic>;
+          final amount = formatZat(recipient['amount_zat'] as int);
+          expect(
+            tester
+                .widget<Semantics>(
+                  find.byKey(ValueKey('value-flow-recipient-summary-$index')),
+                )
+                .properties
+                .label,
+            'Recipient ${index + 1}, $amount',
+          );
+          expect(
+            tester
+                .widget<Text>(
+                  find.byKey(ValueKey('value-flow-recipient-number-$index')),
+                )
+                .data,
+            amount.replaceFirst(' ZEC', ''),
+          );
+          if (index > 0) {
+            final role = find.byKey(
+              ValueKey('value-flow-recipient-role-$index'),
+            );
+            await Scrollable.ensureVisible(
+              tester.element(role),
+              alignment: 0.5,
+              duration: Duration.zero,
+            );
+            await tester.pump();
+            await tester.tap(role);
+            await tester.pumpAndSettle();
+          }
           final address = find.text(recipient['address'] as String);
           await tester.scrollUntilVisible(address, -220);
           expect(address, findsOneWidget);
+          final memo = find.byKey(
+            ValueKey('value-flow-recipient-memo-$index'),
+          );
+          await Scrollable.ensureVisible(
+            tester.element(memo),
+            alignment: 0.5,
+            duration: Duration.zero,
+          );
+          await tester.pump();
+          final memoTitle = find.descendant(
+            of: memo,
+            matching: find.text('Memo'),
+          );
+          await tester.tap(memoTitle);
+          await tester.pumpAndSettle();
           expect(
-            find.text(
-              formatZat(recipient['amount_zat'] as int),
-              skipOffstage: false,
+            find.descendant(
+              of: memo,
+              matching: find.text(parsedReview.recipientMemoText(index)),
             ),
             findsOneWidget,
           );
+          final bytes = find.byKey(
+            ValueKey('value-flow-recipient-memo-bytes-$index'),
+          );
+          await Scrollable.ensureVisible(
+            tester.element(bytes),
+            alignment: 0.5,
+            duration: Duration.zero,
+          );
+          await tester.pump();
+          final bytesTitle = find.descendant(
+            of: bytes,
+            matching: find.text('Inspect memo bytes'),
+          );
+          await tester.tap(bytesTitle);
+          await tester.pumpAndSettle();
+          expect(
+            find.descendant(
+              of: bytes,
+              matching: find.text(parsedReview.recipientMemoHex(index)),
+            ),
+            findsOneWidget,
+          );
+          await Scrollable.ensureVisible(
+            tester.element(bytesTitle),
+            alignment: 0.5,
+            duration: Duration.zero,
+          );
+          await tester.pump();
+          await tester.tap(bytesTitle);
+          await tester.pumpAndSettle();
+          await Scrollable.ensureVisible(
+            tester.element(memoTitle),
+            alignment: 0.5,
+            duration: Duration.zero,
+          );
+          await tester.pump();
+          await tester.tap(memoTitle);
+          await tester.pumpAndSettle();
+          if (index > 0) {
+            final role = find.byKey(
+              ValueKey('value-flow-recipient-role-$index'),
+            );
+            await Scrollable.ensureVisible(
+              tester.element(role),
+              alignment: 0.5,
+              duration: Duration.zero,
+            );
+            await tester.pump();
+            await tester.tap(role);
+            await tester.pumpAndSettle();
+          }
         }
-        expect(
-          find.text(r'Second\u202erecipient', skipOffstage: false),
-          findsOneWidget,
+        await tester.scrollUntilVisible(
+          find.byType(HoldToApprove).hitTestable(),
+          220,
         );
+        await tester.pumpAndSettle();
         expect(
           find.text(
-            'This is one transaction with several recipients. It is not an independent transaction batch. This offline signer cannot check the current chain height or whether inputs remain unspent.',
+            'This offline signer cannot check the current chain height or whether inputs remain unspent.',
             skipOffstage: false,
           ),
           findsOneWidget,
@@ -237,14 +332,14 @@ void main() {
         );
         expect(
           find.text('0.00625000 ZEC', skipOffstage: false),
-          findsNWidgets(2),
+          findsOneWidget,
         );
         expect(
           find.text('0.00500000 ZEC', skipOffstage: false),
           findsOneWidget,
         );
         expect(
-          find.text('Hold to approve', skipOffstage: false),
+          find.text('Hold to sign', skipOffstage: false),
           findsOneWidget,
         );
         expect(service.approvals, isEmpty);

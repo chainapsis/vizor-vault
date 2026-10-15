@@ -111,38 +111,49 @@ void main() {
         expect(service.starts, hasLength(1));
         final id = service.starts.single;
         final handle = RecordingReviewScanService.session(id, 1).handle;
-        cameraResult!(requestReviewFixture(handle));
+        final nativeReview = requestReviewFixture(handle);
+        final reviewFields = nativeReview['review'] as Map<String, dynamic>;
+        cameraResult!(nativeReview);
         await tester.pumpAndSettle();
         expect(find.text('Review payment'), findsOneWidget);
         binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
         await tester.pump();
         expect(vault.inspections, 1);
-        expect(
-          find.text('0.00200000 ZEC', findRichText: true, skipOffstage: false),
-          findsNWidgets(2),
+        final recipientSummary = tester.widget<Semantics>(
+          find.byKey(const ValueKey('value-flow-recipient-summary-0')),
         );
-        final paymentAmount = tester.widget<Text>(
-          find.byKey(const ValueKey('payment-amount')),
-        );
-        final amountSpans = (paymentAmount.textSpan! as TextSpan).children!;
+        expect(recipientSummary.properties.label, 'To recipient, 0.00200000 ZEC');
         expect(
-          amountSpans.last.style!.fontSize,
-          lessThan(paymentAmount.style!.fontSize!),
+          tester
+              .widget<Text>(
+                find.byKey(const ValueKey('value-flow-recipient-number-0')),
+              )
+              .data,
+          '0.00200000',
         );
+        expect(find.text('From Account 0', skipOffstage: false), findsOneWidget);
+        expect(find.text('Selected input', skipOffstage: false), findsOneWidget);
         expect(
-          find.text('Shielded · Ironwood', skipOffstage: false),
+          find.text('Input pool · Ironwood', skipOffstage: false),
           findsOneWidget,
         );
-        expect(find.text('Input pool'), findsNothing);
-        expect(find.text('Recipient output'), findsNothing);
-        expect(find.text('Change output'), findsNothing);
-        await tester.tap(find.byKey(const ValueKey('ordinary-pool-details')));
-        await tester.pumpAndSettle();
-        expect(find.text('Input pool'), findsOneWidget);
-        expect(find.text('Recipient output'), findsOneWidget);
-        expect(find.text('Change output'), findsOneWidget);
-        await tester.tap(find.byKey(const ValueKey('ordinary-pool-details')));
-        await tester.pumpAndSettle();
+        expect(find.text('To recipient', skipOffstage: false), findsOneWidget);
+        expect(
+          find.text('Recipient output · Ironwood', skipOffstage: false),
+          findsOneWidget,
+        );
+        expect(find.text('Network fee', skipOffstage: false), findsOneWidget);
+        expect(find.text('Change retained', skipOffstage: false), findsOneWidget);
+        expect(
+          find.text('Change output · Ironwood', skipOffstage: false),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Seal G1 synthetic external memo', skipOffstage: false),
+          findsNothing,
+        );
+        expect(find.text('Recipient total', skipOffstage: false), findsNothing);
+        expect(find.text('Payment total', skipOffstage: false), findsNothing);
         expect(find.byKey(const ValueKey('review-more')), findsNothing);
         expect(find.text('More below'), findsNothing);
         expect(find.text('End of payment details'), findsNothing);
@@ -152,7 +163,7 @@ void main() {
           scale == 1.0 ? findsOneWidget : findsNothing,
         );
         expect(
-          find.text('Hold to approve').hitTestable(),
+          find.text('Hold to sign').hitTestable(),
           scale == 1.0 ? findsOneWidget : findsNothing,
         );
         expect(
@@ -169,7 +180,7 @@ void main() {
         expect(tester.takeException(), isNull);
         final reviewScroll = Scrollable.of(
           tester.element(
-            find.byKey(const ValueKey('payment-amount'), skipOffstage: false),
+            find.byKey(const ValueKey('value-flow-source'), skipOffstage: false),
           ),
         ).position;
         expect(
@@ -197,12 +208,35 @@ void main() {
         expect(service.cancellations, isEmpty);
         expect(service.acknowledgements, isEmpty);
         final address = find.text(
-          requestReviewFixture(handle)['review']['external']['address'],
+          (reviewFields['external'] as Map<String, dynamic>)['address'],
         );
         await tester.scrollUntilVisible(address, 200);
         expect(address, findsOneWidget);
+        final memo = find.byKey(
+          const ValueKey('value-flow-recipient-memo-0'),
+        );
+        await Scrollable.ensureVisible(
+          tester.element(memo),
+          alignment: 0.5,
+          duration: Duration.zero,
+        );
+        await tester.pump();
+        await tester.tap(find.descendant(of: memo, matching: find.text('Memo')));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Seal G1 synthetic external memo', skipOffstage: false),
+          findsOneWidget,
+        );
+        final changeAddress = find.text(
+          (reviewFields['change'] as Map<String, dynamic>)['address'],
+        );
+        await tester.scrollUntilVisible(changeAddress, 200);
+        expect(changeAddress, findsOneWidget);
         service.onAcknowledge = (_) async {
-          expect(find.byKey(const ValueKey('payment-amount')), findsNothing);
+          expect(
+            find.byKey(const ValueKey('transaction-value-flow')),
+            findsNothing,
+          );
           expect(find.byKey(const ValueKey('request-camera')), findsNothing);
           expect(find.text('Closing private request'), findsOneWidget);
         };
@@ -233,10 +267,10 @@ void main() {
         ).handle;
         cameraResult!(requestReviewFixture(signedHandle));
         await tester.pumpAndSettle();
-        await tester.scrollUntilVisible(find.text('Hold to approve'), 220);
+        await tester.scrollUntilVisible(find.text('Hold to sign'), 220);
         expect(find.text('Total leaving Account 0'), findsOneWidget);
         expect(find.text('Discard request'), findsNothing);
-        await tester.ensureVisible(find.text('Hold to approve'));
+        await tester.ensureVisible(find.text('Hold to sign'));
         await tester.pumpAndSettle();
         late void Function() finishApproval;
         service.onApprove = (id, review) {
@@ -245,7 +279,7 @@ void main() {
               pending.complete(responseDisplayFixture(id, review));
           return pending.future;
         };
-        await tester.tap(find.text('Hold to approve'));
+        await tester.tap(find.text('Hold to sign'));
         await tester.pump();
         expect(service.approvals, isEmpty);
         final approvalGesture = await tester.startGesture(
@@ -261,6 +295,7 @@ void main() {
           find.byKey(const ValueKey('authorizing-approval-summary')),
           findsOneWidget,
         );
+        expect(find.text('Authenticate to sign'), findsOneWidget);
         expect(find.text('Single payment · 1 transaction'), findsOneWidget);
         expect(
           find.text('Includes 0.00010000 ZEC network fee'),
@@ -277,7 +312,9 @@ void main() {
           lessThan(
             tester
                 .getTopLeft(
-                  find.text('Scan with Vizor. Keep this screen open.'),
+                  find.text(
+                    'Scan with Vizor. Keep this screen open until Vizor has received every part.',
+                  ),
                 )
                 .dy,
           ),

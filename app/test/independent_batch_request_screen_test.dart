@@ -61,13 +61,7 @@ void main() {
                     key: const ValueKey('batch-review-scroll'),
                     padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
                     children: [
-                      IndependentBatchPaymentReview(
-                        review: review,
-                        sectionKeys: List.generate(
-                          review.items.length + 2,
-                          (index) => ValueKey('batch-section-$index'),
-                        ),
-                      ),
+                      IndependentBatchPaymentReview(review: review),
                     ],
                   ),
                 ),
@@ -77,12 +71,21 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Recipient total'), findsNWidgets(2));
-        expect(find.text('0.00650000 ZEC'), findsNWidgets(2));
-        expect(find.text('3 independent transactions'), findsNWidgets(2));
+        expect(find.text('Total leaving Account 0'), findsNWidgets(4));
+        expect(find.text('Recipients receive'), findsOneWidget);
+        expect(find.text('Recipient total'), findsNothing);
+        expect(find.text('0.00650000 ZEC'), findsOneWidget);
+        expect(find.text('3 independent transactions'), findsOneWidget);
+        expect(find.text('Network fees'), findsOneWidget);
         expect(find.text('0.00030000 ZEC'), findsOneWidget);
         expect(find.text('0.00680000 ZEC'), findsOneWidget);
-        expect(find.text('Shielded · Ironwood'), findsOneWidget);
+        expect(find.text('To recipient'), findsNWidgets(3));
+        expect(find.text('Selected input'), findsNWidgets(3));
+        expect(find.text('Input pool · Ironwood'), findsNWidgets(3));
+        expect(find.text('Recipient output · Ironwood'), findsNWidgets(3));
+        expect(find.text('Change output · Ironwood'), findsNWidgets(3));
+        expect(find.text('Network fee'), findsNWidgets(3));
+        expect(find.text('Change retained'), findsNWidgets(3));
         expect(find.text('Approve and sign'), findsNothing);
         expect(tester.takeException(), isNull);
         await _capture(
@@ -91,44 +94,78 @@ void main() {
           'independent-batch-review-${size.width.toInt()}-$scale-${brightness.name}.png',
         );
 
-        await tester.tap(find.text('Shielded · Ironwood'));
-        await tester.pumpAndSettle();
-        expect(find.text('Ironwood'), findsNWidgets(3));
-        await tester.tap(find.text('Shielded · Ironwood'));
-        await tester.pumpAndSettle();
-
         for (final item in review.items) {
           final title = find.text('Transaction ${item.index + 1}');
           await _ensureVisible(tester, title);
           expect(title, findsOneWidget);
-          final amountLabel = find.byKey(
-            ValueKey('independent-item-amount-label-${item.index}'),
-          );
-          await _ensureVisible(tester, amountLabel);
-          expect(tester.widget<Text>(amountLabel).data, 'Recipient amount');
+          final amount = formatZat(item.recipientZat);
           expect(
-            tester.getTopLeft(amountLabel).dy,
-            greaterThan(tester.getTopLeft(title).dy),
+            tester
+                .widget<Semantics>(
+                  find
+                      .byKey(
+                        const ValueKey('value-flow-recipient-summary-0'),
+                      )
+                      .at(item.index),
+                )
+                .properties
+                .label,
+            'To recipient, $amount',
+          );
+          expect(
+            tester
+                .widget<Text>(
+                  find
+                      .byKey(
+                        const ValueKey('value-flow-recipient-number-0'),
+                      )
+                      .at(item.index),
+                )
+                .data,
+            amount.replaceFirst(' ZEC', ''),
           );
           final address = find.text(item.external['address'] as String);
           await _ensureVisible(tester, address);
           expect(address, findsOneWidget);
-          expect(
-            find.text(formatZat(item.recipientZat), skipOffstage: false),
-            findsWidgets,
+          final memo = find
+              .byKey(const ValueKey('value-flow-recipient-memo-0'))
+              .at(item.index);
+          await _ensureVisible(tester, memo);
+          final memoTitle = find.descendant(
+            of: memo,
+            matching: find.text('Memo'),
           );
+          await tester.tap(memoTitle);
+          await tester.pumpAndSettle();
+          expect(
+            find.descendant(of: memo, matching: find.text(item.memoText)),
+            findsOneWidget,
+          );
+          final bytes = find.byKey(
+            const ValueKey('value-flow-recipient-memo-bytes-0'),
+          );
+          await _ensureVisible(tester, bytes);
+          final bytesTitle = find.descendant(
+            of: bytes,
+            matching: find.text('Inspect memo bytes'),
+          );
+          await tester.tap(bytesTitle);
+          await tester.pumpAndSettle();
+          expect(
+            find.descendant(of: bytes, matching: find.text(item.memoHex)),
+            findsOneWidget,
+          );
+          await _ensureVisible(tester, bytesTitle);
+          await tester.tap(bytesTitle);
+          await tester.pumpAndSettle();
+          await _ensureVisible(tester, memoTitle);
+          await tester.tap(memoTitle);
+          await tester.pumpAndSettle();
+          final changeAddress = find.text(item.change['address'] as String);
+          await _ensureVisible(tester, changeAddress);
+          expect(changeAddress, findsOneWidget);
         }
 
-        final lastTransaction = find.text('Transaction 3');
-        await _ensureVisible(tester, lastTransaction);
-        final inputOwnership = find.text('Input ownership').last;
-        await _ensureVisible(tester, inputOwnership);
-        await tester.tap(inputOwnership);
-        await tester.pumpAndSettle();
-        expect(
-          find.text('Inputs from this account', skipOffstage: false),
-          findsWidgets,
-        );
         expect(find.text('0.01000000 ZEC', skipOffstage: false), findsWidgets);
 
         final batchDetails = find.text('Batch details');
@@ -203,11 +240,16 @@ void main() {
         220,
       );
       await tester.pumpAndSettle();
-      expect(find.text('Hold to approve'), findsOneWidget);
+      expect(find.text('Hold to sign'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('expanded-review-decision-dock')),
+        findsOneWidget,
+      );
+      expect(find.text('Total leaving Account 0'), findsNWidgets(5));
       expect(find.text('Approve and sign'), findsNothing);
       expect(find.text('More below'), findsNothing);
       expect(service.approvals, isEmpty);
-      await tester.tap(find.text('Hold to approve'));
+      await tester.tap(find.text('Hold to sign'));
       await tester.pump();
       expect(service.approvals, isEmpty);
       final held = await tester.startGesture(

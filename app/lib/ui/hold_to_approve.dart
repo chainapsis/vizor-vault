@@ -26,7 +26,7 @@ class HoldToApprove extends StatefulWidget {
 class _HoldToApproveState extends State<HoldToApprove>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _progress;
-  final _focusNode = FocusNode(debugLabel: 'Hold to approve');
+  final _focusNode = FocusNode(debugLabel: 'Hold to sign');
   Timer? _completionTimer;
   int? _pointer;
   Offset? _pointerOrigin;
@@ -204,7 +204,7 @@ class _HoldToApproveState extends State<HoldToApprove>
   @override
   Widget build(BuildContext context) => Semantics(
     button: true,
-    label: 'Hold to approve',
+    label: 'Hold to sign',
     hint: 'Hold for 1.2 seconds. Assistive technology can activate directly.',
     onTap: _completeAccessibleIntent,
     child: ExcludeSemantics(
@@ -289,9 +289,7 @@ class _HoldToApproveState extends State<HoldToApprove>
                             child: Center(
                               heightFactor: 1,
                               child: Text(
-                                _holding
-                                    ? 'Release to cancel'
-                                    : 'Hold to approve',
+                                _holding ? 'Release to cancel' : 'Hold to sign',
                                 textAlign: TextAlign.center,
                                 style: HazeType.action.copyWith(
                                   color: Theme.of(context)

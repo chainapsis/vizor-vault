@@ -55,7 +55,7 @@ void main() {
     await tester.pump();
 
     expect(approvals, 0);
-    expect(find.text('Hold to approve'), findsOneWidget);
+    expect(find.text('Hold to sign'), findsOneWidget);
     expect(
       tester
           .widget<FractionallySizedBox>(
@@ -157,7 +157,7 @@ void main() {
       tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels,
       greaterThan(0),
     );
-    expect(find.text('Hold to approve'), findsOneWidget);
+    expect(find.text('Hold to sign'), findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
     expect(approvals, 0);
     await gesture.cancel();
@@ -197,7 +197,7 @@ void main() {
       expect(approvals, 0);
       navigatorKey.currentState!.pop();
       await tester.pumpAndSettle();
-      expect(find.text('Hold to approve'), findsOneWidget);
+      expect(find.text('Hold to sign'), findsOneWidget);
       await gesture.cancel();
     },
   );
@@ -215,7 +215,7 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 1200));
     expect(approvals, 0);
-    expect(find.text('Hold to approve'), findsOneWidget);
+    expect(find.text('Hold to sign'), findsOneWidget);
     await gesture.up();
   });
 
@@ -293,12 +293,12 @@ void main() {
       subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
     );
 
-    final node = tester.getSemantics(find.bySemanticsLabel('Hold to approve'));
+    final node = tester.getSemantics(find.bySemanticsLabel('Hold to sign'));
     expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
-    tester.semantics.tap(find.semantics.byLabel('Hold to approve'));
+    tester.semantics.tap(find.semantics.byLabel('Hold to sign'));
     await tester.pump();
     expect(approvals, 1);
-    tester.semantics.tap(find.semantics.byLabel('Hold to approve'));
+    tester.semantics.tap(find.semantics.byLabel('Hold to sign'));
     await tester.pump();
     expect(approvals, 1);
     semantics.dispose();

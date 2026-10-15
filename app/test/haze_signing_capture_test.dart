@@ -95,7 +95,7 @@ void main() {
           boundaryKey: boundary,
           scenario: '$scenario-review',
           viewport: viewport,
-          primaryControls: ['Close request', 'Hold to approve'],
+          primaryControls: ['Close request', 'Hold to sign'],
           evidence: {
             'profile': profile.wireName,
             'renderPath':
@@ -161,12 +161,18 @@ void main() {
           },
         );
 
-        final details = find.text('Signed payment details').hitTestable();
+        final details = find
+            .text(
+              profile == ReviewScanProfile.independentTransactionBatchV1
+                  ? 'Signed batch details'
+                  : 'Signed payment details',
+            )
+            .hitTestable();
         await tester.scrollUntilVisible(details, 240);
         await tester.pumpAndSettle();
         await tester.tap(details);
         await tester.pumpAndSettle();
-        expect(find.text('Recipient total'), findsWidgets);
+        expect(find.text('From Account 0', skipOffstage: false), findsWidgets);
         await tester.tap(details);
         await tester.pumpAndSettle();
         final acknowledged = find.text('Vizor scanned it').hitTestable();
