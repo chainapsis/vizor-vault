@@ -9,6 +9,7 @@ license.workspace = true
 
 [dependencies]
 anyhow = "1"
+blake2b_simd = "1"
 hex = "0.4"
 incrementalmerkletree = "0.8"
 nonempty = "0.11"
@@ -44,6 +45,7 @@ zcash_primitives = { package = "zakura-primitives", version = "=2.0.0" }
 zcash_protocol = { package = "zakura-protocol", version = "=2.0.0" }
 zip32 = "0.2"
 zip321 = { package = "zakura-zip321", version = "=2.0.0" }
+zcash_proofs = { package = "zakura-proofs", version = "=2.0.0", default-features = false }
 
 [dev-dependencies]
 tempfile = "3"

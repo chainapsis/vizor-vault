@@ -2011,6 +2011,7 @@ name = "seal-test-host"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blake2b_simd",
  "hex",
  "incrementalmerkletree",
  "nonempty",
@@ -2034,6 +2035,7 @@ dependencies = [
  "zakura-orchard",
  "zakura-pczt",
  "zakura-primitives",
+ "zakura-proofs",
  "zakura-protocol",
  "zakura-transparent",
  "zakura-zip321",
