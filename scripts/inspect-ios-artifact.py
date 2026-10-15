@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -166,6 +167,7 @@ class SignedExpectations(NamedTuple):
     app_entitlements: dict
     profile_entitlements: dict
     distribution_class: str
+    framework_identifiers: dict[str, str]
 
     def validate(self) -> None:
         require(self.bundle_identifier == PRODUCTION_BUNDLE_IDENTIFIER,
@@ -191,6 +193,19 @@ class SignedExpectations(NamedTuple):
                 "Expected app entitlements must be a non-empty dictionary")
         require(isinstance(self.profile_entitlements, dict) and bool(self.profile_entitlements),
                 "Expected profile entitlements must be a non-empty dictionary")
+        require(
+            isinstance(self.framework_identifiers, dict)
+            and set(self.framework_identifiers) == EXPECTED_FRAMEWORKS
+            and all(isinstance(value, str) and value.strip() == value and value
+                    for value in self.framework_identifiers.values()),
+            "Expected framework identifiers must name every approved framework exactly",
+        )
+
+
+class CodeSignatureEvidence(NamedTuple):
+    verify_result: subprocess.CompletedProcess[str]
+    display_result: subprocess.CompletedProcess[str]
+    certificates: list[bytes]
 
 
 def sha256_bytes(value: bytes) -> str:
@@ -353,6 +368,37 @@ def _validate_entitlement_authorization(app_entitlements: dict, profile_entitlem
                 f"Provisioning profile does not authorize effective app entitlement: {key}")
 
 
+def _validate_signed_image(
+    label: str,
+    evidence: CodeSignatureEvidence,
+    expected_identifier: str,
+    expectations: SignedExpectations,
+) -> dict:
+    verify_result, display_result, certificates = evidence
+    require(verify_result.returncode == 0, f"{label} failed strict code-signature verification")
+    require(not verify_result.stdout.strip(), f"Unexpected {label} verification standard output")
+    require(display_result.returncode == 0, f"{label} signature metadata could not be read")
+    require(not display_result.stdout.strip(), f"Unexpected {label} signature metadata standard output")
+    identifiers = _metadata_values(display_result.stderr, "Identifier")
+    teams = _metadata_values(display_result.stderr, "TeamIdentifier")
+    authorities = _metadata_values(display_result.stderr, "Authority")
+    require(identifiers == [expected_identifier], f"{label} signature identifier does not match expectation")
+    require(teams == [expectations.team_identifier], f"{label} signature Team ID does not match expectation")
+    require(bool(authorities) and authorities[0] == expectations.signing_authority,
+            f"{label} leaf signing authority does not match expectation")
+    require(bool(certificates), f"{label} contains no extractable signing certificate")
+    leaf_sha256 = sha256_bytes(certificates[0])
+    require(leaf_sha256 == expectations.signing_certificate_sha256,
+            f"{label} leaf signing certificate SHA-256 does not match expectation")
+    return {
+        "identifier": identifiers[0],
+        "teamIdentifier": teams[0],
+        "authorities": authorities,
+        "leafCertificateSha256": leaf_sha256,
+        "verification": "codesign --verify --strict",
+    }
+
+
 def validate_signed_codesign(
     bundle: Path,
     verify_result: subprocess.CompletedProcess[str],
@@ -360,27 +406,29 @@ def validate_signed_codesign(
     app_entitlements: dict,
     profile: dict,
     extracted_certificates: list[bytes],
+    framework_signatures: dict[str, CodeSignatureEvidence],
     expectations: SignedExpectations,
     *,
     now: dt.datetime | None = None,
 ) -> dict:
     expectations.validate()
-    require(verify_result.returncode == 0, "Signed bundle failed strict code-signature verification")
-    require(not verify_result.stdout.strip(), "Unexpected code-signature verification standard output")
-
-    identifiers = _metadata_values(display_result.stderr, "Identifier")
-    teams = _metadata_values(display_result.stderr, "TeamIdentifier")
-    authorities = _metadata_values(display_result.stderr, "Authority")
-    require(display_result.returncode == 0, "Signed bundle metadata could not be read")
-    require(identifiers == [expectations.bundle_identifier], "Code signature identifier does not match expectation")
-    require(teams == [expectations.team_identifier], "Code signature Team ID does not match expectation")
-    require(bool(authorities) and authorities[0] == expectations.signing_authority,
-            "Leaf signing authority does not match expectation")
-
-    require(bool(extracted_certificates), "Code signature contains no extractable signing certificate")
-    leaf_sha256 = sha256_bytes(extracted_certificates[0])
-    require(leaf_sha256 == expectations.signing_certificate_sha256,
-            "Leaf signing certificate SHA-256 does not match expectation")
+    root_signature = _validate_signed_image(
+        "Runner.app",
+        CodeSignatureEvidence(verify_result, display_result, extracted_certificates),
+        expectations.bundle_identifier,
+        expectations,
+    )
+    require(set(framework_signatures) == EXPECTED_FRAMEWORKS,
+            "Signed framework evidence must cover every approved framework exactly")
+    nested_signatures = {
+        name: _validate_signed_image(
+            name,
+            framework_signatures[name],
+            expectations.framework_identifiers[name],
+            expectations,
+        )
+        for name in sorted(EXPECTED_FRAMEWORKS)
+    }
 
     signature_containers = {
         str(path.relative_to(bundle))
@@ -447,11 +495,12 @@ def validate_signed_codesign(
     return {
         "status": "signed",
         "verification": "codesign --verify --deep --strict",
-        "identifier": identifiers[0],
-        "teamIdentifier": teams[0],
-        "authorities": authorities,
-        "leafCertificateSha256": leaf_sha256,
+        "identifier": root_signature["identifier"],
+        "teamIdentifier": root_signature["teamIdentifier"],
+        "authorities": root_signature["authorities"],
+        "leafCertificateSha256": root_signature["leafCertificateSha256"],
         "expectedLeafAuthority": expectations.signing_authority,
+        "nestedImages": nested_signatures,
         "profile": {
             "path": "embedded.mobileprovision",
             "uuid": profile_uuid,
@@ -579,19 +628,42 @@ def load_expected_plist(path: Path, label: str) -> dict:
     return value
 
 
-def collect_signed_evidence(bundle: Path, expectations: SignedExpectations) -> dict:
+def _collect_codesign_evidence(
+    image: Path,
+    temporary: Path,
+    label: str,
+    *,
+    deep: bool = False,
+) -> CodeSignatureEvidence:
+    verify_arguments = ["codesign", "--verify"]
+    if deep:
+        verify_arguments.append("--deep")
+    verify_arguments.extend(["--strict", "--verbose=4", str(image)])
     verify_result = subprocess.run(
-        ["codesign", "--verify", "--deep", "--strict", "--verbose=4", str(bundle)],
+        verify_arguments,
         cwd=ROOT,
         capture_output=True,
         text=True,
     )
     display_result = subprocess.run(
-        ["codesign", "--display", "--verbose=4", str(bundle)],
+        ["codesign", "--display", "--verbose=4", str(image)],
         cwd=ROOT,
         capture_output=True,
         text=True,
     )
+    certificate_prefix = temporary / f"{label}-certificate"
+    certificate_result = subprocess.run(
+        ["codesign", "--display", "--extract-certificates", str(certificate_prefix), str(image)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    require(certificate_result.returncode == 0, f"{label} signing certificate chain could not be extracted")
+    certificates = [path.read_bytes() for path in sorted(temporary.glob(f"{label}-certificate*"))]
+    return CodeSignatureEvidence(verify_result, display_result, certificates)
+
+
+def collect_signed_evidence(bundle: Path, expectations: SignedExpectations) -> dict:
     profile_path = bundle / "embedded.mobileprovision"
     require(profile_path.is_file() and not profile_path.is_symlink(),
             "Signed bundle is missing a regular root embedded provisioning profile")
@@ -599,6 +671,15 @@ def collect_signed_evidence(bundle: Path, expectations: SignedExpectations) -> d
     require(isinstance(profile, dict), "Decoded provisioning profile is not a dictionary")
     with tempfile.TemporaryDirectory(prefix="seal-ios-signature-") as temporary:
         temporary_path = Path(temporary)
+        root_signature = _collect_codesign_evidence(bundle, temporary_path, "runner", deep=True)
+        framework_signatures = {
+            name: _collect_codesign_evidence(
+                bundle / "Frameworks" / name,
+                temporary_path,
+                name.removesuffix(".framework").lower(),
+            )
+            for name in sorted(EXPECTED_FRAMEWORKS)
+        }
         entitlement_path = temporary_path / "effective-entitlements.plist"
         entitlement_result = subprocess.run(
             ["codesign", "--display", "--entitlements", str(entitlement_path), str(bundle)],
@@ -611,28 +692,19 @@ def collect_signed_evidence(bundle: Path, expectations: SignedExpectations) -> d
         app_entitlements = plistlib.loads(entitlement_path.read_bytes())
         require(isinstance(app_entitlements, dict), "Effective app entitlements are not a dictionary")
 
-        certificate_prefix = temporary_path / "certificate"
-        certificate_result = subprocess.run(
-            ["codesign", "--display", "--extract-certificates", str(certificate_prefix), str(bundle)],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-        )
-        require(certificate_result.returncode == 0, "Signing certificate chain could not be extracted")
-        certificates = [path.read_bytes() for path in sorted(temporary_path.glob("certificate*"))]
-
     return validate_signed_codesign(
         bundle,
-        verify_result,
-        display_result,
+        root_signature.verify_result,
+        root_signature.display_result,
         app_entitlements,
         profile,
-        certificates,
+        root_signature.certificates,
+        framework_signatures,
         expectations,
     )
 
 
-def collect_report(bundle: Path, signed_expectations: SignedExpectations | None = None) -> dict:
+def _collect_snapshot_report(bundle: Path, signed_expectations: SignedExpectations | None = None) -> dict:
     require(bundle.is_dir() and not bundle.is_symlink(), "Select one regular Runner.app bundle")
     binary = bundle / "Runner"
     info_path = bundle / "Info.plist"
@@ -720,6 +792,68 @@ def collect_report(bundle: Path, signed_expectations: SignedExpectations | None 
     }
 
 
+def _same_bundle_identity(left: dict, right: dict) -> bool:
+    return (
+        left["treeSha256"] == right["treeSha256"]
+        and left["regularFileCount"] == right["regularFileCount"]
+    )
+
+
+def create_stable_bundle_snapshot(
+    bundle: Path,
+    snapshot: Path,
+    *,
+    copy_tree=shutil.copytree,
+) -> tuple[dict, dict, dict]:
+    require(bundle.is_dir() and not bundle.is_symlink(), "Select one regular Runner.app bundle")
+    before_copy = bundle_identity(bundle)
+    copy_tree(bundle, snapshot, symlinks=True, copy_function=shutil.copy2)
+    after_copy = bundle_identity(bundle)
+    snapshot_identity = bundle_identity(snapshot)
+    require(_same_bundle_identity(before_copy, after_copy),
+            "Input bundle changed while the inspection snapshot was created")
+    require(_same_bundle_identity(before_copy, snapshot_identity),
+            "Inspection snapshot does not match the input bundle")
+    return before_copy, after_copy, snapshot_identity
+
+
+def collect_report(bundle: Path, signed_expectations: SignedExpectations | None = None) -> dict:
+    original_bundle = bundle
+    with tempfile.TemporaryDirectory(prefix="seal-ios-artifact-") as temporary:
+        snapshot = Path(temporary) / "Runner.app"
+        original_before, original_after_copy, snapshot_before = create_stable_bundle_snapshot(
+            original_bundle,
+            snapshot,
+        )
+        report = _collect_snapshot_report(snapshot, signed_expectations)
+        snapshot_after = bundle_identity(snapshot)
+        original_after = bundle_identity(original_bundle)
+        require(_same_bundle_identity(snapshot_before, snapshot_after),
+                "Private inspection snapshot changed during inspection")
+        require(_same_bundle_identity(original_before, original_after),
+                "Input bundle changed during inspection")
+        require(_same_bundle_identity(snapshot_after, original_after),
+                "Inspected snapshot no longer matches the input bundle")
+
+    report["bundle"]["path"] = str(original_bundle)
+    report["bundle"]["inspectionSnapshot"] = {
+        "method": "private temporary filesystem copy",
+        "inputTreeSha256BeforeCopy": original_before["treeSha256"],
+        "inputTreeSha256AfterCopy": original_after_copy["treeSha256"],
+        "snapshotTreeSha256BeforeInspection": snapshot_before["treeSha256"],
+        "snapshotTreeSha256AfterInspection": snapshot_after["treeSha256"],
+        "inputTreeSha256AfterInspection": original_after["treeSha256"],
+        "regularFileCount": snapshot_after["regularFileCount"],
+        "bindingLimit": (
+            "Every plist, Mach-O, linkage and signature check used one private copied tree. "
+            "The source copy is not an atomic filesystem snapshot; matching SHA-256 tree identities before copying, "
+            "after copying and after inspection detect persistent or copied-byte changes, but do not observe transient "
+            "source states that begin and end between identity observations."
+        ),
+    }
+    return report
+
+
 def write_fresh_report(destination: Path, collector) -> dict:
     destination.parent.mkdir(parents=True, exist_ok=True)
     pending = destination.with_name(destination.name + ".pending")
@@ -769,6 +903,14 @@ def main() -> int:
         choices=("development", "ad-hoc", "app-store", "enterprise"),
         help="Expected class derived from profile flags and device provisioning.",
     )
+    parser.add_argument(
+        "--expected-app-framework-identifier",
+        help="Exact code-signature Identifier for App.framework.",
+    )
+    parser.add_argument(
+        "--expected-flutter-framework-identifier",
+        help="Exact code-signature Identifier for Flutter.framework.",
+    )
     arguments = parser.parse_args()
     signed_values = {
         "--expected-bundle-identifier": arguments.expected_bundle_identifier,
@@ -779,6 +921,8 @@ def main() -> int:
         "--expected-app-entitlements": arguments.expected_app_entitlements,
         "--expected-profile-entitlements": arguments.expected_profile_entitlements,
         "--expected-distribution-class": arguments.expected_distribution_class,
+        "--expected-app-framework-identifier": arguments.expected_app_framework_identifier,
+        "--expected-flutter-framework-identifier": arguments.expected_flutter_framework_identifier,
     }
     if arguments.mode == "signed":
         missing = [name for name, value in signed_values.items() if value is None]
@@ -804,6 +948,10 @@ def main() -> int:
                     "Expected profile entitlements",
                 ),
                 distribution_class=arguments.expected_distribution_class,
+                framework_identifiers={
+                    "App.framework": arguments.expected_app_framework_identifier,
+                    "Flutter.framework": arguments.expected_flutter_framework_identifier,
+                },
             )
             expectations.validate()
         report = write_fresh_report(
