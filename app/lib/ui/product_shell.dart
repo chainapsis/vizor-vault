@@ -202,8 +202,12 @@ class StorageScreen extends StatelessWidget {
                   ? FilledButton(
                       onPressed: controller.busy
                           ? null
-                          : controller.refreshInventory,
-                      child: const Text('Inspect storage again'),
+                          : controller.inspectStorage,
+                      child: Text(
+                        problem.kind == VaultProblemKind.authenticationRequired
+                            ? 'Authenticate to inspect'
+                            : 'Inspect storage again',
+                      ),
                     )
                   : FilledButton(
                       onPressed: controller.canOpenRecoveryGuide

@@ -119,6 +119,11 @@ class AppController extends ChangeNotifier {
   AppStage stage;
   AppSection section = AppSection.home;
   VaultInventory? inventory;
+  VaultInspectionCode? _inventoryFailure;
+  bool _inventoryRequiresAuthentication = false;
+  bool get requiresInventoryAuthentication => _inventoryRequiresAuthentication;
+  int? _inventoryAuthenticationEpoch;
+  bool get _inventoryAuthenticating => _inventoryAuthenticationEpoch != null;
   RecoveryProfile? selectedProfile;
   String? recoveryMessage;
   bool inventoryBusy = false;
@@ -168,6 +173,7 @@ class AppController extends ChangeNotifier {
       _ownCustodyFault ?? requests.custodyFault ?? addresses.custodyFault;
   int get setupCompletionSerial => _setupCompletionSerial;
   bool get _privateWork =>
+      _inventoryAuthenticating ||
       recoveryBusy ||
       phraseBusy ||
       accountBusy ||
@@ -195,10 +201,16 @@ class AppController extends ChangeNotifier {
       return const VaultProblem.cleanup();
     }
     if (custodyFault case final fault?) return VaultProblem.custody(fault.kind);
+    if (_inventoryRequiresAuthentication) {
+      return VaultProblem.observation(
+        VaultProblemKind.authenticationRequired,
+        inspectionCode: _inventoryFailure ?? inventory?.inspectionCode,
+      );
+    }
     if (_expectedCreatedProfile != null) {
       return VaultProblem.observation(
         VaultProblemKind.setupUnverified,
-        inspectionCode: inventory?.inspectionCode,
+        inspectionCode: _inventoryFailure ?? inventory?.inspectionCode,
       );
     }
     return VaultProblem.observation(switch (inventory?.state) {
@@ -212,7 +224,7 @@ class AppController extends ChangeNotifier {
       VaultState.corrupt => VaultProblemKind.corrupt,
       VaultState.inconsistent => VaultProblemKind.inconsistent,
       _ => VaultProblemKind.unavailable,
-    }, inspectionCode: inventory?.inspectionCode);
+    }, inspectionCode: _inventoryFailure ?? inventory?.inspectionCode);
   }
 
   void _newPrivateRoute() {
@@ -263,6 +275,7 @@ class AppController extends ChangeNotifier {
   bool get busy =>
       signer.busy ||
       inventoryBusy ||
+      _inventoryAuthenticating ||
       recoveryBusy ||
       phraseBusy ||
       accountBusy ||
@@ -306,8 +319,10 @@ class AppController extends ChangeNotifier {
     if (_disposed) return;
     _active = active;
     if (!active) {
-      ++_inventoryEpoch;
-      inventoryBusy = false;
+      if (!_inventoryAuthenticating) {
+        ++_inventoryEpoch;
+        inventoryBusy = false;
+      }
       // A native full-screen intent also hides the Flutter host view. Native
       // scene/Activity callbacks own cancellation before irreversible commit.
       if (stage == AppStage.accountReveal && !accountBusy) {
@@ -323,6 +338,7 @@ class AppController extends ChangeNotifier {
         unawaited(_queryRetirement(attempt));
       }
       if (!recoveryBusy &&
+          !_inventoryAuthenticating &&
           !phraseBusy &&
           !accountBusy &&
           _retirementAttempt == null &&
@@ -339,10 +355,16 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> refreshInventory() async {
+  Future<void> refreshInventory() => _refreshInventory(authenticate: false);
+
+  Future<void> inspectStorage() =>
+      _refreshInventory(authenticate: _inventoryRequiresAuthentication);
+
+  Future<void> _refreshInventory({required bool authenticate}) async {
     if (_disposed ||
         !_active ||
         inventoryBusy ||
+        _inventoryAuthenticating ||
         recoveryBusy ||
         phraseBusy ||
         accountBusy ||
@@ -357,24 +379,47 @@ class AppController extends ChangeNotifier {
         addresses.hasCleanupFault) {
       return;
     }
-    await _readInventory();
+    await _readInventory(authenticate: authenticate);
   }
 
-  Future<bool> _readInventory() async {
+  Future<bool> _readInventory({bool authenticate = false}) async {
     final epoch = ++_inventoryEpoch;
     final routeOnLoad =
         stage == AppStage.loading || stage == AppStage.storageBlocked;
     inventoryBusy = true;
+    if (authenticate) _inventoryAuthenticationEpoch = epoch;
     notifyListeners();
     VaultInventory? observed;
+    VaultInspectionCode? failureCode;
     try {
-      observed = await _vault.inventory();
+      observed = await (authenticate ? _vault.inspect() : _vault.inventory());
+    } on NativeFailure catch (failure) {
+      failureCode = VaultInspectionCode.fromFailure(failure.code);
     } catch (_) {
-      /* Stable unavailable UI; no provider detail. */
+      failureCode = VaultInspectionCode.channelUnavailable;
     }
-    if (_disposed || !_active || epoch != _inventoryEpoch) return false;
+    if (authenticate && !_disposed && !_active) {
+      _resume ??= Completer<void>();
+      await _resume!.future;
+    }
+    if (authenticate && _inventoryAuthenticationEpoch == epoch) {
+      _inventoryAuthenticationEpoch = null;
+    }
+    if (_disposed || !_active || epoch != _inventoryEpoch) {
+      if (authenticate && !_disposed && _active && !inventoryBusy) {
+        unawaited(refreshInventory());
+      }
+      return false;
+    }
     inventoryBusy = false;
     inventory = observed;
+    _inventoryFailure = failureCode;
+    if (observed?.inspectionCode ==
+        VaultInspectionCode.iosInteractionRequired) {
+      _inventoryRequiresAuthentication = true;
+    } else if (observed != null && observed.state != VaultState.unavailable) {
+      _inventoryRequiresAuthentication = false;
+    }
     if (_setupCleanupFault || custodyFault != null) {
       stage = AppStage.storageBlocked;
     } else if (_expectedCreatedProfile != null) {
@@ -657,6 +702,15 @@ class AppController extends ChangeNotifier {
   void onLifecycle(AppLifecycleState state) {
     requests.onLifecycle(state);
     addresses.onLifecycle(state);
+    if (_inventoryAuthenticating &&
+        const {
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+          AppLifecycleState.detached,
+        }.contains(state)) {
+      ++_inventoryEpoch;
+      inventoryBusy = false;
+    }
     setActive(state == AppLifecycleState.resumed);
   }
 

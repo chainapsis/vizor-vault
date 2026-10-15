@@ -711,6 +711,36 @@ void main() {
     expect(native.calls, isEmpty);
   });
 
+  testWidgets(
+    'an iOS metadata authentication requirement has a deliberate action',
+    (tester) async {
+      final native = ProductNative();
+      final signer = _controller(native);
+      addTearDown(signer.dispose);
+      final vault = MemoryVaultService();
+      vault.onInventory = () async => VaultInventory.fromNative({
+        'version': 1,
+        'state': 'unavailable',
+        'inspectionCode': 'IOS-K03',
+      });
+      vault.onInspect = () async => VaultInventory.fromNative({
+        'version': 1,
+        'state': 'locked',
+        'profile': 'ios-keychain-user-presence',
+      });
+      await tester.pumpWidget(SealApp(controller: signer, vaultService: vault));
+      await tester.pumpAndSettle();
+      expect(find.text('Verify vault protection'), findsOneWidget);
+      expect(find.text('Vault setup is unverified'), findsNothing);
+      expect(vault.authenticatedInspections, 0);
+      await tester.tap(find.text('Authenticate to inspect'));
+      await tester.pumpAndSettle();
+      expect(vault.authenticatedInspections, 1);
+      expect(find.text('Sign a payment'), findsOneWidget);
+      expect(native.calls, isEmpty);
+    },
+  );
+
   testWidgets('basic Home and Security stay readable at narrow large text', (
     tester,
   ) async {

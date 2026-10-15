@@ -33,7 +33,15 @@ class MemoryVaultService implements VaultService {
   VaultState state;
   String? profile;
   Future<VaultInventory> Function()? onInventory;
+  Future<VaultInventory> Function()? onInspect;
   int inspections = 0;
+  int authenticatedInspections = 0;
+  @override
+  Future<VaultInventory> inspect() async {
+    authenticatedInspections++;
+    return onInspect == null ? await inventory() : await onInspect!();
+  }
+
   @override
   Future<VaultInventory> inventory() async {
     inspections++;

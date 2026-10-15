@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/native_service.dart';
 import 'package:seal/data/recovery_service.dart';
@@ -235,6 +236,140 @@ void main() {
       await first;
       expect(app.stage, AppStage.loading);
       expect(vault.inspections, 1);
+    },
+  );
+
+  test(
+    'only a deliberate inspection authenticates after a passive iOS rejection',
+    () async {
+      vault.onInventory = () async => VaultInventory.fromNative({
+        'version': 1,
+        'state': 'unavailable',
+        'inspectionCode': 'IOS-K03',
+      });
+      vault.onInspect = () async => VaultInventory.fromNative({
+        'version': 1,
+        'state': 'locked',
+        'profile': 'ios-keychain-user-presence',
+      });
+      await app.refreshInventory();
+      expect(app.stage, AppStage.storageBlocked);
+      expect(app.storageProblem.title, 'Verify vault protection');
+      expect(vault.authenticatedInspections, 0);
+      await app.inspectStorage();
+      expect(vault.authenticatedInspections, 1);
+      expect(app.stage, AppStage.shell);
+      expect(native.calls, isEmpty);
+      expect(recovery.calls, isEmpty);
+    },
+  );
+
+  test('inspection authentication survives only temporary inactivity without duplicate queries', () async {
+    vault.onInventory = () async => VaultInventory.fromNative({
+      'version': 1,
+      'state': 'unavailable',
+      'inspectionCode': 'IOS-K03',
+    });
+    final completion = Completer<VaultInventory>();
+    vault.onInspect = () => completion.future;
+    await app.refreshInventory();
+    final task = app.inspectStorage();
+    app.onLifecycle(AppLifecycleState.inactive);
+    completion.complete(
+      VaultInventory.fromNative({
+        'version': 1,
+        'state': 'locked',
+        'profile': 'ios-keychain-user-presence',
+      }),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(app.stage, AppStage.storageBlocked);
+    app.onLifecycle(AppLifecycleState.resumed);
+    await task;
+    expect(app.stage, AppStage.shell);
+    expect(vault.inspections, 1);
+    expect(vault.authenticatedInspections, 1);
+  });
+
+  test('actual background discards a late healthy inspection and preserves blocked custody', () async {
+    vault.onInventory = () async => VaultInventory.fromNative({
+      'version': 1,
+      'state': 'unavailable',
+      'inspectionCode': 'IOS-K03',
+    });
+    final completion = Completer<VaultInventory>();
+    vault.onInspect = () => completion.future;
+    await app.refreshInventory();
+    final task = app.inspectStorage();
+    app.onLifecycle(AppLifecycleState.paused);
+    completion.complete(
+      VaultInventory.fromNative({
+        'version': 1,
+        'state': 'locked',
+        'profile': 'ios-keychain-user-presence',
+      }),
+    );
+    app.onLifecycle(AppLifecycleState.resumed);
+    await task;
+    await Future<void>.delayed(Duration.zero);
+    expect(app.stage, AppStage.storageBlocked);
+    expect(app.hasLockedVault, isFalse);
+    expect(vault.authenticatedInspections, 1);
+    expect(vault.inspections, 2);
+  });
+
+  test(
+    'a cancelled inspection retries authentication on the next deliberate tap',
+    () async {
+      vault.onInventory = () async => VaultInventory.fromNative({
+        'version': 1,
+        'state': 'unavailable',
+        'inspectionCode': 'IOS-K03',
+      });
+      var attempts = 0;
+      vault.onInspect = () async => ++attempts == 1
+          ? VaultInventory.fromNative({
+              'version': 1,
+              'state': 'unavailable',
+              'inspectionCode': 'IOS-K05',
+            })
+          : VaultInventory.fromNative({
+              'version': 1,
+              'state': 'locked',
+              'profile': 'ios-keychain-user-presence',
+            });
+      await app.refreshInventory();
+      await app.inspectStorage();
+      expect(app.stage, AppStage.storageBlocked);
+      expect(app.requiresInventoryAuthentication, isTrue);
+      await app.inspectStorage();
+      expect(app.stage, AppStage.shell);
+      expect(vault.authenticatedInspections, 2);
+      expect(vault.inspections, 1);
+      expect(app.requiresInventoryAuthentication, isFalse);
+    },
+  );
+
+  test(
+    'a channel rejection is visible without weakening the storage gate',
+    () async {
+      for (final failure in [
+        'vault_busy',
+        'vault_inactive',
+        'vault_storage',
+        'invalid_vault_inventory',
+      ]) {
+        vault.onInventory = () => Future.error(NativeFailure(failure));
+        await app.refreshInventory();
+        expect(app.stage, AppStage.storageBlocked);
+        expect(app.hasLockedVault, isFalse);
+        expect(
+          app.storageProblem.description,
+          contains(VaultInspectionCode.fromFailure(failure).wireId),
+        );
+        expect(app.storageProblem.description, isNot(contains(failure)));
+      }
+      expect(vault.authenticatedInspections, 0);
     },
   );
 

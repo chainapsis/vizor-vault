@@ -20,7 +20,15 @@ enum VaultInspectionCode {
   iosAccessibilityMismatch('IOS-A04', VaultState.inconsistent),
   iosPolicyMismatch('IOS-A05', VaultState.inconsistent),
   iosUnexpectedData('IOS-A06', VaultState.inconsistent),
-  iosAccessControlMismatch('IOS-A07', VaultState.inconsistent);
+  iosAccessControlMismatch('IOS-A07', VaultState.inconsistent),
+  channelBusy('APP-I01', VaultState.unavailable),
+  channelInactive('APP-I02', VaultState.unavailable),
+  channelStorage('APP-I03', VaultState.unavailable),
+  invalidInventory('APP-I04', VaultState.unavailable),
+  channelUnavailable('APP-I05', VaultState.unavailable),
+  inspectionCancelled('APP-I06', VaultState.unavailable),
+  inspectionDenied('APP-I07', VaultState.unavailable),
+  inspectionExpired('APP-I08', VaultState.unavailable);
 
   const VaultInspectionCode(this.wireId, this.state);
 
@@ -33,6 +41,17 @@ enum VaultInspectionCode {
     }
     throw const NativeFailure('invalid_vault_inventory');
   }
+
+  static VaultInspectionCode fromFailure(String code) => switch (code) {
+    'vault_busy' => channelBusy,
+    'vault_inactive' => channelInactive,
+    'vault_storage' => channelStorage,
+    'invalid_vault_inventory' => invalidInventory,
+    'vault_cancelled' => inspectionCancelled,
+    'vault_denied' => inspectionDenied,
+    'vault_expired' => inspectionExpired,
+    _ => channelUnavailable,
+  };
 }
 
 /// Public storage observations only. A locked inventory does not establish
@@ -84,17 +103,21 @@ class VaultInventory {
 
 abstract interface class VaultService {
   Future<VaultInventory> inventory();
+  Future<VaultInventory> inspect();
 }
 
 class PlatformVaultService implements VaultService {
   static const _channel = MethodChannel('com.chainapsis.seal/native');
 
   @override
-  Future<VaultInventory> inventory() async {
+  Future<VaultInventory> inventory() => _observe('vaultInventory');
+
+  @override
+  Future<VaultInventory> inspect() => _observe('vaultInspect');
+
+  Future<VaultInventory> _observe(String method) async {
     try {
-      final result = await _channel.invokeMapMethod<String, dynamic>(
-        'vaultInventory',
-      );
+      final result = await _channel.invokeMapMethod<String, dynamic>(method);
       if (result == null) {
         throw const NativeFailure('invalid_vault_inventory');
       }
@@ -106,6 +129,11 @@ class PlatformVaultService implements VaultService {
         const {
               'vault_busy',
               'vault_inactive',
+              'vault_storage',
+              'vault_cancelled',
+              'vault_denied',
+              'vault_expired',
+              'invalid_vault_inventory',
               'invalid_argument',
             }.contains(error.code)
             ? error.code

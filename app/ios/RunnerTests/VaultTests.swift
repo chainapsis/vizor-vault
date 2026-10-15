@@ -138,6 +138,8 @@ private final class InventoryKeychain: IOSVaultKeychain {
   var result: CFTypeRef?
   var copies = 0
   var contexts: [LAContext] = []
+  var permitsAuthentication = false
+  var onCopy: (() -> Void)?
   func add(_ query: CFDictionary) -> OSStatus { XCTFail("Inventory cannot mutate Keychain"); return errSecParam }
   func delete(_ query: CFDictionary) -> OSStatus { XCTFail("Inventory cannot remove custody"); return errSecParam }
   func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
@@ -150,11 +152,25 @@ private final class InventoryKeychain: IOSVaultKeychain {
     XCTAssertEqual(query[kSecMatchLimit as String] as? String, kSecMatchLimitOne as String)
     XCTAssertEqual(query[kSecAttrSynchronizable as String] as? Bool, false)
     let context = query[kSecUseAuthenticationContext as String] as! LAContext
-    XCTAssertTrue(context.interactionNotAllowed)
+    XCTAssertEqual(context.interactionNotAllowed, !permitsAuthentication)
+    if permitsAuthentication { XCTAssertFalse(context.localizedReason.isEmpty) }
     XCTAssertEqual(context.touchIDAuthenticationAllowableReuseDuration, 0)
     contexts.append(context)
+    onCopy?()
     return (status, result)
   }
+}
+
+private func protectedInventoryAttributes() -> CFDictionary {
+  let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .userPresence, nil)!
+  return [
+    kSecAttrService as String: "com.chainapsis.seal.vault.v1",
+    kSecAttrAccount as String: "bip39-english-24-testnet-0",
+    kSecAttrSynchronizable as String: false,
+    kSecAttrAccessible as String: kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
+    kSecAttrAccessControl as String: access,
+    kSecAttrGeneric as String: IOSVaultQueries.policyMarker,
+  ] as CFDictionary
 }
 
 private final class RemovalKeychain: IOSVaultKeychain {
@@ -2319,6 +2335,121 @@ final class VaultTests: XCTestCase {
     }
     XCTAssertEqual(keychain.copies, 8)
     XCTAssertEqual(Set(IOSVaultInventory.empty.wire.keys), ["version", "state"])
+  }
+
+  func testDeliberateInventoryAuthenticatesOnlyAttributesAndClosesItsExactOwner() {
+    let keychain = InventoryKeychain()
+    keychain.permitsAuthentication = true
+    keychain.result = protectedInventoryAttributes()
+    let gate = IOSVaultStorageGate()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain,
+      testExpectations: SyntheticVaultExpectations(present: true), storageGate: gate)
+    let finished = expectation(description: "authenticated attributes inspection ended")
+    onMain {
+      coordinator.didBecomeActive()
+      coordinator.inspectInventory { result in
+        let observation = try? result.get()
+        XCTAssertEqual(observation?.state, .locked)
+        XCTAssertNil(observation?.issue)
+        XCTAssertFalse(coordinator.isBusy)
+        do { let use = try gate.acquireObservation(); use.close() }
+        catch { XCTFail("Inspection retained storage admission") }
+        finished.fulfill()
+      }
+    }
+    wait(for: [finished], timeout: 8)
+    XCTAssertEqual(keychain.copies, 1)
+    for context in keychain.contexts {
+      var error: NSError?
+      XCTAssertFalse(context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error))
+      XCTAssertEqual(error?.code, LAError.invalidContext.rawValue)
+    }
+  }
+
+  func testInventoryAuthenticationWaitsForForegroundWithoutStartingAnotherQuery() {
+    let keychain = InventoryKeychain()
+    keychain.permitsAuthentication = true
+    keychain.result = protectedInventoryAttributes()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain,
+      testExpectations: SyntheticVaultExpectations(present: true))
+    let inspected = expectation(description: "attributes arrived during expected authentication inactivity")
+    let finished = expectation(description: "inspection published only after foreground return")
+    var delivered = false
+    keychain.onCopy = {
+      self.onMain {
+        XCTAssertTrue(coordinator.willResignActive(allowIdleReset: false))
+        inspected.fulfill()
+      }
+    }
+    onMain {
+      coordinator.didBecomeActive()
+      coordinator.inspectInventory { result in
+        XCTAssertEqual(try? result.get().state, .locked)
+        delivered = true
+        finished.fulfill()
+      }
+    }
+    wait(for: [inspected], timeout: 8)
+    onMain { XCTAssertFalse(delivered); coordinator.didBecomeActive() }
+    wait(for: [finished], timeout: 8)
+    XCTAssertEqual(keychain.copies, 1)
+  }
+
+  func testBackgroundDuringInventoryAuthenticationDiscardsLateHealthyAttributesAndDrains() {
+    let keychain = InventoryKeychain()
+    keychain.permitsAuthentication = true
+    keychain.result = protectedInventoryAttributes()
+    let gate = IOSVaultStorageGate()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain,
+      testExpectations: SyntheticVaultExpectations(present: true), storageGate: gate)
+    let finished = expectation(description: "cancelled metadata worker drained")
+    keychain.onCopy = {
+      self.onMain {
+        coordinator.didEnterBackground(allowIdleReset: false)
+        XCTAssertTrue(coordinator.isBusy)
+        do {
+          let use = try gate.acquireObservation(); use.close()
+          XCTFail("Metadata worker has not drained")
+        } catch { XCTAssertEqual(error as? IOSVaultFailure, .busy) }
+      }
+    }
+    onMain {
+      coordinator.didBecomeActive()
+      coordinator.inspectInventory { result in
+        if case .failure(.cancelled) = result {} else { XCTFail("Late metadata escaped background cancellation") }
+        XCTAssertFalse(coordinator.isBusy)
+        do { let use = try gate.acquireObservation(); use.close() }
+        catch { XCTFail("Cancelled inspection did not drain") }
+        finished.fulfill()
+      }
+    }
+    wait(for: [finished], timeout: 8)
+    XCTAssertEqual(keychain.copies, 1)
+  }
+
+  func testDeniedOrAlteredAuthenticatedInventoryNeverCreatesLockedAuthority() {
+    for wrongPolicy in [false, true] {
+      let keychain = InventoryKeychain()
+      keychain.permitsAuthentication = true
+      var attributes = protectedInventoryAttributes() as! [String: Any]
+      if wrongPolicy { attributes[kSecAttrGeneric as String] = Data() }
+      else { keychain.status = errSecUserCanceled }
+      keychain.result = attributes as CFDictionary
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain,
+        testExpectations: SyntheticVaultExpectations(present: true))
+      let finished = expectation(description: "non-ready inspection ended")
+      onMain {
+        coordinator.didBecomeActive()
+        coordinator.inspectInventory { result in
+          let observation = try? result.get()
+          XCTAssertEqual(observation?.state, wrongPolicy ? .inconsistent : .unavailable)
+          XCTAssertEqual(observation?.issue, wrongPolicy ? .policyMismatch : .keychainFailure)
+          XCTAssertFalse(coordinator.isBusy)
+          finished.fulfill()
+        }
+      }
+      wait(for: [finished], timeout: 8)
+    }
   }
 
   func testExpectationDistinguishesMissingCustodyAndNeverMasksProviderFailure() {

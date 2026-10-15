@@ -862,6 +862,21 @@ final class NativeBridge {
           transferred = true
         }
       }
+    case "vaultInspect":
+      guard call.arguments == nil else {
+        result(Self.flutterError(code: "invalid_argument", message: "Vault inspection takes no arguments.")); return
+      }
+      guard !custodyUnavailable, !cameraAdmissions.hasOwner, !genericWork.hasOwner,
+            lifecycleGate.ticketIfActive() != nil else {
+        result(Self.flutterError(code: "vault_busy", message: "Vault inspection is unavailable now.")); return
+      }
+      vault.inspectInventory { outcome in
+        switch outcome {
+        case .success(let observation): result(observation.wire)
+        case .failure(let failure):
+          result(Self.flutterError(code: failure.channelCode, message: "Vault inspection did not complete."))
+        }
+      }
     case "vaultInventory":
       guard call.arguments == nil else {
         result(Self.flutterError(code: "invalid_argument", message: "Vault inventory takes no arguments.")); return

@@ -71,6 +71,22 @@ void main() {
     expect((await PlatformVaultService().inventory()).state, VaultState.empty);
   });
 
+  test(
+    'deliberate inspection uses its separate argument-free channel method',
+    () async {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'vaultInspect');
+        expect(call.arguments, isNull);
+        return {
+          'version': 1,
+          'state': 'locked',
+          'profile': 'ios-keychain-user-presence',
+        };
+      });
+      expect((await PlatformVaultService().inspect()).state, VaultState.locked);
+    },
+  );
+
   test('inspection codes accept only fixed values bound to a failed state', () {
     for (final code in VaultInspectionCode.values) {
       final parsed = VaultInventory.fromNative({
@@ -136,6 +152,8 @@ void main() {
       for (final code in [
         'vault_busy',
         'vault_inactive',
+        'vault_storage',
+        'invalid_vault_inventory',
         'provider-private-code',
       ]) {
         messenger.setMockMethodCallHandler(channel, (_) async {
@@ -155,4 +173,16 @@ void main() {
       }
     },
   );
+
+  test('channel diagnostics map only fixed codes and never provider text', () {
+    for (final entry in {
+      'vault_busy': 'APP-I01',
+      'vault_inactive': 'APP-I02',
+      'vault_storage': 'APP-I03',
+      'invalid_vault_inventory': 'APP-I04',
+      'provider-private-context': 'APP-I05',
+    }.entries) {
+      expect(VaultInspectionCode.fromFailure(entry.key).wireId, entry.value);
+    }
+  });
 }

@@ -203,22 +203,45 @@ enum IOSVaultInventory: String {
 
   static func observe(keychain: IOSVaultKeychain = IOSSystemVaultKeychain(),
                       expectations: IOSVaultExpectations = IOSFileVaultExpectations.forApp()) -> IOSVaultInventoryObservation {
-    IOSVaultStorage.withLock { inspectLocked(keychain: keychain, expectations: expectations) }
+    let context = LAContext()
+    context.interactionNotAllowed = true
+    context.touchIDAuthenticationAllowableReuseDuration = 0
+    defer { context.invalidate() }
+    return IOSVaultStorage.withLock {
+      inspectUsing(keychain: keychain, context: context, readExpectation: { try expectations.read() })
+    }
   }
 
-  private static func inspectLocked(keychain: IOSVaultKeychain, expectations: IOSVaultExpectations) -> IOSVaultInventoryObservation {
+  /// The exact native owner supplies a fresh context and handles cancellation.
+  /// Never hold the storage lock while Keychain may present authentication UI.
+  static func observeAuthenticated(keychain: IOSVaultKeychain,
+                                   expectations: IOSVaultExpectations,
+                                   context: LAContext) -> IOSVaultInventoryObservation {
+    let observed = inspectUsing(keychain: keychain, context: context,
+                               readExpectation: { try IOSVaultStorage.withLock { try expectations.read() } })
+    guard observed.state == .locked else { return observed }
+    do {
+      guard try IOSVaultStorage.withLock({ try expectations.read() }) else {
+        return IOSVaultInventoryObservation(.inconsistent, .markerMissing)
+      }
+    } catch let failure as IOSVaultFailure {
+      return failure == .corrupt
+        ? IOSVaultInventoryObservation(.corrupt, .markerCorrupt)
+        : IOSVaultInventoryObservation(.unavailable, .markerUnavailable)
+    } catch { return IOSVaultInventoryObservation(.unavailable, .markerUnavailable) }
+    return observed
+  }
+
+  private static func inspectUsing(keychain: IOSVaultKeychain, context: LAContext,
+                                   readExpectation: () throws -> Bool) -> IOSVaultInventoryObservation {
     let expected: Bool
-    do { expected = try expectations.read() }
+    do { expected = try readExpectation() }
     catch let failure as IOSVaultFailure {
       return failure == .corrupt
         ? IOSVaultInventoryObservation(.corrupt, .markerCorrupt)
         : IOSVaultInventoryObservation(.unavailable, .markerUnavailable)
     }
     catch { return IOSVaultInventoryObservation(.unavailable, .markerUnavailable) }
-    let context = LAContext()
-    context.interactionNotAllowed = true
-    context.touchIDAuthenticationAllowableReuseDuration = 0
-    defer { context.invalidate() }
     let (status, result) = keychain.copy(IOSVaultQueries.inventory(context: context))
     switch status {
     case errSecItemNotFound:
@@ -386,6 +409,7 @@ final class IOSVaultScanHandleOwner {
 
 fileprivate enum IOSVaultReadResult {
   case created
+  case inventory(IOSVaultInventoryObservation)
   case display(IOSVaultDisplayBuffer)
   case reviewScan(IOSVaultScanHandleOwner)
   case address(IOSAddressVerificationResult)
@@ -473,6 +497,10 @@ private final class IOSVaultStore {
 
   func removeConfirmed() -> Result<Void, IOSVaultFailure> {
     IOSVaultRemoval.perform(keychain: keychain, expectations: expectations)
+  }
+
+  func inspectProtectedMetadata(context: LAContext) -> IOSVaultInventoryObservation {
+    IOSVaultInventory.observeAuthenticated(keychain: keychain, expectations: expectations, context: context)
   }
 
   func prepareRemoval() throws -> IOSPreparedVaultExpectationRemoval {
@@ -946,6 +974,7 @@ final class IOSVaultCoordinator {
   private enum Intent {
     case create(SealNativeToken, IOSVaultAnswers)
     case read(IOSVaultReadIntent)
+    case inspect
   }
 
   private final class Custody {
@@ -1102,6 +1131,44 @@ final class IOSVaultCoordinator {
     if let completion { cleanupWaiters.append(completion) }
     if let operation { retire(operation, failure: .cancelled) }
     else { notifyCleanupWaiters() }
+  }
+
+  /// A deliberate attributes-only inspection has no Rust or key-use authority.
+  func inspectInventory(completion: @escaping (Result<IOSVaultInventoryObservation, IOSVaultFailure>) -> Void) {
+    precondition(Thread.isMainThread)
+    if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
+    let custody: Custody
+    do { custody = try captureCustody() }
+    catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }
+    guard let ticket = lifetime.reserve(deadline: now() + 120) else {
+      custody.close(released: !hasCleanupFault)
+      completion(.failure(.inactive)); return
+    }
+    let context = LAContext()
+    context.touchIDAuthenticationAllowableReuseDuration = 0
+    context.localizedReason = "Authenticate to verify your vault's storage protection."
+    context.interactionNotAllowed = false
+    let operation = Operation(ticket: ticket, intent: .inspect, custody: custody, context: context) { result in
+      switch result {
+      case .success(.inventory(let observation)): completion(.success(observation))
+      case .failure(let failure): completion(.failure(failure))
+      case .success: completion(.failure(.storage))
+      }
+    }
+    start(operation)
+    worker.async {
+      let result: Result<IOSVaultReadResult, IOSVaultFailure>
+      if custody.isCurrent && self.lifetime.beginProtectedRead(ticket) {
+        let observed = self.store.inspectProtectedMetadata(context: context)
+        self.lifetime.endProtectedRead(ticket)
+        result = .success(.inventory(observed))
+      } else { result = .failure(.cancelled) }
+      DispatchQueue.main.async {
+        guard self.operation === operation else { return }
+        operation.ready = result
+        self.deliver(operation, result)
+      }
+    }
   }
 
   @discardableResult
@@ -1545,7 +1612,12 @@ final class IOSVaultCoordinator {
       operation.context?.invalidate()
       let callback = operation.completion
       operation.completion = nil
-      if case .created = response {
+      let releaseImmediately: Bool
+      switch response {
+      case .created, .inventory: releaseImmediately = true
+      default: releaseImmediately = false
+      }
+      if releaseImmediately {
         self.operation = nil
         lifetime.cancel(operation.ticket)
         operation.timer?.cancel()
@@ -1598,6 +1670,7 @@ final class IOSVaultCoordinator {
 
   private func releaseNative(_ intent: Intent) -> Bool {
     switch intent {
+    case .inspect: return true
     case .create(let token, _): _ = sessions.abortDraft(token)
     case .read(.sign(let lease)):
       // The accepted nonzero lease has exact provenance. InvalidLease proves
@@ -1621,7 +1694,7 @@ final class IOSVaultCoordinator {
       case .failure(let failure): completion(.failure(failure))
       case .success(.created): completion(.success(nil))
       case .success(.display(let buffer)): completion(.success(buffer))
-      case .success(.reviewScan), .success(.address), .success(.phrase):
+      case .success(.reviewScan), .success(.address), .success(.phrase), .success(.inventory):
         self.latchCleanupFault()
         completion(.failure(.storage))
       }
