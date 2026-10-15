@@ -122,26 +122,11 @@ class _HazeSignature extends StatelessWidget {
   const _HazeSignature();
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    label: 'Haze',
-    excludeSemantics: true,
-    child: Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        const HazeRoninMark(size: 48),
-        const SizedBox(width: 12),
-        Text(
-          'Haze',
-          textScaler: TextScaler.noScaling,
-          style: TextStyle(
-            fontFamily: HazeType.uiFamily,
-            fontSize: 36,
-            fontWeight: FontWeight.w500,
-            letterSpacing: -1.2,
-            color: Theme.of(context).colorScheme.onSurface,
-          ),
-        ),
-      ],
+  Widget build(BuildContext context) => const Center(
+    // Fixed logo size; it scales down only when the column is narrower.
+    child: FittedBox(
+      fit: BoxFit.scaleDown,
+      child: HazeLockup(size: HazeLockupSize.welcome),
     ),
   );
 }

@@ -185,10 +185,7 @@ class StorageScreen extends StatelessWidget {
                       ),
                     if (controller.canOpenRetirement) ...[
                       const SizedBox(height: 24),
-                      TextButton(
-                        onPressed: controller.openRetirement,
-                        child: const Text('Remove wallet from this phone'),
-                      ),
+                      _RemoveWalletButton(onPressed: controller.openRetirement),
                     ],
                   ],
                 ],
@@ -555,111 +552,174 @@ class HomeScreen extends StatelessWidget {
   final AppController controller;
 
   @override
-  Widget build(BuildContext context) => HazePage(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      // The page inset lives inside the scroll view so the horizon band can
+      // reach both screen edges while content keeps HazePage geometry.
+      final contentWidth = bounds.maxWidth
+          .clamp(0, HazeSizing.contentWidth)
+          .toDouble();
+      final side =
+          (bounds.maxWidth - contentWidth) / 2 +
+          HazeSpacing.pageInset(contentWidth);
+      // The consent-screen rule: under 380 logical points of safe height per
+      // unit of text scaling, the decorative aperture yields to the task.
+      final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+      final compact = bounds.maxHeight / textScale < 380;
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: HazeSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const HazeRoninMark(size: 28),
-            const SizedBox(width: 8),
-            Text('Haze', style: Theme.of(context).textTheme.headlineSmall),
-            const Spacer(),
-            IconButton(
-              tooltip: 'Settings',
-              onPressed: controller.busy
-                  ? null
-                  : () => controller.selectSection(AppSection.settings),
-              icon: const Icon(Icons.settings_outlined),
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: side),
+              child: Row(
+                children: [
+                  // A logo keeps its size; it only scales down when the
+                  // viewport cannot hold it beside the settings control.
+                  const Expanded(
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: HazeLockup(),
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Settings',
+                    onPressed: controller.busy
+                        ? null
+                        : () => controller.selectSection(AppSection.settings),
+                    icon: const Icon(Icons.settings_outlined),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+            Expanded(
+              child: ScrollAffordance(
+                builder: (scroll) => CustomScrollView(
+                  controller: scroll,
+                  slivers: [
+                    SliverPadding(
+                      padding: EdgeInsets.symmetric(horizontal: side),
+                      sliver: SliverList.list(
+                        children: _content(context, compact: compact),
+                      ),
+                    ),
+                    if (controller.hasLockedVault) const _HomeHorizon(),
+                  ],
+                ),
+              ),
             ),
           ],
         ),
-        const SizedBox(height: 24),
-        Expanded(
-          child: ScrollAffordance(
-            builder: (scroll) => ListView(
-              controller: scroll,
-              children: [
-                _HomeAccountLine(hasVault: controller.hasLockedVault),
-                const SizedBox(height: 24),
-                if (controller.recoveryMessage case final message?) ...[
-                  Semantics(liveRegion: true, child: Text(message)),
-                  const SizedBox(height: 24),
-                ],
-                if (controller.hasLockedVault) ...[
-                  HazeSurface(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const _ScanAperture(),
-                        const SizedBox(height: 24),
-                        Semantics(
-                          header: true,
-                          child: Text(
-                            'Sign a payment',
-                            style: HazeType.task.copyWith(
-                              color: Theme.of(context).colorScheme.onSurface,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'Scan a payment request from Vizor.',
-                          style: Theme.of(context).textTheme.bodyLarge,
-                        ),
-                        const SizedBox(height: 24),
-                        FilledButton(
-                          onPressed: controller.busy
-                              ? null
-                              : controller.openRequestReview,
-                          child: const Text('Scan request'),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  HazeSurface(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Column(
-                      children: [
-                        _ActionRow(
-                          icon: Icons.qr_code_2,
-                          title: 'Show account QR',
-                          detail: 'Connect this account to Vizor',
-                          onTap: controller.busy
-                              ? null
-                              : controller.openAccountReveal,
-                        ),
-                        const Divider(height: 1),
-                        _ActionRow(
-                          icon: Icons.shield_outlined,
-                          title: 'Check receive address',
-                          detail: 'Verify it belongs to this wallet',
-                          onTap: controller.busy
-                              ? null
-                              : controller.openAddressCheck,
-                        ),
-                      ],
-                    ),
-                  ),
-                ] else ...[
-                  const TaskHeading(
-                    icon: Icons.key_outlined,
-                    title: 'Set up your signer.',
-                    description: 'Create a new recovery phrase or restore your paper backup using protected native screens.',
-                  ),
-                  const SizedBox(height: 24),
-                  FilledButton(
-                    onPressed: controller.busy ? null : controller.goBack,
-                    child: const Text('Set up a vault'),
-                  ),
-                ],
-              ],
+      );
+    },
+  );
+
+  List<Widget> _content(BuildContext context, {required bool compact}) => [
+    _HomeAccountLine(hasVault: controller.hasLockedVault),
+    const SizedBox(height: 24),
+    if (controller.recoveryMessage case final message?) ...[
+      Semantics(liveRegion: true, child: Text(message)),
+      const SizedBox(height: 24),
+    ],
+    if (controller.hasLockedVault) ...[
+      HazeSurface(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (!compact) ...[
+              const _ScanAperture(),
+              const SizedBox(height: 24),
+            ],
+            Semantics(
+              header: true,
+              child: Text(
+                'Sign a payment',
+                style: HazeType.task.copyWith(
+                  color: Theme.of(context).colorScheme.onSurface,
+                ),
+              ),
             ),
-          ),
+            const SizedBox(height: 8),
+            Text(
+              'Scan a payment request from Vizor.',
+              style: Theme.of(context).textTheme.bodyLarge,
+            ),
+            const SizedBox(height: 24),
+            FilledButton(
+              onPressed: controller.busy ? null : controller.openRequestReview,
+              child: const Text('Scan request'),
+            ),
+          ],
         ),
-      ],
-    ),
+      ),
+      const SizedBox(height: 16),
+      HazeSurface(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Column(
+          children: [
+            _ActionRow(
+              icon: Icons.qr_code_2,
+              title: 'Show account QR',
+              detail: 'Connect this account to Vizor',
+              onTap: controller.busy ? null : controller.openAccountReveal,
+            ),
+            const Divider(height: 1),
+            _ActionRow(
+              icon: Icons.shield_outlined,
+              title: 'Check receive address',
+              detail: 'Verify it belongs to this wallet',
+              onTap: controller.busy ? null : controller.openAddressCheck,
+            ),
+          ],
+        ),
+      ),
+    ] else ...[
+      const TaskHeading(
+        icon: Icons.key_outlined,
+        title: 'Set up your signer.',
+        description: 'Create a new recovery phrase or restore your paper backup using protected native screens.',
+      ),
+      const SizedBox(height: 24),
+      FilledButton(
+        onPressed: controller.busy ? null : controller.goBack,
+        child: const Text('Set up a vault'),
+      ),
+    ],
+  ];
+}
+
+/// Fills only the space Home's content leaves unused, so it never adds scroll
+/// extent and never sits beneath a control or text.
+class _HomeHorizon extends StatelessWidget {
+  const _HomeHorizon();
+
+  static const minimumHeight = 96.0;
+
+  @override
+  Widget build(BuildContext context) => SliverLayoutBuilder(
+    builder: (context, constraints) {
+      final remaining =
+          constraints.viewportMainAxisExtent -
+          constraints.precedingScrollExtent;
+      if (!HazeHorizonBand.allowed(context) || remaining < minimumHeight) {
+        return const SliverToBoxAdapter(child: SizedBox.shrink());
+      }
+      final height = remaining < HazeHorizonBand.maxHeight(context)
+          ? remaining
+          : HazeHorizonBand.maxHeight(context);
+      return SliverFillRemaining(
+        hasScrollBody: false,
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          child: HazeHorizonBand(height: height),
+        ),
+      );
+    },
   );
 }
 
@@ -669,47 +729,47 @@ class _HomeAccountLine extends StatelessWidget {
   final bool hasVault;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.only(bottom: 14),
-    decoration: BoxDecoration(
-      border: Border(bottom: BorderSide(color: Theme.of(context).dividerColor)),
-    ),
-    child: LayoutBuilder(
-      builder: (context, constraints) {
-        final compact =
-            MediaQuery.textScalerOf(context).scale(14) >= 21 ||
-            constraints.maxWidth < 280;
-        final account = Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.account_balance_wallet_outlined, size: 16),
-            const SizedBox(width: 7),
-            Text(
-              hasVault ? 'Account 0' : 'No vault',
-              style: Theme.of(context).textTheme.labelLarge,
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final stacked =
+          MediaQuery.textScalerOf(context).scale(14) >= 21 ||
+          constraints.maxWidth < 280;
+      final text = Theme.of(context).textTheme;
+      final secondary = text.labelLarge?.copyWith(color: context.secondaryText);
+      final account = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.account_balance_wallet_outlined, size: 16),
+          const SizedBox(width: 7),
+          Flexible(
+            child: Text(
+              hasVault ? 'Account\u00A00' : 'No\u00A0vault',
+              style: text.labelLarge?.copyWith(
+                color: Theme.of(context).colorScheme.onSurface,
+              ),
             ),
-          ],
-        );
-        final contextLabel = Text(
-          hasVault ? 'Zcash testnet' : 'Setup required',
-          textAlign: compact ? TextAlign.start : TextAlign.end,
-          style: Theme.of(context).textTheme.labelMedium
-              ?.copyWith(color: context.secondaryText),
-        );
-        return compact
+          ),
+        ],
+      );
+      final network = Text(
+        hasVault ? 'Zcash\u00A0testnet' : 'Setup\u00A0required',
+        style: secondary,
+      );
+      return MergeSemantics(
+        child: stacked
             ? Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                children: [account, const SizedBox(height: 8), contextLabel],
+                children: [account, const SizedBox(height: 4), network],
               )
             : Row(
                 children: [
-                  Expanded(child: account),
-                  const SizedBox(width: 16),
-                  Flexible(child: contextLabel),
+                  Flexible(child: account),
+                  ExcludeSemantics(child: Text(' · ', style: secondary)),
+                  Flexible(child: network),
                 ],
-              );
-      },
-    ),
+              ),
+      );
+    },
   );
 }
 
@@ -808,7 +868,8 @@ class SecurityScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 28),
-            const _UnavailableNotice(
+            const HazeNotice(
+              tone: HazeNoticeTone.info,
               title: 'Physical validation pending',
               body: 'This phone has not passed physical-device validation. Use test accounts only.',
             ),
@@ -879,10 +940,9 @@ class SecurityScreen extends StatelessWidget {
             if (controller.canOpenRetirement) ...[
               const SizedBox(height: 28),
               Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
+                alignment: AlignmentDirectional.centerStart,
+                child: _RemoveWalletButton(
                   onPressed: controller.openRetirement,
-                  child: const Text('Remove wallet from this phone'),
                 ),
               ),
             ],
@@ -987,14 +1047,17 @@ class SettingsScreen extends StatelessWidget {
             style: Theme.of(context).textTheme.labelMedium,
           ),
           const SizedBox(height: 10),
-          const _SettingRow(label: 'Network', value: 'Zcash testnet'),
-          const Divider(height: 1),
-          const _SettingRow(label: 'Connection', value: 'Vizor · QR only'),
-          const Divider(height: 1),
-          const _SettingRow(
-            label: 'Signing profile',
-            value: 'Ordinary testnet signing',
-          ),
+          for (final (index, (label, value)) in const [
+            ('Network', 'Zcash testnet'),
+            ('Connection', 'Vizor · QR only'),
+            ('Signing profile', 'Ordinary testnet signing'),
+          ].indexed) ...[
+            if (index > 0) const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              child: HazeFactRow(label: label, value: value),
+            ),
+          ],
           const SizedBox(height: 28),
           Text('Privacy', style: Theme.of(context).textTheme.labelMedium),
           const SizedBox(height: 10),
@@ -1219,35 +1282,20 @@ class _ActionRow extends StatelessWidget {
   );
 }
 
-class _SettingRow extends StatelessWidget {
-  const _SettingRow({required this.label, required this.value});
+/// A quiet destructive entry whose label aligns with the page inset.
+class _RemoveWalletButton extends StatelessWidget {
+  const _RemoveWalletButton({required this.onPressed});
 
-  final String label;
-  final String value;
+  final VoidCallback? onPressed;
 
   @override
-  Widget build(BuildContext context) {
-    final largeText = MediaQuery.textScalerOf(context).scale(14) >= 21;
-    final valueText = Text(
-      value,
-      textAlign: largeText ? TextAlign.start : TextAlign.end,
-      style: Theme.of(context).textTheme.labelLarge,
-    );
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 14),
-      child: largeText
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [Text(label), const SizedBox(height: 6), valueText],
-            )
-          : Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(child: Text(label)),
-                const SizedBox(width: 16),
-                Flexible(child: valueText),
-              ],
-            ),
-    );
-  }
+  Widget build(BuildContext context) => TextButton(
+    onPressed: onPressed,
+    style: TextButton.styleFrom(
+      padding: EdgeInsets.zero,
+      minimumSize: const Size(48, 48),
+      alignment: AlignmentDirectional.centerStart,
+    ),
+    child: const Text('Remove wallet from this phone'),
+  );
 }
