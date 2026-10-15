@@ -11,7 +11,8 @@ use seal_core::{
     spend_v2::{ReviewPoolV2, SignatureLocationV2},
 };
 use seal_protocol::{
-    AccountCapabilities, Message, NetworkId, PROTOCOL_VERSION, PoolId, UrFragmentEncoder,
+    AccountCapabilities, Message, NetworkId, PROTOCOL_VERSION, PoolId, ReviewContextCommitment,
+    UrFragmentEncoder,
 };
 use serde::Serialize;
 use zeroize::{Zeroize, Zeroizing};
@@ -88,6 +89,40 @@ pub(crate) fn account_display(account_hex: &str) -> Result<Vec<u8>, StableError>
     let Message::AccountExport(account) = &message else {
         return Err(StableError::InvalidAccount);
     };
+    AccountContext::from_ufvk(
+        account.network,
+        &account.canonical_ufvk,
+        account.account_commitment,
+    )
+    .map_err(|_| StableError::InvalidAccount)?;
+    account_message_display(&message, account, bytes.as_slice())
+}
+
+/// Native-only renderer for an authenticated kind-9 pairing envelope. The
+/// canonical payload stays between Rust and the platform; callers receive only
+/// bounded display metadata and QR modules.
+pub(super) fn pairing_account_display(bytes: &[u8]) -> Result<Vec<u8>, StableError> {
+    if bytes.is_empty() || bytes.len() > MAX_ACCOUNT_BYTES {
+        return Err(StableError::InputTooLarge);
+    }
+    let message = Message::decode(bytes).map_err(|_| StableError::InvalidAccount)?;
+    let Message::AccountPairingEnvelopeV1(envelope) = &message else {
+        return Err(StableError::InvalidAccount);
+    };
+    if envelope.review_context.is_none()
+        || envelope.base_account.capabilities.0 & AccountCapabilities::SIGN_SHARED_SPEND_V2 == 0
+    {
+        return Err(StableError::InvalidAccount);
+    }
+    AccountContext::from_pairing_envelope(envelope).map_err(|_| StableError::InvalidAccount)?;
+    account_message_display(&message, &envelope.base_account, bytes)
+}
+
+fn account_message_display(
+    message: &Message,
+    account: &seal_protocol::AccountExport,
+    bytes: &[u8],
+) -> Result<Vec<u8>, StableError> {
     if account.network != SIGNER_NETWORK {
         return Err(StableError::WrongNetwork);
     }
@@ -95,17 +130,11 @@ pub(crate) fn account_display(account_hex: &str) -> Result<Vec<u8>, StableError>
         || account.capabilities.0 & AccountCapabilities::LEGACY_ORDINARY_MASK
             != AccountCapabilities::LEGACY_ORDINARY_MASK
         || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidAccount)?).as_slice()
-            != bytes.as_slice()
+            != bytes
     {
         return Err(StableError::InvalidAccount);
     }
-    AccountContext::from_ufvk(
-        account.network,
-        &account.canonical_ufvk,
-        account.account_commitment,
-    )
-    .map_err(|_| StableError::InvalidAccount)?;
-    let frames = qr_frames(&message)?;
+    let frames = qr_frames(message)?;
     let display = AccountDisplay {
         ok: true,
         kind: "account",
@@ -249,28 +278,44 @@ pub(super) fn spend_response_display(
     bytes: &[u8],
     binding: &crate::SealSpendBinding,
     required: &[SignatureLocationV2],
+    expected_review_context: Option<ReviewContextCommitment>,
 ) -> Result<Vec<u8>, StableError> {
     let message = Message::decode(bytes).map_err(|_| StableError::InvalidInput)?;
-    let Message::SigningResponse(response) = &message else {
-        return Err(StableError::InvalidInput);
-    };
-    let exact_signatures = response.signatures.len() == required.len()
-        && response
-            .signatures
-            .iter()
-            .zip(required)
-            .all(|(actual, expected)| {
-                let pool = match expected.pool {
-                    ReviewPoolV2::Orchard => PoolId::Orchard,
-                    ReviewPoolV2::Ironwood => PoolId::Ironwood,
-                    ReviewPoolV2::Transparent | ReviewPoolV2::Sapling => return false,
-                };
-                actual.pool == pool && actual.action_index == expected.action_index
-            });
-    if response.request_id.as_bytes() != &binding.request_id
-        || response.request_digest.as_bytes() != &binding.request_digest
-        || response.account_commitment.as_bytes() != &binding.account_commitment
-        || response.review_hash.as_bytes() != &binding.review_hash
+    let (request_id, account_commitment, request_digest, review_hash, signatures) =
+        match (&message, expected_review_context) {
+            (Message::SigningResponse(response), None) => (
+                response.request_id.as_bytes(),
+                response.account_commitment.as_bytes(),
+                response.request_digest.as_bytes(),
+                response.review_hash.as_bytes(),
+                response.signatures.as_slice(),
+            ),
+            (Message::ContextSigningResponse(response), Some(expected))
+                if response.review_context_commitment == expected =>
+            {
+                (
+                    response.request_id.as_bytes(),
+                    response.account_commitment.as_bytes(),
+                    response.request_digest.as_bytes(),
+                    response.review_hash.as_bytes(),
+                    response.signatures.as_slice(),
+                )
+            }
+            _ => return Err(StableError::InvalidInput),
+        };
+    let exact_signatures = signatures.len() == required.len()
+        && signatures.iter().zip(required).all(|(actual, expected)| {
+            let pool = match expected.pool {
+                ReviewPoolV2::Orchard => PoolId::Orchard,
+                ReviewPoolV2::Ironwood => PoolId::Ironwood,
+                ReviewPoolV2::Transparent | ReviewPoolV2::Sapling => return false,
+            };
+            actual.pool == pool && actual.action_index == expected.action_index
+        });
+    if request_id != &binding.request_id
+        || request_digest != &binding.request_digest
+        || account_commitment != &binding.account_commitment
+        || review_hash != &binding.review_hash
         || !exact_signatures
         || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidInput)?).as_slice()
             != bytes
@@ -282,10 +327,10 @@ pub(super) fn spend_response_display(
             ok: true,
             kind: "signingResponse",
             protocol_version: PROTOCOL_VERSION,
-            request_id: hex::encode(response.request_id.0),
-            account_commitment: hex::encode(response.account_commitment.0),
-            request_digest: hex::encode(response.request_digest.0),
-            review_hash: hex::encode(response.review_hash.0),
+            request_id: hex::encode(request_id),
+            account_commitment: hex::encode(account_commitment),
+            request_digest: hex::encode(request_digest),
+            review_hash: hex::encode(review_hash),
             effect_hash: hex::encode(binding.effect_hash),
             frames: spend_response_qr_frames(&message)?,
         },

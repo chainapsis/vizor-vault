@@ -5,7 +5,7 @@ use seal_core::native_vault::{
     CONFIRMATION_COUNT, PAYLOAD_BYTES, VaultDraft, VaultError, VaultMaterial, WORD_COUNT,
     english_word,
 };
-use seal_protocol::AccountCapabilities;
+use seal_protocol::{AccountCapabilities, AccountExport, AccountPairingEnvelopeV1};
 
 const DRAFT_TIMEOUT: Duration = Duration::from_secs(300);
 static DRAFT: OnceLock<Mutex<DraftOwner>> = OnceLock::new();
@@ -422,6 +422,70 @@ pub unsafe extern "C" fn seal_vault_export(input: *const u8, len: usize) -> Seal
     )
 }
 
+/// Exports one explicitly re-paired account envelope containing the unchanged
+/// Orchard-only account identity plus its authenticated Sapling review
+/// context. The protected seed and spending keys never cross this ABI; the
+/// public review key is emitted only inside the canonical pairing envelope.
+///
+/// # Safety
+/// `input` must be readable for `len` bytes and cleared by the native caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seal_vault_export_pairing_context(
+    input: *const u8,
+    len: usize,
+) -> SealNativeFinishResult {
+    buffer_result(
+        catch_unwind(AssertUnwindSafe(|| {
+            if input.is_null() || len != PAYLOAD_BYTES {
+                return Err(SealNativeStatus::InvalidInput);
+            }
+            let material = selected_material(unsafe { std::slice::from_raw_parts(input, len) })?;
+            let envelope = paired_account_envelope(&material)?;
+            Message::AccountPairingEnvelopeV1(Box::new(envelope))
+                .encode()
+                .map(Zeroizing::new)
+                .map_err(|_| SealNativeStatus::ResponseLimit)
+        }))
+        .unwrap_or(Err(SealNativeStatus::Internal)),
+    )
+}
+
+/// Renders one canonical kind-9 pairing envelope for native QR presentation.
+/// The input is public account data, but remains outside the Dart channel.
+///
+/// # Safety
+/// `input` must remain readable for `len` bytes during this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seal_vault_render_pairing_context(
+    input: *const u8,
+    len: usize,
+) -> SealNativeDisplayResult {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if input.is_null() || len == 0 || len > seal_protocol::MAX_ENVELOPE_BYTES {
+            return Err(SealNativeStatus::InvalidInput);
+        }
+        display::pairing_account_display(unsafe { std::slice::from_raw_parts(input, len) })
+            .map_err(|_| SealNativeStatus::InvalidInput)
+    }))
+    .unwrap_or(Err(SealNativeStatus::Internal));
+    match result {
+        Ok(output) if !output.is_empty() && output.len() <= display::MAX_DISPLAY_BYTES => {
+            SealNativeDisplayResult {
+                status: SealNativeStatus::Ok,
+                display: into_buffer(output),
+            }
+        }
+        Ok(_) => SealNativeDisplayResult {
+            status: SealNativeStatus::ResponseLimit,
+            display: SealMobileBuffer::empty(),
+        },
+        Err(status) => SealNativeDisplayResult {
+            status,
+            display: SealMobileBuffer::empty(),
+        },
+    }
+}
+
 /// The single network guard for normal custody consumers: export, review
 /// admission, address verification and signing. Integrity is checked under
 /// the record's own network first, so corruption stays `InvalidInput`; a valid
@@ -451,8 +515,9 @@ fn network_status(payload: &[u8]) -> SealNativeStatus {
     }
 }
 
-fn export_account(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
-    let material = selected_material(payload)?;
+pub(super) fn compiled_account_export(
+    material: &VaultMaterial,
+) -> Result<AccountExport, SealNativeStatus> {
     let mut export = material
         .account_export()
         .map_err(|_| SealNativeStatus::Internal)?;
@@ -461,6 +526,27 @@ fn export_account(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus
     export.capabilities =
         AccountCapabilities::new(export.capabilities.0 | AccountCapabilities::SIGN_SHARED_SPEND_V2)
             .map_err(|_| SealNativeStatus::Internal)?;
+    Ok(export)
+}
+
+fn paired_account_envelope(
+    material: &VaultMaterial,
+) -> Result<AccountPairingEnvelopeV1, SealNativeStatus> {
+    material
+        .account_pairing_envelope(compiled_account_export(material)?, true)
+        .map_err(|_| SealNativeStatus::SigningFailed)
+}
+
+pub(super) fn paired_review_account_context(
+    material: &VaultMaterial,
+) -> Result<AccountContext, SealNativeStatus> {
+    let envelope = paired_account_envelope(material)?;
+    AccountContext::from_pairing_envelope(&envelope).map_err(|_| SealNativeStatus::SigningFailed)
+}
+
+fn export_account(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+    let material = selected_material(payload)?;
+    let export = compiled_account_export(&material)?;
     Message::AccountExport(export)
         .encode()
         .map(Zeroizing::new)

@@ -41,8 +41,8 @@ pub use vault_api::{
     SealVaultScanResult, seal_vault_abort, seal_vault_begin_independent_batch_review_scan,
     seal_vault_begin_multiple_recipient_review_scan, seal_vault_begin_review_scan,
     seal_vault_challenge, seal_vault_confirm, seal_vault_create, seal_vault_dictionary,
-    seal_vault_export, seal_vault_network_status, seal_vault_restore, seal_vault_validate,
-    seal_vault_words,
+    seal_vault_export, seal_vault_export_pairing_context, seal_vault_network_status,
+    seal_vault_render_pairing_context, seal_vault_restore, seal_vault_validate, seal_vault_words,
 };
 
 use std::{

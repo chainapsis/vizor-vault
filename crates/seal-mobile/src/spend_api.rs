@@ -2,14 +2,17 @@
 
 use super::*;
 use seal_core::{
-    native_operation::{BeginError, NativeSpendOperation, SpendReviewBinding},
+    native_operation::{
+        BeginError, NativeContextSpendOperation, NativeSpendOperation, SpendReviewBinding,
+    },
     spend_v2::{
         ActionCountV2, AddressKindV2, InputAuthorizationV2, OutputRoleV2, PoolBalanceV2,
-        PreflightedSpendV2, ReceiverKindV2, ReviewPoolV2, SignatureLocationV2, SpendMemoKindV2,
-        SpendPolicyV2, SpendReviewV2, SpendScopeV2, ValidatedSpendV2, preflight_spend_v2,
+        PreflightedContextSpendV2, PreflightedSpendV2, ReceiverKindV2, ReviewPoolV2,
+        SignatureLocationV2, SpendMemoKindV2, SpendPolicyV2, SpendReviewV2, SpendScopeV2,
+        ValidatedSpendV2, preflight_context_spend_v2, preflight_spend_v2,
     },
 };
-use seal_protocol::SigningResponse;
+use seal_protocol::ReviewContextCommitment;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -29,7 +32,12 @@ pub(super) struct SpendScanningSession {
 pub(super) struct SpendPreflightSession {
     pub(super) handle: [u8; HANDLE_BYTES],
     pub(super) opened_at: Instant,
-    request: PreflightedSpendV2,
+    request: SpendPreflightRequest,
+}
+
+enum SpendPreflightRequest {
+    Legacy(PreflightedSpendV2),
+    Context(PreflightedContextSpendV2),
 }
 
 pub(super) struct SpendClaimSession {
@@ -49,14 +57,37 @@ pub(super) struct SpendSigningSession {
     lease: Zeroizing<[u8; HANDLE_BYTES]>,
     binding: Zeroizing<SealSpendBinding>,
     required: Vec<SignatureLocationV2>,
+    review_context_commitment: Option<ReviewContextCommitment>,
+}
+
+enum SpendNativeOperation {
+    Legacy(NativeSpendOperation),
+    Context(NativeContextSpendOperation),
+}
+
+impl SpendNativeOperation {
+    fn lease_bytes(&self) -> &[u8; 32] {
+        match self {
+            Self::Legacy(operation) => operation.lease_bytes(),
+            Self::Context(operation) => operation.lease_bytes(),
+        }
+    }
+
+    fn matches_lease(&self, candidate: &[u8; 32]) -> bool {
+        match self {
+            Self::Legacy(operation) => operation.matches_lease(candidate),
+            Self::Context(operation) => operation.matches_lease(candidate),
+        }
+    }
 }
 
 pub(super) struct SpendAuthorizingSession {
     pub(super) handle: [u8; HANDLE_BYTES],
     pub(super) opened_at: Instant,
-    operation: NativeSpendOperation,
+    operation: SpendNativeOperation,
     binding: Zeroizing<SealSpendBinding>,
     required: Vec<SignatureLocationV2>,
+    review_context_commitment: Option<ReviewContextCommitment>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +103,7 @@ pub(super) struct SpendRespondedSession {
     lease: Zeroizing<[u8; HANDLE_BYTES]>,
     binding: Zeroizing<SealSpendBinding>,
     required: Vec<SignatureLocationV2>,
+    review_context_commitment: Option<ReviewContextCommitment>,
     response_sha256: Zeroizing<[u8; 32]>,
     render_stage: SpendRenderStage,
 }
@@ -811,7 +843,20 @@ pub unsafe extern "C" fn seal_spend_scan_frame(
                     owner.state = SessionState::SpendAwaitingCameraStop(SpendPreflightSession {
                         handle: handle.bytes,
                         opened_at: now,
+                        request: SpendPreflightRequest::Legacy(request),
+                    });
+                    Ok((SealNativeStatus::Ok, 0, 0))
+                }
+                Ok(ReceiveStatus::Complete(Message::ContextSigningRequest(request))) => {
+                    let request = preflight_context_spend_v2(
+                        SpendPolicyV2::provisional(SIGNER_NETWORK),
                         request,
+                    )
+                    .map_err(|_| SealNativeStatus::InvalidInput)?;
+                    owner.state = SessionState::SpendAwaitingCameraStop(SpendPreflightSession {
+                        handle: handle.bytes,
+                        opened_at: now,
+                        request: SpendPreflightRequest::Context(request),
                     });
                     Ok((SealNativeStatus::Ok, 0, 0))
                 }
@@ -888,17 +933,23 @@ fn validate_review(
         };
         Ok(value.request)
     })??;
-    let result = vault_api::selected_material(payload)
-        .and_then(|material| {
-            material
-                .into_private_review_context()
-                .map_err(|_| SealNativeStatus::SigningFailed)
-        })
-        .and_then(|context| {
-            request
-                .validate(&context)
-                .map_err(|_| SealNativeStatus::SigningFailed)
-        });
+    let result = vault_api::selected_material(payload).and_then(|material| match request {
+        SpendPreflightRequest::Legacy(request) => material
+            .into_private_review_context()
+            .map_err(|_| SealNativeStatus::SigningFailed)
+            .and_then(|context| {
+                request
+                    .validate(&context)
+                    .map_err(|_| SealNativeStatus::SigningFailed)
+            }),
+        SpendPreflightRequest::Context(request) => {
+            vault_api::paired_review_account_context(&material).and_then(|context| {
+                request
+                    .validate(&context)
+                    .map_err(|_| SealNativeStatus::SigningFailed)
+            })
+        }
+    });
     let validated = match result {
         Ok(value) => value,
         Err(status) => {
@@ -990,8 +1041,18 @@ pub extern "C" fn seal_spend_begin(binding: SealSpendBinding) -> SealNativeLease
             };
             let value = *value;
             let required = value.request.required_signatures().to_vec();
-            let operation =
-                NativeSpendOperation::begin(value.request, observed(binding)).map_err(map_begin)?;
+            let review_context_commitment = value.request.review_context_commitment();
+            let operation = if review_context_commitment.is_some() {
+                SpendNativeOperation::Context(
+                    NativeContextSpendOperation::begin(value.request, observed(binding))
+                        .map_err(map_begin)?,
+                )
+            } else {
+                SpendNativeOperation::Legacy(
+                    NativeSpendOperation::begin(value.request, observed(binding))
+                        .map_err(map_begin)?,
+                )
+            };
             let lease = *operation.lease_bytes();
             owner.state = SessionState::SpendAuthorizing(Box::new(SpendAuthorizingSession {
                 handle: binding.handle.bytes,
@@ -999,6 +1060,7 @@ pub extern "C" fn seal_spend_begin(binding: SealSpendBinding) -> SealNativeLease
                 operation,
                 binding: Zeroizing::new(binding),
                 required,
+                review_context_commitment,
             }));
             Ok(SealNativeToken { bytes: lease })
         })?
@@ -1053,14 +1115,21 @@ fn finish_spend(
             lease: Zeroizing::new(lease.bytes),
             binding: value.binding,
             required: value.required,
+            review_context_commitment: value.review_context_commitment,
         });
         Ok((handle, value.operation))
     })??;
-    let response: Result<SigningResponse, SealNativeStatus> = material
-        .finish_spend(operation, &lease.bytes)
-        .map_err(|_| SealNativeStatus::SigningFailed);
-    let encoded = response.and_then(|value| {
-        Message::SigningResponse(value)
+    let encoded = match operation {
+        SpendNativeOperation::Legacy(operation) => material
+            .finish_spend(operation, &lease.bytes)
+            .map(Message::SigningResponse),
+        SpendNativeOperation::Context(operation) => material
+            .finish_context_spend(operation, &lease.bytes)
+            .map(Message::ContextSigningResponse),
+    }
+    .map_err(|_| SealNativeStatus::SigningFailed)
+    .and_then(|message| {
+        message
             .encode()
             .map(Zeroizing::new)
             .map_err(|_| SealNativeStatus::ResponseLimit)
@@ -1096,6 +1165,7 @@ fn finish_spend(
             lease: Zeroizing::new(lease.bytes),
             binding: claim.binding,
             required: claim.required,
+            review_context_commitment: claim.review_context_commitment,
             response_sha256: Zeroizing::new(Sha256::digest(response.as_slice()).into()),
             render_stage: SpendRenderStage::Ready,
         });
@@ -1208,7 +1278,7 @@ pub unsafe extern "C" fn seal_spend_render_response(
         }
         let response = Zeroizing::new(unsafe { std::slice::from_raw_parts(input, len) }.to_vec());
         let fingerprint: [u8; 32] = Sha256::digest(response.as_slice()).into();
-        let (binding, required) = native_api::with_owner(|owner| {
+        let (binding, required, review_context_commitment) = native_api::with_owner(|owner| {
             let now = Instant::now();
             if is_expired(&owner.state, now) {
                 owner.state = SessionState::Idle;
@@ -1231,10 +1301,19 @@ pub unsafe extern "C" fn seal_spend_render_response(
                 });
             }
             value.render_stage = SpendRenderStage::Rendering;
-            Ok((*value.binding, value.required.clone()))
+            Ok((
+                *value.binding,
+                value.required.clone(),
+                value.review_context_commitment,
+            ))
         })??;
-        let output = display::spend_response_display(&response, &binding, &required)
-            .map_err(|_| SealNativeStatus::ResponseLimit);
+        let output = display::spend_response_display(
+            &response,
+            &binding,
+            &required,
+            review_context_commitment,
+        )
+        .map_err(|_| SealNativeStatus::ResponseLimit);
         match output {
             Ok(output)
                 if !output.is_empty() && output.len() <= display::MAX_SPEND_DISPLAY_BYTES =>
@@ -1301,8 +1380,9 @@ mod tests {
     use super::*;
     use seal_core::native_vault::{VaultDraft, WORD_COUNT};
     use seal_protocol::{
-        AccountCommitment, ActionSignature, MAX_ACTION_SIGNATURES, Message, PoolId, RequestDigest,
-        RequestId, ReviewHash, encode_ur_fragments,
+        AccountCommitment, ActionSignature, ContextSigningRequest, ContextSigningResponse,
+        MAX_ACTION_SIGNATURES, Message, PoolId, RequestDigest, RequestId, ReviewHash,
+        SigningResponse, encode_ur_fragments,
     };
 
     fn vault_material() -> seal_core::native_vault::VaultMaterial {
@@ -1328,6 +1408,93 @@ mod tests {
             panic!("kind-2 request")
         };
         request
+    }
+
+    fn context_request_for_pczt(pczt: Vec<u8>) -> ContextSigningRequest {
+        let material = vault_material();
+        let envelope = material
+            .account_pairing_envelope(vault_api::compiled_account_export(&material).unwrap(), true)
+            .unwrap();
+        let commitment = envelope
+            .review_context
+            .expect("authenticated Sapling review context")
+            .review_context_commitment;
+        ContextSigningRequest::new(
+            RequestId::new([0x63; 32]),
+            SIGNER_NETWORK,
+            envelope.base_account.account_commitment,
+            commitment,
+            pczt,
+        )
+        .unwrap()
+    }
+
+    fn run_public_context_flow(request: ContextSigningRequest) -> ContextSigningResponse {
+        native_api::with_owner(|owner| owner.state = SessionState::Idle).unwrap();
+        let material = vault_material();
+        let payload = material.protected_payload().unwrap();
+        let expected_context = request.review_context_commitment;
+        let begun = seal_spend_scan_begin();
+        assert_eq!(begun.status, SealNativeStatus::Ok);
+        let mut scanned = SealNativeStatus::Pending;
+        for fragment in encode_ur_fragments(&Message::ContextSigningRequest(request)).unwrap() {
+            scanned = unsafe {
+                seal_spend_scan_frame(begun.handle, fragment.as_ptr(), fragment.len()).status
+            };
+        }
+        assert_eq!(scanned, SealNativeStatus::Ok);
+        assert_eq!(seal_spend_phase(begun.handle).phase, 2);
+        assert_eq!(
+            seal_spend_camera_stopped(begun.handle),
+            SealNativeStatus::Ok
+        );
+        let reviewed =
+            unsafe { seal_vault_spend_review(begun.handle, payload.as_ptr(), payload.len()) };
+        assert_eq!(reviewed.status, SealNativeStatus::Ok);
+        let review_json = unsafe {
+            std::slice::from_raw_parts(reviewed.review_json.data, reviewed.review_json.len).to_vec()
+        };
+        let strict = strict_review_json(&review_json).unwrap();
+        let expected_signatures = strict.resource_usage.required_signatures as usize;
+        unsafe { seal_mobile_free(reviewed.review_json) };
+
+        let approved = seal_spend_begin(reviewed.binding);
+        assert_eq!(approved.status, SealNativeStatus::Ok);
+        let finished =
+            unsafe { seal_vault_spend_finish(approved.lease, payload.as_ptr(), payload.len()) };
+        assert_eq!(finished.status, SealNativeStatus::Ok);
+        let response_bytes = unsafe {
+            std::slice::from_raw_parts(finished.response.data, finished.response.len).to_vec()
+        };
+        let Message::ContextSigningResponse(response) = Message::decode(&response_bytes).unwrap()
+        else {
+            panic!("kind-11 response")
+        };
+        assert_eq!(response.review_context_commitment, expected_context);
+        assert_eq!(response.request_id.as_bytes(), &reviewed.binding.request_id);
+        assert_eq!(
+            response.request_digest.as_bytes(),
+            &reviewed.binding.request_digest
+        );
+        assert_eq!(
+            response.review_hash.as_bytes(),
+            &reviewed.binding.review_hash
+        );
+        assert_eq!(response.signatures.len(), expected_signatures);
+        let displayed = unsafe {
+            seal_spend_render_response(
+                approved.lease,
+                response_bytes.as_ptr(),
+                response_bytes.len(),
+            )
+        };
+        assert_eq!(displayed.status, SealNativeStatus::Ok);
+        unsafe {
+            seal_mobile_free(displayed.display);
+            seal_mobile_free(finished.response);
+        }
+        assert_eq!(seal_spend_abort(approved.lease), SealNativeStatus::Ok);
+        response
     }
 
     #[test]
@@ -1425,11 +1592,10 @@ mod tests {
                     owner.state = SessionState::SpendAwaitingCameraStop(SpendPreflightSession {
                         handle,
                         opened_at: now,
-                        request: preflight_spend_v2(
-                            SpendPolicyV2::provisional(SIGNER_NETWORK),
-                            request,
-                        )
-                        .unwrap(),
+                        request: SpendPreflightRequest::Legacy(
+                            preflight_spend_v2(SpendPolicyV2::provisional(SIGNER_NETWORK), request)
+                                .unwrap(),
+                        ),
                     });
                 }
                 ReceiveStatus::Complete(_) => panic!("wrong message"),
@@ -1527,6 +1693,181 @@ mod tests {
     }
 
     #[test]
+    fn protected_pairing_export_and_context_flow_work_on_the_selected_network() {
+        let material = vault_material();
+        let payload = material.protected_payload().unwrap();
+        let historical = material.account_export().unwrap();
+        let exported =
+            unsafe { seal_vault_export_pairing_context(payload.as_ptr(), payload.len()) };
+        assert_eq!(exported.status, SealNativeStatus::Ok);
+        let bytes = unsafe {
+            std::slice::from_raw_parts(exported.response.data, exported.response.len).to_vec()
+        };
+        let Message::AccountPairingEnvelopeV1(envelope) = Message::decode(&bytes).unwrap() else {
+            panic!("kind-9 pairing envelope")
+        };
+        assert_eq!(
+            envelope.base_account.account_commitment,
+            historical.account_commitment
+        );
+        assert_eq!(
+            envelope.base_account.canonical_ufvk,
+            historical.canonical_ufvk
+        );
+        assert_eq!(
+            envelope.base_account.seed_fingerprint,
+            historical.seed_fingerprint
+        );
+        assert!(envelope.review_context.is_some());
+        assert!(display::account_display(&hex::encode(&bytes)).is_err());
+        let rendered = unsafe { seal_vault_render_pairing_context(bytes.as_ptr(), bytes.len()) };
+        assert_eq!(rendered.status, SealNativeStatus::Ok);
+        let display = unsafe {
+            std::slice::from_raw_parts(rendered.display.data, rendered.display.len).to_vec()
+        };
+        let display_json: Value = serde_json::from_slice(&display).unwrap();
+        assert_eq!(display_json["kind"], "account");
+        assert_eq!(
+            display_json["accountCommitment"].as_str().unwrap().len(),
+            64
+        );
+        unsafe {
+            seal_mobile_free(rendered.display);
+            seal_mobile_free(exported.response);
+        }
+
+        let request = request();
+        let response = run_public_context_flow(context_request_for_pczt(request.into_pczt()));
+        assert!(!response.signatures.is_empty());
+    }
+
+    #[test]
+    fn foreign_account_producer_fixtures_fail_at_protected_context_review() {
+        if SIGNER_NETWORK == NetworkId::Mainnet {
+            return;
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/producer-contract");
+        for name in ["maximum-no-change", "v5-orchard-to-sapling"] {
+            native_api::with_owner(|owner| owner.state = SessionState::Idle).unwrap();
+            let material = vault_material();
+            let payload = material.protected_payload().unwrap();
+            let pczt = std::fs::read(root.join(name).join("signer.pczt")).unwrap();
+            let request = context_request_for_pczt(pczt);
+            let begun = seal_spend_scan_begin();
+            assert_eq!(begun.status, SealNativeStatus::Ok, "{name}");
+            let mut scanned = SealNativeStatus::Pending;
+            for fragment in encode_ur_fragments(&Message::ContextSigningRequest(request)).unwrap() {
+                scanned = unsafe {
+                    seal_spend_scan_frame(begun.handle, fragment.as_ptr(), fragment.len()).status
+                };
+            }
+            assert_eq!(scanned, SealNativeStatus::Ok, "{name}");
+            assert_eq!(
+                seal_spend_camera_stopped(begun.handle),
+                SealNativeStatus::Ok
+            );
+            let reviewed =
+                unsafe { seal_vault_spend_review(begun.handle, payload.as_ptr(), payload.len()) };
+            assert_eq!(reviewed.status, SealNativeStatus::SigningFailed, "{name}");
+            native_api::with_owner(|owner| {
+                assert!(matches!(owner.state, SessionState::Idle), "{name}")
+            })
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn context_commitment_and_fresh_protected_seed_are_rechecked() {
+        native_api::with_owner(|owner| owner.state = SessionState::Idle).unwrap();
+        let material = vault_material();
+        let payload = material.protected_payload().unwrap();
+        let valid = context_request_for_pczt(request().into_pczt());
+        let substituted = ContextSigningRequest::new(
+            valid.request_id,
+            valid.network,
+            valid.account_commitment,
+            ReviewContextCommitment::new([0xa7; 32]),
+            valid.pczt().to_vec(),
+        )
+        .unwrap();
+        let begun = seal_spend_scan_begin();
+        for fragment in encode_ur_fragments(&Message::ContextSigningRequest(substituted)).unwrap() {
+            unsafe { seal_spend_scan_frame(begun.handle, fragment.as_ptr(), fragment.len()) };
+        }
+        assert_eq!(
+            seal_spend_camera_stopped(begun.handle),
+            SealNativeStatus::Ok
+        );
+        let rejected =
+            unsafe { seal_vault_spend_review(begun.handle, payload.as_ptr(), payload.len()) };
+        assert_eq!(rejected.status, SealNativeStatus::SigningFailed);
+
+        let other_network = match SIGNER_NETWORK {
+            NetworkId::Mainnet => NetworkId::Testnet,
+            NetworkId::Testnet => NetworkId::Mainnet,
+        };
+        let wrong_network = ContextSigningRequest::new(
+            valid.request_id,
+            other_network,
+            valid.account_commitment,
+            valid.review_context_commitment,
+            valid.pczt().to_vec(),
+        )
+        .unwrap();
+        let begun = seal_spend_scan_begin();
+        let mut status = SealNativeStatus::Pending;
+        for fragment in encode_ur_fragments(&Message::ContextSigningRequest(wrong_network)).unwrap()
+        {
+            status = unsafe {
+                seal_spend_scan_frame(begun.handle, fragment.as_ptr(), fragment.len()).status
+            };
+        }
+        assert_eq!(status, SealNativeStatus::InvalidInput);
+        assert_eq!(
+            seal_spend_camera_stopped(begun.handle),
+            SealNativeStatus::InvalidHandle
+        );
+
+        let begun = seal_spend_scan_begin();
+        for fragment in encode_ur_fragments(&Message::ContextSigningRequest(valid)).unwrap() {
+            unsafe { seal_spend_scan_frame(begun.handle, fragment.as_ptr(), fragment.len()) };
+        }
+        assert_eq!(
+            seal_spend_camera_stopped(begun.handle),
+            SealNativeStatus::Ok
+        );
+        let reviewed =
+            unsafe { seal_vault_spend_review(begun.handle, payload.as_ptr(), payload.len()) };
+        assert_eq!(reviewed.status, SealNativeStatus::Ok);
+        unsafe { seal_mobile_free(reviewed.review_json) };
+        let approved = seal_spend_begin(reviewed.binding);
+        assert_eq!(approved.status, SealNativeStatus::Ok);
+
+        let foreign_draft = VaultDraft::generate_for_network(SIGNER_NETWORK).unwrap();
+        let foreign_words = foreign_draft.word_indices().unwrap();
+        let foreign_answers = Zeroizing::new(
+            foreign_draft
+                .confirmation_positions()
+                .map(|position| foreign_words[position as usize]),
+        );
+        let foreign = foreign_draft.confirm(foreign_answers.as_slice()).unwrap();
+        let foreign_payload = foreign.protected_payload().unwrap();
+        let rejected = unsafe {
+            seal_vault_spend_finish(
+                approved.lease,
+                foreign_payload.as_ptr(),
+                foreign_payload.len(),
+            )
+        };
+        assert_eq!(rejected.status, SealNativeStatus::SigningFailed);
+        assert_eq!(
+            seal_spend_status(approved.lease),
+            SealNativeStatus::InvalidLease
+        );
+    }
+
+    #[test]
     fn maximum_signature_response_reaches_qr_rendering() {
         let lease = SealNativeToken { bytes: [0x81; 32] };
         let binding = SealSpendBinding {
@@ -1570,6 +1911,7 @@ mod tests {
                 lease: Zeroizing::new(lease.bytes),
                 binding: Zeroizing::new(binding),
                 required,
+                review_context_commitment: None,
                 response_sha256: Zeroizing::new(Sha256::digest(&encoded).into()),
                 render_stage: SpendRenderStage::Ready,
             });

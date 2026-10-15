@@ -735,6 +735,23 @@ fn buffer_packet(env: &JNIEnv<'_>, result: SealNativeFinishResult) -> jbyteArray
     native_packet(env, result.0.status, bytes).unwrap_or(ptr::null_mut())
 }
 
+fn display_packet(env: &JNIEnv<'_>, result: SealNativeDisplayResult) -> jbyteArray {
+    let result = NativeDisplayBuffer(result);
+    let bytes = if result.0.status == SealNativeStatus::Ok {
+        if result.0.display.data.is_null()
+            || result.0.display.len == 0
+            || result.0.display.len > display::MAX_DISPLAY_BYTES
+        {
+            return ptr::null_mut();
+        }
+        // SAFETY: The guarded result owns this allocation until return.
+        unsafe { std::slice::from_raw_parts(result.0.display.data, result.0.display.len) }
+    } else {
+        &[]
+    };
+    native_packet(env, result.0.status, bytes).unwrap_or(ptr::null_mut())
+}
+
 fn lease_packet(env: &JNIEnv<'_>, result: SealNativeLeaseResult) -> jbyteArray {
     native_packet(env, result.status, &result.lease.bytes).unwrap_or_else(|_| {
         if result.status == SealNativeStatus::Ok {
@@ -871,6 +888,49 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultExport<'local>
             }),
             Err(status) => native_packet(&env, status, &[]).unwrap_or(ptr::null_mut()),
         }
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultExportPairingContext<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    payload: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        match fixed_bytes::<PAYLOAD_BYTES>(&env, &payload) {
+            // SAFETY: The zeroizing array remains valid for the borrowed call.
+            Ok(bytes) => buffer_packet(&env, unsafe {
+                seal_vault_export_pairing_context(bytes.as_ptr(), bytes.len())
+            }),
+            Err(status) => native_packet(&env, status, &[]).unwrap_or(ptr::null_mut()),
+        }
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultRenderPairingContext<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    pairing: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(length) = env.get_array_length(&pairing) else {
+            return ptr::null_mut();
+        };
+        if length <= 0 || length as usize > seal_protocol::MAX_ENVELOPE_BYTES {
+            return native_packet(&env, SealNativeStatus::InvalidInput, &[])
+                .unwrap_or(ptr::null_mut());
+        }
+        let Ok(pairing) = env.convert_byte_array(&pairing) else {
+            return ptr::null_mut();
+        };
+        // SAFETY: The owned pairing bytes remain live through the native call.
+        display_packet(&env, unsafe {
+            seal_vault_render_pairing_context(pairing.as_ptr(), pairing.len())
+        })
     }))
     .unwrap_or(ptr::null_mut())
 }

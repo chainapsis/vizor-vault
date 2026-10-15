@@ -162,6 +162,14 @@ uint32_t seal_vault_abort(SealNativeToken token);
  * record encoded for this build's network; there is no in-memory conversion.
  * A foreign record returns 11 or 12 and, for signing, ends the exact lease. */
 SealNativeFinishResult seal_vault_export(const uint8_t *input, size_t len);
+/* Explicit re-pairing payload: the unchanged account identity plus an
+ * authenticated public Sapling review context in canonical kind-9 CBOR. */
+SealNativeFinishResult seal_vault_export_pairing_context(
+    const uint8_t *input, size_t len);
+/* Native QR renderer for the exact kind-9 bytes; returns bounded metadata and
+ * modules without publishing the pairing CBOR through the Dart channel. */
+SealNativeDisplayResult seal_vault_render_pairing_context(
+    const uint8_t *input, size_t len);
 /* Integrity under the record's own encoded network only: a valid record for
  * another network returns 0 here and is typed by seal_vault_network_status. */
 uint32_t seal_vault_validate(const uint8_t *input, size_t len);
