@@ -96,7 +96,7 @@ The current Flutter presentation follows the Haze system in [DESIGN.md](../DESIG
 | TEX-03 | Approval of the payment | Open missing step detail / Approve 2-transaction payment | TEX-01 | Batch (proposed); current two-round flow is reference-only |
 | SGN-01 | OS key-unlock handoff; no credential fields | Cancel | Cancel only | Ordinary, multiple recipients, independent batch, TEX |
 | SGN-02 | Local signing progress | None | Background cancels | Ordinary, multiple recipients, independent batch, TEX |
-| SGN-03 | Response QR placeholder | Vizor scanned it, Discard response | None | Ordinary, multiple recipients, independent batch, TEX |
+| SGN-03 | Response QR placeholder | My wallet scanned it, Discard response | None | Ordinary, multiple recipients, independent batch, TEX |
 | SGN-04 | Signed and handoff guidance | Back to home | None | Ordinary, multiple recipients, independent batch, TEX |
 | ERR-01 | Request can't be signed | Back to home | HOME-01 | Session, account, network, pool, plan, conflicting spends, unreadable, post-unlock check |
 | ERR-02 | Signing stopped | Back to review / Scan again | HOME-01 | Denied, cancelled, background, timeout, lockout, incomplete batch |
