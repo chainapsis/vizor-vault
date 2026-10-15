@@ -42,9 +42,76 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private var app: XCUIApplication!
-  private static let nativeProducerProfiles = [
-    "maximum-no-change", "v5-external-sapling", "v5-owned-internal-sapling",
-  ]
+  private var nativeProducerLaunchAuthorized = false
+  private var isNativeProducerTest: Bool {
+    name.contains("testNativeProducerSigningProfiles") || name.contains("testNativeCorpusSigningProfiles")
+  }
+  private struct NativeCorpusOutput: Decodable {
+    let address: String
+    let amountZat: Int64
+    let pool: String
+    let role: String
+    let memoKind: String
+    enum CodingKeys: String, CodingKey {
+      case address, pool, role
+      case amountZat = "amount_zat", memoKind = "memo_kind"
+    }
+  }
+  private struct NativeCorpusReview: Decodable {
+    let network: String
+    let schemaVersion: Int
+    let externalPaymentZat: Int64
+    let externalDebitZat: Int64
+    let feeZat: Int64
+    let outputs: [NativeCorpusOutput]
+    enum CodingKeys: String, CodingKey {
+      case network, outputs
+      case schemaVersion = "schema_version", externalPaymentZat = "external_payment_zat"
+      case externalDebitZat = "external_debit_zat", feeZat = "fee_zat"
+    }
+  }
+  private struct NativeCorpusCase: Decodable {
+    let profile: String
+    let network: String
+    let manifestSha256: String
+    let review: NativeCorpusReview
+  }
+  private struct NativeCorpusDescriptor: Decodable {
+    let schema: String
+    let network: String
+    let indexSha256: String
+    let cases: [NativeCorpusCase]
+  }
+  private static let nativeCorpusDescriptor: NativeCorpusDescriptor? = {
+    guard let text = ProcessInfo.processInfo.environment["SEAL_NATIVE_CORPUS_UI_DESCRIPTOR"] else { return nil }
+    let data = Data(text.utf8)
+    precondition((1...(96 * 1024)).contains(data.count))
+    let descriptor = try! JSONDecoder().decode(NativeCorpusDescriptor.self, from: data)
+    let cases: [String]
+    switch descriptor.network {
+    case "mainnet": cases = ["mainnet-maximum-no-change", "mainnet-ordinary", "mainnet-self-payment",
+                              "mainnet-external-sapling", "mainnet-internal-sapling-self"]
+    case "testnet": cases = ["testnet-maximum-no-change", "testnet-external-sapling", "testnet-internal-sapling-self"]
+    default: preconditionFailure("Invalid native corpus network")
+    }
+    precondition(descriptor.schema == "seal.ios-native-corpus-ui.v1"
+      && descriptor.indexSha256 == "ee49d62bea190d15bbb15210236738b61c6124daa697d896edd9a98819aad9ac"
+      && descriptor.cases.map(\.profile) == cases)
+    for item in descriptor.cases {
+      precondition(item.network == descriptor.network && item.review.network == descriptor.network
+        && item.manifestSha256.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
+        && item.review.schemaVersion == 2 && (1...2).contains(item.review.outputs.count)
+        && item.review.outputs.allSatisfy {
+          ["external_payment", "owned_external_payment", "owned_internal"].contains($0.role)
+            && ["orchard", "ironwood", "sapling"].contains($0.pool) && $0.amountZat > 0 && $0.memoKind == "empty"
+        })
+    }
+    return descriptor
+  }()
+  private static var nativeProducerProfiles: [String] {
+    nativeCorpusDescriptor?.cases.map(\.profile)
+      ?? ["maximum-no-change", "v5-external-sapling", "v5-owned-internal-sapling"]
+  }
   private var twoAppNamespace: String? {
     guard let value = ProcessInfo.processInfo.environment["SEAL_TWO_APP_NAMESPACE"] else { return nil }
     precondition(value.count == 16 &&
@@ -159,7 +226,10 @@ final class AppFlowUITests: XCTestCase {
     if name.contains("testAccountNameAndQrPresentationLifetime") {
       app.launchArguments += ["--seal-presentation-preferences-e2e", "--seal-presentation-fresh"]
     }
-    if name.contains("testNativeProducerSigningProfiles") {
+    if isNativeProducerTest {
+      guard (Self.nativeCorpusDescriptor != nil) == name.contains("testNativeCorpusSigningProfiles") else {
+        throw NSError(domain: "NativeCorpusTestSelection", code: 1)
+      }
       let runId = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_NATIVE_PRODUCER_RUN_ID"])
       let nonce = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_NATIVE_PRODUCER_RUNTIME_NONCE"])
       guard nonce.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
@@ -169,6 +239,7 @@ final class AppFlowUITests: XCTestCase {
       app.launchEnvironment["SEAL_NATIVE_PRODUCER_RUNTIME_NONCE"] = nonce
       app.launchArguments += ["--seal-native-producer-profile", Self.nativeProducerProfiles[0]]
       try awaitNativeProducerHostVerification(runId)
+      nativeProducerLaunchAuthorized = true
     }
     if name.contains("testNetworkAdoptionFlow") {
       let network = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_ADOPTION_NETWORK"])
@@ -259,7 +330,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   override func record(_ issue: XCTIssue) {
-    if name.contains("testNativeProducerSigningProfiles"), let app {
+    if isNativeProducerTest, nativeProducerLaunchAuthorized, let app, app.state == .runningForeground {
       let screenshot = XCTAttachment(screenshot: app.screenshot())
       screenshot.name = "native-producer-failure.png"
       screenshot.lifetime = .keepAlways
@@ -329,6 +400,14 @@ final class AppFlowUITests: XCTestCase {
   }
 
   func testNativeProducerSigningProfiles() throws {
+    try runNativeProducerSigningProfiles()
+  }
+
+  func testNativeCorpusSigningProfiles() throws {
+    try runNativeProducerSigningProfiles()
+  }
+
+  private func runNativeProducerSigningProfiles() throws {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
     for (index, profile) in Self.nativeProducerProfiles.enumerated() {
@@ -484,6 +563,10 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func verifyNativeProducerReview(_ profile: String) {
+    if let expected = Self.nativeCorpusDescriptor?.cases.first(where: { $0.profile == profile }) {
+      verifyNativeCorpusReview(expected)
+      return
+    }
     if profile == "v5-owned-internal-sapling" {
       reveal("Within this account")
       reveal("No payment leaves this account.")
@@ -516,6 +599,50 @@ final class AppFlowUITests: XCTestCase {
     reveal("Signing with")
     reveal("Account 0 · Zcash testnet")
     recordDesignScreen("native-producer-\(profile)-review.png")
+  }
+
+  private func corpusZec(_ zats: Int64) -> String {
+    precondition(zats >= 0)
+    var fraction = String(format: "%08lld", zats % 100_000_000)
+    while fraction.last == "0" { fraction.removeLast() }
+    return "\(zats / 100_000_000)" + (fraction.isEmpty ? "" : ".\(fraction)") + " ZEC"
+  }
+
+  private func verifyNativeCorpusReview(_ expected: NativeCorpusCase) {
+    let review = expected.review
+    let payments = review.outputs.filter { $0.role != "owned_internal" }
+    let internalOutputs = review.outputs.filter { $0.role == "owned_internal" }
+    if payments.isEmpty {
+      reveal("Within this account")
+      reveal("No payment leaves this account.")
+    }
+    for payment in payments {
+      reveal(corpusZec(payment.amountZat))
+      reveal(payment.address)
+      let exact = app.descendants(matching: .any)
+        .matching(NSPredicate(format: "label == %@", payment.address)).allElementsBoundByIndex
+        .filter { $0.isHittable && !$0.frame.isEmpty }
+      XCTAssertEqual(exact.count, 1, "Missing exact corpus recipient address")
+      reveal("Output pool · \(payment.pool.capitalized)")
+      if payment.role == "owned_external_payment" { reveal("This address belongs to Account 0") }
+      reveal("Message")
+      reveal("None")
+    }
+    reveal("Tx fee")
+    reveal(corpusZec(review.feeZat))
+    if internalOutputs.isEmpty { reveal("No change returned") }
+    for (index, output) in internalOutputs.enumerated() {
+      let heading = internalOutputs.count == 1
+        ? (payments.isEmpty ? "Internal output" : "Change")
+        : "Internal output \(index + 1) of \(internalOutputs.count)"
+      verifyNativeProducerInternalOutput(heading: heading, pool: output.pool.capitalized,
+        amount: corpusZec(output.amountZat), address: output.address)
+    }
+    reveal("Total leaving Account 0")
+    reveal(corpusZec(review.externalDebitZat))
+    reveal("Signing with")
+    reveal("Account 0 · Zcash \(expected.network)")
+    recordDesignScreen("native-producer-\(expected.profile)-review.png")
   }
 
   private func verifyNativeProducerInternalOutput(

@@ -14,6 +14,32 @@ enum IOSNativeProducerE2E {
     case maximumNoChange = "maximum-no-change"
     case v5ExternalSapling = "v5-external-sapling"
     case v5OwnedInternalSapling = "v5-owned-internal-sapling"
+    case testnetMaximum = "testnet-maximum-no-change"
+    case testnetExternalSapling = "testnet-external-sapling"
+    case testnetInternalSapling = "testnet-internal-sapling-self"
+    case mainnetMaximum = "mainnet-maximum-no-change"
+    case mainnetOrdinary = "mainnet-ordinary"
+    case mainnetSelf = "mainnet-self-payment"
+    case mainnetExternalSapling = "mainnet-external-sapling"
+    case mainnetInternalSapling = "mainnet-internal-sapling-self"
+
+    var network: IOSVaultNetwork {
+      switch self {
+      case .maximumNoChange, .v5ExternalSapling, .v5OwnedInternalSapling,
+           .testnetMaximum, .testnetExternalSapling, .testnetInternalSapling: return .testnet
+      case .mainnetMaximum, .mainnetOrdinary, .mainnetSelf,
+           .mainnetExternalSapling, .mainnetInternalSapling: return .mainnet
+      }
+    }
+
+    var isRoundtrip: Bool {
+      switch self {
+      case .maximumNoChange, .v5ExternalSapling, .v5OwnedInternalSapling: return false
+      case .testnetMaximum, .testnetExternalSapling, .testnetInternalSapling,
+           .mainnetMaximum, .mainnetOrdinary, .mainnetSelf,
+           .mainnetExternalSapling, .mainnetInternalSapling: return true
+      }
+    }
   }
 
   struct Resource {
@@ -41,8 +67,9 @@ enum IOSNativeProducerE2E {
   }
 
   static func awaitRuntimeVerification(protectedReads: @escaping () -> Int, nativeCreations: @escaping () -> Int) {
-    precondition(Thread.isMainThread && current == nil && IOSVaultNetwork.selected == .testnet)
+    precondition(Thread.isMainThread && current == nil)
     guard let profile else { preconditionFailure("Missing native-producer profile") }
+    precondition(profile.network == IOSVaultNetwork.selected, "Fixture differs from the compiled native network")
     let context = Context(profile: profile, protectedReads: protectedReads, nativeCreations: nativeCreations)
     current = context
     context.awaitRuntimeVerification()
@@ -197,7 +224,16 @@ enum IOSNativeProducerE2E {
       let manifest = try! Data(contentsOf: manifestURL)
       expectedPairing = try! Data(contentsOf: pairingURL)
       let frames = try! Data(contentsOf: framesURL)
-      precondition(!manifest.isEmpty && expectedPairing.count == 481 && frames.count <= 96 * 1024)
+      let source = try! JSONSerialization.jsonObject(with: manifest) as! [String: Any]
+      let pairingRecord = profile.isRoundtrip
+        ? (source["files"] as? [String: Any])?["account"] as? [String: Any]
+        : source["account_pairing"] as? [String: Any]
+      precondition(source["fixture"] as? String == profile.rawValue
+        && source["network"] as? String == IOSVaultNetwork.selected.label
+        && source["synthetic_only"] as? Bool == true
+        && expectedPairing.count == pairingRecord?["bytes"] as? Int
+        && expectedPairing.count == (profile.network == .mainnet ? 477 : 481)
+        && frames.count <= 96 * 1024)
       let frameObject = try! JSONSerialization.jsonObject(with: frames) as! [String: Any]
       let fragments = frameObject["frames"] as! [String]
       precondition((1...128).contains(fragments.count))
@@ -488,7 +524,7 @@ enum IOSNativeProducerE2E {
       let value: [String: Any] = [
         "schema": IOSNativeProducerE2E.schema,
         "syntheticCustodyOnly": true,
-        "network": "testnet",
+        "network": IOSVaultNetwork.selected.label,
         "profile": profile.rawValue,
         "execution": execution,
         "fixture": fixture,

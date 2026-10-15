@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 output = Path(os.environ["TARGET_BUILD_DIR"]) / os.environ["UNLOCALIZED_RESOURCES_FOLDER_PATH"] / "seal-app-e2e"
@@ -18,6 +19,9 @@ if output.is_symlink():
 if output.exists():
     shutil.rmtree(output)
 if enabled:
+    corpus_mode = os.environ.get("SEAL_NATIVE_PRODUCER_CORPUS", "legacy")
+    if corpus_mode not in {"legacy", "native-roundtrip"}:
+        raise RuntimeError("Unknown native-producer fixture corpus")
     generated = Path(os.environ["DERIVED_FILE_DIR"]) / "seal-app-e2e-qr"
     subprocess.run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
                     "vault-request-qr-fixture", str(generated)], cwd=ROOT, check=True)
@@ -48,7 +52,8 @@ if enabled:
         ROOT / "crates/seal-mobile/test-fixtures/spend-v2-review.json",
         output / "shared-spend-v2-review.json",
     )
-    for profile in ("maximum-no-change", "v5-external-sapling", "v5-owned-internal-sapling"):
+    profiles = ("maximum-no-change", "v5-external-sapling", "v5-owned-internal-sapling") if corpus_mode == "legacy" else ()
+    for profile in profiles:
         generated_profile = generated / "native-producer" / profile
         subprocess.run(
             [
@@ -64,4 +69,35 @@ if enabled:
         shutil.copyfile(generated_profile / "frames.json", output_profile / "request-frames.json")
         shutil.copyfile(source_profile / "account-pairing.cbor", output_profile / "account-pairing.cbor")
         shutil.copyfile(source_profile / "manifest.json", output_profile / "manifest.json")
+    if corpus_mode == "native-roundtrip":
+        from ios_native_corpus import lane_descriptor, select_cases, verify_generated_request
+
+        network = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/read-signer-network.py"), "--require-explicit"],
+            cwd=ROOT, check=True, capture_output=True, text=True,
+        ).stdout.strip()
+        reviews = {}
+        for case in select_cases(network):
+            generated_case = generated / "native-corpus" / case.identifier
+            if generated_case.is_symlink():
+                raise RuntimeError("Native corpus generation path must not be a symlink")
+            if generated_case.exists():
+                shutil.rmtree(generated_case)
+            subprocess.run(
+                ["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+                 "native-corpus-request-qr-fixture", case.identifier, str(generated_case)],
+                cwd=ROOT, check=True,
+            )
+            reviews[case.identifier] = verify_generated_request(case, generated_case)
+            target = output / "native-producer" / case.identifier
+            target.mkdir(parents=True)
+            for source, destination in (
+                ("source-manifest.json", "manifest.json"),
+                ("manifest.json", "fixture-manifest.json"),
+                ("expected-review.json", "expected-review.json"),
+                ("account-pairing.cbor", "account-pairing.cbor"),
+                ("request-qr/frames.json", "request-frames.json"),
+            ):
+                shutil.copyfile(generated_case / source, target / destination)
+        (output / "native-producer-cases.json").write_bytes(lane_descriptor(network, reviews))
     print(json.dumps({"testFixtures": "public native-vault QR/review only", "isolatedSimulatorApp": True}))

@@ -238,27 +238,44 @@ def verify_generated_request(case: CorpusCase, directory: Path) -> dict:
             key: case.file_record("request")[key] for key in ("bytes", "sha256")}:
         raise RuntimeError("Generated native corpus inputs differ from the immutable source")
     review = case.verify_review(decode_json(review_bytes))
+    verify_request_metadata(case, decode_json(read_file(directory / "manifest.json", 16 * 1024)), review_bytes)
+    read_frames(directory / "pairing-qr", "AccountPairingEnvelopeV1", 256, 12)
+    read_frames(directory / "request-qr", "NativeCorpusSigningRequest", 250, 128)
+    return review
+
+
+def verify_request_metadata(case: CorpusCase, metadata: object, review_bytes: bytes) -> None:
     kind = "signing_request" if case.manifest["request_kind"] == 2 else "context_signing_request"
-    metadata = decode_json(read_file(directory / "manifest.json", 16 * 1024))
     expected = {
         "schema": "vizor.native-corpus-ui-fixture.v1", "case": case.identifier, "network": case.network,
         "source": {"producer_commit": PRODUCER_COMMIT, "corpus_index_sha256": INDEX_SHA256},
-        "pairing": commitment(pairing), "request": commitment(request), "expected_review": commitment(review_bytes),
-        "source_manifest": commitment(source), "request_message_kind": kind,
+        "pairing": {key: case.file_record("account")[key] for key in ("bytes", "sha256")},
+        "request": {key: case.file_record("request")[key] for key in ("bytes", "sha256")},
+        "expected_review": commitment(review_bytes), "source_manifest": commitment(case.manifest_bytes),
+        "request_message_kind": kind,
         "expected_response_message_kind": "signing_response" if kind == "signing_request" else "context_signing_response",
         "proof_or_finalization_verified": False,
     }
     if not same_json(metadata, expected):
         raise RuntimeError("Generated native corpus metadata changed")
-    read_frames(directory / "pairing-qr", "AccountPairingEnvelopeV1", 256, 12)
-    read_frames(directory / "request-qr", "NativeCorpusSigningRequest", 250, 128)
-    return review
 
 
 def read_frames(directory: Path, message: str, fragment_bytes: int, maximum: int) -> tuple[bytes, list[str]]:
     if directory.is_symlink() or not directory.is_dir():
         raise RuntimeError("Generated corpus QR directory is missing or unsafe")
     data = read_file(directory / "frames.json", 96 * 1024)
+    frames = decode_frames(data, message, fragment_bytes, maximum)
+    names = {"frames.json", "index.html", *(f"frame-{index:03}.{extension}"
+             for index in range(len(frames)) for extension in ("svg", "pgm"))}
+    entries = list(directory.iterdir())
+    if {path.name for path in entries} != names or any(path.is_symlink() or not path.is_file() for path in entries):
+        raise RuntimeError("Generated corpus QR inventory changed")
+    return data, frames
+
+
+def decode_frames(data: bytes, message: str, fragment_bytes: int, maximum: int) -> list[str]:
+    if not 0 < len(data) <= 96 * 1024:
+        raise RuntimeError("Corpus frame document exceeds its bound")
     value = decode_json(data)
     keys = {"synthetic", "message", "maxFragmentDataBytes", "cadenceMs", "quietZoneModules", "moduleScale", "frames"}
     if not isinstance(value, dict) or set(value) != keys or value.get("synthetic") is not True or \
@@ -272,12 +289,7 @@ def read_frames(directory: Path, message: str, fragment_bytes: int, maximum: int
             any(not isinstance(frame, str) or not frame.startswith("ur:bytes/") or
                 len(frame.encode("utf-8")) > 4096 for frame in frames) or len(set(frames)) != len(frames):
         raise RuntimeError("Generated corpus QR frames are invalid, repeated or unbounded")
-    names = {"frames.json", "index.html", *(f"frame-{index:03}.{extension}"
-             for index in range(len(frames)) for extension in ("svg", "pgm"))}
-    entries = list(directory.iterdir())
-    if {path.name for path in entries} != names or any(path.is_symlink() or not path.is_file() for path in entries):
-        raise RuntimeError("Generated corpus QR inventory changed")
-    return data, frames
+    return frames
 
 
 def lane_descriptor(network: str, reviews: dict[str, dict], root: Path = CORPUS_ROOT) -> bytes:
