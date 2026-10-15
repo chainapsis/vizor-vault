@@ -1077,9 +1077,14 @@ class RecoveryInstrumentation : Instrumentation() {
                 if (flutterNode(label) == null) clickFlutter("Next frame")
                 scrollFlutterToTop()
                 awaitFlutter(label)
+                val qrNode = checkNotNull(flutterNode(label))
+                check(qrNode.isVisibleToUser)
+                val qrBounds = android.graphics.Rect().also(qrNode::getBoundsInScreen)
+                check(!qrBounds.isEmpty)
                 Thread.sleep(150)
                 val screen = publicScreenshot(
                     qrPrefix = "ur:bytes/$index-2/",
+                    pureQrBounds = qrBounds,
                     diagnosticFrameOrdinal = index,
                 )
                 try {
@@ -1592,10 +1597,18 @@ class RecoveryInstrumentation : Instrumentation() {
         qrPrefix: String? = null,
         qrTextPredicate: ((String) -> Boolean)? = null,
         checkStatusContrast: Boolean = false,
+        pureQrBounds: android.graphics.Rect? = null,
         diagnosticFrameOrdinal: Int? = null,
     ): Bitmap {
         check(qrPrefix == null || qrTextPredicate == null)
         check(diagnosticFrameOrdinal == null || qrPrefix != null)
+        check(
+            pureQrBounds == null ||
+                appFlow && !multipleRecipient && !independentBatch &&
+                diagnosticFrameOrdinal in 1..2 &&
+                qrPrefix == "ur:bytes/$diagnosticFrameOrdinal-2/",
+        )
+        val qrCropBounds = pureQrBounds?.let { android.graphics.Rect(it) }
         var lastFailedImage: Bitmap? = null
         var lastDecodeSucceeded = false
         repeat(30) {
@@ -1610,19 +1623,29 @@ class RecoveryInstrumentation : Instrumentation() {
             var visible = true
             var decodeSucceeded = false
             if (qrPrefix != null || qrTextPredicate != null) {
-                val pixels = IntArray(image.width * image.height)
-                image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
-                visible = runCatching {
-                    val source = com.google.zxing.RGBLuminanceSource(image.width, image.height, pixels)
-                    val reader = com.google.zxing.qrcode.QRCodeReader()
-                    try {
-                        val decoded = reader.decode(com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(source)))
-                        decodeSucceeded = true
-                        decoded.text.length in 1..4096 &&
-                            (qrTextPredicate?.invoke(decoded.text) ?: decoded.text.startsWith(checkNotNull(qrPrefix)))
-                    } finally { reader.reset() }
-                }.getOrDefault(false)
-                pixels.fill(0)
+                if (qrCropBounds != null) {
+                    val (succeeded, matched) = decodePureQrCrop(
+                        image,
+                        qrCropBounds,
+                        checkNotNull(qrPrefix),
+                    )
+                    decodeSucceeded = succeeded
+                    visible = matched
+                } else {
+                    val pixels = IntArray(image.width * image.height)
+                    image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
+                    visible = runCatching {
+                        val source = com.google.zxing.RGBLuminanceSource(image.width, image.height, pixels)
+                        val reader = com.google.zxing.qrcode.QRCodeReader()
+                        try {
+                            val decoded = reader.decode(com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(source)))
+                            decodeSucceeded = true
+                            decoded.text.length in 1..4096 &&
+                                (qrTextPredicate?.invoke(decoded.text) ?: decoded.text.startsWith(checkNotNull(qrPrefix)))
+                        } finally { reader.reset() }
+                    }.getOrDefault(false)
+                    pixels.fill(0)
+                }
             }
             if (checkStatusContrast) {
                 var minimum = 255
@@ -1655,7 +1678,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 sendAccountQrFailureDiagnostic(
                     image = lastFailedImage,
                     frameOrdinal = diagnosticFrameOrdinal,
-                    decodeSucceeded = lastDecodeSucceeded,
+                    cropDecodeSucceeded = lastDecodeSucceeded,
                 )
             } finally {
                 lastFailedImage?.recycle()
@@ -1666,14 +1689,61 @@ class RecoveryInstrumentation : Instrumentation() {
         error("Public-fixture pixels did not reach the required visible state")
     }
 
+    private fun decodePureQrCrop(
+        image: Bitmap,
+        bounds: android.graphics.Rect,
+        qrPrefix: String,
+    ): Pair<Boolean, Boolean> {
+        check(
+            !bounds.isEmpty && bounds.left >= 0 && bounds.top >= 0 &&
+                bounds.right <= image.width && bounds.bottom <= image.height &&
+                bounds.width() in 1..4096 && bounds.height() in 1..4096,
+        )
+        val crop = Bitmap.createBitmap(
+            image,
+            bounds.left,
+            bounds.top,
+            bounds.width(),
+            bounds.height(),
+        )
+        val pixels = IntArray(crop.width * crop.height)
+        return try {
+            crop.getPixels(pixels, 0, crop.width, 0, 0, crop.width, crop.height)
+            runCatching {
+                val source = com.google.zxing.RGBLuminanceSource(crop.width, crop.height, pixels)
+                val reader = com.google.zxing.qrcode.QRCodeReader()
+                try {
+                    // This excluded lane knows the exact semantic QR rectangle
+                    // of a paused public fixture. PURE_BARCODE validates that
+                    // raster; it is not evidence about a CameraX frame.
+                    val decoded = reader.decode(
+                        com.google.zxing.BinaryBitmap(
+                            com.google.zxing.common.HybridBinarizer(source),
+                        ),
+                        mapOf(com.google.zxing.DecodeHintType.PURE_BARCODE to true),
+                    )
+                    true to (
+                        decoded.text.length in 1..4096 &&
+                            decoded.text.startsWith(qrPrefix)
+                    )
+                } finally {
+                    reader.reset()
+                }
+            }.getOrDefault(false to false)
+        } finally {
+            pixels.fill(0)
+            if (crop !== image) crop.recycle()
+        }
+    }
+
     private fun sendAccountQrFailureDiagnostic(
         image: Bitmap?,
         frameOrdinal: Int,
-        decodeSucceeded: Boolean,
+        cropDecodeSucceeded: Boolean,
     ) {
         check(frameOrdinal in 1..2)
         val diagnostic = JSONObject()
-            .put("success", decodeSucceeded)
+            .put("cropDecodeSuccess", cropDecodeSucceeded)
             .put("frameOrdinal", frameOrdinal)
             .toString()
         accountQrFailureDiagnostic = diagnostic
