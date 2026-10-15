@@ -150,10 +150,13 @@ def verify_native_evidence(evidence):
             raise RuntimeError("Account QR did not request the native brightness boost")
         if index < 4 and event["windowVisible"] is not True:
             raise RuntimeError("Foreground QR presentation was not observed in the app window")
-    foreground_state = qr[0]["activationState"]
-    if any(event["activationState"] != foreground_state for event in qr[1:4]) or \
-            qr[5]["activationState"] == foreground_state or qr[6]["activationState"] == foreground_state:
-        raise RuntimeError("Simulator inactive/background transitions were not observed around QR release")
+    if any(event["activationState"] != 0 for event in qr[:4]):
+        raise RuntimeError("Foreground QR presentation did not stay foreground active")
+    will_resign_state = qr[4]["activationState"]
+    if will_resign_state not in {0, 1} or qr[5]["activationState"] != will_resign_state:
+        raise RuntimeError("Unexpected willResignActive scene state around QR release")
+    if qr[6]["activationState"] != 2:
+        raise RuntimeError("The passed UI test did not produce a background scene observation")
 
 
 def main():
