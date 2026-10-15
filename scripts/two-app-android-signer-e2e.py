@@ -906,6 +906,241 @@ class Run:
         self.save()
 
 
+class SharedSpendRun:
+    """Build and run the isolated Android shared-spend instrumentation lane."""
+
+    def __init__(self, args):
+        self.namespace = secrets.token_hex(8)
+        self.output = (args.output or (
+            ROOT / "artifacts/android-shared-spend-e2e" / ("run-" + self.namespace)
+        )).absolute()
+        self.output.mkdir(parents=True, exist_ok=False)
+        self.resources = read_json(args.resources)
+        if self.resources.get("owner") != OWNER:
+            raise RuntimeError("Test resources belong to another task")
+        android = self.resources["android_emulator"]
+        self.serial = f"emulator-{android['port']}"
+        inspection = runpy.run_path(str(ROOT / "scripts/inspect-android-artifact.py"))
+        self.android_sdk, _, self.aapt, _ = inspection["find_build_tools"]()
+        self.adb = self.android_sdk / "platform-tools/adb"
+        self.adb_target = [self.adb, "-s", self.serial]
+        self.environment = dict(
+            os.environ,
+            RUSTUP_TOOLCHAIN="1.95.0",
+            CARGO_NET_OFFLINE="true",
+            CARGO_TARGET_DIR=str(ROOT / "target"),
+        )
+        self.report = {
+            "schema": "seal.android-shared-spend-run.v1",
+            "status": "incomplete",
+            "syntheticOnly": ["vault custody", "authentication", "decoded camera frames"],
+            "emulator": self.serial,
+            "commands": [],
+        }
+
+    def save(self):
+        temporary = self.output / "report.pending.json"
+        temporary.write_text(json.dumps(self.report, indent=2) + "\n")
+        temporary.replace(self.output / "report.json")
+
+    def run(self, name, command, cwd=ROOT, timeout=900, capture=False):
+        print(name, flush=True)
+        result = subprocess.run(
+            [str(item) for item in command], cwd=cwd, env=self.environment,
+            capture_output=True, text=True, timeout=timeout,
+        )
+        log = self.output / (name + ".log")
+        log.write_text(result.stdout + result.stderr)
+        self.report["commands"].append({
+            "name": name, "exitCode": result.returncode, "logSha256": digest(log),
+        })
+        self.save()
+        if result.returncode:
+            raise RuntimeError(f"{name} failed; see its local log")
+        return result.stdout if capture else ""
+
+    @staticmethod
+    def source_identity():
+        paths = []
+        for name in (
+            "app/android/app/src/main", "app/android/app/src/e2e",
+            "app/android/app/src/nativeE2eTest", "app/lib", "crates",
+        ):
+            paths.extend(path for path in (ROOT / name).rglob("*") if path.is_file())
+        paths.extend(ROOT / name for name in (
+            "Cargo.toml", "Cargo.lock", "app/pubspec.yaml", "app/pubspec.lock",
+            "app/android/app/build.gradle.kts", "fixtures/native-vault/request.cbor",
+            "fixtures/native-vault/request-frames.json",
+            "scripts/two-app-android-signer-e2e.py",
+        ))
+        return {str(path.relative_to(ROOT)): digest(path) for path in sorted(set(paths))}
+
+    @staticmethod
+    def hex_bytes(value, name, maximum):
+        if not isinstance(value, str) or len(value) % 2 or len(value) > maximum * 2:
+            raise RuntimeError(f"Invalid {name} hex evidence")
+        try:
+            data = bytes.fromhex(value)
+        except ValueError as error:
+            raise RuntimeError(f"Invalid {name} hex evidence") from error
+        if not data:
+            raise RuntimeError(f"Empty {name} evidence")
+        return data
+
+    @staticmethod
+    def verify_evidence(evidence, expected_review):
+        required = {
+            "schema", "syntheticOnly", "captures", "cameraStops",
+            "authenticationEvents", "protectedReads", "reviewPacketHex",
+            "responseHex", "responseMatrices", "assistiveApproval",
+        }
+        if (not isinstance(evidence, dict) or set(evidence) != required or
+                evidence["schema"] != "seal.android-shared-spend-e2e.v1" or
+                evidence["syntheticOnly"] is not True):
+            raise RuntimeError("Invalid focused Android shared-spend evidence")
+        if evidence["protectedReads"] != 4 or evidence["assistiveApproval"] is not True:
+            raise RuntimeError("Fresh protected reads or assistive approval are missing")
+        captures = evidence["captures"]
+        if not isinstance(captures, list) or len(captures) != 3:
+            raise RuntimeError("Expected denial, background, and successful captures")
+        handles = []
+        for capture in captures:
+            if set(capture) != {"handle", "responses"}:
+                raise RuntimeError("Invalid shared-spend capture envelope")
+            handle, responses = capture["handle"], capture["responses"]
+            if (not isinstance(handle, str) or not re.fullmatch(r"[0-9a-f]{64}", handle) or
+                    not isinstance(responses, list) or len(responses) != 6 or
+                    responses[-1].get("status") != "sharedSpendAccepted" or
+                    responses[-1].get("handle") != handle):
+                raise RuntimeError("Shared-spend capture did not consume six frozen frames")
+            handles.append(handle)
+        if len(set(handles)) != 3:
+            raise RuntimeError("Shared-spend owners reused a native handle")
+        stops = evidence["cameraStops"]
+        if (not isinstance(stops, list) or len(stops) != 3 or
+                [item.get("handle") for item in stops] != handles or any(
+                    set(item) != {"handle", "wasRunning", "confirmed"} or
+                    item["wasRunning"] is not True or item["confirmed"] is not True
+                    for item in stops)):
+            raise RuntimeError("Camera stop was not acknowledged before native scan-ready")
+        expected_auth = [
+            {"sequence": 1, "event": "presented"},
+            {"sequence": 1, "event": "resolved", "source": "deny"},
+            {"sequence": 2, "event": "presented"},
+            {"sequence": 2, "event": "resolved", "source": "background"},
+            {"sequence": 2, "event": "lateIgnored", "source": "delayedAllow"},
+            {"sequence": 3, "event": "presented"},
+            {"sequence": 3, "event": "resolved", "source": "allow"},
+            {"sequence": 4, "event": "presented"},
+            {"sequence": 4, "event": "resolved", "source": "allow"},
+        ]
+        if evidence["authenticationEvents"] != expected_auth:
+            raise RuntimeError("Authentication denial/background/late-result ordering changed")
+        packet = SharedSpendRun.hex_bytes(evidence["reviewPacketHex"], "review packet", 132 * 1024)
+        if len(packet) <= 224:
+            raise RuntimeError("Shared-spend review packet lacks its seven-field binding")
+        try:
+            review = json.loads(packet[224:])
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise RuntimeError("Shared-spend review packet is not canonical JSON evidence") from error
+        if review != expected_review:
+            raise RuntimeError("Native schema-2 review differs from the frozen fixture")
+        binding = [packet[index:index + 32].hex() for index in range(0, 224, 32)]
+        expected_binding = [handles[2]] + [expected_review[name] for name in (
+            "request_id", "request_digest", "account_commitment", "review_hash",
+            "effect_hash", "shielded_sighash",
+        )]
+        if binding != expected_binding:
+            raise RuntimeError("Native binding identities differ from the schema-2 review")
+        matrices = evidence["responseMatrices"]
+        if (not isinstance(matrices, dict) or set(matrices) != {"version", "frames"} or
+                matrices["version"] != 1 or not isinstance(matrices["frames"], list) or
+                not 1 <= len(matrices["frames"]) <= 12):
+            raise RuntimeError("Invalid native response matrix evidence")
+        return SharedSpendRun.hex_bytes(evidence["responseHex"], "response", 1536), matrices
+
+    def execute(self):
+        source = self.source_identity()
+        head = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True,
+        ).strip()
+        state = self.run("adb-state", self.adb_target + ["get-state"], capture=True).strip()
+        if state != "device":
+            raise RuntimeError("Owned Android emulator is unavailable")
+        fixture = self.output / "shared-fixture"
+        self.run("generate-shared-fixture", [
+            "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+            "vault-shared-fixture", fixture,
+        ], timeout=180)
+        expected_review = json.loads((fixture / "review.json").read_text())
+        self.run("build-shared-spend-app", [
+            "./gradlew", ":app:assembleE2e", ":app:assembleE2eAndroidTest",
+            "-PsealNativeE2e=true",
+        ], cwd=ROOT / "app/android")
+        app_apk = ROOT / "app/build/app/outputs/apk/e2e/app-e2e.apk"
+        test_apk = ROOT / "app/build/app/outputs/apk/androidTest/e2e/app-e2e-androidTest.apk"
+        if not app_apk.is_file() or not test_apk.is_file():
+            raise RuntimeError("Focused Android E2E APKs were not produced")
+        subprocess.run([str(item) for item in self.adb_target + ["uninstall", SIGNER_PACKAGE]],
+                       capture_output=True, timeout=60)
+        subprocess.run([str(item) for item in self.adb_target + ["uninstall", SIGNER_TEST_PACKAGE]],
+                       capture_output=True, timeout=60)
+        self.run("install-shared-spend-app", self.adb_target + ["install", str(app_apk)])
+        self.run("install-shared-spend-test", self.adb_target + ["install", str(test_apk)])
+        self.run("grant-camera", self.adb_target + [
+            "shell", "pm", "grant", SIGNER_PACKAGE, "android.permission.CAMERA",
+        ])
+        output = self.run("run-shared-spend-instrumentation", self.adb_target + [
+            "shell", "am", "instrument", "-w", "-r", "-e", "lane", "shared-spend",
+            SIGNER_INSTRUMENTATION,
+        ], timeout=900, capture=True)
+        matches = re.findall(r"^INSTRUMENTATION_RESULT: sharedSpendEvidence=(\{.*\})$", output, re.MULTILINE)
+        if len(matches) != 1 or re.search(r"^INSTRUMENTATION_CODE: -1\s*$", output, re.MULTILINE) is None:
+            raise RuntimeError("Focused instrumentation did not return one passing evidence object")
+        evidence = json.loads(matches[0])
+        response, matrices = self.verify_evidence(evidence, expected_review)
+        evidence_path = self.output / "native-evidence.json"
+        evidence_path.write_text(json.dumps(evidence, indent=2) + "\n")
+        response_path = self.output / "shared-spend-response.cbor"
+        response_path.write_bytes(response)
+        matrices_path = self.output / "decoded-frames.json"
+        matrices_path.write_text(json.dumps(matrices, sort_keys=True) + "\n")
+        self.run("verify-shared-response", [
+            "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+            "verify-vault-shared-response", response_path,
+        ], timeout=180)
+        qr = self.output / "response-qr"
+        self.run("generate-shared-response-qr", [
+            "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+            "shared-response-qr-fixture", response_path, qr,
+        ], timeout=180)
+        if json.loads((qr / "expected-matrices.json").read_text()) != matrices:
+            raise RuntimeError("Displayed Android QR matrices differ from the canonical response")
+        self.run("verify-shared-response-frames", [
+            "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+            "verify-shared-response-frames", matrices_path, response_path,
+        ], timeout=180)
+        if self.source_identity() != source or subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() != head:
+            raise RuntimeError("Source identity changed during the focused Android run")
+        self.report.update(
+            status="pass", head=head, sourceHashes=source,
+            appSha256=digest(app_apk), testApkSha256=digest(test_apk),
+            evidenceSha256=digest(evidence_path), responseSha256=digest(response_path),
+            verified=[
+                "three native owners cover denial, background cancellation, and success",
+                "camera stop acknowledgement precedes every review authentication",
+                "schema-2 review and seven identities equal the frozen public fixture",
+                "assistive activation performs a fresh protected finish read",
+                "canonical response bytes and all QR matrices pass host verification",
+            ],
+        )
+        self.save()
+
+    def close(self):
+        self.save()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -915,8 +1150,9 @@ def main():
     )
     parser.add_argument("--resources", type=Path, default=DEFAULT_RESOURCES)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--shared-spend-harness", action="store_true")
     args = parser.parse_args()
-    active = Run(args)
+    active = SharedSpendRun(args) if args.shared_spend_harness else Run(args)
     try:
         active.execute()
     except Exception as error:
