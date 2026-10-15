@@ -23,14 +23,22 @@ internal class SyntheticVaultKeys : VaultKeys {
     var observed = observation()
     var cleanupFails = false
     var cleanupNoop = false
+    var exactForm: AndroidVaultStorageForm? = null
+    var ambiguous = false
 
     override fun contains() = current != null
+    override fun containsExactly(form: AndroidVaultStorageForm) =
+        current != null && !ambiguous && (exactForm == null || exactForm == form)
     override fun generate(profile: AndroidVaultProfile): VaultWrappingKey {
         check(current == null)
         return VaultWrappingKey(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey(), observed)
             .also { current = it }
     }
     override fun load() = current ?: throw VaultFailure(VaultFailureCode.MISSING)
+    override fun load(form: AndroidVaultStorageForm): VaultWrappingKey {
+        if (!containsExactly(form)) throw VaultFailure(VaultFailureCode.CORRUPT)
+        return load()
+    }
     override fun deleteCreated(key: VaultWrappingKey) {
         if (cleanupFails) throw java.io.IOException()
         if (cleanupNoop) return
@@ -45,18 +53,29 @@ internal class SyntheticVaultKeys : VaultKeys {
     }
 }
 
-internal class SyntheticVaultExpectations(var profile: AndroidVaultProfile? = null) : VaultExpectations {
+internal class SyntheticVaultExpectations(
+    initialProfile: AndroidVaultProfile? = null,
+    val network: VaultNetwork = VaultNetwork.TESTNET,
+) : VaultExpectations {
+    var form: AndroidVaultStorageForm? = initialProfile?.let { AndroidVaultStorageForm.bound(it, network) }
+    var profile: AndroidVaultProfile?
+        get() = form?.profile
+        set(value) { form = value?.let { AndroidVaultStorageForm.bound(it, network) } }
     var readFailure: VaultFailureCode? = null
     var commitFailure = false
     var failAfterWrite = false
     override fun read(): AndroidVaultProfile? {
         readFailure?.let { throw VaultFailure(it) }
-        return profile
+        return form?.requireBoundTo(network)
+    }
+    override fun readForm(): AndroidVaultStorageForm? {
+        readFailure?.let { throw VaultFailure(it) }
+        return form
     }
     override fun commitNew(profile: AndroidVaultProfile) {
         if (commitFailure) throw VaultFailure(VaultFailureCode.STORAGE)
         if (this.profile != null) throw VaultFailure(VaultFailureCode.STORAGE)
-        this.profile = profile
+        form = AndroidVaultStorageForm.bound(profile, network)
         if (failAfterWrite) throw VaultFailure(VaultFailureCode.STORAGE)
     }
 }
@@ -188,6 +207,28 @@ class VaultStoreTest {
 
     private fun fixture() = Fixture(temporary.newFolder().toPath())
 
+    private class FixedVaultBlobs(var record: ByteArray) : VaultBlobs {
+        override fun contains() = true
+        override fun read() = record.copyOf()
+        override fun commitNew(record: ByteArray) { error("Phrase compatibility never writes storage") }
+    }
+
+    private fun encryptedRecord(
+        form: AndroidVaultStorageForm,
+        key: javax.crypto.SecretKey,
+        payload: ByteArray,
+    ): ByteArray {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        cipher.updateAAD(VaultEnvelope.aad(form))
+        val encrypted = cipher.doFinal(payload)
+        return try {
+            VaultEnvelope.encrypted(form.profile, cipher.iv, encrypted).use { envelope ->
+                envelope.encode().also { it[9] = form.version.toByte() }
+            }
+        } finally { encrypted.fill(0) }
+    }
+
     @Test fun onlyCentralProtectedRecordValidationCanClassifyCustodyCorruption() {
         for (status in listOf(1, 9)) {
             val f = fixture()
@@ -246,6 +287,62 @@ class VaultStoreTest {
         }
     }
 
+    @Test fun phraseReadsExactLegacyAndForeignBoundFormsWithoutMigration() {
+        val forms = listOf(
+            AndroidVaultStorageForm.legacy(AndroidVaultProfile.STRONGBOX),
+            AndroidVaultStorageForm.bound(AndroidVaultProfile.STRONGBOX, VaultNetwork.MAINNET),
+        )
+        for (form in forms) {
+            val keys = SyntheticVaultKeys()
+            val key = keys.generate(form.profile).key
+            keys.exactForm = form
+            val native = SyntheticVaultNative()
+            val record = encryptedRecord(form, key, native.expected)
+            val blobs = FixedVaultBlobs(record.copyOf())
+            val expectations = SyntheticVaultExpectations().apply { this.form = form }
+            val store = AndroidVaultStore(keys, blobs, native, expectations,
+                AndroidVaultStorageGate().reserveOwner(), VaultNetwork.TESTNET)
+            val lifetime = AndroidVaultLifetime().also { it.resume() }
+            val ticket = lifetime.reserve()
+
+            store.preparePhraseReveal(ByteArray(32) { 7 }).use { read ->
+                read.finish(read.cipher, lifetime, ticket).fill(0)
+            }
+            assertEquals(1, native.phraseReveals)
+            assertEquals(0, native.networkChecks)
+            assertArrayEquals(record, blobs.record)
+            assertEquals(form, expectations.form)
+            fails(VaultFailureCode.NETWORK_MISMATCH) { store.prepareAccountExport() }
+            assertEquals(0, native.exports)
+            blobs.record.fill(0)
+            record.fill(0)
+        }
+    }
+
+    @Test fun phraseRejectsAmbiguousAliasesAndFormChangesBeforeNativeUse() {
+        val form = AndroidVaultStorageForm.legacy(AndroidVaultProfile.STRONGBOX)
+        val keys = SyntheticVaultKeys()
+        val key = keys.generate(form.profile).key
+        keys.exactForm = form
+        val native = SyntheticVaultNative()
+        val record = encryptedRecord(form, key, native.expected)
+        val expectations = SyntheticVaultExpectations().apply { this.form = form }
+        val store = AndroidVaultStore(keys, FixedVaultBlobs(record), native, expectations,
+            AndroidVaultStorageGate().reserveOwner(), VaultNetwork.TESTNET)
+        val lifetime = AndroidVaultLifetime().also { it.resume() }
+        val ticket = lifetime.reserve()
+
+        keys.ambiguous = true
+        fails(VaultFailureCode.CUSTODY_CORRUPT) { store.preparePhraseReveal(ByteArray(32) { 7 }) }
+        keys.ambiguous = false
+        store.preparePhraseReveal(ByteArray(32) { 7 }).use { read ->
+            expectations.form = AndroidVaultStorageForm.bound(form.profile, VaultNetwork.MAINNET)
+            fails(VaultFailureCode.CUSTODY_CORRUPT) { read.finish(read.cipher, lifetime, ticket) }
+        }
+        assertEquals(0, native.phraseReveals)
+        record.fill(0)
+    }
+
     @Test fun nativeMismatchStatusFromAConsumerIsTypedAndNeverCustodyCorrupt() {
         for (status in listOf(11, 12)) {
             val f = fixture()
@@ -292,7 +389,7 @@ class VaultStoreTest {
         val path = temporary.newFolder().toPath()
         val keys = SyntheticVaultKeys()
         val blobs = jvmVaultBlobs(path)
-        val expectations = SyntheticVaultExpectations()
+        val expectations = SyntheticVaultExpectations(network = VaultNetwork.MAINNET)
         val lifetime = AndroidVaultLifetime().also { it.resume() }
         val ticket = lifetime.reserve()
         val mainnet = AndroidVaultStore(keys, blobs, SyntheticVaultNative(), expectations, AndroidVaultStorageGate().reserveOwner(), VaultNetwork.MAINNET)

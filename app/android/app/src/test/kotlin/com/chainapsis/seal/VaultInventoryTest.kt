@@ -83,7 +83,7 @@ class VaultInventoryTest {
         }
         for (key in listOf(null, publicKey, javax.crypto.spec.SecretKeySpec(ByteArray(32), "HmacSHA256"))) {
             val keys = object : VaultKeys by present {
-                override fun observationForInventory(): VaultKeyObservation {
+                override fun observationForInventory(form: AndroidVaultStorageForm): VaultKeyObservation {
                     requireInventoryKey(key)
                     error("Wrong key cannot produce an observation")
                 }
@@ -92,7 +92,7 @@ class VaultInventoryTest {
                 inspectVaultInventory(keys, expected, { true }, { AndroidVaultProfile.STRONGBOX }).state)
         }
         val unavailable = object : VaultKeys by present {
-            override fun observationForInventory(): VaultKeyObservation = throw java.io.IOException()
+            override fun observationForInventory(form: AndroidVaultStorageForm): VaultKeyObservation = throw java.io.IOException()
         }
         assertEquals(VaultInventoryState.UNAVAILABLE,
             inspectVaultInventory(unavailable, expected, { true }, { AndroidVaultProfile.STRONGBOX }).state)

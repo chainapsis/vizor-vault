@@ -12,12 +12,17 @@ import UIKit
 private final class SyntheticVaultKeychain: IOSVaultKeychain {
   private let lock = NSLock()
   private var record: Data?
+  private var recordIdentity: String?
   private(set) var additionMetadata: [[String: Any]] = []
   private(set) var contexts: [LAContext] = []
   private(set) var creationPolicies: [(noninteractive: Bool, reuse: TimeInterval)] = []
   private(set) var readPolicies: [(reuse: TimeInterval, reason: String)] = []
   var copyFailure: OSStatus?
   var onCopy: (() -> Void)?
+
+  private func identity(_ values: [String: Any]) -> String {
+    "\(values[kSecAttrService as String] as! String)|\(values[kSecAttrAccount as String] as! String)"
+  }
 
   func add(_ query: CFDictionary) -> OSStatus {
     lock.lock()
@@ -33,6 +38,7 @@ private final class SyntheticVaultKeychain: IOSVaultKeychain {
     guard record == nil else { return errSecDuplicateItem }
     let data = value as! CFData
     record = Data(bytes: CFDataGetBytePtr(data)!, count: CFDataGetLength(data))
+    recordIdentity = identity(metadata)
     return errSecSuccess
   }
 
@@ -45,9 +51,11 @@ private final class SyntheticVaultKeychain: IOSVaultKeychain {
                          context.localizedReason))
     let failure = copyFailure
     let snapshot = record
+    let matches = recordIdentity == identity(values)
     let hook = onCopy
     lock.unlock()
     hook?()
+    if !matches { return (errSecItemNotFound, nil) }
     if let failure { return (failure, nil) }
     return snapshot.map { (errSecSuccess, $0 as CFData) } ?? (errSecItemNotFound, nil)
   }
@@ -60,8 +68,10 @@ private final class SyntheticVaultKeychain: IOSVaultKeychain {
 
   func delete(_ query: CFDictionary) -> OSStatus {
     lock.lock(); defer { lock.unlock() }
-    guard record != nil else { return errSecItemNotFound }
+    let values = query as! [String: Any]
+    guard record != nil, recordIdentity == identity(values) else { return errSecItemNotFound }
     record = nil
+    recordIdentity = nil
     return errSecSuccess
   }
 }
@@ -157,6 +167,13 @@ private final class InventoryKeychain: IOSVaultKeychain {
     XCTAssertEqual(context.touchIDAuthenticationAllowableReuseDuration, 0)
     contexts.append(context)
     onCopy?()
+    guard status == errSecSuccess else { return (status, nil) }
+    let selected = NetworkVaultKeychain.key(.bound(.selected))
+    let requested = "\(query[kSecAttrService as String] as! String)|\(query[kSecAttrAccount as String] as! String)"
+    let represented: String? = (result as? [String: Any]).map {
+      "\($0[kSecAttrService as String] as! String)|\($0[kSecAttrAccount as String] as! String)"
+    }
+    guard requested == (represented ?? selected) else { return (errSecItemNotFound, nil) }
     return (status, result)
   }
 }
@@ -2310,7 +2327,7 @@ final class VaultTests: XCTestCase {
     let invalid = IOSVaultInventory.observe(keychain: keychain, expectations: expectations)
     XCTAssertEqual(invalid.state, .inconsistent)
     XCTAssertEqual(invalid.issue, .attributesInvalid)
-    XCTAssertEqual(keychain.copies, 16)
+    XCTAssertEqual(keychain.copies, 67)
     for context in keychain.contexts {
       var error: NSError?
       XCTAssertFalse(context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error))
@@ -2324,7 +2341,7 @@ final class VaultTests: XCTestCase {
     for (status, expected, issue) in [
       (errSecItemNotFound, IOSVaultInventory.empty, nil as IOSVaultInspectionIssue?),
       (errSecDecode, .corrupt, .keychainCorrupt),
-      (errSecInteractionNotAllowed, .unavailable, .interactionRequired),
+      (errSecInteractionNotAllowed, .inconsistent, .markerMissing),
       (errSecNotAvailable, .unavailable, .keychainUnavailable),
       (errSecAuthFailed, .unavailable, .keychainFailure),
       (errSecMissingEntitlement, .unavailable, .keychainFailure),
@@ -2336,8 +2353,8 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(observed.state, expected)
       XCTAssertEqual(observed.issue, issue)
     }
-    // An empty result also proves the legacy identity is absent.
-    XCTAssertEqual(keychain.copies, 9)
+    // An empty result proves all three fixed identities are absent.
+    XCTAssertEqual(keychain.copies, 12)
     XCTAssertEqual(Set(IOSVaultInventory.empty.wire.keys), ["version", "state"])
   }
 
@@ -2362,7 +2379,7 @@ final class VaultTests: XCTestCase {
       }
     }
     wait(for: [finished], timeout: 8)
-    XCTAssertEqual(keychain.copies, 1)
+    XCTAssertEqual(keychain.copies, 4)
     for context in keychain.contexts {
       var error: NSError?
       XCTAssertFalse(context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error))
@@ -2396,7 +2413,7 @@ final class VaultTests: XCTestCase {
     wait(for: [inspected], timeout: 8)
     onMain { XCTAssertFalse(delivered); coordinator.didBecomeActive() }
     wait(for: [finished], timeout: 8)
-    XCTAssertEqual(keychain.copies, 1)
+    XCTAssertEqual(keychain.copies, 4)
   }
 
   func testBackgroundDuringInventoryAuthenticationDiscardsLateHealthyAttributesAndDrains() {
@@ -2428,7 +2445,7 @@ final class VaultTests: XCTestCase {
       }
     }
     wait(for: [finished], timeout: 8)
-    XCTAssertEqual(keychain.copies, 1)
+    XCTAssertEqual(keychain.copies, 4)
   }
 
   func testDeniedOrAlteredAuthenticatedInventoryNeverCreatesLockedAuthority() {
@@ -4848,6 +4865,39 @@ extension VaultTests {
     XCTAssertEqual(h.keychain.data(.bound(.mainnet)), NetworkAdoptionFixture.adoptedRecord)
   }
 
+  func testMarkerlessOppositeNetworkItemNeverLooksEmptyOrAllowsCreation() throws {
+    for (network, orphan) in [(IOSVaultNetwork.mainnet, IOSVaultNetwork.testnet),
+                              (.testnet, .mainnet)] {
+      let h = try AdoptionHarness(network: network, legacy: false)
+      defer { h.cleanup() }
+      h.keychain.seed(.bound(orphan), NetworkAdoptionFixture.legacyRecord)
+      let observed = h.inventory()
+      XCTAssertEqual(observed.state, .inconsistent)
+      XCTAssertEqual(observed.issue, .markerMissing)
+      let coordinator = h.coordinator()
+      onMain { coordinator.didBecomeActive() }
+      create(coordinator, expected: .alreadyExists)
+      XCTAssertEqual(h.keychain.identities, [NetworkVaultKeychain.key(.bound(orphan))])
+      XCTAssertFalse(FileManager.default.fileExists(atPath: h.directory.appendingPathComponent("vault.expected").path))
+    }
+  }
+
+  func testSelectedMarkerWithForeignResidueIsInconsistentAndCannotBeRead() throws {
+    let h = try AdoptionHarness(network: .mainnet, legacy: false)
+    defer { h.cleanup() }
+    try h.marker.commitNew()
+    h.keychain.seed(.bound(.mainnet), NetworkAdoptionFixture.adoptedRecord)
+    h.keychain.seed(.bound(.testnet), NetworkAdoptionFixture.legacyRecord)
+    let observed = h.inventory()
+    XCTAssertEqual(observed.state, .inconsistent)
+    XCTAssertEqual(observed.issue, .unexpectedIdentity)
+    let coordinator = h.coordinator()
+    onMain { coordinator.didBecomeActive() }
+    XCTAssertNil(export(coordinator, expected: .custodyCorrupt))
+    XCTAssertNil(revealPhrase(coordinator, expected: .custodyCorrupt))
+    XCTAssertTrue(h.keychain.reads.isEmpty)
+  }
+
   func testLegacyRecordBlocksNormalUseBeforeAuthenticationButPhraseStaysNeutral() throws {
     let h = try AdoptionHarness()
     defer { h.cleanup() }
@@ -4862,6 +4912,63 @@ extension VaultTests {
     XCTAssertEqual(h.keychain.reads.map(\.identity), [NetworkVaultKeychain.key(.legacy)])
     try h.requireLegacyPreserved()
     XCTAssertEqual(h.sessions.begins, 0)
+  }
+
+  func testPhraseUsesExactLegacyOrForeignBoundIdentityWithoutRebinding() throws {
+    do {
+      let h = try AdoptionHarness(network: .testnet)
+      defer { h.cleanup() }
+      let coordinator = h.coordinator()
+      onMain { coordinator.didBecomeActive() }
+      XCTAssertNil(export(coordinator, expected: .networkMismatch))
+      let words = try XCTUnwrap(revealPhrase(coordinator))
+      for position in 0..<24 { XCTAssertEqual(words.wordIndex(at: position), position == 23 ? 102 : 0) }
+      closePhrase(coordinator)
+      XCTAssertEqual(h.keychain.reads.map(\.identity), [NetworkVaultKeychain.key(.legacy)])
+      XCTAssertEqual(try h.markerBytes(), IOSVaultExpectationCodec.legacy)
+      XCTAssertEqual(h.keychain.identities, [NetworkVaultKeychain.key(.legacy)])
+    }
+    do {
+      let h = try AdoptionHarness(network: .testnet, legacy: false)
+      defer { h.cleanup() }
+      try NetworkAdoptionFixture.writeMarker(IOSVaultExpectationCodec.encode(.mainnet),
+                                             in: h.directory, protection: h.protection)
+      h.keychain.seed(.bound(.mainnet), NetworkAdoptionFixture.adoptedRecord)
+      let coordinator = h.coordinator()
+      onMain { coordinator.didBecomeActive() }
+      XCTAssertNil(export(coordinator, expected: .networkMismatch))
+      XCTAssertNotNil(revealPhrase(coordinator))
+      closePhrase(coordinator)
+      XCTAssertEqual(h.keychain.reads.map(\.identity), [NetworkVaultKeychain.key(.bound(.mainnet))])
+      XCTAssertEqual(try h.markerBytes(), IOSVaultExpectationCodec.encode(.mainnet))
+      XCTAssertEqual(h.keychain.identities, [NetworkVaultKeychain.key(.bound(.mainnet))])
+    }
+  }
+
+  func testPhraseRejectsMultipleIdentitiesAndPostAuthenticationIdentityDrift() throws {
+    do {
+      let h = try AdoptionHarness()
+      defer { h.cleanup() }
+      h.keychain.seed(.bound(.mainnet), NetworkAdoptionFixture.adoptedRecord)
+      let coordinator = h.coordinator()
+      onMain { coordinator.didBecomeActive() }
+      XCTAssertNil(revealPhrase(coordinator, expected: .custodyCorrupt))
+      XCTAssertTrue(h.keychain.reads.isEmpty)
+    }
+    do {
+      let h = try AdoptionHarness(network: .testnet, legacy: false)
+      defer { h.cleanup() }
+      try NetworkAdoptionFixture.writeMarker(IOSVaultExpectationCodec.encode(.mainnet),
+                                             in: h.directory, protection: h.protection)
+      h.keychain.seed(.bound(.mainnet), NetworkAdoptionFixture.adoptedRecord)
+      h.keychain.onRead = { _ in
+        h.keychain.seed(.bound(.testnet), NetworkAdoptionFixture.legacyRecord)
+      }
+      let coordinator = h.coordinator()
+      onMain { coordinator.didBecomeActive() }
+      XCTAssertNil(revealPhrase(coordinator, expected: .custodyCorrupt))
+      XCTAssertEqual(h.keychain.reads.count, 1)
+    }
   }
 
   func testValidRecordForAnotherNetworkAtTheBoundIdentityIsTypedNotCorrupt() throws {
@@ -5029,12 +5136,16 @@ extension VaultTests {
     XCTAssertEqual(h.inventory().state, .locked)
   }
 
-  func testInterruptedStagingIsReplacedAfterAFreshValidatedLegacyRead() throws {
+  func testInterruptedStagingIsPreservedAndMustMatchAFreshValidatedLegacyRead() throws {
     let h = try AdoptionHarness()
     defer { h.cleanup() }
     h.keychain.seed(.bound(.mainnet), Data(repeating: 9, count: 80))
     let coordinator = h.coordinator()
     onMain { coordinator.didBecomeActive() }
+    adopt(coordinator, expected: .storage)
+    XCTAssertEqual(h.keychain.data(.bound(.mainnet)), Data(repeating: 9, count: 80))
+    XCTAssertEqual(try h.markerBytes(), IOSVaultExpectationCodec.legacy)
+    h.keychain.seed(.bound(.mainnet), NetworkAdoptionFixture.adoptedRecord)
     XCTAssertTrue(adopt(coordinator))
     XCTAssertEqual(h.keychain.data(.bound(.mainnet)), NetworkAdoptionFixture.adoptedRecord)
     XCTAssertEqual(h.inventory().state, .locked)
@@ -5124,14 +5235,35 @@ extension VaultTests {
       try NetworkAdoptionFixture.writeMarker(bytes, in: h.directory, protection: h.protection)
       h.keychain.seed(.legacy, NetworkAdoptionFixture.legacyRecord)
       h.keychain.seed(.bound(.mainnet), NetworkAdoptionFixture.adoptedRecord)
+      h.keychain.seed(.bound(.testnet), NetworkAdoptionFixture.legacyRecord)
       let prepared = try IOSVaultStorage.withLock { try h.marker.prepareRemoval() }
       XCTAssertEqual(prepared.form, form)
-      XCTAssertEqual(Set(IOSVaultRemoval.identities(for: form).map(NetworkVaultKeychain.key)),
-                     [NetworkVaultKeychain.key(.legacy), NetworkVaultKeychain.key(.bound(.mainnet))])
       XCTAssertNoThrow(try IOSVaultRemoval.perform(keychain: h.keychain, prepared: prepared).get())
       XCTAssertTrue(h.keychain.identities.isEmpty)
       XCTAssertEqual(h.inventory().state, .empty)
     }
+  }
+
+  func testRemovalPreservesMarkerOnPartialKnownIdentityFailureAndRetryCompletes() throws {
+    let h = try AdoptionHarness(legacy: false)
+    defer { h.cleanup() }
+    try NetworkAdoptionFixture.writeMarker(IOSVaultExpectationCodec.encode(.mainnet),
+                                           in: h.directory, protection: h.protection)
+    h.keychain.seed(.legacy, NetworkAdoptionFixture.legacyRecord)
+    h.keychain.seed(.bound(.mainnet), NetworkAdoptionFixture.adoptedRecord)
+    h.keychain.seed(.bound(.testnet), NetworkAdoptionFixture.legacyRecord)
+    h.keychain.deleteStatus[NetworkVaultKeychain.key(.bound(.mainnet))] = errSecNotAvailable
+    var prepared = try IOSVaultStorage.withLock { try h.marker.prepareRemoval() }
+    XCTAssertThrowsError(try IOSVaultRemoval.perform(keychain: h.keychain, prepared: prepared).get())
+    XCTAssertEqual(try h.markerBytes(), IOSVaultExpectationCodec.encode(.mainnet))
+    XCTAssertNil(h.keychain.data(.legacy))
+    XCTAssertNotNil(h.keychain.data(.bound(.mainnet)))
+    XCTAssertNotNil(h.keychain.data(.bound(.testnet)))
+    h.keychain.deleteStatus = [:]
+    prepared = try IOSVaultStorage.withLock { try h.marker.prepareRemoval() }
+    XCTAssertNoThrow(try IOSVaultRemoval.perform(keychain: h.keychain, prepared: prepared).get())
+    XCTAssertTrue(h.keychain.identities.isEmpty)
+    XCTAssertEqual(h.inventory().state, .empty)
   }
 
   func testAdoptionChannelAcceptsOnlyAnExactVersionAndIdentifier() {

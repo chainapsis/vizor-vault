@@ -30,6 +30,7 @@ internal data class AndroidVaultInventory(
 internal fun inspectVaultInventory(
     keys: VaultKeys, expectations: VaultExpectations, blobPresent: () -> Boolean, blobProfile: () -> AndroidVaultProfile,
 ): AndroidVaultInventory = try {
+    val form = expectations.readForm()
     val expected = expectations.read()
     val keyExists = keys.contains()
     val blobExists = blobPresent()
@@ -38,9 +39,10 @@ internal fun inspectVaultInventory(
             if (expected == null) VaultInventoryState.EMPTY else VaultInventoryState.MISSING)
         expected == null -> AndroidVaultInventory(VaultInventoryState.INCONSISTENT)
         keyExists != blobExists -> AndroidVaultInventory(VaultInventoryState.INCONSISTENT)
+        form == null || !keys.containsExactly(form) -> AndroidVaultInventory(VaultInventoryState.INCONSISTENT)
         else -> {
             val profile = blobProfile()
-            if (profile == expected && AndroidVaultPolicy.accepts(profile, keys.observationForInventory()))
+            if (profile == expected && AndroidVaultPolicy.accepts(profile, keys.observationForInventory(form)))
                 AndroidVaultInventory(VaultInventoryState.LOCKED, profile)
             else AndroidVaultInventory(VaultInventoryState.INCONSISTENT)
         }

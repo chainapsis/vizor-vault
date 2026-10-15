@@ -41,9 +41,13 @@ internal fun inspectNewVaultKey(
 
 internal interface VaultKeys {
     fun contains(): Boolean
+    /// Exactly one known alias exists and it is the alias named by `form`.
+    fun containsExactly(form: AndroidVaultStorageForm): Boolean = contains()
     fun generate(profile: AndroidVaultProfile): VaultWrappingKey
     fun load(): VaultWrappingKey
+    fun load(form: AndroidVaultStorageForm): VaultWrappingKey = load()
     fun observationForInventory(): VaultKeyObservation = load().observation
+    fun observationForInventory(form: AndroidVaultStorageForm): VaultKeyObservation = load(form).observation
     fun deleteCreated(key: VaultWrappingKey)
 }
 
@@ -54,13 +58,16 @@ internal object VaultKeyAliases {
     const val LEGACY = "vizor_offline_vault_v1"
     fun bound(network: VaultNetwork) = "vizor_offline_vault_${network.label}_v2"
     val known: List<String> = listOf(LEGACY) + VaultNetwork.entries.map(::bound)
+    fun forForm(form: AndroidVaultStorageForm): String = form.network?.let(::bound) ?: LEGACY
 }
 
-private class SystemVaultKeys(network: VaultNetwork) : VaultKeys, VaultRemovalKeys {
+private class SystemVaultKeys(private val network: VaultNetwork) : VaultKeys, VaultRemovalKeys {
     private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     private val ALIAS = VaultKeyAliases.bound(network)
 
     override fun contains(): Boolean = VaultKeyAliases.known.any(store::containsAlias)
+    override fun containsExactly(form: AndroidVaultStorageForm): Boolean =
+        VaultKeyAliases.known.filter(store::containsAlias) == listOf(VaultKeyAliases.forForm(form))
 
     // Explicit removal retires every known alias, including unbound or foreign ones.
     override fun deleteFixed() { val fresh = freshStore(); VaultKeyAliases.known.forEach(fresh::deleteEntry) }
@@ -92,15 +99,21 @@ private class SystemVaultKeys(network: VaultNetwork) : VaultKeys, VaultRemovalKe
         }
     }
 
-    override fun load(): VaultWrappingKey {
-        if (!store.containsAlias(ALIAS)) throw VaultFailure(VaultFailureCode.MISSING)
-        val key = store.getKey(ALIAS, null) as? SecretKey
+    override fun load(): VaultWrappingKey = load(AndroidVaultStorageForm.bound(AndroidVaultProfile.TEE, network))
+
+    override fun load(form: AndroidVaultStorageForm): VaultWrappingKey {
+        val alias = VaultKeyAliases.forForm(form)
+        if (!store.containsAlias(alias)) throw VaultFailure(VaultFailureCode.MISSING)
+        val key = store.getKey(alias, null) as? SecretKey
             ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
         return inspect(key)
     }
 
     override fun observationForInventory(): VaultKeyObservation =
         inspect(requireInventoryKey(if (store.containsAlias(ALIAS)) store.getKey(ALIAS, null) else null)).observation
+
+    override fun observationForInventory(form: AndroidVaultStorageForm): VaultKeyObservation =
+        load(form).observation
 
     override fun deleteCreated(key: VaultWrappingKey) {
         // The store's process-wide lock excludes every other creator. Never
@@ -221,12 +234,13 @@ internal class FileVaultBlobs(
 }
 
 internal class VaultEnvelope private constructor(
+    val version: Int,
     val profile: AndroidVaultProfile,
     val iv: ByteArray,
     val ciphertext: ByteArray,
 ) : AutoCloseable {
     fun encode(): ByteArray =
-        ByteBuffer.allocate(BYTES).put(MAGIC).putShort(VERSION).put(profile.tag).put(iv).put(ciphertext).array()
+        ByteBuffer.allocate(BYTES).put(MAGIC).putShort(version.toShort()).put(profile.tag).put(iv).put(ciphertext).array()
 
     override fun close() { iv.fill(0); ciphertext.fill(0) }
 
@@ -237,7 +251,11 @@ internal class VaultEnvelope private constructor(
         private val MAGIC = byteArrayOf(0x56, 0x5a, 0x41, 0x56, 0x4c, 0x54, 0x31, 0)
         // Version 2 authenticates the build network; version 1 had a fixed
         // historical domain that did not select the signing network.
-        private const val VERSION: Short = 2
+        private const val LEGACY_VERSION = 1
+        private const val BOUND_VERSION = 2
+
+        private val legacyDomain =
+            "com.chainapsis.seal/vault/bip39-english-24/testnet/0".encodeToByteArray()
 
         private fun domain(network: VaultNetwork) =
             "com.chainapsis.seal/vault/bip39-english-24/${network.label}/0".encodeToByteArray()
@@ -245,33 +263,54 @@ internal class VaultEnvelope private constructor(
         fun aad(profile: AndroidVaultProfile, network: VaultNetwork): ByteArray {
             val domain = domain(network)
             return ByteBuffer.allocate(MAGIC.size + 4 + domain.size).put(MAGIC)
-                .putShort(VERSION).put(profile.tag).put(network.wire).put(domain).array()
+                .putShort(BOUND_VERSION.toShort()).put(profile.tag).put(network.wire).put(domain).array()
         }
+
+        fun aad(form: AndroidVaultStorageForm): ByteArray = form.network?.let { aad(form.profile, it) }
+            ?: ByteBuffer.allocate(MAGIC.size + 3 + legacyDomain.size).put(MAGIC)
+                .putShort(LEGACY_VERSION.toShort()).put(form.profile.tag).put(legacyDomain).array()
 
         fun encrypted(profile: AndroidVaultProfile, iv: ByteArray, ciphertext: ByteArray): VaultEnvelope {
             if (iv.size != 12 || ciphertext.size != PLAINTEXT_BYTES + 16) {
                 throw VaultFailure(VaultFailureCode.CORRUPT)
             }
-            return VaultEnvelope(profile, iv.copyOf(), ciphertext.copyOf())
+            return VaultEnvelope(BOUND_VERSION, profile, iv.copyOf(), ciphertext.copyOf())
         }
 
         fun parse(bytes: ByteArray): VaultEnvelope {
+            val envelope = parseAny(bytes)
+            if (envelope.version != BOUND_VERSION) { envelope.close(); throw VaultFailure(VaultFailureCode.CORRUPT) }
+            return envelope
+        }
+
+        fun parseAny(bytes: ByteArray): VaultEnvelope {
             if (bytes.size != BYTES) throw VaultFailure(VaultFailureCode.CORRUPT)
             val source = ByteBuffer.wrap(bytes)
-            val profile = parseHeader(bytes.copyOfRange(0, HEADER_BYTES))
+            val (version, profile) = parseAnyHeader(bytes.copyOfRange(0, HEADER_BYTES))
             source.position(HEADER_BYTES)
-            return VaultEnvelope(profile, ByteArray(12).also { source.get(it) },
+            return VaultEnvelope(version, profile, ByteArray(12).also { source.get(it) },
                 ByteArray(PLAINTEXT_BYTES + 16).also { source.get(it) })
         }
 
         fun parseHeader(bytes: ByteArray): AndroidVaultProfile {
+            val (version, profile) = parseAnyHeader(bytes)
+            if (version != BOUND_VERSION) throw VaultFailure(VaultFailureCode.CORRUPT)
+            return profile
+        }
+
+        fun parseAnyHeader(bytes: ByteArray): Pair<Int, AndroidVaultProfile> {
             if (bytes.size != HEADER_BYTES) throw VaultFailure(VaultFailureCode.CORRUPT)
             val source = ByteBuffer.wrap(bytes)
             val marker = ByteArray(8).also { source.get(it) }
-            if (!marker.contentEquals(MAGIC) || source.short != VERSION) throw VaultFailure(VaultFailureCode.CORRUPT)
-            return AndroidVaultProfile.fromTag(source.get())
+            val version = source.short.toInt()
+            if (!marker.contentEquals(MAGIC) || version !in setOf(LEGACY_VERSION, BOUND_VERSION)) {
+                throw VaultFailure(VaultFailureCode.CORRUPT)
+            }
+            return version to AndroidVaultProfile.fromTag(source.get())
         }
     }
+
+    fun matches(form: AndroidVaultStorageForm): Boolean = version == form.version && profile == form.profile
 }
 
 internal interface VaultNativeAccess {
@@ -437,18 +476,27 @@ internal class AndroidVaultStore(
         val use = storageOwner.acquireUse()
         try {
             synchronized(CREATION_LOCK) {
-                val expected = expectations.read() ?: throw VaultFailure(VaultFailureCode.MISSING)
+                val form = if (purpose == ReadPurpose.PHRASE_REVEAL) {
+                    expectations.readForm() ?: throw VaultFailure(VaultFailureCode.MISSING)
+                } else {
+                    val expected = expectations.read() ?: throw VaultFailure(VaultFailureCode.MISSING)
+                    AndroidVaultStorageForm.bound(expected, network)
+                }
                 if (!blobs.contains() || !keys.contains()) throw VaultFailure(VaultFailureCode.MISSING)
+                if (!keys.containsExactly(form)) throw VaultFailure(VaultFailureCode.CORRUPT)
                 val encoded = blobs.read()
-                val envelope = try { VaultEnvelope.parse(encoded) } finally { encoded.fill(0) }
+                val envelope = try {
+                    if (purpose == ReadPurpose.PHRASE_REVEAL) VaultEnvelope.parseAny(encoded)
+                    else VaultEnvelope.parse(encoded)
+                } finally { encoded.fill(0) }
                 try {
-                    if (envelope.profile != expected) throw VaultFailure(VaultFailureCode.CORRUPT)
-                    val key = keys.load()
+                    if (!envelope.matches(form)) throw VaultFailure(VaultFailureCode.CORRUPT)
+                    val key = keys.load(form)
                     requireProfile(envelope.profile, key)
                     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                     cipher.init(Cipher.DECRYPT_MODE, key.key, GCMParameterSpec(128, envelope.iv))
-                    cipher.updateAAD(VaultEnvelope.aad(envelope.profile, network))
-                    Read(cipher, envelope, purpose, lease?.copyOf(), addressHandle?.copyOf(), address?.copyOf(), phraseHandle?.copyOf(), use)
+                    cipher.updateAAD(VaultEnvelope.aad(form))
+                    Read(cipher, envelope, form, purpose, lease?.copyOf(), addressHandle?.copyOf(), address?.copyOf(), phraseHandle?.copyOf(), use)
                 } catch (failure: Exception) { envelope.close(); throw failure }
             }
         } catch (failure: Exception) { use.close(); throw failure }
@@ -457,6 +505,7 @@ internal class AndroidVaultStore(
     inner class Read internal constructor(
         val cipher: Cipher,
         private val envelope: VaultEnvelope,
+        private val form: AndroidVaultStorageForm,
         private val purpose: ReadPurpose,
         private val lease: ByteArray?,
         private val addressHandle: ByteArray?,
@@ -477,7 +526,9 @@ internal class AndroidVaultStore(
                 lifetime.requireActive(ticket)
                 synchronized(CREATION_LOCK) {
                     custodyGuarded {
-                        if (expectations.read() != envelope.profile) throw VaultFailure(VaultFailureCode.CORRUPT)
+                        if (expectations.readForm() != form || !keys.containsExactly(form)) {
+                            throw VaultFailure(VaultFailureCode.CORRUPT)
+                        }
                     }
                 }
                 val payload = try { cipher.doFinal(envelope.ciphertext) }

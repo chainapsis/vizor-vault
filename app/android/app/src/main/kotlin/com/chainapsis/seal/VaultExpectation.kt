@@ -20,12 +20,34 @@ internal enum class VaultNetwork(val wire: Byte, val label: String) {
     }
 }
 
+/// One exact, fixed storage contract. Version 1 is the historical unbound
+/// Testnet form; version 2 names its network. It is public metadata only.
+internal data class AndroidVaultStorageForm(
+    val profile: AndroidVaultProfile,
+    val network: VaultNetwork?,
+) {
+    val version: Int get() = if (network == null) 1 else 2
+
+    fun requireBoundTo(selected: VaultNetwork): AndroidVaultProfile {
+        if (network != selected) throw VaultFailure(VaultFailureCode.NETWORK_MISMATCH)
+        return profile
+    }
+
+    companion object {
+        fun legacy(profile: AndroidVaultProfile) = AndroidVaultStorageForm(profile, null)
+        fun bound(profile: AndroidVaultProfile, network: VaultNetwork) = AndroidVaultStorageForm(profile, network)
+    }
+}
+
 /// Public installation state only. It carries no key, address or account id.
 /// Absence is meaningful only when the protected vault is also absent.
 internal interface VaultExpectations {
     /// The profile of custody bound to this build's network. Unbound legacy or
     /// other-network custody is `NETWORK_MISMATCH`, never absence.
     fun read(): AndroidVaultProfile?
+    /// Any recognised fixed form, independent of the running build network.
+    /// Only the phrase path may consume a foreign or legacy form.
+    fun readForm(): AndroidVaultStorageForm?
     fun commitNew(profile: AndroidVaultProfile)
 }
 
@@ -38,23 +60,26 @@ internal object VaultExpectationCodec {
         this[10] = profile.tag
         this[11] = network.wire
     }
-    /// Version 2 binds the network. The historical version-1 form has no
-    /// network and no deployed Android signer record, so it is not adopted.
-    fun decode(bytes: ByteArray, network: VaultNetwork): AndroidVaultProfile {
+    fun decodeForm(bytes: ByteArray): AndroidVaultStorageForm {
         if (bytes.size != BYTES || !bytes.copyOfRange(0, 8).contentEquals(domain) || bytes[8] != 0.toByte()) {
             throw VaultFailure(VaultFailureCode.CORRUPT)
         }
         val profile = AndroidVaultProfile.fromTag(bytes[10])
-        when (bytes[9].toInt()) {
-            1 -> if ((11..<BYTES).all { bytes[it] == 0.toByte() }) throw VaultFailure(VaultFailureCode.NETWORK_MISMATCH)
+        return when (bytes[9].toInt()) {
+            1 -> if ((11..<BYTES).all { bytes[it] == 0.toByte() }) AndroidVaultStorageForm.legacy(profile)
+                else throw VaultFailure(VaultFailureCode.CORRUPT)
             2 -> if ((12..<BYTES).all { bytes[it] == 0.toByte() }) {
                 val bound = VaultNetwork.entries.singleOrNull { it.wire == bytes[11] }
-                if (bound == network) return profile
-                if (bound != null) throw VaultFailure(VaultFailureCode.NETWORK_MISMATCH)
-            }
+                    ?: throw VaultFailure(VaultFailureCode.CORRUPT)
+                AndroidVaultStorageForm.bound(profile, bound)
+            } else throw VaultFailure(VaultFailureCode.CORRUPT)
+            else -> throw VaultFailure(VaultFailureCode.CORRUPT)
         }
-        throw VaultFailure(VaultFailureCode.CORRUPT)
     }
+    /// Version 2 binds the network. The historical version-1 form has no
+    /// network and no deployed Android signer record, so it is not adopted.
+    fun decode(bytes: ByteArray, network: VaultNetwork): AndroidVaultProfile =
+        decodeForm(bytes).requireBoundTo(network)
 }
 
 /// The parent is prepared by FileVaultBlobs before key generation. Inspection
@@ -75,11 +100,15 @@ internal class FileVaultExpectations(private val directory: Path, private val ne
             return true
         } finally { Os.close(descriptor) }
     }
-    override fun read(): AndroidVaultProfile? = try { readChecked() }
+    override fun read(): AndroidVaultProfile? = try { readForm()?.requireBoundTo(network) }
         catch (failure: VaultFailure) { throw failure }
         catch (_: Exception) { throw VaultFailure(VaultFailureCode.UNAVAILABLE) }
 
-    private fun readChecked(): AndroidVaultProfile? {
+    override fun readForm(): AndroidVaultStorageForm? = try { readFormChecked() }
+        catch (failure: VaultFailure) { throw failure }
+        catch (_: Exception) { throw VaultFailure(VaultFailureCode.UNAVAILABLE) }
+
+    private fun readFormChecked(): AndroidVaultStorageForm? {
         if (!directoryPresent()) return null
         val descriptor = try { Os.open(path.toString(), OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK, 0) }
         catch (failure: ErrnoException) {
@@ -95,7 +124,7 @@ internal class FileVaultExpectations(private val directory: Path, private val ne
             val bytes = ByteArray(VaultExpectationCodec.BYTES)
             try {
                 if (Os.pread(descriptor, bytes, 0, bytes.size, 0L) != bytes.size) throw VaultFailure(VaultFailureCode.CORRUPT)
-                return VaultExpectationCodec.decode(bytes, network)
+                return VaultExpectationCodec.decodeForm(bytes)
             } finally { bytes.fill(0) }
         } finally { Os.close(descriptor) }
     }
