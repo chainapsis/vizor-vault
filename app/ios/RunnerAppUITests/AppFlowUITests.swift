@@ -62,7 +62,8 @@ final class AppFlowUITests: XCTestCase {
   private func verifyTransactionValueFlow(
     _ expected: ExpectedFlow,
     sharedFields: Bool = true,
-    includeDecisionTotal: Bool = true
+    includeDecisionTotal: Bool = true,
+    capturePrefix: String? = nil
   ) {
     if sharedFields {
       reveal("From Account 0, selected input \(amount(expected.input)), input pool Ironwood")
@@ -74,6 +75,9 @@ final class AppFlowUITests: XCTestCase {
       if expected.recipients.count > 1 && index > 0 { tap(summary) }
       if sharedFields && index == 0 { reveal("Recipient output · Ironwood") }
       reveal("Recipient address, \(recipient.address)")
+      if index == 0, let capturePrefix {
+        recordDesignScreen("\(capturePrefix)-recipient-detail.png")
+      }
     }
     if sharedFields { reveal("Network fee, \(amount(expected.fee))") }
     reveal("Change retained, \(amount(expected.change)), Returns to Account 0, " +
@@ -450,7 +454,8 @@ final class AppFlowUITests: XCTestCase {
         verifyTransactionValueFlow(
           flow,
           sharedFields: index == 0,
-          includeDecisionTotal: false
+          includeDecisionTotal: false,
+          capturePrefix: "haze-independent-transaction-\(index + 1)"
         )
       }
       holdApproval(capture: "haze-independent-review-approval.png")
@@ -470,7 +475,9 @@ final class AppFlowUITests: XCTestCase {
       authenticate("Allow")
       wait("Review recipients")
       recordDesignScreen("haze-multiple-review-top.png")
-      verifyTransactionValueFlow(multipleRecipientFlow())
+      verifyTransactionValueFlow(
+        multipleRecipientFlow(), capturePrefix: "haze-multiple"
+      )
       holdApproval(capture: "haze-multiple-review-approval.png")
       authenticate("Allow")
       wait("Signed response")
@@ -506,7 +513,10 @@ final class AppFlowUITests: XCTestCase {
       allowCameraIfPrompted()
       authenticate("Allow")
       wait("Review payment")
-      verifyTransactionValueFlow(expected)
+      if request == 1 { recordDesignScreen("haze-ordinary-review-top.png") }
+      verifyTransactionValueFlow(
+        expected, capturePrefix: request == 1 ? "haze-ordinary" : nil
+      )
       if request == 0 {
         tap("Close request")
         waitForLockedHome()
@@ -514,7 +524,7 @@ final class AppFlowUITests: XCTestCase {
         tap("Scan request")
         wait("Review before you sign")
       } else {
-        holdApproval()
+        holdApproval(capture: "haze-ordinary-review-approval.png")
         authenticate("Allow")
         wait("Signed response")
         let qr = "Signed response QR frame 1 of 1. Scan with Vizor."
@@ -775,31 +785,35 @@ final class AppFlowUITests: XCTestCase {
     let bandTop = viewport.minY + viewport.height * 0.16
     let bandBottom = viewport.minY + viewport.height * 0.34
 
-    for _ in 0..<16 {
-      if heading.exists {
-        let frame = heading.frame
-        if frame.isEmpty {
-          app.swipeUp(velocity: .slow)
-          continue
-        }
-        if heading.isHittable &&
-            frame.minY >= bandTop &&
-            frame.maxY <= bandBottom {
-          return heading
-        }
-        let distance = frame.midY - ((bandTop + bandBottom) / 2)
-        let travel = min(max(abs(distance) / viewport.height, 0.12), 0.45)
-        let startY: CGFloat = distance > 0 ? 0.72 : 0.28
-        let endY = distance > 0 ? startY - travel : startY + travel
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: startY))
-          .press(
-            forDuration: 0.01,
-            thenDragTo: app.coordinate(
-              withNormalizedOffset: CGVector(dx: 0.5, dy: endY)
+    for reverseSearch in [false, true] {
+      for _ in 0..<16 {
+        if heading.exists {
+          let frame = heading.frame
+          if frame.isEmpty {
+            if reverseSearch { app.swipeDown(velocity: .slow) }
+            else { app.swipeUp(velocity: .slow) }
+            continue
+          }
+          if heading.isHittable &&
+              frame.minY >= bandTop &&
+              frame.maxY <= bandBottom {
+            return heading
+          }
+          let distance = frame.midY - ((bandTop + bandBottom) / 2)
+          let travel = min(max(abs(distance) / viewport.height, 0.12), 0.45)
+          let startY: CGFloat = distance > 0 ? 0.72 : 0.28
+          let endY = distance > 0 ? startY - travel : startY + travel
+          app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: startY))
+            .press(
+              forDuration: 0.01,
+              thenDragTo: app.coordinate(
+                withNormalizedOffset: CGVector(dx: 0.5, dy: endY)
+              )
             )
-          )
-      } else {
-        app.swipeUp(velocity: .slow)
+        } else {
+          if reverseSearch { app.swipeDown(velocity: .slow) }
+          else { app.swipeUp(velocity: .slow) }
+        }
       }
     }
 
