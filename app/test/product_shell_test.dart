@@ -141,6 +141,72 @@ void main() {
   setUp(
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
   );
+  testWidgets('setup screens hint at more content at narrow large text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 740);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final controller = _controller(ProductNative());
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      SealApp(controller: controller, vaultService: MemoryVaultService()),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Create a wallet').hitTestable(),
+      240,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Create a wallet'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('do not prove the phone is air-gapped'),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsOneWidget);
+    for (final title in [
+      'Use a dedicated phone',
+      'Install current OS updates',
+      'Turn off radios',
+      'Prepare a private space',
+    ]) {
+      await tester.scrollUntilVisible(find.text(title).hitTestable(), 160);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.ancestor(
+          of: find.text(title),
+          matching: find.byType(CheckboxListTile),
+        ),
+      );
+      await tester.pump();
+    }
+    await tester.scrollUntilVisible(
+      find.text('Check device protection').hitTestable(),
+      180,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Check device protection'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsOneWidget);
+    expect(
+      find.widgetWithIcon(FilledButton, Icons.security_outlined),
+      findsNothing,
+    );
+    await tester.scrollUntilVisible(
+      find.text('Inspect protection').hitTestable(),
+      180,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Inspect protection').hitTestable(), findsOneWidget);
+  });
+
   testWidgets(
     'observed protection enables setup while signing integration remains disabled',
     (tester) async {
@@ -163,7 +229,12 @@ void main() {
       await tester.tap(find.text('Inspect protection'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Hardware protection found'), findsOneWidget);
+      expect(find.text('Protected storage available'), findsOneWidget);
+      expect(find.text('Protection method'), findsOneWidget);
+      expect(
+        find.widgetWithIcon(FilledButton, Icons.security_outlined),
+        findsNothing,
+      );
       await tester.scrollUntilVisible(find.text('Create wallet'), 200);
       expect(find.text('Create wallet'), findsOneWidget);
       await tester.scrollUntilVisible(
@@ -353,12 +424,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Vault protected'), findsOneWidget);
     expect(find.textContaining('StrongBox ·'), findsOneWidget);
+    expect(find.textContaining('Authentication on access'), findsOneWidget);
     expect(find.text('Recovery backup'), findsOneWidget);
     expect(find.text('Compare with your paper backup'), findsOneWidget);
     expect(find.text('Vault access'), findsNothing);
     expect(find.text('Vault status'), findsNothing);
-    await tester.scrollUntilVisible(find.text('Device checklist'), 180);
-    expect(find.text('Device checklist'), findsOneWidget);
+    expect(find.text('Device checklist'), findsNothing);
     expect(find.text('Fresh device authentication'), findsNothing);
     expect(find.text('QR only'), findsNothing);
     await tester.scrollUntilVisible(
@@ -368,11 +439,22 @@ void main() {
     expect(find.text('Inspect again').hitTestable(), findsNothing);
     await tester.tap(find.text('View latest device observation'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Inspect again'), 120);
+    await tester.scrollUntilVisible(
+      find.textContaining('Keep the OS current'),
+      120,
+    );
+    expect(find.textContaining('Keep the OS current'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Inspect again').hitTestable(),
+      120,
+    );
     expect(find.text('Inspect again').hitTestable(), findsOneWidget);
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     expect(find.text('App information'), findsOneWidget);
+    expect(find.text('Connection'), findsOneWidget);
+    expect(find.text('Vizor · QR only'), findsOneWidget);
+    expect(find.text('Signing profile'), findsOneWidget);
     expect(find.text('Vault status'), findsNothing);
     expect(find.text('Protection'), findsNothing);
     expect(find.text('Offline updates are not configured'), findsNothing);
@@ -429,6 +511,10 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.bySemanticsLabel(RegExp('Scan request')), findsOneWidget);
+    expect(
+      find.widgetWithIcon(FilledButton, Icons.qr_code_scanner),
+      findsNothing,
+    );
     expect(find.text('Sign a payment'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Scan request').hitTestable(),
@@ -446,8 +532,17 @@ void main() {
       180,
     );
     expect(find.text('Compare with your paper backup'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Device checklist'), 180);
-    expect(find.text('Device checklist'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('View latest device observation').hitTestable(),
+      180,
+    );
+    await tester.tap(find.text('View latest device observation'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.textContaining('Keep the OS current'),
+      180,
+    );
+    expect(find.textContaining('Keep the OS current'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

@@ -6,21 +6,41 @@ AppBar hazeAppBar(
   BuildContext context, {
   required Widget title,
   Widget? leading,
-}) => AppBar(
-  title: DefaultTextStyle.merge(
-    softWrap: true,
-    maxLines: 2,
-    overflow: TextOverflow.visible,
-    child: title,
-  ),
-  leading: leading,
-  toolbarHeight:
-      56 *
-      (MediaQuery.textScalerOf(context).scale(18) / 18).clamp(
-        1.0,
-        double.infinity,
-      ),
-);
+  Widget? trailing,
+}) {
+  final viewportWidth = MediaQuery.sizeOf(context).width;
+  final contentWidth =
+      viewportWidth.clamp(0, HazeSizing.contentWidth).toDouble();
+  final contentInset =
+      contentWidth < HazeSizing.compactWidth
+          ? HazeSpacing.compactInset
+          : HazeSpacing.lg;
+  final contentStart = (viewportWidth - contentWidth) / 2 + contentInset;
+
+  return AppBar(
+    automaticallyImplyLeading: false,
+    centerTitle: leading != null && trailing == null,
+    titleSpacing: leading == null ? contentStart : null,
+    title: DefaultTextStyle.merge(
+      softWrap: true,
+      maxLines: 2,
+      overflow: TextOverflow.visible,
+      child: title,
+    ),
+    leading: leading,
+    actions: trailing != null
+        ? [trailing]
+        : leading != null
+        ? const [SizedBox(width: kToolbarHeight)]
+        : null,
+    toolbarHeight:
+        56 *
+        (MediaQuery.textScalerOf(context).scale(18) / 18).clamp(
+          1.0,
+          double.infinity,
+        ),
+  );
+}
 
 /// Public page structure; private callers retain their own concealment owner.
 class HazePage extends StatelessWidget {

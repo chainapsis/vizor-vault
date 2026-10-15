@@ -135,9 +135,12 @@ void main() {
         await tester.pumpAndSettle();
         await _captureScreen(tester, captureKey, 'account-warning-$suffix');
         expect(
-          find.textContaining('A copied viewing key keeps that access'),
+          find.textContaining(
+            'Anyone who copies this viewing key keeps the same access',
+          ),
           findsOneWidget,
         );
+        expect(find.text('Unified full viewing key'), findsNothing);
         await tester.scrollUntilVisible(find.text('Reveal account QR'), 150);
         if (narrow &&
             find
@@ -171,7 +174,16 @@ void main() {
         await _captureScreen(tester, captureKey, 'account-display-$suffix');
         await tester.scrollUntilVisible(find.text('Scan with Vizor'), 150);
         expect(find.text('Scan with Vizor'), findsOneWidget);
-        await tester.scrollUntilVisible(find.text('Next frame'), 150);
+        await tester.scrollUntilVisible(
+          find.textContaining('cannot determine the wallet birthday'),
+          150,
+        );
+        expect(
+          find.textContaining('cannot determine the wallet birthday'),
+          findsOneWidget,
+        );
+        expect(find.text('Viewing key · shielded account'), findsNothing);
+        await tester.scrollUntilVisible(find.text('Next frame'), -150);
         final previousFrame = tester
             .widget<Text>(find.textContaining(RegExp(r'^Frame [12] of 2$')))
             .data;

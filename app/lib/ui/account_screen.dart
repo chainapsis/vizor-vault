@@ -16,7 +16,7 @@ class AccountScreen extends StatelessWidget {
     return Scaffold(
       appBar: hazeAppBar(
         context,
-        leading: IconButton(
+        trailing: IconButton(
           tooltip: 'Close account QR',
           onPressed: controller.closeAccountReveal,
           icon: const Icon(Icons.close),
@@ -34,20 +34,19 @@ class AccountScreen extends StatelessWidget {
               children: [
                 if (display == null) ...[
                   Text(
-                    'Share viewing access only',
+                    'Share account viewing access',
                     style: Theme.of(context).textTheme.headlineMedium,
                   ),
                   const SizedBox(height: 20),
                   const _AccountNotice(
                     icon: Icons.visibility_outlined,
-                    text: 'Vizor can use this viewing key to show account activity, amounts and memos. It cannot spend funds. A copied viewing key keeps that access.',
+                    text: 'Vizor can see this account’s activity, amounts and memos. It cannot spend funds. Anyone who copies this viewing key keeps the same access.',
                   ),
                   const SizedBox(height: 28),
                   const _AccountFacts(
                     rows: [
                       ('Account', 'Account 0'),
                       ('Network', 'Zcash testnet'),
-                      ('Contains', 'Unified full viewing key'),
                     ],
                   ),
                   const SizedBox(height: 28),
@@ -108,21 +107,14 @@ class AccountScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Viewing access · Testnet · Account 0',
+                    'Account 0 · Zcash testnet · Viewing access',
                     style: Theme.of(context).textTheme.bodyMedium
                         ?.copyWith(color: context.secondaryText),
-                  ),
-                  const SizedBox(height: 24),
-                  const _AccountFacts(
-                    rows: [
-                      ('Contains', 'Viewing key · shielded account'),
-                      ('Wallet birthday', 'Choose in Vizor'),
-                    ],
                   ),
                   const SizedBox(height: 12),
                   const _AccountAside(
                     icon: Icons.info_outline,
-                    text: 'This signer cannot determine the first receive height. Choose the account birthday in Vizor before scanning history.',
+                    text: 'This signer cannot determine the wallet birthday. Choose it in Vizor before scanning history.',
                   ),
                   const SizedBox(height: 12),
                   ExpansionTile(
@@ -143,7 +135,7 @@ class AccountScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 24),
                   Text(
-                    'Check the account in Vizor before hiding this QR.',
+                    'Verify Account 0 in Vizor before hiding this QR. Hiding it clears this screen but cannot revoke a copied viewing key.',
                     style: Theme.of(context).textTheme.bodySmall
                         ?.copyWith(color: context.secondaryText),
                   ),
@@ -151,12 +143,6 @@ class AccountScreen extends StatelessWidget {
                   FilledButton(
                     onPressed: controller.closeAccountReveal,
                     child: const Text('Hide account QR'),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    'Hiding the QR clears this view. It does not revoke a copied viewing key.',
-                    style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: context.secondaryText),
                   ),
                 ],
               ],

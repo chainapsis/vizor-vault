@@ -141,14 +141,14 @@ class CapabilityAssessment {
   };
 
   String get observationTitle => switch (status) {
-    CapabilityStatus.available => 'Hardware protection found',
+    CapabilityStatus.available => 'Protected storage available',
     CapabilityStatus.unsupported => 'Required protection unavailable',
     CapabilityStatus.unverified => 'Protection could not be verified',
     CapabilityStatus.malformed => 'Protection result could not be verified',
   };
 
   String get custodyMessage => primitivesObserved
-      ? 'Choose an observed profile for vault setup. This phone has not passed physical-device validation. Use test accounts only.'
+      ? 'Choose a protection method. This phone has not passed physical-device validation. Use test accounts only.'
       : 'A protection profile could not be established. Vault creation and restore remain unavailable.';
 
   static CapabilityPlatform _platform(Object? value) => switch (value) {

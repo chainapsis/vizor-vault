@@ -15,7 +15,7 @@ class PhraseScreen extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
     appBar: hazeAppBar(
       context,
-      leading: IconButton(
+      trailing: IconButton(
         tooltip: 'Close phrase viewing',
         onPressed: controller.closePhraseView,
         icon: const Icon(Icons.close),

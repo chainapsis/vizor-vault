@@ -1,0 +1,117 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/recovery_service.dart';
+import 'package:seal/data/vault_service.dart';
+import 'package:seal/ui/app_controller.dart';
+import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/product_shell.dart';
+import 'package:seal/ui/seal_controller.dart';
+import 'package:seal/ui/vault_problem.dart';
+
+import 'support/custody_fakes.dart';
+import 'support/design_capture.dart';
+
+void main() {
+  setUpAll(loadCaptureFonts);
+  for (final viewport in captureViewports) {
+    for (final scenario in const [
+      'gallery-preparation',
+      'gallery-preparation-ready',
+      'gallery-restore-selection',
+      'gallery-account-consent',
+      'gallery-phrase-warning',
+      'gallery-recovery-device',
+      'gallery-recovery-exposure',
+      'gallery-address-ready',
+    ]) {
+      testWidgets('$scenario ${viewport.name}', (tester) async {
+        configureCaptureViewport(tester, viewport);
+        final setup =
+            scenario.contains('preparation') ||
+            scenario == 'gallery-restore-selection';
+        final signer = SealController(CustodyObservationNative());
+        final app = AppController(
+          signer,
+          vaultService: MemoryVaultService(
+            state: setup ? VaultState.empty : VaultState.locked,
+            profile: setup ? null : RecoveryProfile.androidStrongBox.wireId,
+          ),
+          accountService: RecordingAccountService(),
+        );
+        addTearDown(() {
+          app.dispose();
+          signer.dispose();
+        });
+        await app.refreshInventory();
+        final boundary = GlobalKey();
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: boundary,
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: buildAppTheme(viewport.brightness),
+              home: ProductShell(controller: app),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (setup) {
+          await tester.ensureVisible(find.text('Restore a wallet'));
+          await tester.tap(find.text('Restore a wallet'));
+          await tester.pumpAndSettle();
+          if (scenario != 'gallery-preparation') {
+            for (var i = 0; i < 4; i++) {
+              app.setPreparationItem(i, checked: true);
+            }
+            await tester.pumpAndSettle();
+          }
+          if (scenario == 'gallery-restore-selection') {
+            app.inspectProtection();
+            await app.runCapabilityProbe();
+            await tester.pumpAndSettle();
+            if (viewport.textScale == 2) {
+              await tester.scrollUntilVisible(find.text('Restore wallet'), 240);
+              await tester.pumpAndSettle();
+            }
+            expect(find.text('Restore wallet'), findsOneWidget);
+            expect(find.text('Create wallet'), findsNothing);
+            for (final element in find.byType(Scrollable).evaluate()) {
+              final state =
+                  (element as StatefulElement).state as ScrollableState;
+              state.position.jumpTo(0);
+            }
+            await tester.pumpAndSettle();
+          }
+        } else {
+          switch (scenario) {
+            case 'gallery-account-consent':
+              app.openAccountReveal();
+            case 'gallery-phrase-warning':
+              app.openPhraseView();
+            case 'gallery-recovery-device':
+              app.openRecoveryGuide();
+            case 'gallery-recovery-exposure':
+              app.openRecoveryGuide(topic: RecoveryTopic.phraseExposure);
+            case 'gallery-address-ready':
+              app.openAddressCheck();
+          }
+          await tester.pumpAndSettle();
+        }
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: scenario,
+          viewport: viewport,
+          primaryControls: const [],
+          evidence: const {
+            'renderPath':
+                'production ProductShell with public synthetic custody',
+            'nativeAuthenticationExecuted': false,
+            'secretEntryExecuted': false,
+            'capturePosition': 'initial viewport',
+          },
+        );
+      });
+    }
+  }
+}

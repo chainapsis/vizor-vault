@@ -12,6 +12,7 @@ abstract final class AppColors {
   static const darkBody = Color(0xFFC5CDCD);
   static const darkSecondary = Color(0xFF98A5A5);
   static const darkBorder = Color(0xFF3C484A);
+  static const darkControlOutline = Color(0xFF637477);
   static const lightGround = Color(0xFFF8F7F3);
   static const lightBase = Color(0xFFF0F1ED);
   static const lightRaised = Color(0xFFE7ECE8);
@@ -19,6 +20,7 @@ abstract final class AppColors {
   static const lightBody = Color(0xFF425457);
   static const lightSecondary = Color(0xFF5E6C6F);
   static const lightBorder = Color(0xFFCBD4D0);
+  static const lightControlOutline = Color(0xFF7D8E90);
   static const positive = Color(0xFF7EC5A0);
   static const lightPositive = Color(0xFF226C52);
   static const warning = Color(0xFFD7B481);
@@ -36,6 +38,9 @@ ThemeData buildAppTheme(Brightness brightness) {
   final body = dark ? AppColors.darkBody : AppColors.lightBody;
   final secondary = dark ? AppColors.darkSecondary : AppColors.lightSecondary;
   final border = dark ? AppColors.darkBorder : AppColors.lightBorder;
+  final controlOutline = dark
+      ? AppColors.darkControlOutline
+      : AppColors.lightControlOutline;
   final primaryButton = dark ? AppColors.lightRaised : const Color(0xFF283334);
   final onPrimary = dark ? AppColors.darkGround : AppColors.lightGround;
 
@@ -159,15 +164,21 @@ ThemeData buildAppTheme(Brightness brightness) {
       ).copyWith(animationDuration: HazeMotion.feedback),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
-      style: OutlinedButton.styleFrom(
-        minimumSize: const Size.fromHeight(HazeSizing.action),
-        foregroundColor: heading,
-        side: BorderSide(color: border),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(HazeRadii.control),
-        ),
-        textStyle: HazeType.action,
-      ).copyWith(animationDuration: HazeMotion.feedback),
+      style:
+          OutlinedButton.styleFrom(
+            minimumSize: const Size.fromHeight(HazeSizing.action),
+            foregroundColor: heading,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(HazeRadii.control),
+            ),
+            textStyle: HazeType.action,
+          ).copyWith(
+            animationDuration: HazeMotion.feedback,
+            side: WidgetStateProperty.resolveWith((states) {
+              if (states.contains(WidgetState.disabled)) return null;
+              return BorderSide(color: controlOutline);
+            }),
+          ),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(

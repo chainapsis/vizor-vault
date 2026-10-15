@@ -33,7 +33,7 @@ class AddressScreen extends StatelessWidget {
       return Scaffold(
         appBar: hazeAppBar(
           context,
-          leading: IconButton(
+          trailing: IconButton(
             tooltip: 'Close address check',
             onPressed: onExit,
             icon: const Icon(Icons.close),

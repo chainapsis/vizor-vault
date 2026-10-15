@@ -15,7 +15,7 @@ class RetirementScreen extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
     appBar: hazeAppBar(
       context,
-      leading: IconButton(
+      trailing: IconButton(
         tooltip: controller.retirementBusy || controller.canCheckRetirement
             ? 'Close removal'
             : 'Keep wallet',

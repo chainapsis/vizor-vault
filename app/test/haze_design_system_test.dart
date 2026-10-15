@@ -52,6 +52,48 @@ void main() {
         greaterThanOrEqualTo(4.5),
       );
     });
+
+    testWidgets(
+      '$brightness enabled outlined controls use their outline role',
+      (tester) async {
+        final expected = brightness == Brightness.dark
+            ? AppColors.darkControlOutline
+            : AppColors.lightControlOutline;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(brightness),
+            home: Scaffold(
+              body: Center(
+                child: OutlinedButton(
+                  key: const ValueKey('enabled-outline'),
+                  onPressed: () {},
+                  child: const Text('Cancel'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final button = find.byKey(const ValueKey('enabled-outline'));
+        final materials = tester.widgetList<Material>(
+          find.descendant(of: button, matching: find.byType(Material)),
+        );
+        final shape = materials
+            .map((material) => material.shape)
+            .whereType<RoundedRectangleBorder>()
+            .firstWhere((shape) => shape.side != BorderSide.none);
+        expect(shape.side.color, expected);
+        expect(shape.side.width, 1);
+        expect(
+          contrast(expected, buildAppTheme(brightness).scaffoldBackgroundColor),
+          greaterThanOrEqualTo(3),
+        );
+
+        final style = OutlinedButtonTheme.of(tester.element(button)).style!;
+        expect(style.side!.resolve({WidgetState.focused})!.color, expected);
+        expect(style.side!.resolve({WidgetState.disabled}), isNull);
+      },
+    );
   }
 
   test('Welcome artwork and display font are locally bundled', () async {
