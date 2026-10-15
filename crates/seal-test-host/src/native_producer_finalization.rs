@@ -253,6 +253,72 @@ pub fn verify_and_finalize_bound_proven_original(
     })
 }
 
+/// Independently verifies a producer-supplied signed-and-proven diagnostic.
+///
+/// `signed_proven` must equal the already-bound `retained_signed` after only
+/// proof fields are removed. The transaction is then finalized and extracted
+/// under the canonical Sapling verifying keys, so neither matching effects nor
+/// matching spend-authorization locations can stand in for proof validation.
+pub fn verify_bound_signed_proven(
+    retained_signed: &[u8],
+    signed_proven: &[u8],
+    expected_effect_hash: [u8; 32],
+    sapling_parameters: &VerifiedSaplingParameters,
+) -> Result<FinalizedProvenTransaction> {
+    ensure!(
+        retained_signed.len() <= MAX_PROVEN_ORIGINAL_BYTES,
+        "retained signed PCZT exceeds online PCZT bound"
+    );
+    ensure!(
+        signed_proven.len() <= MAX_PROVEN_ORIGINAL_BYTES,
+        "signed proven PCZT exceeds online PCZT bound"
+    );
+    let signed = Pczt::parse(retained_signed)
+        .map_err(|error| anyhow::anyhow!("parse retained signed PCZT: {error:?}"))?;
+    let proven = Pczt::parse(signed_proven)
+        .map_err(|error| anyhow::anyhow!("parse signed proven PCZT: {error:?}"))?;
+    ensure_bound_owner_marker(&signed)?;
+    ensure_bound_owner_marker(&proven)?;
+    ensure_proof_only_enrichment(&signed, &proven)?;
+    ensure_required_proofs(&proven)?;
+    ensure!(
+        signature_map(&signed) == signature_map(&proven),
+        "signed proven PCZT changes spend authorizations"
+    );
+    let signature_count = signature_map(&signed).len();
+    let signed_effect = *txid_from_io_finalized_pczt(signed)?.as_ref();
+    let proven_effect = *txid_from_io_finalized_pczt(proven.clone())?.as_ref();
+    ensure!(
+        signed_effect == expected_effect_hash && proven_effect == signed_effect,
+        "signed proven PCZT changes transaction effects"
+    );
+
+    let finalized = SpendFinalizer::new(proven)
+        .finalize_spends()
+        .map_err(|error| anyhow::anyhow!("signed proven spend finalization failed: {error:?}"))?;
+    let spend_vk = sapling_parameters.parameters.spend_params.verifying_key();
+    let output_vk = sapling_parameters.parameters.output_params.verifying_key();
+    let transaction = TransactionExtractor::new(finalized)
+        .with_sapling(&spend_vk, &output_vk)
+        .extract()
+        .map_err(|error| {
+            anyhow::anyhow!("signed proven proof or transaction verification failed: {error:?}")
+        })?;
+    let txid = *transaction.txid().as_ref();
+    ensure!(
+        txid == expected_effect_hash,
+        "signed proven transaction ID changes effects"
+    );
+    let mut bytes = Vec::new();
+    transaction.write(&mut bytes)?;
+    Ok(FinalizedProvenTransaction {
+        bytes,
+        txid,
+        effect_hash: expected_effect_hash,
+        signature_count,
+    })
+}
+
 fn ensure_bound_owner_marker(pczt: &Pczt) -> Result<()> {
     let proprietary = pczt.global().proprietary();
     let marker = proprietary

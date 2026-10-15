@@ -32,7 +32,7 @@ use crate::{
     fixture::txid_from_io_finalized_pczt,
     native_producer_finalization::{
         FinalizedProvenTransaction, VerifiedSaplingParameters,
-        verify_and_finalize_bound_proven_original,
+        verify_and_finalize_bound_proven_original, verify_bound_signed_proven,
     },
 };
 
@@ -342,7 +342,17 @@ pub fn verify_and_finalize_case(
         "{} extracted final transaction length differs",
         case.label()
     );
-    ensure_signed_proven(case, &fixture.signatures)?;
+    let captured_proven = verify_bound_signed_proven(
+        case.signed_pczt(),
+        case.signed_proven_pczt(),
+        *fixture.validated.effect_hash(),
+        parameters,
+    )?;
+    ensure!(
+        captured_proven.txid == finalized.txid,
+        "{} captured signed-proven transaction ID differs",
+        case.label()
+    );
     Ok(finalized)
 }
 
@@ -446,25 +456,6 @@ fn verify_original_authorization(
             .map_err(|error| anyhow::anyhow!("serialize signed PCZT: {error:?}"))?
             == case.signed_pczt(),
         "{} signed PCZT bytes differ",
-        case.label()
-    );
-    Ok(())
-}
-
-fn ensure_signed_proven(case: NativeCorpusCase, signatures: &[ActionSignature]) -> Result<()> {
-    let proven = Pczt::parse(case.proven_original_pczt())
-        .map_err(|error| anyhow::anyhow!("parse proven original: {error:?}"))?;
-    let signed = apply_signatures(proven, signatures)?;
-    let captured = Pczt::parse(case.signed_proven_pczt())
-        .map_err(|error| anyhow::anyhow!("parse captured signed proven: {error:?}"))?;
-    ensure!(
-        pczt_signature_map(&signed) == pczt_signature_map(&captured),
-        "{} signed proven spend authorizations differ",
-        case.label()
-    );
-    ensure!(
-        txid_from_io_finalized_pczt(signed)? == txid_from_io_finalized_pczt(captured)?,
-        "{} signed proven effects differ",
         case.label()
     );
     Ok(())
@@ -715,6 +706,54 @@ mod tests {
         .unwrap_err();
         assert!(
             error.to_string().contains("outside proofs") || error.to_string().contains("effects")
+        );
+    }
+
+    #[test]
+    #[ignore = "requires canonical public Sapling parameters via SEAL_SAPLING_PARAMS_DIR"]
+    fn signed_proven_rejects_nonproof_and_invalid_proof_mutations() {
+        let case = NativeCorpusCase::TestnetMaximumNoChange;
+        let fixture = validate_case(case).unwrap();
+        let parameters = parameters();
+
+        let captured = Pczt::parse(case.signed_proven_pczt()).unwrap();
+        let changed_metadata = pczt::roles::updater::Updater::new(captured.clone())
+            .update_global_with(|mut global| {
+                global.set_proprietary("vizor:foreign".to_owned(), vec![1]);
+            })
+            .finish()
+            .serialize()
+            .unwrap();
+        let error = verify_bound_signed_proven(
+            case.signed_pczt(),
+            &changed_metadata,
+            *fixture.validated.effect_hash(),
+            &parameters,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("outside proofs"));
+
+        let proof = captured.ironwood().zkproof().as_ref().unwrap();
+        let locations = case
+            .signed_proven_pczt()
+            .windows(proof.len())
+            .enumerate()
+            .filter_map(|(index, window)| (window == proof.as_slice()).then_some(index))
+            .collect::<Vec<_>>();
+        assert_eq!(locations.len(), 1, "proof must have one wire location");
+        let mut changed_proof = case.signed_proven_pczt().to_vec();
+        changed_proof[locations[0] + proof.len() / 2] ^= 1;
+        let error = verify_bound_signed_proven(
+            case.signed_pczt(),
+            &changed_proof,
+            *fixture.validated.effect_hash(),
+            &parameters,
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("proof or transaction verification failed")
         );
     }
 
