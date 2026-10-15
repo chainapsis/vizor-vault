@@ -6,11 +6,11 @@ cd "$task_root"
 lane="${1:?Usage: build-mobile-native.sh android|ios [build|clippy]}"
 task_action="${2:-build}"
 case "$task_action" in build|clippy) ;; *) echo "Unknown native action: $task_action" >&2; exit 1 ;; esac
-task_network_require=()
 if [[ "${CONFIGURATION:-}" == Release || "${SEAL_REQUIRE_EXPLICIT_NETWORK:-false}" == true ]]; then
-  task_network_require=(--require-explicit)
+  task_network="$(python3 "$task_root/scripts/read-signer-network.py" --require-explicit)"
+else
+  task_network="$(python3 "$task_root/scripts/read-signer-network.py")"
 fi
-task_network="$(python3 "$task_root/scripts/read-signer-network.py" "${task_network_require[@]}")"
 task_features=(--no-default-features --features "$task_network")
 
 case "$lane" in
