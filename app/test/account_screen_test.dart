@@ -47,8 +47,33 @@ void main() {
       ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
     await Future.wait([geist.load(), mono.load(), icons.load()]);
   });
-  setUp(
-    () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+  setUp(() {
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('com.chainapsis.seal/native'),
+      (call) async {
+        final arguments = Map<String, dynamic>.from(call.arguments as Map);
+        return switch (call.method) {
+          'beginQrPresentation' => {
+            'version': 1,
+            'id': arguments['id'],
+            'status': 'active',
+          },
+          'endQrPresentation' => {
+            'version': 1,
+            'id': arguments['id'],
+            'status': 'ended',
+          },
+          _ => throw MissingPluginException(),
+        };
+      },
+    );
+  });
+  tearDown(
+    () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('com.chainapsis.seal/native'),
+      null,
+    ),
   );
   for (final width in [308, 342, 272]) {
     testWidgets('actual Flutter QR raster is exported at $width logical pixels', (

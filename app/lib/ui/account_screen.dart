@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../data/presentation_preferences_service.dart';
 import '../data/signer_network.dart';
 
 import 'app_controller.dart';
@@ -7,15 +10,24 @@ import 'action_dock.dart';
 import 'app_theme.dart';
 import 'haze_components.dart';
 import 'qr_frame_player.dart';
+import 'qr_presentation_surface.dart';
 import 'scroll_affordance.dart';
 
 class AccountScreen extends StatelessWidget {
-  const AccountScreen({super.key, required this.controller});
+  const AccountScreen({
+    super.key,
+    required this.controller,
+    this.presentationService,
+  });
+
+  static final _platformPresentation = PlatformQrPresentationService();
   final AppController controller;
+  final QrPresentationService? presentationService;
 
   @override
   Widget build(BuildContext context) {
     final display = controller.accountDisplay;
+    final displayId = controller.accountDisplayId;
     final compactConsent = display == null && usesCompactConsentLayout(context);
     return Scaffold(
       appBar: hazeAppBar(
@@ -81,12 +93,30 @@ class AccountScreen extends StatelessWidget {
                               .clamp(0.0, 360.0)
                               .toDouble(),
                         ),
-                        child: QrFramePlayer(
-                          key: ObjectKey(display),
-                          frames: display.frames,
-                          isClosed: () => display.isClosed,
-                          label: 'Account QR',
-                        ),
+                        child: displayId == null
+                            ? const SizedBox.shrink()
+                            : QrPresentationSurface(
+                                key: ObjectKey(display),
+                                service:
+                                    presentationService ??
+                                    _platformPresentation,
+                                id: displayId,
+                                onUnavailable: () {
+                                  if (controller.accountDisplayId ==
+                                          displayId &&
+                                      identical(
+                                        controller.accountDisplay,
+                                        display,
+                                      )) {
+                                    unawaited(controller.closeAccountReveal());
+                                  }
+                                },
+                                child: QrFramePlayer(
+                                  frames: display.frames,
+                                  isClosed: () => display.isClosed,
+                                  label: 'Account QR',
+                                ),
+                              ),
                       ),
                     ),
                     const SizedBox(height: 20),

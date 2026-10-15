@@ -1,0 +1,328 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/account_service.dart';
+import 'package:seal/data/presentation_preferences_service.dart';
+import 'package:seal/data/recovery_service.dart';
+import 'package:seal/data/vault_service.dart';
+import 'package:seal/ui/account_screen.dart';
+import 'package:seal/ui/app_controller.dart';
+import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/product_shell.dart';
+import 'package:seal/ui/qr_frame_player.dart';
+import 'package:seal/ui/qr_presentation_surface.dart';
+import 'package:seal/ui/seal_controller.dart';
+
+import 'account_service_test.dart' show fixture;
+import 'support/custody_fakes.dart';
+
+class _Presentation implements QrPresentationService {
+  final begins = <String>[];
+  final acquired = <String>[];
+  final ends = <String>[];
+  final brightness = <bool>[];
+  Future<void> Function(String)? onBegin;
+  Future<void> Function(String)? onEnd;
+
+  @override
+  Future<void> begin(String id, {bool boostBrightness = true}) async {
+    begins.add(id);
+    brightness.add(boostBrightness);
+    await onBegin?.call(id);
+    acquired.add(id);
+  }
+
+  @override
+  Future<void> end(String id) async {
+    ends.add(id);
+    await onEnd?.call(id);
+  }
+}
+
+class _Rig {
+  _Rig() {
+    account.onReveal = () async => AccountDisplay.fromNative(fixture());
+    app = AppController(
+      signer,
+      vaultService: MemoryVaultService(
+        state: VaultState.locked,
+        profile: RecoveryProfile.androidStrongBox.wireId,
+      ),
+      accountService: account,
+    );
+  }
+
+  final signer = SealController(CustodyObservationNative());
+  final account = RecordingAccountService();
+  final presentation = _Presentation();
+  late final AppController app;
+
+  Future<void> open() async {
+    await app.refreshInventory();
+    app.openAccountReveal();
+  }
+
+  Future<void> reveal() async {
+    app.acknowledgeAccount(true);
+    await app.revealAccount();
+  }
+
+  Future<void> dispose() async {
+    await app.closeAccountReveal();
+    app.dispose();
+    signer.dispose();
+    await account.privacy.close();
+  }
+}
+
+Widget _host(_Rig rig) => MaterialApp(
+  theme: buildAppTheme(Brightness.light),
+  home: ListenableBuilder(
+    listenable: rig.app,
+    builder: (_, _) => rig.app.stage == AppStage.accountReveal
+        ? AccountScreen(
+            controller: rig.app,
+            presentationService: rig.presentation,
+          )
+        : ProductShell(controller: rig.app),
+  ),
+);
+
+Future<void> _pump(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump();
+  await tester.pump();
+}
+
+void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  late _Rig rig;
+
+  setUp(() async {
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    rig = _Rig();
+    await rig.open();
+  });
+
+  tearDown(() async {
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await rig.dispose();
+  });
+
+  testWidgets(
+    'account QR uses its exact revealed id only after the display lease is acquired',
+    (tester) async {
+      final reveal = Completer<AccountDisplay>();
+      final begin = Completer<void>();
+      addTearDown(() {
+        if (!begin.isCompleted) begin.complete();
+      });
+      rig.account.onReveal = () => reveal.future;
+      rig.presentation.onBegin = (_) => begin.future;
+      await tester.pumpWidget(_host(rig));
+      expect(rig.app.accountDisplayId, isNull);
+      expect(rig.presentation.begins, isEmpty);
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pump();
+      await tester.tap(find.text('Reveal account QR'));
+      await _pump(tester);
+      expect(rig.app.accountDisplayId, isNull);
+      expect(rig.account.reveals, hasLength(1));
+      expect(rig.presentation.begins, isEmpty);
+
+      reveal.complete(AccountDisplay.fromNative(fixture()));
+      await _pump(tester);
+      final id = rig.account.reveals.single;
+      expect(rig.app.accountDisplayId, id);
+      expect(rig.presentation.begins, [id]);
+      expect(rig.presentation.brightness, [true]);
+      expect(find.byType(QrFramePlayer), findsNothing);
+      expect(
+        find.byKey(const ValueKey('qr-presentation-loading')),
+        findsOneWidget,
+      );
+
+      begin.complete();
+      await _pump(tester);
+      expect(find.byType(QrFramePlayer), findsOneWidget);
+      expect(find.text('Hide account QR'), findsOneWidget);
+      final display = rig.app.accountDisplay!;
+      await tester.tap(find.text('Hide account QR'));
+      expect(rig.app.accountDisplayId, isNull);
+      expect(display.isClosed, isTrue);
+      await _pump(tester);
+      expect(rig.presentation.ends, [id]);
+      expect(rig.account.cancellations, [id]);
+      expect(find.byType(QrFramePlayer), findsNothing);
+      expect(find.text('Sign a payment'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'presentation begin failure closes and erases the exact account display',
+    (tester) async {
+      rig.presentation.onBegin = (_) async => throw StateError('begin failed');
+      await tester.pumpWidget(_host(rig));
+      await rig.reveal();
+      final display = rig.app.accountDisplay!;
+      final id = rig.account.reveals.single;
+      await _pump(tester);
+      expect(display.isClosed, isTrue);
+      expect(rig.app.accountDisplayId, isNull);
+      expect(rig.account.cancellations, [id]);
+      expect(rig.presentation.begins, [id]);
+      expect(rig.presentation.ends, [id]);
+      expect(find.byType(QrFramePlayer), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'close before a pending begin reply never reveals the retired QR',
+    (tester) async {
+      final begin = Completer<void>();
+      addTearDown(() {
+        if (!begin.isCompleted) begin.complete();
+      });
+      rig.presentation.onBegin = (_) => begin.future;
+      await tester.pumpWidget(_host(rig));
+      await rig.reveal();
+      await _pump(tester);
+      final id = rig.account.reveals.single;
+      final display = rig.app.accountDisplay!;
+      await tester.runAsync(rig.app.closeAccountReveal);
+      await _pump(tester);
+      expect(display.isClosed, isTrue);
+      expect(rig.app.accountDisplayId, isNull);
+      begin.complete();
+      await _pump(tester);
+      expect(rig.presentation.ends, [id]);
+      expect(rig.account.cancellations, [id]);
+      expect(find.byType(QrFramePlayer), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'a stale unavailable callback and late begin cannot close a replacement display',
+    (tester) async {
+      final oldBegin = Completer<void>();
+      addTearDown(() {
+        if (!oldBegin.isCompleted) oldBegin.complete();
+      });
+      rig.presentation.onBegin = (_) => oldBegin.future;
+      await tester.pumpWidget(_host(rig));
+      await rig.reveal();
+      await _pump(tester);
+      final oldId = rig.account.reveals.single;
+      rig.presentation.onEnd = (id) async {
+        if (id == oldId) throw StateError('retired lease end failed');
+      };
+      final staleUnavailable = tester
+          .widget<QrPresentationSurface>(find.byType(QrPresentationSurface))
+          .onUnavailable;
+      await rig.app.closeAccountReveal(returnHome: false);
+      await _pump(tester);
+      rig.presentation.onBegin = (_) async {};
+      await rig.reveal();
+      await _pump(tester);
+      final currentId = rig.account.reveals.last;
+      final display = rig.app.accountDisplay!;
+      expect(currentId, isNot(oldId));
+      expect(find.byType(QrFramePlayer), findsOneWidget);
+      staleUnavailable();
+      oldBegin.complete();
+      await _pump(tester);
+      expect(rig.app.accountDisplayId, currentId);
+      expect(display.isClosed, isFalse);
+      expect(rig.account.cancellations, [oldId]);
+      expect(rig.presentation.begins, [oldId, currentId]);
+      expect(rig.presentation.ends, [oldId]);
+      expect(find.byType(QrFramePlayer), findsOneWidget);
+      await tester.runAsync(rig.app.closeAccountReveal);
+      await _pump(tester);
+    },
+  );
+
+  testWidgets(
+    'parent background cleanup ends presentation without reopening the account QR',
+    (tester) async {
+      rig.presentation.onBegin = (id) async {
+        if (rig.app.accountDisplayId != id) throw StateError('retired owner');
+      };
+      await tester.pumpWidget(_host(rig));
+      await rig.reveal();
+      await _pump(tester);
+      final id = rig.account.reveals.single;
+      final display = rig.app.accountDisplay!;
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      rig.app.onLifecycle(AppLifecycleState.paused);
+      expect(rig.app.accountDisplayId, isNull);
+      expect(display.isClosed, isTrue);
+      await _pump(tester);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await _pump(tester);
+      expect(rig.presentation.acquired, [id]);
+      expect(rig.presentation.begins, everyElement(id));
+      expect(rig.presentation.ends, isNotEmpty);
+      expect(rig.presentation.ends, everyElement(id));
+      expect(rig.account.cancellations, [id]);
+      expect(find.byType(QrFramePlayer), findsNothing);
+      expect(find.text('Sign a payment'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'presentation end failure conceals the QR and closes the matching account owner',
+    (tester) async {
+      final navigator = GlobalKey<NavigatorState>();
+      rig.presentation.onEnd = (_) async => throw StateError('end failed');
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          home: ListenableBuilder(
+            listenable: rig.app,
+            builder: (_, _) => AccountScreen(
+              controller: rig.app,
+              presentationService: rig.presentation,
+            ),
+          ),
+        ),
+      );
+      await rig.reveal();
+      await _pump(tester);
+      final id = rig.account.reveals.single;
+      final display = rig.app.accountDisplay!;
+      unawaited(
+        navigator.currentState!.push<void>(
+          MaterialPageRoute(
+            builder: (_) => const Scaffold(body: Text('Covered')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(display.isClosed, isTrue);
+      expect(rig.app.accountDisplayId, isNull);
+      expect(rig.account.cancellations, [id]);
+      expect(rig.presentation.ends, [id]);
+      expect(find.byType(QrFramePlayer, skipOffstage: false), findsNothing);
+    },
+  );
+
+  testWidgets('a closed display never publishes its native presentation id', (
+    tester,
+  ) async {
+    await rig.reveal();
+    final id = rig.account.reveals.single;
+    expect(rig.app.accountDisplayId, id);
+    rig.app.accountDisplay!.close();
+    expect(rig.app.accountDisplayId, isNull);
+    await tester.pumpWidget(_host(rig));
+    await _pump(tester);
+    expect(rig.presentation.begins, isEmpty);
+    expect(find.byType(QrFramePlayer), findsNothing);
+    await tester.runAsync(rig.app.closeAccountReveal);
+    await _pump(tester);
+  });
+}

@@ -243,6 +243,22 @@ class AppController extends ChangeNotifier {
 
   CustodyFault? get custodyFault =>
       _ownCustodyFault ?? requests.custodyFault ?? addresses.custodyFault;
+
+  /// Exact native reveal ID while its live QR display can be presented.
+  String? get accountDisplayId {
+    final display = accountDisplay;
+    return !_disposed &&
+            _active &&
+            stage == AppStage.accountReveal &&
+            !accountBusy &&
+            !_accountClosing &&
+            display != null &&
+            !display.isClosed &&
+            _accountRead?.id == _accountId
+        ? _accountId
+        : null;
+  }
+
   bool get accountNameAvailable => _accountNameAvailable;
   AccountDisplayName get accountDisplayName => _accountNameAvailable
       ? accountNames.value
