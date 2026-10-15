@@ -30,6 +30,10 @@ internal class E2EVaultKeys(private val path: Path) : VaultKeys, VaultRemovalKey
         true, true, true, 3, -1, true, false)
     override fun contains() = Files.exists(path)
     override fun observationForInventory(): VaultKeyObservation { check(contains()); return observation }
+    override fun observationForInventory(form: AndroidVaultStorageForm): VaultKeyObservation {
+        check(contains(form))
+        return observation
+    }
     private fun key() = VaultWrappingKey(SecretKeySpec(ByteArray(32) { 0x35 }, "AES"), observation)
     override fun load(): VaultWrappingKey { protectedReads.incrementAndGet(); check(contains()); return key() }
     override fun generate(profile: AndroidVaultProfile): VaultWrappingKey {
