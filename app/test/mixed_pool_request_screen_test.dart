@@ -278,7 +278,7 @@ void main() {
     tester,
   ) async {
     final (_, controller) = await _pumpReview(tester, const Size(390, 844), 1);
-    final total = find.text('Total leaving Account 0');
+    final total = find.text('Total leaving Account\u00A00');
     expect(total, findsOneWidget);
     expect(isInScrollableFlow(tester, total), isFalse);
     final dock = find.byKey(const ValueKey('expanded-review-decision-dock'));
@@ -315,7 +315,7 @@ void main() {
       );
       final flow = find.byKey(const ValueKey('expanded-review-decision-flow'));
       await tester.scrollUntilVisible(flow, 300);
-      final total = find.text('Total leaving Account 0');
+      final total = find.text('Total leaving Account\u00A00');
       expect(total, findsOneWidget);
       expect(isInScrollableFlow(tester, total), isTrue);
       expect(find.descendant(of: flow, matching: total), findsOneWidget);

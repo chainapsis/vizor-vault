@@ -172,7 +172,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(details);
         await tester.pumpAndSettle();
-        expect(find.text('From Account 0', skipOffstage: false), findsWidgets);
+        expect(find.text('From Account\u00A00', skipOffstage: false), findsWidgets);
         await tester.tap(details);
         await tester.pumpAndSettle();
         final acknowledged = find.text('Vizor scanned it').hitTestable();
