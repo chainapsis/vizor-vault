@@ -56,6 +56,17 @@ def decode_capture_packets(raw, index, prefix="accountQr"):
     return image
 
 
+def verify_compiled_account_asset(apk, expected):
+    historical = (ROOT / "fixtures/native-vault/account-export.cbor").read_bytes()
+    if not 1 <= len(expected) <= 2048 or expected == historical:
+        raise RuntimeError("Compiled account oracle is absent or still historical")
+    name = "assets/native-vault/compiled-account-export.cbor"
+    with zipfile.ZipFile(apk) as archive:
+        matches = [entry for entry in archive.infolist() if entry.filename == name]
+        if len(matches) != 1 or archive.read(matches[0]) != expected:
+            raise RuntimeError("E2E APK does not contain the exact generated compiled account oracle")
+
+
 def verify_request_captures(raw):
     match = re.search(r"^INSTRUMENTATION_RESULT: flutterReviewCaptures=([^\r\n]+)$", raw, re.MULTILINE)
     if match is None or len(match.group(1).encode()) > 256 * 1024:
@@ -276,6 +287,14 @@ def main():
     verify_sources(source, head)
     apks = [ROOT / "app/build/app/outputs/apk/e2e/app-e2e.apk",
             ROOT / "app/build/app/outputs/apk/androidTest/e2e/app-e2e-androidTest.apk"]
+    compiled_oracle = output / "compiled-account-oracle"
+    compiled_oracle.mkdir(parents=True, exist_ok=True)
+    compiled_account = compiled_oracle / "compiled-account-export.cbor"
+    compiled_account.unlink(missing_ok=True)
+    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+         "vault-compiled-account-fixture", compiled_oracle], timeout=180)
+    expected_compiled_account = compiled_account.read_bytes()
+    verify_compiled_account_asset(apks[0], expected_compiled_account)
     installed = []
     for apk, expected, filename in zip(apks, (PACKAGE, PACKAGE + ".test"), ("installed-app.apk", "installed-test.apk")):
         badging = run([aapt, "dump", "badging", apk])
@@ -339,6 +358,7 @@ def main():
                      "sdk": run(target + ["shell", "getprop", "ro.build.version.sdk"]).strip(),
                      "airplaneMode": True},
         "apks": installed,
+        "compiledAccountSha256": hashlib.sha256(expected_compiled_account).hexdigest(),
         "vaultRemovalCases": str((output / "vault-removal-cases.json").relative_to(ROOT)),
         "verified": ["atomic no-replace publication", "existing and symlink target preservation", "invalid publication rejection", "native draft ownership isolation", "read-only vault header and unsafe file rejection", "native word controls", "modal touch isolation", "confirmed BIP39 restore",
                      "encrypted native vault", "explicit account export", "one-use JNI signing",

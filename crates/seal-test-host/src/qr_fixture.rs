@@ -4,9 +4,10 @@ use std::{fs, path::Path};
 
 use anyhow::{Context, Result, ensure};
 use qrcode::{Color, EcLevel, QrCode, render::svg};
-use seal_core::native_vault::VaultDraft;
+use seal_core::native_vault::{VaultDraft, VaultMaterial};
 use seal_protocol::{
-    AccountCapabilities, Message, NetworkId, UrFragmentEncoder, compute_review_context_commitment,
+    AccountCapabilities, AccountExport, Message, NetworkId, UrFragmentEncoder,
+    compute_review_context_commitment,
 };
 use serde_json::json;
 
@@ -28,6 +29,18 @@ pub fn write_fixture(destination: &Path) -> Result<()> {
 
 pub fn write_account_fixture(destination: &Path) -> Result<()> {
     write_message(destination, ACCOUNT, 256, "AccountExport")
+}
+
+/// Write the canonical kind-1 account export produced by this mobile build.
+/// The checked-in kind-1 fixture remains the historical capability-3 record;
+/// this excluded E2E oracle projects its exact identity to capability 7.
+pub fn write_vault_compiled_account_fixture(destination: &Path) -> Result<()> {
+    fs::create_dir_all(destination)?;
+    fs::write(
+        destination.join("compiled-account-export.cbor"),
+        synthetic_vault_compiled_account()?.2,
+    )?;
+    Ok(())
 }
 
 /// Generate the same public entropy-zero BIP39 account pairing envelope used
@@ -209,6 +222,14 @@ pub fn verify_vault_pairing_context_frames(path: &Path, expected: &[u8]) -> Resu
 }
 
 fn synthetic_vault_pairing_context() -> Result<Vec<u8>> {
+    let (material, compiled_account, _) = synthetic_vault_compiled_account()?;
+    let envelope = material
+        .account_pairing_envelope(compiled_account, true)
+        .map_err(|_| anyhow::anyhow!("derive public protected-vault pairing context"))?;
+    Ok(Message::AccountPairingEnvelopeV1(Box::new(envelope)).encode()?)
+}
+
+fn synthetic_vault_material() -> Result<VaultMaterial> {
     // BIP39 256-bit entropy zero with an empty passphrase. The final index is
     // its checksum-bearing 24th word. This fixture controls no funds.
     let mut words = [0_u16; 24];
@@ -220,18 +241,61 @@ fn synthetic_vault_pairing_context() -> Result<Vec<u8>> {
         .iter()
         .map(|position| words[*position as usize])
         .collect();
-    let material = draft
+    draft
         .confirm(&answers)
-        .map_err(|_| anyhow::anyhow!("confirm public BIP39 vault fixture"))?;
-    let mut base = material
+        .map_err(|_| anyhow::anyhow!("confirm public BIP39 vault fixture"))
+}
+
+fn synthetic_vault_compiled_account() -> Result<(VaultMaterial, AccountExport, Vec<u8>)> {
+    let material = synthetic_vault_material()?;
+    let historical = material
         .account_export()
         .map_err(|_| anyhow::anyhow!("derive public protected-vault account"))?;
-    base.capabilities =
-        AccountCapabilities::new(base.capabilities.0 | AccountCapabilities::SIGN_SHARED_SPEND_V2)?;
-    let envelope = material
-        .account_pairing_envelope(base, true)
-        .map_err(|_| anyhow::anyhow!("derive public protected-vault pairing context"))?;
-    Ok(Message::AccountPairingEnvelopeV1(Box::new(envelope)).encode()?)
+    let Message::AccountExport(frozen) = Message::decode(ACCOUNT)? else {
+        anyhow::bail!("historical protected-vault fixture is not kind 1");
+    };
+    ensure!(
+        historical == frozen
+            && Message::AccountExport(historical.clone())
+                .encode()?
+                .as_slice()
+                == ACCOUNT,
+        "public BIP39 projection differs from the canonical historical fixture"
+    );
+    ensure!(
+        historical.capabilities.0 == AccountCapabilities::LEGACY_ORDINARY_MASK,
+        "historical protected-vault fixture has unexpected capabilities"
+    );
+    let mut compiled = historical.clone();
+    compiled.capabilities = AccountCapabilities::new(
+        historical.capabilities.0 | AccountCapabilities::SIGN_SHARED_SPEND_V2,
+    )?;
+    ensure_same_account_identity(&historical, &compiled)?;
+    let bytes = Message::AccountExport(compiled.clone()).encode()?;
+    let Message::AccountExport(decoded) = Message::decode(&bytes)? else {
+        anyhow::bail!("compiled protected-vault fixture is not kind 1");
+    };
+    ensure!(
+        decoded == compiled && Message::AccountExport(decoded).encode()? == bytes,
+        "compiled protected-vault fixture is not canonical"
+    );
+    Ok((material, compiled, bytes))
+}
+
+fn ensure_same_account_identity(
+    historical: &AccountExport,
+    compiled: &AccountExport,
+) -> Result<()> {
+    ensure!(
+        compiled.capabilities.0 == AccountCapabilities::KNOWN_MASK
+            && historical.network == compiled.network
+            && historical.account_index == compiled.account_index
+            && historical.seed_fingerprint == compiled.seed_fingerprint
+            && historical.canonical_ufvk == compiled.canonical_ufvk
+            && historical.account_commitment == compiled.account_commitment,
+        "compiled export differs from the historical account outside capabilities"
+    );
+    Ok(())
 }
 
 fn write_message(
@@ -694,5 +758,39 @@ mod tests {
         assert!(verify_vault_pairing_context_frames(&path, &expected).is_err());
         fs::write(&path, vec![0; 96 * 1024 + 1]).unwrap();
         assert!(verify_vault_pairing_context_frames(&path, &expected).is_err());
+    }
+
+    #[test]
+    fn compiled_vault_account_is_canonical_kind_one_with_only_capability_seven_changed() {
+        let (_, compiled, bytes) = synthetic_vault_compiled_account().unwrap();
+        let Message::AccountExport(historical) = Message::decode(ACCOUNT).unwrap() else {
+            panic!("historical kind-1 account")
+        };
+        assert_eq!(
+            historical.capabilities.0,
+            AccountCapabilities::LEGACY_ORDINARY_MASK
+        );
+        assert_eq!(compiled.capabilities.0, AccountCapabilities::KNOWN_MASK);
+        ensure_same_account_identity(&historical, &compiled).unwrap();
+        assert_ne!(bytes.as_slice(), ACCOUNT);
+        assert_eq!(
+            bytes,
+            Message::AccountExport(compiled.clone()).encode().unwrap()
+        );
+        let Message::AccountPairingEnvelopeV1(pairing) =
+            Message::decode(&synthetic_vault_pairing_context().unwrap()).unwrap()
+        else {
+            panic!("kind-9 pairing context")
+        };
+        assert_eq!(pairing.base_account, compiled);
+
+        let directory = tempfile::tempdir().unwrap();
+        write_vault_compiled_account_fixture(directory.path()).unwrap();
+        assert_eq!(
+            fs::read(directory.path().join("compiled-account-export.cbor")).unwrap(),
+            Message::AccountExport(pairing.base_account)
+                .encode()
+                .unwrap()
+        );
     }
 }

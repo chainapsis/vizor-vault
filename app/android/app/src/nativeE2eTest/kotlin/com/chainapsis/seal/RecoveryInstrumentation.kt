@@ -184,7 +184,7 @@ class RecoveryInstrumentation : Instrumentation() {
             mainNow { activity.nativeVault.exportAccount { account = it.getOrThrow() } }
             allow(activity)
             await { account != null }
-            val expected = targetContext.assets.open("native-vault/account-export.cbor").use { it.readBytes() }
+            val expected = targetContext.assets.open("native-vault/compiled-account-export.cbor").use { it.readBytes() }
             check(account!!.contentEquals(expected))
             mainNow { activity.nativeVault.discardResponse { check(it.isSuccess) } }
             await { !activity.nativeVault.isBusy }

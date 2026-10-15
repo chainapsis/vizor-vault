@@ -5,10 +5,14 @@ import copy
 import json
 from pathlib import Path
 import runpy
+import tempfile
 import unittest
+import warnings
+import zipfile
 
 lane = runpy.run_path(str(Path(__file__).with_name("verify-android-recovery.py")))
 decode = lane["decode_capture_packets"]
+verify_compiled_account_asset = lane["verify_compiled_account_asset"]
 
 
 def packet_lines(payload):
@@ -58,6 +62,40 @@ class CapturePacketsTest(unittest.TestCase):
         for snapshot, revision in ((changed, head), (source, "0" * 40)):
             with self.subTest(revision=revision), self.assertRaises(RuntimeError):
                 lane["verify_sources"](snapshot, revision)
+
+
+class CompiledAccountAssetTest(unittest.TestCase):
+    def test_exact_single_generated_asset_is_accepted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            apk = Path(directory) / "app.apk"
+            with zipfile.ZipFile(apk, "w") as archive:
+                archive.writestr(
+                    "assets/native-vault/compiled-account-export.cbor",
+                    b"compiled-kind-one",
+                )
+            verify_compiled_account_asset(apk, b"compiled-kind-one")
+
+    def test_missing_duplicate_substituted_or_historical_asset_fails(self):
+        historical = (Path(__file__).resolve().parents[1] /
+                      "fixtures/native-vault/account-export.cbor").read_bytes()
+        with tempfile.TemporaryDirectory() as directory:
+            for name, entries, expected in (
+                ("missing", [], b"compiled-kind-one"),
+                ("substituted", [b"other"], b"compiled-kind-one"),
+                ("historical", [historical], historical),
+                ("duplicate", [b"compiled-kind-one", b"compiled-kind-one"], b"compiled-kind-one"),
+            ):
+                apk = Path(directory) / f"{name}.apk"
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", UserWarning)
+                    with zipfile.ZipFile(apk, "w") as archive:
+                        for payload in entries:
+                            archive.writestr(
+                                "assets/native-vault/compiled-account-export.cbor",
+                                payload,
+                            )
+                with self.subTest(name=name), self.assertRaises(RuntimeError):
+                    verify_compiled_account_asset(apk, expected)
 
 
 class BasicAuthenticationEvidenceTest(unittest.TestCase):

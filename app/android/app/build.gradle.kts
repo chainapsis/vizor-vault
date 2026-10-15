@@ -132,6 +132,7 @@ configurations.named("e2eApi") {
 
 abstract class GenerateE2eAssets : DefaultTask() {
     @get:InputDirectory abstract val source: DirectoryProperty
+    @get:InputDirectory abstract val compiledAccountSource: DirectoryProperty
     @get:InputDirectory abstract val multipleRecipientSource: DirectoryProperty
     @get:InputDirectory abstract val independentBatchSource: DirectoryProperty
     @get:InputDirectory abstract val requestQr: DirectoryProperty
@@ -141,6 +142,7 @@ abstract class GenerateE2eAssets : DefaultTask() {
     @TaskAction fun generate() {
         files.sync {
             from(source) { include("account-export.cbor", "request.cbor", "review.json", "receive-addresses.json") }
+            from(compiledAccountSource) { include("compiled-account-export.cbor") }
             from(requestQr) { include("frames.json"); rename("frames.json", "request-frames.json") }
             from(requestQr) { include("receive-qr-decoded.json") }
             into(output.dir("native-vault"))
@@ -161,6 +163,15 @@ abstract class GenerateE2eAssets : DefaultTask() {
 }
 
 val e2eRequestQr = layout.buildDirectory.dir("generated/e2eRequestQr")
+val e2eCompiledAccount = layout.buildDirectory.dir("generated/e2eCompiledAccount")
+val generateE2eCompiledAccount by tasks.registering(Exec::class) {
+    workingDir = rootProject.file("../..")
+    commandLine("cargo", "run", "--locked", "-p", "seal-test-host", "--",
+        "vault-compiled-account-fixture", e2eCompiledAccount.get().asFile.absolutePath)
+    outputs.file(e2eCompiledAccount.map { it.file("compiled-account-export.cbor") })
+    outputs.upToDateWhen { false }
+}
+
 val generateE2eRequestQr by tasks.registering(Exec::class) {
     workingDir = rootProject.file("../..")
     commandLine("cargo", "run", "--locked", "-p", "seal-test-host", "--",
@@ -180,8 +191,9 @@ val generateE2eReceiveQr by tasks.registering(Exec::class) {
 }
 
 val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
-    dependsOn(generateE2eReceiveQr)
+    dependsOn(generateE2eReceiveQr, generateE2eCompiledAccount)
     source.set(rootProject.file("../../fixtures/native-vault"))
+    compiledAccountSource.set(e2eCompiledAccount)
     multipleRecipientSource.set(rootProject.file("../../crates/seal-mobile/test-fixtures/multiple-recipient-native-vault"))
     independentBatchSource.set(rootProject.file("../../crates/seal-mobile/test-fixtures/independent-batch-native-vault"))
     requestQr.set(e2eRequestQr)
