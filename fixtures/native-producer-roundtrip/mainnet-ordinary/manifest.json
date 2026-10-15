@@ -1,0 +1,283 @@
+{
+  "account_index": 0,
+  "admission": "public producer/response/optional proof evidence only; app Sapling parameter ownership, durable funding/RPC, paired-device and named-chain gates remain separate",
+  "base_account_commitment": "0213d2bcd0895a303067930e5bda1fe79057b95da0b42fff7adefdd915ca44df",
+  "compact_source": "exact native signing request payload, with private owner marker absent; wallet-held original owner retained",
+  "files": {
+    "account": {
+      "bytes": 477,
+      "path": "account-pairing.cbor",
+      "sha256": "bc4a0932b9a376e6c875c7272eb7c7b7e47abd2946e7a5a692019d8534708249"
+    },
+    "compact": {
+      "bytes": 3155,
+      "path": "compact.pczt",
+      "sha256": "624325463bdc6096fb28135431a014079cfe1c07af391512a74d697100c08a4e"
+    },
+    "original": {
+      "bytes": 9628,
+      "path": "original.pczt",
+      "sha256": "ef2c0133b36d2752ca0873d89efb583dea86bb49cc0b0e16e90b31eb266c7397"
+    },
+    "proven": {
+      "bytes": 24288,
+      "path": "signed-proven.pczt",
+      "sha256": "c224dc9d919c7d6ddf04ba4dfb0c0c16ba51655b93f50a77a08eed86bc2d6f6b"
+    },
+    "proven_original": {
+      "bytes": 24160,
+      "path": "proven-original.pczt",
+      "sha256": "63fe077953a83059ee2ca11cffe5202f0b16a1d4fd43de2f909b3740345f9b44"
+    },
+    "request": {
+      "bytes": 3264,
+      "path": "request.cbor",
+      "sha256": "2ad56103d83cc4a2f3f8e11379fdaeedee29fb4833c598892078207942d40139"
+    },
+    "response": {
+      "bytes": 278,
+      "path": "response.cbor",
+      "sha256": "bef1046ebd670d822a572c54193707fad9c97a83e95d72f70e6cd42990d811d2"
+    },
+    "signed": {
+      "bytes": 9756,
+      "path": "signed.pczt",
+      "sha256": "de6543881d82295a6a12bb36f513379c804f36a75a5e39fe849a2c18b29ddcf8"
+    },
+    "transaction": {
+      "bytes": 18306,
+      "path": "final.tx",
+      "sha256": "899af4ac2947bbac190a64bd715a9385bf0ec72bc063343c2edd61d2d4ff3ade"
+    }
+  },
+  "fixture": "mainnet-ordinary",
+  "funding_source": "SDK synthetic compact blocks; native import, scan, ordinary/Max Proposal and PCZT use actual WalletNetwork parameters",
+  "native_network": "Main",
+  "native_nu6_3_activation": 3428143,
+  "network": "mainnet",
+  "producer": {
+    "change_values": [
+      {
+        "pool": "Orchard",
+        "value_zat": 70000
+      }
+    ],
+    "fee_zat": 20000,
+    "native_network": "Main",
+    "payment_zat": 10000,
+    "positive_change_count": 1,
+    "producer": "exact retained Offline ordinary/MaxSpendable Proposal",
+    "proposed_tx_version": "Some(V6)",
+    "reserved_input_count": 1,
+    "selected_input_count": 1,
+    "selected_inputs": [
+      {
+        "output_index": 0,
+        "pool": "Orchard",
+        "txid": "b2f7f581d6de3c06a822fd6e7e8265fbc00f8401696a5bdc34f5a6d2ff3f922f"
+      }
+    ],
+    "target_height": 3428154
+  },
+  "proof": {
+    "effect_hash": "bdfff3e553ef3807ceb8e217bee1c38d4cd60d2900cfc7c485662242ed011ace",
+    "final_transaction_source": "proven-original plus exact verified signatures; signed-proven is a separate native diagnostic",
+    "metadata_without_proofs_rejected": true,
+    "missing_sapling_keys_rejected": false,
+    "proof_only_enrichment_checked": true,
+    "requires_sapling_keys": false,
+    "status": "real native proof/extraction and independent raw transaction ID check passed"
+  },
+  "public_entropy_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+  "public_seed_kind": "BIP39 zero256 entropy,24 words,empty passphrase,64-byte derived seed; actual native network key derivation",
+  "request_kind": 2,
+  "review": {
+    "action_counts": [
+      {
+        "logical_actions": 0,
+        "pool": "Transparent"
+      },
+      {
+        "logical_actions": 0,
+        "pool": "Sapling"
+      },
+      {
+        "logical_actions": 2,
+        "pool": "Orchard"
+      },
+      {
+        "logical_actions": 2,
+        "pool": "Ironwood"
+      }
+    ],
+    "consensus_branch_id": 933566043,
+    "conventional_fee_zat": 20000,
+    "effect_hash": "bdfff3e553ef3807ceb8e217bee1c38d4cd60d2900cfc7c485662242ed011ace",
+    "expiry_height": 3428194,
+    "external_debit_zat": 30000,
+    "external_payment_zat": 10000,
+    "fee_overpay_zat": 0,
+    "fee_zat": 20000,
+    "inputs": [
+      {
+        "action_index": 0,
+        "authorization": "Required",
+        "nullifier": "8de10755d931826bbb59e792d25dab7520ecc82b75c55df3dc4dc9ff745cc818",
+        "pool": "Orchard",
+        "randomized_key": "369496cbb323387eac5e80c9c6f4e85e0c93dadac0b443b75ad8325ac53f1d06",
+        "value_zat": 100000
+      },
+      {
+        "action_index": 1,
+        "authorization": "Required",
+        "nullifier": "ba5a481940c73b9b884cd29a679178470318bcf79d9a91bced11bfa682079f03",
+        "pool": "Orchard",
+        "randomized_key": "4d4324ca16b2e2bdbfd9028ca33abec416d397f97d43deef9267daed35c82d24",
+        "value_zat": 0
+      },
+      {
+        "action_index": 0,
+        "authorization": "PreauthorizedDummy",
+        "nullifier": "733c1f0cfa883c7e29707607dabb936afa2ef931b1d0c9034a6447b928167e10",
+        "pool": "Ironwood",
+        "randomized_key": "d743e6477cdc9efb8f8d12c876615e9d80b63b7f50e72c8052ceff98d9992630",
+        "value_zat": 0
+      },
+      {
+        "action_index": 1,
+        "authorization": "PreauthorizedDummy",
+        "nullifier": "ff51b43a209f30f3c89b3d754062641d3b7007d8992c55d9b4e681872d0eb906",
+        "pool": "Ironwood",
+        "randomized_key": "0b8416f79aba6146fa30353e99f36816d655a7cc21841cbd82c7bda713ed4702",
+        "value_zat": 0
+      }
+    ],
+    "outputs": [
+      {
+        "address": "u1essp5mc0hj69x0pwy3akdhxs78vusd79upcx0xslwnqyrzl3n092y85scml6wr5u3mkg63k6yhttjxqmgl6t34xspv3n59kenq4d4ghk",
+        "amount_zat": 70000,
+        "pool": "Orchard",
+        "role": "OwnedInternal"
+      },
+      {
+        "address": "u1ndztj8e2c0dg52j67w60und2w6uyt5q743dkw9sfrndv8uzlgjurwmu6km8cyn8sgplmyxdtxqen2yxt2t402p87zka3s4tsk50es6pe",
+        "amount_zat": 10000,
+        "pool": "Ironwood",
+        "role": "ExternalPayment"
+      }
+    ],
+    "pool_balances": [
+      {
+        "input_zat": 100000,
+        "net_zat": 30000,
+        "output_zat": 70000,
+        "pool": "Orchard"
+      },
+      {
+        "input_zat": 0,
+        "net_zat": -10000,
+        "output_zat": 10000,
+        "pool": "Ironwood"
+      },
+      {
+        "input_zat": 0,
+        "net_zat": 0,
+        "output_zat": 0,
+        "pool": "Transparent"
+      },
+      {
+        "input_zat": 0,
+        "net_zat": 0,
+        "output_zat": 0,
+        "pool": "Sapling"
+      }
+    ],
+    "required_signatures": [
+      {
+        "action_index": 0,
+        "pool": "Orchard"
+      },
+      {
+        "action_index": 1,
+        "pool": "Orchard"
+      }
+    ],
+    "review_hash": "f17502a061188e86212f599502952c137f523f022fc8aca22349d54455f35a72",
+    "shielded_sighash": "bdfff3e553ef3807ceb8e217bee1c38d4cd60d2900cfc7c485662242ed011ace",
+    "transaction_version": 6
+  },
+  "schema": "vizor.native-vault-roundtrip.fixture.v1",
+  "source": {
+    "commit": "23e97e5702a9c94ee0228c20264e1ce0c0ead503",
+    "files": [
+      {
+        "bytes": 12077,
+        "path": "rust/Cargo.toml",
+        "sha256": "275bb6a29d8151c60303145d1be48b7e494265e9f416976f118adb6a480dbfdf"
+      },
+      {
+        "bytes": 227681,
+        "path": "rust/Cargo.lock",
+        "sha256": "320497f3aa0cdc7ef21257ca18b0260fe7ae4eeef4824a852c8a6dbaf469d0d5"
+      },
+      {
+        "bytes": 309940,
+        "path": "rust/vendor/seal/PROVENANCE.json",
+        "sha256": "9ba26b73dd21244cba36ce2b16f1e137bdaf1c89866985f47c06d6065510e878"
+      },
+      {
+        "bytes": 145500,
+        "path": "rust/src/wallet/keys.rs",
+        "sha256": "d2126ba40510338d712b70a1f62a6fdf41d739510fd71b876d586b451f513f24"
+      },
+      {
+        "bytes": 289607,
+        "path": "rust/src/wallet/sync/send.rs",
+        "sha256": "076bbce6afd7d64a6711b5a462808087b364de0316bc5de886df9fb4ceac324d"
+      },
+      {
+        "bytes": 21365,
+        "path": "rust/src/wallet/sync/offline_app_fixture.rs",
+        "sha256": "ed8a344022774a649e59faf32bc25b45f5822c9324b999bc0f16f23718860359"
+      },
+      {
+        "bytes": 25261,
+        "path": "rust/src/wallet/sync/send/producer_vectors/paired_vault.rs",
+        "sha256": "eaaa6c20af77f7aba509076284b724eb0e34dc6adf83c4cd08a2977906b816e1"
+      },
+      {
+        "bytes": 21183,
+        "path": "rust/src/wallet/sync/send/producer_vectors/native_roundtrip.rs",
+        "sha256": "0b7d4bfd002c615caff67b9459e5622334bcc428d9dce173c2a8d096177a92ea"
+      },
+      {
+        "bytes": 9316,
+        "path": "rust/src/wallet/sync/send/producer_vectors/native_roundtrip/frozen.rs",
+        "sha256": "e9c363512520eb525685275852120b2804d86b35007c0f4af6b93fe88caf1ccd"
+      },
+      {
+        "bytes": 34527,
+        "path": "rust/src/wallet/offline/signing.rs",
+        "sha256": "b2a8048c3a37039f75c1df659898a41e930c51afa68be0defe0ac28403d56aa4"
+      },
+      {
+        "bytes": 3733,
+        "path": "rust/src/wallet/offline/signing/sapling_parameters.rs",
+        "sha256": "83148ece3a8857a955bf2d43ec37058ae86b1ba3bd509eeca4e1ba85687b1cd1"
+      },
+      {
+        "bytes": 9889,
+        "path": "rust/src/wallet/offline/signing/shared_spend.rs",
+        "sha256": "065eaaa1dce88a62e4ea5d3d903a8f4f48d2d780c2d28789afed09cf8553fefc"
+      },
+      {
+        "bytes": 5428,
+        "path": "rust/src/wallet/offline/signing/shared_spend/request.rs",
+        "sha256": "a985de78cc79343eac255530827ec541e200c9776a5b6bda2417b38e54921421"
+      }
+    ],
+    "repository": "chainapsis/vizor-wallet-offline-companion",
+    "working_tree_clean": true
+  },
+  "synthetic_only": true
+}

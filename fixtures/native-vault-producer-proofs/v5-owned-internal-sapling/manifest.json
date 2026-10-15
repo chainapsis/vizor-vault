@@ -1,0 +1,128 @@
+{
+  "admission": "unchanged Root-accepted producer inputs and Android app response, real proof/extraction; independent Root host finalizer and app lifecycle acceptance remain separate",
+  "effect_hash": "be098940727909a38d380867ef6d3f58db16fbd6ad035bfa754a43331b6f3ce3",
+  "files": {
+    "account": {
+      "bytes": 481,
+      "path": "account-pairing.cbor",
+      "sha256": "bcb41bea0f45c2f0f00caf0940472f54d588fed566dd00e1bcce56d3cb83766a"
+    },
+    "compact": {
+      "bytes": 3787,
+      "path": "compact.pczt",
+      "sha256": "69b2ad598aa744af095dcc3384a338d490528e0c9bb2c4421f2422d18d7ba6c4"
+    },
+    "original": {
+      "bytes": 6740,
+      "path": "original.pczt",
+      "sha256": "3ba7b541f3655758f61ea5982474c06452edf14fa5c1a46302f31c878a4eea11"
+    },
+    "proven_original": {
+      "bytes": 14390,
+      "path": "proven-original.pczt",
+      "sha256": "b8a0677a1690d81a4e777ff2372ab65f59eadf64d7588d9277679b330365087c"
+    },
+    "request": {
+      "bytes": 3930,
+      "path": "request.cbor",
+      "sha256": "3e88e47d45542129c760b048dfab65a9fd644a4c4a194440ca3866ffc7495644"
+    },
+    "response": {
+      "bytes": 312,
+      "path": "response.cbor",
+      "sha256": "8a2ca64b66d23e45dd467eac6f2db1c4f5d54cf5418e0bd71e257883d8762dcb"
+    },
+    "transaction": {
+      "bytes": 11133,
+      "path": "final.tx",
+      "sha256": "b56747ca520ebbe64bd3223ec4ea4d9f1c9d14c5e42a6e4ed87283646755018f"
+    }
+  },
+  "fixture": "v5-owned-internal-sapling",
+  "metadata_without_proofs_rejected": true,
+  "native_response_report": {
+    "head": "34f1c0da7d24edce49003ed0dd25fba10e136f21",
+    "response_sha256": "8a2ca64b66d23e45dd467eac6f2db1c4f5d54cf5418e0bd71e257883d8762dcb",
+    "schema": "seal.android-shared-spend-run.v1",
+    "sha256": "550807bf3f37866d367223499109fa9c3635966aca0dc3ac8275fd13da63ac1a"
+  },
+  "network": "testnet",
+  "proof_only_enrichment_checked": true,
+  "review_hash": "0641650029884727cbf67a4b865c41cce148b82e7630c9d6e496bb737a4defef",
+  "schema": "vizor.frozen-native-producer-proof.fixture.v1",
+  "signature_count": 2,
+  "source": {
+    "commit": "23e97e5702a9c94ee0228c20264e1ce0c0ead503",
+    "files": [
+      {
+        "bytes": 12077,
+        "path": "rust/Cargo.toml",
+        "sha256": "275bb6a29d8151c60303145d1be48b7e494265e9f416976f118adb6a480dbfdf"
+      },
+      {
+        "bytes": 227681,
+        "path": "rust/Cargo.lock",
+        "sha256": "320497f3aa0cdc7ef21257ca18b0260fe7ae4eeef4824a852c8a6dbaf469d0d5"
+      },
+      {
+        "bytes": 309940,
+        "path": "rust/vendor/seal/PROVENANCE.json",
+        "sha256": "9ba26b73dd21244cba36ce2b16f1e137bdaf1c89866985f47c06d6065510e878"
+      },
+      {
+        "bytes": 145500,
+        "path": "rust/src/wallet/keys.rs",
+        "sha256": "d2126ba40510338d712b70a1f62a6fdf41d739510fd71b876d586b451f513f24"
+      },
+      {
+        "bytes": 289607,
+        "path": "rust/src/wallet/sync/send.rs",
+        "sha256": "076bbce6afd7d64a6711b5a462808087b364de0316bc5de886df9fb4ceac324d"
+      },
+      {
+        "bytes": 21365,
+        "path": "rust/src/wallet/sync/offline_app_fixture.rs",
+        "sha256": "ed8a344022774a649e59faf32bc25b45f5822c9324b999bc0f16f23718860359"
+      },
+      {
+        "bytes": 25261,
+        "path": "rust/src/wallet/sync/send/producer_vectors/paired_vault.rs",
+        "sha256": "eaaa6c20af77f7aba509076284b724eb0e34dc6adf83c4cd08a2977906b816e1"
+      },
+      {
+        "bytes": 21183,
+        "path": "rust/src/wallet/sync/send/producer_vectors/native_roundtrip.rs",
+        "sha256": "0b7d4bfd002c615caff67b9459e5622334bcc428d9dce173c2a8d096177a92ea"
+      },
+      {
+        "bytes": 9316,
+        "path": "rust/src/wallet/sync/send/producer_vectors/native_roundtrip/frozen.rs",
+        "sha256": "e9c363512520eb525685275852120b2804d86b35007c0f4af6b93fe88caf1ccd"
+      },
+      {
+        "bytes": 34527,
+        "path": "rust/src/wallet/offline/signing.rs",
+        "sha256": "b2a8048c3a37039f75c1df659898a41e930c51afa68be0defe0ac28403d56aa4"
+      },
+      {
+        "bytes": 3733,
+        "path": "rust/src/wallet/offline/signing/sapling_parameters.rs",
+        "sha256": "83148ece3a8857a955bf2d43ec37058ae86b1ba3bd509eeca4e1ba85687b1cd1"
+      },
+      {
+        "bytes": 9889,
+        "path": "rust/src/wallet/offline/signing/shared_spend.rs",
+        "sha256": "065eaaa1dce88a62e4ea5d3d903a8f4f48d2d780c2d28789afed09cf8553fefc"
+      },
+      {
+        "bytes": 5428,
+        "path": "rust/src/wallet/offline/signing/shared_spend/request.rs",
+        "sha256": "a985de78cc79343eac255530827ec541e200c9776a5b6bda2417b38e54921421"
+      }
+    ],
+    "repository": "chainapsis/vizor-wallet-offline-companion",
+    "working_tree_clean": true
+  },
+  "source_input_index_sha256": "8909e290ceb07ab239a9e262505445c7c5f1fc5a2a7e77445aa43dba75554fa6",
+  "synthetic_only": true
+}

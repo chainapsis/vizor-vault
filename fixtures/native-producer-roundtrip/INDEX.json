@@ -1,0 +1,177 @@
+{
+  "fixtures": [
+    {
+      "fixture": "testnet-maximum-no-change",
+      "manifest": {
+        "bytes": 9330,
+        "path": "manifest.json",
+        "sha256": "9bca80f8950cf0cdaef40cfebd86ca205dd1b69dca6899faec29a6f9c2d55411"
+      },
+      "network": "testnet"
+    },
+    {
+      "fixture": "testnet-external-sapling",
+      "manifest": {
+        "bytes": 8918,
+        "path": "manifest.json",
+        "sha256": "0c9ec86ed8d97d797faa7d2fc065320e77f9521e0c36d1000ad11b445ff95ae4"
+      },
+      "network": "testnet"
+    },
+    {
+      "fixture": "testnet-internal-sapling-self",
+      "manifest": {
+        "bytes": 8917,
+        "path": "manifest.json",
+        "sha256": "233e73f55e476346818aaaa9e60671d71f704296875a4106d505b92eb5f510bd"
+      },
+      "network": "testnet"
+    },
+    {
+      "fixture": "mainnet-maximum-no-change",
+      "manifest": {
+        "bytes": 9326,
+        "path": "manifest.json",
+        "sha256": "565c315d2920e2a2a54cddbde4bc0853091c1b798e499234beded5fcbbcb3c0f"
+      },
+      "network": "mainnet"
+    },
+    {
+      "fixture": "mainnet-ordinary",
+      "manifest": {
+        "bytes": 9576,
+        "path": "manifest.json",
+        "sha256": "d651c25c065c69dd1041384af52628cb6c92fcf0e541a69701e9ab384134e9f8"
+      },
+      "network": "mainnet"
+    },
+    {
+      "fixture": "mainnet-self-payment",
+      "manifest": {
+        "bytes": 9585,
+        "path": "manifest.json",
+        "sha256": "273bd66b007dfb234ee50845c3ef4c7b6577f27600a1892eabd43fe052b45940"
+      },
+      "network": "mainnet"
+    },
+    {
+      "fixture": "mainnet-external-sapling",
+      "manifest": {
+        "bytes": 8904,
+        "path": "manifest.json",
+        "sha256": "af1605bbc63e459e6a703c530091b2bc2e9149589a82a17ca5f93d8da9157788"
+      },
+      "network": "mainnet"
+    },
+    {
+      "fixture": "mainnet-internal-sapling-self",
+      "manifest": {
+        "bytes": 8903,
+        "path": "manifest.json",
+        "sha256": "6f9ade5f05e7bcde6797dec6fb375387042f695deda3d898e99c08d1b4c89497"
+      },
+      "network": "mainnet"
+    }
+  ],
+  "parameter_provenance": {
+    "key_derivation": "LocalTxProver::verifying_keys() supplies BOTH SpendVerifyingKey and OutputVerifyingKey",
+    "parameter_loader": "zakura-proofs 2.0.0 LocalTxProver::new; pinned SDK ceremony BLAKE2b-512 verified",
+    "parameters": [
+      {
+        "bytes": 47958396,
+        "file": "sapling-spend.params",
+        "sha256": "8e48ffd23abb3a5fd9c5589204f32d9c31285a04b78096ba40a79b75677efc13",
+        "verifying_key": {
+          "bytes": 1636,
+          "path": "sapling-spend.vk",
+          "sha256": "e0e847a3937ce78989e3416e908439a1d853287863645095d5e2bbadeeec9869"
+        }
+      },
+      {
+        "bytes": 3592860,
+        "file": "sapling-output.params",
+        "sha256": "2f0ebbcbb9bb0bcffe95a397e7eba89c29eb4dde6191c339db88570e3f3fb0e4",
+        "verifying_key": {
+          "bytes": 1444,
+          "path": "sapling-output.vk",
+          "sha256": "d7a655f6f58745f17bf5344682d25d15967e39b575d072335e14ace0a871bd0c"
+        }
+      }
+    ],
+    "vk_encoding": "zakura-bellman 2.0.0 VerifyingKey<Bls12>::read/write; exact canonical prefix of each verified public ceremony file"
+  },
+  "proof_mode": true,
+  "schema": "vizor.native-vault-roundtrip.index.v1",
+  "source": {
+    "commit": "23e97e5702a9c94ee0228c20264e1ce0c0ead503",
+    "files": [
+      {
+        "bytes": 12077,
+        "path": "rust/Cargo.toml",
+        "sha256": "275bb6a29d8151c60303145d1be48b7e494265e9f416976f118adb6a480dbfdf"
+      },
+      {
+        "bytes": 227681,
+        "path": "rust/Cargo.lock",
+        "sha256": "320497f3aa0cdc7ef21257ca18b0260fe7ae4eeef4824a852c8a6dbaf469d0d5"
+      },
+      {
+        "bytes": 309940,
+        "path": "rust/vendor/seal/PROVENANCE.json",
+        "sha256": "9ba26b73dd21244cba36ce2b16f1e137bdaf1c89866985f47c06d6065510e878"
+      },
+      {
+        "bytes": 145500,
+        "path": "rust/src/wallet/keys.rs",
+        "sha256": "d2126ba40510338d712b70a1f62a6fdf41d739510fd71b876d586b451f513f24"
+      },
+      {
+        "bytes": 289607,
+        "path": "rust/src/wallet/sync/send.rs",
+        "sha256": "076bbce6afd7d64a6711b5a462808087b364de0316bc5de886df9fb4ceac324d"
+      },
+      {
+        "bytes": 21365,
+        "path": "rust/src/wallet/sync/offline_app_fixture.rs",
+        "sha256": "ed8a344022774a649e59faf32bc25b45f5822c9324b999bc0f16f23718860359"
+      },
+      {
+        "bytes": 25261,
+        "path": "rust/src/wallet/sync/send/producer_vectors/paired_vault.rs",
+        "sha256": "eaaa6c20af77f7aba509076284b724eb0e34dc6adf83c4cd08a2977906b816e1"
+      },
+      {
+        "bytes": 21183,
+        "path": "rust/src/wallet/sync/send/producer_vectors/native_roundtrip.rs",
+        "sha256": "0b7d4bfd002c615caff67b9459e5622334bcc428d9dce173c2a8d096177a92ea"
+      },
+      {
+        "bytes": 9316,
+        "path": "rust/src/wallet/sync/send/producer_vectors/native_roundtrip/frozen.rs",
+        "sha256": "e9c363512520eb525685275852120b2804d86b35007c0f4af6b93fe88caf1ccd"
+      },
+      {
+        "bytes": 34527,
+        "path": "rust/src/wallet/offline/signing.rs",
+        "sha256": "b2a8048c3a37039f75c1df659898a41e930c51afa68be0defe0ac28403d56aa4"
+      },
+      {
+        "bytes": 3733,
+        "path": "rust/src/wallet/offline/signing/sapling_parameters.rs",
+        "sha256": "83148ece3a8857a955bf2d43ec37058ae86b1ba3bd509eeca4e1ba85687b1cd1"
+      },
+      {
+        "bytes": 9889,
+        "path": "rust/src/wallet/offline/signing/shared_spend.rs",
+        "sha256": "065eaaa1dce88a62e4ea5d3d903a8f4f48d2d780c2d28789afed09cf8553fefc"
+      },
+      {
+        "bytes": 5428,
+        "path": "rust/src/wallet/offline/signing/shared_spend/request.rs",
+        "sha256": "a985de78cc79343eac255530827ec541e200c9776a5b6bda2417b38e54921421"
+      }
+    ],
+    "repository": "chainapsis/vizor-wallet-offline-companion",
+    "working_tree_clean": true
+  }
+}
