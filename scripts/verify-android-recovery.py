@@ -132,7 +132,7 @@ def verify_basic_authentication_events(raw):
         re.MULTILINE,
     )
     expected_sources = [
-        "deny", "allow",
+        "deny", "allow", "allow",
         "deny", "allow", "allow", "allow",
         "deny", "allow", "allow", "allow", "allow",
     ]

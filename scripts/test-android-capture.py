@@ -62,33 +62,40 @@ class CapturePacketsTest(unittest.TestCase):
 
 class BasicAuthenticationEvidenceTest(unittest.TestCase):
     sources = [
-        "deny", "allow",
+        "deny", "allow", "allow",
         "deny", "allow", "allow", "allow",
         "deny", "allow", "allow", "allow", "allow",
     ]
 
-    def raw(self):
+    def raw(self, sources=None, protected_reads=None):
+        sources = self.sources if sources is None else sources
         events = []
-        for sequence, source in enumerate(self.sources, start=1):
+        for sequence, source in enumerate(sources, start=1):
             events += [
                 {"sequence": sequence, "event": "presented"},
                 {"sequence": sequence, "event": "resolved", "source": source},
             ]
+        protected_reads = len(sources) if protected_reads is None else protected_reads
         return (
             "INSTRUMENTATION_RESULT: flutterBasicAuthenticationEvents="
             + json.dumps(events, separators=(",", ":"))
-            + f"\nINSTRUMENTATION_RESULT: flutterBasicProtectedReads={len(self.sources)}"
+            + f"\nINSTRUMENTATION_RESULT: flutterBasicProtectedReads={protected_reads}"
         )
 
     def test_exact_basic_authentication_ownership_is_accepted(self):
-        self.assertEqual(len(lane["verify_basic_authentication_events"](self.raw())), 22)
+        self.assertEqual(len(lane["verify_basic_authentication_events"](self.raw())), 24)
 
-    def test_missing_reordered_substituted_or_duplicate_evidence_fails(self):
+    def test_missing_extra_reordered_substituted_or_duplicate_evidence_fails(self):
         valid = self.raw()
+        reordered = self.sources.copy()
+        reordered[2], reordered[3] = reordered[3], reordered[2]
         for changed in (
+            self.raw(self.sources[:2] + self.sources[3:]),
+            self.raw(self.sources[:3] + ["allow"] + self.sources[3:]),
+            self.raw(reordered),
             valid.replace('"source":"deny"', '"source":"allow"', 1),
             valid.replace('"sequence":2', '"sequence":1', 1),
-            valid.replace("flutterBasicProtectedReads=11", "flutterBasicProtectedReads=10"),
+            self.raw(protected_reads=11),
             valid.splitlines()[0],
             valid + "\n" + valid.splitlines()[0],
         ):
