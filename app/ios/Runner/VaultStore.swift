@@ -273,15 +273,22 @@ enum IOSVaultInspectionIssue: String {
 struct IOSVaultInventoryObservation {
   let state: IOSVaultInventory
   let issue: IOSVaultInspectionIssue?
+  let recoveryEligible: Bool
 
-  init(_ state: IOSVaultInventory, _ issue: IOSVaultInspectionIssue? = nil) {
+  init(_ state: IOSVaultInventory, _ issue: IOSVaultInspectionIssue? = nil,
+       recoveryEligible: Bool = false) {
     self.state = state
     self.issue = issue
+    self.recoveryEligible = recoveryEligible
   }
 
   var wire: [String: Any] {
     var value = state.wire
     if let issue { value["inspectionCode"] = issue.rawValue }
+    if state == .networkMismatch, recoveryEligible {
+      value["profile"] = "ios-keychain-user-presence"
+    }
+    value["recoveryEligible"] = recoveryEligible
     return value
   }
 }
@@ -402,7 +409,9 @@ enum IOSVaultInventory: String {
       guard extras.isEmpty else {
         return IOSVaultInventoryObservation(.inconsistent, .unexpectedIdentity)
       }
-      return bound == network ? observed : IOSVaultInventoryObservation(.networkMismatch, .foreignNetwork)
+      return bound == network
+        ? IOSVaultInventoryObservation(.locked, recoveryEligible: true)
+        : IOSVaultInventoryObservation(.networkMismatch, .foreignNetwork, recoveryEligible: true)
     case .legacy?:
       guard present.contains(.legacy) else {
         return present.isEmpty
@@ -419,8 +428,8 @@ enum IOSVaultInventory: String {
         return IOSVaultInventoryObservation(.inconsistent, .unexpectedIdentity)
       }
       return network == .mainnet
-        ? IOSVaultInventoryObservation(.adoptionRequired)
-        : IOSVaultInventoryObservation(.networkMismatch, .legacyNotAdoptable)
+        ? IOSVaultInventoryObservation(.adoptionRequired, recoveryEligible: extras.isEmpty)
+        : IOSVaultInventoryObservation(.networkMismatch, .legacyNotAdoptable, recoveryEligible: true)
     }
   }
 
@@ -983,7 +992,6 @@ private final class IOSVaultStore {
           owner.markStaged(true, owned: false)
           return .success(())
         }
-        owner.markStaged(true, owned: true)
         let status = owner.withRecord { bytes -> OSStatus in
           guard let value = CFDataCreateWithBytesNoCopy(nil, bytes.baseAddress, bytes.count, kCFAllocatorNull)
           else { return errSecAllocate }
@@ -995,10 +1003,11 @@ private final class IOSVaultStore {
           else { return errSecParam }
           return keychain.add(query)
         } ?? errSecParam
-        guard status == errSecSuccess else {
-          if owner.ownsStaged, (try? removeStagedLocked()) != nil { owner.markStaged(false) }
-          return .failure(.storage)
-        }
+        // Only a successful add proves that this owner created the item. A
+        // duplicate or uncertain failure may describe an item created by an
+        // earlier attempt, so preserve it for authenticated equality checking.
+        guard status == errSecSuccess else { return .failure(.storage) }
+        owner.markStaged(true, owned: true)
         return .success(())
       } catch { return .failure(.storage) }
     }

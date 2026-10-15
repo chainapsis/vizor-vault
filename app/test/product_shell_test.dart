@@ -691,6 +691,7 @@ void main() {
       ..onInventory = () async => VaultInventory.fromNative({
         'version': 1,
         'state': 'inconsistent',
+        'recoveryEligible': false,
         'inspectionCode': 'IOS-A04',
       });
     await tester.pumpWidget(SealApp(controller: signer, vaultService: vault));
@@ -721,12 +722,14 @@ void main() {
       vault.onInventory = () async => VaultInventory.fromNative({
         'version': 1,
         'state': 'unavailable',
+        'recoveryEligible': false,
         'inspectionCode': 'IOS-K03',
       });
       vault.onInspect = () async => VaultInventory.fromNative({
         'version': 1,
         'state': 'locked',
         'profile': 'ios-keychain-user-presence',
+        'recoveryEligible': true,
       });
       await tester.pumpWidget(SealApp(controller: signer, vaultService: vault));
       await tester.pumpAndSettle();

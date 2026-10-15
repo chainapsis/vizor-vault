@@ -21,30 +21,49 @@ internal enum class VaultInventoryState(val wire: String) {
 /// authenticated, decrypted or exported by inventory inspection.
 internal data class AndroidVaultInventory(
     val state: VaultInventoryState, val profile: AndroidVaultProfile? = null,
+    val recoveryEligible: Boolean = false,
 ) {
-    fun wire(): Map<String, Any> = mutableMapOf<String, Any>("version" to 1, "state" to state.wire).apply {
+    fun wire(): Map<String, Any> = mutableMapOf<String, Any>(
+        "version" to 1, "state" to state.wire, "recoveryEligible" to recoveryEligible,
+    ).apply {
         profile?.let { put("profile", it.wireId) }
     }
 }
 
 internal fun inspectVaultInventory(
-    keys: VaultKeys, expectations: VaultExpectations, blobPresent: () -> Boolean, blobProfile: () -> AndroidVaultProfile,
+    keys: VaultKeys, expectations: VaultExpectations, blobPresent: () -> Boolean,
+    blobHeader: () -> Pair<Int, AndroidVaultProfile>,
 ): AndroidVaultInventory = try {
     val form = expectations.readForm()
-    val expected = expectations.read()
     val keyExists = keys.contains()
     val blobExists = blobPresent()
     when {
         !keyExists && !blobExists -> AndroidVaultInventory(
-            if (expected == null) VaultInventoryState.EMPTY else VaultInventoryState.MISSING)
-        expected == null -> AndroidVaultInventory(VaultInventoryState.INCONSISTENT)
+            if (form == null) VaultInventoryState.EMPTY else VaultInventoryState.MISSING)
+        form == null -> AndroidVaultInventory(VaultInventoryState.INCONSISTENT)
         keyExists != blobExists -> AndroidVaultInventory(VaultInventoryState.INCONSISTENT)
-        form == null || !keys.containsExactly(form) -> AndroidVaultInventory(VaultInventoryState.INCONSISTENT)
+        !keys.containsExactly(form) -> AndroidVaultInventory(VaultInventoryState.INCONSISTENT)
         else -> {
-            val profile = blobProfile()
-            if (profile == expected && AndroidVaultPolicy.accepts(profile, keys.observationForInventory(form)))
-                AndroidVaultInventory(VaultInventoryState.LOCKED, profile)
-            else AndroidVaultInventory(VaultInventoryState.INCONSISTENT)
+            val (version, profile) = blobHeader()
+            if (version != form.version || profile != form.profile ||
+                !AndroidVaultPolicy.accepts(form.profile, keys.observationForInventory(form))) {
+                AndroidVaultInventory(VaultInventoryState.INCONSISTENT)
+            } else {
+                val selected = try {
+                    expectations.read() == form.profile
+                } catch (failure: VaultFailure) {
+                    if (failure.code == VaultFailureCode.NETWORK_MISMATCH) false else throw failure
+                }
+                if (expectations.readForm() != form) {
+                    AndroidVaultInventory(VaultInventoryState.INCONSISTENT)
+                } else {
+                    AndroidVaultInventory(
+                        if (selected) VaultInventoryState.LOCKED else VaultInventoryState.NETWORK_MISMATCH,
+                        form.profile,
+                        recoveryEligible = true,
+                    )
+                }
+            }
         }
     }
 } catch (failure: Exception) {
@@ -56,7 +75,7 @@ internal fun inspectVaultInventory(
     })
 }
 
-internal fun inspectAndroidVaultHeader(path: Path): AndroidVaultProfile {
+internal fun inspectAndroidVaultHeader(path: Path): Pair<Int, AndroidVaultProfile> {
     val descriptor = try { Os.open(path.toString(), OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK, 0) }
     catch (failure: ErrnoException) {
         throw VaultFailure(if (failure.errno == OsConstants.ELOOP) VaultFailureCode.CORRUPT else VaultFailureCode.UNAVAILABLE)
@@ -70,7 +89,7 @@ internal fun inspectAndroidVaultHeader(path: Path): AndroidVaultProfile {
         val header = ByteArray(VaultEnvelope.HEADER_BYTES)
         try {
             if (Os.pread(descriptor, header, 0, header.size, 0L) != header.size) throw VaultFailure(VaultFailureCode.CORRUPT)
-            return VaultEnvelope.parseHeader(header)
+            return VaultEnvelope.parseAnyHeader(header)
         } finally { header.fill(0) }
     } finally { Os.close(descriptor) }
 }

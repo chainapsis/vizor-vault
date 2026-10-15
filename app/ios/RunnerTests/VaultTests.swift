@@ -2293,7 +2293,8 @@ final class VaultTests: XCTestCase {
     let healthy = IOSVaultInventory.observe(keychain: keychain, expectations: expectations)
     XCTAssertEqual(healthy.state, .locked)
     XCTAssertNil(healthy.issue)
-    XCTAssertEqual(Set(healthy.wire.keys), ["version", "state", "profile"])
+    XCTAssertTrue(healthy.recoveryEligible)
+    XCTAssertEqual(Set(healthy.wire.keys), ["version", "state", "profile", "recoveryEligible"])
     expectations.present = false
     let unmarked = IOSVaultInventory.observe(keychain: keychain, expectations: expectations)
     XCTAssertEqual(unmarked.state, .inconsistent)
@@ -2316,7 +2317,8 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(observed.state, .inconsistent)
       XCTAssertEqual(observed.issue, issue)
       XCTAssertEqual(observed.wire["inspectionCode"] as? String, issue.rawValue)
-      XCTAssertEqual(Set(observed.wire.keys), ["version", "state", "inspectionCode"])
+      XCTAssertFalse(observed.recoveryEligible)
+      XCTAssertEqual(Set(observed.wire.keys), ["version", "state", "inspectionCode", "recoveryEligible"])
     }
     for key in attributes.keys {
       var altered = attributes; altered.removeValue(forKey: key)
@@ -4578,6 +4580,7 @@ private final class NetworkVaultKeychain: IOSVaultKeychain {
   var deleteStatus: [String: OSStatus] = [:]
   var addStatus: OSStatus?
   var onRead: ((String) -> Void)?
+  var onInventory: ((String) -> Void)?
 
   static func key(_ identity: IOSVaultIdentity) -> String { "\(identity.service)|\(identity.account)" }
   private static func key(_ values: [String: Any]) -> String {
@@ -4620,8 +4623,12 @@ private final class NetworkVaultKeychain: IOSVaultKeychain {
     let key = Self.key(values)
     guard values[kSecReturnData as String] as? Bool == true else {
       XCTAssertNil(values[kSecReturnData as String])
-      lock.lock(); defer { lock.unlock() }
-      return items[key].map { (errSecSuccess, $0.attributes as CFDictionary) } ?? (errSecItemNotFound, nil)
+      lock.lock()
+      let item = items[key]
+      let hook = onInventory
+      lock.unlock()
+      hook?(key)
+      return item.map { (errSecSuccess, $0.attributes as CFDictionary) } ?? (errSecItemNotFound, nil)
     }
     XCTAssertFalse(context.interactionNotAllowed)
     lock.lock()
@@ -4818,16 +4825,21 @@ extension VaultTests {
     let required = h.inventory()
     XCTAssertEqual(required.state, .adoptionRequired)
     XCTAssertNil(required.issue)
+    XCTAssertTrue(required.recoveryEligible)
     XCTAssertEqual(required.wire["state"] as? String, "adoptionRequired")
     XCTAssertEqual(required.wire["profile"] as? String, "ios-keychain-user-presence")
+    XCTAssertEqual(required.wire["recoveryEligible"] as? Bool, true)
     // A staged item from an interrupted attempt is not authoritative.
     h.keychain.seed(.bound(.mainnet), Data(repeating: 7, count: 80))
-    XCTAssertEqual(h.inventory().state, .adoptionRequired)
+    let staged = h.inventory()
+    XCTAssertEqual(staged.state, .adoptionRequired)
+    XCTAssertFalse(staged.recoveryEligible)
     // The testnet build cannot adopt the unbound record and never sees it empty.
     let testnet = IOSFileVaultExpectations(testDirectory: h.directory, testProtection: h.protection, network: .testnet)
     let foreign = IOSVaultInventory.observe(keychain: h.keychain, expectations: testnet, network: .testnet)
     XCTAssertEqual(foreign.state, .networkMismatch)
     XCTAssertEqual(foreign.issue, .legacyNotAdoptable)
+    XCTAssertTrue(foreign.recoveryEligible)
     XCTAssertThrowsError(try testnet.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .networkMismatch) }
     XCTAssertThrowsError(try h.marker.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .adoptionRequired) }
     // Any altered legacy attribute is inconsistent, not adoptable.
@@ -4858,6 +4870,7 @@ extension VaultTests {
     let observed = h.inventory()
     XCTAssertEqual(observed.state, .networkMismatch)
     XCTAssertEqual(observed.issue, .foreignNetwork)
+    XCTAssertTrue(observed.recoveryEligible)
     let coordinator = h.coordinator()
     onMain { coordinator.didBecomeActive() }
     XCTAssertNil(export(coordinator, expected: .networkMismatch))
@@ -5056,6 +5069,31 @@ extension VaultTests {
     }
   }
 
+  func testConcurrentBoundPublicationDuringStageIsNeverOwnedOrRolledBack() throws {
+    let h = try AdoptionHarness()
+    defer { h.cleanup() }
+    let boundKey = NetworkVaultKeychain.key(.bound(.mainnet))
+    var boundInventoryReads = 0
+    h.keychain.onInventory = { key in
+      guard key == boundKey else { return }
+      boundInventoryReads += 1
+      // Two read-only preflights observe absence. Publish immediately after
+      // the stage step's own absence result, before its add reaches Keychain.
+      if boundInventoryReads == 3 {
+        h.keychain.seed(.bound(.mainnet), NetworkAdoptionFixture.adoptedRecord)
+      }
+    }
+    let coordinator = h.coordinator()
+    onMain { coordinator.didBecomeActive() }
+    adopt(coordinator, expected: .storage, disclosure: .useOnMainnet, harness: h)
+    XCTAssertEqual(h.keychain.data(.bound(.mainnet)), NetworkAdoptionFixture.adoptedRecord)
+    XCTAssertEqual(h.keychain.data(.legacy), NetworkAdoptionFixture.legacyRecord)
+    XCTAssertFalse(h.keychain.events.contains("delete:\(boundKey)"))
+    XCTAssertEqual(try h.markerBytes(), IOSVaultExpectationCodec.legacy)
+    XCTAssertEqual(h.inventory().state, .adoptionRequired)
+    XCTAssertFalse(h.inventory().recoveryEligible)
+  }
+
   func testBackgroundIsOrderedBeforeOrAfterTheCommitPoint() throws {
     do {
       let h = try AdoptionHarness()
@@ -5104,6 +5142,7 @@ extension VaultTests {
       let incomplete = h.inventory()
       XCTAssertEqual(incomplete.state, .adoptionIncomplete)
       XCTAssertEqual(incomplete.issue, .legacyResidue)
+      XCTAssertFalse(incomplete.recoveryEligible)
       XCTAssertNil(export(restarted, expected: .adoptionIncomplete))
       // Reconciliation proves the bound record before retiring legacy custody.
       // Its disclosure and prompt do not claim a pending network change.
@@ -5124,7 +5163,9 @@ extension VaultTests {
     onMain { coordinator.didBecomeActive() }
     adopt(coordinator, expected: .adoptionIncomplete)
     XCTAssertEqual(try h.markerBytes(), IOSVaultExpectationCodec.encode(.mainnet, adopted: true))
-    XCTAssertEqual(h.inventory().state, .adoptionIncomplete)
+    let incomplete = h.inventory()
+    XCTAssertEqual(incomplete.state, .adoptionIncomplete)
+    XCTAssertFalse(incomplete.recoveryEligible)
     XCTAssertNil(export(coordinator, expected: .adoptionIncomplete))
     // A failed reconciliation read leaves the committed state untouched.
     h.keychain.readStatus[NetworkVaultKeychain.key(.bound(.mainnet))] = errSecUserCanceled

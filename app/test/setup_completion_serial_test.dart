@@ -166,6 +166,7 @@ void main() {
           'version': 1,
           'state': 'locked',
           'profile': RecoveryProfile.androidStrongBox.wireId,
+          'recoveryEligible': true,
         }),
       );
       await Future<void>.delayed(Duration.zero);

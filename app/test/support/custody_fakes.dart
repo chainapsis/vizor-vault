@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:seal/data/account_service.dart';
+import 'package:seal/data/adoption_service.dart';
 import 'package:seal/data/native_service.dart';
 import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/vault_service.dart';
@@ -29,9 +30,14 @@ class RecordingAccountService implements AccountService {
 }
 
 class MemoryVaultService implements VaultService {
-  MemoryVaultService({this.state = VaultState.empty, this.profile});
+  MemoryVaultService({
+    this.state = VaultState.empty,
+    this.profile,
+    this.recoveryEligible,
+  });
   VaultState state;
   String? profile;
+  bool? recoveryEligible;
   Future<VaultInventory> Function()? onInventory;
   Future<VaultInventory> Function()? onInspect;
   int inspections = 0;
@@ -53,7 +59,31 @@ class MemoryVaultService implements VaultService {
       'version': 1,
       'state': state.name,
       if (profile != null) 'profile': profile,
+      'recoveryEligible': recoveryEligible ?? state == VaultState.locked,
     });
+  }
+}
+
+class RecordingAdoptionService implements AdoptionService {
+  RecordingAdoptionService({this.isSupported = true});
+
+  @override
+  final bool isSupported;
+  final launches = <String>[];
+  final cancellations = <String>[];
+  Future<void> Function(String id)? onLaunch;
+  Future<void> Function(String id)? onCancel;
+
+  @override
+  Future<void> launch(String id) async {
+    launches.add(id);
+    await onLaunch?.call(id);
+  }
+
+  @override
+  Future<void> cancel(String id) async {
+    cancellations.add(id);
+    await onCancel?.call(id);
   }
 }
 

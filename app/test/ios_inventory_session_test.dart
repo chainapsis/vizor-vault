@@ -28,12 +28,14 @@ void main() {
     vault.onInventory = () async => VaultInventory.fromNative({
       'version': 1,
       'state': 'unavailable',
+      'recoveryEligible': false,
       'inspectionCode': 'IOS-K03',
     });
     vault.onInspect = () async => VaultInventory.fromNative({
       'version': 1,
       'state': 'locked',
       'profile': 'ios-keychain-user-presence',
+      'recoveryEligible': true,
     });
     account = RecordingAccountService();
     phrase = RecordingPhraseService();
@@ -149,6 +151,7 @@ void main() {
       vault.onInventory = () async => VaultInventory.fromNative({
         'version': 1,
         'state': 'missing',
+        'recoveryEligible': false,
         'inspectionCode': 'IOS-K01',
       });
       await app.inspectStorage();

@@ -1856,7 +1856,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")))
             Files.write(path, record)
             val modified = Files.getLastModifiedTime(path)
-            check(inspectAndroidVaultHeader(path) == AndroidVaultProfile.STRONGBOX)
+            check(inspectAndroidVaultHeader(path) == (2 to AndroidVaultProfile.STRONGBOX))
             check(Files.readAllBytes(path).contentEquals(record) && Files.getLastModifiedTime(path) == modified)
             android.system.Os.chmod(path.toString(), 0x1A4)
             reject()

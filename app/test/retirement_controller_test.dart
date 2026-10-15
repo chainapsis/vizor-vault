@@ -151,7 +151,11 @@ void main() {
       expect(rig.app.custodyFault, isNotNull);
       expect(rig.app.stage, AppStage.retirement);
       proof.complete(
-        VaultInventory.fromNative({'version': 1, 'state': 'empty'}),
+        VaultInventory.fromNative({
+          'version': 1,
+          'state': 'empty',
+          'recoveryEligible': false,
+        }),
       );
       await pending;
       expect(rig.app.stage, AppStage.welcome);
@@ -180,6 +184,7 @@ void main() {
             'version': 1,
             'state': state.name,
             if (state == VaultState.locked) 'profile': 'android-strongbox',
+            'recoveryEligible': state == VaultState.locked,
           });
         };
         rig.app.openRetirement();
@@ -317,7 +322,11 @@ void main() {
       launch.completeError(const NativeFailure('vault_storage'));
       await settle();
       proof.complete(
-        VaultInventory.fromNative({'version': 1, 'state': 'empty'}),
+        VaultInventory.fromNative({
+          'version': 1,
+          'state': 'empty',
+          'recoveryEligible': false,
+        }),
       );
       await Future.wait([pending, close]);
       expect(rig.app.stage, AppStage.retirement);
@@ -357,7 +366,11 @@ void main() {
       return proofReads == 1
           ? stale.future
           : Future.value(
-              VaultInventory.fromNative({'version': 1, 'state': 'empty'}),
+              VaultInventory.fromNative({
+                'version': 1,
+                'state': 'empty',
+                'recoveryEligible': false,
+              }),
             );
     };
     rig.app.openRetirement();
@@ -365,7 +378,13 @@ void main() {
     await settle();
     expect(proofReads, 1);
     rig.app.onLifecycle(AppLifecycleState.paused);
-    stale.complete(VaultInventory.fromNative({'version': 1, 'state': 'empty'}));
+    stale.complete(
+      VaultInventory.fromNative({
+        'version': 1,
+        'state': 'empty',
+        'recoveryEligible': false,
+      }),
+    );
     await settle();
     expect(rig.app.custodyFault, isNotNull);
     expect(proofReads, 1);
@@ -433,7 +452,11 @@ void main() {
           isTrue,
         );
         proof.complete(
-          VaultInventory.fromNative({'version': 1, 'state': 'empty'}),
+          VaultInventory.fromNative({
+            'version': 1,
+            'state': 'empty',
+            'recoveryEligible': false,
+          }),
         );
         await pending;
         expect(rig.app.stage, AppStage.retirement);

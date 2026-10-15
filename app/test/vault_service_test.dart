@@ -14,16 +14,42 @@ void main() {
     isA<NativeFailure>().having((failure) => failure.code, 'code', code),
   );
 
+  Map<String, dynamic> inventoryFor(
+    VaultState state, {
+    String? inspectionCode,
+  }) => {
+    'version': 1,
+    'state': state.name,
+    'recoveryEligible': switch (state) {
+      VaultState.locked || VaultState.networkMismatch => true,
+      _ => false,
+    },
+    if (const {
+      VaultState.locked,
+      VaultState.adoptionRequired,
+      VaultState.adoptionIncomplete,
+      VaultState.networkMismatch,
+    }.contains(state))
+      'profile': 'ios-keychain-user-presence',
+    'inspectionCode': ?inspectionCode,
+  };
+
   test('inventory accepts only the defined storage states and profiles', () {
-    for (final state in VaultState.values.where(
-      (state) => state != VaultState.locked,
-    )) {
+    for (final state in const {
+      VaultState.empty,
+      VaultState.missing,
+      VaultState.inconsistent,
+      VaultState.corrupt,
+      VaultState.unavailable,
+    }) {
       final parsed = VaultInventory.fromNative({
         'version': 1,
         'state': state.name,
+        'recoveryEligible': false,
       });
       expect(parsed.state, state);
       expect(parsed.profile, isNull);
+      expect(parsed.recoveryEligible, isFalse);
     }
     for (final profile in [
       'android-strongbox',
@@ -34,10 +60,33 @@ void main() {
         'version': 1,
         'state': 'locked',
         'profile': profile,
+        'recoveryEligible': true,
       });
       expect(parsed.state, VaultState.locked);
       expect(parsed.profile, profile);
+      expect(parsed.recoveryEligible, isTrue);
     }
+    expect(
+      VaultInventory.fromNative(inventoryFor(VaultState.adoptionRequired))
+          .state,
+      VaultState.adoptionRequired,
+    );
+    expect(
+      VaultInventory.fromNative(inventoryFor(VaultState.adoptionIncomplete))
+          .state,
+      VaultState.adoptionIncomplete,
+    );
+    expect(
+      VaultInventory.fromNative(inventoryFor(VaultState.networkMismatch)).state,
+      VaultState.networkMismatch,
+    );
+    final genericMismatch = VaultInventory.fromNative({
+      'version': 1,
+      'state': 'networkMismatch',
+      'recoveryEligible': false,
+    });
+    expect(genericMismatch.profile, isNull);
+    expect(genericMismatch.recoveryEligible, isFalse);
   });
 
   test(
@@ -49,10 +98,41 @@ void main() {
         {'version': true, 'state': 'empty'},
         {'version': 1.0, 'state': 'empty'},
         {'version': 1, 'state': 'ready'},
-        {'version': 1, 'state': 'locked'},
-        {'version': 1, 'state': 'locked', 'profile': 'software'},
-        {'version': 1, 'state': 'empty', 'profile': null},
-        {'version': 1, 'state': 'empty', 'seed': 'unexpected'},
+        {'version': 1, 'state': 'empty'},
+        {'version': 1, 'state': 'empty', 'recoveryEligible': 'false'},
+        {'version': 1, 'state': 'locked', 'recoveryEligible': true},
+        {
+          'version': 1,
+          'state': 'locked',
+          'profile': 'software',
+          'recoveryEligible': true,
+        },
+        {
+          'version': 1,
+          'state': 'locked',
+          'profile': 'ios-keychain-user-presence',
+          'recoveryEligible': false,
+        },
+        {
+          'version': 1,
+          'state': 'empty',
+          'profile': null,
+          'recoveryEligible': false,
+        },
+        {'version': 1, 'state': 'empty', 'recoveryEligible': true},
+        {
+          'version': 1,
+          'state': 'adoptionIncomplete',
+          'profile': 'ios-keychain-user-presence',
+          'recoveryEligible': true,
+        },
+        {'version': 1, 'state': 'networkMismatch', 'recoveryEligible': true},
+        {
+          'version': 1,
+          'state': 'empty',
+          'recoveryEligible': false,
+          'seed': 'unexpected',
+        },
       ]) {
         expect(
           () => VaultInventory.fromNative(source),
@@ -66,7 +146,7 @@ void main() {
     messenger.setMockMethodCallHandler(channel, (call) async {
       expect(call.method, 'vaultInventory');
       expect(call.arguments, isNull);
-      return {'version': 1, 'state': 'empty'};
+      return {'version': 1, 'state': 'empty', 'recoveryEligible': false};
     });
     expect((await PlatformVaultService().inventory()).state, VaultState.empty);
   });
@@ -81,6 +161,7 @@ void main() {
           'version': 1,
           'state': 'locked',
           'profile': 'ios-keychain-user-presence',
+          'recoveryEligible': true,
         };
       });
       expect((await PlatformVaultService().inspect()).state, VaultState.locked);
@@ -89,24 +170,27 @@ void main() {
 
   test('inspection codes accept only fixed values bound to a failed state', () {
     for (final code in VaultInspectionCode.values) {
-      final parsed = VaultInventory.fromNative({
-        'version': 1,
-        'state': code.state.name,
-        'inspectionCode': code.wireId,
-      });
+      final parsed = VaultInventory.fromNative(
+        inventoryFor(code.state, inspectionCode: code.wireId),
+      );
       expect(parsed.inspectionCode, code);
-      expect(parsed.profile, isNull);
+      expect(
+        parsed.profile,
+        const {
+              VaultState.adoptionRequired,
+              VaultState.adoptionIncomplete,
+              VaultState.networkMismatch,
+            }.contains(code.state)
+            ? 'ios-keychain-user-presence'
+            : isNull,
+      );
       for (final state in VaultState.values.where(
         (state) => state != code.state,
       )) {
         expect(
-          () => VaultInventory.fromNative({
-            'version': 1,
-            'state': state.name,
-            if (state == VaultState.locked)
-              'profile': 'ios-keychain-user-presence',
-            'inspectionCode': code.wireId,
-          }),
+          () => VaultInventory.fromNative(
+            inventoryFor(state, inspectionCode: code.wireId),
+          ),
           fails('invalid_vault_inventory'),
         );
       }
@@ -123,6 +207,7 @@ void main() {
         () => VaultInventory.fromNative({
           'version': 1,
           'state': 'inconsistent',
+          'recoveryEligible': false,
           'inspectionCode': value,
         }),
         fails('invalid_vault_inventory'),
@@ -135,7 +220,7 @@ void main() {
     () async {
       for (final reply in [
         null,
-        {'version': 1, 'state': 'unknown'},
+        {'version': 1, 'state': 'unknown', 'recoveryEligible': false},
       ]) {
         messenger.setMockMethodCallHandler(channel, (_) async => reply);
         await expectLater(

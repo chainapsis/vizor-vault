@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../data/capability.dart';
 import '../data/recovery_service.dart';
 import '../data/signer_network.dart';
+import '../data/vault_service.dart';
 import 'account_screen.dart';
 import 'action_dock.dart';
 import 'address_screen.dart';
@@ -148,6 +149,10 @@ class StorageScreen extends StatelessWidget {
     final loading =
         controller.stage == AppStage.loading || controller.inventoryBusy;
     final problem = controller.storageProblem;
+    final adoptionAvailable = const {
+      VaultState.adoptionRequired,
+      VaultState.adoptionIncomplete,
+    }.contains(controller.inventory?.state);
     return Scaffold(
       body: SafeArea(
         child: HazePage(
@@ -170,6 +175,46 @@ class StorageScreen extends StatelessWidget {
                     loading ? 'Checking vault storage' : problem.title,
                     style: Theme.of(context).textTheme.headlineSmall,
                   ),
+                  if (!loading &&
+                      controller.inventory?.recoveryEligible == true) ...[
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Recovery words remain protected by device authentication. Viewing them does not change the stored network or enable signing.',
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: controller.canViewRecoveryWords
+                          ? controller.openPhraseView
+                          : null,
+                      icon: const Icon(Icons.key_outlined),
+                      label: const Text('View recovery words'),
+                    ),
+                  ],
+                  if (!loading && adoptionAvailable) ...[
+                    const SizedBox(height: 16),
+                    Text(
+                      controller.inventory?.state ==
+                              VaultState.adoptionIncomplete
+                          ? 'Continue only to verify and finish the existing Mainnet update. Final consent stays in the native confirmation sheet.'
+                          : 'Updating is optional. Final consent stays in the native confirmation sheet, and recovery words can be viewed without updating.',
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: controller.canAdoptVaultNetwork
+                          ? () => controller.adoptVaultNetwork()
+                          : null,
+                      child: Text(
+                        controller.inventory?.state ==
+                                VaultState.adoptionIncomplete
+                            ? 'Finish Mainnet update'
+                            : 'Update vault for Mainnet',
+                      ),
+                    ),
+                  ],
+                  if (controller.adoptionMessage case final message?) ...[
+                    const SizedBox(height: 12),
+                    Text(message),
+                  ],
                   const SizedBox(height: 12),
                   Text(
                     loading

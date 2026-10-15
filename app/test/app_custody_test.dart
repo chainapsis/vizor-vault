@@ -96,6 +96,10 @@ void main() {
         app.openLimitedShell();
         app.openSyntheticReview();
         app.openPhraseView();
+        if (profile != null) {
+          expect(app.stage, AppStage.phraseView);
+          await app.closePhraseView();
+        }
         app.openAccountReveal();
         await app.launchRecovery(RecoveryMode.create);
         expect(app.stage, AppStage.storageBlocked);
@@ -178,6 +182,7 @@ void main() {
         vault.onInventory = () async => VaultInventory.fromNative({
           'version': 1,
           'state': 'inconsistent',
+          'recoveryEligible': false,
           'inspectionCode': 'IOS-A04',
         });
         return RecoveryOutcome.completed;
@@ -245,12 +250,14 @@ void main() {
       vault.onInventory = () async => VaultInventory.fromNative({
         'version': 1,
         'state': 'unavailable',
+        'recoveryEligible': false,
         'inspectionCode': 'IOS-K03',
       });
       vault.onInspect = () async => VaultInventory.fromNative({
         'version': 1,
         'state': 'locked',
         'profile': 'ios-keychain-user-presence',
+        'recoveryEligible': true,
       });
       await app.refreshInventory();
       expect(app.stage, AppStage.storageBlocked);
@@ -268,6 +275,7 @@ void main() {
     vault.onInventory = () async => VaultInventory.fromNative({
       'version': 1,
       'state': 'unavailable',
+      'recoveryEligible': false,
       'inspectionCode': 'IOS-K03',
     });
     final completion = Completer<VaultInventory>();
@@ -280,6 +288,7 @@ void main() {
         'version': 1,
         'state': 'locked',
         'profile': 'ios-keychain-user-presence',
+        'recoveryEligible': true,
       }),
     );
     await Future<void>.delayed(Duration.zero);
@@ -295,6 +304,7 @@ void main() {
     vault.onInventory = () async => VaultInventory.fromNative({
       'version': 1,
       'state': 'unavailable',
+      'recoveryEligible': false,
       'inspectionCode': 'IOS-K03',
     });
     final completion = Completer<VaultInventory>();
@@ -307,6 +317,7 @@ void main() {
         'version': 1,
         'state': 'locked',
         'profile': 'ios-keychain-user-presence',
+        'recoveryEligible': true,
       }),
     );
     app.onLifecycle(AppLifecycleState.resumed);
@@ -324,6 +335,7 @@ void main() {
       vault.onInventory = () async => VaultInventory.fromNative({
         'version': 1,
         'state': 'unavailable',
+        'recoveryEligible': false,
         'inspectionCode': 'IOS-K03',
       });
       var attempts = 0;
@@ -331,12 +343,14 @@ void main() {
           ? VaultInventory.fromNative({
               'version': 1,
               'state': 'unavailable',
+              'recoveryEligible': false,
               'inspectionCode': 'IOS-K05',
             })
           : VaultInventory.fromNative({
               'version': 1,
               'state': 'locked',
               'profile': 'ios-keychain-user-presence',
+              'recoveryEligible': true,
             });
       await app.refreshInventory();
       await app.inspectStorage();

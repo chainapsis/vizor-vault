@@ -32,17 +32,17 @@ class VaultInventoryTest {
 
     @Test fun lockedRequiresTheExactActualProfileWithoutDecrypting() {
         val keys = Keys(true)
-        assertEquals(AndroidVaultInventory(VaultInventoryState.LOCKED, AndroidVaultProfile.STRONGBOX),
-            inspectVaultInventory(keys, expected, { true }, { AndroidVaultProfile.STRONGBOX }))
+        assertEquals(AndroidVaultInventory(VaultInventoryState.LOCKED, AndroidVaultProfile.STRONGBOX, true),
+            inspectVaultInventory(keys, expected, { true }, { 2 to AndroidVaultProfile.STRONGBOX }))
         assertEquals(VaultInventoryState.INCONSISTENT,
-            inspectVaultInventory(keys, expected, { true }, { AndroidVaultProfile.TEE }).state)
+            inspectVaultInventory(keys, expected, { true }, { 2 to AndroidVaultProfile.TEE }).state)
         expected.profile = AndroidVaultProfile.TEE
         keys.observation = keys.observation.copy(securityLevel = 1)
-        assertEquals(AndroidVaultInventory(VaultInventoryState.LOCKED, AndroidVaultProfile.TEE),
-            inspectVaultInventory(keys, expected, { true }, { AndroidVaultProfile.TEE }))
+        assertEquals(AndroidVaultInventory(VaultInventoryState.LOCKED, AndroidVaultProfile.TEE, true),
+            inspectVaultInventory(keys, expected, { true }, { 2 to AndroidVaultProfile.TEE }))
         keys.observation = keys.observation.copy(authenticationValiditySeconds = 30)
         assertEquals(VaultInventoryState.INCONSISTENT,
-            inspectVaultInventory(keys, expected, { true }, { AndroidVaultProfile.TEE }).state)
+            inspectVaultInventory(keys, expected, { true }, { 2 to AndroidVaultProfile.TEE }).state)
     }
 
     @Test fun failedInspectionIsNeverReportedAsEmpty() {
@@ -89,19 +89,21 @@ class VaultInventoryTest {
                 }
             }
             assertEquals(VaultInventoryState.INCONSISTENT,
-                inspectVaultInventory(keys, expected, { true }, { AndroidVaultProfile.STRONGBOX }).state)
+                inspectVaultInventory(keys, expected, { true }, { 2 to AndroidVaultProfile.STRONGBOX }).state)
         }
         val unavailable = object : VaultKeys by present {
             override fun observationForInventory(form: AndroidVaultStorageForm): VaultKeyObservation = throw java.io.IOException()
         }
         assertEquals(VaultInventoryState.UNAVAILABLE,
-            inspectVaultInventory(unavailable, expected, { true }, { AndroidVaultProfile.STRONGBOX }).state)
+            inspectVaultInventory(unavailable, expected, { true }, { 2 to AndroidVaultProfile.STRONGBOX }).state)
     }
 
     @Test fun inventoryWireContainsOnlyTheBoundedStatusAndProfile() {
-        assertEquals(mapOf("version" to 1, "state" to "empty"), AndroidVaultInventory(VaultInventoryState.EMPTY).wire())
-        assertEquals(mapOf("version" to 1, "state" to "locked", "profile" to "android-strongbox"),
-            AndroidVaultInventory(VaultInventoryState.LOCKED, AndroidVaultProfile.STRONGBOX).wire())
+        assertEquals(mapOf("version" to 1, "state" to "empty", "recoveryEligible" to false),
+            AndroidVaultInventory(VaultInventoryState.EMPTY).wire())
+        assertEquals(mapOf("version" to 1, "state" to "locked", "recoveryEligible" to true,
+            "profile" to "android-strongbox"),
+            AndroidVaultInventory(VaultInventoryState.LOCKED, AndroidVaultProfile.STRONGBOX, true).wire())
     }
 
     @Test fun expectationAndCustodyMatrixSurvivesANewInspectionWithoutRepair() {
@@ -113,8 +115,9 @@ class VaultInventoryTest {
                     else -> VaultInventoryState.LOCKED
                 }
                 val result = inspectVaultInventory(Keys(key), SyntheticVaultExpectations(marker),
-                    { blob }, { AndroidVaultProfile.STRONGBOX })
+                    { blob }, { 2 to AndroidVaultProfile.STRONGBOX })
                 assertEquals(expectedState, result.state)
+                assertEquals(expectedState == VaultInventoryState.LOCKED, result.recoveryEligible)
             }
         }
         expected.readFailure = VaultFailureCode.CORRUPT
@@ -153,16 +156,28 @@ class VaultInventoryTest {
         }
     }
 
-    @Test fun unboundOrForeignExpectationIsATypedInventoryStateNeverEmpty() {
-        for (key in listOf(false, true)) for (blob in listOf(false, true)) {
-            val marker = SyntheticVaultExpectations().apply { readFailure = VaultFailureCode.NETWORK_MISMATCH }
-            val keys = Keys(key)
-            val result = inspectVaultInventory(keys, marker, { blob }, { error("Mismatched custody is not parsed") })
+    @Test fun exactLegacyOrForeignCustodyIsRecoveryEligibleButAmbiguityIsNot() {
+        val foreign = AndroidVaultStorageForm.bound(AndroidVaultProfile.STRONGBOX, VaultNetwork.MAINNET)
+        val legacy = AndroidVaultStorageForm.legacy(AndroidVaultProfile.STRONGBOX)
+        for (form in listOf(foreign, legacy)) {
+            val marker = SyntheticVaultExpectations().apply { this.form = form }
+            val keys = Keys(true)
+            val result = inspectVaultInventory(keys, marker, { true }, { form.version to form.profile })
             assertEquals(VaultInventoryState.NETWORK_MISMATCH, result.state)
-            assertNull(result.profile)
-            assertEquals(0, keys.loads)
+            assertEquals(AndroidVaultProfile.STRONGBOX, result.profile)
+            assertTrue(result.recoveryEligible)
+            assertEquals(1, keys.loads)
         }
-        assertEquals(mapOf("version" to 1, "state" to "networkMismatch"),
+        val ambiguous = SyntheticVaultKeys().apply {
+            generate(AndroidVaultProfile.STRONGBOX)
+            exactForm = foreign
+            this.ambiguous = true
+        }
+        val rejected = inspectVaultInventory(ambiguous, SyntheticVaultExpectations().apply { form = foreign },
+            { true }, { foreign.version to foreign.profile })
+        assertEquals(VaultInventoryState.INCONSISTENT, rejected.state)
+        assertFalse(rejected.recoveryEligible)
+        assertEquals(mapOf("version" to 1, "state" to "networkMismatch", "recoveryEligible" to false),
             AndroidVaultInventory(VaultInventoryState.NETWORK_MISMATCH).wire())
     }
 

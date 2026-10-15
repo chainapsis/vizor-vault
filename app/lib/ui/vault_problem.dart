@@ -4,6 +4,9 @@ import '../data/vault_service.dart';
 enum VaultProblemKind {
   authenticationRequired,
   networkMismatch,
+  storedNetworkMismatch,
+  adoptionRequired,
+  adoptionIncomplete,
   unavailable,
   missing,
   corrupt,
@@ -34,6 +37,9 @@ class VaultProblem {
 
   String get title => switch (kind) {
     VaultProblemKind.networkMismatch => 'Signing network mismatch',
+    VaultProblemKind.storedNetworkMismatch => 'Vault network differs',
+    VaultProblemKind.adoptionRequired => 'Vault update available',
+    VaultProblemKind.adoptionIncomplete => 'Vault update incomplete',
     VaultProblemKind.authenticationRequired => 'Vault locked',
     VaultProblemKind.unavailable => 'Storage could not be checked',
     VaultProblemKind.missing => 'Protected storage is missing',
@@ -53,6 +59,9 @@ class VaultProblem {
 
   String get _description => switch (kind) {
     VaultProblemKind.networkMismatch => 'This app and its native signing library use different networks. Install a matching build before continuing.',
+    VaultProblemKind.storedNetworkMismatch => 'This protected vault belongs to another network. Signing stays blocked, but you can authenticate to view the original recovery words or remove the wallet.',
+    VaultProblemKind.adoptionRequired => 'This legacy vault can be updated for Zcash Mainnet after native confirmation. You can view the original recovery words first; no update happens automatically.',
+    VaultProblemKind.adoptionIncomplete => 'A previous vault update did not finish cleanup. Continue the native update to verify the stored record and complete it before signing.',
     VaultProblemKind.authenticationRequired =>
       'Use Face ID or your device passcode to open your vault.',
     VaultProblemKind.unavailable => 'Return to this app and inspect storage again. This check does not access recovery words or sign a transaction.',
