@@ -1208,12 +1208,14 @@ class Run:
                         "uninstalled": False,
                         "retained": True,
                     }
+                    before_uninstall = None
                     if stopped.returncode:
                         self.report["companionCleanup"]["failure"] = cli_failure_evidence(
                             stopped.returncode, stopped.stdout, stopped.stderr
                         )
+                        self.report["companionCleanup"]["retainedForForceStopFailure"] = True
                         cleanup_errors.append("owned companion force-stop failed")
-                    if not children_drained:
+                    elif not children_drained:
                         self.report["companionCleanup"]["retainedForProcessDrain"] = True
                     elif not artifacts_copied:
                         self.report["companionCleanup"]["retainedForArtifactRecovery"] = True
@@ -1237,7 +1239,7 @@ class Run:
                                 "owned companion identity changed before uninstall"
                             )
                             before_uninstall = None
-                    if children_drained and artifacts_copied and before_uninstall is not None:
+                    if before_uninstall is not None:
                         removed = subprocess.run(
                             [str(item) for item in self.adb_target]
                             + ["uninstall", self.companion_package],

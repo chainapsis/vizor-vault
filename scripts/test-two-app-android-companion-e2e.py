@@ -556,6 +556,33 @@ class AndroidCompanionContractTest(unittest.TestCase):
         self.assertEqual(cleanup["retained"], True)
         self.assertEqual(cleanup["uninstallFailure"]["returnCode"], 1)
 
+    def test_force_stop_failure_retains_package_without_second_identity_query(self):
+        active = self.cleanup_run()
+        ownership_calls = []
+        active.current_companion_ownership = lambda: (
+            ownership_calls.append(True) or dict(active.owned_companion)
+        )
+        commands = []
+
+        def run(command, **_kwargs):
+            commands.append(command)
+            return subprocess.CompletedProcess(command, 7, b"force stdout\n", b"denied\n")
+
+        with mock.patch.object(MODULE.subprocess, "run", side_effect=run):
+            with self.assertRaisesRegex(RuntimeError, "owned companion force-stop failed"):
+                active.close()
+
+        self.assertEqual(len(ownership_calls), 1)
+        self.assertEqual(len(commands), 1)
+        self.assertNotIn("uninstall", commands[0])
+        cleanup = active.report["companionCleanup"]
+        self.assertEqual(cleanup["uninstallAttempted"], False)
+        self.assertEqual(cleanup["retained"], True)
+        self.assertEqual(cleanup["retainedForForceStopFailure"], True)
+        self.assertEqual(cleanup["failure"]["returnCode"], 7)
+        self.assertEqual(cleanup["failure"]["stdout"]["text"], "force stdout\n")
+        self.assertEqual(cleanup["failure"]["stderr"]["text"], "denied\n")
+
     def test_interrupted_close_retains_package_for_uncopied_artifacts(self):
         active = self.cleanup_run()
         active.companion_artifacts_copied = False
