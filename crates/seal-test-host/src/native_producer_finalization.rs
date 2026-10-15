@@ -7,10 +7,13 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::File,
+    fs::{File, Metadata, OpenOptions},
     io::Read,
     path::Path,
 };
+
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
 use anyhow::{Context, Result, ensure};
 use pczt::{
@@ -265,17 +268,11 @@ fn read_parameter(
     expected_hash: &str,
     label: &str,
 ) -> Result<Vec<u8>> {
-    let metadata = std::fs::symlink_metadata(path)
-        .with_context(|| format!("read {label} parameter metadata at {}", path.display()))?;
-    ensure!(
-        metadata.file_type().is_file(),
-        "{label} parameter is not a regular file"
-    );
+    let (mut file, metadata) = open_parameter(path, label)?;
     ensure!(
         metadata.len() == expected_len as u64,
         "{label} parameter length differs"
     );
-    let mut file = File::open(path).with_context(|| format!("open {}", path.display()))?;
     let mut bytes = Vec::with_capacity(expected_len + 1);
     file.by_ref()
         .take(expected_len as u64 + 1)
@@ -289,6 +286,55 @@ fn read_parameter(
         "{label} parameter BLAKE2b-512 differs"
     );
     Ok(bytes)
+}
+
+#[cfg(unix)]
+fn open_parameter(path: &Path, label: &str) -> Result<(File, Metadata)> {
+    let before = std::fs::symlink_metadata(path)
+        .with_context(|| format!("read {label} parameter metadata at {}", path.display()))?;
+    ensure!(
+        !before.file_type().is_symlink(),
+        "{label} parameter path is a symlink"
+    );
+    ensure!(
+        before.file_type().is_file(),
+        "{label} parameter is not a regular file"
+    );
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .with_context(|| format!("open {}", path.display()))?;
+    let opened = file
+        .metadata()
+        .with_context(|| format!("read opened {label} parameter metadata"))?;
+    ensure!(
+        opened.file_type().is_file(),
+        "opened {label} parameter is not a regular file"
+    );
+    ensure_same_file(&before, &opened, label)?;
+    let after = std::fs::symlink_metadata(path)
+        .with_context(|| format!("recheck {label} parameter path at {}", path.display()))?;
+    ensure!(
+        !after.file_type().is_symlink(),
+        "{label} parameter path became a symlink"
+    );
+    ensure_same_file(&after, &opened, label)?;
+    Ok((file, opened))
+}
+
+#[cfg(unix)]
+fn ensure_same_file(path_metadata: &Metadata, opened: &Metadata, label: &str) -> Result<()> {
+    ensure!(
+        path_metadata.dev() == opened.dev() && path_metadata.ino() == opened.ino(),
+        "{label} parameter path changed while opening"
+    );
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn open_parameter(_path: &Path, _label: &str) -> Result<(File, Metadata)> {
+    anyhow::bail!("verified Sapling parameter loading is unsupported on this host")
 }
 
 fn ensure_proof_only_enrichment(original: &Pczt, proven: &Pczt) -> Result<()> {
@@ -402,6 +448,9 @@ mod tests {
     use super::*;
     use seal_core::spend_v2::{sign_context_spend_v2, sign_spend_v2};
 
+    #[cfg(unix)]
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+
     fn signed(profile: NativeProducerProfile) -> Vec<u8> {
         let fixture = validate_fixture(profile).unwrap();
         match fixture.request {
@@ -452,6 +501,34 @@ mod tests {
             .finish();
         assert!(ensure_proof_only_enrichment(&original, &changed).is_err());
         assert!(verify_response(profile, &signed(profile)).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn parameter_open_rejects_symlinks_special_files_and_wrong_descriptor_identity() {
+        let temp = tempfile::tempdir().unwrap();
+        let regular = temp.path().join("regular");
+        let other = temp.path().join("other");
+        std::fs::write(&regular, b"regular").unwrap();
+        std::fs::write(&other, b"other").unwrap();
+
+        let symlink = temp.path().join("symlink");
+        std::os::unix::fs::symlink(&regular, &symlink).unwrap();
+        let error = open_parameter(&symlink, "test").unwrap_err();
+        assert!(error.to_string().contains("symlink"));
+
+        let fifo = temp.path().join("fifo");
+        let fifo_path = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        // SAFETY: the CString is NUL-terminated and lives through this call.
+        assert_eq!(unsafe { libc::mkfifo(fifo_path.as_ptr(), 0o600) }, 0);
+        let error = open_parameter(&fifo, "test").unwrap_err();
+        assert!(error.to_string().contains("not a regular file"));
+
+        let regular_metadata = std::fs::metadata(&regular).unwrap();
+        let other_file = File::open(&other).unwrap();
+        let other_metadata = other_file.metadata().unwrap();
+        let error = ensure_same_file(&regular_metadata, &other_metadata, "test").unwrap_err();
+        assert!(error.to_string().contains("changed while opening"));
     }
 
     #[test]
