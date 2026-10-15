@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/review.dart' show formatZat;
 import 'app_theme.dart';
 import 'design_tokens.dart';
+import 'review_presentation.dart';
 
 AppBar hazeAppBar(
   BuildContext context, {
@@ -483,8 +484,8 @@ class HazeAmountText extends StatelessWidget {
 }
 
 /// A complete address or identifier in four-character groups after its
-/// human-readable prefix. Lines break only between groups; semantics read
-/// the original value. No selection or clipboard.
+/// known human-readable address prefix. Lines break only between groups;
+/// semantics read the original value. No selection or clipboard.
 class HazeChunkedValue extends StatelessWidget {
   const HazeChunkedValue(
     this.value, {
@@ -500,14 +501,7 @@ class HazeChunkedValue extends StatelessWidget {
   final Color? alternateColor;
   final String? semanticsLabel;
 
-  static List<String> groups(String value) {
-    final prefix = RegExp(r'^[a-z]+1').firstMatch(value)?.group(0) ?? '';
-    return [
-      if (prefix.isNotEmpty) prefix,
-      for (var i = prefix.length; i < value.length; i += 4)
-        value.substring(i, i + 4 > value.length ? value.length : i + 4),
-    ];
-  }
+  static List<String> groups(String value) => reviewAddressGroups(value);
 
   @override
   Widget build(BuildContext context) {

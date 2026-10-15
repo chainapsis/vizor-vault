@@ -38,17 +38,15 @@ final class ReviewMemo {
 
   const ReviewMemo._({
     required this.kind,
-    required List<int> bytes,
+    required this.bytes,
     required this.displayText,
     required this.hex,
-  }) : _bytes = bytes;
+  });
 
   final ReviewMemoKind kind;
-  final List<int> _bytes;
+  final List<int> bytes;
   final String displayText;
   final String hex;
-
-  List<int> get bytes => _bytes;
 
   static ReviewMemoKind _classify(List<int> bytes) {
     if (bytes.first == 0xf6 && bytes.skip(1).every((byte) => byte == 0)) {

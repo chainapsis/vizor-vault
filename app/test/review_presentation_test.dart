@@ -2,6 +2,32 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/ui/review_presentation.dart';
 
 void main() {
+  for (final (address, expected) in <(String, List<String>)>[
+    ('u1abcd0123x', ['u1', 'abcd', '0123', 'x']),
+    ('utest1abcd0123x', ['utest1', 'abcd', '0123', 'x']),
+    ('uregtest1abcd0123x', ['uregtest1', 'abcd', '0123', 'x']),
+    ('zs1abcd0123x', ['zs1', 'abcd', '0123', 'x']),
+    ('ztestsapling1abcd0123x', ['ztestsapling1', 'abcd', '0123', 'x']),
+    ('zregtestsapling1abcd0123x', ['zregtestsapling1', 'abcd', '0123', 'x']),
+    ('t1AbCdef0123', ['t1Ab', 'Cdef', '0123']),
+    ('tmAbCdef0123', ['tmAb', 'Cdef', '0123']),
+    ('tex1abcd0123x', ['tex1', 'abcd', '0123', 'x']),
+    ('textest1abcd0123x', ['textest1', 'abcd', '0123', 'x']),
+    ('texregtest1abcd0123x', ['texregtest1', 'abcd', '0123', 'x']),
+    ('UTEST1abcd0123x', ['UTEST1', 'abcd', '0123', 'x']),
+    ('not1aKnownPrefix', ['not1', 'aKno', 'wnPr', 'efix']),
+  ]) {
+    test(
+      'complete shared review groups preserve every character: $address',
+      () {
+        final groups = reviewAddressGroups(' $address\n');
+        expect(groups, expected);
+        expect(groups.join(), address);
+        expect(() => groups.add('changed'), throwsUnsupportedError);
+      },
+    );
+  }
+
   group('formatReviewZecAmount', () {
     test('matches Vizor exact min-zero formatting vectors', () {
       const vectors = <int, String>{
