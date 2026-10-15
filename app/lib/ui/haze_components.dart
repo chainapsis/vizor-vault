@@ -217,6 +217,7 @@ class HazeFactRow extends StatelessWidget {
     required this.label,
     this.value,
     this.valueChild,
+    this.labelChild,
     this.labelStyle,
     this.valueStyle,
     super.key,
@@ -224,6 +225,10 @@ class HazeFactRow extends StatelessWidget {
   final String label;
   final String? value;
   final Widget? valueChild;
+
+  /// Optional label widget (for example an icon with the label text); [label]
+  /// stays the plain-text name of the fact.
+  final Widget? labelChild;
   final TextStyle? labelStyle;
   final TextStyle? valueStyle;
 
@@ -234,7 +239,7 @@ class HazeFactRow extends StatelessWidget {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
       final stacked = stacks(context, bounds.maxWidth);
-      final labelWidget = Text(label, style: labelStyle);
+      final labelWidget = labelChild ?? Text(label, style: labelStyle);
       final valueWidget =
           valueChild ??
           Text(
@@ -731,6 +736,85 @@ class HazeHorizonBand extends StatelessWidget {
               excludeFromSemantics: true,
               gaplessPlayback: true,
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+enum HazeDirection { fromWalletApp, toWalletApp }
+
+/// Names which way a QR surface hands data, without naming a specific app.
+class HazeDirectionLabel extends StatelessWidget {
+  const HazeDirectionLabel(this.direction, {super.key});
+  final HazeDirection direction;
+
+  @override
+  Widget build(BuildContext context) {
+    final incoming = direction == HazeDirection.fromWalletApp;
+    final text = incoming ? 'From your wallet app' : 'To your wallet app';
+    final color = context.secondaryText;
+    return Semantics(
+      label: text,
+      excludeSemantics: true,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            incoming ? Icons.south_east : Icons.north_east,
+            size: 16,
+            color: color,
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              text.toUpperCase(),
+              style: TextStyle(
+                fontFamily: HazeType.valueFamily,
+                fontSize: 12,
+                height: 1.3,
+                letterSpacing: 0.4,
+                color: color,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One continuous bar that fills; it never splits into per-part segments.
+/// [value] is clamped to 0..1. Callers cap it below 1 until completion is
+/// confirmed so a full bar always means done.
+class HazeProgressBar extends StatelessWidget {
+  const HazeProgressBar({required this.value, required this.label, super.key});
+  final double value;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final clamped = value.clamp(0.0, 1.0);
+    return Semantics(
+      label: label,
+      value: '${(clamped * 100).round()}%',
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(3),
+        child: SizedBox(
+          height: 6,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              ColoredBox(color: context.raisedSurface),
+              FractionallySizedBox(
+                alignment: AlignmentDirectional.centerStart,
+                widthFactor: clamped,
+                child: ColoredBox(
+                  color: Theme.of(context).colorScheme.onSurface,
+                ),
+              ),
+            ],
           ),
         ),
       ),
