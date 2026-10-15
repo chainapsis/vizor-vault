@@ -674,7 +674,7 @@ def _collect_codesign_evidence(
     )
     certificate_prefix = temporary / f"{label}-certificate"
     certificate_result = subprocess.run(
-        ["codesign", "--display", "--extract-certificates", str(certificate_prefix), str(image)],
+        ["codesign", "--display", f"--extract-certificates={certificate_prefix}", str(image)],
         cwd=ROOT,
         capture_output=True,
         text=True,

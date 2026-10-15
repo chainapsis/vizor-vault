@@ -9,7 +9,9 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -336,6 +338,27 @@ class CodeSignaturePolicyTests(unittest.TestCase):
                 result = self.result(returncode=1, stderr=f"{bundle}: code object is not signed at all\n")
                 with self.assertRaisesRegex(inspector.InspectionError, "Unexpected nested signature container"):
                     inspector.validate_unsigned_codesign(bundle, result)
+
+
+class CodeSignatureCollectionTests(unittest.TestCase):
+    @unittest.skipUnless(
+        sys.platform == "darwin" and shutil.which("codesign"),
+        "Real certificate extraction requires the macOS codesign tool.",
+    )
+    def test_extracts_real_host_certificate_chain_into_the_selected_directory(self) -> None:
+        image = Path(shutil.which("codesign"))
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            evidence = inspector._collect_codesign_evidence(image, directory, "host")
+            self.assertEqual(evidence.verify_result.returncode, 0)
+            self.assertEqual(evidence.display_result.returncode, 0)
+            self.assertGreater(len(evidence.certificates), 0)
+            paths = [
+                directory / f"host-certificate{index}"
+                for index in range(len(evidence.certificates))
+            ]
+            self.assertEqual(set(directory.iterdir()), set(paths))
+            self.assertEqual(evidence.certificates, [path.read_bytes() for path in paths])
 
 
 class SignedCodeSignaturePolicyTests(unittest.TestCase):
