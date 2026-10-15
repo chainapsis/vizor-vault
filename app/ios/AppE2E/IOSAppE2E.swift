@@ -39,19 +39,37 @@ enum IOSAppE2E {
   // Its namespace directory accepts one fresh atomic request, publishes the
   // actual native response hash, and requires the companion receipt-bound
   // handoff file before the UI test acknowledges the response as scanned.
+  private struct TwoAppFileIdentity: Equatable {
+    let device: Int32
+    let inode: UInt64
+    let size: Int64
+    let modifiedSeconds: Int
+    let modifiedNanoseconds: Int
+    let changedSeconds: Int
+    let changedNanoseconds: Int
+  }
+
   private final class TwoAppContext {
     let namespace: String
+    let profile: String?
     let directory: URL
     var readyAt: Date?
     var state = "awaiting_home"
     var failure: String?
     var nativeResponseBytes: Int?
     var nativeResponseSha256: String?
+    var nativeResponseAt: Date?
+    var nativeResponseIdentity: TwoAppFileIdentity?
+    var nativeResponseRetired = false
+    var responseCaptureSha256s: [String] = []
+    var responseCaptureManifestFinalized = false
     var handoffPolling = false
 
     init?() {
       let arguments = ProcessInfo.processInfo.arguments
       guard let index = arguments.firstIndex(of: "--seal-two-app-e2e") else { return nil }
+      precondition(arguments.filter { $0 == "--seal-two-app-e2e" }.count == 1,
+        "Duplicate two-app namespace flag")
       guard index + 1 < arguments.count else { preconditionFailure("Missing two-app namespace") }
       let value = arguments[index + 1]
       guard value.count == 16,
@@ -59,6 +77,17 @@ enum IOSAppE2E {
         preconditionFailure("Invalid two-app namespace")
       }
       namespace = value
+      let profileIndexes = arguments.indices.filter { arguments[$0] == "--seal-two-app-profile" }
+      precondition(profileIndexes.count <= 1, "Duplicate two-app profile flag")
+      if let profileIndex = profileIndexes.first {
+        guard profileIndex + 1 < arguments.count,
+              arguments[profileIndex + 1] == "mixed_pool_v1" else {
+          preconditionFailure("Invalid two-app profile")
+        }
+        profile = "mixed_pool_v1"
+      } else {
+        profile = nil
+      }
       directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("seal-two-app", isDirectory: true)
         .appendingPathComponent(value, isDirectory: true)
@@ -168,6 +197,12 @@ enum IOSAppE2E {
       context.notification("response-visible"), nil, .deliverImmediately)
     CFNotificationCenterAddObserver(center, nil, iosAppE2ENotificationCallback,
       context.notification("complete"), nil, .deliverImmediately)
+    if context.profile == "mixed_pool_v1" {
+      CFNotificationCenterAddObserver(center, nil, iosAppE2ENotificationCallback,
+        context.notification("capture-response"), nil, .deliverImmediately)
+      CFNotificationCenterAddObserver(center, nil, iosAppE2ENotificationCallback,
+        context.notification("capture-response-complete"), nil, .deliverImmediately)
+    }
   }
 
   fileprivate static func handleTwoAppNotification(_ name: CFNotificationName?) {
@@ -177,6 +212,8 @@ enum IOSAppE2E {
       if raw == twoApp.notification("ready") as String { publishTwoAppReady() }
       else if raw == twoApp.notification("response-visible") as String { markTwoAppResponseVisible() }
       else if raw == twoApp.notification("complete") as String { completeTwoAppFlow() }
+      else if raw == twoApp.notification("capture-response") as String { captureTwoAppResponseFrame() }
+      else if raw == twoApp.notification("capture-response-complete") as String { finalizeTwoAppResponseCaptures() }
     }
   }
 
@@ -191,8 +228,15 @@ enum IOSAppE2E {
       preconditionFailure("Two-app ready was requested before protected fixture storage")
     }
     twoApp.readyAt = Date()
-    writeAtomicJSON(["schema": "vizor.offline-ordinary-signer-ready.v1", "syntheticOnly": true,
-      "namespace": twoApp.namespace], to: twoApp.directory.appendingPathComponent("signer-ready.json"))
+    var ready: [String: Any] = [
+      "schema": twoApp.profile == "mixed_pool_v1"
+        ? "vizor.offline-mixed-pool-signer-ready.v1"
+        : "vizor.offline-ordinary-signer-ready.v1",
+      "syntheticOnly": true,
+      "namespace": twoApp.namespace,
+    ]
+    if let profile = twoApp.profile { ready["profile"] = profile }
+    writeAtomicJSON(ready, to: twoApp.directory.appendingPathComponent("signer-ready.json"))
     twoApp.state = "ready"
     writeTwoAppResult()
     postTwoApp("ready-written")
@@ -211,13 +255,21 @@ enum IOSAppE2E {
         guard let readyAt = twoApp.readyAt else { throw TwoAppInputError.code("not_ready") }
         let data = try readBoundedRegularFile(request, maximum: 96 * 1024, newerThan: readyAt)
         let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let expectedKeys: Set<String> = twoApp.profile == nil
+          ? ["schema", "syntheticOnly", "namespace", "frames"]
+          : ["schema", "syntheticOnly", "namespace", "profile", "frames"]
+        let expectedSchema = twoApp.profile == "mixed_pool_v1"
+          ? "vizor.offline-mixed-pool-request.v1"
+          : "vizor.offline-ordinary-request.v1"
         guard let object,
-              Set(object.keys) == ["schema", "syntheticOnly", "namespace", "frames"],
-              object["schema"] as? String == "vizor.offline-ordinary-request.v1",
-              object["syntheticOnly"] as? Bool == true,
+              Set(object.keys) == expectedKeys,
+              object["schema"] as? String == expectedSchema,
+              isExactTrue(object["syntheticOnly"]),
               object["namespace"] as? String == twoApp.namespace,
+              (twoApp.profile == nil || object["profile"] as? String == twoApp.profile),
               let frames = object["frames"] as? [String],
-              (1...128).contains(frames.count), frames.allSatisfy(IOSQrFrameValidator.isValidFragment) else {
+              (1...128).contains(frames.count), frames.allSatisfy(IOSQrFrameValidator.isValidFragment),
+              twoApp.profile == nil || Set(frames).count == frames.count else {
           throw TwoAppInputError.code("invalid_request")
         }
         outcome = .success(frames)
@@ -308,34 +360,97 @@ enum IOSAppE2E {
     precondition(!Thread.isMainThread && (1...1536).contains(response.count))
     // This public-fixture response is evidence from the real C signer. The
     // production coordinator still exclusively owns and clears its raw buffer.
-    try! Data(buffer: response).write(to: signedResponse, options: [.atomic])
+    let responseData = Data(buffer: response)
+    try! responseData.write(to: signedResponse, options: [.atomic])
     let responseCount = response.count
-    let digest = SHA256.hash(data: Data(buffer: response)).map { String(format: "%02x", $0) }.joined()
+    let digest = sha256(responseData)
+    var nativeResponseIdentity: TwoAppFileIdentity?
+    if let twoApp, twoApp.profile == "mixed_pool_v1" {
+      nativeResponseIdentity = writeCreateOnce(
+        responseData,
+        to: twoApp.directory.appendingPathComponent("native-response.cbor")
+      )
+    }
     DispatchQueue.main.async {
       writeEvidence()
       if let twoApp {
         twoApp.nativeResponseBytes = responseCount
         twoApp.nativeResponseSha256 = digest
+        twoApp.nativeResponseAt = Date()
+        twoApp.nativeResponseIdentity = nativeResponseIdentity
         twoApp.state = "native_response"
         writeTwoAppResult()
-        beginTwoAppHandoffPolling()
+        if twoApp.profile == nil { beginTwoAppHandoffPolling() }
       }
     }
   }
 
+  private static func captureTwoAppResponseFrame() {
+    guard let twoApp, twoApp.profile == "mixed_pool_v1", twoApp.state == "native_response",
+          !twoApp.responseCaptureManifestFinalized, twoApp.responseCaptureSha256s.count < 6 else {
+      preconditionFailure("Unexpected two-app response capture")
+    }
+    let windows = UIApplication.shared.connectedScenes
+      .compactMap { $0 as? UIWindowScene }
+      .flatMap(\.windows)
+    guard let window = windows.first(where: \.isKeyWindow), !window.bounds.isEmpty else {
+      preconditionFailure("No foreground signer window for response capture")
+    }
+    let renderer = UIGraphicsImageRenderer(bounds: window.bounds)
+    let image = renderer.image { context in
+      precondition(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+    }
+    guard let png = image.pngData(), (1...(8 * 1024 * 1024)).contains(png.count),
+          png.starts(with: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) else {
+      preconditionFailure("Invalid two-app response PNG")
+    }
+    let digest = sha256(png)
+    precondition(!twoApp.responseCaptureSha256s.contains(digest), "Duplicate two-app response capture")
+    let index = twoApp.responseCaptureSha256s.count + 1
+    let destination = twoApp.directory.appendingPathComponent(
+      String(format: "response-frame-%03d.png", index)
+    )
+    writeCreateOnce(png, to: destination)
+    twoApp.responseCaptureSha256s.append(digest)
+    writeTwoAppResult()
+    postTwoApp("capture-response-written")
+  }
+
+  private static func finalizeTwoAppResponseCaptures() {
+    guard let twoApp, twoApp.profile == "mixed_pool_v1", twoApp.state == "native_response",
+          !twoApp.responseCaptureManifestFinalized,
+          (1...6).contains(twoApp.responseCaptureSha256s.count),
+          Set(twoApp.responseCaptureSha256s).count == twoApp.responseCaptureSha256s.count else {
+      preconditionFailure("Invalid two-app response capture cycle")
+    }
+    writeCreateOnceJSON([
+      "schema": "seal.two-app.mixed-pool-response-captures.v1",
+      "syntheticOnly": true,
+      "namespace": twoApp.namespace,
+      "profile": "mixed_pool_v1",
+      "screenshotSha256s": twoApp.responseCaptureSha256s,
+    ], to: twoApp.directory.appendingPathComponent("response-captures.json"))
+    twoApp.responseCaptureManifestFinalized = true
+    writeTwoAppResult()
+    postTwoApp("capture-response-complete-written")
+  }
+
   private static func markTwoAppResponseVisible() {
-    guard let twoApp, twoApp.state == "native_response", twoApp.nativeResponseSha256 != nil else {
+    guard let twoApp, twoApp.state == "native_response", twoApp.nativeResponseSha256 != nil,
+          twoApp.profile == nil || twoApp.responseCaptureManifestFinalized else {
       preconditionFailure("Two-app response visibility was signalled before native output")
     }
     twoApp.state = "signed_response"
     writeTwoAppResult()
+    if twoApp.profile == "mixed_pool_v1" { beginTwoAppHandoffPolling() }
     postTwoApp("response-visible-written")
   }
 
   private static func beginTwoAppHandoffPolling() {
-    guard let twoApp, !twoApp.handoffPolling, let expectedHash = twoApp.nativeResponseSha256 else { return }
+    guard let twoApp, !twoApp.handoffPolling, let expectedHash = twoApp.nativeResponseSha256,
+          let responseDate = twoApp.nativeResponseAt else { return }
     twoApp.handoffPolling = true
-    let responseDate = Date()
+    let expectedScreenshotSha256s = twoApp.responseCaptureSha256s
     DispatchQueue.global(qos: .userInitiated).async {
       let handoff = twoApp.directory.appendingPathComponent("handoff-complete.json")
       let deadline = Date().addingTimeInterval(115)
@@ -344,19 +459,58 @@ enum IOSAppE2E {
       }
       var failure: String?
       do {
-        let data = try readBoundedRegularFile(handoff, maximum: 4096, newerThan: responseDate)
+        let data = try readBoundedRegularFile(handoff,
+          maximum: twoApp.profile == nil ? 4096 : 96 * 1024, newerThan: responseDate)
         let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        guard let object,
-              Set(object.keys) == ["schema", "syntheticOnly", "namespace", "responseSha256"],
-              object["schema"] as? String == "vizor.offline-ordinary-handoff-complete.v1",
-              object["syntheticOnly"] as? Bool == true,
-              object["namespace"] as? String == twoApp.namespace,
-              object["responseSha256"] as? String == expectedHash else {
-          throw TwoAppInputError.code("invalid_handoff")
+        if twoApp.profile == "mixed_pool_v1" {
+          guard let object,
+                Set(object.keys) == ["schema", "syntheticOnly", "namespace", "profile", "source",
+                  "responseSha256", "screenshotSha256s", "frames", "transactionId",
+                  "finalizedReceiptSha256"],
+                object["schema"] as? String == "vizor.offline-mixed-pool-handoff-complete.v1",
+                isExactTrue(object["syntheticOnly"]),
+                object["namespace"] as? String == twoApp.namespace,
+                object["profile"] as? String == "mixed_pool_v1",
+                object["source"] as? String == "actual-haze-app-qr-pixels",
+                object["responseSha256"] as? String == expectedHash,
+                let screenshotSha256s = object["screenshotSha256s"] as? [String],
+                screenshotSha256s == expectedScreenshotSha256s,
+                (1...6).contains(screenshotSha256s.count),
+                Set(screenshotSha256s).count == screenshotSha256s.count,
+                screenshotSha256s.allSatisfy(isLowercaseSha256),
+                let frames = object["frames"] as? [String],
+                frames.count == screenshotSha256s.count,
+                validateResponseFrameCycle(frames),
+                let transactionId = object["transactionId"] as? String,
+                isLowercaseSha256(transactionId),
+                let finalizedReceiptSha256 = object["finalizedReceiptSha256"] as? String,
+                isLowercaseSha256(finalizedReceiptSha256) else {
+            throw TwoAppInputError.code("invalid_handoff")
+          }
+        } else {
+          guard let object,
+                Set(object.keys) == ["schema", "syntheticOnly", "namespace", "responseSha256"],
+                object["schema"] as? String == "vizor.offline-ordinary-handoff-complete.v1",
+                isExactTrue(object["syntheticOnly"]),
+                object["namespace"] as? String == twoApp.namespace,
+                object["responseSha256"] as? String == expectedHash else {
+            throw TwoAppInputError.code("invalid_handoff")
+          }
         }
       } catch let error as TwoAppInputError { failure = error.value }
       catch { failure = "invalid_handoff" }
+      if twoApp.profile == "mixed_pool_v1" {
+        do {
+          try retireTwoAppNativeResponse(twoApp, expectedSha256: expectedHash)
+        } catch {
+          DispatchQueue.main.async {
+            preconditionFailure("Could not retire exact two-app native response: \(error)")
+          }
+          return
+        }
+      }
       DispatchQueue.main.async {
+        if twoApp.profile == "mixed_pool_v1" { twoApp.nativeResponseRetired = true }
         if let failure {
           twoApp.state = "handoff_rejected"; twoApp.failure = failure; writeTwoAppResult(); postTwoApp("handoff-rejected")
         } else {
@@ -367,7 +521,10 @@ enum IOSAppE2E {
   }
 
   private static func completeTwoAppFlow() {
-    guard let twoApp, twoApp.state == "handoff_accepted" else {
+    guard let twoApp, twoApp.state == "handoff_accepted",
+          twoApp.profile == nil ||
+            (twoApp.nativeResponseRetired &&
+              pathIsAbsent(twoApp.directory.appendingPathComponent("native-response.cbor"))) else {
       preconditionFailure("Two-app completion was requested before bound handoff")
     }
     twoApp.state = "complete"
@@ -379,6 +536,165 @@ enum IOSAppE2E {
     case code(String)
     var value: String {
       switch self { case .code(let value): return value }
+    }
+  }
+
+  private static func isExactTrue(_ value: Any?) -> Bool {
+    guard let value = value as? NSNumber else { return false }
+    return CFGetTypeID(value) == CFBooleanGetTypeID() && value.boolValue
+  }
+
+  private static func isLowercaseSha256(_ value: String) -> Bool {
+    value.count == 64 && value.allSatisfy {
+      ("0"..."9").contains(String($0)) || ("a"..."f").contains(String($0))
+    }
+  }
+
+  private static func validateResponseFrameCycle(_ frames: [String]) -> Bool {
+    guard (1...6).contains(frames.count) else { return false }
+    let pattern = frames.count == 1
+      ? #"^ur:bytes/[a-z]+$"#
+      : #"^ur:bytes/([1-9][0-9]*)-([1-9][0-9]*)/[a-z]+$"#
+    guard let expression = try? NSRegularExpression(pattern: pattern) else { return false }
+    for (offset, frame) in frames.enumerated() {
+      guard frame.count <= 4096, IOSQrFrameValidator.isValidFragment(frame) else { return false }
+      let range = NSRange(frame.startIndex..<frame.endIndex, in: frame)
+      guard let match = expression.firstMatch(in: frame, range: range), match.range == range else { return false }
+      if frames.count > 1 {
+        guard let indexRange = Range(match.range(at: 1), in: frame),
+              let totalRange = Range(match.range(at: 2), in: frame),
+              Int(frame[indexRange]) == offset + 1,
+              Int(frame[totalRange]) == frames.count else { return false }
+      }
+    }
+    return true
+  }
+
+  private static func sha256(_ data: Data) -> String {
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+  }
+
+  private static func fileIdentity(_ info: stat) -> TwoAppFileIdentity {
+    TwoAppFileIdentity(
+      device: info.st_dev,
+      inode: info.st_ino,
+      size: info.st_size,
+      modifiedSeconds: info.st_mtimespec.tv_sec,
+      modifiedNanoseconds: info.st_mtimespec.tv_nsec,
+      changedSeconds: info.st_ctimespec.tv_sec,
+      changedNanoseconds: info.st_ctimespec.tv_nsec
+    )
+  }
+
+  private static func pathIsAbsent(_ url: URL) -> Bool {
+    var info = stat()
+    if lstat(url.path, &info) == 0 { return false }
+    return errno == ENOENT
+  }
+
+  private static func retireTwoAppNativeResponse(
+    _ twoApp: TwoAppContext,
+    expectedSha256: String
+  ) throws {
+    guard let expectedIdentity = twoApp.nativeResponseIdentity,
+          isLowercaseSha256(expectedSha256) else {
+      throw TwoAppInputError.code("missing_native_response_identity")
+    }
+    let source = twoApp.directory.appendingPathComponent("native-response.cbor")
+    let descriptor = open(source.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+    guard descriptor >= 0 else { throw TwoAppInputError.code("missing_or_unsafe_native_response") }
+    defer { close(descriptor) }
+    var before = stat(), afterFirstRead = stat()
+    guard fstat(descriptor, &before) == 0,
+          before.st_mode & S_IFMT == S_IFREG,
+          before.st_nlink == 1,
+          (1...1536).contains(Int(before.st_size)),
+          fileIdentity(before) == expectedIdentity else {
+      throw TwoAppInputError.code("replaced_native_response")
+    }
+    let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
+    let firstBytes = try handle.read(upToCount: 1537) ?? Data()
+    guard firstBytes.count == Int(before.st_size),
+          fstat(descriptor, &afterFirstRead) == 0,
+          fileIdentity(afterFirstRead) == expectedIdentity,
+          sha256(firstBytes) == expectedSha256 else {
+      throw TwoAppInputError.code("mismatched_native_response")
+    }
+
+    var current = stat()
+    guard lstat(source.path, &current) == 0,
+          current.st_mode & S_IFMT == S_IFREG,
+          current.st_nlink == 1,
+          fileIdentity(current) == expectedIdentity else {
+      throw TwoAppInputError.code("replaced_native_response")
+    }
+    let quarantine = twoApp.directory.appendingPathComponent(
+      ".native-response.cbor.\(UUID().uuidString).retiring"
+    )
+    guard renamex_np(source.path, quarantine.path, UInt32(RENAME_EXCL)) == 0 else {
+      throw TwoAppInputError.code("native_response_retirement_failed")
+    }
+    var heldAfterRename = stat(), quarantined = stat()
+    guard fstat(descriptor, &heldAfterRename) == 0,
+          lstat(quarantine.path, &quarantined) == 0,
+          quarantined.st_mode & S_IFMT == S_IFREG,
+          quarantined.st_nlink == 1,
+          fileIdentity(quarantined) == fileIdentity(heldAfterRename),
+          quarantined.st_dev == expectedIdentity.device,
+          quarantined.st_ino == expectedIdentity.inode,
+          quarantined.st_size == expectedIdentity.size,
+          quarantined.st_mtimespec.tv_sec == expectedIdentity.modifiedSeconds,
+          quarantined.st_mtimespec.tv_nsec == expectedIdentity.modifiedNanoseconds else {
+      if pathIsAbsent(source) {
+        _ = renamex_np(quarantine.path, source.path, UInt32(RENAME_EXCL))
+      }
+      throw TwoAppInputError.code("replaced_native_response")
+    }
+    try handle.seek(toOffset: 0)
+    let secondBytes = try handle.read(upToCount: 1537) ?? Data()
+    var afterSecondRead = stat()
+    guard secondBytes.count == Int(expectedIdentity.size),
+          sha256(secondBytes) == expectedSha256,
+          fstat(descriptor, &afterSecondRead) == 0,
+          fileIdentity(afterSecondRead) == fileIdentity(heldAfterRename) else {
+      if pathIsAbsent(source) {
+        _ = renamex_np(quarantine.path, source.path, UInt32(RENAME_EXCL))
+      }
+      throw TwoAppInputError.code("mismatched_native_response")
+    }
+    guard unlink(quarantine.path) == 0, pathIsAbsent(source), pathIsAbsent(quarantine) else {
+      throw TwoAppInputError.code("native_response_retirement_failed")
+    }
+  }
+
+  private static func writeCreateOnceJSON(_ value: [String: Any], to url: URL) {
+    let data = try! JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
+    precondition(data.count <= 512 * 1024)
+    writeCreateOnce(data, to: url)
+  }
+
+  @discardableResult
+  private static func writeCreateOnce(_ data: Data, to url: URL) -> TwoAppFileIdentity {
+    let temporary = url.deletingLastPathComponent()
+      .appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).pending")
+    precondition(!FileManager.default.fileExists(atPath: url.path))
+    do {
+      try data.write(to: temporary, options: [.atomic])
+      guard link(temporary.path, url.path) == 0 else {
+        throw TwoAppInputError.code("create_once_failed")
+      }
+      try FileManager.default.removeItem(at: temporary)
+      var published = stat()
+      guard lstat(url.path, &published) == 0,
+            published.st_mode & S_IFMT == S_IFREG,
+            published.st_nlink == 1,
+            Int(published.st_size) == data.count else {
+        throw TwoAppInputError.code("unsafe_published_file")
+      }
+      return fileIdentity(published)
+    } catch {
+      try? FileManager.default.removeItem(at: temporary)
+      preconditionFailure("Could not publish create-once two-app evidence: \(error)")
     }
   }
 
@@ -408,6 +724,11 @@ enum IOSAppE2E {
     var result: [String: Any] = ["schema": "seal.two-app.signer-result.v1", "syntheticOnly": true,
       "namespace": twoApp.namespace, "state": twoApp.state, "captures": captures,
       "protectedReads": keychain.reads, "nativeCreations": keychain.creations]
+    if let profile = twoApp.profile {
+      result["profile"] = profile
+      result["responseCaptureSha256s"] = twoApp.responseCaptureSha256s
+      result["responseCaptureManifestFinalized"] = twoApp.responseCaptureManifestFinalized
+    }
     if let failure = twoApp.failure { result["failure"] = failure }
     if let bytes = twoApp.nativeResponseBytes, let digest = twoApp.nativeResponseSha256 {
       result["nativeResponse"] = ["bytes": bytes, "sha256": digest]

@@ -158,6 +158,12 @@ final class AppFlowUITests: XCTestCase {
     app.launchArguments = ["--seal-app-e2e"]
     if let twoAppNamespace {
       app.launchArguments += ["--seal-two-app-e2e", twoAppNamespace]
+      if mixedPool {
+        app.launchArguments += ["--seal-two-app-profile", "mixed_pool_v1"]
+      } else {
+        precondition(ProcessInfo.processInfo.environment["SEAL_SIGNING_PROFILE"] == nil,
+          "Unsupported two-app signing profile")
+      }
     } else if multipleRecipient {
       app.launchArguments += ["--seal-multiple-recipient-e2e"]
     } else if independentBatch {
@@ -225,6 +231,93 @@ final class AppFlowUITests: XCTestCase {
     tap("Back to home")
     waitForLockedHome()
     recordDesignScreen("two-app-home-after-signing.png")
+
+    let completed = DarwinSignal(test: self, name: signalPrefix + "complete-written")
+    DarwinSignal.post(signalPrefix + "complete")
+    wait(for: [completed.expectation], timeout: 10)
+  }
+
+  private func runTwoAppDynamicMixedPoolSigningRoundTrip(namespace: String) throws {
+    let signalPrefix = "com.chainapsis.seal.two-app.\(namespace)."
+    tap("Create a wallet")
+    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
+      tap(label)
+    }
+    tap("Check device protection")
+    tap("Inspect protection")
+    restoreFixture()
+
+    let ready = DarwinSignal(test: self, name: signalPrefix + "ready-written")
+    DarwinSignal.post(signalPrefix + "ready")
+    wait(for: [ready.expectation], timeout: 10)
+
+    for _ in 0..<6 { app.swipeDown() }
+    tap("Scan request")
+    wait("Review before you sign")
+    tap("Mixed-pool transaction")
+    tap("Start scan")
+    allowCameraIfPrompted()
+    authenticate("Allow")
+    wait("Review mixed-pool payment")
+    for label in [
+      "2 input pools",
+      "Cross-pool amounts are public",
+      "0.00600000 ZEC leaves Orchard in this transaction. This net amount is not the recipient payment.",
+      "Orchard input, 0.00600000 ZEC",
+      "Ironwood input, 0.00400000 ZEC",
+      "Selected input, 0.01000000 ZEC",
+      "Recipient receives",
+      "0.00200000 ZEC",
+      "Recipient output · Ironwood",
+      "Network fee, 0.00020000 ZEC",
+      "Change retained, 0.00780000 ZEC",
+      "Change output · Ironwood · Account 0",
+      "Total leaving Account 0, 0.00220000 ZEC",
+    ] { reveal(label) }
+    tap("Pool balance details")
+    for label in [
+      "Orchard · Net out",
+      "+0.00600000 ZEC",
+      "Ironwood · Net in",
+      "−0.00580000 ZEC",
+      "Combined balance · network fee, 0.00020000 ZEC",
+    ] { reveal(label) }
+
+    let handoff = DarwinSignal(test: self, name: signalPrefix + "handoff-accepted")
+    holdApproval(capture: "two-app-mixed-pool-review-approval.png")
+    authenticate("Allow")
+    wait("Signed response")
+    var capturedFrameCount = 0
+    var capturedFrameTotal: Int?
+    captureExpandedResponse(profile: "two-app-mixed-pool") { index, total in
+      XCTAssertEqual(index, capturedFrameCount + 1)
+      XCTAssertTrue((1...6).contains(total))
+      if let capturedFrameTotal { XCTAssertEqual(total, capturedFrameTotal) }
+      else { capturedFrameTotal = total }
+      let written = DarwinSignal(test: self, name: signalPrefix + "capture-response-written")
+      DarwinSignal.post(signalPrefix + "capture-response")
+      self.wait(for: [written.expectation], timeout: 10)
+      capturedFrameCount += 1
+    }
+    XCTAssertTrue((1...6).contains(capturedFrameCount))
+    let captureComplete = DarwinSignal(test: self, name: signalPrefix + "capture-response-complete-written")
+    DarwinSignal.post(signalPrefix + "capture-response-complete")
+    wait(for: [captureComplete.expectation], timeout: 10)
+
+    let visible = DarwinSignal(test: self, name: signalPrefix + "response-visible-written")
+    DarwinSignal.post(signalPrefix + "response-visible")
+    wait(for: [visible.expectation], timeout: 10)
+    wait(for: [handoff.expectation], timeout: 118)
+
+    tap("Vizor scanned it")
+    wait("Signed locally")
+    if let capturedFrameTotal {
+      for index in 1...capturedFrameTotal {
+        XCTAssertFalse(element("Signed response QR frame \(index) of \(capturedFrameTotal). Scan with Vizor.").exists)
+      }
+    }
+    tap("Back to home")
+    waitForLockedHome()
 
     let completed = DarwinSignal(test: self, name: signalPrefix + "complete-written")
     DarwinSignal.post(signalPrefix + "complete")
@@ -408,7 +501,11 @@ final class AppFlowUITests: XCTestCase {
 
   func testNativeRecoveryAccountSigningAndReceiveAddressOwnership() throws {
     if let twoAppNamespace {
-      try runTwoAppDynamicOrdinarySigningRoundTrip(namespace: twoAppNamespace)
+      if mixedPool {
+        try runTwoAppDynamicMixedPoolSigningRoundTrip(namespace: twoAppNamespace)
+      } else {
+        try runTwoAppDynamicOrdinarySigningRoundTrip(namespace: twoAppNamespace)
+      }
       return
     }
     wait("Your own path.")
@@ -784,7 +881,10 @@ final class AppFlowUITests: XCTestCase {
     return app.descendants(matching: .any).matching(predicate).firstMatch
   }
   private func wait(_ label: String) { XCTAssertTrue(element(label).waitForExistence(timeout: 15), "Missing public UI label: \(label)") }
-  private func captureExpandedResponse(profile: String) {
+  private func captureExpandedResponse(
+    profile: String,
+    capture: ((Int, Int) -> Void)? = nil
+  ) {
     let prefix = "Signed response QR frame "
     let frame = app.images
       .matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
@@ -816,6 +916,7 @@ final class AppFlowUITests: XCTestCase {
     for index in 1...count {
       wait("Signed response QR frame \(index) of \(count). Scan with Vizor.")
       Thread.sleep(forTimeInterval: 0.1)
+      capture?(index, count)
       let screenshot = XCTAttachment(screenshot: app.screenshot())
       screenshot.name = String(format: "%@-signed-response-frame-%03d.png", profile, index)
       screenshot.lifetime = .keepAlways

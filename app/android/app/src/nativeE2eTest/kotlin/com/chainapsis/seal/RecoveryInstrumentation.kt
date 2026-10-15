@@ -47,7 +47,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(listOf(multipleRecipient, independentBatch, mixedPool).count { it } <= 1)
         check(!independentBatch || appFlow || lane == "two-app")
         check(!multipleRecipient || appFlow || lane == "two-app")
-        check(!mixedPool || appFlow) { "Mixed-pool profile is unavailable in the two-app lane" }
+        check(!mixedPool || appFlow || lane == "two-app")
         check(!cameraPath || requestedProfile == null)
         if (lane == "two-app") {
             twoAppNamespace = arguments.getString("namespace")
@@ -69,7 +69,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     when {
                         multipleRecipient -> TwoAppSigningProfile.MULTIPLE_RECIPIENT
                         independentBatch -> TwoAppSigningProfile.INDEPENDENT_BATCH
-                        mixedPool -> error("Mixed-pool profile must not fall back to ordinary two-app signing")
+                        mixedPool -> TwoAppSigningProfile.MIXED_POOL
                         else -> TwoAppSigningProfile.ORDINARY
                     },
                     report,
@@ -466,6 +466,10 @@ class RecoveryInstrumentation : Instrumentation() {
                 .putExtra(
                     "sealIndependentBatch",
                     profile == TwoAppSigningProfile.INDEPENDENT_BATCH,
+                )
+                .putExtra(
+                    "sealMixedPool",
+                    profile == TwoAppSigningProfile.MIXED_POOL,
                 ),
         ) as E2EMainActivity
         currentActivity = activity
@@ -479,7 +483,10 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.intent.getBooleanExtra("sealIndependentBatch", false) ==
                 (profile == TwoAppSigningProfile.INDEPENDENT_BATCH),
         )
-        check(!activity.intent.getBooleanExtra("sealMixedPool", false))
+        check(
+            activity.intent.getBooleanExtra("sealMixedPool", false) ==
+                (profile == TwoAppSigningProfile.MIXED_POOL),
+        )
         fun publish(
             state: String,
             responseBytes: Int? = null,
@@ -525,6 +532,8 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter("Multiple recipients")
         } else if (profile == TwoAppSigningProfile.INDEPENDENT_BATCH) {
             clickFlutter("Multiple transactions")
+        } else if (profile == TwoAppSigningProfile.MIXED_POOL) {
+            clickFlutter("Mixed-pool transaction")
         }
         clickFlutter("Start scan")
         allow(activity)
@@ -532,6 +541,7 @@ class RecoveryInstrumentation : Instrumentation() {
             when (profile) {
                 TwoAppSigningProfile.MULTIPLE_RECIPIENT -> "Review recipients"
                 TwoAppSigningProfile.INDEPENDENT_BATCH -> "Review transactions"
+                TwoAppSigningProfile.MIXED_POOL -> "Review mixed-pool payment"
                 TwoAppSigningProfile.ORDINARY -> "Review payment"
             },
         )
@@ -547,8 +557,17 @@ class RecoveryInstrumentation : Instrumentation() {
         allow(activity)
         awaitFlutter("Signed response")
         scrollFlutterToTop()
-        val responseFrameCount = if (profile == TwoAppSigningProfile.INDEPENDENT_BATCH) 3 else 1
-        awaitFlutter("Signed response QR frame 1 of $responseFrameCount. Scan with Vizor.")
+        val responseFrameCount = when (profile) {
+            TwoAppSigningProfile.INDEPENDENT_BATCH -> 3
+            TwoAppSigningProfile.MIXED_POOL -> {
+                await { currentResponseQrPosition()?.second?.let { it in 1..6 } == true }
+                currentResponseQrPosition()?.second ?: error("Missing mixed-pool response frame count")
+            }
+            else -> 1
+        }
+        if (profile != TwoAppSigningProfile.MIXED_POOL) {
+            awaitFlutter("Signed response QR frame 1 of $responseFrameCount. Scan with Vizor.")
+        }
         check(E2EVaultKeys.protectedReads.get() == 2)
         val nativeResponse = activity.signedFixtureResponse?.copyOf()
             ?: error("No fresh two-app native response")
@@ -568,14 +587,25 @@ class RecoveryInstrumentation : Instrumentation() {
         // Only this excluded synthetic lane permits the host orchestrator to
         // capture the actual Flutter QR surface while the handoff is pending.
         mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+        var capturedResponseHashes: List<String>? = null
         try {
             if (profile == TwoAppSigningProfile.INDEPENDENT_BATCH) {
                 captureIndependentTwoAppResponse(activity, contract)
+            } else if (profile == TwoAppSigningProfile.MIXED_POOL) {
+                capturedResponseHashes = captureMixedPoolTwoAppResponse(
+                    activity,
+                    contract,
+                    responseFrameCount,
+                )
             }
             publish("signed_response", responseSize, responseSha256)
             awaitTwoAppFile(120_000, contract::handoffExists)
             try {
-                contract.readHandoff(nativeResponseSeconds, responseSha256)
+                contract.readHandoff(
+                    nativeResponseSeconds,
+                    responseSha256,
+                    capturedResponseHashes,
+                )
             } catch (_: Exception) {
                 publish("handoff_rejected", responseSize, responseSha256, "invalid_handoff")
                 error("Two-app handoff rejected")
@@ -630,6 +660,55 @@ class RecoveryInstrumentation : Instrumentation() {
             if (index < 3) clickFlutter("Next frame")
         }
         contract.publishResponseCaptureManifest(hashes)
+    }
+
+    private fun captureMixedPoolTwoAppResponse(
+        activity: E2EMainActivity,
+        contract: TwoAppSigningContract,
+        expectedTotal: Int,
+    ): List<String> {
+        scrollFlutterToTop()
+        check(expectedTotal in 1..6)
+        await { currentResponseQrPosition()?.second == expectedTotal }
+        if (expectedTotal > 1) {
+            clickFlutter("Pause QR")
+            repeat(expectedTotal) {
+                if (currentResponseQrPosition()?.first != 1) {
+                    clickFlutter("Next frame")
+                    Thread.sleep(100)
+                }
+            }
+            check(currentResponseQrPosition() == (1 to expectedTotal))
+        }
+        val hashes = mutableListOf<String>()
+        for (index in 1..expectedTotal) {
+            awaitFlutter("Signed response QR frame $index of $expectedTotal. Scan with Vizor.")
+            Thread.sleep(100)
+            val screen = publicScreenshot(
+                qrTextPredicate = { frame ->
+                    TwoAppResponseCaptureCycle.acceptsDecodedFrame(frame, index, expectedTotal)
+                },
+                checkStatusContrast = true,
+            )
+            try {
+                val output = ByteArrayOutputStream()
+                check(screen.compress(Bitmap.CompressFormat.PNG, 100, output))
+                val bytes = output.toByteArray()
+                try {
+                    hashes += contract.publishResponseCapture(index, expectedTotal, bytes)
+                } finally {
+                    bytes.fill(0)
+                }
+            } finally {
+                screen.recycle()
+            }
+            if (index < expectedTotal) {
+                clickFlutter("Next frame")
+                await { currentResponseQrPosition()?.first == index + 1 }
+            }
+        }
+        contract.publishResponseCaptureManifest(hashes)
+        return hashes.toList()
     }
 
     private fun awaitTwoAppFile(timeoutMilliseconds: Long, predicate: () -> Boolean) {
@@ -1332,35 +1411,17 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun captureExpandedResponseQr(activity: E2EMainActivity, report: Bundle, profile: String) {
         scrollFlutterToTop()
-        val labelPattern = Regex("Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with Vizor\\.")
-        fun current(): Pair<Int, Int>? {
-            val root = uiAutomation.rootInActiveWindow ?: return null
-            fun visit(node: AccessibilityNodeInfo): Pair<Int, Int>? {
-                val values = listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
-                for (value in values) {
-                    for (line in value.lineSequence()) {
-                        val match = labelPattern.matchEntire(line) ?: continue
-                        return match.groupValues[1].toInt() to match.groupValues[2].toInt()
-                    }
-                }
-                repeat(node.childCount) {
-                    node.getChild(it)?.let { child -> visit(child)?.let { found -> return found } }
-                }
-                return null
-            }
-            return visit(root)
-        }
-        await { current() != null }
-        val total = current()?.second ?: error("Missing signed response QR frame count")
+        await { currentResponseQrPosition() != null }
+        val total = currentResponseQrPosition()?.second ?: error("Missing signed response QR frame count")
         check(total in 1..6)
         if (total > 1) {
             clickFlutter("Pause QR")
             repeat(total) {
-                if (current()?.first == 1) return@repeat
+                if (currentResponseQrPosition()?.first == 1) return@repeat
                 clickFlutter("Next frame")
                 Thread.sleep(100)
             }
-            check(current() == (1 to total))
+            check(currentResponseQrPosition() == (1 to total))
         }
         recordResponseStatusBarAppearance(activity, report, profile, "BeforeCapture")
         report.putBoolean("flutter${profile}ResponseStatusContrastRequired", true)
@@ -1384,7 +1445,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 } finally { screen.recycle() }
                 if (index < total) {
                     clickFlutter("Next frame")
-                    await { current()?.first == index + 1 }
+                    await { currentResponseQrPosition()?.first == index + 1 }
                 }
             }
             report.putBoolean("flutter${profile}ResponseStatusContrastPassed", true)
@@ -1393,6 +1454,27 @@ class RecoveryInstrumentation : Instrumentation() {
             recordResponseStatusBarAppearance(activity, report, profile, "AfterCapture")
         }
         report.putInt("expandedResponseFrameCount", total)
+    }
+
+    private fun currentResponseQrPosition(): Pair<Int, Int>? {
+        val labelPattern = Regex(
+            "Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with Vizor\\.",
+        )
+        val root = uiAutomation.rootInActiveWindow ?: return null
+        fun visit(node: AccessibilityNodeInfo): Pair<Int, Int>? {
+            val values = listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
+            for (value in values) {
+                for (line in value.lineSequence()) {
+                    val match = labelPattern.matchEntire(line) ?: continue
+                    return match.groupValues[1].toInt() to match.groupValues[2].toInt()
+                }
+            }
+            repeat(node.childCount) {
+                node.getChild(it)?.let { child -> visit(child)?.let { found -> return found } }
+            }
+            return null
+        }
+        return visit(root)
     }
 
     private fun recordResponseStatusBarAppearance(activity: E2EMainActivity, report: Bundle, profile: String, phase: String) {

@@ -135,7 +135,29 @@ QR equality alone cannot authorize a response.
 This adapter supplies no proposal selection, online QR session, application
 availability, durable mixed operation or broadcast route. The existing ordinary
 proposal owner rejects mixed requests explicitly. Native adapter tests and
-canonical fixtures do not establish mixed application or paired acceptance.
+canonical fixtures do not establish full companion application acceptance.
+
+The excluded mixed-pool software lane connects an actual Android or iOS signer
+app to the private companion's native request owner. After synthetic vault
+restoration, the worker imports the capability-7 public account, prepares a fresh
+request and retains its original PCZT. The app displays the validated pool
+amounts, signs natively and presents response QR frames. Independently decoded
+app screenshots must reconstruct that exact response before the worker verifies
+its signatures, generates a fresh proof and extracts the final transaction.
+
+Completion requires a hash-bound acknowledgement of the worker's finalized
+receipt, worker exit, retirement of the exact native response file, explicit
+app handoff and return to locked Home. Both app artifacts and source snapshots
+are pinned. The iOS test pins the target data container only after readiness in
+the fresh namespace because XCTest may reinstall the target before launch.
+Replacing that pinned container fails closed. This test channel is excluded
+from production and does not add a product transport.
+
+These lanes use injected decoded request frames and synthetic custody. They
+exercise actual response pixels and fresh native-worker finalization, while full
+companion Flutter UI, durable mixed execution, camera sensors, OS key-access
+authentication and physical acceptance remain separate requirements. The worker
+does not sync, contact an RPC endpoint or broadcast a transaction.
 
 ## Linked-TEX account authority
 

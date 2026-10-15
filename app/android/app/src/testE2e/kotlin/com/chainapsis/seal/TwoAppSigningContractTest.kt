@@ -22,6 +22,8 @@ class TwoAppSigningContractTest {
         assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame("ur:bytes/2-3/UPPERCASE", 2, 3))
         assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame(frames[1], 0, 3))
         assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame("a".repeat(4097), 2, 3))
+        assertTrue(TwoAppResponseCaptureCycle.acceptsDecodedFrame("ur:bytes/lpadamcs", 1, 1))
+        assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame("ur:bytes/1-1/lpadamcs", 1, 1))
     }
 
     @Test
@@ -185,6 +187,176 @@ class TwoAppSigningContractTest {
                 keys, profile.handoffSchema, true, namespace, namespace, responseHash,
                 responseHash, profile.wireId, profile, "actual-signer-app-pixels",
                 screenshotHashes.dropLast(1), frames,
+            )
+        }
+    }
+
+    @Test
+    fun `mixed pool request requires its exact schema profile and fields`() {
+        val namespace = "0123456789abcdef"
+        val profile = TwoAppSigningProfile.MIXED_POOL
+        val frames = listOf("ur:bytes/lpadamcs")
+        val keys = setOf("schema", "syntheticOnly", "namespace", "profile", "frames")
+
+        assertEquals(
+            frames,
+            TwoAppSigningContract.validateRequestEnvelope(
+                keys,
+                profile.requestSchema,
+                true,
+                namespace,
+                namespace,
+                frames,
+                profile.wireId,
+                profile,
+            ).frames,
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateRequestEnvelope(
+                keys,
+                "vizor.offline-independent-batch-request.v1",
+                true,
+                namespace,
+                namespace,
+                frames,
+                profile.wireId,
+                profile,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateRequestEnvelope(
+                keys,
+                profile.requestSchema,
+                true,
+                namespace,
+                namespace,
+                frames,
+                "independent_transaction_batch_v1",
+                profile,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateRequestEnvelope(
+                keys + "account",
+                profile.requestSchema,
+                true,
+                namespace,
+                namespace,
+                frames,
+                profile.wireId,
+                profile,
+            )
+        }
+    }
+
+    @Test
+    fun `mixed pool handoff binds captured pixels semantic frames and finalized identity`() {
+        val namespace = "0123456789abcdef"
+        val responseHash = "a5".repeat(32)
+        val transactionId = "b6".repeat(32)
+        val finalizedReceiptHash = "c7".repeat(32)
+        val profile = TwoAppSigningProfile.MIXED_POOL
+        val frames = listOf(
+            "ur:bytes/1-3/lpadamcs",
+            "ur:bytes/2-3/oeadgdst",
+            "ur:bytes/3-3/axhdclao",
+        )
+        val screenshotHashes = listOf("11".repeat(32), "22".repeat(32), "33".repeat(32))
+        val keys = setOf(
+            "schema", "syntheticOnly", "namespace", "profile", "source",
+            "responseSha256", "screenshotSha256s", "frames", "transactionId",
+            "finalizedReceiptSha256",
+        )
+
+        TwoAppSigningContract.validateHandoffEnvelope(
+            keys, profile.handoffSchema, true, namespace, namespace, responseHash,
+            responseHash, profile.wireId, profile, "actual-haze-app-qr-pixels",
+            screenshotHashes, frames, screenshotHashes, transactionId, finalizedReceiptHash,
+        )
+        TwoAppSigningContract.validateHandoffEnvelope(
+            keys, profile.handoffSchema, true, namespace, namespace, responseHash,
+            responseHash, profile.wireId, profile, "actual-haze-app-qr-pixels",
+            listOf(screenshotHashes[0]), listOf("ur:bytes/lpadamcs"),
+            listOf(screenshotHashes[0]), transactionId, finalizedReceiptHash,
+        )
+
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateHandoffEnvelope(
+                keys + "memo", profile.handoffSchema, true, namespace, namespace, responseHash,
+                responseHash, profile.wireId, profile, "actual-haze-app-qr-pixels",
+                screenshotHashes, frames, screenshotHashes, transactionId, finalizedReceiptHash,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateHandoffEnvelope(
+                keys, "vizor.offline-independent-batch-handoff-complete.v1", true,
+                namespace, namespace, responseHash, responseHash, profile.wireId, profile,
+                "actual-haze-app-qr-pixels", screenshotHashes, frames, screenshotHashes,
+                transactionId, finalizedReceiptHash,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateHandoffEnvelope(
+                keys, profile.handoffSchema, true, namespace, namespace, responseHash,
+                responseHash, "independent_transaction_batch_v1", profile,
+                "actual-haze-app-qr-pixels", screenshotHashes, frames, screenshotHashes,
+                transactionId, finalizedReceiptHash,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateHandoffEnvelope(
+                keys, profile.handoffSchema, true, namespace, namespace, responseHash,
+                responseHash, profile.wireId, profile, "actual-signer-app-pixels",
+                screenshotHashes, frames, screenshotHashes, transactionId, finalizedReceiptHash,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateHandoffEnvelope(
+                keys, profile.handoffSchema, true, namespace, namespace, responseHash,
+                responseHash, profile.wireId, profile, "actual-haze-app-qr-pixels",
+                screenshotHashes, frames, listOf("44".repeat(32), "55".repeat(32), "66".repeat(32)),
+                transactionId, finalizedReceiptHash,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateHandoffEnvelope(
+                keys, profile.handoffSchema, true, namespace, namespace, responseHash,
+                responseHash, profile.wireId, profile, "actual-haze-app-qr-pixels",
+                listOf(screenshotHashes[0], screenshotHashes[0], screenshotHashes[2]), frames,
+                listOf(screenshotHashes[0], screenshotHashes[0], screenshotHashes[2]),
+                transactionId, finalizedReceiptHash,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateHandoffEnvelope(
+                keys, profile.handoffSchema, true, namespace, namespace, responseHash,
+                responseHash, profile.wireId, profile, "actual-haze-app-qr-pixels",
+                screenshotHashes, listOf(frames[1], frames[0], frames[2]), screenshotHashes,
+                transactionId, finalizedReceiptHash,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            val sevenHashes = (1..7).map { it.toString().padStart(2, '0').repeat(32) }
+            val sevenFrames = (1..7).map { "ur:bytes/$it-7/lpadamcs" }
+            TwoAppSigningContract.validateHandoffEnvelope(
+                keys, profile.handoffSchema, true, namespace, namespace, responseHash,
+                responseHash, profile.wireId, profile, "actual-haze-app-qr-pixels",
+                sevenHashes, sevenFrames, sevenHashes, transactionId, finalizedReceiptHash,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateHandoffEnvelope(
+                keys, profile.handoffSchema, true, namespace, namespace, responseHash,
+                responseHash, profile.wireId, profile, "actual-haze-app-qr-pixels",
+                screenshotHashes, frames, screenshotHashes, transactionId.uppercase(),
+                finalizedReceiptHash,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateHandoffEnvelope(
+                keys, profile.handoffSchema, true, namespace, namespace, responseHash,
+                responseHash, profile.wireId, profile, "actual-haze-app-qr-pixels",
+                screenshotHashes, frames, screenshotHashes, transactionId, "c7",
             )
         }
     }
