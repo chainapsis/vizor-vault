@@ -2,7 +2,7 @@
 
 Vizor companion implementation lives in the complete private repository [chainapsis/vizor-wallet-offline-companion](https://github.com/chainapsis/vizor-wallet-offline-companion). It retains the original source history and all companion changes. Work directly in this repository and commit normal verifiable units. Patch injection is no longer a source delivery or reproduction step.
 
-The companion implements independent account admission, owned UR sessions, atomic account/binding storage, Flutter onboarding/bootstrap recovery, an isolated iOS import/restart lane and native ordinary signing with atomic checkpoint, owned submission, observation-only restart recovery and transactional result acknowledgement. The native verification scope is `native-ordinary-durable-submission-and-original-pczt-verification`. Dedicated desktop/mobile transaction routes, lifecycle drain and durable result adoption are implemented. Actual ordinary two-app software execution has passed with an Android signer/iOS companion, two separate iOS apps and an iOS signer/Android companion. Expanded transaction app acceptance, audit closure and physical acceptance remain outstanding. Ordinary signing and basic wallet tasks take priority; TEX is a later extension.
+The companion implements independent account admission, owned UR sessions, atomic account/binding storage, Flutter onboarding/bootstrap recovery, an isolated iOS import/restart lane and native ordinary signing with atomic checkpoint, owned submission, observation-only restart recovery and transactional result acknowledgement. The native verification scope is `native-ordinary-durable-submission-and-original-pczt-verification`. Dedicated desktop/mobile transaction routes, lifecycle drain and durable result adoption are implemented. Actual ordinary two-app software execution has passed with an Android signer/iOS companion, two separate iOS apps and an iOS signer/Android companion. Dedicated multiple-recipient and independent-batch Android-signer/iOS-companion software lanes also pass at their recorded revisions. TEX application acceptance, audit closure, release and physical acceptance remain outstanding. Ordinary signing and basic wallet tasks take priority; TEX is a later extension.
 
 ## Source storage and confidentiality
 
@@ -24,13 +24,13 @@ The strict schema-2 `pairing.toml` pins the private repository and branch, exact
 
 The verifier runs directly against the clean, committed private companion checkout. It never applies patches, changes its refs or source, or reads/writes the original public checkout. Before and after testing it verifies the exact commit/tree, preserved source-history ancestry, sole private fetch/push URL, development branch, owned Git objects and installed guard. Dirty source, unexpected remotes, shared objects, symlinks or guard tampering fail. A separate remote-free assembly pins the canonical PoC; only this independent PoC source is copied for testing.
 
-The required bounded lane executes 566 unit/integration tests: 24 canonical protocol, 34 host, 17 canonical core, 49 named account/transaction validation, 46 named native owner/checkpoint/submission, 3 fixed ordinary API, 26 Keystone, 46 account-key, 54 voting API, 8 voting-session, 22 Gift Card input, 13 shared sync, 15 proposal-lock recovery, 29 PCZT, 107 send, 19 signed-outbox family/checkpoint, 13 mined recovery, 17 vendored core and 24 vendored protocol cases. Multiple-recipient and independent-batch cases are adjacent native regressions, not expanded application acceptance. Both core copies additionally require their one-use compile-failure doc test. The send lane explicitly includes its ordinarily ignored construction regression; no required case may fail or be skipped. Zero tests cannot pass. Both public account vectors must regenerate byte for byte against the canonical envelopes and private companion copy.
+The required bounded lane executes 567 unit/integration tests: 24 canonical protocol, 34 host, 17 canonical core, 49 named account/transaction validation, 47 named native owner/checkpoint/submission, 3 fixed ordinary API, 26 Keystone, 46 account-key, 54 voting API, 8 voting-session, 22 Gift Card input, 13 shared sync, 15 proposal-lock recovery, 29 PCZT, 107 send, 19 signed-outbox family/checkpoint, 13 mined recovery, 17 vendored core and 24 vendored protocol cases. Multiple-recipient and independent-batch cases also have separate app evidence; native cases alone do not establish application acceptance. Both core copies additionally require their one-use compile-failure doc test. The send lane explicitly includes its ordinarily ignored construction regression; no required case may fail or be skipped. Zero tests cannot pass. Both public account vectors must regenerate byte for byte against the canonical envelopes and private companion copy.
 
 The companion vendors canonical validation/protocol sources and public ordinary, multiple-recipient and independent-batch vectors required by those sources at the paired PoC revision. `PROVENANCE.json` records every original/output hash and the only permitted transform: expanding five workspace package fields in two manifests. Immutable Git objects, exact inventory/bytes, regular filesystem entries and the actual production Cargo graph are checked before and after execution. The graph retains the wallet root/workspace/resolver, root-only default member, unconditional local validation dependencies, no privileged active/dormant features and one pinned PCZT Git source. Production cannot enable `native-vault` or `test-authorization` or include the fixture-only host/mobile packages. Existing online proof/finalization features remain separate from the validation boundary; release attribution and distribution acceptance remain outstanding.
 
 Atomic receipts record the full-source model, exact companion/PoC revisions and trees, manifest/verifier/compiler hashes, commands, actual required test names and hashed logs, independently regenerated vectors, source preservation and guards. Cargo metadata stdout and diagnostic stderr have separate files and hashes. Compiler/configuration drift and source or manifest mutation fail the run. Records remain in ignored `artifacts/`; ignored goal/review notes are never verification inputs.
 
-Default runs use new build targets. Explicit `--reuse-cache` records use of private ignored caches and is not a source-only rebuild claim. Cargo offline dependency resolution is not an OS process network sandbox. Flutter/app lanes run separately. A native pass establishes bounded owner/review/QR/proof/checkpoint/submission/reconciliation/ACK behavior. Application lifecycle wiring has focused tests and all three ordinary two-app lanes pass separately. Expanded transaction app acceptance, audit closure and physical acceptance require additional evidence. Synthetic RPC and stored scan observations do not establish named-chain submission or confirmation.
+Default runs use new build targets. Explicit `--reuse-cache` records use of private ignored caches and is not a source-only rebuild claim. Cargo offline dependency resolution is not an OS process network sandbox. Flutter/app lanes run separately. A native pass establishes bounded owner/review/QR/proof/checkpoint/submission/reconciliation/ACK behavior. Application lifecycle wiring has focused tests and all three ordinary two-app lanes pass separately. TEX application acceptance, audit closure, release and physical acceptance require additional evidence. Synthetic RPC and stored scan observations do not establish named-chain submission or confirmation.
 
 ## Two-app ordinary software boundary
 
@@ -60,11 +60,25 @@ fixture verification and is not substituted for dynamic companion requests.
 Receipts retain exact source input, installed artifact and screenshot hashes,
 native request/response bindings, the actual transmitted transaction and
 process results in ignored artifacts. Receipts identify the tested revisions;
-later focused fixes require their own boundary checks. Android companion
-composition remains pending. Synthetic custody, injected camera
+later focused fixes require their own boundary checks. Synthetic custody, injected camera
 frames, debug test artifacts and an accepting loopback RPC do not establish
 physical authentication, supported radios/cameras, named-chain confirmation,
 release custody or distribution acceptance.
+
+## Expanded two-app software boundary
+
+[Product acceptance](PRODUCT_ACCEPTANCE.md) records each exact paired revision.
+Multiple-recipient signing binds one immutable four-recipient transaction;
+independent-batch signing additionally binds three ordered raw originals and
+rejects their substitution. Both runners independently decode the complete
+request/response image cycles and verify exact signature maps, reconstructed
+request bytes, effects, proofs and extracted transactions before submission.
+The independent controller adopts all child history before one parent ACK;
+one native transaction clears children, parent membership and retained locks.
+These expanded runs use synthetic custody, injected decoded input, Debug
+artifacts and loopback RPC. They do not establish expanded process restart,
+sensor acquisition, real OS authentication, runtime network isolation,
+named-chain confirmation, release or physical acceptance.
 
 ## Durable ordinary checkpoint
 
@@ -261,8 +275,9 @@ lock/background does not invoke the irreversible process-shutdown gate.
 Focused component and widget checks cover these paths. A test-only host fixture
 can export a public synthetic spendable wallet and serve bounded loopback RPC;
 it is excluded from production and does not itself establish an app round trip.
-Complete two-app execution, camera acquisition, named-chain confirmation and
-physical acceptance remain separate gates.
+These component checks alone do not establish two-app execution; recorded app
+lanes provide separate evidence. Camera acquisition, named-chain confirmation
+and physical acceptance remain separate gates.
 
 ## Native ordinary request and original-PCZT verification
 

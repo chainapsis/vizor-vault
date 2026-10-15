@@ -2,7 +2,7 @@
 
 Naming: the product name is undecided. Seal was a tentative working title; `vizor-offline` is a proposed development label. Existing `seal-*` identifiers are technical PoC names.
 
-This document defines design and verification requirements alongside the Rust reference and [synthetic mobile prototype](G2_MOBILE.md). Shared native recovery and one-use signing primitives and platform protected-store/coordinator components exist. The ordinary recovery-to-signing app flow is connected and has Android/iOS software E2E using excluded synthetic custody adapters. Actual response QR pixels are independently verified against the original PCZT. The repository source audit is complete at its recorded revision; full private-companion, runtime, release and physical acceptance remain outstanding.
+This document defines design and verification requirements alongside the Rust reference and [synthetic mobile prototype](G2_MOBILE.md). Native recovery, one-use signing and platform protected-store/coordinator components exist. Ordinary, multiple-recipient and independent-batch software lanes have synthetic-custody evidence at their recorded revisions; actual QR pixels and retained PCZT material are independently verified. The earlier bounded PoC source review and separate partial-range private-companion scan do not establish repository-wide audit closure. Runtime, final-artifact, release, distribution and physical acceptance remain outstanding.
 
 ## Assets and trust assumptions
 
@@ -257,5 +257,14 @@ After possible seed exposure, a fresh seed and an asset transfer are required to
 Application updates and OS security updates have separate lifecycles. Under a baseline where a device does not return online after seed generation, each platform needs a verified process for recovery onto a newly patched offline device. The operating cost of that process requires product validation with target users.
 
 ## Verification reporting
+
+The separate Standard private-companion scan `a0ad48e5-1847-45c3-9fa8-d61b579df4c2`
+completed at immutable revision `f121ee994cae48473f4a3a1382cd56b085d86b2d`.
+Its sealed report covers a partial source range. It found medium
+`expanded-camera-lifecycle-privacy` and low `transient-close-lease-race`.
+Remediation commits `108c98f9` and `48b9991b` preserve concealment, exact camera
+retirement and coalesced native close; 69 focused and adjacent Flutter cases
+pass in each desktop and mobile lane. This records bounded remediation evidence,
+not complete companion, runtime, final-artifact, release or physical audit closure.
 
 Reports distinguish core tests, mock or host QR tests, Flutter builds, Android builds, iOS builds, Android Keystore security levels, iOS Keychain and LocalAuthentication behavior, real camera QR behavior, Vizor test-chain broadcast, platform-specific offline updates, and independent build comparison. Mock cryptography, a simulator or emulator, a source manifest or entitlement file, or one successful example cannot be promoted into evidence for another layer. The offline signer makes no production-readiness or real-funds claim before an independent security review and a separate delivery agreement.

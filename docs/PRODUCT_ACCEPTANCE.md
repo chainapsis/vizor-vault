@@ -22,11 +22,12 @@ This specification defines observable acceptance requirements for the Android/iO
 | Native companion ordinary request/response | Authoritative immutable review, original-PCZT verification, real proof/extraction and typed ordinary API implemented | Native substitution/binding tests and both ordinary two-app software lanes verifying fresh native signatures and final transactions. Camera frames and custody are test substitutes |
 | Native ordinary proposal and QR ownership | Dedicated proposer, atomic input transfer, original lifetime, cancellation/drain and application ownership implemented | Native SQLite/QR/signature/proof races; focused Flutter lifecycle/route-container teardown and exact checkpoint-retirement tests; both ordinary two-app software lanes |
 | Native ordinary submission and result ACK | Native intent/submission/reconcile/ACK plus application adoption/recovery implemented | Native fault/restart/ownership tests and both ordinary two-app software lanes with one submission each, native account history, empty outbox after ACK and retired transient owner. Named-chain submission and confirmation remain unverified |
-| Private companion full-source verification | Complete private source/history repository, direct commits and schema-2 paired revision/tree/fixture verifier implemented | Direct clean-checkout verification requires physical tracked-byte/mode hashes, full history, private origin/guard, regenerated public vectors, exact validation source/production graph and 566 bounded unit/integration tests plus two compile-failure docs. Separate Flutter/app lanes; cache reuse is recorded and not a clean release-build claim |
+| Private companion full-source verification | Complete private source/history repository, direct commits and schema-2 paired revision/tree/fixture verifier implemented | Direct clean-checkout verification requires physical tracked-byte/mode hashes, full history, private origin/guard, regenerated public vectors, exact validation source/production graph and 567 bounded unit/integration tests plus two compile-failure docs. Separate Flutter/app lanes; cache reuse is recorded and not a clean release-build claim |
 | Native ordinary durable checkpoint | Exact native publication and application lost-reply recovery implemented | Required native SQL/COMMIT/deadline/family/foreign-file cases and both ordinary two-app software lanes through checkpoint/submission/adoption/ACK. Full grouped-profile and physical acceptance remain required |
-| Complete app signing E2E | Ordinary software vertical verified with synthetic custody | Both actual app lanes drive restoration, review, deliberate approval, fresh synthetic authentication, native signing, response QR and cleanup/handoff. Broader fault/profile/restart/rotation/private-companion acceptance remains incomplete |
+| Ordinary app signing software E2E | Ordinary software vertical verified with synthetic custody | Both actual app lanes drive restoration, review, deliberate approval, fresh synthetic authentication, native signing, response QR and cleanup/handoff. Broader fault/profile/restart/rotation/private-companion acceptance remains incomplete |
+| Expanded two-app software E2E | Multiple-recipient and independent-batch verticals verified at their recorded revisions | Actual QR pixels, fresh native signatures, immutable-request and signed/proven checkpoint verification, one submission per transaction, native history adoption and complete ACK/cleanup. Synthetic custody, injected camera input, Debug artifacts and loopback RPC; physical and release acceptance remain unverified |
 | Android emulator and iOS simulator signing acceptance | Ordinary synthetic software flow verified on both | Fresh app/test/installed-artifact evidence and independent response-pixel verification; real OS custody, camera sensor exchange and physical signing acceptance remain unverified |
-| Security and privacy audit closure | Repository source audit complete; full closure pending | The audit recorded one medium and five low findings at its frozen revision. The reachable QR allocation and synthetic captured-response file reads have bounded fixes and focused retests; remaining remediation, private-companion coverage and runtime/physical acceptance are separate requirements |
+| Security and privacy audit status | Bounded source review and partial-range scan remediation recorded; closure pending | The earlier PoC review and separate private-companion scan have recorded scope and remediation. Complete companion, runtime, final-artifact, release and physical acceptance remain separate requirements |
 | Supported-device, offline distribution and update continuity | Unverified | Development APK and unsigned iOS artifact are build evidence only |
 
 Acceptance is recorded separately for Android and iOS. Shared code or a pass on one platform does not complete the other platform. Reports identify the exact source revision, build/profile, device model, OS/security patch, commands and observed result. Software-only evidence must be labeled accordingly.
@@ -82,7 +83,7 @@ explicit cache reuse. Its canonical validation snapshot remains
 parsing their payload. The signer revision and its common parser are bound
 separately by the application lane. No TEX companion signing authority is added.
 
-The repository source audit is frozen at
+The earlier bounded PoC source review is frozen at
 `4d4d3823a0e4e4f52b555d6ac87078003adb3f48`. It records one medium QR-decoder
 allocation finding and five low findings. The allocation guard is fixed in
 `0fa0dff1dd676cecf9ec504018ceab4e5ef438a1`, with 29 protocol and 76 mobile tests
@@ -102,7 +103,7 @@ and both production APK and App Bundle tasks reject absent external signing
 inputs. The dependency baseline comes from the existing resolved cache; these
 checks do not authenticate every upstream publisher or establish production
 key operations, first-install trust, reproducibility or physical update
-continuity. The source audit does not cover the complete private
+continuity. That bounded review does not cover the complete private
 companion or establish physical custody, runtime network, installation or
 update continuity.
 
@@ -185,7 +186,37 @@ The product design also covers multiple recipients in one transaction, independe
 
 The same iOS revision has six original review captures: each profile's upper review, fee/change or batch totals, and stable approval viewport before the hold gesture. Exact independent section headings prevent a merged accessibility ancestor from satisfying a scroll check. The light OS appearance and default large text category are recorded; this does not establish dark, accessibility-size, physical-camera or motion acceptance. QR-image labels retain separate frame-counter semantics. Earlier failed runs remain failed evidence.
 
-Private-companion expanded application acceptance and physical custody/camera acceptance remain separate. TEX application integration is unfinished and lower priority. Each profile requires its bounded schema, validation policy, native authorization, independent host verification and complete application path before accepted product exposure. A clickable example or an adjacent native regression does not expand ordinary app acceptance.
+The dedicated Android-signer/iOS-companion two-app lanes now pass separately:
+
+- Multiple recipients: PoC `dcabfacd76f93352f988d144757e1400589b674e`
+  and companion `108c98f9bf23d80fdd42e89e999ab148a30c1254`; one transaction,
+  four recipients, nineteen actual request QR images and one response image.
+- Independent batch: PoC `8b9435e65d9a43f6c86096f8f731d7743d49c166`
+  and companion `352db2f5af1e4f407262d190751bcf6266eeaa1f`; three ordered
+  transactions, twenty-four actual request images and all three response images.
+
+Both bind the exact response-signature set and full signed/proven signature
+maps to the immutable request, reconstruct that request byte for byte, preserve
+effects and verify proofs/signatures through extraction. The independent lane
+also binds all three raw original PCZTs and rejects their substitution. Each
+resulting transaction is submitted once. The independent controller adopts all
+child history, then calls the parent ACK once; one native transaction atomically
+clears the children, parent membership and retained locks. Both lanes retire
+transient owners, erase the Android native response file and return the signer
+to locked Home. Canonical batch txid recovery rejects raw-order identities;
+replaying a final batch makes no additional RPC submission. The strict paired
+lane passes 567 cases and two compile-failure docs at this companion revision,
+retaining canonical PoC `05b1f7574bc7829f398cc7c930778afabe71a22a` and recorded
+cache reuse.
+
+This software evidence uses synthetic custody, injected decoded camera input,
+Debug artifacts and loopback RPC. Expanded process restart, sensor acquisition,
+real OS authentication, named-chain confirmation, signed release and physical
+custody/camera acceptance remain unverified. The separate partial-range scan
+and its two remediations are recorded in
+[Security verification reporting](SECURITY.md#verification-reporting).
+TEX application integration remains unfinished and lower priority; each profile
+still requires its own complete acceptance before supported product exposure.
 
 The same native owner must bind account, exact request bytes, immutable review, expiry, authenticated secret access and one-use signing. The production authorization transition must be narrow, bound to an actual platform key/item access operation and unavailable through a generic Dart callback or arbitrary request constructor. The default mobile graph must continue to exclude `test-authorization`, database, networking, proving and broadcast dependencies.
 
