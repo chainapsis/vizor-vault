@@ -246,7 +246,7 @@ final class AppFlowUITests: XCTestCase {
     tap("Scan request")
     allowCameraIfPrompted()
     authenticate("Deny")
-    wait("Authentication was cancelled. Start a new scan when you are ready.")
+    wait("Request closed. Start a new scan when you are ready.")
     tap("Try again")
 
     // Second owner: background cancellation wins while a delayed synthetic
@@ -270,7 +270,11 @@ final class AppFlowUITests: XCTestCase {
       reveal(label)
     }
     recordDesignScreen("shared-spend-v2-review.png")
-    tap("Slide to sign")
+    let slide = element("Slide to sign")
+    XCTAssertTrue(slide.isEnabled && waitForStableAction("Slide to sign"))
+    slide.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+      .press(forDuration: 0.15, thenDragTo:
+        slide.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)))
     authenticate("Allow")
     wait("Show to Vizor")
     let response = app.images.matching(
