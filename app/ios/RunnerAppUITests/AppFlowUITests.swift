@@ -656,7 +656,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(element("Vault data could not be validated").exists)
     tap("Create a wallet")
     for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] { tap(label) }
-    tap("Check device protection"); tap("Check again")
+    tap("Check device protection"); tap("Check protection again")
     restoreFixture()
     openSecurity(); wait("View recovery words")
     removeFixture()
