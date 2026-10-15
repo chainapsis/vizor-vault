@@ -424,17 +424,15 @@ class _RequestScreenState extends State<RequestScreen> {
                                       ReviewScanProfile.ordinary,
                                       'One recipient',
                                     ),
-                                    if (kSupportsExpandedSigningProfiles)
-                                      (
-                                        ReviewScanProfile.multipleRecipientV1,
-                                        'Multiple recipients',
-                                      ),
-                                    if (kSupportsExpandedSigningProfiles)
-                                      (
-                                        ReviewScanProfile
-                                            .independentTransactionBatchV1,
-                                        'Multiple transactions',
-                                      ),
+                                    (
+                                      ReviewScanProfile.multipleRecipientV1,
+                                      'Multiple recipients',
+                                    ),
+                                    (
+                                      ReviewScanProfile
+                                          .independentTransactionBatchV1,
+                                      'Multiple transactions',
+                                    ),
                                   ])
                                     RadioListTile<ReviewScanProfile>(
                                       value: profile,

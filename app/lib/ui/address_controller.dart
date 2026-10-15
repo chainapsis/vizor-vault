@@ -7,6 +7,7 @@ import '../data/camera_service.dart';
 import '../data/native_service.dart';
 import '../data/custody_fault.dart';
 import '../data/privacy_events.dart';
+import '../data/signer_network.dart';
 
 enum AddressPhase {
   idle,
@@ -203,7 +204,7 @@ class AddressController extends ChangeNotifier {
       return;
     }
     if (result['status'] == 'addressInvalid') {
-      message = 'Scan a plain testnet Orchard-only address QR.';
+      message = 'Scan a plain $kSignerNetwork Orchard-only address QR.';
       _notify();
       return;
     }

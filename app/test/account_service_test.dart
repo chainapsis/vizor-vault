@@ -5,10 +5,15 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/account_service.dart';
 import 'package:seal/data/native_service.dart';
+import 'package:seal/data/signer_network.dart';
 
-Map<String, dynamic> fixture() =>
-    jsonDecode(File('test/fixtures/account-display.json').readAsStringSync())
-        as Map<String, dynamic>;
+Map<String, dynamic> fixture() {
+  final value = jsonDecode(
+    File('test/fixtures/account-display.json').readAsStringSync(),
+  ) as Map<String, dynamic>;
+  value['network'] = kSignerNetwork;
+  return value;
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -56,7 +61,7 @@ void main() {
       (v) => v['ok'] = 'true',
       (v) => v['kind'] = 'response',
       (v) => v['protocolVersion'] = 1.0,
-      (v) => v['network'] = 'mainnet',
+      (v) => v['network'] = kSignerNetwork == 'mainnet' ? 'testnet' : 'mainnet',
       (v) => v['accountIndex'] = 1,
       (v) => v['accountIndex'] = 0.0,
       (v) => v['accountCommitment'] = '${v['accountCommitment']}\n',

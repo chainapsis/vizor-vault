@@ -1,11 +1,10 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/native_service.dart';
 import 'package:seal/data/recovery_service.dart';
+import 'package:seal/data/signer_network.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/main.dart';
 import 'package:seal/ui/action_dock.dart';
@@ -16,21 +15,10 @@ import 'package:seal/ui/product_shell.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
+import 'support/request_fakes.dart';
 
 Map<String, dynamic> _review() {
-  final manifest = jsonDecode(
-    File('../fixtures/ordinary-send/manifest.json').readAsStringSync(),
-  ) as Map<String, dynamic>;
-  return {
-    'ok': true,
-    'handle': List.filled(64, 'a').join(),
-    'review': jsonDecode(
-      File('../fixtures/ordinary-send/review.json').readAsStringSync(),
-    ),
-    'reviewHash': manifest['review_hash'],
-    'requestDigest': manifest['request_digest'],
-    'effectHash': manifest['effect_hash'],
-  };
+  return requestReviewFixture(List.filled(64, 'a').join());
 }
 
 class ProductNative implements NativeService {
@@ -569,8 +557,11 @@ void main() {
         (RecoveryMode.restore, RecoveryProfile.androidStrongBox),
       ]);
       expect(find.text('Sign a payment'), findsOneWidget);
-      expect(find.text('Zcash\u00A0testnet'), findsOneWidget);
-      expect(find.textContaining('Zcash testnet ·'), findsNothing);
+      expect(
+        find.text(kSignerNetworkLabel.replaceAll(' ', '\u00A0')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('$kSignerNetworkLabel ·'), findsNothing);
       expect(find.text('Create a wallet'), findsNothing);
     },
   );
@@ -607,8 +598,11 @@ void main() {
     );
     expect(find.text('Scan request'), findsOneWidget);
     expect(find.text('Keys stay on this phone'), findsNothing);
-    expect(find.text('Zcash\u00A0testnet'), findsOneWidget);
-    expect(find.textContaining('Zcash testnet ·'), findsNothing);
+    expect(
+      find.text(kSignerNetworkLabel.replaceAll(' ', '\u00A0')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('$kSignerNetworkLabel ·'), findsNothing);
     expect(find.text('Create wallet'), findsNothing);
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
@@ -912,7 +906,9 @@ void main() {
       expect(find.byType(HazeLockup), findsOneWidget);
       expect(find.byTooltip('Settings'), findsOneWidget);
       final account = tester.getRect(find.text('Account\u00A00'));
-      final network = tester.getRect(find.text('Zcash\u00A0testnet'));
+      final network = tester.getRect(
+        find.text(kSignerNetworkLabel.replaceAll(' ', '\u00A0')),
+      );
       expect(network.left, greaterThan(account.right));
       expect((network.center.dy - account.center.dy).abs(), lessThan(2));
       expect(find.text(' · '), findsOneWidget);
@@ -922,7 +918,9 @@ void main() {
     testWidgets('stacks the account line at large text', (tester) async {
       await pumpLockedHome(tester, size: const Size(320, 740), textScale: 2);
       final account = tester.getRect(find.text('Account\u00A00'));
-      final network = tester.getRect(find.text('Zcash\u00A0testnet'));
+      final network = tester.getRect(
+        find.text(kSignerNetworkLabel.replaceAll(' ', '\u00A0')),
+      );
       expect(network.top, greaterThanOrEqualTo(account.bottom));
       expect(find.text(' · '), findsNothing);
       expect(tester.takeException(), isNull);
@@ -1012,7 +1010,7 @@ void main() {
       await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
       expect(find.byType(HazeFactRow), findsNWidgets(3));
-      expect(find.text('Zcash testnet'), findsOneWidget);
+      expect(find.text(kSignerNetworkLabel), findsOneWidget);
       await tester.tap(find.text('Security'));
       await tester.pumpAndSettle();
       expect(

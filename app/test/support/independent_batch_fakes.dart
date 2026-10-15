@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:seal/data/signer_network.dart';
+
 Map<String, dynamic> independentBatchReview({int count = 3}) {
   final ordinary = jsonDecode(
     File('../fixtures/ordinary-send/review.json').readAsStringSync(),
-  ) as Map<String, dynamic>;
+  ) as Map<String, dynamic>..['network'] = kSignerNetwork;
   const amounts = [200000, 350000, 100000, 150000];
   const fee = 10000;
   final items = <Map<String, dynamic>>[];

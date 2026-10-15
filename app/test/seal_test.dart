@@ -13,23 +13,12 @@ import 'package:seal/data/review.dart';
 import 'package:seal/main.dart';
 
 import 'support/custody_fakes.dart';
+import 'support/request_fakes.dart';
 
 import 'package:seal/ui/seal_controller.dart';
 
 Map<String, dynamic> nativeReview({String? handle}) {
-  final manifest = jsonDecode(
-    File('../fixtures/ordinary-send/manifest.json').readAsStringSync(),
-  ) as Map<String, dynamic>;
-  return {
-    'ok': true,
-    'handle': handle ?? List.filled(64, 'a').join(),
-    'review': jsonDecode(
-      File('../fixtures/ordinary-send/review.json').readAsStringSync(),
-    ),
-    'reviewHash': manifest['review_hash'],
-    'requestDigest': manifest['request_digest'],
-    'effectHash': manifest['effect_hash'],
-  };
+  return requestReviewFixture(handle ?? List.filled(64, 'a').join());
 }
 
 class FakeNative implements NativeService {

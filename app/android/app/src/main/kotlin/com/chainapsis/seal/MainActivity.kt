@@ -429,7 +429,6 @@ open class MainActivity : FlutterActivity() {
                         val id = VaultReviewScanRequest.parse(call.arguments)
                         when {
                             id == null -> result.error("invalid_argument", "Invalid multiple-recipient review scan.", null)
-                            NativeBridge.signerNetwork() != 2 -> result.error("vault_unavailable", "This signing profile is unavailable on this network.", null)
                             !isForeground -> result.error("vault_inactive", "Review scan is unavailable now.", null)
                             custodyFault -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
                             custodyBusy || cameraAdmissions.hasOwner -> result.error("vault_busy", "Review scan is unavailable now.", null)
@@ -442,7 +441,6 @@ open class MainActivity : FlutterActivity() {
                         val id = VaultReviewScanRequest.parse(call.arguments)
                         when {
                             id == null -> result.error("invalid_argument", "Invalid independent batch review scan.", null)
-                            NativeBridge.signerNetwork() != 2 -> result.error("vault_unavailable", "This signing profile is unavailable on this network.", null)
                             !isForeground -> result.error("vault_inactive", "Review scan is unavailable now.", null)
                             custodyFault -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
                             custodyBusy || cameraAdmissions.hasOwner -> result.error("vault_busy", "Review scan is unavailable now.", null)

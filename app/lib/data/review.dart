@@ -120,7 +120,6 @@ class TransactionReview implements ReviewedOperation {
     if (fields.length != expectedKeys.length ||
         !fields.keys.every(expectedKeys.contains) ||
         fields['network'] != kSignerNetwork ||
-        (isMultipleRecipient && !kSupportsExpandedSigningProfiles) ||
         fields['pool'] != 'ironwood' ||
         !_bytes(fields['account_commitment'], 32) ||
         !_integer(fields['transaction_version'], 6) ||
@@ -456,8 +455,7 @@ class IndependentBatchReview implements ReviewedOperation {
     final rawItems = fields['items'];
     if (fields.length != _reviewKeys.length ||
         !fields.keys.every(_reviewKeys.contains) ||
-        fields['network'] != 'testnet' ||
-        !kSupportsExpandedSigningProfiles ||
+        fields['network'] != kSignerNetwork ||
         !TransactionReview._bytes(fields['account_commitment'], 32) ||
         !TransactionReview._bytes(fields['batch_id'], 32) ||
         !TransactionReview._bytes(fields['batch_digest'], 32) ||

@@ -443,9 +443,6 @@ fn begin_review_scan(
     if !matches!(owner.state, SessionState::Idle) || has_draft(now) {
         return Err(SealNativeStatus::Pending);
     }
-    if SIGNER_NETWORK != NetworkId::Testnet && profile != SigningProfile::Ordinary {
-        return Err(SealNativeStatus::InvalidInput);
-    }
     let context = VaultMaterial::from_protected_payload(payload)
         .map_err(|_| SealNativeStatus::InvalidInput)?
         .into_network(SIGNER_NETWORK)
@@ -645,19 +642,22 @@ mod tests {
         assert_eq!(payload[10], NetworkId::Testnet as u8);
     }
 
-    #[cfg(feature = "mainnet")]
     #[test]
-    fn mainnet_expanded_scan_is_rejected_before_record_derivation() {
+    fn selected_network_expanded_scans_preserve_the_protected_record() {
+        let payload = review_payload();
+        let original = payload.to_vec();
         for profile in [
             SigningProfile::MultipleRecipientV1,
             SigningProfile::IndependentTransactionBatchV1,
         ] {
             let mut owner = SessionOwner::default();
-            assert!(matches!(
-                begin_review_scan(&mut owner, &[], profile, Instant::now()),
-                Err(SealNativeStatus::InvalidInput)
-            ));
-            assert!(matches!(owner.state, SessionState::Idle));
+            begin_review_scan(&mut owner, payload.as_slice(), profile, Instant::now()).unwrap();
+            let SessionState::Scanning(scanning) = &owner.state else {
+                panic!("expected a scanning owner")
+            };
+            assert_eq!(scanning.profile, profile);
+            assert_eq!(scanning.account.network(), SIGNER_NETWORK);
+            assert_eq!(payload.as_slice(), original.as_slice());
         }
     }
 

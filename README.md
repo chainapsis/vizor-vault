@@ -30,9 +30,10 @@ The adopted Flutter interface centers Home on scanning, keeps exact payment/debi
 Physical Release builds explicitly select the network with
 `--dart-define=SEAL_SIGNER_NETWORK=mainnet` (or `testnet`). Dart and native
 bootstrap must agree before setup or unlock; an omitted Release selection
-fails packaging. Mainnet supports the ordinary account-zero profile, pairing
-and address verification. Expanded profiles retain their separate testnet
-acceptance. Existing vault entropy and protected storage are preserved across
+fails packaging. Mainnet and testnet builds expose ordinary, multiple-recipient
+and independent-batch account-zero signing, pairing and address verification.
+Every decoded account, request, review and response must match the build-selected
+network. Existing vault entropy and protected storage are preserved across
 the network build change; native operations validate the original record
 before deriving the selected network in memory. See the
 [mobile network contract](docs/G2_MOBILE.md#build-selected-signing-network).

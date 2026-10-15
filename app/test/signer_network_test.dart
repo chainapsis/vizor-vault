@@ -18,6 +18,8 @@ import 'package:seal/ui/request_screen.dart';
 import 'package:seal/ui/seal_controller.dart';
 
 import 'support/custody_fakes.dart';
+import 'support/independent_batch_fakes.dart';
+import 'support/multiple_recipient_fakes.dart';
 import 'support/request_fakes.dart';
 
 Map<String, dynamic> jsonFixture(String path) =>
@@ -119,6 +121,49 @@ void main() {
   });
 
   test(
+    'expanded review presentation accepts only the build-selected network',
+    () {
+      final multiple = multipleRecipientReview();
+      expect(
+        TransactionReview.fromNative(multiple).fields['network'],
+        kSignerNetwork,
+      );
+      (multiple['review'] as Map<String, dynamic>)['network'] = foreignNetwork;
+      expect(
+        () => TransactionReview.fromNative(multiple),
+        throwsFormatException,
+      );
+
+      final batch = independentBatchReview();
+      expect(
+        IndependentBatchReview.fromNative(batch).fields['network'],
+        kSignerNetwork,
+      );
+      final batchFields = batch['review'] as Map<String, dynamic>;
+      batchFields['network'] = foreignNetwork;
+      for (final item in batchFields['items'] as List<dynamic>) {
+        ((item as Map<String, dynamic>)['review']
+                as Map<String, dynamic>)['network'] =
+            foreignNetwork;
+      }
+      expect(
+        () => IndependentBatchReview.fromNative(batch),
+        throwsFormatException,
+      );
+
+      final itemDrift = independentBatchReview();
+      final itemFields = itemDrift['review'] as Map<String, dynamic>;
+      final firstItem =
+          (itemFields['items'] as List<dynamic>).first as Map<String, dynamic>;
+      (firstItem['review'] as Map<String, dynamic>)['network'] = foreignNetwork;
+      expect(
+        () => IndependentBatchReview.fromNative(itemDrift),
+        throwsFormatException,
+      );
+    },
+  );
+
+  test(
     'address presentation and network must agree with the native selection',
     () {
       final prefix = kSignerNetwork == 'mainnet' ? 'u1' : 'utest1';
@@ -154,7 +199,7 @@ void main() {
     },
   );
 
-  test('only accepted profiles can change the request owner', () async {
+  test('every supported profile can change the request owner', () async {
     final service = RecordingReviewScanService();
     final controller = RequestController(
       service,
@@ -164,19 +209,14 @@ void main() {
     addTearDown(controller.dispose);
     addTearDown(service.privacy.close);
     controller.selectProfile(ReviewScanProfile.multipleRecipientV1);
-    expect(
-      controller.selectedProfile,
-      kSupportsExpandedSigningProfiles
-          ? ReviewScanProfile.multipleRecipientV1
-          : ReviewScanProfile.ordinary,
-    );
+    expect(controller.selectedProfile, ReviewScanProfile.multipleRecipientV1);
     await controller.start();
     expect(service.startProfiles.single, controller.selectedProfile);
     await controller.close();
   });
 
   testWidgets(
-    'Home displays the selected network and mainnet hides expanded profiles',
+    'Home displays the selected network and offers every signing profile',
     (tester) async {
       final signer = SealController(CustodyObservationNative());
       addTearDown(signer.dispose);
@@ -210,14 +250,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('One recipient'), findsOneWidget);
-      expect(
-        find.text('Multiple recipients'),
-        kSupportsExpandedSigningProfiles ? findsOneWidget : findsNothing,
-      );
-      expect(
-        find.text('Multiple transactions'),
-        kSupportsExpandedSigningProfiles ? findsOneWidget : findsNothing,
-      );
+      expect(find.text('Multiple recipients'), findsOneWidget);
+      expect(find.text('Multiple transactions'), findsOneWidget);
     },
   );
 }

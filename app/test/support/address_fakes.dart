@@ -3,14 +3,20 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:seal/data/address_service.dart';
+import 'package:seal/data/signer_network.dart';
 
 Map<String, dynamic> addressFields([String name = 'rotated_external']) {
   final fixture = jsonDecode(
     File('../fixtures/native-vault/receive-addresses.json').readAsStringSync(),
   ) as Map<String, dynamic>;
-  return (fixture['cases'] as List).cast<Map<String, dynamic>>().singleWhere(
-    (entry) => entry['name'] == name,
-  );
+  final item = (fixture['cases'] as List)
+      .cast<Map<String, dynamic>>()
+      .singleWhere((entry) => entry['name'] == name);
+  if (kSignerNetwork == 'mainnet') {
+    final address = item['address'] as String;
+    item['address'] = 'u1${address.substring('utest1'.length)}';
+  }
+  return item;
 }
 
 AddressVerification addressResult(
@@ -25,7 +31,7 @@ AddressVerification addressResult(
       'id': id,
       'verification': {
         'handle': handle,
-        'network': 'testnet',
+        'network': kSignerNetwork,
         'accountIndex': 0,
         'ownership': item['ownership'] == 'not_owned'
             ? 'notOwned'

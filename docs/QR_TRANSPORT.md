@@ -26,7 +26,7 @@ The existing process-wide Rust owner and C ABI/JNI are reused; there is no secon
 {"op":"scanframe","handle":"<64 lowercase hex characters>","fragment":"ur:bytes/..."}
 ```
 
-`scanbegin` verifies a testnet AccountExport and local account context, captures the monotonic start time, and returns `ok`, a random opaque `handle`, and `status:"scanning"`. The app supplies its frozen local account; an incoming QR cannot replace it. The native API is a review prototype and is not proof that a user controls that account's spending key.
+`scanbegin` verifies an AccountExport and local account context for the build-selected network, captures the monotonic start time, and returns `ok`, a random opaque `handle`, and `status:"scanning"`. The app supplies its frozen local account; an incoming QR cannot replace it. The native API is a review prototype and is not proof that a user controls that account's spending key.
 
 `scanframe` returns native `status:"incomplete"` or `"duplicate"`, `uniqueFragments`, and `expectedFragments` with the same handle. These counts describe transport progress, not a guaranteed completion percentage. Completion accepts only a canonical SigningRequest, validates its account/network/policy/PCZT, and returns the existing review and three bindings. It retains **the same handle and original deadline**. No request or PCZT is returned to Dart.
 
@@ -48,7 +48,7 @@ The isolated iOS app lane exercises the same Flutter review/discard/replacement 
 
 ## Plain receive-address scan
 
-Receive checking uses the same native preview type with a purpose bound by the native registry, separate from UR signing-request accumulation. It accepts one plain canonical testnet single-Orchard Unified Address, currently bounded to 1–128 ASCII bytes, with no URI, UR envelope, case conversion or whitespace repair. This is the fixed account-zero profile, not a general Unified Address size limit. Invalid addresses do not retrieve a key.
+Receive checking uses the same native preview type with a purpose bound by the native registry, separate from UR signing-request accumulation. It accepts one plain canonical single-Orchard Unified Address for the build-selected network, currently bounded to 1–128 ASCII bytes, with no URI, UR envelope, case conversion or whitespace repair. This is the fixed account-zero profile, not a general Unified Address size limit. Invalid addresses do not retrieve a key.
 
 The owner freezes the candidate natively, releases the source frame and waits for acknowledged capture shutdown before accepting the version/id-only protected verification call. Android observes `CLOSED` after an actual `OPEN` observation; iOS completes its stop callback after serial `stopRunning`. Only a bounded handle/status event crosses the camera channel. The full canonical address appears in Dart only as the deliberately verified result. Internal/change and not-owned results remain distinct from an external receive address, and ownership does not authenticate the peer.
 
@@ -86,9 +86,9 @@ No telemetry or ML Kit package is included. Google's [ML Kit data disclosure](ht
 
 ## Account QR display
 
-Protected **Show account** uses the native reveal channel described in [G2_MOBILE.md](G2_MOBILE.md#protected-account-reveal). Rust's non-authorizing JSON operation `{"op":"displayaccount","account":"<canonical AccountExport CBOR hex>"}` verifies the testnet/account-0 export, supported capability bits, key and derived account commitment before encoding primary `ur:bytes` frames. This operation creates presentation only; it cannot export a seed, approve a transaction or advance the signing owner. The protected export itself is a separate direct-native operation.
+Protected **Show account** uses the native reveal channel described in [G2_MOBILE.md](G2_MOBILE.md#protected-account-reveal). Rust's non-authorizing JSON operation `{"op":"displayaccount","account":"<canonical AccountExport CBOR hex>"}` verifies the build-selected account-0 export, supported capability bits, key and derived account commitment before encoding primary `ur:bytes` frames. This operation creates presentation only; it cannot export a seed, approve a transaction or advance the signing owner. The protected export itself is a separate direct-native operation.
 
-The exact presentation object has eight keys: `ok:true`, `kind:"account"`, `protocolVersion:1`, `network:"testnet"`, `accountIndex:0`, lowercase 64-character `accountCommitment` and `seedFingerprint`, and `frames`. Each frame has exactly `size` and a row-major binary `modules` string. Flutter receives private viewing data as matrices rather than plaintext keys/fragments, but matrices are recoverable account data and have the same privacy requirements. No matrices or identifiers enter production diagnostics.
+The exact presentation object has eight keys: `ok:true`, `kind:"account"`, `protocolVersion:1`, the build-selected `network`, `accountIndex:0`, lowercase 64-character `accountCommitment` and `seedFingerprint`, and `frames`. Each frame has exactly `size` and a row-major binary `modules` string. Flutter receives private viewing data as matrices rather than plaintext keys/fragments, but matrices are recoverable account data and have the same privacy requirements. No matrices or identifiers enter production diagnostics.
 
 | Account display limit | Software cap |
 | --- | ---: |
@@ -117,7 +117,7 @@ The macOS host lane generates actual QR rasters, decodes them independently with
 
 ### Native signed-response QR conversion
 
-The direct-native response converter renders only the exact canonical response from the current completed signing lease. It verifies the retained response hash, approved bindings and original deadline, reserves one conversion and rechecks ownership after QR generation. It cannot sign, retrieve a protected key or accept arbitrary response data through the Dart JSON bridge. The canonical response contains one ordinary-profile Ironwood signature; this does not enable multiple recipients or either batch profile. Native matrix output uses square binary modules with error correction M. Presentation must add an explicit white quiet zone; no decorative QR treatment is allowed.
+The direct-native response converter renders only the exact canonical response from the current completed signing lease. It verifies the retained response hash, approved profile bindings and original deadline, reserves one conversion and rechecks ownership after QR generation. It cannot sign, retrieve a protected key, switch networks or accept arbitrary response data through the Dart JSON bridge. Ordinary, multiple-recipient and independent-batch leases retain distinct response schemas and exact immutable bindings. Native matrix output uses square binary modules with error correction M. Presentation must add an explicit white quiet zone; no decorative QR treatment is allowed.
 
 `python3 scripts/verify-response-qr.py` creates a fresh synthetic response through the actual host C ABI, exercises rejection/one-use/free semantics and rasterizes the returned matrices with a four-module quiet zone. The independent online host derives expected UR fragments from that exact response. macOS Vision must decode every native raster to the exact fragment, then a bounded receiver must reassemble the original canonical CBOR. The online verifier checks its signatures against the original PCZT, proofs, finalization and unchanged effects. The runner removes prior pass reports and checks input identity across execution. This is native conversion and software-raster evidence; it does not establish Flutter response rendering, platform buffer transfer, whole-app signing E2E, real OS authentication, a camera exchange or private Vizor integration.
 

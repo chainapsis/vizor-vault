@@ -7,6 +7,7 @@ import 'package:seal/data/camera_service.dart';
 import 'package:seal/data/review_scan_service.dart';
 import 'package:seal/data/review.dart';
 import 'package:seal/data/signing_response_display.dart';
+import 'package:seal/data/signer_network.dart';
 
 class RequestCamera implements CameraService {
   int permissions = 0;
@@ -136,12 +137,14 @@ Map<String, dynamic> requestReviewFixture(String handle) {
   final manifest = jsonDecode(
     File('../fixtures/native-vault/manifest.json').readAsStringSync(),
   ) as Map<String, dynamic>;
+  final review = jsonDecode(
+    File('../fixtures/native-vault/review.json').readAsStringSync(),
+  ) as Map<String, dynamic>;
+  review['network'] = kSignerNetwork;
   return {
     'ok': true,
     'handle': handle,
-    'review': jsonDecode(
-      File('../fixtures/native-vault/review.json').readAsStringSync(),
-    ),
+    'review': review,
     'reviewHash': manifest['review_hash'],
     'requestDigest': manifest['request_digest'],
     'effectHash': manifest['effect_hash'],

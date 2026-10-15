@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:seal/data/signer_network.dart';
+
 Map<String, dynamic> multipleRecipientReview({int count = 3, String? handle}) {
   final ordinary = jsonDecode(
     File('../fixtures/ordinary-send/review.json').readAsStringSync(),
-  ) as Map<String, dynamic>;
+  ) as Map<String, dynamic>..['network'] = kSignerNetwork;
   final manifest = jsonDecode(
     File('../fixtures/ordinary-send/manifest.json').readAsStringSync(),
   ) as Map<String, dynamic>;
