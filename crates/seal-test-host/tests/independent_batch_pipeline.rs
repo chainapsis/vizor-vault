@@ -1,12 +1,19 @@
-use seal_core::{AccountContext, Policy, validate_signing_request};
+use seal_core::{
+    AccountContext, Error as OrdinaryError, Policy,
+    independent_batch::{
+        IndependentBatchError, IndependentBatchPolicy, validate_independent_batch_request,
+    },
+    validate_signing_request,
+};
 use seal_protocol::{
     BatchId, EffectHash, IndependentBatchRequest, IndependentBatchResponse,
-    IndependentBatchResponseItem, Message, ReceiveStatus, SigningRequest, UrReassembler,
+    IndependentBatchResponseItem, Message, NetworkId, ReceiveStatus, SigningRequest, UrReassembler,
     encode_ur_fragments,
 };
+use seal_test_host::fixture::SYNTHETIC_SENDER_SEED;
 use seal_test_host::independent_batch_fixture::{
     BatchHostVerificationError, build_conflicting_batch_request, sign_independent_batch_fixture,
-    verify_and_finalize_independent_batch,
+    sign_independent_batch_fixture_for_seed_and_network, verify_and_finalize_independent_batch,
 };
 use std::{fs, path::PathBuf, sync::OnceLock, time::Duration};
 use zcash_primitives::transaction::Transaction;
@@ -101,6 +108,42 @@ fn independent_batch_uses_distinct_owned_notes_and_round_trips() {
         Message::decode(&signed.response_wire).unwrap(),
         Message::IndependentBatchResponse(_)
     ));
+}
+
+#[test]
+fn mainnet_and_testnet_batches_sign_and_finalize_under_exact_network_policy() {
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let signed = sign_independent_batch_fixture_for_seed_and_network(
+            &SYNTHETIC_SENDER_SEED,
+            false,
+            network,
+        )
+        .unwrap();
+        assert_eq!(signed.request.network, network);
+        assert_eq!(signed.account_export.network, network);
+        assert_eq!(signed.finalized.len(), signed.request.items.len());
+
+        let account = AccountContext::from_ufvk(
+            network,
+            &signed.account_export.canonical_ufvk,
+            signed.account_export.account_commitment,
+        )
+        .unwrap();
+        let wrong = match network {
+            NetworkId::Mainnet => NetworkId::Testnet,
+            NetworkId::Testnet => NetworkId::Mainnet,
+        };
+        assert!(matches!(
+            validate_independent_batch_request(
+                IndependentBatchPolicy::bounded(wrong),
+                &signed.request,
+                &account,
+            ),
+            Err(IndependentBatchError::Policy(
+                OrdinaryError::NetworkMismatch
+            ))
+        ));
+    }
 }
 
 #[test]

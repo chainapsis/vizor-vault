@@ -382,7 +382,7 @@ mod tests {
         )
         .unwrap();
         validate_multiple_recipient_signing_request(
-            MultipleRecipientPolicy::bounded_testnet(),
+            MultipleRecipientPolicy::bounded(NetworkId::Testnet),
             &request,
             &context,
         )
@@ -417,7 +417,7 @@ mod tests {
         )
         .unwrap();
         validate_independent_batch_request(
-            IndependentBatchPolicy::bounded_testnet(),
+            IndependentBatchPolicy::bounded(NetworkId::Testnet),
             &request,
             &context,
         )

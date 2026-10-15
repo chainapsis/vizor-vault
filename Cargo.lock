@@ -2001,6 +2001,8 @@ dependencies = [
  "keystone-ur",
  "minicbor",
  "sha2 0.10.9",
+ "zakura-address",
+ "zakura-protocol",
 ]
 
 [[package]]

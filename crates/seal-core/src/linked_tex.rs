@@ -12,8 +12,8 @@ use pczt::{
     roles::{signer::Signer, verifier::Verifier},
 };
 use seal_protocol::{
-    ActionSignature, LinkedTexPaymentResponse, LinkedTexRequest, LinkedTexResponse, NetworkId,
-    PoolId, ReviewHash, SigningResponse, TexAccountExtension, TexCapabilities,
+    ActionSignature, LinkedTexPaymentResponse, LinkedTexRequest, LinkedTexResponse, PoolId,
+    ReviewHash, SigningResponse, TexAccountExtension, TexCapabilities,
 };
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
@@ -28,7 +28,7 @@ use zcash_protocol::{PoolType, consensus::BranchId};
 
 use crate::{
     AccountContext, Error as OrdinaryError, Policy, ReviewNetwork, SignatureLocation, bounded,
-    derive_matching_spending_key, network_params, validate_global_fields, validate_seed,
+    coin_type, derive_matching_spending_key, network_params, validate_global_fields, validate_seed,
 };
 
 const REVIEW_DOMAIN: &[u8] = b"zcash-offline-signer/linked-tex/review/v1";
@@ -51,6 +51,7 @@ pub struct LinkedTexReview {
 }
 
 pub struct ValidatedLinkedTexRequest {
+    policy: Policy,
     request: LinkedTexRequest,
     extension: TexAccountExtension,
     account: AccountContext,
@@ -185,7 +186,7 @@ fn transparent_wire(pczt: &Pczt) -> Result<TransparentBundleWire, LinkedTexError
 }
 
 fn validate_profile(policy: Policy) -> Result<(), LinkedTexError> {
-    if policy != Policy::nu6_3(NetworkId::Testnet)
+    if policy != Policy::nu6_3(policy.network)
         || policy.consensus_branch_id != u32::from(BranchId::Nu6_3)
     {
         return Err(LinkedTexError::InvalidProfile);
@@ -224,7 +225,9 @@ pub fn validate_linked_tex_request(
     if !matches!(
         ext_roundtrip,
         seal_protocol::Message::TexAccountExtension(_)
-    ) || extension.network != NetworkId::Testnet
+    ) || request.network != policy.network
+        || account.network != policy.network
+        || extension.network != policy.network
         || extension.account_index != 0
         || extension.ordinary_account_commitment != account.account_commitment
         || extension.tex_context_commitment != request.tex_context_commitment
@@ -345,7 +348,7 @@ pub fn validate_linked_tex_request(
         .ok_or(LinkedTexError::BindingMismatch("payment derivation"))?;
     let expected_path = vec![
         44 | 1 << 31,
-        1 | 1 << 31,
+        coin_type(policy.network) | 1 << 31,
         1 << 31,
         2,
         request.funding.ephemeral_index,
@@ -440,6 +443,7 @@ pub fn validate_linked_tex_request(
         return Err(LinkedTexError::BindingMismatch("payment TEX metadata"));
     }
     Ok(ValidatedLinkedTexRequest {
+        policy,
         request: request.clone(),
         extension: extension.clone(),
         account: account.clone(),
@@ -459,7 +463,7 @@ pub fn sign_linked_tex_authorized(
     let validated = authorized.validated;
     let expected = LinkedTexAuthorizationBinding::from(&validated);
     let fresh = validate_linked_tex_request(
-        Policy::nu6_3(NetworkId::Testnet),
+        validated.policy,
         &validated.request,
         &validated.extension,
         &validated.account,
@@ -496,10 +500,7 @@ pub fn sign_linked_tex_authorized(
         .derive_secret_key(TransparentKeyScope::EPHEMERAL, index)
         .map_err(|error| LinkedTexError::Signing(error.to_string()))?;
 
-    let mut funding = parse(
-        Policy::nu6_3(NetworkId::Testnet),
-        fresh.request.funding.pczt(),
-    )?;
+    let mut funding = parse(fresh.policy, fresh.request.funding.pczt())?;
     funding
         .resolve_fields()
         .map_err(|error| LinkedTexError::Signing(error.to_string()))?;
@@ -538,10 +539,7 @@ pub fn sign_linked_tex_authorized(
     )
     .map_err(|error| LinkedTexError::Protocol(error.to_string()))?;
 
-    let payment = parse(
-        Policy::nu6_3(NetworkId::Testnet),
-        fresh.request.payment.pczt(),
-    )?;
+    let payment = parse(fresh.policy, fresh.request.payment.pczt())?;
     let mut payment_signer =
         Signer::new(payment).map_err(|error| LinkedTexError::Signing(format!("{error:?}")))?;
     payment_signer

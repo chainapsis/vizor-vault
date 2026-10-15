@@ -17,7 +17,7 @@ use seal_test_host::{
     },
     multiple_recipient_fixture::{
         SignedMultipleRecipientFixture, sign_multiple_recipient_fixture,
-        sign_multiple_recipient_fixture_for_count,
+        sign_multiple_recipient_fixture_for_count, sign_multiple_recipient_fixture_for_network,
     },
     signed_fixture::sign_fixture,
 };
@@ -229,7 +229,7 @@ fn public_maximum_cap_vector_replays_through_core_and_original_pczt_verification
     )
     .unwrap();
     let validated = validate_multiple_recipient_signing_request(
-        MultipleRecipientPolicy::bounded_testnet(),
+        MultipleRecipientPolicy::bounded(NetworkId::Testnet),
         &request,
         &account_context,
     )
@@ -274,7 +274,7 @@ fn frozen_single_recipient_contract_does_not_enter_the_new_authority() {
     .unwrap();
     assert!(matches!(
         validate_multiple_recipient_signing_request(
-            MultipleRecipientPolicy::bounded_testnet(),
+            MultipleRecipientPolicy::bounded(NetworkId::Testnet),
             &signed.request,
             &account,
         ),
@@ -315,7 +315,7 @@ fn changed_recipient_metadata_is_rejected_before_review() {
     .unwrap();
     assert!(
         validate_multiple_recipient_signing_request(
-            MultipleRecipientPolicy::bounded_testnet(),
+            MultipleRecipientPolicy::bounded(NetworkId::Testnet),
             &request,
             &account,
         )
@@ -364,4 +364,33 @@ fn original_pczt_substitution_is_rejected() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn mainnet_and_testnet_requests_sign_and_finalize_under_exact_network_policy() {
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let signed = sign_multiple_recipient_fixture_for_network(network, 2).unwrap();
+        assert_eq!(signed.request.network, network);
+        assert_eq!(signed.account_export.network, network);
+        assert_eq!(signed.finalized.txid, signed.fixture.effect_hash);
+
+        let account = AccountContext::from_ufvk(
+            network,
+            &signed.account_export.canonical_ufvk,
+            signed.account_export.account_commitment,
+        )
+        .unwrap();
+        let wrong = match network {
+            NetworkId::Mainnet => NetworkId::Testnet,
+            NetworkId::Testnet => NetworkId::Mainnet,
+        };
+        assert!(matches!(
+            validate_multiple_recipient_signing_request(
+                MultipleRecipientPolicy::bounded(wrong),
+                &signed.request,
+                &account,
+            ),
+            Err(Error::NetworkMismatch)
+        ));
+    }
 }

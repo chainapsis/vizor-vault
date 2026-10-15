@@ -10,6 +10,8 @@ license.workspace = true
 keystone-ur = "=0.1.1"
 minicbor = { version = "=0.19.1", features = ["alloc"] }
 sha2 = "=0.10.9"
+zcash_address = { package = "zakura-address", version = "=2.0.0", default-features = false }
+zcash_protocol = { package = "zakura-protocol", version = "=2.0.0", default-features = false }
 
 [lints.rust]
 unsafe_code = "forbid"

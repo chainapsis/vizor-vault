@@ -32,10 +32,10 @@ pub struct IndependentBatchPolicy {
 }
 
 impl IndependentBatchPolicy {
-    pub fn bounded_testnet() -> Self {
+    pub fn bounded(network: NetworkId) -> Self {
         Self {
             ordinary: Policy {
-                network: NetworkId::Testnet,
+                network,
                 consensus_branch_id: BranchId::Nu6_3.into(),
                 max_pczt_bytes: crate::MAX_PCZT_BYTES,
                 max_actions: crate::MAX_ACTIONS,
@@ -47,8 +47,7 @@ impl IndependentBatchPolicy {
         self.ordinary
             .validate_limits()
             .map_err(IndependentBatchError::Policy)?;
-        if self.ordinary.network != NetworkId::Testnet
-            || self.ordinary.max_pczt_bytes != seal_protocol::MAX_PCZT_BYTES
+        if self.ordinary.max_pczt_bytes != seal_protocol::MAX_PCZT_BYTES
             || seal_protocol::MIN_INDEPENDENT_BATCH_ITEMS != 2
             || seal_protocol::MAX_INDEPENDENT_BATCH_ITEMS != 4
             || seal_protocol::MAX_INDEPENDENT_BATCH_PCZT_BYTES != seal_protocol::MAX_PCZT_BYTES
@@ -400,7 +399,7 @@ mod tests {
         request: &IndependentBatchRequest,
     ) -> Result<ValidatedIndependentBatchRequest, IndependentBatchError> {
         validate_independent_batch_request(
-            IndependentBatchPolicy::bounded_testnet(),
+            IndependentBatchPolicy::bounded(request.network),
             request,
             account,
         )

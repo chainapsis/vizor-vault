@@ -12,17 +12,17 @@ pub const MIN_RECIPIENTS: usize = 2;
 pub const MAX_RECIPIENTS: usize = 4;
 const MAX_PROFILE_ACTIONS: usize = MAX_RECIPIENTS + 1;
 
-/// Fixed authority for the bounded testnet multiple-recipient profile.
+/// Fixed authority for the bounded multiple-recipient profile on one network.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MultipleRecipientPolicy {
     ordinary: Policy,
 }
 
 impl MultipleRecipientPolicy {
-    pub fn bounded_testnet() -> Self {
+    pub fn bounded(network: NetworkId) -> Self {
         Self {
             ordinary: Policy {
-                network: NetworkId::Testnet,
+                network,
                 consensus_branch_id: BranchId::Nu6_3.into(),
                 max_pczt_bytes: MAX_PCZT_BYTES,
                 max_actions: MAX_PROFILE_ACTIONS,
@@ -32,9 +32,7 @@ impl MultipleRecipientPolicy {
 
     fn validate(self) -> Result<Policy, Error> {
         self.ordinary.validate_limits()?;
-        if self.ordinary.network != NetworkId::Testnet
-            || self.ordinary.max_actions != MAX_PROFILE_ACTIONS
-        {
+        if self.ordinary.max_actions != MAX_PROFILE_ACTIONS {
             return Err(Error::InvalidPolicy("multiple_recipient_profile"));
         }
         Ok(self.ordinary)

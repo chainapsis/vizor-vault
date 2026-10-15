@@ -531,6 +531,20 @@ pub fn build_independent_batch_item_for_seed(
     ordinal: usize,
     native_vault: bool,
 ) -> Result<FixtureBuild> {
+    build_independent_batch_item_for_seed_and_network(
+        seed,
+        ordinal,
+        native_vault,
+        seal_protocol::NetworkId::Testnet,
+    )
+}
+
+pub fn build_independent_batch_item_for_seed_and_network(
+    seed: &[u8],
+    ordinal: usize,
+    native_vault: bool,
+    network: seal_protocol::NetworkId,
+) -> Result<FixtureBuild> {
     let external_value = *INDEPENDENT_BATCH_EXTERNAL_VALUES
         .get(ordinal)
         .context("independent batch fixture ordinal")?;
@@ -544,7 +558,7 @@ pub fn build_independent_batch_item_for_seed(
         true,
         seed,
         native_vault,
-        seal_protocol::NetworkId::Testnet,
+        network,
         OrdinaryFixtureValues {
             ordinal: u8::try_from(ordinal).context("independent batch fixture ordinal")?,
             external_value,
@@ -573,7 +587,12 @@ pub fn build_multiple_recipient_fixture_for_seed(
     seed: &[u8],
     recipient_count: usize,
 ) -> Result<MultipleRecipientFixtureBuild> {
-    build_multiple_recipient_fixture_for_seed_inner(seed, recipient_count, false)
+    build_multiple_recipient_fixture_for_seed_and_network(
+        seed,
+        recipient_count,
+        false,
+        seal_protocol::NetworkId::Testnet,
+    )
 }
 
 /// Builds the Orchard-only account shape used by the public native vault.
@@ -581,21 +600,44 @@ pub fn build_multiple_recipient_vault_fixture_for_seed(
     seed: &[u8],
     recipient_count: usize,
 ) -> Result<MultipleRecipientFixtureBuild> {
-    build_multiple_recipient_fixture_for_seed_inner(seed, recipient_count, true)
+    build_multiple_recipient_vault_fixture_for_seed_and_network(
+        seed,
+        recipient_count,
+        seal_protocol::NetworkId::Testnet,
+    )
 }
 
-fn build_multiple_recipient_fixture_for_seed_inner(
+pub fn build_multiple_recipient_vault_fixture_for_seed_and_network(
+    seed: &[u8],
+    recipient_count: usize,
+    network: seal_protocol::NetworkId,
+) -> Result<MultipleRecipientFixtureBuild> {
+    build_multiple_recipient_fixture_for_seed_and_network(seed, recipient_count, true, network)
+}
+
+pub fn build_multiple_recipient_fixture_for_seed_and_network(
     seed: &[u8],
     recipient_count: usize,
     orchard_only: bool,
+    network: seal_protocol::NetworkId,
 ) -> Result<MultipleRecipientFixtureBuild> {
     ensure!(
         (MIN_RECIPIENTS..=MAX_RECIPIENTS).contains(&recipient_count),
         "multiple-recipient fixture count is outside the supported range"
     );
-    let params = Network::TestNetwork;
+    let params = match network {
+        seal_protocol::NetworkId::Mainnet => Network::MainNetwork,
+        seal_protocol::NetworkId::Testnet => Network::TestNetwork,
+    };
     let coin_type = params.network_type().coin_type();
-    ensure!(coin_type == 1, "synthetic test-network coin type changed");
+    ensure!(
+        coin_type
+            == match network {
+                seal_protocol::NetworkId::Mainnet => 133,
+                seal_protocol::NetworkId::Testnet => 1,
+            },
+        "synthetic fixture coin type changed"
+    );
     let account = zip32::AccountId::ZERO;
     let account_ufvk = if orchard_only {
         use zcash_address::unified::{Encoding, Fvk, Ufvk};
