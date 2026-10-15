@@ -175,6 +175,48 @@ fn response_rejects_duplicate_actions_and_checks_all_bindings() {
 }
 
 #[test]
+fn response_accepts_the_producer_seventeen_signature_shape_with_a_bounded_cap() {
+    let Message::SigningRequest(request) = request(6, 100) else {
+        unreachable!()
+    };
+    let signatures = (0..17)
+        .map(|action_index| ActionSignature {
+            pool: PoolId::Orchard,
+            action_index,
+            signature: [action_index as u8; 64],
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        SigningResponse::new(
+            request.request_id,
+            request.account_commitment,
+            request.request_digest,
+            ReviewHash([8; 32]),
+            signatures,
+        )
+        .is_ok()
+    );
+
+    let over_budget = (0..=MAX_ACTION_SIGNATURES as u32)
+        .map(|action_index| ActionSignature {
+            pool: PoolId::Orchard,
+            action_index,
+            signature: [action_index as u8; 64],
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        SigningResponse::new(
+            request.request_id,
+            request.account_commitment,
+            request.request_digest,
+            ReviewHash([8; 32]),
+            over_budget,
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn standard_ur_bytes_round_trips_single_and_reordered_multi_part_messages() {
     let account = Message::AccountExport(
         AccountExport::new(

@@ -37,7 +37,12 @@ pub const MAX_UNIQUE_FRAGMENTS: usize = 256;
 pub const MAX_INGEST_ATTEMPTS: usize = 512;
 pub const MAX_CUMULATIVE_UR_BYTES: usize = 512 * 1024;
 pub const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
-pub const MAX_ACTION_SIGNATURES: usize = 16;
+/// Provisional software allocation bound for one response.
+///
+/// This is intentionally distinct from per-pool action limits and from QR byte
+/// budgets. Production SDK fixtures already require 17 signatures; the final
+/// supported-device bound remains subject to physical performance measurement.
+pub const MAX_ACTION_SIGNATURES: usize = 64;
 pub const MAX_UFVK_BYTES: usize = 1024;
 pub const MIN_INDEPENDENT_BATCH_ITEMS: usize = 2;
 pub const MAX_INDEPENDENT_BATCH_ITEMS: usize = 4;
