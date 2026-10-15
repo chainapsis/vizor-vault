@@ -270,6 +270,35 @@ authentication, separate offline-signer platform custody, installation/update,
 signed distribution and named-chain acceptance. This fixed-revision result does
 not cover subsequent implementation or naming changes.
 
+The bottom-action and consent presentation is verified at signer revision
+`b310c2a646dab4e31c5a8dbbf6ab5fe726234838`. Home retains its centered Scan action;
+consent stays immediately above its decision button. Compact layouts retain
+readable warning lines above the action group at 320x568 and twice the normal
+text size, with the full warning available by scrolling. The exact Flutter
+inputs pass 488 tests, clean analysis and 114 capture cases producing 127
+widget images. These results preserve native authentication, immutable review,
+one-use approval and hidden-display cleanup boundaries.
+
+Both actual Android and iOS basic app lanes pass at that signer revision. They
+exercise recovery, account and phrase access, address ownership, request review,
+ordinary signing, response and wallet removal. Actual response pixels are
+decoded and checked against the fresh native response and original PCZT. The
+Android build uses offline strict dependency verification and includes native
+JVM checks; the iOS run records and restores the owned Simulator's light/default
+text settings. Custody and decoded request input remain explicit test-only
+substitutes. These runs do not establish real key-access authentication or
+physical camera exchange.
+
+The separate Android camera lane selects the production CameraX platform view
+with no injected request captures. Its virtual-scene observations verify an
+attached view, an open streaming camera and a public preview image. Complete
+QR-to-review acceptance still fails at the recorded scene placements and is
+not accepted. Camera readiness, an unobscured complete QR including its quiet
+zone, decoded input and the exact immutable native review remain separate
+checks. Earlier unsigned Release artifact results and fixed-revision security
+scans do not extend to this revision; signed distribution, physical custody,
+update/recovery and named-chain acceptance remain outstanding.
+
 ## Supported transaction and trust contract
 
 Ordinary single-transaction signing is the primary functional slice. Creation/restoration, backup and protected phrase access, locked Home, pairing, address verification, complete review, approval, response QR, cancellation and recovery are core tasks. Multiple-recipient and independent-batch profiles retain separate acceptance; linked TEX is a lower-priority extension and does not block delivery of the ordinary/basic slice. Final security/privacy and platform acceptance remain required.
