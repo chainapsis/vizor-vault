@@ -46,6 +46,32 @@ the dedicated mixed-pool native owner retains its separate profile. Product
 selection and account-capability advertisement remain closed until separate
 platform, app and paired acceptance is complete.
 
+## Mixed-pool capability agreement
+
+The fixed mixed profile uses bit `1 << 2` (`SIGN_MIXED_POOL_V1`) in the existing
+account export capability field. Protocol version one and its eight-element
+CBOR account envelope remain unchanged. This bit names only the closed profile
+above; it does not admit arbitrary pool combinations or PCZT shapes.
+
+Pairing requires the existing receive-verification and Ironwood-signing bits
+(`3`). A peer may additionally declare the mixed-profile bit (`7`). Known but
+incomplete subsets and unknown bits are rejected at account admission. Mixed
+preparation requires the explicit mixed bit from the same authoritative native
+account/binding snapshot; it never infers support from ordinary signing or
+falls back to that profile. Store and revalidate the actual declared bits.
+
+Capabilities are routing and admission metadata, not secrets, authentication
+or signing authority. Local native/core validators and deliberate protected
+authorization remain mandatory. Account commitment is derived from network,
+account index and canonical UFVK, independently of capabilities. Adding the bit
+changes account-export bytes and QR frames, but not the same account commitment
+or transaction PCZT, effects, signatures or proofs.
+
+The native export still declares the established bits while mixed application
+acceptance is unfinished. Recognizing the protocol bit is separate from enabling
+the product selector, advertising support or accepting a paired software run.
+The immutable baseline fixtures and private baseline pairing remain unchanged.
+
 ## Default limits and background privacy
 
 The current fixed software bounds are also the initial product defaults. They

@@ -101,7 +101,8 @@ pub(crate) fn account_display(account_hex: &str) -> Result<Vec<u8>, StableError>
         return Err(StableError::WrongNetwork);
     }
     if account.account_index != 0
-        || account.capabilities.0 != AccountCapabilities::KNOWN_MASK
+        || account.capabilities.0 & AccountCapabilities::PAIRING_REQUIRED
+            != AccountCapabilities::PAIRING_REQUIRED
         || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidAccount)?).as_slice()
             != bytes.as_slice()
     {
@@ -295,6 +296,29 @@ mod tests {
     use super::*;
 
     const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
+
+    #[test]
+    fn account_display_requires_the_pairing_floor_for_each_known_subset() {
+        let Message::AccountExport(account) = Message::decode(ACCOUNT).unwrap() else {
+            panic!("expected public account export")
+        };
+        for bits in 0..=7 {
+            let candidate = haze_protocol::AccountExport::new(
+                account.network,
+                account.account_index,
+                account.seed_fingerprint,
+                account.canonical_ufvk.clone(),
+                AccountCapabilities::new(bits).unwrap(),
+            )
+            .unwrap();
+            let wire = Message::AccountExport(candidate).encode().unwrap();
+            assert_eq!(
+                account_display(&hex::encode(wire)).is_ok(),
+                matches!(bits, 3 | 7),
+                "capability bits {bits}",
+            );
+        }
+    }
 
     #[test]
     fn account_display_is_bounded_and_contains_exact_encoded_qr_modules() {

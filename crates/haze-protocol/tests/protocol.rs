@@ -133,6 +133,61 @@ fn account_export_commitment_is_recomputed_on_decode() {
 }
 
 #[test]
+fn mixed_capability_roundtrips_without_changing_account_or_wire_version() {
+    let Message::AccountExport(baseline) = Message::decode(include_bytes!(
+        "../../../fixtures/ordinary-send/account-export.cbor"
+    ))
+    .unwrap() else {
+        panic!("expected public account export")
+    };
+    assert_eq!(
+        baseline.capabilities.0,
+        AccountCapabilities::PAIRING_REQUIRED
+    );
+    let upgraded = AccountExport::new(
+        baseline.network,
+        baseline.account_index,
+        baseline.seed_fingerprint,
+        baseline.canonical_ufvk.clone(),
+        AccountCapabilities::new(baseline.capabilities.0 | AccountCapabilities::SIGN_MIXED_POOL_V1)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(upgraded.capabilities.0, 7);
+    assert_eq!(upgraded.account_commitment, baseline.account_commitment);
+    let message = Message::AccountExport(upgraded);
+    let wire = message.encode().unwrap();
+    assert_eq!(&wire[..2], &[0x88, 1]);
+    assert_eq!(Message::decode(&wire).unwrap(), message);
+    assert_eq!(receive_all(encode_ur_fragments(&message).unwrap()), message);
+}
+
+#[test]
+fn unknown_account_capability_is_rejected_on_the_canonical_wire() {
+    let Message::AccountExport(account) = Message::decode(include_bytes!(
+        "../../../fixtures/ordinary-send/account-export.cbor"
+    ))
+    .unwrap() else {
+        panic!("expected public account export")
+    };
+    let mut wire = Message::AccountExport(account).encode().unwrap();
+    let capability_offset = {
+        let mut decoder = minicbor::Decoder::new(&wire);
+        assert_eq!(decoder.array().unwrap(), Some(8));
+        for _ in 0..6 {
+            decoder.skip().unwrap();
+        }
+        decoder.position()
+    };
+    assert_eq!(wire[capability_offset], 3);
+    wire[capability_offset] = 8;
+    assert_eq!(
+        Message::decode(&wire),
+        Err(Error::UnsupportedCapabilities(8))
+    );
+}
+
+#[test]
 fn response_rejects_duplicate_actions_and_checks_all_bindings() {
     let Message::SigningRequest(request) = request(5, 100) else {
         unreachable!()

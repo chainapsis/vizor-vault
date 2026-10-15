@@ -97,7 +97,10 @@ pub struct AccountCapabilities(pub u32);
 impl AccountCapabilities {
     pub const VERIFY_ORCHARD_RECEIVE: u32 = 1 << 0;
     pub const SIGN_IRONWOOD: u32 = 1 << 1;
-    pub const KNOWN_MASK: u32 = Self::VERIFY_ORCHARD_RECEIVE | Self::SIGN_IRONWOOD;
+    /// The exact bounded Orchard-plus-Ironwood single-transaction profile.
+    pub const SIGN_MIXED_POOL_V1: u32 = 1 << 2;
+    pub const PAIRING_REQUIRED: u32 = Self::VERIFY_ORCHARD_RECEIVE | Self::SIGN_IRONWOOD;
+    pub const KNOWN_MASK: u32 = Self::PAIRING_REQUIRED | Self::SIGN_MIXED_POOL_V1;
 
     pub fn new(bits: u32) -> Result<Self, Error> {
         if bits & !Self::KNOWN_MASK != 0 {
