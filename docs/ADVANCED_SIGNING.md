@@ -1,12 +1,14 @@
 # Advanced offline signing contract
 
-This specification defines the boundary for advanced Haze PCZT profiles. It
-does not advertise unfinished profiles as supported. Physical acceptance and
-the basic MVP retain their requirements in [Product acceptance](PRODUCT_ACCEPTANCE.md).
+This specification defines the advanced PCZT profiles for **Vizor Vault**, the
+temporary app name. **Haze** is the internal project codename used by the native
+components and tooling below. Unfinished profiles are not advertised as
+supported. Physical acceptance and the basic MVP retain their requirements in
+[Product acceptance](PRODUCT_ACCEPTANCE.md).
 
 ## Responsibilities
 
-| Online wallet | Haze |
+| Online wallet | Vizor Vault |
 | --- | --- |
 | Interpret payment requests, including ZIP 321 | Connect a local account through deliberate QR account export |
 | Select coins, receivers and supported transaction construction | Check account/network and the locally admitted PCZT profile |
@@ -27,8 +29,94 @@ submitted and confirmed.
 | Ordinary | Testnet, ZIP 32 account zero, V6/NU6.3, Ironwood only; one real input, one external recipient and owned change |
 | Multiple recipients | Same testnet/account/version baseline; one real Ironwood input, two to four external recipients and one owned internal change output |
 | Independent batch | Explicit separate profile; two to four ordinary transactions and one complete response |
-| Mixed pool | Dedicated Rust/native owner and Android/iOS one-app software lanes pass; dynamic private-companion application acceptance remains pending |
-| Linked TEX | Protocol/core implementation exists; full native/app/companion admission is unfinished |
+| Mixed pool | Rust/native and Android/iOS app-to-native-companion worker lanes pass at their recorded revisions; production companion UI and physical acceptance remain pending |
+| Linked TEX | Native account disclosure, complete app review and Android/iOS signer-app-to-native-companion worker lanes pass at their recorded revisions; full companion UI and physical acceptance remain pending |
+
+### Deliberate linked-TEX account extension
+
+The ordinary viewing-access QR remains the default account connection. Linked
+TEX uses a second, explicitly selected disclosure after that account has been
+imported in the online wallet. Its account public key can derive transparent
+addresses and correlate their activity. It has no spending authority, but it is
+private wallet data; hiding the QR cannot revoke a copy.
+
+`revealTexAccount` takes exactly `{version:1,id}`. It shares the ordinary account
+reveal's exclusive presentation owner, original 120-second deadline, fresh
+protected native read, privacy cover, exact cancellation and hidden-content
+acknowledgement. Its native read purpose is separate from ordinary viewing-key
+export. Changing the selected disclosure resets consent and is unavailable
+after authentication starts. The controller rejects a crossed presentation
+profile and erases its owned matrices before cleanup.
+
+Native `haze_vault_export_tex_extension` derives the canonical extension from
+the protected local seed. The non-authorizing JSON operation
+`{"op":"displaytexaccount","extension":"<canonical extension CBOR hex>"}`
+only renders that extension. It checks the distinct canonical message, testnet,
+account zero and exact linked-TEX capability. It neither admits an online account
+nor proves a public key's relationship to an independently supplied UFVK.
+
+The presentation has exactly `ok:true`, `kind:"texAccountExtension"`,
+`protocolVersion:1`, `network:"testnet"`, `accountIndex:0`, `accountCommitment`,
+`texContextCommitment`, `capabilities:1` and `frames`. The two commitments are
+lowercase 64-character hex. Ordinary seed-fingerprint metadata is absent.
+Matrices use the existing bounded square-module UR renderer and private player;
+raw CBOR, seeds and private keys do not enter Dart. Both platforms expose the
+dedicated protected channel, while their generic Dart native-call allowlists
+remain unchanged.
+
+Both platform native suites and the shared controller/widget suite exercise
+this connection. The Android and iOS one-app lanes separately capture and decode
+the actual canonical TEX extension QR, including protected-read denial/retry and
+hide. These use public synthetic custody; they do not establish OS key-access
+authentication or a physical camera exchange. Ordinary presentation-schema tests
+alone are not evidence of TEX QR rendering or pairing.
+
+The private companion has a typed extension admission boundary that validates
+canonical bytes and the actual transparent curve point, then matches an already
+admitted ordinary account. It captures that account snapshot; a matching hash
+does not authenticate the peer or prove that separately supplied public keys
+share a seed. The offline signer independently re-derives its extension.
+
+Its separate native linked adapter takes an admitted extension, a bounded typed
+request and the exact original funding/payment PCZTs. The closed adapter requires
+byte equality with both request PCZTs, revalidates the full core review and
+effects, and retains immutable originals. Response admission consumes the pair,
+checks complete binding and the exact signature set, and cryptographically
+applies each signature to its original transaction. It releases no partial
+funding result after a rejected child signature. Online finalization generates
+the funding proof, extracts both transactions and returns them in dependency
+order only after matching the child's parent to the finalized funding txid.
+
+Focused account/adapter tests and both platform signer-app-to-native-worker
+lanes validate this native adapter with public synthetic originals. It adds no
+URI interpretation, general proposal redaction, persisted extension pairing,
+durable submission owner, broadcast route or companion application availability.
+
+The isolated one-app runner has a verified software `linked_tex_v1` lane for
+both platforms. It deliberately reveals the extension with denial/retry,
+captures its actual Flutter QR, hides it, then reviews and signs the complete
+funding/payment request. The host separately reassembles the extension and
+signed-response screenshots, requires exact canonical bytes, verifies both
+signatures against the original PCZTs and generates a fresh funding proof before
+extracting both transactions. It checks both final effect IDs and a return to
+locked Home. Android reports the dedicated response chrome observations; iOS
+requires the exact successful test and fresh attachment set.
+
+Both one-app lanes pass at their recorded source and artifact identities. Each
+resource record identifies its owned emulator/Simulator and task owner. Isolated
+worktrees use distinct mutable build outputs and runtime devices. These lanes
+use synthetic custody and injected decoded request frames, and do not establish
+OS authentication, camera acquisition, physical air gap or full private companion
+application acceptance.
+
+```bash
+python3 scripts/verify-expanded-one-app.py --platform android \
+  --profile linked_tex_v1 --resources path/to/owned-resource-record.json \
+  --resource-owner <task-owner-uuid>
+python3 scripts/verify-expanded-one-app.py --platform ios \
+  --profile linked_tex_v1 --resources path/to/owned-resource-record.json \
+  --resource-owner <task-owner-uuid>
+```
 
 The account export's current UFVK is Orchard-only. A protocol `PoolId` variant
 or upstream builder feature does not prove that Haze derives that pool's keys,
@@ -185,6 +273,24 @@ exact validated funding signature location, both child review hashes, payment
 input zero and `SIGHASH_ALL`, canonical encoding and the committed response hash.
 The original 120-second owner deadline and exact cancellation still apply.
 
+Platform scan admission uses `startVaultLinkedTexReviewScan` with exactly
+`version,id`. Deliberate approval uses `approveVaultLinkedTexReview` with exactly
+`version,id,handle,profile,linkedDigest,reviewHash`. The profile is
+`linked_tex_v1`. Each platform keeps this route distinct from ordinary, mixed and
+independent-batch bindings, retains the original deadline and retrieves the
+protected seed again for signing. Flutter freezes and validates the full pair's
+review, displays both fees and the public TEX recipient, and binds one deliberate
+approval to both transactions. It does not interpret a payment URI or rederive
+PCZT cryptography.
+
+The closed core profile requires exactly one owned Ironwood funding signature
+and one transparent payment signature. Padding may place the funding signature
+at action index 0 through 15; it does not admit sixteen real funding spends.
+The maximum protocol DER length gives a 560-byte canonical response, or three
+256-byte UR source frames after byte-string wrapping. The existing six-frame
+display policy remains sufficient. This is a software schema bound, not a
+physical QR scanning measurement.
+
 Host tests exercise same-seed extension derivation, distinct linked scan and
 approval, complete-pair signing and one-use response rendering. The actual host
 C ABI also creates a fresh response from the public native-vault fixture. The
@@ -194,10 +300,36 @@ integrity checks require the exact artifact set, file hashes, fixed request IDs
 and complete bindings; a pre-generated fixture response cannot stand in for a
 captured response. These checks establish software behavior with synthetic keys.
 
-Platform protected-store integration, deliberate extension reveal, application
-review and companion admission remain unfinished. C/JNI definitions and host
-execution do not establish OS key-access authentication, application availability
-or physical acceptance.
+Platform protected-store adapters, deliberate extension reveal, Flutter
+complete-pair review and the companion's exact-original adapter have separate
+native, widget and actual signer-app software checks. The review exposes its
+individual semantic children so fields and the technical disclosure can be
+reached independently on iOS. Neither these synthetic app lanes nor C/JNI host
+execution establish production companion availability, OS key-access
+authentication or physical acceptance.
+
+The excluded native companion worker creates fresh linked, funding and payment
+request IDs while retaining both public-fixture original PCZTs. Its response
+admission consumes the prepared pair, verifies both signatures, generates a fresh
+funding proof and extracts both transactions in dependency order. Finalization
+submits nothing. ACK and app handoff require the exact receipt hash, response hash
+and both distinct transaction IDs; a scalar transaction ID cannot complete this
+profile. The external harness binds the complete captured native review to the
+fresh request and all immutable review fields, and independently decodes the
+actual response QR pixels. Pixel provenance is an external test assertion, not
+cryptographic authentication of a phone or peer.
+
+The dynamic software lane uses `scripts/two-app-linked-tex-worker-e2e.py`
+with `--platform android|ios` and `--worker-runtime-receipt <receipt.json>`.
+The receipt and compiled-worker sidecar must match the current companion HEAD,
+source hashes, cache identity and exact linked worker test. Mixed-pool receipts
+and readiness messages are rejected. Static account-disclosure and linked review
+lanes remain separate from this dynamic exchange. Android and iOS have each
+completed the fresh linked request, native review, actual response QR capture,
+dual-original verification, fresh funding proof, ordered finalization and exact
+ACK/retirement flow at their recorded revisions. These are native companion
+worker results; the complete online Flutter UI and durable submission path were
+not exercised.
 
 ## Default limits and background privacy
 
