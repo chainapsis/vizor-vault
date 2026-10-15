@@ -1,0 +1,288 @@
+package com.chainapsis.seal
+
+import android.view.Window
+import android.view.WindowManager
+import java.nio.ByteBuffer
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.text.Normalizer
+
+internal data class VaultPresentationIdentity(val network: VaultNetwork, val generation: ByteArray) {
+    init { require(generation.size == GENERATION_BYTES) }
+    fun copyGeneration() = generation.copyOf()
+
+    companion object { const val GENERATION_BYTES = 32 }
+}
+
+internal object VaultAccountName {
+    const val MAX_UTF8_BYTES = 128
+
+    fun canonical(value: String): String? {
+        if (value.isEmpty()) return ""
+        if (value != value.trim() || value.isBlank()) return null
+        val normalized = Normalizer.normalize(value, Normalizer.Form.NFC)
+        if (normalized != value || value.toByteArray(StandardCharsets.UTF_8).size > MAX_UTF8_BYTES) return null
+        if (value.any(::isUnsafe)) return null
+        return value
+    }
+
+    private fun isUnsafe(character: Char): Boolean = when (Character.getType(character)) {
+        Character.CONTROL.toInt(), Character.FORMAT.toInt(), Character.LINE_SEPARATOR.toInt(),
+        Character.PARAGRAPH_SEPARATOR.toInt(), Character.SURROGATE.toInt(),
+        Character.PRIVATE_USE.toInt(), Character.UNASSIGNED.toInt() -> true
+        else -> false
+    }
+}
+
+internal object PresentationRequest {
+    fun read(arguments: Any?): Boolean {
+        val source = arguments as? Map<*, *> ?: return false
+        return source.keys == setOf("version") && source["version"] is Int && source["version"] == 1
+    }
+
+    fun write(arguments: Any?): String? {
+        val source = arguments as? Map<*, *> ?: return null
+        if (source.keys != setOf("version", "name") || source["version"] !is Int || source["version"] != 1) return null
+        return (source["name"] as? String)?.let(VaultAccountName::canonical)
+    }
+
+    fun beginQr(arguments: Any?): Pair<String, Boolean>? {
+        val source = arguments as? Map<*, *> ?: return null
+        if (source.keys != setOf("version", "id", "boostBrightness") || source["version"] !is Int || source["version"] != 1) return null
+        val id = source["id"] as? String ?: return null
+        val boost = source["boostBrightness"] as? Boolean ?: return null
+        return id.takeIf(::isId)?.let { it to boost }
+    }
+
+    fun endQr(arguments: Any?): String? {
+        val source = arguments as? Map<*, *> ?: return null
+        if (source.keys != setOf("version", "id") || source["version"] !is Int || source["version"] != 1) return null
+        return (source["id"] as? String)?.takeIf(::isId)
+    }
+
+    private fun isId(id: String) = id.length == 64 && id.all { it in '0'..'9' || it in 'a'..'f' }
+}
+
+internal class VaultPresentationStorageException : Exception()
+
+/**
+ * Stores display-only metadata under Android's no-backup root. A random
+ * generation is replaced for every newly committed vault, so a leftover alias
+ * cannot attach to a later vault even if unlinking the old alias was interrupted.
+ */
+internal class AndroidVaultPresentationStore(
+    private val directory: Path,
+    private val random: SecureRandom = SecureRandom(),
+) {
+    private val identityPath = directory.resolve("identity.v1")
+    private val aliasPath = directory.resolve("account-name.v1")
+
+    @Synchronized
+    fun bindFresh(network: VaultNetwork): VaultPresentationIdentity {
+        val generation = ByteArray(VaultPresentationIdentity.GENERATION_BYTES).also(random::nextBytes)
+        val identity = VaultPresentationIdentity(network, generation)
+        writeAtomically(identityPath, IdentityCodec.encode(identity))
+        // Once the new identity is durable, an old alias is already unusable.
+        Files.deleteIfExists(aliasPath)
+        syncDirectory()
+        return identity
+    }
+
+    @Synchronized
+    fun openExisting(network: VaultNetwork): VaultPresentationIdentity? {
+        val bytes = readBounded(identityPath, IdentityCodec.BYTES) ?: return null
+        return try { IdentityCodec.decode(bytes).takeIf { it.network == network } }
+        finally { bytes.fill(0) }
+    }
+
+    @Synchronized
+    fun bootstrapExisting(network: VaultNetwork): VaultPresentationIdentity =
+        openExisting(network) ?: bindFresh(network)
+
+    @Synchronized
+    fun adopt(identity: VaultPresentationIdentity, network: VaultNetwork): VaultPresentationIdentity {
+        val current = openExisting(identity.network) ?: throw VaultPresentationStorageException()
+        if (!current.generation.contentEquals(identity.generation)) throw VaultPresentationStorageException()
+        val adopted = VaultPresentationIdentity(network, identity.copyGeneration())
+        writeAtomically(identityPath, IdentityCodec.encode(adopted))
+        return adopted
+    }
+
+    @Synchronized
+    fun readName(identity: VaultPresentationIdentity): String? {
+        requireCurrent(identity)
+        val bytes = readBounded(aliasPath, AliasCodec.MAX_BYTES) ?: return null
+        return try { AliasCodec.decode(bytes, identity) }
+        finally { bytes.fill(0) }
+    }
+
+    @Synchronized
+    fun writeName(identity: VaultPresentationIdentity, value: String): String? {
+        requireCurrent(identity)
+        val name = VaultAccountName.canonical(value) ?: throw IllegalArgumentException("Invalid account name")
+        if (name.isEmpty()) {
+            Files.deleteIfExists(aliasPath)
+            syncDirectory()
+            return null
+        }
+        writeAtomically(aliasPath, AliasCodec.encode(identity, name))
+        return name
+    }
+
+    @Synchronized
+    fun clear() {
+        Files.deleteIfExists(aliasPath)
+        Files.deleteIfExists(identityPath)
+        if (Files.exists(directory)) syncDirectory()
+    }
+
+    private fun requireCurrent(identity: VaultPresentationIdentity) {
+        val current = openExisting(identity.network) ?: throw VaultPresentationStorageException()
+        if (!current.generation.contentEquals(identity.generation)) throw VaultPresentationStorageException()
+    }
+
+    private fun readBounded(path: Path, expectedMaximum: Int): ByteArray? {
+        if (!Files.exists(path)) return null
+        if (Files.isSymbolicLink(path) || !Files.isRegularFile(path)) throw VaultPresentationStorageException()
+        val size = Files.size(path)
+        if (size !in 1..expectedMaximum.toLong()) throw VaultPresentationStorageException()
+        return Files.readAllBytes(path).also {
+            if (it.size.toLong() != size) { it.fill(0); throw VaultPresentationStorageException() }
+        }
+    }
+
+    private fun writeAtomically(path: Path, bytes: ByteArray) {
+        try {
+            if (Files.exists(directory) && (Files.isSymbolicLink(directory) || !Files.isDirectory(directory))) {
+                throw VaultPresentationStorageException()
+            }
+            Files.createDirectories(directory)
+            if (Files.isSymbolicLink(directory)) throw VaultPresentationStorageException()
+            val temporary = directory.resolve(".${path.fileName}.${java.util.UUID.randomUUID()}.tmp")
+            try {
+                java.nio.channels.FileChannel.open(
+                    temporary,
+                    StandardOpenOption.CREATE_NEW,
+                    StandardOpenOption.WRITE,
+                ).use { channel ->
+                    var source = ByteBuffer.wrap(bytes)
+                    while (source.hasRemaining()) channel.write(source)
+                    channel.force(true)
+                }
+                Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                syncDirectory()
+            } finally { Files.deleteIfExists(temporary) }
+        } catch (failure: VaultPresentationStorageException) {
+            throw failure
+        } catch (_: Exception) {
+            throw VaultPresentationStorageException()
+        } finally { bytes.fill(0) }
+    }
+
+    private fun syncDirectory() {
+        java.nio.channels.FileChannel.open(directory, StandardOpenOption.READ).use { it.force(true) }
+    }
+
+    private object IdentityCodec {
+        val magic = "VZPREFI1".toByteArray(StandardCharsets.US_ASCII)
+        const val BYTES = 8 + 1 + 1 + VaultPresentationIdentity.GENERATION_BYTES + 32
+        fun encode(identity: VaultPresentationIdentity): ByteArray {
+            val body = ByteBuffer.allocate(BYTES - 32).put(magic).put(1).put(identity.network.wire).put(identity.generation).array()
+            return body + MessageDigest.getInstance("SHA-256").digest(body)
+        }
+        fun decode(bytes: ByteArray): VaultPresentationIdentity {
+            if (bytes.size != BYTES || !bytes.copyOfRange(0, 8).contentEquals(magic) || bytes[8] != 1.toByte() ||
+                !MessageDigest.getInstance("SHA-256").digest(bytes.copyOfRange(0, BYTES - 32))
+                    .contentEquals(bytes.copyOfRange(BYTES - 32, BYTES))) throw VaultPresentationStorageException()
+            val network = VaultNetwork.entries.singleOrNull { it.wire == bytes[9] } ?: throw VaultPresentationStorageException()
+            return VaultPresentationIdentity(network, bytes.copyOfRange(10, 42))
+        }
+    }
+
+    private object AliasCodec {
+        val magic = "VZPREFA1".toByteArray(StandardCharsets.US_ASCII)
+        const val MAX_BYTES = 8 + 1 + VaultPresentationIdentity.GENERATION_BYTES + 2 + VaultAccountName.MAX_UTF8_BYTES + 32
+        fun encode(identity: VaultPresentationIdentity, name: String): ByteArray {
+            val encoded = name.toByteArray(StandardCharsets.UTF_8)
+            val body = ByteBuffer.allocate(8 + 1 + 32 + 2 + encoded.size)
+                .put(magic).put(1).put(identity.generation).putShort(encoded.size.toShort()).put(encoded).array()
+            return body + MessageDigest.getInstance("SHA-256").digest(body)
+        }
+        fun decode(bytes: ByteArray, identity: VaultPresentationIdentity): String {
+            if (bytes.size < 75 || bytes.size > MAX_BYTES || !bytes.copyOfRange(0, 8).contentEquals(magic) || bytes[8] != 1.toByte() ||
+                !bytes.copyOfRange(9, 41).contentEquals(identity.generation) ||
+                !MessageDigest.getInstance("SHA-256").digest(bytes.copyOfRange(0, bytes.size - 32))
+                    .contentEquals(bytes.copyOfRange(bytes.size - 32, bytes.size))) throw VaultPresentationStorageException()
+            val length = ByteBuffer.wrap(bytes, 41, 2).short.toInt() and 0xffff
+            if (length !in 1..VaultAccountName.MAX_UTF8_BYTES || bytes.size != 43 + length + 32) throw VaultPresentationStorageException()
+            val name = bytes.copyOfRange(43, 43 + length).toString(StandardCharsets.UTF_8)
+            return VaultAccountName.canonical(name)?.takeIf(String::isNotEmpty) ?: throw VaultPresentationStorageException()
+        }
+    }
+}
+
+internal interface QrPresentationEffects {
+    data class Snapshot(val keepScreenOn: Boolean, val brightness: Float, val appliedBrightness: Float?)
+    fun begin(boostBrightness: Boolean): Snapshot
+    fun end(snapshot: Snapshot)
+}
+
+internal class AndroidWindowQrPresentationEffects(private val window: Window) : QrPresentationEffects {
+    override fun begin(boostBrightness: Boolean): QrPresentationEffects.Snapshot {
+        val previousKeep = window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0
+        val previousBrightness = window.attributes.screenBrightness
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val applied = if (boostBrightness) 1.0f else null
+        if (applied != null) window.attributes = window.attributes.apply { screenBrightness = applied }
+        return QrPresentationEffects.Snapshot(previousKeep, previousBrightness, applied)
+    }
+
+    override fun end(snapshot: QrPresentationEffects.Snapshot) {
+        snapshot.appliedBrightness?.let { applied ->
+            if (window.attributes.screenBrightness == applied) {
+                window.attributes = window.attributes.apply { screenBrightness = snapshot.brightness }
+            }
+        }
+        if (!snapshot.keepScreenOn && window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+}
+
+internal class QrPresentationController(private val effects: QrPresentationEffects) {
+    private data class Lease(val id: String, val snapshot: QrPresentationEffects.Snapshot)
+    private var lease: Lease? = null
+
+    @Synchronized
+    fun begin(id: String, boostBrightness: Boolean, authorized: (String) -> Boolean): Boolean {
+        val existing = lease
+        if (existing != null) return existing.id == id && authorized(id)
+        if (!authorized(id)) return false
+        lease = Lease(id, effects.begin(boostBrightness))
+        return true
+    }
+
+    @Synchronized
+    fun end(id: String): Boolean {
+        val existing = lease ?: return false
+        if (existing.id != id) return false
+        lease = null
+        effects.end(existing.snapshot)
+        return true
+    }
+
+    @Synchronized
+    fun revoke(id: String) { end(id) }
+
+    @Synchronized
+    fun revokeAll() {
+        val existing = lease ?: return
+        lease = null
+        effects.end(existing.snapshot)
+    }
+}

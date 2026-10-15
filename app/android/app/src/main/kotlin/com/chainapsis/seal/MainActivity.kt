@@ -39,6 +39,11 @@ open class MainActivity : FlutterActivity() {
         if (scope != null) finishScope(scope, verified, delivery) else delivery()
     }
     private val probeExecutor = Executors.newSingleThreadExecutor()
+    private val presentationStore by lazy {
+        AndroidVaultPresentationStore(applicationContext.noBackupFilesDir.toPath().resolve("vault-presentation-v1"))
+    }
+    private var presentationIdentity: VaultPresentationIdentity? = null
+    private val qrPresentation by lazy { QrPresentationController(AndroidWindowQrPresentationEffects(window)) }
     private val cameraAdmissions = CameraAdmissionRegistry()
     private val rustAdmission = AndroidRustAdmission()
     internal val nativeVault by lazy { createNativeVault(rustAdmission, {
@@ -52,6 +57,8 @@ open class MainActivity : FlutterActivity() {
         { handle -> rustAdmission.transition { cameraAdmissions.clearHandle(handle)?.invoke() } },
         { handle -> rustAdmission.transition { NativeBridge.cancelNativeHandle(handle) } },
         { id ->
+            qrPresentation.revoke(id)
+            if (responseDisplayId == id) responseDisplayId = null
             reviewPrivacyId = id
             coverReviewDisplay()
             accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "reviewScan", "id" to id))
@@ -95,6 +102,7 @@ open class MainActivity : FlutterActivity() {
     private var recoveryBack: AutoCloseable? = null
     private var accountRevealId: String? = null
     private var accountDisplayId: String? = null
+    private var responseDisplayId: String? = null
     private var accountChannel: MethodChannel? = null
     private val accountHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var accountExpiry: Runnable? = null
@@ -355,7 +363,19 @@ open class MainActivity : FlutterActivity() {
                         val id = VaultReviewScanRequest.parse(call.arguments)
                         if (id == null) result.error("invalid_argument", "Invalid wallet removal request.", null)
                         else presentRetirement(id) { outcome -> outcome.fold(
-                            { status -> result.success(mapOf("version" to 1, "id" to id, "status" to status.name.lowercase(java.util.Locale.ROOT))) },
+                            { status ->
+                                if (status == VaultRetirementOutcome.REMOVED) {
+                                    qrPresentation.revokeAll()
+                                    responseDisplayId = null
+                                    accountDisplayId = null
+                                    presentationIdentity = null
+                                    runCatching { presentationStore.clear() }.onFailure {
+                                        result.error("vault_storage", "Local account settings were not cleared.", null)
+                                        return@fold
+                                    }
+                                }
+                                result.success(mapOf("version" to 1, "id" to id, "status" to status.name.lowercase(java.util.Locale.ROOT)))
+                            },
                             { failure -> result.error("vault_${((failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE).name.lowercase(java.util.Locale.ROOT)}", "Wallet removal did not complete.", null) },
                         ) }
                     }
@@ -456,6 +476,7 @@ open class MainActivity : FlutterActivity() {
                         if (approval == null) result.error("invalid_argument", "Invalid review approval.", null)
                         else reviewScans.approve(approval) { completion ->
                             completion.fold({ display ->
+                                responseDisplayId = approval.id
                                 result.success(mapOf("version" to 1, "id" to approval.id, "display" to display))
                             }, { failure ->
                                 val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
@@ -471,6 +492,7 @@ open class MainActivity : FlutterActivity() {
                         if (approval == null) result.error("invalid_argument", "Invalid batch review approval.", null)
                         else reviewScans.approve(approval) { completion ->
                             completion.fold({ display ->
+                                responseDisplayId = approval.id
                                 result.success(mapOf("version" to 1, "id" to approval.id, "display" to display))
                             }, { failure ->
                                 val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
@@ -481,12 +503,19 @@ open class MainActivity : FlutterActivity() {
                     "cancelVaultReviewScan" -> {
                         val id = VaultReviewScanRequest.parse(call.arguments)
                         if (id == null) result.error("invalid_argument", "Invalid review cancellation.", null)
-                        else result.success(mapOf("version" to 1, "status" to if (reviewScans.cancel(id)) "revoked" else "absent"))
+                        else {
+                            qrPresentation.revoke(id)
+                            if (responseDisplayId == id) responseDisplayId = null
+                            result.success(mapOf("version" to 1, "status" to if (reviewScans.cancel(id)) "revoked" else "absent"))
+                        }
                     }
                     "acknowledgeVaultReviewScanHidden" -> {
                         val id = VaultReviewScanRequest.parse(call.arguments)
                         if (id == null) result.error("invalid_argument", "Invalid hidden acknowledgement.", null)
-                        else reviewScans.acknowledgeHidden(id) { cleanup ->
+                        else {
+                            qrPresentation.revoke(id)
+                            if (responseDisplayId == id) responseDisplayId = null
+                            reviewScans.acknowledgeHidden(id) { cleanup ->
                             if (cleanup.isFailure) {
                                 val code = (cleanup.exceptionOrNull() as? VaultFailure)?.code ?: VaultFailureCode.STORAGE
                                 finishScope(ScopeKind.REVIEW, id, false) {
@@ -505,6 +534,7 @@ open class MainActivity : FlutterActivity() {
                                     result.success(mapOf("version" to 1, "status" to if (cleanup.getOrThrow()) "closed" else "absent"))
                                 }
                             }
+                            }
                         }
                     }
                     "revealAccount" -> {
@@ -521,6 +551,7 @@ open class MainActivity : FlutterActivity() {
                         val id = AccountReveal.parse(call.arguments)
                         if (id == null) result.error("invalid_argument", "Invalid account cancellation.", null)
                         else if (accountDisplayId == id) {
+                            qrPresentation.revoke(id)
                             accountDisplayId = null
                             accountExpiry?.let(accountHandler::removeCallbacks)
                             accountExpiry = null
@@ -581,9 +612,17 @@ open class MainActivity : FlutterActivity() {
                                         custodyBusy -> result.error("vault_busy", "Recovery is unavailable now.", null)
                                         inventory.state != VaultInventoryState.EMPTY ->
                                             result.error("vault_not_empty", "Vault setup requires empty storage.", null)
+                                        runCatching {
+                                            presentationStore.clear()
+                                            presentationIdentity = null
+                                        }.isFailure -> result.error("vault_storage", "Local account settings could not be prepared.", null)
                                         else -> presentRecovery(launch.mode, launch.profile) { completion ->
                                             val value = RecoveryLaunch.completed(completion)
-                                            if (value != null) result.success(value)
+                                            if (value != null) {
+                                                val bound = runCatching { presentationStore.bindFresh(VaultNetwork.selected()) }.getOrNull()
+                                                presentationIdentity = bound
+                                                result.success(value)
+                                            }
                                             else {
                                                 val code = (completion.exceptionOrNull() as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
                                                 result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Recovery did not complete.", null)
@@ -597,6 +636,31 @@ open class MainActivity : FlutterActivity() {
                     "signerNetwork" -> {
                         if (call.arguments != null) result.error("invalid_argument", "Network inspection takes no arguments.", null)
                         else result.success(NativeBridge.signerNetwork())
+                    }
+                    "vaultPresentationRead" -> {
+                        if (!PresentationRequest.read(call.arguments)) result.error("invalid_argument", "Invalid presentation read.", null)
+                        else readPresentation(result)
+                    }
+                    "vaultPresentationWrite" -> {
+                        val name = PresentationRequest.write(call.arguments)
+                        if (name == null) result.error("invalid_argument", "Invalid account name.", null)
+                        else writePresentation(name, result)
+                    }
+                    "beginQrPresentation" -> {
+                        val request = PresentationRequest.beginQr(call.arguments)
+                        when {
+                            request == null -> result.error("invalid_argument", "Invalid QR presentation request.", null)
+                            !isForeground -> result.error("vault_inactive", "QR presentation is unavailable now.", null)
+                            !qrPresentation.begin(request.first, request.second) { id ->
+                                id == accountDisplayId || id == responseDisplayId
+                            } -> result.error("vault_unavailable", "QR presentation has no current native owner.", null)
+                            else -> result.success(mapOf("version" to 1, "id" to request.first, "status" to "active"))
+                        }
+                    }
+                    "endQrPresentation" -> {
+                        val id = PresentationRequest.endQr(call.arguments)
+                        if (id == null) result.error("invalid_argument", "Invalid QR presentation closure.", null)
+                        else result.success(mapOf("version" to 1, "id" to id, "status" to if (qrPresentation.end(id)) "ended" else "absent"))
                     }
                     "vaultInventory" -> {
                         if (call.arguments != null) result.error("invalid_argument", "Vault inventory takes no arguments.", null)
@@ -749,6 +813,7 @@ open class MainActivity : FlutterActivity() {
     private fun expireAccountDisplay(id: String, deadline: Long) {
         val expiry = Runnable {
             if (accountDisplayId == id) {
+                qrPresentation.revoke(id)
                 coverAccountDisplay()
                 accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "account", "id" to id))
             }
@@ -767,6 +832,7 @@ open class MainActivity : FlutterActivity() {
 
     override fun onPause() {
         isForeground = false
+        qrPresentation.revokeAll()
         retirementFlow?.cancel {}
         val ownedReview = reviewScans.hasOwner || reviewScans.hasCleanupFault || reviewPrivacyId != null || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || phraseOverlay != null || phraseStarting || phraseFault
         reviewScans.interrupt()
@@ -785,6 +851,7 @@ open class MainActivity : FlutterActivity() {
 
     override fun onStop() {
         isForeground = false
+        qrPresentation.revokeAll()
         retirementFlow?.cancel {}
         val ownedReview = reviewScans.hasOwner || reviewScans.hasCleanupFault || reviewPrivacyId != null || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || phraseOverlay != null || phraseStarting || phraseFault
         reviewScans.interrupt()
@@ -800,6 +867,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        qrPresentation.revokeAll()
         retirementFlow?.cancel {}
         accountExpiry?.let(accountHandler::removeCallbacks)
         accountExpiry = null
@@ -866,6 +934,49 @@ open class MainActivity : FlutterActivity() {
             NATIVE_UNAVAILABLE
         } finally {
             if (existing == null && !scope.committed) finishScope(scope, true)
+        }
+    }
+
+    private fun readPresentation(result: MethodChannel.Result) {
+        if (!isForeground || custodyFault) {
+            result.error("vault_inactive", "Account name is unavailable now.", null); return
+        }
+        val network = runCatching(VaultNetwork::selected).getOrNull()
+        if (network == null) { result.error("vault_native", "Account name is unavailable.", null); return }
+        probeExecutor.execute {
+            val outcome = runCatching {
+                if (inspectNativeInventory().state != VaultInventoryState.LOCKED) throw VaultPresentationStorageException()
+                val identity = presentationIdentity?.takeIf { it.network == network }
+                    ?: presentationStore.bootstrapExisting(network).also { presentationIdentity = it }
+                mapOf("version" to 1, "network" to if (network == VaultNetwork.MAINNET) 0 else 1,
+                    "accountName" to presentationStore.readName(identity))
+            }
+            runOnUiThread {
+                if (!isForeground) result.error("vault_inactive", "Account name read was interrupted.", null)
+                else outcome.fold(result::success) { result.error("vault_storage", "Account name could not be read.", null) }
+            }
+        }
+    }
+
+    private fun writePresentation(name: String, result: MethodChannel.Result) {
+        if (!isForeground || custodyFault) {
+            result.error("vault_inactive", "Account name is unavailable now.", null); return
+        }
+        val network = runCatching(VaultNetwork::selected).getOrNull()
+        if (network == null) { result.error("vault_native", "Account name is unavailable.", null); return }
+        probeExecutor.execute {
+            val outcome = runCatching {
+                if (inspectNativeInventory().state != VaultInventoryState.LOCKED) throw VaultPresentationStorageException()
+                val identity = presentationIdentity?.takeIf { it.network == network }
+                    ?: presentationStore.bootstrapExisting(network).also { presentationIdentity = it }
+                val stored = presentationStore.writeName(identity, name)
+                mapOf("version" to 1, "network" to if (network == VaultNetwork.MAINNET) 0 else 1,
+                    "accountName" to stored)
+            }
+            runOnUiThread {
+                if (!isForeground) result.error("vault_inactive", "Account name write was interrupted.", null)
+                else outcome.fold(result::success) { result.error("vault_storage", "Account name could not be saved.", null) }
+            }
         }
     }
 

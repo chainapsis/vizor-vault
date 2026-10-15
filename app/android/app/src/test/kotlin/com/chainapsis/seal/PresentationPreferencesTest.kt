@@ -1,0 +1,107 @@
+package com.chainapsis.seal
+
+import java.nio.file.Files
+import java.security.SecureRandom
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class PresentationPreferencesTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    @Test fun accountNameAcceptsBoundedVisibleNfcAndEmptyClear() {
+        assertEquals("Vault One", VaultAccountName.canonical("Vault One"))
+        assertEquals("", VaultAccountName.canonical(""))
+        assertNull(VaultAccountName.canonical(" padded "))
+        assertNull(VaultAccountName.canonical("line\nbreak"))
+        assertNull(VaultAccountName.canonical("left\u202Eright"))
+        assertNull(VaultAccountName.canonical("e\u0301"))
+        assertNull(VaultAccountName.canonical("a".repeat(129)))
+    }
+
+    @Test fun channelRequestsRequireExactKeysAndRuntimeTypes() {
+        val id = "a".repeat(64)
+        assertTrue(PresentationRequest.read(mapOf("version" to 1)))
+        assertFalse(PresentationRequest.read(mapOf("version" to true)))
+        assertFalse(PresentationRequest.read(mapOf("version" to 1, "extra" to 1)))
+        assertEquals("Local", PresentationRequest.write(mapOf("version" to 1, "name" to "Local")))
+        assertNull(PresentationRequest.write(mapOf("version" to 1, "name" to "Local", "approved" to true)))
+        assertEquals(id to true, PresentationRequest.beginQr(mapOf("version" to 1, "id" to id, "boostBrightness" to true)))
+        assertNull(PresentationRequest.beginQr(mapOf("version" to 1, "id" to id, "boostBrightness" to 1)))
+    }
+
+    @Test fun freshBindingMakesInterruptedOldAliasUnusable() {
+        val store = AndroidVaultPresentationStore(temporary.root.toPath().resolve("presentation"), seededRandom())
+        val first = store.bindFresh(VaultNetwork.TESTNET)
+        assertEquals("First", store.writeName(first, "First"))
+        val second = store.bindFresh(VaultNetwork.TESTNET)
+        assertNull(store.readName(second))
+        assertFails { store.readName(first) }
+    }
+
+    @Test fun adoptionPreservesAliasOnlyForSameGeneration() {
+        val store = AndroidVaultPresentationStore(temporary.root.toPath().resolve("presentation"), seededRandom())
+        val testnet = store.bindFresh(VaultNetwork.TESTNET)
+        store.writeName(testnet, "Ronin")
+        val mainnet = store.adopt(testnet, VaultNetwork.MAINNET)
+        assertEquals("Ronin", store.readName(mainnet))
+        assertFails { store.readName(testnet) }
+    }
+
+    @Test fun clearRemovesIdentityAndAlias() {
+        val root = temporary.root.toPath().resolve("presentation")
+        val store = AndroidVaultPresentationStore(root, seededRandom())
+        val identity = store.bindFresh(VaultNetwork.TESTNET)
+        store.writeName(identity, "Temporary")
+        store.clear()
+        assertNull(store.openExisting(VaultNetwork.TESTNET))
+        assertEquals(0, Files.list(root).use { it.count() })
+    }
+
+    @Test fun tamperedAliasFailsClosed() {
+        val root = temporary.root.toPath().resolve("presentation")
+        val store = AndroidVaultPresentationStore(root, seededRandom())
+        val identity = store.bindFresh(VaultNetwork.TESTNET)
+        store.writeName(identity, "Bound")
+        val alias = root.resolve("account-name.v1")
+        val bytes = Files.readAllBytes(alias).also { it[20] = (it[20].toInt() xor 1).toByte() }
+        Files.write(alias, bytes)
+        assertFails { store.readName(identity) }
+    }
+
+    @Test fun qrLeaseIsExactIdempotentAndStaleEndCannotRestoreReplacement() {
+        val effects = FakeEffects()
+        val controller = QrPresentationController(effects)
+        val first = "a".repeat(64)
+        val second = "b".repeat(64)
+        assertTrue(controller.begin(first, true) { it == first })
+        assertTrue(controller.begin(first, false) { it == first })
+        assertEquals(1, effects.begins)
+        assertFalse(controller.begin(second, true) { true })
+        assertFalse(controller.end(second))
+        assertEquals(0, effects.ends)
+        assertTrue(controller.end(first))
+        assertEquals(1, effects.ends)
+        assertTrue(controller.begin(second, false) { true })
+        assertFalse(controller.end(first))
+        assertEquals(1, effects.ends)
+        controller.revokeAll()
+        assertEquals(2, effects.ends)
+    }
+
+    private class FakeEffects : QrPresentationEffects {
+        var begins = 0
+        var ends = 0
+        override fun begin(boostBrightness: Boolean): QrPresentationEffects.Snapshot {
+            begins++
+            return QrPresentationEffects.Snapshot(false, -1f, if (boostBrightness) 1f else null)
+        }
+        override fun end(snapshot: QrPresentationEffects.Snapshot) { ends++ }
+    }
+
+    private fun seededRandom() = SecureRandom.getInstance("SHA1PRNG").apply { setSeed(byteArrayOf(1, 2, 3)) }
+    private fun assertFails(block: () -> Unit) {
+        try { block(); fail("Expected failure") } catch (_: VaultPresentationStorageException) {}
+    }
+}
