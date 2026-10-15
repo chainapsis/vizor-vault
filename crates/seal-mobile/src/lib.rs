@@ -10,6 +10,7 @@ mod adoption_api;
 mod display;
 mod native_api;
 mod phrase_api;
+mod spend_api;
 #[cfg(target_os = "android")]
 mod vault_android;
 mod vault_api;
@@ -30,6 +31,11 @@ pub use native_api::{
     seal_native_render_response, seal_native_status,
 };
 pub use phrase_api::{SealPhraseBeginResult, seal_phrase_reveal_begin, seal_vault_reveal_phrase};
+pub use spend_api::{
+    SealSpendBinding, SealSpendReviewResult, SealSpendScanResult, seal_spend_abort,
+    seal_spend_begin, seal_spend_camera_stopped, seal_spend_render_response, seal_spend_scan_begin,
+    seal_spend_scan_frame, seal_spend_status, seal_vault_spend_finish, seal_vault_spend_review,
+};
 pub use vault_api::{
     SealVaultScanResult, seal_vault_abort, seal_vault_begin_independent_batch_review_scan,
     seal_vault_begin_multiple_recipient_review_scan, seal_vault_begin_review_scan,
@@ -190,6 +196,14 @@ enum SessionState {
     Authorizing(native_api::AuthorizingSession),
     Signing(native_api::SigningSession),
     Responded(native_api::RespondedSession),
+    SpendScanning(spend_api::SpendScanningSession),
+    SpendAwaitingCameraStop(spend_api::SpendPreflightSession),
+    SpendAwaitingReview(spend_api::SpendPreflightSession),
+    SpendReviewAuthenticating(spend_api::SpendClaimSession),
+    SpendReviewing(Box<spend_api::SpendReviewSession>),
+    SpendAuthorizing(Box<spend_api::SpendAuthorizingSession>),
+    SpendSigning(spend_api::SpendSigningSession),
+    SpendResponded(spend_api::SpendRespondedSession),
 }
 
 #[derive(Default)]
@@ -623,6 +637,8 @@ impl SessionOwner {
             SessionState::Responded(pending) => {
                 now.saturating_duration_since(pending.opened_at) >= SESSION_TIMEOUT
             }
+            state if spend_api::is_spend_state(state) => spend_api::is_expired(state, now),
+            _ => false,
         }
     }
 
@@ -643,6 +659,8 @@ impl SessionOwner {
             SessionState::Authorizing(pending) => Some(pending.handle),
             SessionState::Signing(pending) => Some(pending.handle),
             SessionState::Responded(pending) => Some(pending.handle),
+            state if spend_api::is_spend_state(state) => spend_api::active_handle(state),
+            _ => None,
         }
     }
 }

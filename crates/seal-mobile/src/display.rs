@@ -6,7 +6,10 @@ use crate::{
     serialize_json,
 };
 use qrcode::{Color, EcLevel, QrCode};
-use seal_core::AccountContext;
+use seal_core::{
+    AccountContext,
+    spend_v2::{ReviewPoolV2, SignatureLocationV2},
+};
 use seal_protocol::{
     AccountCapabilities, Message, NetworkId, PROTOCOL_VERSION, PoolId, UrFragmentEncoder,
 };
@@ -220,6 +223,51 @@ pub(super) fn signing_response_display(
         frames: qr_frames(&message)?,
     };
     bounded_output(&display)
+}
+
+pub(super) fn spend_response_display(
+    bytes: &[u8],
+    binding: &crate::SealSpendBinding,
+    required: &[SignatureLocationV2],
+) -> Result<Vec<u8>, StableError> {
+    let message = Message::decode(bytes).map_err(|_| StableError::InvalidInput)?;
+    let Message::SigningResponse(response) = &message else {
+        return Err(StableError::InvalidInput);
+    };
+    let exact_signatures = response.signatures.len() == required.len()
+        && response
+            .signatures
+            .iter()
+            .zip(required)
+            .all(|(actual, expected)| {
+                let pool = match expected.pool {
+                    ReviewPoolV2::Orchard => PoolId::Orchard,
+                    ReviewPoolV2::Ironwood => PoolId::Ironwood,
+                    ReviewPoolV2::Transparent | ReviewPoolV2::Sapling => return false,
+                };
+                actual.pool == pool && actual.action_index == expected.action_index
+            });
+    if response.request_id.as_bytes() != &binding.request_id
+        || response.request_digest.as_bytes() != &binding.request_digest
+        || response.account_commitment.as_bytes() != &binding.account_commitment
+        || response.review_hash.as_bytes() != &binding.review_hash
+        || !exact_signatures
+        || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidInput)?).as_slice()
+            != bytes
+    {
+        return Err(StableError::InvalidInput);
+    }
+    bounded_output(&SigningResponseDisplay {
+        ok: true,
+        kind: "signingResponse",
+        protocol_version: PROTOCOL_VERSION,
+        request_id: hex::encode(response.request_id.0),
+        account_commitment: hex::encode(response.account_commitment.0),
+        request_digest: hex::encode(response.request_digest.0),
+        review_hash: hex::encode(response.review_hash.0),
+        effect_hash: hex::encode(binding.effect_hash),
+        frames: qr_frames(&message)?,
+    })
 }
 
 fn bounded_output(display: &impl Serialize) -> Result<Vec<u8>, StableError> {

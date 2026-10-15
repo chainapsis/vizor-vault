@@ -82,6 +82,54 @@ typedef struct SealNativeDisplayResult {
 SealNativeDisplayResult seal_native_render_response(SealNativeToken lease,
                                                    const uint8_t *input, size_t len);
 
+/* Schema-2 single-transaction path. Scanning is keyless. A complete kind-2
+ * message is structurally preflighted before the platform stops and hides the
+ * camera, acknowledges that transition, and performs fresh protected
+ * retrieval for the review. No account, seed, PCZT or blind hash crosses a
+ * Flutter channel. Scan, review/auth and response each have separate bounded
+ * lifetimes. */
+typedef struct SealSpendScanResult {
+  uint32_t status;
+  SealNativeToken handle;
+  uint32_t unique_fragments;
+  uint32_t expected_fragments;
+} SealSpendScanResult;
+
+typedef struct SealSpendBinding {
+  SealNativeToken handle;
+  uint8_t request_id[32];
+  uint8_t request_digest[32];
+  uint8_t account_commitment[32];
+  uint8_t review_hash[32];
+  uint8_t effect_hash[32];
+  uint8_t shielded_sighash[32];
+} SealSpendBinding;
+
+typedef struct SealSpendReviewResult {
+  uint32_t status;
+  SealSpendBinding binding;
+  SealMobileBuffer review_json;
+} SealSpendReviewResult;
+
+SealSpendScanResult seal_spend_scan_begin(void);
+SealSpendScanResult seal_spend_scan_frame(SealNativeToken handle,
+    const uint8_t *fragment, size_t len);
+/* Call only after the platform has stopped and hidden the camera. */
+uint32_t seal_spend_camera_stopped(SealNativeToken handle);
+/* Fresh authenticated 80-byte protected record. Success returns bounded,
+ * strict schema-2 JSON and its complete immutable native binding. */
+SealSpendReviewResult seal_vault_spend_review(SealNativeToken handle,
+    const uint8_t *payload, size_t len);
+/* Deliberate approval starts a consumed operation. Finish requires another
+ * fresh protected retrieval and returns only canonical wire-v1 response CBOR. */
+SealNativeLeaseResult seal_spend_begin(SealSpendBinding binding);
+SealNativeFinishResult seal_vault_spend_finish(SealNativeToken lease,
+    const uint8_t *payload, size_t len);
+SealNativeDisplayResult seal_spend_render_response(SealNativeToken lease,
+    const uint8_t *input, size_t len);
+uint32_t seal_spend_status(SealNativeToken lease);
+uint32_t seal_spend_abort(SealNativeToken lease);
+
 /* Native recovery UI only. Draft lifetime is 300 seconds from create/restore;
  * reset/background clears it. Words never cross a Flutter channel. */
 SealNativeFinishResult seal_vault_dictionary(void); /* 2048 public words + LF */
