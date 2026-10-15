@@ -1,0 +1,903 @@
+{
+  "account_index": 0,
+  "account_pairing": {
+    "bytes": 481,
+    "path": "account-pairing.cbor",
+    "sha256": "9fd398d0b6785a5a96c7f3581c021c7133518ce4b811bb19d2d523e28d3d68c2"
+  },
+  "admission": "test-only producer projection; no whole-operation approval, signer or wire profile",
+  "base_account_commitment": "31873efab8930b010a08b75ce55b89fd2052eb5f7356b1d5251bbd72a91d6e57",
+  "base_account_ufvk": "uviewtest1rs8rt4q5vqu4d83r5alqplw0rplhcd6gc7cqzreq4q77q0sus7ykdu9t6fkdtg5wpqdlmydgenpkgjn675x0v854mtstzpgg4anpxmmknlq3e8ukwu7rflrjqdgavrjxfgarc5phrecnklh3tyfvrc5quphtnve52wtq4zzsl0vywfjh27h4sasdhveuu",
+  "canonical_watch_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+  "child_mapping": "bounded local PCZT index only; protected Core must derive and remap immutable node identity before approval",
+  "fixture": "fanout",
+  "migration_count": 14,
+  "network": "testnet",
+  "node_count": 15,
+  "nodes": [
+    {
+      "admission": "single-node validation only; no dependent approval",
+      "compact": {
+        "bytes": 10175,
+        "path": "nodes/000/compact.pczt",
+        "sha256": "40f84049417aa0b0134caf9ea7169a65a950418d3c0dce106ef5b552d94b8869"
+      },
+      "local_pczt_index": 0,
+      "original": {
+        "bytes": 36500,
+        "path": "nodes/000/original.pczt",
+        "sha256": "f9ecfd769b800b8e75e69c41c66786dce4782b67f1ac8b899a45b382851fafce"
+      },
+      "producer_diagnostic": {
+        "deferred": false,
+        "expiry_height": 4181760,
+        "inputs": 1,
+        "outputs": 15,
+        "scheduled_height": 4134010,
+        "stage_index": 0,
+        "target_height": 4134011
+      },
+      "resolved": {
+        "bytes": 19899,
+        "path": "nodes/000/resolved.pczt",
+        "sha256": "20cc041a0f6ccc621fd839766504c153e3ef8ca068d9166b104a9b07bdd2adaf"
+      },
+      "role": "preparation",
+      "single_request": {
+        "bytes": 10284,
+        "path": "nodes/000/single-request.cbor",
+        "sha256": "85e1e432c5fb1b30634e05de72348bcb6530488a1c4409959d0ed7cd881fb2c0"
+      },
+      "single_review_diagnostic": {
+        "effect_hash": "3f0825084e5a40954297863a0c3bd00d610e4b0847448d58ee232d9dd7665a4f",
+        "fee_zat": 80000,
+        "ironwood_output_zat": 0,
+        "required_signatures": [
+          {
+            "action_index": 0,
+            "pool": "Orchard"
+          },
+          {
+            "action_index": 1,
+            "pool": "Orchard"
+          },
+          {
+            "action_index": 2,
+            "pool": "Orchard"
+          },
+          {
+            "action_index": 3,
+            "pool": "Orchard"
+          },
+          {
+            "action_index": 4,
+            "pool": "Orchard"
+          },
+          {
+            "action_index": 5,
+            "pool": "Orchard"
+          },
+          {
+            "action_index": 6,
+            "pool": "Orchard"
+          },
+          {
+            "action_index": 7,
+            "pool": "Orchard"
+          },
+          {
+            "action_index": 8,
+            "pool": "Orchard"
+          },
+          {
+            "action_index": 9,
+            "pool": "Orchard"
+          },
+          {
+            "action_index": 10,
+            "pool": "Orchard"
+          },
+          {
+            "action_index": 11,
+            "pool": "Orchard"
+          },
+          {
+            "action_index": 12,
+            "pool": "Orchard"
+          },
+          {
+            "action_index": 13,
+            "pool": "Orchard"
+          },
+          {
+            "action_index": 14,
+            "pool": "Orchard"
+          },
+          {
+            "action_index": 15,
+            "pool": "Orchard"
+          }
+        ],
+        "shielded_sighash": "3f0825084e5a40954297863a0c3bd00d610e4b0847448d58ee232d9dd7665a4f"
+      }
+    },
+    {
+      "admission": "single-node validation only; no dependent approval",
+      "compact": {
+        "bytes": 1871,
+        "path": "nodes/001/compact.pczt",
+        "sha256": "821f339d58128689e122c3e0ba2abd6c24ed449a4bffb67343b9265c6fea1354"
+      },
+      "local_pczt_index": 1,
+      "original": {
+        "bytes": 7053,
+        "path": "nodes/001/original.pczt",
+        "sha256": "919c85364123245c41d53c89595fb7dc8b242b9531c10d33a260efa07af7ae82"
+      },
+      "producer_diagnostic": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "part_index": 0,
+        "scheduled_height": 4134083,
+        "target_height": 4134011
+      },
+      "resolved": {
+        "bytes": 3805,
+        "path": "nodes/001/resolved.pczt",
+        "sha256": "8afa62f832df1e20f0a478bd8004ea1d8013e63872f342e483bc461a0d3f356b"
+      },
+      "role": "migration",
+      "single_request": {
+        "bytes": 1980,
+        "path": "nodes/001/single-request.cbor",
+        "sha256": "72a288b55b2f6b20f92803f8f95ecaf5b449c1efa6b09e5d8254ebb8f79b2acb"
+      },
+      "single_review_diagnostic": {
+        "effect_hash": "7d38234c6b6f8461bc216007e36ef5e25d94d298313eabac3db17b920ea61cac",
+        "fee_zat": 15000,
+        "ironwood_output_zat": 1000000,
+        "required_signatures": [
+          {
+            "action_index": 0,
+            "pool": "Orchard"
+          }
+        ],
+        "shielded_sighash": "7d38234c6b6f8461bc216007e36ef5e25d94d298313eabac3db17b920ea61cac"
+      }
+    },
+    {
+      "admission": "single-node validation only; no dependent approval",
+      "compact": {
+        "bytes": 1871,
+        "path": "nodes/002/compact.pczt",
+        "sha256": "ebc904a827465f494bc3454001880f3f110f3668e288e8c8fafca555095f2642"
+      },
+      "local_pczt_index": 2,
+      "original": {
+        "bytes": 7052,
+        "path": "nodes/002/original.pczt",
+        "sha256": "227ca83e6f9ffdf19f48c109d1e4c75998c7c2e138fbbf7c4b23d31474cf36be"
+      },
+      "producer_diagnostic": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "part_index": 1,
+        "scheduled_height": 4134261,
+        "target_height": 4134011
+      },
+      "resolved": {
+        "bytes": 3805,
+        "path": "nodes/002/resolved.pczt",
+        "sha256": "ea975c46c201d8361d06b2e4570ff1b7a4a2faffd446e0fb7b39c1f5224f4cad"
+      },
+      "role": "migration",
+      "single_request": {
+        "bytes": 1980,
+        "path": "nodes/002/single-request.cbor",
+        "sha256": "18d68426d9d63bd2c26e064c36ec4fd987b0a58c3a620668116002da835141b8"
+      },
+      "single_review_diagnostic": {
+        "effect_hash": "b02b64e43cb5e626569834e4fcf8a122abbfab16ed94f8fd4e4a12f20fc88741",
+        "fee_zat": 15000,
+        "ironwood_output_zat": 1000000,
+        "required_signatures": [
+          {
+            "action_index": 1,
+            "pool": "Orchard"
+          }
+        ],
+        "shielded_sighash": "b02b64e43cb5e626569834e4fcf8a122abbfab16ed94f8fd4e4a12f20fc88741"
+      }
+    },
+    {
+      "admission": "single-node validation only; no dependent approval",
+      "compact": {
+        "bytes": 1871,
+        "path": "nodes/003/compact.pczt",
+        "sha256": "5758d655981646957f2f82ddbfb5ef6680dab2b059b15917999b144e741b733c"
+      },
+      "local_pczt_index": 3,
+      "original": {
+        "bytes": 7053,
+        "path": "nodes/003/original.pczt",
+        "sha256": "2bee8f1fa56802cbd56cbc81cd9978d0a0cb045b16bb411937f26e470dbaea09"
+      },
+      "producer_diagnostic": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "part_index": 2,
+        "scheduled_height": 4134166,
+        "target_height": 4134011
+      },
+      "resolved": {
+        "bytes": 3805,
+        "path": "nodes/003/resolved.pczt",
+        "sha256": "6f418c5d7b2708dfb85ae70b0d285883090505a5abcbdebc124a3ac17a2e7281"
+      },
+      "role": "migration",
+      "single_request": {
+        "bytes": 1980,
+        "path": "nodes/003/single-request.cbor",
+        "sha256": "d9fc999dc72417f7851b24473d46cbc3f893962582171781113c63b51f46f670"
+      },
+      "single_review_diagnostic": {
+        "effect_hash": "6f151ae6284a30b15c4e5ad523fe214c9a5e5eba5179b995f7ebf774f6f4db64",
+        "fee_zat": 15000,
+        "ironwood_output_zat": 1000000,
+        "required_signatures": [
+          {
+            "action_index": 1,
+            "pool": "Orchard"
+          }
+        ],
+        "shielded_sighash": "6f151ae6284a30b15c4e5ad523fe214c9a5e5eba5179b995f7ebf774f6f4db64"
+      }
+    },
+    {
+      "admission": "single-node validation only; no dependent approval",
+      "compact": {
+        "bytes": 1871,
+        "path": "nodes/004/compact.pczt",
+        "sha256": "c23b868e4a0c4f34e36eae65d1dfca65b9b03723f228f9549c48cc49715e7584"
+      },
+      "local_pczt_index": 4,
+      "original": {
+        "bytes": 7053,
+        "path": "nodes/004/original.pczt",
+        "sha256": "64ab3bf150b4be894a69f5cc95bff95b4f2bdef6189893a9b1476a370c9a995e"
+      },
+      "producer_diagnostic": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "part_index": 3,
+        "scheduled_height": 4134319,
+        "target_height": 4134011
+      },
+      "resolved": {
+        "bytes": 3805,
+        "path": "nodes/004/resolved.pczt",
+        "sha256": "e0958e7ae6de5c349d4baa6d1afbe972285157893587a9f2756f32c2b7f5739b"
+      },
+      "role": "migration",
+      "single_request": {
+        "bytes": 1980,
+        "path": "nodes/004/single-request.cbor",
+        "sha256": "4437ee7d9a9551978d8b712d3d8a68e9ba4c31e373432713abf403d5371d5cbc"
+      },
+      "single_review_diagnostic": {
+        "effect_hash": "83ff2193334a3a7f728b7b13c9f2c2493563dec92cf766d80a0839598a0095e5",
+        "fee_zat": 15000,
+        "ironwood_output_zat": 1000000,
+        "required_signatures": [
+          {
+            "action_index": 1,
+            "pool": "Orchard"
+          }
+        ],
+        "shielded_sighash": "83ff2193334a3a7f728b7b13c9f2c2493563dec92cf766d80a0839598a0095e5"
+      }
+    },
+    {
+      "admission": "single-node validation only; no dependent approval",
+      "compact": {
+        "bytes": 1871,
+        "path": "nodes/005/compact.pczt",
+        "sha256": "f47fcc1d953bb03d09844330fb45a32622b24dc51a4d556981d1ed1e531c365e"
+      },
+      "local_pczt_index": 5,
+      "original": {
+        "bytes": 7053,
+        "path": "nodes/005/original.pczt",
+        "sha256": "3659009f36c96364a0c62831be8dd1bf3f9c8a0b19de376d7577e4e61433a381"
+      },
+      "producer_diagnostic": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "part_index": 4,
+        "scheduled_height": 4134165,
+        "target_height": 4134011
+      },
+      "resolved": {
+        "bytes": 3805,
+        "path": "nodes/005/resolved.pczt",
+        "sha256": "42d02b50082e770ff0d4a74ee5ecc730acad21264f986e62ae8e36733b19eb8b"
+      },
+      "role": "migration",
+      "single_request": {
+        "bytes": 1980,
+        "path": "nodes/005/single-request.cbor",
+        "sha256": "d356d6258f268893238a1f7d64cec460cc51a3a7ffbd941ba2dade66d011b96d"
+      },
+      "single_review_diagnostic": {
+        "effect_hash": "0c4632a083f4b1c78203d7e393038db2a6536498003dd604ce77acd965edd5e4",
+        "fee_zat": 15000,
+        "ironwood_output_zat": 1000000,
+        "required_signatures": [
+          {
+            "action_index": 1,
+            "pool": "Orchard"
+          }
+        ],
+        "shielded_sighash": "0c4632a083f4b1c78203d7e393038db2a6536498003dd604ce77acd965edd5e4"
+      }
+    },
+    {
+      "admission": "single-node validation only; no dependent approval",
+      "compact": {
+        "bytes": 1871,
+        "path": "nodes/006/compact.pczt",
+        "sha256": "aa3b41c058ce5559360cb7e3d941d84e3d7802d538cdce1f2242d6f3dc20422a"
+      },
+      "local_pczt_index": 6,
+      "original": {
+        "bytes": 7053,
+        "path": "nodes/006/original.pczt",
+        "sha256": "f650940b338a0adb44619f20528e295b32414745a7ee2f542c033f63dd00d9c8"
+      },
+      "producer_diagnostic": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "part_index": 5,
+        "scheduled_height": 4134374,
+        "target_height": 4134011
+      },
+      "resolved": {
+        "bytes": 3805,
+        "path": "nodes/006/resolved.pczt",
+        "sha256": "62dff5dad276c92f18f8e72a4d7340eee55bf3e4cfb586d7e835c132e7723cf0"
+      },
+      "role": "migration",
+      "single_request": {
+        "bytes": 1980,
+        "path": "nodes/006/single-request.cbor",
+        "sha256": "37efee8824a4f114e4238ca5655d6a7bfb5fd51e0c7321e3bee497b482555b88"
+      },
+      "single_review_diagnostic": {
+        "effect_hash": "3113e288415596503f085553317b9ca3a8bf36c60fe527c63138191e343c9565",
+        "fee_zat": 15000,
+        "ironwood_output_zat": 1000000,
+        "required_signatures": [
+          {
+            "action_index": 1,
+            "pool": "Orchard"
+          }
+        ],
+        "shielded_sighash": "3113e288415596503f085553317b9ca3a8bf36c60fe527c63138191e343c9565"
+      }
+    },
+    {
+      "admission": "single-node validation only; no dependent approval",
+      "compact": {
+        "bytes": 1871,
+        "path": "nodes/007/compact.pczt",
+        "sha256": "9c3def0dd7e9f81c3755350d6cd261ef7e80f2ae8f0bae7717ba7db71256e763"
+      },
+      "local_pczt_index": 7,
+      "original": {
+        "bytes": 7052,
+        "path": "nodes/007/original.pczt",
+        "sha256": "67abd436da13ceed22e24338a73f623dd32570adecdd692ba54f570f623924c8"
+      },
+      "producer_diagnostic": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "part_index": 6,
+        "scheduled_height": 4134177,
+        "target_height": 4134011
+      },
+      "resolved": {
+        "bytes": 3805,
+        "path": "nodes/007/resolved.pczt",
+        "sha256": "7d5905c0efa9fc2262e291e15b5e92630c3b9ef70b4b531c25b5f9d91493c643"
+      },
+      "role": "migration",
+      "single_request": {
+        "bytes": 1980,
+        "path": "nodes/007/single-request.cbor",
+        "sha256": "06b0d6c6944003ff007224b883341bb252b15158d9d5710a2e32b0ceb1d8bc10"
+      },
+      "single_review_diagnostic": {
+        "effect_hash": "2efe48e7974f46fa4bb0b33861c580bf3e4df68b40d6edcac2e366f5e47cee1e",
+        "fee_zat": 15000,
+        "ironwood_output_zat": 1000000,
+        "required_signatures": [
+          {
+            "action_index": 1,
+            "pool": "Orchard"
+          }
+        ],
+        "shielded_sighash": "2efe48e7974f46fa4bb0b33861c580bf3e4df68b40d6edcac2e366f5e47cee1e"
+      }
+    },
+    {
+      "admission": "single-node validation only; no dependent approval",
+      "compact": {
+        "bytes": 1871,
+        "path": "nodes/008/compact.pczt",
+        "sha256": "76538d39824c05520bb06cbefe1714919079b782131b4ea2dc8cf27daabb0c5f"
+      },
+      "local_pczt_index": 8,
+      "original": {
+        "bytes": 7053,
+        "path": "nodes/008/original.pczt",
+        "sha256": "bc451ee519d4f572b17522e115641c8e08b6894896b2ab8841eb68be973bdcf6"
+      },
+      "producer_diagnostic": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "part_index": 7,
+        "scheduled_height": 4134290,
+        "target_height": 4134011
+      },
+      "resolved": {
+        "bytes": 3805,
+        "path": "nodes/008/resolved.pczt",
+        "sha256": "620ed5c759c48297cc602b8b5faef5165658b50e92792e958501337823594098"
+      },
+      "role": "migration",
+      "single_request": {
+        "bytes": 1980,
+        "path": "nodes/008/single-request.cbor",
+        "sha256": "0e517d2d11dbead91586c70de39be343bbe4264e112eb44daaf7eda203a6c80f"
+      },
+      "single_review_diagnostic": {
+        "effect_hash": "19fa966a82cbf84003d2dfecd87a7257bf1a373b8e62423c0eba99cb45b66be4",
+        "fee_zat": 15000,
+        "ironwood_output_zat": 1000000,
+        "required_signatures": [
+          {
+            "action_index": 0,
+            "pool": "Orchard"
+          }
+        ],
+        "shielded_sighash": "19fa966a82cbf84003d2dfecd87a7257bf1a373b8e62423c0eba99cb45b66be4"
+      }
+    },
+    {
+      "admission": "single-node validation only; no dependent approval",
+      "compact": {
+        "bytes": 1871,
+        "path": "nodes/009/compact.pczt",
+        "sha256": "1b14d185bce568fec3552b87ec27e63810ae03807a34380f8b58982cad1c5fa7"
+      },
+      "local_pczt_index": 9,
+      "original": {
+        "bytes": 7053,
+        "path": "nodes/009/original.pczt",
+        "sha256": "0da987c30f4047e00d7b4e5dc794e6f7b1b30f24bdc9f3cc8bb1373274a92705"
+      },
+      "producer_diagnostic": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "part_index": 8,
+        "scheduled_height": 4134350,
+        "target_height": 4134011
+      },
+      "resolved": {
+        "bytes": 3805,
+        "path": "nodes/009/resolved.pczt",
+        "sha256": "d6fc97d839697ffedd3b60c71e26631a317c0090afe203cd1855a1eb5d460c08"
+      },
+      "role": "migration",
+      "single_request": {
+        "bytes": 1980,
+        "path": "nodes/009/single-request.cbor",
+        "sha256": "56746c2c413da3542c46d69458eaabf6337c82a611c8f8858ec4fcd02386dd06"
+      },
+      "single_review_diagnostic": {
+        "effect_hash": "7ac2a1c050b7cb2b20e816cc8b9df0b115bb355d1e053dca58d4713a4638fe35",
+        "fee_zat": 15000,
+        "ironwood_output_zat": 1000000,
+        "required_signatures": [
+          {
+            "action_index": 1,
+            "pool": "Orchard"
+          }
+        ],
+        "shielded_sighash": "7ac2a1c050b7cb2b20e816cc8b9df0b115bb355d1e053dca58d4713a4638fe35"
+      }
+    },
+    {
+      "admission": "single-node validation only; no dependent approval",
+      "compact": {
+        "bytes": 1871,
+        "path": "nodes/010/compact.pczt",
+        "sha256": "aae5b1689fcf172ee42afb79229d85e6ab5e1c61ffb84ba8de67adf2822877ea"
+      },
+      "local_pczt_index": 10,
+      "original": {
+        "bytes": 7053,
+        "path": "nodes/010/original.pczt",
+        "sha256": "3861168cad5253332f587b0bab6239fd3c9bd91b2967d0d8ec16e88266e0c9c0"
+      },
+      "producer_diagnostic": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "part_index": 9,
+        "scheduled_height": 4134226,
+        "target_height": 4134011
+      },
+      "resolved": {
+        "bytes": 3805,
+        "path": "nodes/010/resolved.pczt",
+        "sha256": "f9ede94f948e50971f35affaa3f3fefde52bfb6c89cc422c1901b42b786757ed"
+      },
+      "role": "migration",
+      "single_request": {
+        "bytes": 1980,
+        "path": "nodes/010/single-request.cbor",
+        "sha256": "12dff599fa2ceb12bb56fceb621a63d7757174c6477abcf4c443c2046ca5c253"
+      },
+      "single_review_diagnostic": {
+        "effect_hash": "2025b39b5863f4518bc9e273f42a9824dd8038f8fe272d1d187672eb9c1d609b",
+        "fee_zat": 15000,
+        "ironwood_output_zat": 1000000,
+        "required_signatures": [
+          {
+            "action_index": 0,
+            "pool": "Orchard"
+          }
+        ],
+        "shielded_sighash": "2025b39b5863f4518bc9e273f42a9824dd8038f8fe272d1d187672eb9c1d609b"
+      }
+    },
+    {
+      "admission": "single-node validation only; no dependent approval",
+      "compact": {
+        "bytes": 1871,
+        "path": "nodes/011/compact.pczt",
+        "sha256": "fa279ad679b3bc58adef08f8427b2bf036d12439e6e65d819b1d2965927d29d1"
+      },
+      "local_pczt_index": 11,
+      "original": {
+        "bytes": 7053,
+        "path": "nodes/011/original.pczt",
+        "sha256": "7607aa8a7cb922559239c9bd740693b99599cb9622ffa11b229d5f037c223db5"
+      },
+      "producer_diagnostic": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "part_index": 10,
+        "scheduled_height": 4134032,
+        "target_height": 4134011
+      },
+      "resolved": {
+        "bytes": 3805,
+        "path": "nodes/011/resolved.pczt",
+        "sha256": "adb968d16b24cf663d5a70730930502b6075f7af3968c202b5a2759a6cc42aeb"
+      },
+      "role": "migration",
+      "single_request": {
+        "bytes": 1980,
+        "path": "nodes/011/single-request.cbor",
+        "sha256": "720cbd9b0c9d24420a07152d37ec7f83a7b274dbea2e99aeed957ea33d4cdef6"
+      },
+      "single_review_diagnostic": {
+        "effect_hash": "29ee6b27f002436f90d0fff52f9b218c5e511f37eb2729ae1cba5b105f12bc48",
+        "fee_zat": 15000,
+        "ironwood_output_zat": 1000000,
+        "required_signatures": [
+          {
+            "action_index": 0,
+            "pool": "Orchard"
+          }
+        ],
+        "shielded_sighash": "29ee6b27f002436f90d0fff52f9b218c5e511f37eb2729ae1cba5b105f12bc48"
+      }
+    },
+    {
+      "admission": "single-node validation only; no dependent approval",
+      "compact": {
+        "bytes": 1871,
+        "path": "nodes/012/compact.pczt",
+        "sha256": "ec4ab4832cdb4b12dff2c40fceec25f474da1dc5f09bf70d77eb5a861be8788b"
+      },
+      "local_pczt_index": 12,
+      "original": {
+        "bytes": 7053,
+        "path": "nodes/012/original.pczt",
+        "sha256": "116575e13f12be2a2a82dabd3e8f5c0e34f9930092470d42ea5dd93340b88c37"
+      },
+      "producer_diagnostic": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "part_index": 11,
+        "scheduled_height": 4134142,
+        "target_height": 4134011
+      },
+      "resolved": {
+        "bytes": 3805,
+        "path": "nodes/012/resolved.pczt",
+        "sha256": "c92dedc85e8f1a6eea43c56ff8941ac5db55084700dc50033e407b92278ca26a"
+      },
+      "role": "migration",
+      "single_request": {
+        "bytes": 1980,
+        "path": "nodes/012/single-request.cbor",
+        "sha256": "df2c41b689832424691776eb40f9a20ef6ac4f465dec2db7625982661aad87cb"
+      },
+      "single_review_diagnostic": {
+        "effect_hash": "bebbff669d64d096249c6fcbac7e544edc8cfc9213ba7aa7d14be27102e0d63f",
+        "fee_zat": 15000,
+        "ironwood_output_zat": 1000000,
+        "required_signatures": [
+          {
+            "action_index": 0,
+            "pool": "Orchard"
+          }
+        ],
+        "shielded_sighash": "bebbff669d64d096249c6fcbac7e544edc8cfc9213ba7aa7d14be27102e0d63f"
+      }
+    },
+    {
+      "admission": "single-node validation only; no dependent approval",
+      "compact": {
+        "bytes": 1871,
+        "path": "nodes/013/compact.pczt",
+        "sha256": "d28491aaa7a1812e2061c819c1e1c7575be459fb63fc7739667edfd0f57c3f67"
+      },
+      "local_pczt_index": 13,
+      "original": {
+        "bytes": 7053,
+        "path": "nodes/013/original.pczt",
+        "sha256": "158de559248c248f9752509c244067fa69c2fbf2f798c57fb7e52f7efc3d8097"
+      },
+      "producer_diagnostic": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "part_index": 12,
+        "scheduled_height": 4134196,
+        "target_height": 4134011
+      },
+      "resolved": {
+        "bytes": 3805,
+        "path": "nodes/013/resolved.pczt",
+        "sha256": "ff75e099a4d4e51057d8be8ab267ece2fe4d234122995aaeb348a4dad1e0a47b"
+      },
+      "role": "migration",
+      "single_request": {
+        "bytes": 1980,
+        "path": "nodes/013/single-request.cbor",
+        "sha256": "f562e674fa59b077574510c6c3e4ca18b7914b9afb823e5817b6c684081b0945"
+      },
+      "single_review_diagnostic": {
+        "effect_hash": "3b1abf2ef54b7d22cb16f004e419f87f2e76a545fa568c6c414f36a6b988e0b0",
+        "fee_zat": 15000,
+        "ironwood_output_zat": 1000000,
+        "required_signatures": [
+          {
+            "action_index": 1,
+            "pool": "Orchard"
+          }
+        ],
+        "shielded_sighash": "3b1abf2ef54b7d22cb16f004e419f87f2e76a545fa568c6c414f36a6b988e0b0"
+      }
+    },
+    {
+      "admission": "single-node validation only; no dependent approval",
+      "compact": {
+        "bytes": 1871,
+        "path": "nodes/014/compact.pczt",
+        "sha256": "54573cbdb3145492b7108dda1540f667d9bb2e11bc98693ec57ead0daabc758b"
+      },
+      "local_pczt_index": 14,
+      "original": {
+        "bytes": 7053,
+        "path": "nodes/014/original.pczt",
+        "sha256": "c3ba465ba7e795bca41249329d58812a5bfacdc8828027baec3ef3b22264579a"
+      },
+      "producer_diagnostic": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "part_index": 13,
+        "scheduled_height": 4134272,
+        "target_height": 4134011
+      },
+      "resolved": {
+        "bytes": 3805,
+        "path": "nodes/014/resolved.pczt",
+        "sha256": "73316314a5ea8ca9c02febd47c72c95c0e6fcb32050cbf8832f4acff31b81d88"
+      },
+      "role": "migration",
+      "single_request": {
+        "bytes": 1980,
+        "path": "nodes/014/single-request.cbor",
+        "sha256": "bf129beb50fb99c2da0ddb2b19bc23284ee0a25663a61eaa4d990ac454397816"
+      },
+      "single_review_diagnostic": {
+        "effect_hash": "3c180327994b5a1fae6b4409d3a1014937887604370999bc428a9e8ecd4d0128",
+        "fee_zat": 15000,
+        "ironwood_output_zat": 1000000,
+        "required_signatures": [
+          {
+            "action_index": 0,
+            "pool": "Orchard"
+          }
+        ],
+        "shielded_sighash": "3c180327994b5a1fae6b4409d3a1014937887604370999bc428a9e8ecd4d0128"
+      }
+    }
+  ],
+  "preparation_count": 1,
+  "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+  "public_seed_kind": "raw SDK test seed, not BIP39 entropy",
+  "schedule": {
+    "entries": [
+      {
+        "block_offset": 22,
+        "local_child_pczt_index": 11,
+        "part_index": 10,
+        "value_zat": 1000000
+      },
+      {
+        "block_offset": 73,
+        "local_child_pczt_index": 1,
+        "part_index": 0,
+        "value_zat": 1000000
+      },
+      {
+        "block_offset": 132,
+        "local_child_pczt_index": 12,
+        "part_index": 11,
+        "value_zat": 1000000
+      },
+      {
+        "block_offset": 155,
+        "local_child_pczt_index": 5,
+        "part_index": 4,
+        "value_zat": 1000000
+      },
+      {
+        "block_offset": 156,
+        "local_child_pczt_index": 3,
+        "part_index": 2,
+        "value_zat": 1000000
+      },
+      {
+        "block_offset": 167,
+        "local_child_pczt_index": 7,
+        "part_index": 6,
+        "value_zat": 1000000
+      },
+      {
+        "block_offset": 186,
+        "local_child_pczt_index": 13,
+        "part_index": 12,
+        "value_zat": 1000000
+      },
+      {
+        "block_offset": 216,
+        "local_child_pczt_index": 10,
+        "part_index": 9,
+        "value_zat": 1000000
+      },
+      {
+        "block_offset": 251,
+        "local_child_pczt_index": 2,
+        "part_index": 1,
+        "value_zat": 1000000
+      },
+      {
+        "block_offset": 262,
+        "local_child_pczt_index": 14,
+        "part_index": 13,
+        "value_zat": 1000000
+      },
+      {
+        "block_offset": 280,
+        "local_child_pczt_index": 8,
+        "part_index": 7,
+        "value_zat": 1000000
+      },
+      {
+        "block_offset": 309,
+        "local_child_pczt_index": 4,
+        "part_index": 3,
+        "value_zat": 1000000
+      },
+      {
+        "block_offset": 340,
+        "local_child_pczt_index": 9,
+        "part_index": 8,
+        "value_zat": 1000000
+      },
+      {
+        "block_offset": 364,
+        "local_child_pczt_index": 6,
+        "part_index": 5,
+        "value_zat": 1000000
+      }
+    ],
+    "schedule_origin_height": 4134010
+  },
+  "schedule_source": "exact get_orchard_migration_private_plan_for_targets scheduled_transfers array, frozen once",
+  "schema": "vizor.producer-approved-schedule.fixture.v1",
+  "source": {
+    "commit": "633ef3ff95afba720c87651ae0614a4f763ab016",
+    "files": [
+      {
+        "bytes": 11887,
+        "path": "rust/Cargo.toml",
+        "sha256": "b396d4733bf64ea2e02ac8c50eea8f11a2ad97c549d440fa3f8e54b10e5e9c0a"
+      },
+      {
+        "bytes": 227662,
+        "path": "rust/Cargo.lock",
+        "sha256": "80ce2e9f93fbc0cf96a5e3b99def92007fa3528abab68b1ebd5e16c840f563ff"
+      },
+      {
+        "bytes": 205966,
+        "path": "rust/vendor/seal/PROVENANCE.json",
+        "sha256": "2bcef0d9be417f5e5c143d5143466559fd699fc257d155fcb9e145374ded4069"
+      },
+      {
+        "bytes": 289607,
+        "path": "rust/src/wallet/sync/send.rs",
+        "sha256": "076bbce6afd7d64a6711b5a462808087b364de0316bc5de886df9fb4ceac324d"
+      },
+      {
+        "bytes": 303900,
+        "path": "rust/src/wallet/sync/migration.rs",
+        "sha256": "73a181181a69d11dc224f8e19592527a65d83eb353651d54506e74c366cd8a9b"
+      },
+      {
+        "bytes": 8642,
+        "path": "rust/src/wallet/sync/migration/schedule.rs",
+        "sha256": "f0c9431f5660cf5b328c81e648fb669e51d08f9c4da00876c0bbf27cabdff6ea"
+      },
+      {
+        "bytes": 56910,
+        "path": "rust/src/wallet/sync/send/ironwood_migration.rs",
+        "sha256": "9192df603325f7f1f5b81e4ad0e98706ad27bde96d899bddfa84932ffb176a33"
+      },
+      {
+        "bytes": 36383,
+        "path": "rust/src/wallet/sync/send/ironwood_migration/plan_child.rs",
+        "sha256": "1307023b95c3ac1f0012e9c266ae168d28b6b57cd45d0afb00da1dd9a7f0e794"
+      },
+      {
+        "bytes": 26124,
+        "path": "rust/src/wallet/sync/send/ironwood_migration/denomination_split.rs",
+        "sha256": "3991295d415529b70a81b376eb03d2e7770cf00ec73818dd9b2d9d7d77f726a9"
+      },
+      {
+        "bytes": 33888,
+        "path": "rust/src/wallet/sync/send/ironwood_migration/keystone_requests.rs",
+        "sha256": "82911bba04a9168692ad5cf8d29fa26f79dab51baebb3e17dd40444280361fed"
+      },
+      {
+        "bytes": 8940,
+        "path": "rust/src/wallet/sync/send/producer_vectors.rs",
+        "sha256": "e1aca3024b56be3bbbeedbe2ce4417154cd5c4e6fd26e25bb786ba4d9d72a3db"
+      },
+      {
+        "bytes": 15146,
+        "path": "rust/src/wallet/sync/send/producer_vectors/scheduled_projection.rs",
+        "sha256": "f9b5e5e6bedf1bd4f2403b3a4ad71d86cf5ba9e215a9b4a83e734641c6fbcb4c"
+      }
+    ],
+    "repository": "chainapsis/vizor-wallet-offline-companion",
+    "working_tree_clean": true
+  },
+  "synthetic_only": true
+}

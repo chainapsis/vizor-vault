@@ -1,0 +1,104 @@
+{
+  "fixtures": [
+    {
+      "fixture": "direct-canonical",
+      "manifest": {
+        "bytes": 5948,
+        "path": "manifest.json",
+        "sha256": "4187f1ed055aa87257bece428ef4ac5982c3cbf9e1f3cb65899e83318aab2730"
+      }
+    },
+    {
+      "fixture": "consolidation",
+      "manifest": {
+        "bytes": 10486,
+        "path": "manifest.json",
+        "sha256": "ff9ff004e930644561b3053ae10110c39852a181a8390160ffcf1a4dd014fda4"
+      }
+    },
+    {
+      "fixture": "fanout",
+      "manifest": {
+        "bytes": 29968,
+        "path": "manifest.json",
+        "sha256": "6a06233bab0fa64ae482523971d6af96a9d6a771db54e000e5e7923d4fbedbeb"
+      }
+    },
+    {
+      "fixture": "multi-stage",
+      "manifest": {
+        "bytes": 108711,
+        "path": "manifest.json",
+        "sha256": "789bded362748e5750c6fc4eaa97220e011e9c3a91e973da5b5becae00ef50a7"
+      }
+    }
+  ],
+  "schema": "vizor.producer-approved-schedule.index.v1",
+  "source": {
+    "commit": "633ef3ff95afba720c87651ae0614a4f763ab016",
+    "files": [
+      {
+        "bytes": 11887,
+        "path": "rust/Cargo.toml",
+        "sha256": "b396d4733bf64ea2e02ac8c50eea8f11a2ad97c549d440fa3f8e54b10e5e9c0a"
+      },
+      {
+        "bytes": 227662,
+        "path": "rust/Cargo.lock",
+        "sha256": "80ce2e9f93fbc0cf96a5e3b99def92007fa3528abab68b1ebd5e16c840f563ff"
+      },
+      {
+        "bytes": 205966,
+        "path": "rust/vendor/seal/PROVENANCE.json",
+        "sha256": "2bcef0d9be417f5e5c143d5143466559fd699fc257d155fcb9e145374ded4069"
+      },
+      {
+        "bytes": 289607,
+        "path": "rust/src/wallet/sync/send.rs",
+        "sha256": "076bbce6afd7d64a6711b5a462808087b364de0316bc5de886df9fb4ceac324d"
+      },
+      {
+        "bytes": 303900,
+        "path": "rust/src/wallet/sync/migration.rs",
+        "sha256": "73a181181a69d11dc224f8e19592527a65d83eb353651d54506e74c366cd8a9b"
+      },
+      {
+        "bytes": 8642,
+        "path": "rust/src/wallet/sync/migration/schedule.rs",
+        "sha256": "f0c9431f5660cf5b328c81e648fb669e51d08f9c4da00876c0bbf27cabdff6ea"
+      },
+      {
+        "bytes": 56910,
+        "path": "rust/src/wallet/sync/send/ironwood_migration.rs",
+        "sha256": "9192df603325f7f1f5b81e4ad0e98706ad27bde96d899bddfa84932ffb176a33"
+      },
+      {
+        "bytes": 36383,
+        "path": "rust/src/wallet/sync/send/ironwood_migration/plan_child.rs",
+        "sha256": "1307023b95c3ac1f0012e9c266ae168d28b6b57cd45d0afb00da1dd9a7f0e794"
+      },
+      {
+        "bytes": 26124,
+        "path": "rust/src/wallet/sync/send/ironwood_migration/denomination_split.rs",
+        "sha256": "3991295d415529b70a81b376eb03d2e7770cf00ec73818dd9b2d9d7d77f726a9"
+      },
+      {
+        "bytes": 33888,
+        "path": "rust/src/wallet/sync/send/ironwood_migration/keystone_requests.rs",
+        "sha256": "82911bba04a9168692ad5cf8d29fa26f79dab51baebb3e17dd40444280361fed"
+      },
+      {
+        "bytes": 8940,
+        "path": "rust/src/wallet/sync/send/producer_vectors.rs",
+        "sha256": "e1aca3024b56be3bbbeedbe2ce4417154cd5c4e6fd26e25bb786ba4d9d72a3db"
+      },
+      {
+        "bytes": 15146,
+        "path": "rust/src/wallet/sync/send/producer_vectors/scheduled_projection.rs",
+        "sha256": "f9b5e5e6bedf1bd4f2403b3a4ad71d86cf5ba9e215a9b4a83e734641c6fbcb4c"
+      }
+    ],
+    "repository": "chainapsis/vizor-wallet-offline-companion",
+    "working_tree_clean": true
+  }
+}
