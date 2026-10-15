@@ -102,6 +102,7 @@ class SpendReviewBody extends StatelessWidget {
                   ),
                   Text(_poolLabel(output.pool)),
                   ExpansionTile(
+                    internalAddSemanticForOnTap: true,
                     tilePadding: EdgeInsets.zero,
                     title: const Text('Full address'),
                     children: [

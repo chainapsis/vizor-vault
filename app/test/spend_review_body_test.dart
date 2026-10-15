@@ -195,6 +195,7 @@ void main() {
             action.getSemanticsData().hasAction(ui.SemanticsAction.tap),
             isTrue,
           );
+          expect(action.getSemanticsData().flagsCollection.isButton, isTrue);
           tester.binding.renderViews.single.owner!.semanticsOwner!
               .performAction(action.id, ui.SemanticsAction.tap);
           await tester.pumpAndSettle();
@@ -220,6 +221,51 @@ void main() {
         fact(find.text('${review.expiryHeight}'), '${review.expiryHeight}');
         expect(tester.takeException(), isNull);
         handle.dispose();
+      },
+    );
+  }
+
+  for (final viewport in [captureViewports[1], captureViewports[2]]) {
+    testWidgets(
+      'pointer tap expands and hides the address at ${viewport.name}',
+      (tester) async {
+        configureCaptureViewport(tester, viewport);
+        final review = spendReviewFixture('ordinary');
+        await tester.pumpWidget(frame(review));
+        final tile = find.ancestor(
+          of: find.text('Full address'),
+          matching: find.byType(ExpansionTile),
+        );
+        final title = find.descendant(
+          of: tile,
+          matching: find.text('Full address'),
+        );
+        final address = find.byWidgetPredicate(
+          (widget) =>
+              widget is HazeChunkedValue &&
+              widget.value == review.internalOutputs.single.address,
+        );
+        expect(address, findsNothing);
+        await Scrollable.ensureVisible(tester.element(title), alignment: 0.3);
+        await tester.pumpAndSettle();
+        await tester.tap(title);
+        await tester.pumpAndSettle();
+        expect(address, findsOneWidget);
+        await Scrollable.ensureVisible(tester.element(address), alignment: 0.3);
+        await tester.pumpAndSettle();
+        final viewportRect = tester.getRect(find.byType(SingleChildScrollView));
+        final addressRect = tester.getRect(address);
+        expect(addressRect.top, greaterThanOrEqualTo(viewportRect.top - 0.5));
+        expect(
+          addressRect.bottom,
+          lessThanOrEqualTo(viewportRect.bottom + 0.5),
+        );
+        await Scrollable.ensureVisible(tester.element(title), alignment: 0.3);
+        await tester.pumpAndSettle();
+        await tester.tap(title);
+        await tester.pumpAndSettle();
+        expect(address, findsNothing);
+        expect(tester.takeException(), isNull);
       },
     );
   }

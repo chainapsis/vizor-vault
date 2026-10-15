@@ -473,17 +473,14 @@ final class AppFlowUITests: XCTestCase {
     heading: String, pool: String, amount: String, address: String
   ) {
     guard let title = revealNativeProducerOutputForCapture(heading) else { return }
-    let candidates = app.descendants(matching: .any).matching(NSPredicate(
-      format: "label == %@ OR label BEGINSWITH %@", "Full address", "Full address\n"))
-      .allElementsBoundByIndex.filter { $0.isHittable && $0.frame.minY >= title.frame.maxY }
+    let candidates = app.buttons.matching(NSPredicate(format: "label == %@", "Full address"))
+      .allElementsBoundByIndex.filter { $0.isHittable && !$0.frame.isEmpty &&
+        $0.frame.minY >= title.frame.maxY }
       .sorted { $0.frame.minY < $1.frame.minY }
-    guard let nearest = candidates.first else {
-      XCTFail("Missing full-address action under native-producer internal output")
+    guard let expand = candidates.first else {
+      XCTFail("Missing exact Full address button under native-producer internal output")
       return
     }
-    let expand = candidates.first(where: {
-      $0.elementType == .button && $0.frame.minY == nearest.frame.minY
-    }) ?? nearest
     let ownershipLabel = heading == "Change"
       ? "Back to Account 0 · verified by this phone"
       : "Belongs to Account 0 · verified by this phone"
@@ -495,6 +492,12 @@ final class AppFlowUITests: XCTestCase {
       XCTAssertEqual(matches.count, 1, "Missing or ambiguous exact internal-output fact: \(fact)")
     }
     expand.tap()
+    let expandedAddress = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label == %@", address)).firstMatch
+    guard expandedAddress.waitForExistence(timeout: 5) else {
+      XCTFail("Exact internal-output address did not appear after tapping its Full address button")
+      return
+    }
     reveal(address)
     let addresses = app.descendants(matching: .any)
       .matching(NSPredicate(format: "label == %@", address)).allElementsBoundByIndex
