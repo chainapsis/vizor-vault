@@ -123,6 +123,9 @@ enum IOSAppE2E {
   static func makeBridge() -> NativeBridge {
     precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
     precondition(ProcessInfo.processInfo.arguments.contains("--seal-app-e2e"))
+    if IOSNetworkAdoptionE2E.isEnabled {
+      return IOSNetworkAdoptionE2E.makeBridge()
+    }
     precondition(!iosPresentationE2EEnabled || iosPresentationE2EFresh != iosPresentationE2EResuming)
     try! FileManager.default.createDirectory(at: evidence.deletingLastPathComponent(), withIntermediateDirectories: true)
     for file in [evidence, signedResponse] {
@@ -437,6 +440,12 @@ enum IOSAppE2E {
   }
 
   static func flushEvidence() { writeEvidence() }
+
+  /// Presents the existing public-fixture authentication stand-in for an
+  /// isolated AppE2E lane. It never evaluates or represents OS authentication.
+  static func authorizePublicFixture() -> (OSStatus, Bool) {
+    IOSAppE2EAuthentication(denialStatus: errSecAuthFailed).authorize()
+  }
 
   private static func markerSnapshot() -> Data? {
     let path = IOSFileVaultExpectations.forApp().directory.appendingPathComponent("vault.expected")
@@ -796,12 +805,17 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
 // SecItemCopyMatching normally blocks its worker. This synthetic replacement
 // waits for a test UIAlert action and never presents or evaluates LAContext.
 private final class IOSAppE2EAuthentication {
+  private let denialStatus: OSStatus
   private let condition = NSCondition()
   private var status: OSStatus?
   private var corruptFixture = false
   private weak var alert: UIAlertController?
   private var observer: NSObjectProtocol?
   private var sequence = 0
+
+  init(denialStatus: OSStatus = errSecUserCanceled) {
+    self.denialStatus = denialStatus
+  }
 
   func authorize() -> (OSStatus, Bool) {
     DispatchQueue.main.async {
@@ -811,6 +825,9 @@ private final class IOSAppE2EAuthentication {
         self.finish(errSecNotAvailable); return
       }
       if let phrase = presenter.presentedViewController as? IOSPhraseViewController { presenter = phrase }
+      if let adoption = presenter.presentedViewController as? IOSNetworkAdoptionViewController {
+        presenter = adoption
+      }
       guard presenter.presentedViewController == nil, presenter.viewIfLoaded?.window != nil,
             !presenter.isBeingDismissed else { self.finish(errSecNotAvailable); return }
       let alert = UIAlertController(title: "Synthetic key access",
@@ -828,7 +845,7 @@ private final class IOSAppE2EAuthentication {
         self.finish(errSecSuccess, corruptFixture: true, source: "corruptFixture")
       })
       alert.addAction(UIAlertAction(title: "Deny", style: .cancel) { _ in
-        self.finish(errSecUserCanceled, source: "deny")
+        self.finish(self.denialStatus, source: "deny")
       })
       self.alert = alert
       self.observer = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,

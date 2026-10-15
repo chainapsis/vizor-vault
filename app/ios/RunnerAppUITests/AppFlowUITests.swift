@@ -156,6 +156,14 @@ final class AppFlowUITests: XCTestCase {
     if name.contains("testAccountNameAndQrPresentationLifetime") {
       app.launchArguments += ["--seal-presentation-preferences-e2e", "--seal-presentation-fresh"]
     }
+    if name.contains("testNetworkAdoptionFlow") {
+      let network = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_ADOPTION_NETWORK"])
+      guard ["mainnet", "testnet"].contains(network) else {
+        throw NSError(domain: "NetworkAdoptionE2E", code: 1)
+      }
+      app.launchArguments += ["--seal-network-adoption-e2e", "--seal-adoption-scenario",
+                              network == "mainnet" ? "consent-cancel" : "reverse"]
+    }
     if let twoAppNamespace {
       app.launchArguments += ["--seal-two-app-e2e", twoAppNamespace]
     } else if multipleRecipient {
@@ -373,6 +381,153 @@ final class AppFlowUITests: XCTestCase {
     app.activate()
     waitForNamedHome()
     XCTAssertFalse(element("Scan with your wallet app").exists)
+  }
+
+  /// Public fixtures cross the real Flutter route, native consent sheet and
+  /// native adoption ABI. The key-access alert remains synthetic custody.
+  func testNetworkAdoptionFlow() throws {
+    XCTAssertNil(twoAppNamespace)
+    XCTAssertFalse(multipleRecipient || independentBatch)
+    let network = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_ADOPTION_NETWORK"])
+    let scenarios = network == "mainnet"
+      ? ["consent-cancel", "auth-denied", "background-consent", "background-auth",
+         "success", "postcommit", "foreign", "corrupt-marker", "corrupt-record"]
+      : ["reverse", "unadoptable"]
+    for (index, scenario) in scenarios.enumerated() {
+      if index > 0 { launchNetworkAdoption(scenario) }
+      try runNetworkAdoption(scenario, network: network)
+    }
+  }
+
+  private func launchNetworkAdoption(_ scenario: String, resume: Bool = false) {
+    app.terminate()
+    app.launchArguments = ["--seal-app-e2e", "--seal-network-adoption-e2e",
+                           "--seal-adoption-scenario", scenario]
+    if resume { app.launchArguments.append("--seal-adoption-resume") }
+    app.launch()
+  }
+
+  private func captureNetworkAdoption(_ scenario: String, _ label: String) {
+    let prefix = "com.chainapsis.seal.network-adoption-e2e.\(scenario)."
+    let written = DarwinSignal(test: self, name: prefix + label + "-written")
+    DarwinSignal.post(prefix + "capture-" + label)
+    wait(for: [written.expectation], timeout: 10)
+  }
+
+  private func runNetworkAdoption(_ scenario: String, network: String) throws {
+    var actions: [[String: Any]] = []
+    func observed(_ label: String) {
+      actions.append(["sequence": actions.count + 1, "kind": "ui", "label": label])
+    }
+    func snapshot(_ label: String) {
+      captureNetworkAdoption(scenario, label)
+      observed("snapshot-" + label)
+    }
+    var terminalRoute = "blocked"
+    if ["foreign", "reverse", "unadoptable", "corrupt-marker"].contains(scenario) {
+      wait(scenario == "corrupt-marker" ? "Vault data could not be validated" : "Vault network differs")
+      XCTAssertFalse(element("Update vault for Mainnet").exists)
+      XCTAssertFalse(element("Finish Mainnet update").exists)
+      XCTAssertFalse(element("Scan request").exists)
+      XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+      XCTAssertFalse(app.buttons["networkAdoption.confirm"].exists)
+      observed("blocked-without-consent-or-key-access")
+      snapshot("terminal")
+    } else {
+      wait("Vault update available")
+      XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+      observed("adoption-required")
+      tap("Update vault for Mainnet")
+      wait("Use this wallet on Zcash Mainnet")
+      XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+      observed("native-consent-before-key-access")
+      snapshot("sheet")
+      if scenario == "consent-cancel" {
+        tap("Cancel")
+        observed("native-cancel")
+      } else if scenario == "background-consent" {
+        backgroundNetworkAdoption()
+        observed("background-before-consent")
+      } else {
+        tap("Use on Mainnet")
+        observed("native-confirm")
+        XCTAssertTrue(app.alerts["Synthetic key access"].waitForExistence(timeout: 15))
+        if scenario == "background-auth" {
+          authenticate("Allow after delay")
+          observed("delayed-authentication-scheduled")
+          backgroundNetworkAdoption(waitForDelayedAuthentication: true)
+          observed("background-during-key-access")
+        } else {
+          authenticate(scenario == "auth-denied" ? "Deny" : "Allow")
+          observed(scenario == "auth-denied" ? "authentication-denied" : "authentication-allowed")
+        }
+      }
+
+      if scenario == "success" {
+        waitForLockedHome()
+        observed("locked-home")
+        snapshot("complete")
+        terminalRoute = "locked-home"
+      } else if scenario == "postcommit" {
+        wait("The vault update needs to be checked again before signing.")
+        XCTAssertFalse(element("Scan request").exists)
+        XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+        observed("postcommit-blocked")
+        snapshot("blocked")
+        launchNetworkAdoption(scenario, resume: true)
+        observed("process-restarted")
+        wait("Vault update incomplete")
+        XCTAssertFalse(element("Scan request").exists)
+        XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+        observed("reconciliation-required")
+        snapshot("resumed")
+        tap("Finish Mainnet update")
+        wait("Finish this phone's Mainnet update")
+        XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+        observed("native-reconciliation-consent")
+        tap("Finish update")
+        observed("native-finish")
+        authenticate("Allow")
+        observed("reconciliation-authentication-allowed")
+        waitForLockedHome()
+        observed("locked-home")
+        snapshot("complete")
+        terminalRoute = "locked-home"
+      } else {
+        if scenario == "corrupt-record" {
+          wait("Vault update did not complete. Inspect storage before trying again.")
+          observed("corrupt-record-refused")
+        } else {
+          wait(scenario == "auth-denied"
+            ? "Device authentication was denied. Your stored vault was not changed."
+            : "Vault update cancelled. Your stored vault was not changed.")
+          observed(scenario == "auth-denied" ? "adoption-denied" : "adoption-cancelled")
+        }
+        // Public metadata remains legacy even when protected validation fails.
+        // Observe the route as well as the operation's transient result copy.
+        wait("Vault update available")
+        reveal("Update vault for Mainnet")
+        XCTAssertTrue(element("Update vault for Mainnet").isEnabled)
+        terminalRoute = "adoption-required"
+        XCTAssertFalse(element("Scan request").exists)
+        XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+        snapshot("terminal")
+      }
+    }
+    recordDesignScreen("network-adoption-\(network)-\(scenario)-terminal.png")
+    try recordPublicDesignReceipt([
+      "schema": "seal.ios-network-adoption-ui.v1", "syntheticCustodyOnly": true,
+      "buildNetwork": network, "scenario": scenario, "actions": actions,
+      "terminalRoute": terminalRoute,
+    ], name: "seal-ios-network-adoption-ui-\(scenario).json")
+  }
+
+  private func backgroundNetworkAdoption(waitForDelayedAuthentication: Bool = false) {
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) ||
+                  app.state == .runningBackgroundSuspended)
+    if waitForDelayedAuthentication { Thread.sleep(forTimeInterval: 2.2) }
+    app.activate()
   }
 
   private func waitForNamedHome() {
