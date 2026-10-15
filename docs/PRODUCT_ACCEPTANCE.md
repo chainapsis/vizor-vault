@@ -176,6 +176,29 @@ or physical release performance. No performance threshold is applied; native
 background interruption and real persisted-setup motion still have separate
 acceptance. Earlier timestamp-based measurements remain partial evidence.
 
+The current value-flow interface derives selected inputs, recipients, fees,
+retained change and approval totals from the immutable native review. iOS
+ordinary/basic and independent-batch application runs pass at
+`4609f21cdfe83aca2003ac9b1a70098188e941b4`; the multiple-recipient run and final
+native recovery close control pass at
+`a4be6e678f761eed5fe7c5d8d1653140ea7dd9a7`. Each signing run independently
+verifies the actual response QR pixels against its original PCZT. The Android
+ordinary/basic application run passes at
+`239b8c1b2567075883544401c7618f98a3ccafd7`, using APKs selected from the immediately
+preceding strict offline build. The runner records that build reuse explicitly.
+Its earlier obsolete consent-heading failure remains failed evidence.
+
+Shared Flutter checks pass all 455 cases at `010d85e`; the later protection-theme
+change passes fourteen affected cases and analysis at `4609f21`. The final
+native close refinements change no Dart signing or custody policy. Reviewed
+original iOS images cover setup, Home and all three signing profiles under
+light appearance. Identical captures count as one visual state. Persisted-entry
+motion, actual OS Reduce Motion, interruption during the transition and native
+dark/accessibility recovery still require their separate observations. These
+software results retain synthetic custody and injected decoded camera input;
+they do not establish protected OS authentication, physical camera usability,
+runtime network isolation or release distribution.
+
 ## Supported transaction and trust contract
 
 Ordinary single-transaction signing is the primary functional slice. Creation/restoration, backup and protected phrase access, locked Home, pairing, address verification, complete review, approval, response QR, cancellation and recovery are core tasks. Multiple-recipient and independent-batch profiles retain separate acceptance; linked TEX is a lower-priority extension and does not block delivery of the ordinary/basic slice. Final security/privacy and platform acceptance remain required.
