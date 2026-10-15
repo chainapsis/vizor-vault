@@ -68,6 +68,7 @@ static OWNER: OnceLock<Mutex<SessionOwner>> = OnceLock::new();
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Command {
     DisplayAccount { account: String },
+    DisplayTexAccount { extension: String },
     Open { account: String, request: String },
     ScanBegin { account: String },
     ScanFrame { handle: String, fragment: String },
@@ -84,6 +85,7 @@ impl Command {
                 request.zeroize();
             }
             Self::ScanBegin { account } | Self::DisplayAccount { account } => account.zeroize(),
+            Self::DisplayTexAccount { extension } => extension.zeroize(),
             Self::ScanFrame { handle, fragment } => {
                 handle.zeroize();
                 fragment.zeroize();
@@ -350,6 +352,7 @@ impl SessionOwner {
     fn dispatch(&mut self, command: &Command, now: Instant) -> Result<Vec<u8>, StableError> {
         match command {
             Command::DisplayAccount { account } => display::account_display(account),
+            Command::DisplayTexAccount { extension } => display::tex_account_display(extension),
             Command::Open { account, request } => self.open(account, request, now),
             Command::ScanBegin { account } => self.scan_begin(account, now),
             Command::ScanFrame { handle, fragment } => self.scan_frame(handle, fragment, now),

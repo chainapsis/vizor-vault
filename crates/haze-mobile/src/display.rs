@@ -8,7 +8,7 @@ use crate::{
 use haze_core::AccountContext;
 use haze_protocol::{
     AccountCapabilities, LINKED_TEX_SIGHASH_ALL, Message, NetworkId, PROTOCOL_VERSION, PoolId,
-    UrFragmentEncoder,
+    TexCapabilities, UrFragmentEncoder,
 };
 use qrcode::{Color, EcLevel, QrCode};
 use serde::Serialize;
@@ -30,6 +30,20 @@ struct AccountDisplay {
     account_index: u32,
     account_commitment: String,
     seed_fingerprint: String,
+    frames: Vec<QrFrame>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TexAccountDisplay {
+    ok: bool,
+    kind: &'static str,
+    protocol_version: u8,
+    network: &'static str,
+    account_index: u32,
+    account_commitment: String,
+    tex_context_commitment: String,
+    capabilities: u32,
     frames: Vec<QrFrame>,
 }
 
@@ -142,6 +156,40 @@ pub(crate) fn account_display(account_hex: &str) -> Result<Vec<u8>, StableError>
         frames,
     };
     bounded_output(&display)
+}
+
+/// Presentation only. Protected native export derives the public key; this
+/// conversion neither admits a paired account nor grants signing authority.
+pub(crate) fn tex_account_display(extension_hex: &str) -> Result<Vec<u8>, StableError> {
+    if extension_hex.len() > MAX_ACCOUNT_BYTES * 2 {
+        return Err(StableError::InputTooLarge);
+    }
+    let bytes = Zeroizing::new(decode_hex(extension_hex)?);
+    let message = Message::decode(&bytes).map_err(|_| StableError::InvalidAccount)?;
+    let Message::TexAccountExtension(extension) = &message else {
+        return Err(StableError::InvalidAccount);
+    };
+    if extension.network != NetworkId::Testnet {
+        return Err(StableError::WrongNetwork);
+    }
+    if extension.account_index != 0
+        || extension.capabilities.0 != TexCapabilities::SIGN_LINKED_TEX
+        || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidAccount)?).as_slice()
+            != bytes.as_slice()
+    {
+        return Err(StableError::InvalidAccount);
+    }
+    bounded_output(&TexAccountDisplay {
+        ok: true,
+        kind: "texAccountExtension",
+        protocol_version: PROTOCOL_VERSION,
+        network: "testnet",
+        account_index: extension.account_index,
+        account_commitment: hex::encode(extension.ordinary_account_commitment.0),
+        tex_context_commitment: hex::encode(extension.tex_context_commitment.0),
+        capabilities: extension.capabilities.0,
+        frames: qr_frames(&message)?,
+    })
 }
 
 fn qr_frames(message: &Message) -> Result<Vec<QrFrame>, StableError> {
@@ -349,6 +397,96 @@ mod tests {
     use super::*;
 
     const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
+
+    #[test]
+    fn tex_account_display_preserves_the_distinct_canonical_extension() {
+        let bytes =
+            include_bytes!("../test-fixtures/linked-tex-native-vault/tex-account-extension.cbor");
+        let message = Message::decode(bytes).unwrap();
+        let Message::TexAccountExtension(extension) = &message else {
+            panic!()
+        };
+        let display = tex_account_display(&hex::encode(bytes)).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&display).unwrap();
+        assert!(display.len() <= MAX_DISPLAY_BYTES);
+        assert_eq!(value.as_object().unwrap().len(), 9);
+        assert_eq!(value["kind"], "texAccountExtension");
+        assert_eq!(value["network"], "testnet");
+        assert_eq!(value["accountIndex"], 0);
+        assert_eq!(
+            value["accountCommitment"],
+            hex::encode(extension.ordinary_account_commitment.0)
+        );
+        assert_eq!(
+            value["texContextCommitment"],
+            hex::encode(extension.tex_context_commitment.0)
+        );
+        assert_eq!(value["capabilities"], TexCapabilities::SIGN_LINKED_TEX);
+        assert!(value.get("seedFingerprint").is_none());
+        let mut encoder = UrFragmentEncoder::new(&message, FRAGMENT_BYTES).unwrap();
+        let frames = value["frames"].as_array().unwrap();
+        assert_eq!(frames.len(), encoder.fragment_count());
+        for frame in frames {
+            let qr = QrCode::with_error_correction_level(
+                encoder.next_fragment().unwrap().as_bytes(),
+                EcLevel::M,
+            )
+            .unwrap();
+            assert_eq!(frame["size"], qr.width());
+            let modules = frame["modules"].as_str().unwrap();
+            assert_eq!(modules.len(), qr.width() * qr.width());
+            assert!(
+                qr.into_colors()
+                    .iter()
+                    .zip(modules.bytes())
+                    .all(|(color, bit)| (*color == Color::Dark) == (bit == b'1'))
+            );
+        }
+        assert!(account_display(&hex::encode(bytes)).is_err());
+        assert!(tex_account_display(&hex::encode(ACCOUNT)).is_err());
+        let mut trailing = bytes.to_vec();
+        trailing.push(0);
+        assert!(tex_account_display(&hex::encode(trailing)).is_err());
+        assert!(tex_account_display(&"00".repeat(MAX_ACCOUNT_BYTES + 1)).is_err());
+        let mainnet = haze_protocol::TexAccountExtension::new(
+            NetworkId::Mainnet,
+            0,
+            extension.ordinary_account_commitment,
+            extension.transparent_account_pubkey,
+            extension.capabilities,
+        )
+        .unwrap();
+        assert!(
+            tex_account_display(&hex::encode(
+                Message::TexAccountExtension(mainnet).encode().unwrap()
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn linked_tex_schema_max_signature_fits_the_response_frame_budget() {
+        let Message::LinkedTexResponse(mut response) = Message::decode(include_bytes!(
+            "../test-fixtures/linked-tex-native-vault/response.cbor"
+        ))
+        .unwrap() else {
+            panic!("expected the public linked response")
+        };
+        assert_eq!(response.funding.signatures.len(), 1);
+        response.funding.signatures[0].action_index = 15;
+        // This placeholder measures the schema bound, not signature validity.
+        let mut largest_der = vec![0; 73];
+        largest_der[0] = 0x30;
+        response.payment.signature =
+            haze_protocol::TransparentDerSignature::new(largest_der).unwrap();
+        let message = Message::LinkedTexResponse(response);
+        let wire = message.encode().unwrap();
+        assert_eq!(wire.len(), 560);
+        assert!(wire.len() <= crate::native_api::MAX_RESPONSE_DISPLAY_INPUT);
+        let encoder = UrFragmentEncoder::new(&message, FRAGMENT_BYTES).unwrap();
+        assert_eq!(encoder.fragment_count(), 3);
+        assert!(encoder.fragment_count() <= MAX_FRAMES);
+    }
 
     #[test]
     fn account_display_requires_the_pairing_floor_for_each_known_subset() {
