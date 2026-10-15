@@ -1,0 +1,929 @@
+import 'review_memo.dart';
+
+const int _schemaVersion = 2;
+const int _maximumMoney = 2100000000000000;
+const int _maximumUint32 = 0xffffffff;
+const int _maximumSignerPcztBytes = 64 * 1024;
+const int _maximumReviewCborBytes = 64 * 1024;
+const int _maximumActionsPerPool = 64;
+const int _maximumTotalActions = 128;
+const int _maximumRequiredSignatures = 64;
+const int _maximumReviewItems = 128;
+
+enum SpendNetwork { mainnet, testnet }
+
+enum SpendPool { transparent, sapling, orchard, ironwood }
+
+enum SpendInputAuthorization { required, preauthorizedDummy }
+
+enum SpendOutputRole { externalPayment, ownedExternalPayment, ownedInternal }
+
+enum SpendAddressKind { unified, sapling, transparent, tex }
+
+enum SpendReceiverKind { transparent, sapling, orchard }
+
+sealed class SpendScope {
+  const SpendScope();
+}
+
+final class SingleSpendScope extends SpendScope {
+  const SingleSpendScope();
+}
+
+final class DependentSpendScope extends SpendScope {
+  const DependentSpendScope._({
+    required this.plan,
+    required this.approvalRecordDigest,
+  });
+
+  final DependentSpendPlan plan;
+  final List<int> approvalRecordDigest;
+
+  List<int> get operationId => plan.operationId;
+  List<List<int>> get parentEffectHashes => plan.parentEffectHashes;
+  int get stageIndex => plan.stageIndex;
+  int get partIndex => plan.partIndex;
+  int get scheduledHeight => plan.scheduledHeight;
+  int get targetHeight => plan.targetHeight;
+  List<int> get approvedEffectHash => plan.approvedEffectHash;
+  List<int> get approvedSighash => plan.approvedSighash;
+  List<DeferredAnchorUpdate> get allowedAnchorUpdates =>
+      plan.allowedAnchorUpdates;
+}
+
+final class DependentSpendPlan {
+  const DependentSpendPlan._({
+    required this.operationId,
+    required this.parentEffectHashes,
+    required this.stageIndex,
+    required this.partIndex,
+    required this.scheduledHeight,
+    required this.targetHeight,
+    required this.approvedEffectHash,
+    required this.approvedSighash,
+    required this.allowedAnchorUpdates,
+  });
+
+  final List<int> operationId;
+  final List<List<int>> parentEffectHashes;
+  final int stageIndex;
+  final int partIndex;
+  final int scheduledHeight;
+  final int targetHeight;
+  final List<int> approvedEffectHash;
+  final List<int> approvedSighash;
+  final List<DeferredAnchorUpdate> allowedAnchorUpdates;
+}
+
+final class DeferredAnchorUpdate {
+  const DeferredAnchorUpdate._({
+    required this.pool,
+    required this.actionIndex,
+    required this.nullifier,
+  });
+
+  final SpendPool pool;
+  final int actionIndex;
+  final List<int> nullifier;
+}
+
+final class SpendInput {
+  const SpendInput._({
+    required this.pool,
+    required this.actionIndex,
+    required this.valueZat,
+    required this.nullifier,
+    required this.randomizedKey,
+    required this.authorization,
+  });
+
+  final SpendPool pool;
+  final int actionIndex;
+  final int valueZat;
+  final List<int> nullifier;
+  final List<int> randomizedKey;
+  final SpendInputAuthorization authorization;
+}
+
+final class SpendOutput {
+  const SpendOutput._({
+    required this.pool,
+    required this.actionIndex,
+    required this.role,
+    required this.addressKind,
+    required this.receiverKind,
+    required this.address,
+    required this.receiver,
+    required this.amountZat,
+    required this.memo,
+  });
+
+  final SpendPool pool;
+  final int actionIndex;
+  final SpendOutputRole role;
+  final SpendAddressKind addressKind;
+  final SpendReceiverKind receiverKind;
+  final String address;
+  final List<int> receiver;
+  final int amountZat;
+  final ReviewMemo? memo;
+}
+
+final class SpendPoolBalance {
+  const SpendPoolBalance._({
+    required this.pool,
+    required this.inputZat,
+    required this.outputZat,
+    required this.netZat,
+  });
+
+  final SpendPool pool;
+  final int inputZat;
+  final int outputZat;
+  final int netZat;
+}
+
+final class SpendSignatureLocation {
+  const SpendSignatureLocation._({
+    required this.pool,
+    required this.actionIndex,
+  });
+
+  final SpendPool pool;
+  final int actionIndex;
+}
+
+final class SpendActionCount {
+  const SpendActionCount._({required this.pool, required this.actions});
+
+  final SpendPool pool;
+  final int actions;
+}
+
+final class SpendResourceUsage {
+  const SpendResourceUsage._({
+    required this.signerPcztBytes,
+    required this.totalActions,
+    required this.requiredSignatures,
+    required this.reviewCborBytes,
+  });
+
+  final int signerPcztBytes;
+  final int totalActions;
+  final int requiredSignatures;
+  final int reviewCborBytes;
+}
+
+/// Immutable presentation adapter for normalized schema-2 verified facts.
+///
+/// Passing these checks does not authenticate the review or authorize signing.
+/// Native code remains responsible for cryptographic validation and approval
+/// binding. [fromVerifiedFacts] consumes an in-memory normalized map whose byte
+/// fields are byte arrays. It is not a decoder for an SDK or native wire format,
+/// and accepting a dependent scope here does not enable it in production.
+final class SpendReview {
+  factory SpendReview.fromVerifiedFacts(Map<String, dynamic> value) {
+    try {
+      _requireKeys(value, _topLevelKeys);
+      if (_uint(value['schema_version'], _schemaVersion) != _schemaVersion) {
+        throw const FormatException();
+      }
+
+      final requestId = _bytes(value['request_id'], 32);
+      final requestDigest = _bytes(value['request_digest'], 32);
+      final network = _network(value['network']);
+      final accountCommitment = _bytes(value['account_commitment'], 32);
+      final transactionVersion = _uint(value['transaction_version'], 6);
+      if (transactionVersion != 5 && transactionVersion != 6) {
+        throw const FormatException();
+      }
+      final consensusBranchId = _uint(
+        value['consensus_branch_id'],
+        _maximumUint32,
+      );
+      if (consensusBranchId != 0x37a5165b) {
+        throw const FormatException();
+      }
+      final expiryHeight = _uint(value['expiry_height'], _maximumUint32);
+      final effectHash = _bytes(value['effect_hash'], 32);
+      final shieldedSighash = _bytes(value['shielded_sighash'], 32);
+
+      final inputs = _boundedList(
+        value['inputs'],
+        _maximumTotalActions,
+      ).map(_input).toList(growable: false);
+      final outputs = _boundedList(
+        value['outputs'],
+        _maximumTotalActions,
+      ).map(_output).toList(growable: false);
+      final poolBalances = _boundedList(
+        value['pool_balances'],
+        4,
+      ).map(_poolBalance).toList(growable: false);
+      final feeZat = _uint(value['fee_zat'], _maximumMoney);
+      final conventionalFeeZat = _uint(
+        value['conventional_fee_zat'],
+        _maximumMoney,
+      );
+      final feeOverpayZat = _uint(value['fee_overpay_zat'], _maximumMoney);
+      if (conventionalFeeZat + feeOverpayZat != feeZat) {
+        throw const FormatException();
+      }
+      final externalPaymentZat = _uint(
+        value['external_payment_zat'],
+        _maximumMoney,
+      );
+      final externalDebitZat = _uint(
+        value['external_debit_zat'],
+        _maximumMoney,
+      );
+      final requiredSignatures = _boundedList(
+        value['required_signatures'],
+        _maximumRequiredSignatures,
+      ).map(_signatureLocation).toList(growable: false);
+      final actionCounts = _boundedList(
+        value['action_counts'],
+        SpendPool.values.length,
+      ).map(_actionCount).toList(growable: false);
+      final resourceUsage = _resourceUsage(value['resource_usage']);
+      final scope = _scope(
+        value['scope'],
+        effectHash: effectHash,
+        shieldedSighash: shieldedSighash,
+      );
+
+      _validateTopology(
+        inputs: inputs,
+        outputs: outputs,
+        poolBalances: poolBalances,
+        requiredSignatures: requiredSignatures,
+        actionCounts: actionCounts,
+        resourceUsage: resourceUsage,
+        transactionVersion: transactionVersion,
+        feeZat: feeZat,
+        externalPaymentZat: externalPaymentZat,
+        externalDebitZat: externalDebitZat,
+        scope: scope,
+      );
+
+      final frozenOutputs = List<SpendOutput>.unmodifiable(outputs);
+      return SpendReview._(
+        schemaVersion: _schemaVersion,
+        requestId: requestId,
+        requestDigest: requestDigest,
+        network: network,
+        accountCommitment: accountCommitment,
+        transactionVersion: transactionVersion,
+        consensusBranchId: consensusBranchId,
+        expiryHeight: expiryHeight,
+        scope: scope,
+        effectHash: effectHash,
+        shieldedSighash: shieldedSighash,
+        inputs: List<SpendInput>.unmodifiable(inputs),
+        outputs: frozenOutputs,
+        poolBalances: List<SpendPoolBalance>.unmodifiable(poolBalances),
+        feeZat: feeZat,
+        conventionalFeeZat: conventionalFeeZat,
+        feeOverpayZat: feeOverpayZat,
+        externalPaymentZat: externalPaymentZat,
+        externalDebitZat: externalDebitZat,
+        requiredSignatures: List<SpendSignatureLocation>.unmodifiable(
+          requiredSignatures,
+        ),
+        actionCounts: List<SpendActionCount>.unmodifiable(actionCounts),
+        resourceUsage: resourceUsage,
+        payments: List<SpendOutput>.unmodifiable(
+          frozenOutputs.where(
+            (output) =>
+                output.role == SpendOutputRole.externalPayment ||
+                output.role == SpendOutputRole.ownedExternalPayment,
+          ),
+        ),
+        internalOutputs: List<SpendOutput>.unmodifiable(
+          frozenOutputs.where(
+            (output) => output.role == SpendOutputRole.ownedInternal,
+          ),
+        ),
+      );
+    } catch (_) {
+      throw const FormatException('Invalid spend review');
+    }
+  }
+
+  const SpendReview._({
+    required this.schemaVersion,
+    required this.requestId,
+    required this.requestDigest,
+    required this.network,
+    required this.accountCommitment,
+    required this.transactionVersion,
+    required this.consensusBranchId,
+    required this.expiryHeight,
+    required this.scope,
+    required this.effectHash,
+    required this.shieldedSighash,
+    required this.inputs,
+    required this.outputs,
+    required this.poolBalances,
+    required this.feeZat,
+    required this.conventionalFeeZat,
+    required this.feeOverpayZat,
+    required this.externalPaymentZat,
+    required this.externalDebitZat,
+    required this.requiredSignatures,
+    required this.actionCounts,
+    required this.resourceUsage,
+    required this.payments,
+    required this.internalOutputs,
+  });
+
+  static const _topLevelKeys = {
+    'schema_version',
+    'request_id',
+    'request_digest',
+    'network',
+    'account_commitment',
+    'transaction_version',
+    'consensus_branch_id',
+    'expiry_height',
+    'scope',
+    'effect_hash',
+    'shielded_sighash',
+    'inputs',
+    'outputs',
+    'pool_balances',
+    'fee_zat',
+    'conventional_fee_zat',
+    'fee_overpay_zat',
+    'external_payment_zat',
+    'external_debit_zat',
+    'required_signatures',
+    'action_counts',
+    'resource_usage',
+  };
+
+  final int schemaVersion;
+  final List<int> requestId;
+  final List<int> requestDigest;
+  final SpendNetwork network;
+  final List<int> accountCommitment;
+  final int transactionVersion;
+  final int consensusBranchId;
+  final int expiryHeight;
+  final SpendScope scope;
+  final List<int> effectHash;
+  final List<int> shieldedSighash;
+  final List<SpendInput> inputs;
+  final List<SpendOutput> outputs;
+  final List<SpendPoolBalance> poolBalances;
+  final int feeZat;
+  final int conventionalFeeZat;
+  final int feeOverpayZat;
+  final int externalPaymentZat;
+  final int externalDebitZat;
+  final List<SpendSignatureLocation> requiredSignatures;
+  final List<SpendActionCount> actionCounts;
+  final SpendResourceUsage resourceUsage;
+  final List<SpendOutput> payments;
+  final List<SpendOutput> internalOutputs;
+}
+
+SpendInput _input(Object? value) {
+  final map = _object(value);
+  _requireKeys(map, const {
+    'pool',
+    'action_index',
+    'value_zat',
+    'nullifier',
+    'randomized_key',
+    'authorization',
+  });
+  final pool = _pool(map['pool']);
+  if (pool != SpendPool.orchard && pool != SpendPool.ironwood) {
+    throw const FormatException();
+  }
+  final amount = _uint(map['value_zat'], _maximumMoney);
+  final authorization = _inputAuthorization(map['authorization']);
+  if (authorization == SpendInputAuthorization.preauthorizedDummy &&
+      amount != 0) {
+    throw const FormatException();
+  }
+  return SpendInput._(
+    pool: pool,
+    actionIndex: _uint(map['action_index'], _maximumUint32),
+    valueZat: amount,
+    nullifier: _bytes(map['nullifier'], 32),
+    randomizedKey: _bytes(map['randomized_key'], 32),
+    authorization: authorization,
+  );
+}
+
+SpendOutput _output(Object? value) {
+  final map = _object(value);
+  _requireKeys(map, const {
+    'pool',
+    'action_index',
+    'role',
+    'address_kind',
+    'receiver_kind',
+    'address',
+    'receiver',
+    'amount_zat',
+    'memo',
+    'memo_kind',
+  });
+  final pool = _pool(map['pool']);
+  final role = _outputRole(map['role']);
+  final addressKind = _addressKind(map['address_kind']);
+  final receiverKind = _receiverKind(map['receiver_kind']);
+  final address = map['address'];
+  if (address is! String ||
+      address.isEmpty ||
+      address.length > 512 ||
+      address.codeUnits.any((codeUnit) => codeUnit < 0x21 || codeUnit > 0x7e)) {
+    throw const FormatException();
+  }
+
+  final receiverLength = switch (receiverKind) {
+    SpendReceiverKind.transparent => const {23, 25},
+    SpendReceiverKind.sapling || SpendReceiverKind.orchard => const {43},
+  };
+  final receiver = _bytesOneOf(map['receiver'], receiverLength);
+  final expectedReceiver = switch (pool) {
+    SpendPool.transparent => SpendReceiverKind.transparent,
+    SpendPool.sapling => SpendReceiverKind.sapling,
+    SpendPool.orchard || SpendPool.ironwood => SpendReceiverKind.orchard,
+  };
+  final addressKindMatchesPool = switch (pool) {
+    SpendPool.transparent => addressKind == SpendAddressKind.transparent,
+    SpendPool.sapling =>
+      addressKind == SpendAddressKind.sapling ||
+          addressKind == SpendAddressKind.unified,
+    SpendPool.orchard ||
+    SpendPool.ironwood => addressKind == SpendAddressKind.unified,
+  };
+  final roleMatchesPool = switch (pool) {
+    SpendPool.transparent => role == SpendOutputRole.externalPayment,
+    SpendPool.sapling =>
+      role == SpendOutputRole.externalPayment ||
+          addressKind == SpendAddressKind.sapling,
+    SpendPool.orchard || SpendPool.ironwood => true,
+  };
+  final amount = _uint(map['amount_zat'], _maximumMoney);
+  if (receiverKind != expectedReceiver ||
+      !addressKindMatchesPool ||
+      !roleMatchesPool ||
+      amount == 0) {
+    throw const FormatException();
+  }
+
+  final memoKind = map['memo_kind'];
+  final ReviewMemo? memo;
+  if (pool == SpendPool.transparent) {
+    if (memoKind != 'none' || map['memo'] != null) {
+      throw const FormatException();
+    }
+    memo = null;
+  } else {
+    if (memoKind == 'none' || map['memo'] == null) {
+      throw const FormatException();
+    }
+    memo = ReviewMemo(
+      bytes: _bytes(map['memo'], 512),
+      kind: switch (memoKind) {
+        'empty' => ReviewMemoKind.empty,
+        'text' => ReviewMemoKind.text,
+        'arbitrary' => ReviewMemoKind.arbitrary,
+        _ => throw const FormatException(),
+      },
+    );
+  }
+
+  return SpendOutput._(
+    pool: pool,
+    actionIndex: _uint(map['action_index'], _maximumUint32),
+    role: role,
+    addressKind: addressKind,
+    receiverKind: receiverKind,
+    address: address,
+    receiver: receiver,
+    amountZat: amount,
+    memo: memo,
+  );
+}
+
+SpendPoolBalance _poolBalance(Object? value) {
+  final map = _object(value);
+  _requireKeys(map, const {'pool', 'input_zat', 'output_zat', 'net_zat'});
+  final input = _uint(map['input_zat'], _maximumMoney);
+  final output = _uint(map['output_zat'], _maximumMoney);
+  final net = _signed(map['net_zat'], _maximumMoney);
+  if (net != input - output) throw const FormatException();
+  return SpendPoolBalance._(
+    pool: _pool(map['pool']),
+    inputZat: input,
+    outputZat: output,
+    netZat: net,
+  );
+}
+
+SpendSignatureLocation _signatureLocation(Object? value) {
+  final map = _object(value);
+  _requireKeys(map, const {'pool', 'action_index'});
+  final pool = _pool(map['pool']);
+  if (pool != SpendPool.orchard && pool != SpendPool.ironwood) {
+    throw const FormatException();
+  }
+  return SpendSignatureLocation._(
+    pool: pool,
+    actionIndex: _uint(map['action_index'], _maximumUint32),
+  );
+}
+
+SpendActionCount _actionCount(Object? value) {
+  final map = _object(value);
+  _requireKeys(map, const {'pool', 'actions'});
+  final pool = _pool(map['pool']);
+  final maximum = switch (pool) {
+    SpendPool.orchard || SpendPool.ironwood => _maximumActionsPerPool,
+    SpendPool.transparent || SpendPool.sapling => _maximumTotalActions,
+  };
+  return SpendActionCount._(
+    pool: pool,
+    actions: _uint(map['actions'], maximum),
+  );
+}
+
+SpendResourceUsage _resourceUsage(Object? value) {
+  final map = _object(value);
+  _requireKeys(map, const {
+    'signer_pczt_bytes',
+    'total_actions',
+    'required_signatures',
+    'review_cbor_bytes',
+  });
+  final signerBytes = _uint(map['signer_pczt_bytes'], _maximumSignerPcztBytes);
+  final reviewBytes = _uint(map['review_cbor_bytes'], _maximumReviewCborBytes);
+  if (signerBytes == 0 || reviewBytes == 0) throw const FormatException();
+  return SpendResourceUsage._(
+    signerPcztBytes: signerBytes,
+    totalActions: _uint(map['total_actions'], _maximumTotalActions),
+    requiredSignatures: _uint(
+      map['required_signatures'],
+      _maximumRequiredSignatures,
+    ),
+    reviewCborBytes: reviewBytes,
+  );
+}
+
+SpendScope _scope(
+  Object? value, {
+  required List<int> effectHash,
+  required List<int> shieldedSighash,
+}) {
+  if (value == 'single') return const SingleSpendScope();
+  final outer = _object(value);
+  _requireKeys(outer, const {'dependent'});
+  final approved = _object(outer['dependent']);
+  _requireKeys(approved, const {'plan', 'approval_record_digest'});
+  final plan = _object(approved['plan']);
+  _requireKeys(plan, const {
+    'operation_id',
+    'parent_effect_hashes',
+    'stage_index',
+    'part_index',
+    'scheduled_height',
+    'target_height',
+    'approved_effect_hash',
+    'approved_sighash',
+    'allowed_anchor_updates',
+  });
+  final operationId = _bytes(plan['operation_id'], 32);
+  final parents = _boundedList(
+    plan['parent_effect_hashes'],
+    _maximumReviewItems,
+    nonEmpty: true,
+  ).map((item) => _bytes(item, 32)).toList(growable: false);
+  final approvedEffectHash = _bytes(plan['approved_effect_hash'], 32);
+  final approvedSighash = _bytes(plan['approved_sighash'], 32);
+  final updates = _boundedList(
+    plan['allowed_anchor_updates'],
+    _maximumRequiredSignatures,
+    nonEmpty: true,
+  ).map(_anchorUpdate).toList(growable: false);
+  final approvalRecordDigest = _bytes(approved['approval_record_digest'], 32);
+  if (operationId.every((byte) => byte == 0) ||
+      approvalRecordDigest.every((byte) => byte == 0) ||
+      !_sameBytes(approvedEffectHash, effectHash) ||
+      !_sameBytes(approvedSighash, shieldedSighash)) {
+    throw const FormatException();
+  }
+  return DependentSpendScope._(
+    plan: DependentSpendPlan._(
+      operationId: operationId,
+      parentEffectHashes: List<List<int>>.unmodifiable(parents),
+      stageIndex: _uint(plan['stage_index'], _maximumUint32),
+      partIndex: _uint(plan['part_index'], _maximumUint32),
+      scheduledHeight: _uint(plan['scheduled_height'], _maximumUint32),
+      targetHeight: _uint(plan['target_height'], _maximumUint32),
+      approvedEffectHash: approvedEffectHash,
+      approvedSighash: approvedSighash,
+      allowedAnchorUpdates: List<DeferredAnchorUpdate>.unmodifiable(updates),
+    ),
+    approvalRecordDigest: approvalRecordDigest,
+  );
+}
+
+DeferredAnchorUpdate _anchorUpdate(Object? value) {
+  final map = _object(value);
+  _requireKeys(map, const {'pool', 'action_index', 'nullifier'});
+  final pool = _pool(map['pool']);
+  if (pool != SpendPool.orchard && pool != SpendPool.ironwood) {
+    throw const FormatException();
+  }
+  return DeferredAnchorUpdate._(
+    pool: pool,
+    actionIndex: _uint(map['action_index'], _maximumUint32),
+    nullifier: _bytes(map['nullifier'], 32),
+  );
+}
+
+void _validateTopology({
+  required List<SpendInput> inputs,
+  required List<SpendOutput> outputs,
+  required List<SpendPoolBalance> poolBalances,
+  required List<SpendSignatureLocation> requiredSignatures,
+  required List<SpendActionCount> actionCounts,
+  required SpendResourceUsage resourceUsage,
+  required int transactionVersion,
+  required int feeZat,
+  required int externalPaymentZat,
+  required int externalDebitZat,
+  required SpendScope scope,
+}) {
+  final countByPool = <SpendPool, int>{};
+  for (final count in actionCounts) {
+    if (countByPool.containsKey(count.pool)) {
+      throw const FormatException();
+    }
+    countByPool[count.pool] = count.actions;
+  }
+  if (countByPool.length != SpendPool.values.length ||
+      !countByPool.keys.toSet().containsAll(SpendPool.values)) {
+    throw const FormatException();
+  }
+  final totalActions = countByPool.values.fold(0, (sum, count) => sum + count);
+  final shieldedActions =
+      countByPool[SpendPool.orchard]! + countByPool[SpendPool.ironwood]!;
+  if (totalActions > _maximumTotalActions ||
+      inputs.length != shieldedActions ||
+      resourceUsage.totalActions != totalActions) {
+    throw const FormatException();
+  }
+  if (transactionVersion == 5 &&
+      (scope is DependentSpendScope || countByPool[SpendPool.ironwood] != 0)) {
+    throw const FormatException();
+  }
+
+  final inputIdentities = <String>{};
+  final inputNullifiers = <String>{};
+  final requiredInputIdentities = <String>{};
+  final requiredAnchorIdentities = <String>{};
+  final inputTotals = {for (final pool in SpendPool.values) pool: 0};
+  for (final input in inputs) {
+    final count = countByPool[input.pool];
+    final identity = _locationIdentity(input.pool, input.actionIndex);
+    if (count == null ||
+        input.actionIndex >= count ||
+        !inputIdentities.add(identity) ||
+        !inputNullifiers.add(
+          '${input.pool.index}:${_hexBytes(input.nullifier)}',
+        )) {
+      throw const FormatException();
+    }
+    inputTotals[input.pool] = inputTotals[input.pool]! + input.valueZat;
+    if (inputTotals[input.pool]! > _maximumMoney) {
+      throw const FormatException();
+    }
+    if (input.authorization == SpendInputAuthorization.required) {
+      requiredInputIdentities.add(identity);
+      requiredAnchorIdentities.add(
+        _anchorIdentity(input.pool, input.actionIndex, input.nullifier),
+      );
+    }
+  }
+
+  final signatureIdentities = <String>{};
+  for (final location in requiredSignatures) {
+    final count = countByPool[location.pool];
+    if (count == null ||
+        location.actionIndex >= count ||
+        !signatureIdentities.add(
+          _locationIdentity(location.pool, location.actionIndex),
+        )) {
+      throw const FormatException();
+    }
+  }
+  if (!_sameSet(signatureIdentities, requiredInputIdentities) ||
+      resourceUsage.requiredSignatures != requiredSignatures.length) {
+    throw const FormatException();
+  }
+
+  if (scope case DependentSpendScope scope) {
+    final allowed =
+        scope.allowedAnchorUpdates
+            .map(
+              (update) => _anchorIdentity(
+                update.pool,
+                update.actionIndex,
+                update.nullifier,
+              ),
+            )
+            .toSet();
+    if (!_sameSet(allowed, requiredAnchorIdentities)) {
+      throw const FormatException();
+    }
+  }
+
+  final outputTotals = {for (final pool in SpendPool.values) pool: 0};
+  final outputIdentities = <String>{};
+  final outputCounts = {for (final pool in SpendPool.values) pool: 0};
+  var computedExternalPayment = 0;
+  var nonownedExternalPayment = 0;
+  for (final output in outputs) {
+    final actionCount = countByPool[output.pool];
+    if (actionCount == null) throw const FormatException();
+    final outputBound = actionCount;
+    if (output.actionIndex >= outputBound ||
+        !outputIdentities.add(
+          _locationIdentity(output.pool, output.actionIndex),
+        )) {
+      throw const FormatException();
+    }
+    outputCounts[output.pool] = outputCounts[output.pool]! + 1;
+    if (outputCounts[output.pool]! > outputBound) throw const FormatException();
+    outputTotals[output.pool] = outputTotals[output.pool]! + output.amountZat;
+    if (outputTotals[output.pool]! > _maximumMoney) {
+      throw const FormatException();
+    }
+    if (output.role == SpendOutputRole.externalPayment ||
+        output.role == SpendOutputRole.ownedExternalPayment) {
+      computedExternalPayment += output.amountZat;
+    }
+    if (output.role == SpendOutputRole.externalPayment) {
+      nonownedExternalPayment += output.amountZat;
+    }
+  }
+  if (computedExternalPayment > _maximumMoney ||
+      nonownedExternalPayment > _maximumMoney ||
+      computedExternalPayment != externalPaymentZat ||
+      nonownedExternalPayment + feeZat != externalDebitZat) {
+    throw const FormatException();
+  }
+
+  final balances = <SpendPool, SpendPoolBalance>{};
+  for (final balance in poolBalances) {
+    if (balances.containsKey(balance.pool) ||
+        balance.inputZat != inputTotals[balance.pool] ||
+        balance.outputZat != outputTotals[balance.pool]) {
+      throw const FormatException();
+    }
+    balances[balance.pool] = balance;
+  }
+  if (balances.length != SpendPool.values.length) {
+    throw const FormatException();
+  }
+  final totalInput = balances.values.fold(
+    0,
+    (sum, item) => sum + item.inputZat,
+  );
+  final totalOutput = balances.values.fold(
+    0,
+    (sum, item) => sum + item.outputZat,
+  );
+  final totalNet = balances.values.fold(0, (sum, item) => sum + item.netZat);
+  if (totalInput > _maximumMoney ||
+      totalOutput > _maximumMoney ||
+      totalInput != totalOutput + feeZat ||
+      totalNet != feeZat) {
+    throw const FormatException();
+  }
+}
+
+Map<String, dynamic> _object(Object? value) {
+  if (value is! Map || value.keys.any((key) => key is! String)) {
+    throw const FormatException();
+  }
+  return Map<String, dynamic>.from(value);
+}
+
+void _requireKeys(Map<String, dynamic> value, Set<String> expected) {
+  if (value.length != expected.length || !value.keys.every(expected.contains)) {
+    throw const FormatException();
+  }
+}
+
+List<dynamic> _boundedList(
+  Object? value,
+  int maximum, {
+  bool nonEmpty = false,
+}) {
+  if (value is! List || value.length > maximum || (nonEmpty && value.isEmpty)) {
+    throw const FormatException();
+  }
+  return value;
+}
+
+int _uint(Object? value, int maximum) {
+  if (value is! int || value < 0 || value > maximum) {
+    throw const FormatException();
+  }
+  return value;
+}
+
+int _signed(Object? value, int magnitude) {
+  if (value is! int || value < -magnitude || value > magnitude) {
+    throw const FormatException();
+  }
+  return value;
+}
+
+List<int> _bytes(Object? value, int length) {
+  if (value is! List ||
+      value.length != length ||
+      value.any((byte) => byte is! int || byte < 0 || byte > 255)) {
+    throw const FormatException();
+  }
+  return List<int>.unmodifiable(value.cast<int>());
+}
+
+List<int> _bytesOneOf(Object? value, Set<int> lengths) {
+  if (value is! List ||
+      !lengths.contains(value.length) ||
+      value.any((byte) => byte is! int || byte < 0 || byte > 255)) {
+    throw const FormatException();
+  }
+  return List<int>.unmodifiable(value.cast<int>());
+}
+
+SpendNetwork _network(Object? value) => switch (value) {
+  'mainnet' => SpendNetwork.mainnet,
+  'testnet' => SpendNetwork.testnet,
+  _ => throw const FormatException(),
+};
+
+SpendPool _pool(Object? value) => switch (value) {
+  'transparent' => SpendPool.transparent,
+  'sapling' => SpendPool.sapling,
+  'orchard' => SpendPool.orchard,
+  'ironwood' => SpendPool.ironwood,
+  _ => throw const FormatException(),
+};
+
+SpendInputAuthorization _inputAuthorization(Object? value) => switch (value) {
+  'required' => SpendInputAuthorization.required,
+  'preauthorized_dummy' => SpendInputAuthorization.preauthorizedDummy,
+  _ => throw const FormatException(),
+};
+
+SpendOutputRole _outputRole(Object? value) => switch (value) {
+  'external_payment' => SpendOutputRole.externalPayment,
+  'owned_external_payment' => SpendOutputRole.ownedExternalPayment,
+  'owned_internal' => SpendOutputRole.ownedInternal,
+  _ => throw const FormatException(),
+};
+
+SpendAddressKind _addressKind(Object? value) => switch (value) {
+  'unified' => SpendAddressKind.unified,
+  'sapling' => SpendAddressKind.sapling,
+  'transparent' => SpendAddressKind.transparent,
+  'tex' => SpendAddressKind.tex,
+  _ => throw const FormatException(),
+};
+
+SpendReceiverKind _receiverKind(Object? value) => switch (value) {
+  'transparent' => SpendReceiverKind.transparent,
+  'sapling' => SpendReceiverKind.sapling,
+  'orchard' => SpendReceiverKind.orchard,
+  _ => throw const FormatException(),
+};
+
+String _locationIdentity(SpendPool pool, int actionIndex) =>
+    '${pool.index}:$actionIndex';
+
+String _anchorIdentity(SpendPool pool, int actionIndex, List<int> nullifier) =>
+    '${_locationIdentity(pool, actionIndex)}:${_hexBytes(nullifier)}';
+
+String _hexBytes(List<int> bytes) =>
+    bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+
+bool _sameSet(Set<String> left, Set<String> right) =>
+    left.length == right.length && left.containsAll(right);
+
+bool _sameBytes(List<int> left, List<int> right) {
+  if (left.length != right.length) return false;
+  for (var index = 0; index < left.length; index++) {
+    if (left[index] != right[index]) return false;
+  }
+  return true;
+}
