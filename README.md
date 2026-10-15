@@ -2,15 +2,20 @@
 
 Repository: [chainapsis/vizor-offline-wallet-poc](https://github.com/chainapsis/vizor-offline-wallet-poc) (private). Local workspace: `/Users/rowan/keplr-workspace/vizor-offline-wallet-poc`.
 
-This PoC explores a separate offline Zcash signing app that communicates with Vizor through QR codes. **Haze** is the current working name and design direction: a ronin within mist, with an authored Welcome and a restrained operational interface. The final product name remains undecided. The earlier Seal and signet-ring studies are historical; repository, bundle and protocol identifiers remain technical PoC names. [DESIGN.md](DESIGN.md) defines the current visual system and preserved signing contracts.
+This PoC explores a separate offline Zcash signing app that communicates with Vizor through QR codes. The current interface displays **Vizor Vault**; **Haze** is the internal codename and ronin-in-mist design direction. The final product name remains undecided. The earlier Seal and signet-ring studies are historical; repository, bundle and protocol identifiers remain technical PoC names. [DESIGN.md](DESIGN.md) defines the current visual system and preserved signing contracts.
 
-The latest private companion checkpoint adds direct account connection,
+The ordinary private companion checkpoint adds direct account connection,
 sequential QR signing handoff and safe camera recovery while preserving the
 original request lifetime and exact native cleanup. Native iOS account
 import/locked restart and two-app ordinary signing pass with eight settled
-screens independently reviewed. The Haze checkpoint additionally passes 392
-Flutter tests, both complete native basic-app lanes, and separate iOS
-dark/large-text navigation and UIKit layout checks. [Product acceptance](docs/PRODUCT_ACCEPTANCE.md)
+screens independently reviewed. The core interface checkpoint at
+`6870da697bb248009ca7c1bfc84e49a4cad3575e` passes analysis, all 502 Flutter
+tests and both actual ordinary/basic Android and iOS app lanes. These app
+lanes use synthetic custody and decoded camera input. Both current
+Release/AOT artifacts pass inspection; an isolated Android copy signed with
+a local test identity also passes emulator installation and actual Welcome
+startup without injected input or seed creation. The unsigned iOS artifact
+is not an installable device handoff. [Product acceptance](docs/PRODUCT_ACCEPTANCE.md)
 records exact revisions and the remaining physical, security/privacy and
 distribution gates; this remains a software PoC.
 

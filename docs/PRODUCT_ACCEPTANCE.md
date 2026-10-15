@@ -10,7 +10,7 @@ This specification defines observable acceptance requirements for the Android/iO
 | Bounded QR input and immutable mobile review | Android/iOS software implemented | Native/session/widget tests, raster-to-ABI checks, builds; no physical camera acceptance |
 | Native capability inspection | Disposable probes implemented | Candidate primitives, not a vault or supported-device claim |
 | Shared direct-native one-use signing | Implemented for the ordinary reference profile | Host C ABI, native platform coordinators and app approval/signing; lifecycle/race tests and independent original-PCZT verification with synthetic custody |
-| Shared Flutter product foundation | Haze Home, Settings/Security, preparation/protection, recovery and account/address tasks connected | Deterministic presentation cases across both themes and narrow/large text; actual Android/iOS basic flows and iOS dark/large-text navigation after synthetic protected restoration. Native words and credentials remain outside Flutter; physical acceptance is separate |
+| Shared Flutter product foundation | Vizor Vault Home, Settings/Security, preparation/protection, recovery and account/address tasks connected | Deterministic presentation cases across both themes and narrow/large text; actual Android/iOS basic flows and iOS dark/large-text navigation after synthetic protected restoration. Native words and credentials remain outside Flutter; physical acceptance is separate |
 | Vault and native recovery | Native create/restore/confirmation, protected phrase viewing and typed fault guidance connected to Flutter | Protected-store/coordinator, exact cleanup and native presentation tests; typed fault/late-reply and public-guidance controller/widget tests. Isolated app fault lanes use public fixtures and synthetic custody. Full invalidation and physical custody/recovery remain outstanding |
 | Deliberate wallet removal | Both native storage/admission/final-intent flows and shared Flutter receipt/fresh-empty flow implemented | Held-file, marker-last and provider-absence tests; exact iOS coordinator/presentation roots, queued dispatch, permission callback, detached camera shutdown, worker drain and terminal reentry tests; Android native component lifecycle/replay cases; strict Flutter service/controller and narrow/large-text widget checks. Both actual app lanes verify healthy cancellation, corrupt-vault removal, exact receipt/fresh-empty state clearing, restoration in the same engine and healthy removal with synthetic custody and no protected read during removal. iOS additionally verifies actual preconfirm Home/background/return, native UIKit attachment/dismissal, real-storage close/identity uncertainty, committed worker drain and immutable channel replay. Physical deletion acceptance remains outstanding |
 | Operation-bound platform authorization | Native coordinators and immutable ordinary approval connected through a continuous 1200ms hold or deliberate assistive-technology activation | Short release, secondary pointer, scroll drag, covered route, focus/lifecycle and changed-binding interruption checks; fresh synthetic protected retrieval/signing in both actual app lanes. Actual OS authentication and physical acceptance remain outstanding |
@@ -29,9 +29,40 @@ This specification defines observable acceptance requirements for the Android/iO
 | Android emulator and iOS simulator signing acceptance | Ordinary synthetic software flow verified on both | Fresh app/test/installed-artifact evidence and independent response-pixel verification; Android additionally passes virtual-scene camera request intake. Real OS custody, iOS camera acquisition, physical camera exchange and physical signing acceptance remain unverified |
 | Android app-UID network observation | Read-only test-emulator observer implemented and exercised | Two idle observations bind the same boot, unique package UID and installed E2E APK. Both report an absent target row as unavailable, with null counters and exit code 2. This is observer validation, not a measured signing-flow window or network-isolation evidence |
 | Security and privacy audit status | Separate complete source scans recorded at PoC `31ab7d5` and companion `352db2f5`; full product closure pending | PoC coverage completes ten surfaces with no deferred surface; its single medium Android artifact-inspection finding has a separately reviewed correction. Companion coverage completes eight surfaces with no deferred surface or reportable finding. Neither scan covers later source changes, runtime, final-artifact, release or physical acceptance |
-| Supported-device, offline distribution and update continuity | Unverified | Development APK and unsigned iOS artifact are build evidence only |
+| Supported-device, offline distribution and update continuity | Unverified | Current Release/AOT artifacts pass inspection. A separate local-test-signed Android copy passes emulator installation and Welcome startup; this does not establish an official publisher, physical custody, distribution or updates. The iOS artifact is unsigned |
 
 Acceptance is recorded separately for Android and iOS. Shared code or a pass on one platform does not complete the other platform. Reports identify the exact source revision, build/profile, device model, OS/security patch, commands and observed result. Software-only evidence must be labeled accordingly.
+
+The core interface checkpoint on 2026-10-15 is
+`6870da697bb248009ca7c1bfc84e49a4cad3575e`. It incorporates the main-compatible
+Vizor Vault UI at `be95dfba90d7b241caa0843f8772ce4a83d5780b` and exact
+Android/iOS native-test account-label expectations. Analysis and all 502
+Flutter tests pass. Fresh strict Android build/unit checks and both actual
+ordinary/basic app lanes pass against a frozen source snapshot; the tested
+index tree equals the accepted commit tree. Their response screenshots are
+independently decoded and checked against the original PCZT. Authentication,
+custody and decoded request input remain test substitutes. A separate
+source-only review of `53aebe1..be95dfb` found no new actionable security
+defect; it does not close the full product audit.
+
+At that same core revision, fresh Android and iOS Release/AOT artifacts pass
+inspection with source and HEAD unchanged. The Android `.inspection` APK
+uses the production custody adapters and contains no synthetic test custody.
+A separate local-QA-signed copy preserves all 361 inspected ZIP entries,
+passes signature and 16 KiB ZIP-alignment checks, and passes installed-byte
+readback and actual Welcome startup on the owned emulator without injected
+input or seed creation. Its SHA-256 is
+`fdba8facf20f060c3552b7cda1374cf582b02655ae03bbe5c7b269cbee99ac07`.
+This is an isolated test candidate, not an official publisher or accepted
+distribution. The iOS artifact is unsigned and is not a physical-device
+handoff. Physical hardware protection, real OS authentication, camera
+exchange, runtime network isolation, installation/update/recovery and named
+chain acceptance remain unverified.
+
+This core checkpoint does not include the separately developed mixed-pool
+native profile or the pending second UI iteration. Previously delivered
+expanded implementations remain preserved; their separate acceptance does
+not delay the ordinary/basic physical pass.
 
 The ordinary signing composition is verified at signer revision
 `451f947b8ad73621ac8f233c3eba49486d2edcea` and private companion revision
