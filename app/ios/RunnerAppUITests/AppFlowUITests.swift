@@ -722,7 +722,7 @@ final class AppFlowUITests: XCTestCase {
   private func allowOwnedCameraPromptIfPresent() -> Bool {
     let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     let alert = springboard.alerts.firstMatch
-    guard alert.exists, alert.label.contains("Haze"),
+    guard alert.exists, alert.label.contains("Vizor Vault"),
           alert.label.localizedCaseInsensitiveContains("camera") || alert.label.contains("카메라") else { return false }
     let allow = alert.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Allow", "허용")).firstMatch
     XCTAssertTrue(allow.exists)
