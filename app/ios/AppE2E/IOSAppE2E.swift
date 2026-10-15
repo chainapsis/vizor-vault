@@ -819,7 +819,10 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     coordinator.receive(frames[index]) { [weak self] in
       DispatchQueue.main.async {
         guard let self, !self.closed else { return }
-        precondition(index + 1 < self.frames.count)
+        // Releasing the final source frame precedes asynchronous capture-stop
+        // completion. The fixture has no further frame to submit while that
+        // native acknowledgement is pending.
+        guard index + 1 < self.frames.count else { return }
         self.submit(index + 1)
       }
     }
