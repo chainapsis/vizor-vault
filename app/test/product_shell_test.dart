@@ -954,7 +954,7 @@ void main() {
       await pumpLockedHome(tester);
       await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
-      expect(find.byType(HazeFactRow), findsNWidgets(4));
+      expect(find.byType(HazeFactRow), findsNWidgets(3));
       expect(find.text('Zcash testnet'), findsOneWidget);
       await tester.tap(find.text('Security'));
       await tester.pumpAndSettle();
