@@ -216,6 +216,30 @@ pub fn validate_case(case: NativeCorpusCase) -> Result<ValidatedNativeCorpusCase
     validate_case_with_policy(case, case.network())
 }
 
+/// Verifies an independently produced mobile response against the immutable
+/// request, retained original PCZT, and Core-derived review for `case`.
+pub fn verify_case_response(case: NativeCorpusCase, response_bytes: &[u8]) -> Result<usize> {
+    let fixture = validate_case(case)?;
+    let response = Message::decode(response_bytes)?;
+    ensure!(
+        response.encode()? == response_bytes,
+        "non-canonical mobile response"
+    );
+    let signatures = match (&fixture.request, response) {
+        (NativeCorpusRequest::Legacy(request), Message::SigningResponse(response)) => {
+            response.verify_binding(request, *fixture.validated.review_hash())?;
+            response.signatures
+        }
+        (NativeCorpusRequest::Context(request), Message::ContextSigningResponse(response)) => {
+            response.verify_binding(request, *fixture.validated.review_hash())?;
+            response.signatures
+        }
+        _ => anyhow::bail!("{} response has the wrong message kind", case.label()),
+    };
+    verify_original_authorization(case, &fixture.validated, &signatures, None)?;
+    Ok(signatures.len())
+}
+
 fn validate_case_with_policy(
     case: NativeCorpusCase,
     policy_network: NetworkId,
@@ -291,7 +315,7 @@ fn validate_case_with_policy(
         }
         _ => anyhow::bail!("{} response has the wrong message kind", case.label()),
     };
-    verify_original_authorization(case, &validated, &signatures)?;
+    verify_original_authorization(case, &validated, &signatures, Some(case.signed_pczt()))?;
     Ok(ValidatedNativeCorpusCase {
         case,
         request,
@@ -420,6 +444,7 @@ fn verify_original_authorization(
     case: NativeCorpusCase,
     validated: &ValidatedSpendV2,
     signatures: &[ActionSignature],
+    expected_signed: Option<&[u8]>,
 ) -> Result<()> {
     let original = Pczt::parse(case.original_pczt())
         .map_err(|error| anyhow::anyhow!("parse retained original PCZT: {error:?}"))?;
@@ -450,14 +475,16 @@ fn verify_original_authorization(
         "response signature set differs"
     );
     let signed = apply_signatures(original, signatures)?;
-    ensure!(
-        signed
-            .serialize()
-            .map_err(|error| anyhow::anyhow!("serialize signed PCZT: {error:?}"))?
-            == case.signed_pczt(),
-        "{} signed PCZT bytes differ",
-        case.label()
-    );
+    if let Some(expected_signed) = expected_signed {
+        ensure!(
+            signed
+                .serialize()
+                .map_err(|error| anyhow::anyhow!("serialize signed PCZT: {error:?}"))?
+                == expected_signed,
+            "{} signed PCZT bytes differ",
+            case.label()
+        );
+    }
     Ok(())
 }
 
@@ -689,6 +716,23 @@ mod tests {
             _ => panic!("unexpected request or response kind"),
         };
         assert!(binding.is_err());
+    }
+
+    #[test]
+    fn mobile_response_verifier_rejects_invalid_spend_authorization() {
+        let case = NativeCorpusCase::MainnetOrdinary;
+        assert_eq!(
+            verify_case_response(case, case.response_bytes()).unwrap(),
+            2
+        );
+        let Message::SigningResponse(mut response) =
+            Message::decode(case.response_bytes()).unwrap()
+        else {
+            panic!("kind-3 response")
+        };
+        response.signatures[0].signature[0] ^= 1;
+        let changed = Message::SigningResponse(response).encode().unwrap();
+        assert!(verify_case_response(case, &changed).is_err());
     }
 
     #[test]
