@@ -27,6 +27,7 @@ This specification defines observable acceptance requirements for the Android/iO
 | Ordinary app signing software E2E | Ordinary software vertical verified with synthetic custody | Both actual app lanes drive restoration, review, deliberate approval, fresh synthetic authentication, native signing, response QR and cleanup/handoff. Broader fault/profile/restart/rotation/private-companion acceptance remains incomplete |
 | Expanded two-app software E2E | Multiple-recipient and independent-batch verticals verified at their recorded revisions | Actual QR pixels, fresh native signatures, immutable-request and signed/proven checkpoint verification, one submission per transaction, native history adoption and complete ACK/cleanup. Synthetic custody, injected camera input, Debug artifacts and loopback RPC; physical and release acceptance remain unverified |
 | Android emulator and iOS simulator signing acceptance | Ordinary synthetic software flow verified on both | Fresh app/test/installed-artifact evidence and independent response-pixel verification; Android additionally passes virtual-scene camera request intake. Real OS custody, iOS camera acquisition, physical camera exchange and physical signing acceptance remain unverified |
+| Android app-UID network observation | Read-only test-emulator observer implemented and exercised | Two idle observations bind the same boot, unique package UID and installed E2E APK. Both report an absent target row as unavailable, with null counters and exit code 2. This is observer validation, not a measured signing-flow window or network-isolation evidence |
 | Security and privacy audit status | Separate complete source scans recorded at PoC `31ab7d5` and companion `352db2f5`; full product closure pending | PoC coverage completes ten surfaces with no deferred surface; its single medium Android artifact-inspection finding has a separately reviewed correction. Companion coverage completes eight surfaces with no deferred surface or reportable finding. Neither scan covers later source changes, runtime, final-artifact, release or physical acceptance |
 | Supported-device, offline distribution and update continuity | Unverified | Development APK and unsigned iOS artifact are build evidence only |
 
@@ -339,6 +340,22 @@ Neither unsigned artifact establishes publisher identity, effective signed
 provisioning, physical installation or update continuity. These exact-source
 results retain the preceding display labels and do not cover the separately
 approved Vizor Vault design or later namespace/profile changes.
+
+The Android UID observer at
+`4b2ed72` is separate host test tooling, not an application transport or
+telemetry component. Thirteen Python checks cover exact package selection,
+counter bounds, unavailable/error handling and comparable snapshot identities.
+Actual emulator execution reads the current BPF map twice without installing,
+launching or stopping an app, changing radios or forcing a network-statistics
+poll. Both observations identify the same installed E2E APK, user-zero UID and
+boot, but the target UID has no map row. The collector therefore returns
+`unavailable`, null counters and exit code 2; it never substitutes zero.
+
+These idle observations do not measure a signing flow, attempted or blocked
+network calls, iOS traffic, physical radios or device integrity. Runtime
+privacy acceptance remains open. A usable measured window must retain its
+scenario, ordered timestamps, exact artifact/boot/UID identity and observer
+source. A missing counter or changed identity cannot establish that window.
 
 ## Supported transaction and trust contract
 
