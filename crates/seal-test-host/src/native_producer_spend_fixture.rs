@@ -358,6 +358,9 @@ fn verify_original_authorization(
 fn ensure_compact_capture(profile: NativeProducerProfile, request_pczt: &[u8]) -> Result<()> {
     let captured = Pczt::parse(profile.compact_pczt())
         .map_err(|error| anyhow::anyhow!("parse captured compact PCZT: {error:?}"))?;
+    let original = Pczt::parse(profile.original_pczt())
+        .map_err(|error| anyhow::anyhow!("parse retained original PCZT: {error:?}"))?;
+    validate_owner_marker_binding(&captured, &original)?;
     let normalized =
         compact_signer_view(captured, profile == NativeProducerProfile::MaximumNoChange)?;
     ensure!(
@@ -508,6 +511,7 @@ fn compact_signer_view(original: Pczt, strip_owner: bool) -> Result<Vec<u8>> {
     use zcash_client_backend::data_api::wallet::{SignerView, redact_pczt_for_signer};
 
     let view = redact_pczt_for_signer(&original, SignerView::Compact);
+    exact_owner_marker(&view)?;
     let view = if strip_owner {
         Redactor::new(view)
             .redact_global_with(|mut global| global.redact_proprietary(VIZOR_OWNER_KEY))
@@ -556,9 +560,36 @@ fn compact_signer_view(original: Pczt, strip_owner: bool) -> Result<Vec<u8>> {
         .map_err(|error| anyhow::anyhow!("serialize compact signer view: {error:?}"))
 }
 
+fn validate_owner_marker_binding(compact: &Pczt, original: &Pczt) -> Result<()> {
+    use zcash_client_backend::data_api::wallet::{SignerView, redact_pczt_for_signer};
+
+    let compact = redact_pczt_for_signer(compact, SignerView::Compact);
+    let original = redact_pczt_for_signer(original, SignerView::Compact);
+    ensure!(
+        exact_owner_marker(&compact)? == exact_owner_marker(&original)?,
+        "compact and original owner markers differ"
+    );
+    Ok(())
+}
+
+fn exact_owner_marker(pczt: &Pczt) -> Result<&[u8]> {
+    let proprietary = pczt.global().proprietary();
+    ensure!(
+        proprietary.len() == 1,
+        "PCZT must contain exactly one owner marker, found {:?}",
+        proprietary.keys().collect::<Vec<_>>()
+    );
+    let value = proprietary
+        .get(VIZOR_OWNER_KEY)
+        .context("PCZT owner marker is missing")?;
+    ensure!(!value.is_empty(), "PCZT owner marker is empty");
+    Ok(value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pczt::roles::updater::Updater;
     use seal_core::spend_v2::{sign_context_spend_v2, sign_spend_v2};
 
     fn signed(profile: NativeProducerProfile) -> Vec<u8> {
@@ -689,5 +720,56 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn owner_marker_is_exactly_bound_before_legacy_redaction() {
+        for profile in NativeProducerProfile::ALL {
+            let compact = Pczt::parse(profile.compact_pczt()).unwrap();
+            let original = Pczt::parse(profile.original_pczt()).unwrap();
+            validate_owner_marker_binding(&compact, &original).unwrap();
+
+            let compact_without = Redactor::new(compact.clone())
+                .redact_global_with(|mut global| global.redact_proprietary(VIZOR_OWNER_KEY))
+                .finish();
+            assert!(validate_owner_marker_binding(&compact_without, &original).is_err());
+
+            let original_without = Redactor::new(original.clone())
+                .redact_global_with(|mut global| global.redact_proprietary(VIZOR_OWNER_KEY))
+                .finish();
+            assert!(validate_owner_marker_binding(&compact, &original_without).is_err());
+
+            let original_marker = original
+                .global()
+                .proprietary()
+                .get(VIZOR_OWNER_KEY)
+                .unwrap()
+                .clone();
+            let mut changed_value = original_marker.clone();
+            changed_value[0] ^= 1;
+            let original_changed = Updater::new(original.clone())
+                .update_global_with(|mut global| {
+                    global.set_proprietary(VIZOR_OWNER_KEY.to_owned(), changed_value);
+                })
+                .finish();
+            assert!(validate_owner_marker_binding(&compact, &original_changed).is_err());
+
+            let compact_extra = Updater::new(compact.clone())
+                .update_global_with(|mut global| {
+                    global.set_proprietary("vizor:other-owner".to_owned(), vec![0x42]);
+                })
+                .finish();
+            assert!(validate_owner_marker_binding(&compact_extra, &original).is_err());
+
+            let compact_other_key = Redactor::new(compact.clone())
+                .redact_global_with(|mut global| global.redact_proprietary(VIZOR_OWNER_KEY))
+                .finish();
+            let compact_other_key = Updater::new(compact_other_key)
+                .update_global_with(|mut global| {
+                    global.set_proprietary("vizor:send-lock-owner-v2".to_owned(), original_marker);
+                })
+                .finish();
+            assert!(validate_owner_marker_binding(&compact_other_key, &original).is_err());
+        }
     }
 }
