@@ -22,6 +22,7 @@ use crate::{
     AccountContext, NetworkId,
     operation_candidate::{
         FixtureScheduleEntry, KeylessOperationCandidate, ResourceUsage, decode_fixture_candidate,
+        refresh_fixture_candidate, revalidate_candidate,
     },
     spend_v2::{
         OutputRoleV2, ReviewPoolV2, SignatureLocationV2, SpendPolicyV2, SpendScopeV2,
@@ -798,6 +799,14 @@ fn project_approved_fixture(
     finalize_approved_schedule(evidence)
 }
 
+fn refresh_approved_candidate(
+    evidence: &mut ApprovedFixtureEvidence,
+) -> Result<(), ProjectionError> {
+    evidence.candidate = refresh_fixture_candidate(&evidence.candidate)
+        .map_err(|_| ProjectionError::KeylessCandidate)?;
+    Ok(())
+}
+
 fn assemble_projection(
     nodes: Vec<ProjectedNode>,
     account: &AccountContext,
@@ -1078,6 +1087,7 @@ fn schedule_resources(resources: &ResourceUsage) -> Result<ScheduleResourceUsage
 fn finalize_approved_schedule(
     evidence: ApprovedFixtureEvidence,
 ) -> Result<ScheduleValidatedProjection, ProjectionError> {
+    revalidate_candidate(&evidence.candidate).map_err(|_| ProjectionError::KeylessCandidate)?;
     if evidence.candidate.network != evidence.account.network()
         || evidence.review_context_commitment
             != evidence
@@ -1093,6 +1103,15 @@ fn finalize_approved_schedule(
         .map(|(provisional, node)| (*provisional, node))
         .collect::<BTreeMap<_, _>>();
     if projected_by_provisional.len() != evidence.projected.len() {
+        return Err(ProjectionError::InvalidNodeBinding);
+    }
+    let candidate_nodes = evidence
+        .candidate
+        .nodes
+        .iter()
+        .map(|node| node.provisional_identity)
+        .collect::<BTreeSet<_>>();
+    if candidate_nodes != projected_by_provisional.keys().copied().collect() {
         return Err(ProjectionError::InvalidNodeBinding);
     }
     let projected_nodes = evidence
@@ -1852,6 +1871,7 @@ fn rejects_foreign_pairing_and_incomplete_or_mutated_terminal_mappings() {
 
     let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
     evidence.candidate.network = NetworkId::Mainnet;
+    refresh_approved_candidate(&mut evidence).unwrap();
     assert_eq!(
         finalize_approved_schedule(evidence),
         Err(ProjectionError::InvalidPairing)
@@ -1865,7 +1885,16 @@ fn rejects_foreign_pairing_and_incomplete_or_mutated_terminal_mappings() {
     );
 
     let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
-    evidence.candidate.schedule.pop();
+    let highest_part = evidence
+        .candidate
+        .schedule
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, entry)| entry.part_index)
+        .unwrap()
+        .0;
+    evidence.candidate.schedule.remove(highest_part);
+    refresh_approved_candidate(&mut evidence).unwrap();
     assert_eq!(
         finalize_approved_schedule(evidence),
         Err(ProjectionError::InvalidSchedule)
@@ -1876,7 +1905,7 @@ fn rejects_foreign_pairing_and_incomplete_or_mutated_terminal_mappings() {
         evidence.candidate.schedule[0].child_provisional_identity;
     assert_eq!(
         finalize_approved_schedule(evidence),
-        Err(ProjectionError::InvalidSchedule)
+        Err(ProjectionError::KeylessCandidate)
     );
 
     let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
@@ -1887,6 +1916,7 @@ fn rejects_foreign_pairing_and_incomplete_or_mutated_terminal_mappings() {
         .expect("fanout fixture has a preparation node")
         .0;
     evidence.candidate.schedule[0].child_provisional_identity = preparation;
+    refresh_approved_candidate(&mut evidence).unwrap();
     assert_eq!(
         finalize_approved_schedule(evidence),
         Err(ProjectionError::InvalidSchedule)
@@ -1894,6 +1924,7 @@ fn rejects_foreign_pairing_and_incomplete_or_mutated_terminal_mappings() {
 
     let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
     evidence.candidate.schedule[0].value_zat += 1;
+    refresh_approved_candidate(&mut evidence).unwrap();
     assert_eq!(
         finalize_approved_schedule(evidence),
         Err(ProjectionError::InvalidSchedule)
@@ -1903,11 +1934,14 @@ fn rejects_foreign_pairing_and_incomplete_or_mutated_terminal_mappings() {
     evidence.candidate.schedule[1].part_index = evidence.candidate.schedule[0].part_index;
     assert_eq!(
         finalize_approved_schedule(evidence),
-        Err(ProjectionError::InvalidSchedule)
+        Err(ProjectionError::KeylessCandidate)
     );
 
     let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
-    evidence.candidate.schedule[0].block_offset = PRODUCER_MAX_SCHEDULE_GAP_BLOCKS + 1;
+    for entry in &mut evidence.candidate.schedule {
+        entry.block_offset += PRODUCER_MAX_SCHEDULE_GAP_BLOCKS + 1;
+    }
+    refresh_approved_candidate(&mut evidence).unwrap();
     assert_eq!(
         finalize_approved_schedule(evidence),
         Err(ProjectionError::InvalidSchedule)
@@ -1928,6 +1962,85 @@ fn rejects_foreign_pairing_and_incomplete_or_mutated_terminal_mappings() {
 }
 
 #[test]
+fn rejects_mutable_candidate_state_after_bounded_decode() {
+    let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
+    evidence.candidate.schedule[0].part_index =
+        u32::try_from(evidence.candidate.schedule.len()).unwrap();
+    assert_eq!(
+        finalize_approved_schedule(evidence),
+        Err(ProjectionError::KeylessCandidate)
+    );
+
+    let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
+    evidence.candidate.candidate_digest[0] ^= 1;
+    assert_eq!(
+        finalize_approved_schedule(evidence),
+        Err(ProjectionError::KeylessCandidate)
+    );
+
+    macro_rules! assert_resource_counter_rejected {
+        ($field:ident) => {{
+            let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
+            evidence.candidate.resources.$field += 1;
+            assert_eq!(
+                finalize_approved_schedule(evidence),
+                Err(ProjectionError::KeylessCandidate),
+                stringify!($field)
+            );
+        }};
+    }
+    assert_resource_counter_rejected!(encoded_bytes);
+    assert_resource_counter_rejected!(aggregate_node_bytes);
+    assert_resource_counter_rejected!(decoder_allocation_bytes);
+    assert_resource_counter_rejected!(node_count);
+    assert_resource_counter_rejected!(schedule_entry_count);
+    assert_resource_counter_rejected!(aggregate_actions);
+
+    let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
+    evidence.candidate.nodes[0].action_count += 1;
+    assert_eq!(
+        finalize_approved_schedule(evidence),
+        Err(ProjectionError::KeylessCandidate)
+    );
+
+    let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
+    evidence.candidate.nodes[0].provisional_identity[0] ^= 1;
+    assert_eq!(
+        finalize_approved_schedule(evidence),
+        Err(ProjectionError::KeylessCandidate)
+    );
+
+    let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
+    evidence.candidate.nodes[0].pczt[0] ^= 1;
+    assert_eq!(
+        finalize_approved_schedule(evidence),
+        Err(ProjectionError::KeylessCandidate)
+    );
+
+    let mut evidence = load_approved_fixture("fanout", &FIXTURE_SEED).unwrap();
+    let preparation = evidence
+        .projected
+        .iter()
+        .find(|(_, node)| node.role == NodeRole::Preparation)
+        .expect("fanout fixture has a preparation node")
+        .0;
+    let foreign = load_approved_fixture("direct-canonical", &FIXTURE_SEED).unwrap();
+    let foreign_node = foreign.candidate.nodes[0].clone();
+    let preparation_index = evidence
+        .candidate
+        .nodes
+        .iter()
+        .position(|node| node.provisional_identity == preparation)
+        .unwrap();
+    evidence.candidate.nodes[preparation_index] = foreign_node;
+    refresh_approved_candidate(&mut evidence).unwrap();
+    assert_eq!(
+        finalize_approved_schedule(evidence),
+        Err(ProjectionError::InvalidNodeBinding)
+    );
+}
+
+#[test]
 fn approval_binds_execution_order_even_when_equal_offsets_can_be_permuted() {
     let baseline = project_approved_fixture("multi-stage").unwrap();
     let mut evidence = load_approved_fixture("multi-stage", &FIXTURE_SEED).unwrap();
@@ -1938,6 +2051,7 @@ fn approval_binds_execution_order_even_when_equal_offsets_can_be_permuted() {
         .position(|entries| entries[0].block_offset == entries[1].block_offset)
         .expect("fixture preserves two children at the same block offset");
     evidence.candidate.schedule.swap(equal, equal + 1);
+    refresh_approved_candidate(&mut evidence).unwrap();
     let permuted = finalize_approved_schedule(evidence).unwrap();
     assert_ne!(baseline.schedule, permuted.schedule);
     assert_ne!(baseline.approval_digest, permuted.approval_digest);

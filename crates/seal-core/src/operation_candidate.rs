@@ -187,6 +187,8 @@ pub(super) enum CandidateError {
     ScheduleHeightOverflow,
     #[error("candidate arithmetic overflowed")]
     ArithmeticOverflow,
+    #[error("decoded candidate fields no longer match their bounded encoding")]
+    CandidateIntegrity,
     #[error("fixture evidence is malformed: {0}")]
     Fixture(String),
 }
@@ -552,6 +554,112 @@ fn encode_candidate_for_test(
         encoded.extend_from_slice(&entry.block_offset.to_be_bytes());
     }
     encoded
+}
+
+fn encode_existing_candidate(
+    candidate: &KeylessOperationCandidate,
+    policy: CandidatePolicy,
+) -> Result<Vec<u8>, CandidateError> {
+    policy.validate()?;
+    if candidate.nodes.is_empty() || candidate.nodes.len() > policy.max_nodes {
+        return Err(CandidateError::NodeCount);
+    }
+    if candidate.schedule.len() > policy.max_schedule_entries {
+        return Err(CandidateError::ScheduleCount);
+    }
+    let mut encoded_len = 4usize + 1 + 1 + 32 + 4 + 4 + 4;
+    let mut aggregate_node_bytes = 0usize;
+    for node in &candidate.nodes {
+        if node.pczt.is_empty() || node.pczt.len() > policy.max_node_bytes {
+            return Err(CandidateError::NodeBytes);
+        }
+        aggregate_node_bytes = aggregate_node_bytes
+            .checked_add(node.pczt.len())
+            .ok_or(CandidateError::ArithmeticOverflow)?;
+        if aggregate_node_bytes > policy.max_aggregate_node_bytes {
+            return Err(CandidateError::AggregateNodeBytes);
+        }
+        encoded_len = encoded_len
+            .checked_add(4)
+            .and_then(|length| length.checked_add(node.pczt.len()))
+            .ok_or(CandidateError::ArithmeticOverflow)?;
+    }
+    checked_decoder_allocation(
+        aggregate_node_bytes,
+        candidate.nodes.len(),
+        candidate.schedule.len(),
+    )
+    .and_then(|allocation| {
+        if allocation > policy.max_decoder_allocation_bytes {
+            Err(CandidateError::DecoderAllocation)
+        } else {
+            Ok(())
+        }
+    })?;
+    encoded_len = encoded_len
+        .checked_add(
+            candidate
+                .schedule
+                .len()
+                .checked_mul(4 + 32 + 8 + 4)
+                .ok_or(CandidateError::ArithmeticOverflow)?,
+        )
+        .ok_or(CandidateError::ArithmeticOverflow)?;
+    if encoded_len > policy.max_encoded_bytes {
+        return Err(CandidateError::EncodedBytes);
+    }
+
+    let mut encoded = Vec::with_capacity(encoded_len);
+    encoded.extend_from_slice(MAGIC);
+    encoded.push(TEST_FORMAT_VERSION);
+    encoded.push(candidate.network as u8);
+    encoded.extend_from_slice(&candidate.correlation_id);
+    encoded.extend_from_slice(&candidate.schedule_origin_height.to_be_bytes());
+    encoded.extend_from_slice(
+        &u32::try_from(candidate.nodes.len())
+            .map_err(|_| CandidateError::NodeCount)?
+            .to_be_bytes(),
+    );
+    encoded.extend_from_slice(
+        &u32::try_from(candidate.schedule.len())
+            .map_err(|_| CandidateError::ScheduleCount)?
+            .to_be_bytes(),
+    );
+    for node in &candidate.nodes {
+        encoded.extend_from_slice(
+            &u32::try_from(node.pczt.len())
+                .map_err(|_| CandidateError::NodeBytes)?
+                .to_be_bytes(),
+        );
+        encoded.extend_from_slice(&node.pczt);
+    }
+    for entry in &candidate.schedule {
+        encoded.extend_from_slice(&entry.part_index.to_be_bytes());
+        encoded.extend_from_slice(&entry.child_provisional_identity);
+        encoded.extend_from_slice(&entry.value_zat.to_be_bytes());
+        encoded.extend_from_slice(&entry.block_offset.to_be_bytes());
+    }
+    debug_assert_eq!(encoded.len(), encoded_len);
+    Ok(encoded)
+}
+
+pub(super) fn revalidate_candidate(
+    candidate: &KeylessOperationCandidate,
+) -> Result<(), CandidateError> {
+    let policy = CandidatePolicy::fixture_evidence();
+    let encoded = encode_existing_candidate(candidate, policy)?;
+    let rebuilt = decode_candidate(&encoded, policy)?;
+    if rebuilt != *candidate {
+        return Err(CandidateError::CandidateIntegrity);
+    }
+    Ok(())
+}
+
+pub(super) fn refresh_fixture_candidate(
+    candidate: &KeylessOperationCandidate,
+) -> Result<KeylessOperationCandidate, CandidateError> {
+    let policy = CandidatePolicy::fixture_evidence();
+    decode_candidate(&encode_existing_candidate(candidate, policy)?, policy)
 }
 
 pub(super) fn decode_fixture_candidate(
