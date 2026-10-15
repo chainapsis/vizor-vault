@@ -91,6 +91,7 @@ Future<void> captureDesignSurface(
   Map<String, Object?> evidence = const {},
 }) async {
   expect(tester.takeException(), isNull);
+  await precacheVisibleImages(tester);
   final boundary =
       boundaryKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
   await tester.runAsync(() async {
@@ -125,6 +126,17 @@ Future<void> captureDesignSurface(
     });
     File('${directory.path}/$stem.json').writeAsStringSync('$metadata\n');
   });
+}
+
+/// Decodes every on-screen asset image so captures show artwork, not gaps.
+Future<void> precacheVisibleImages(WidgetTester tester) async {
+  final images = find.byType(Image).evaluate().toList();
+  if (images.isEmpty) return;
+  for (final element in images) {
+    final image = element.widget as Image;
+    await tester.runAsync(() => precacheImage(image.image, element));
+  }
+  await tester.pump();
 }
 
 bool isInScrollableFlow(WidgetTester tester, Finder finder) {
