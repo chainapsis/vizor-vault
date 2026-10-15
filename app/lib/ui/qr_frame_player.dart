@@ -80,7 +80,7 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
               Center(
                 child: SizedBox(
                   width: side,
-                  child: _QrControlBar(
+                  child: QrPlaybackControls(
                     part: 'Part ${_index + 1} of $count',
                     playing: _playing,
                     onTogglePlaying: _togglePlaying,
@@ -100,8 +100,9 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
 ///
 /// It sits below the plate and never overlays it. At large text the buttons
 /// wrap under the part text instead of shrinking the plate.
-class _QrControlBar extends StatelessWidget {
-  const _QrControlBar({
+class QrPlaybackControls extends StatelessWidget {
+  const QrPlaybackControls({
+    super.key,
     required this.part,
     required this.playing,
     required this.onTogglePlaying,

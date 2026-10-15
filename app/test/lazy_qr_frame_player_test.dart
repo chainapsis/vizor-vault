@@ -1,0 +1,425 @@
+import 'dart:async';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/qr_frame.dart';
+import 'package:seal/data/qr_frame_source.dart';
+import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/lazy_qr_frame_player.dart';
+import 'package:seal/ui/qr_frame_player.dart';
+
+class _LoadCall {
+  _LoadCall(this.index);
+
+  final int index;
+  final completer = Completer<QrFrame>();
+}
+
+class _FakeSource implements QrFrameSource {
+  _FakeSource(this.frameCount);
+
+  @override
+  final int frameCount;
+
+  @override
+  bool isClosed = false;
+
+  final calls = <_LoadCall>[];
+  int activeLoads = 0;
+  int maximumActiveLoads = 0;
+
+  @override
+  Future<QrFrame> load(int index) {
+    final call = _LoadCall(index);
+    calls.add(call);
+    activeLoads++;
+    if (activeLoads > maximumActiveLoads) maximumActiveLoads = activeLoads;
+    return call.completer.future.whenComplete(() => activeLoads--);
+  }
+}
+
+QrFrame _frame(int marker) {
+  const size = 21;
+  final modules = List.filled(size * size, '0');
+  modules[marker] = '1';
+  return QrFrame.fromNative({'size': size, 'modules': modules.join()});
+}
+
+final _plate = find.byWidgetPredicate(
+  (widget) => widget is CustomPaint && widget.painter is QrMatrixPainter,
+);
+final _controls = find.byKey(const ValueKey('qr-frame-controls'));
+final _playPause = find.byKey(const ValueKey('qr-frame-play-pause'));
+final _next = find.byKey(const ValueKey('qr-frame-next'));
+
+QrFrame _paintedFrame(WidgetTester tester) =>
+    (tester.widget<CustomPaint>(_plate).painter! as QrMatrixPainter).frame;
+
+Widget _host(
+  QrFrameSource source, {
+  required VoidCallback onUnavailable,
+  bool tickerEnabled = true,
+  double maxWidth = 280,
+  double textScale = 1,
+  Brightness brightness = Brightness.light,
+  bool reduceMotion = false,
+  GlobalKey? boundaryKey,
+  GlobalKey<NavigatorState>? navigatorKey,
+}) => MaterialApp(
+  navigatorKey: navigatorKey,
+  theme: buildAppTheme(brightness),
+  home: MediaQuery(
+    data: MediaQueryData(
+      textScaler: TextScaler.linear(textScale),
+      disableAnimations: reduceMotion,
+      accessibleNavigation: reduceMotion,
+    ),
+    child: Scaffold(
+      body: TickerMode(
+        enabled: tickerEnabled,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxWidth),
+            child: RepaintBoundary(
+              key: boundaryKey,
+              child: LazyQrFramePlayer(
+                source: source,
+                label: 'Signed response QR',
+                onUnavailable: onUnavailable,
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  ),
+);
+
+Future<void> _showFirst(
+  WidgetTester tester,
+  _FakeSource source, {
+  VoidCallback? onUnavailable,
+}) async {
+  await tester.pumpWidget(_host(source, onUnavailable: onUnavailable ?? () {}));
+  expect(source.calls.map((call) => call.index), [0]);
+  source.calls.single.completer.complete(_frame(0));
+  await tester.pump();
+  expect(_plate, findsOneWidget);
+}
+
+void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(
+    () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+  );
+
+  testWidgets('loads only the current frame and advances after each success', (
+    tester,
+  ) async {
+    final source = _FakeSource(3);
+    await _showFirst(tester, source);
+    final first = _paintedFrame(tester);
+
+    await tester.pump(const Duration(milliseconds: 499));
+    expect(source.calls.length, 1);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(source.calls.map((call) => call.index), [0, 1]);
+    expect(source.maximumActiveLoads, 1);
+    final second = _frame(1);
+    source.calls[1].completer.complete(second);
+    await tester.pump();
+    await tester.pump();
+    expect(_paintedFrame(tester), same(second));
+    expect(first.isDark(0, 0), isFalse);
+
+    await tester.pump(const Duration(milliseconds: 499));
+    expect(source.calls.length, 2);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(source.calls.map((call) => call.index), [0, 1, 2]);
+    expect(source.maximumActiveLoads, 1);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(second.isDark(1, 0), isFalse);
+    source.calls[2].completer.complete(_frame(2));
+    await tester.pump();
+  });
+
+  testWidgets('pause cancels a pending automatic frame and closes it late', (
+    tester,
+  ) async {
+    final source = _FakeSource(3);
+    await _showFirst(tester, source);
+    final first = _paintedFrame(tester);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(source.calls.map((call) => call.index), [0, 1]);
+
+    await tester.tap(find.text('Pause'));
+    await tester.pump();
+    expect(find.text('Play'), findsOneWidget);
+    final late = _frame(1);
+    source.calls[1].completer.complete(late);
+    await tester.pump();
+    expect(_paintedFrame(tester), same(first));
+    expect(late.isDark(1, 0), isFalse);
+    await tester.pump(const Duration(seconds: 1));
+    expect(source.calls.length, 2);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Next serializes behind auto load and coalesces repeated taps', (
+    tester,
+  ) async {
+    final source = _FakeSource(4);
+    await _showFirst(tester, source);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(source.calls.map((call) => call.index), [0, 1]);
+
+    await tester.tap(find.text('Next'));
+    await tester.tap(find.text('Next'));
+    await tester.pump();
+    expect(source.calls.length, 2);
+    final staleAuto = _frame(1);
+    source.calls[1].completer.complete(staleAuto);
+    await tester.pump();
+    expect(staleAuto.isDark(1, 0), isFalse);
+    expect(source.calls.map((call) => call.index), [0, 1, 1]);
+    expect(source.maximumActiveLoads, 1);
+
+    await tester.tap(find.text('Next'));
+    await tester.tap(find.text('Next'));
+    await tester.pump();
+    expect(source.calls.length, 3);
+    final manual = _frame(1);
+    source.calls[2].completer.complete(manual);
+    await tester.pump();
+    expect(_paintedFrame(tester), same(manual));
+    expect(find.text('Part 2 of 4'), findsOneWidget);
+    expect(find.text('Play'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('source replacement never paints the old late callback', (
+    tester,
+  ) async {
+    final oldSource = _FakeSource(2);
+    final newSource = _FakeSource(2);
+    await _showFirst(tester, oldSource);
+    final oldCurrent = _paintedFrame(tester);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(oldSource.calls.map((call) => call.index), [0, 1]);
+
+    await tester.pumpWidget(_host(newSource, onUnavailable: () {}));
+    expect(_plate, findsNothing);
+    expect(oldCurrent.isDark(0, 0), isFalse);
+    expect(newSource.calls, isEmpty);
+    final stale = _frame(1);
+    oldSource.calls[1].completer.complete(stale);
+    await tester.pump();
+    expect(stale.isDark(1, 0), isFalse);
+    expect(newSource.calls.map((call) => call.index), [0]);
+    expect(_plate, findsNothing);
+
+    final current = _frame(2);
+    newSource.calls.single.completer.complete(current);
+    await tester.pump();
+    expect(_paintedFrame(tester), same(current));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('dispose closes both the current and a late pending frame', (
+    tester,
+  ) async {
+    final source = _FakeSource(2);
+    await _showFirst(tester, source);
+    final current = _paintedFrame(tester);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(current.isDark(0, 0), isFalse);
+
+    final late = _frame(1);
+    source.calls[1].completer.complete(late);
+    await tester.pump();
+    expect(late.isDark(1, 0), isFalse);
+  });
+
+  testWidgets('background and TickerMode hide, close, and reacquire', (
+    tester,
+  ) async {
+    final source = _FakeSource(2);
+    await _showFirst(tester, source);
+    final first = _paintedFrame(tester);
+
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(_plate, findsNothing);
+    expect(first.isDark(0, 0), isFalse);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(source.calls.map((call) => call.index), [0, 0]);
+    final resumed = _frame(2);
+    source.calls[1].completer.complete(resumed);
+    await tester.pump();
+    await tester.pump();
+    expect(_plate, findsOneWidget);
+
+    await tester.pumpWidget(
+      _host(source, onUnavailable: () {}, tickerEnabled: false),
+    );
+    expect(_plate, findsNothing);
+    expect(resumed.isDark(2, 0), isFalse);
+    await tester.pumpWidget(
+      _host(source, onUnavailable: () {}, tickerEnabled: true),
+    );
+    expect(source.calls.map((call) => call.index), [0, 0, 0]);
+    source.calls[2].completer.complete(_frame(3));
+    await tester.pump();
+    await tester.pump();
+    expect(_plate, findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a covered route hides and closes until the route is current', (
+    tester,
+  ) async {
+    final source = _FakeSource(2);
+    final navigatorKey = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      _host(source, onUnavailable: () {}, navigatorKey: navigatorKey),
+    );
+    source.calls.single.completer.complete(_frame(0));
+    await tester.pump();
+    final current = _paintedFrame(tester);
+
+    unawaited(
+      navigatorKey.currentState!.push<void>(
+        MaterialPageRoute(builder: (_) => const Scaffold()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(_plate, findsNothing);
+    expect(current.isDark(0, 0), isFalse);
+    navigatorKey.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(source.calls.map((call) => call.index), [0, 0]);
+    source.calls[1].completer.complete(_frame(1));
+    await tester.pump();
+    await tester.pump();
+    expect(_plate, findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('source closure hides the QR and reports unavailable once', (
+    tester,
+  ) async {
+    final source = _FakeSource(1);
+    var unavailable = 0;
+    await _showFirst(tester, source, onUnavailable: () => unavailable++);
+    final current = _paintedFrame(tester);
+    source.isClosed = true;
+    await tester.pumpWidget(_host(source, onUnavailable: () => unavailable++));
+    await tester.pump();
+    expect(_plate, findsNothing);
+    expect(current.isDark(0, 0), isFalse);
+    expect(unavailable, 1);
+    await tester.pump(const Duration(seconds: 1));
+    expect(unavailable, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('an invalid native frame count never starts a load', (
+    tester,
+  ) async {
+    final source = _FakeSource(13);
+    var unavailable = 0;
+    await tester.pumpWidget(_host(source, onUnavailable: () => unavailable++));
+    await tester.pump();
+    expect(source.calls, isEmpty);
+    expect(_plate, findsNothing);
+    expect(unavailable, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('native load failure is fail closed and reports once', (
+    tester,
+  ) async {
+    final source = _FakeSource(2);
+    var unavailable = 0;
+    await tester.pumpWidget(_host(source, onUnavailable: () => unavailable++));
+    source.calls.single.completer.completeError(StateError('unavailable'));
+    await tester.pump();
+    await tester.pump();
+    expect(_plate, findsNothing);
+    expect(unavailable, 1);
+    expect(source.calls.length, 1);
+    await tester.pump(const Duration(seconds: 1));
+    expect(unavailable, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'reuses square quiet-zone painter and 48 targets at 320/200% $brightness',
+      (tester) async {
+        final source = _FakeSource(2);
+        final boundaryKey = GlobalKey();
+        await tester.pumpWidget(
+          _host(
+            source,
+            onUnavailable: () {},
+            maxWidth: 280,
+            textScale: 2,
+            brightness: brightness,
+            reduceMotion: true,
+            boundaryKey: boundaryKey,
+          ),
+        );
+        source.calls.single.completer.complete(_frame(0));
+        await tester.pump();
+
+        final plate = tester.getRect(_plate);
+        final controls = tester.getRect(_controls);
+        expect(plate.width, 280);
+        expect(plate.height, 280);
+        expect(controls.width, closeTo(plate.width, 1));
+        expect(controls.top, greaterThanOrEqualTo(plate.bottom));
+        for (final target in [_playPause, _next]) {
+          expect(tester.getRect(target).width, greaterThanOrEqualTo(48));
+          expect(tester.getRect(target).height, greaterThanOrEqualTo(48));
+        }
+        expect(
+          tester.widget<CustomPaint>(_plate).painter,
+          isA<QrMatrixPainter>(),
+        );
+
+        await tester.runAsync(() async {
+          final boundary =
+              boundaryKey.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary;
+          final image = await boundary.toImage(pixelRatio: 1);
+          final bytes = await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          );
+          int pixel(int x, int y, int channel) =>
+              bytes!.getUint8((y * image.width + x) * 4 + channel);
+          expect(pixel(1, 1, 0), 255);
+          expect(pixel(1, 1, 1), 255);
+          expect(pixel(44, 44, 0), 0);
+          expect(pixel(44, 44, 1), 0);
+          image.dispose();
+        });
+
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(source.calls.map((call) => call.index), [0, 1]);
+        final next = _frame(1);
+        source.calls[1].completer.complete(next);
+        await tester.pump();
+        await tester.pump();
+        expect(_paintedFrame(tester), same(next));
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+}

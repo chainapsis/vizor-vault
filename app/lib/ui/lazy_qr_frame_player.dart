@@ -1,0 +1,410 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../data/qr_frame.dart';
+import '../data/qr_frame_source.dart';
+import 'design_tokens.dart';
+import 'qr_frame_player.dart';
+
+/// Displays one owner-backed QR frame at a time without caching the sequence.
+class LazyQrFramePlayer extends StatefulWidget {
+  const LazyQrFramePlayer({
+    super.key,
+    required this.source,
+    required this.label,
+    required this.onUnavailable,
+  });
+
+  final QrFrameSource source;
+  final String label;
+  final VoidCallback onUnavailable;
+
+  @override
+  State<LazyQrFramePlayer> createState() => _LazyQrFramePlayerState();
+}
+
+class _LoadRequest {
+  const _LoadRequest({
+    required this.source,
+    required this.sourceSerial,
+    required this.generation,
+    required this.index,
+    required this.automatic,
+  });
+
+  final QrFrameSource source;
+  final int sourceSerial;
+  final int generation;
+  final int index;
+  final bool automatic;
+}
+
+class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
+    with WidgetsBindingObserver {
+  static const _frameInterval = Duration(milliseconds: 500);
+  static const _minimumFrameCount = 1;
+  static const _maximumFrameCount = 12;
+
+  QrFrame? _frame;
+  Timer? _timer;
+  _LoadRequest? _queuedLoad;
+  bool _loadInFlight = false;
+  bool _pendingAutomatic = false;
+  bool _playing = true;
+  bool _foreground = false;
+  bool _attached = true;
+  bool _eligible = false;
+  bool _failed = false;
+  bool _unavailableReported = false;
+  bool _disposed = false;
+  int _frameCount = 0;
+  int _index = 0;
+  int _sourceSerial = 0;
+  int _generation = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _foreground =
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    _configureSource();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _refreshEligibility(rebuild: false);
+  }
+
+  @override
+  void didUpdateWidget(LazyQrFramePlayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.source, widget.source)) {
+      _invalidate(closeFrame: true);
+      _eligible = false;
+      _sourceSerial++;
+      _index = 0;
+      _playing = true;
+      _failed = false;
+      _unavailableReported = false;
+      _configureSource();
+    }
+    _refreshEligibility(rebuild: false);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _refreshEligibility(rebuild: true);
+  }
+
+  @override
+  void deactivate() {
+    _attached = false;
+    _applyEligibility(false, rebuild: false);
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _attached = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refreshEligibility(rebuild: true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    WidgetsBinding.instance.removeObserver(this);
+    _invalidate(closeFrame: true);
+    super.dispose();
+  }
+
+  void _configureSource() {
+    try {
+      _frameCount = widget.source.frameCount;
+    } catch (_) {
+      _frameCount = 0;
+    }
+    if (_frameCount < _minimumFrameCount ||
+        _frameCount > _maximumFrameCount ||
+        _sourceClosed()) {
+      _failed = true;
+      _reportUnavailable();
+    }
+  }
+
+  bool _sourceClosed() {
+    try {
+      return widget.source.isClosed;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  bool _isCurrentRoute() => ModalRoute.isCurrentOf(context) ?? true;
+
+  void _refreshEligibility({required bool rebuild}) {
+    if (_disposed) return;
+    if (_sourceClosed()) {
+      _fail(rebuild: rebuild);
+      return;
+    }
+    final eligible =
+        _attached &&
+        _foreground &&
+        _isCurrentRoute() &&
+        TickerMode.valuesOf(context).enabled;
+    _applyEligibility(eligible, rebuild: rebuild);
+  }
+
+  void _applyEligibility(bool eligible, {required bool rebuild}) {
+    if (_eligible == eligible) return;
+    _eligible = eligible;
+    if (!eligible) {
+      _invalidate(closeFrame: true);
+      if (rebuild && mounted) setState(() {});
+      return;
+    }
+    if (!_failed) {
+      _generation++;
+      _queueOrStart(
+        _LoadRequest(
+          source: widget.source,
+          sourceSerial: _sourceSerial,
+          generation: _generation,
+          index: _index,
+          automatic: false,
+        ),
+      );
+    }
+    if (rebuild && mounted) setState(() {});
+  }
+
+  void _invalidate({required bool closeFrame}) {
+    _generation++;
+    _timer?.cancel();
+    _timer = null;
+    _queuedLoad = null;
+    if (closeFrame) {
+      _frame?.close();
+      _frame = null;
+    }
+  }
+
+  void _fail({required bool rebuild}) {
+    if (_failed) return;
+    _failed = true;
+    _eligible = false;
+    _invalidate(closeFrame: true);
+    if (rebuild && mounted) setState(() {});
+    _reportUnavailable();
+  }
+
+  void _reportUnavailable() {
+    if (_unavailableReported || _disposed) return;
+    _unavailableReported = true;
+    final sourceSerial = _sourceSerial;
+    final callback = widget.onUnavailable;
+    scheduleMicrotask(() {
+      if (!_disposed && mounted && _failed && sourceSerial == _sourceSerial) {
+        callback();
+      }
+    });
+  }
+
+  void _queueOrStart(_LoadRequest request) {
+    if (_disposed || _failed || !_eligible) return;
+    if (_loadInFlight) {
+      _queuedLoad = request;
+      return;
+    }
+    _startLoad(request);
+  }
+
+  void _startLoad(_LoadRequest request) {
+    _loadInFlight = true;
+    _pendingAutomatic = request.automatic;
+    _timer?.cancel();
+    _timer = null;
+    unawaited(_load(request));
+  }
+
+  Future<void> _load(_LoadRequest request) async {
+    QrFrame? loaded;
+    Object? failure;
+    try {
+      loaded = await request.source.load(request.index);
+    } catch (error) {
+      failure = error;
+    }
+
+    final current =
+        !_disposed &&
+        mounted &&
+        _eligible &&
+        !_failed &&
+        identical(request.source, widget.source) &&
+        request.sourceSerial == _sourceSerial &&
+        request.generation == _generation &&
+        (!request.automatic || _playing);
+    var closed = false;
+    try {
+      closed = request.source.isClosed;
+    } catch (_) {
+      closed = true;
+    }
+
+    if (loaded != null) {
+      if (!current || closed || failure != null) {
+        loaded.close();
+      } else {
+        final previous = _frame;
+        _frame = loaded;
+        _index = request.index;
+        previous?.close();
+        setState(() {});
+        _scheduleTick();
+      }
+    }
+
+    if (current && (failure != null || closed)) {
+      _fail(rebuild: true);
+    }
+
+    _loadInFlight = false;
+    _pendingAutomatic = false;
+    final queued = _queuedLoad;
+    _queuedLoad = null;
+    if (queued != null &&
+        !_disposed &&
+        !_failed &&
+        _eligible &&
+        identical(queued.source, widget.source) &&
+        queued.sourceSerial == _sourceSerial &&
+        queued.generation == _generation) {
+      _startLoad(queued);
+    }
+  }
+
+  void _scheduleTick() {
+    _timer?.cancel();
+    if (_disposed || !_eligible || _failed || _frame == null) return;
+    _timer = Timer(_frameInterval, () {
+      _timer = null;
+      if (_disposed || !_eligible || _failed) return;
+      if (_sourceClosed()) {
+        _fail(rebuild: true);
+        return;
+      }
+      if (_playing && _frameCount > 1) {
+        _queueOrStart(
+          _LoadRequest(
+            source: widget.source,
+            sourceSerial: _sourceSerial,
+            generation: _generation,
+            index: (_index + 1) % _frameCount,
+            automatic: true,
+          ),
+        );
+      } else {
+        _scheduleTick();
+      }
+    });
+  }
+
+  void _togglePlaying() {
+    if (_playing) {
+      _playing = false;
+      _timer?.cancel();
+      _timer = null;
+      if (_loadInFlight && _pendingAutomatic) {
+        _generation++;
+        _queuedLoad = null;
+      }
+    } else {
+      _playing = true;
+    }
+    setState(() {});
+    _scheduleTick();
+  }
+
+  void _showNext() {
+    _playing = false;
+    _timer?.cancel();
+    _timer = null;
+    if (_loadInFlight && !_pendingAutomatic) {
+      setState(() {});
+      return;
+    }
+    if (_loadInFlight && _pendingAutomatic) {
+      _generation++;
+    }
+    final request = _LoadRequest(
+      source: widget.source,
+      sourceSerial: _sourceSerial,
+      generation: _generation,
+      index: (_index + 1) % _frameCount,
+      automatic: false,
+    );
+    _queueOrStart(request);
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_failed && _sourceClosed()) _fail(rebuild: false);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final side = math.min(360.0, constraints.maxWidth);
+        final frame = _frame;
+        final visible =
+            _eligible && !_failed && !_sourceClosed() && frame != null;
+        if (!visible) {
+          return SizedBox.square(
+            key: const ValueKey('lazy-qr-frame-hidden'),
+            dimension: side,
+          );
+        }
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Semantics(
+              container: true,
+              label:
+                  '${widget.label} frame ${_index + 1} of $_frameCount. Scan with your wallet app.',
+              image: true,
+              child: ExcludeSemantics(
+                child: Center(
+                  child: SizedBox.square(
+                    dimension: side,
+                    child: CustomPaint(painter: QrMatrixPainter(frame)),
+                  ),
+                ),
+              ),
+            ),
+            if (_frameCount > 1) ...[
+              const SizedBox(height: HazeSpacing.sm),
+              Center(
+                child: SizedBox(
+                  width: side,
+                  child: QrPlaybackControls(
+                    part: 'Part ${_index + 1} of $_frameCount',
+                    playing: _playing,
+                    onTogglePlaying: _togglePlaying,
+                    onNext: _showNext,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
