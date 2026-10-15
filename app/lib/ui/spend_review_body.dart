@@ -25,161 +25,168 @@ class SpendReviewBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final payments = review.payments;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (review.scope case final DependentSpendScope scope) ...[
+    // Keep review facts separate when a scrolling ancestor accepts annotations.
+    // Native accessibility must not receive one combined payment/change label.
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (review.scope case final DependentSpendScope scope) ...[
+            _Section(
+              title: 'Dependent transaction',
+              children: [
+                Text(
+                  'Stage ${scope.stageIndex + 1} · Part ${scope.partIndex + 1}',
+                ),
+                const Text(
+                  'This response covers this transaction. Your wallet app coordinates the remaining steps.',
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+          ],
+          if (payments.length == 1)
+            _Payment(
+              key: const ValueKey('spend-payment-0'),
+              output: payments.single,
+              feeZat: review.feeZat,
+            )
+          else if (payments.isNotEmpty) ...[
+            _Section(
+              children: [
+                _Amount(label: 'Amount', amount: review.externalPaymentZat),
+                _Amount(label: 'Tx fee', amount: review.feeZat),
+              ],
+            ),
+            for (final (index, payment) in payments.indexed) ...[
+              const SizedBox(height: 24),
+              _Section(
+                title: 'Recipient ${index + 1} of ${payments.length}',
+                children: [
+                  _Payment(
+                    key: ValueKey('spend-payment-$index'),
+                    output: payment,
+                  ),
+                ],
+              ),
+            ],
+          ] else
+            _Section(
+              title: 'Within this account',
+              children: [
+                const Text('No payment leaves this account.'),
+                _Amount(label: 'Tx fee', amount: review.feeZat),
+              ],
+            ),
+          const SizedBox(height: 32),
           _Section(
-            title: 'Dependent transaction',
+            title: 'Only on Vizor Vault',
             children: [
-              Text(
-                'Stage ${scope.stageIndex + 1} · Part ${scope.partIndex + 1}',
+              if (review.internalOutputs.isEmpty)
+                const Text('No change returned')
+              else
+                for (final (index, output)
+                    in review.internalOutputs.indexed) ...[
+                  _Amount(
+                    label: review.internalOutputs.length == 1
+                        ? (payments.isEmpty ? 'Internal output' : 'Change')
+                        : 'Internal output ${index + 1} of ${review.internalOutputs.length}',
+                    amount: output.amountZat,
+                  ),
+                  Text(
+                    payments.isEmpty
+                        ? 'Belongs to Account 0 · verified by this phone'
+                        : 'Back to Account 0 · verified by this phone',
+                  ),
+                  Text(_poolLabel(output.pool)),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: const Text('Full address'),
+                    children: [
+                      HazeChunkedValue(output.address),
+                      if (output.memo case final memo?) _Memo(memo: memo),
+                    ],
+                  ),
+                ],
+              _Amount(
+                key: const ValueKey('spend-external-debit'),
+                label: 'Total leaving Account 0',
+                amount: review.externalDebitZat,
               ),
               const Text(
-                'This response covers this transaction. Your wallet app coordinates the remaining steps.',
+                'Includes the Tx fee; excludes payments back to this account.',
               ),
+              _Fact(
+                label: 'Signing with',
+                value:
+                    '${accountName.signingLabel} · ${_networkLabel(review.network)}',
+              ),
+              if (review.poolBalances
+                      .where(
+                        (balance) =>
+                            balance.inputZat != 0 || balance.outputZat != 0,
+                      )
+                      .length >
+                  1) ...[
+                _Fact(
+                  label: 'Input pools',
+                  value: review.poolBalances
+                      .where((balance) => balance.inputZat != 0)
+                      .map((balance) => _poolLabel(balance.pool))
+                      .join(', '),
+                ),
+                _Fact(
+                  label: 'Output pools',
+                  value: review.poolBalances
+                      .where((balance) => balance.outputZat != 0)
+                      .map((balance) => _poolLabel(balance.pool))
+                      .join(', '),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 24),
-        ],
-        if (payments.length == 1)
-          _Payment(
-            key: const ValueKey('spend-payment-0'),
-            output: payments.single,
-            feeZat: review.feeZat,
-          )
-        else if (payments.isNotEmpty) ...[
           _Section(
+            title: 'Request details',
             children: [
-              _Amount(label: 'Amount', amount: review.externalPaymentZat),
-              _Amount(label: 'Tx fee', amount: review.feeZat),
-            ],
-          ),
-          for (final (index, payment) in payments.indexed) ...[
-            const SizedBox(height: 24),
-            _Section(
-              title: 'Recipient ${index + 1} of ${payments.length}',
-              children: [
-                _Payment(
-                  key: ValueKey('spend-payment-$index'),
-                  output: payment,
-                ),
-              ],
-            ),
-          ],
-        ] else
-          _Section(
-            title: 'Within this account',
-            children: [
-              const Text('No payment leaves this account.'),
-              _Amount(label: 'Tx fee', amount: review.feeZat),
-            ],
-          ),
-        const SizedBox(height: 32),
-        _Section(
-          title: 'Only on Vizor Vault',
-          children: [
-            if (review.internalOutputs.isEmpty)
-              const Text('No change returned')
-            else
-              for (final (index, output) in review.internalOutputs.indexed) ...[
-                _Amount(
-                  label: review.internalOutputs.length == 1
-                      ? (payments.isEmpty ? 'Internal output' : 'Change')
-                      : 'Internal output ${index + 1} of ${review.internalOutputs.length}',
-                  amount: output.amountZat,
-                ),
-                Text(
-                  payments.isEmpty
-                      ? 'Belongs to Account 0 · verified by this phone'
-                      : 'Back to Account 0 · verified by this phone',
-                ),
-                Text(_poolLabel(output.pool)),
-                ExpansionTile(
-                  tilePadding: EdgeInsets.zero,
-                  title: const Text('Full address'),
-                  children: [
-                    HazeChunkedValue(output.address),
-                    if (output.memo case final memo?) _Memo(memo: memo),
-                  ],
-                ),
-              ],
-            _Amount(
-              key: const ValueKey('spend-external-debit'),
-              label: 'Total leaving Account 0',
-              amount: review.externalDebitZat,
-            ),
-            const Text(
-              'Includes the Tx fee; excludes payments back to this account.',
-            ),
-            _Fact(
-              label: 'Signing with',
-              value:
-                  '${accountName.signingLabel} · ${_networkLabel(review.network)}',
-            ),
-            if (review.poolBalances
-                    .where(
-                      (balance) =>
-                          balance.inputZat != 0 || balance.outputZat != 0,
-                    )
-                    .length >
-                1) ...[
-              _Fact(
-                label: 'Input pools',
-                value: review.poolBalances
-                    .where((balance) => balance.inputZat != 0)
-                    .map((balance) => _poolLabel(balance.pool))
-                    .join(', '),
-              ),
-              _Fact(
-                label: 'Output pools',
-                value: review.poolBalances
-                    .where((balance) => balance.outputZat != 0)
-                    .map((balance) => _poolLabel(balance.pool))
-                    .join(', '),
-              ),
-            ],
-          ],
-        ),
-        const SizedBox(height: 24),
-        _Section(
-          title: 'Request details',
-          children: [
-            _Fact(label: 'Expires at block', value: '${review.expiryHeight}'),
-            const Text(
-              'This offline signer cannot check the current chain height or whether inputs remain unspent.',
-            ),
-            if (review.scope case final DependentSpendScope scope) ...[
-              _Fact(
-                label: 'Scheduled at block',
-                value: '${scope.scheduledHeight}',
-              ),
-              _Fact(label: 'Target block', value: '${scope.targetHeight}'),
+              _Fact(label: 'Expires at block', value: '${review.expiryHeight}'),
               const Text(
-                'The schedule is separate from the time available to review. Returning the response does not broadcast or complete the operation.',
+                'This offline signer cannot check the current chain height or whether inputs remain unspent.',
+              ),
+              if (review.scope case final DependentSpendScope scope) ...[
+                _Fact(
+                  label: 'Scheduled at block',
+                  value: '${scope.scheduledHeight}',
+                ),
+                _Fact(label: 'Target block', value: '${scope.targetHeight}'),
+                const Text(
+                  'The schedule is separate from the time available to review. Returning the response does not broadcast or complete the operation.',
+                ),
+              ],
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: const Text('How this is funded'),
+                children: [
+                  Text(_requiredInputCount(review)),
+                  for (final balance in review.poolBalances)
+                    if (balance.inputZat != 0 || balance.outputZat != 0) ...[
+                      _Amount(
+                        label: '${_poolLabel(balance.pool)} inputs',
+                        amount: balance.inputZat,
+                      ),
+                      _Amount(
+                        label: '${_poolLabel(balance.pool)} outputs',
+                        amount: balance.outputZat,
+                      ),
+                    ],
+                ],
               ),
             ],
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              title: const Text('How this is funded'),
-              children: [
-                Text(_requiredInputCount(review)),
-                for (final balance in review.poolBalances)
-                  if (balance.inputZat != 0 || balance.outputZat != 0) ...[
-                    _Amount(
-                      label: '${_poolLabel(balance.pool)} inputs',
-                      amount: balance.inputZat,
-                    ),
-                    _Amount(
-                      label: '${_poolLabel(balance.pool)} outputs',
-                      amount: balance.outputZat,
-                    ),
-                  ],
-              ],
-            ),
-          ],
-        ),
-      ],
+          ),
+        ],
+      ),
     );
   }
 }

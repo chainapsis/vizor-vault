@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +8,7 @@ import 'package:seal/data/spend_review.dart';
 import 'package:seal/ui/action_dock.dart';
 import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/haze_components.dart';
+import 'package:seal/ui/review_presentation.dart';
 import 'package:seal/ui/slide_to_approve.dart';
 import 'package:seal/ui/spend_review_body.dart';
 
@@ -41,6 +44,185 @@ Widget frame(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
+
+  for (final (scenario, width, scale) in [
+    ('ordinary', 390.0, 1.0),
+    ('ordinary', 320.0, 2.0),
+    ('mixed-pools', 390.0, 1.0),
+    ('pool-movement', 390.0, 1.0),
+    ('many-recipients', 390.0, 1.0),
+  ]) {
+    testWidgets(
+      'indexed review semantics: $scenario, width=$width, scale=$scale',
+      (tester) async {
+        // This canvas checks the complete source-level semantics graph. Actual
+        // phone layout has separate captures; native AX and scrolling need E2E.
+        configureCaptureViewport(tester, (
+          name: 'semantics-canvas',
+          size: Size(width, 12000),
+          textScale: scale,
+          brightness: Brightness.light,
+        ));
+        final handle = tester.ensureSemantics();
+        final review = spendReviewFixture(scenario);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light)
+                .copyWith(platform: TargetPlatform.iOS),
+            home: Scaffold(
+              body: ListView(
+                padding: const EdgeInsets.all(24),
+                children: [
+                  const Text('Review closes in 4:25'),
+                  const SizedBox(height: 16),
+                  KeyedSubtree(
+                    key: const ValueKey('shared-bound-review'),
+                    child: SpendReviewBody(review: review),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        SemanticsNode fact(Finder finder, String label) {
+          final node = tester.getSemantics(finder);
+          final exported = <SemanticsNode>[];
+          void visit(SemanticsNode candidate) {
+            final text = candidate.getSemanticsData().label;
+            expect(
+              text.contains('Amount\n') && text.contains('Change\n'),
+              isFalse,
+              reason:
+                  'A review must not be one aggregate payment/change label.',
+            );
+            if (candidate.id == node.id) exported.add(candidate);
+            candidate.visitChildren((child) {
+              visit(child);
+              return true;
+            });
+          }
+
+          visit(
+            tester
+                .binding
+                .renderViews
+                .single
+                .owner!
+                .semanticsOwner!
+                .rootSemanticsNode!,
+          );
+          expect(
+            exported,
+            hasLength(1),
+            reason: '$label must reach the exported tree.',
+          );
+          expect(node.getSemanticsData().label, label);
+          expect(node.isMergedIntoParent, isFalse);
+          expect(node.rect.isEmpty, isFalse);
+          expect(node.getSemanticsData().flagsCollection.isHidden, isFalse);
+          return node;
+        }
+
+        void amountFact(Finder label, String title, int zats) {
+          fact(label, title);
+          final row = find
+              .ancestor(of: label, matching: find.byType(Column))
+              .first;
+          final value = '${formatReviewZecAmount(zats)} ZEC';
+          fact(
+            find.descendant(of: row, matching: find.bySemanticsLabel(value)),
+            value,
+          );
+        }
+
+        final addressIds = <int>{};
+        for (var index = 0; index < review.payments.length; index++) {
+          final card = find.byKey(ValueKey('spend-payment-$index'));
+          amountFact(
+            find.descendant(of: card, matching: find.text('Amount')),
+            'Amount',
+            review.payments[index].amountZat,
+          );
+          fact(find.descendant(of: card, matching: find.text('To')), 'To');
+          final address = review.payments[index].address;
+          final node = fact(
+            find.descendant(of: card, matching: find.byType(HazeChunkedValue)),
+            address,
+          );
+          expect(addressIds.add(node.id), isTrue);
+        }
+        if (review.payments.isEmpty) {
+          fact(find.text('Within this account'), 'Within this account');
+          fact(
+            find.text('No payment leaves this account.'),
+            'No payment leaves this account.',
+          );
+        }
+        amountFact(find.text('Tx fee'), 'Tx fee', review.feeZat);
+        for (var index = 0; index < review.internalOutputs.length; index++) {
+          final title = review.internalOutputs.length == 1
+              ? (review.payments.isEmpty ? 'Internal output' : 'Change')
+              : 'Internal output ${index + 1} of ${review.internalOutputs.length}';
+          amountFact(
+            find.text(title),
+            title,
+            review.internalOutputs[index].amountZat,
+          );
+          final ownership = review.payments.isEmpty
+              ? 'Belongs to Account 0 · verified by this phone'
+              : 'Back to Account 0 · verified by this phone';
+          fact(find.text(ownership).at(index), ownership);
+          final pool = switch (review.internalOutputs[index].pool) {
+            SpendPool.transparent => 'Transparent',
+            SpendPool.sapling => 'Sapling',
+            SpendPool.orchard => 'Orchard',
+            SpendPool.ironwood => 'Ironwood',
+          };
+          fact(find.text(pool).first, pool);
+          final tile = find
+              .ancestor(
+                of: find.text('Full address'),
+                matching: find.byType(ExpansionTile),
+              )
+              .at(index);
+          final action = fact(
+            find.descendant(of: tile, matching: find.text('Full address')),
+            'Full address',
+          );
+          expect(
+            action.getSemanticsData().hasAction(ui.SemanticsAction.tap),
+            isTrue,
+          );
+          tester.binding.renderViews.single.owner!.semanticsOwner!
+              .performAction(action.id, ui.SemanticsAction.tap);
+          await tester.pumpAndSettle();
+          final address = fact(
+            find
+                .descendant(of: tile, matching: find.byType(HazeChunkedValue))
+                .first,
+            review.internalOutputs[index].address,
+          );
+          expect(addressIds.add(address.id), isTrue);
+        }
+        amountFact(
+          find.text('Total leaving Account 0'),
+          'Total leaving Account 0',
+          review.externalDebitZat,
+        );
+        fact(find.text('Signing with'), 'Signing with');
+        fact(
+          find.text('Account 0 · Zcash testnet'),
+          'Account 0 · Zcash testnet',
+        );
+        fact(find.text('Expires at block'), 'Expires at block');
+        fact(find.text('${review.expiryHeight}'), '${review.expiryHeight}');
+        expect(tester.takeException(), isNull);
+        handle.dispose();
+      },
+    );
+  }
 
   testWidgets('review keeps diagnostic identities out of product copy', (
     tester,
