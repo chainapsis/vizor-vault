@@ -27,6 +27,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var independentBatch = false
     private var cameraPath = false
     private var sharedSpendPath = false
+    private var nativeProducerProfile: String? = null
     private var twoAppNamespace: String? = null
     private var accountQrFailureDiagnostic: String? = null
     override fun onCreate(arguments: Bundle?) {
@@ -35,6 +36,15 @@ class RecoveryInstrumentation : Instrumentation() {
         appFlow = lane == "app"
         cameraPath = lane == "camera"
         sharedSpendPath = lane == "shared-spend"
+        nativeProducerProfile = arguments?.getString("nativeProducerProfile")
+        check(nativeProducerProfile == null || nativeProducerProfile in setOf(
+            "maximum-no-change",
+            "v5-external-sapling",
+            "v5-owned-internal-sapling",
+        )) { "Unsupported native producer profile" }
+        check(nativeProducerProfile == null || sharedSpendPath) {
+            "Native producer profiles are limited to the excluded shared-spend lane"
+        }
         val requestedProfile = arguments?.getString("profile")
         check(
             requestedProfile == null || requestedProfile in setOf(
@@ -289,6 +299,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun fixtureIntent() = Intent(targetContext, E2EMainActivity::class.java)
         .putExtra("sealMultipleRecipient", multipleRecipient)
         .putExtra("sealIndependentBatch", independentBatch)
+        .putExtra("sealNativeProducerProfile", nativeProducerProfile)
 
     private fun runSharedSpendPath(report: Bundle) {
         check(targetContext.packageName == "com.chainapsis.seal.e2e")
@@ -306,38 +317,42 @@ class RecoveryInstrumentation : Instrumentation() {
         click(activity, "Protect vault")
         allow(activity)
         awaitSharedSpendHome()
+        nativeProducerProfile?.let { verifyNativeProducerPairing(activity, it) }
         E2EVaultKeys.protectedReads.set(0)
         mainNow { activity.testAuth.resetEvidence() }
 
-        stage = "shared-spend denied review authentication"
-        scrollFlutterToTop()
-        clickFlutter("Scan request")
-        await { activity.testAuth.dialog?.isShowing == true }
-        mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
-        awaitFlutter("Authentication was cancelled. Start a new scan when you are ready.")
-        clickFlutter("Try again")
+        if (nativeProducerProfile == null) {
+            stage = "shared-spend denied review authentication"
+            scrollFlutterToTop()
+            clickFlutter("Scan request")
+            await { activity.testAuth.dialog?.isShowing == true }
+            mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
+            awaitFlutter("Authentication was cancelled. Start a new scan when you are ready.")
+            clickFlutter("Try again")
 
-        stage = "shared-spend background cancellation and late callback"
-        await { activity.testAuth.dialog?.isShowing == true }
-        mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).performClick() }
-        mainNow { activity.moveTaskToBack(true) }
-        Thread.sleep(2200)
-        targetContext.startActivity(fixtureIntent().addFlags(
-            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
-        ))
-        await { activity.hasWindowFocus() }
-        awaitSharedSpendHome()
+            stage = "shared-spend background cancellation and late callback"
+            await { activity.testAuth.dialog?.isShowing == true }
+            mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).performClick() }
+            mainNow { activity.moveTaskToBack(true) }
+            Thread.sleep(2200)
+            targetContext.startActivity(fixtureIntent().addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+            ))
+            await { activity.hasWindowFocus() }
+            awaitSharedSpendHome()
+        }
 
         stage = "shared-spend schema-2 review"
         scrollFlutterToTop()
         clickFlutter("Scan request")
         allow(activity)
         awaitFlutter("Review send")
-        for (label in listOf(
+        val reviewLabels = if (nativeProducerProfile == null) listOf(
             "0.002 ZEC", "Tx fee", "0.0001 ZEC", "Change",
             "0.0079 ZEC", "Total leaving Account 0", "0.0021 ZEC",
             "Expires at block", "10000040", "Signing with", "Account 0 · Zcash testnet",
-        )) revealFlutter(label)
+        ) else listOf("Tx fee", "Signing with", "Account 0 · Zcash testnet")
+        for (label in reviewLabels) revealFlutter(label)
         val reviewPacket = activity.sharedSpendReviewPacket ?: error("Missing native shared-spend review")
         check(reviewPacket.size > SharedSpendBinding.BYTES)
 
@@ -352,10 +367,17 @@ class RecoveryInstrumentation : Instrumentation() {
         val responseMatrices = matrices ?: error("Missing shared-spend response matrices")
         clickFlutter("Done")
         awaitSharedSpendHome()
+        val closedRuntime = activity.sharedSpendRuntimeDiagnostic()
+        check(closedRuntime.getInt("ownerCount") == 0)
+        check(!closedRuntime.getBoolean("cleanupFault"))
 
         val evidence = JSONObject()
-            .put("schema", "seal.android-shared-spend-e2e.v1")
-            .put("syntheticOnly", true)
+            .put("schema", if (nativeProducerProfile == null) {
+                "seal.android-shared-spend-e2e.v1"
+            } else "seal.android-native-producer-spend-e2e.v1")
+            .put("syntheticOnly", if (nativeProducerProfile == null) true else org.json.JSONArray(
+                listOf("vault custody", "authentication", "decoded camera frames"),
+            ))
             .put("captures", activity.requestCaptures.snapshot())
             .put("cameraStops", activity.sharedSpendStops.snapshot())
             .put("authenticationEvents", activity.testAuth.snapshot())
@@ -364,10 +386,40 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("responseHex", hex(response))
             .put("responseMatrices", responseMatrices)
             .put("assistiveApproval", true)
+        if (nativeProducerProfile != null) {
+            evidence
+                .put("profile", nativeProducerProfile)
+                .put("responseHiddenOwnerCount", closedRuntime.getInt("ownerCount"))
+                .put("proofAndFinalTransaction", "pending-proven-pczt-and-sapling-verification-keys")
+        }
         reviewPacket.fill(0); activity.sharedSpendReviewPacket = null
         response.fill(0); activity.sharedSpendResponse = null
         report.putString("sharedSpendEvidence", evidence.toString())
         finish(Activity.RESULT_OK, report)
+    }
+
+    private fun verifyNativeProducerPairing(activity: E2EMainActivity, profile: String) {
+        stage = "native producer authenticated pairing identity"
+        var displayReady = false
+        mainNow {
+            activity.nativeVault.exportPairingContext { result ->
+                result.getOrThrow()
+                displayReady = true
+            }
+        }
+        allow(activity)
+        await { displayReady }
+        val expected = targetContext.assets.open(
+            "native-vault-producer/$profile/account-pairing.cbor",
+        ).use { it.readBytes() }
+        val exported = activity.pairingContextExport
+            ?: error("Missing authenticated pairing context")
+        check(exported.contentEquals(expected))
+        mainNow { activity.nativeVault.discardResponse { check(it.isSuccess) } }
+        await { !activity.nativeVault.isBusy }
+        exported.fill(0)
+        check(exported.all { it == 0.toByte() })
+        activity.pairingContextExport = null
     }
 
     private fun runCameraPath(report: Bundle) {

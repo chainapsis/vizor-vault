@@ -912,6 +912,7 @@ class SharedSpendRun:
     """Build and run the isolated Android shared-spend instrumentation lane."""
 
     def __init__(self, args):
+        self.native_producer_profiles = getattr(args, "native_producer_profiles", False)
         self.namespace = secrets.token_hex(8)
         self.output = (args.output or (
             ROOT / "artifacts/android-shared-spend-e2e" / ("run-" + self.namespace)
@@ -971,6 +972,8 @@ class SharedSpendRun:
         ):
             paths.extend(path for path in (ROOT / name).rglob("*")
                          if path.is_file() and path != generated_library)
+        paths.extend(path for path in (ROOT / "fixtures/native-vault-producer").rglob("*")
+                     if path.is_file())
         paths.extend(ROOT / name for name in (
             "Cargo.toml", "Cargo.lock", "app/pubspec.yaml", "app/pubspec.lock",
             "app/android/app/build.gradle.kts", "fixtures/native-vault/request.cbor",
@@ -1071,6 +1074,150 @@ class SharedSpendRun:
                 raise RuntimeError("Invalid native response matrix geometry")
         return SharedSpendRun.hex_bytes(evidence["responseHex"], "response", 1536), matrices
 
+    @staticmethod
+    def verify_native_producer_evidence(evidence, profile):
+        required = {
+            "schema", "profile", "syntheticOnly", "captures", "cameraStops",
+            "authenticationEvents", "protectedReads", "reviewPacketHex",
+            "responseHex", "responseMatrices", "assistiveApproval",
+            "responseHiddenOwnerCount", "proofAndFinalTransaction",
+        }
+        if (not isinstance(evidence, dict) or set(evidence) != required or
+                evidence["schema"] != "seal.android-native-producer-spend-e2e.v1" or
+                evidence["profile"] != profile or evidence["syntheticOnly"] != [
+                    "vault custody", "authentication", "decoded camera frames",
+                ]):
+            raise RuntimeError("Invalid native-producer Android evidence")
+        if (evidence["protectedReads"] != 2 or
+                evidence["assistiveApproval"] is not True or
+                evidence["responseHiddenOwnerCount"] != 0 or
+                evidence["proofAndFinalTransaction"] !=
+                "pending-proven-pczt-and-sapling-verification-keys"):
+            raise RuntimeError("Protected review, finish, or response retirement evidence is missing")
+        captures = evidence["captures"]
+        if not isinstance(captures, list) or len(captures) != 1:
+            raise RuntimeError("Expected one decoded-camera capture")
+        capture = captures[0]
+        if (set(capture) != {"handle", "responses"} or
+                not re.fullmatch(r"[0-9a-f]{64}", capture["handle"]) or
+                not capture["responses"] or
+                capture["responses"][-1].get("status") != "sharedSpendAccepted" or
+                capture["responses"][-1].get("handle") != capture["handle"]):
+            raise RuntimeError("Native producer capture did not reach exact terminal preflight")
+        stops = evidence["cameraStops"]
+        if (not isinstance(stops, list) or len(stops) != 1 or
+                stops[0] != {"handle": capture["handle"], "wasRunning": True, "confirmed": True}):
+            raise RuntimeError("Native producer camera stop was not confirmed")
+        if evidence["authenticationEvents"] != [
+            {"sequence": 1, "event": "presented"},
+            {"sequence": 1, "event": "resolved", "source": "allow"},
+            {"sequence": 2, "event": "presented"},
+            {"sequence": 2, "event": "resolved", "source": "allow"},
+        ]:
+            raise RuntimeError("Native producer review and finish were not freshly authenticated")
+        packet = SharedSpendRun.hex_bytes(
+            evidence["reviewPacketHex"], "native producer review packet", 132 * 1024,
+        )
+        if len(packet) <= 224:
+            raise RuntimeError("Native producer review packet lacks its binding")
+        review = json.loads(packet[224:])
+        binding = [packet[index:index + 32].hex() for index in range(0, 224, 32)]
+        expected_binding = [capture["handle"]] + [review[name] for name in (
+            "request_id", "request_digest", "account_commitment", "review_hash",
+            "effect_hash", "shielded_sighash",
+        )]
+        if binding != expected_binding:
+            raise RuntimeError("Native producer review identities are not self-consistent")
+        expected = {
+            "maximum-no-change": (6, 105000, 15000, 120000, 3),
+            "v5-external-sapling": (5, 10000, 20000, 30000, 2),
+            "v5-owned-internal-sapling": (5, 0, 20000, 20000, 2),
+        }[profile]
+        observed = (
+            review["transaction_version"], review["external_payment_zat"],
+            review["fee_zat"], review["external_debit_zat"],
+            len(review["required_signatures"]),
+        )
+        if observed != expected:
+            raise RuntimeError("Native producer review differs from captured producer facts")
+        matrices = evidence["responseMatrices"]
+        if (not isinstance(matrices, dict) or set(matrices) != {"version", "frames"} or
+                matrices["version"] != 1 or not 1 <= len(matrices["frames"]) <= 12):
+            raise RuntimeError("Invalid native producer response matrices")
+        return SharedSpendRun.hex_bytes(
+            evidence["responseHex"], "native producer response", 192 * 1024,
+        ), matrices
+
+    def execute_native_producer_profiles(self):
+        profiles = (
+            "maximum-no-change", "v5-external-sapling", "v5-owned-internal-sapling",
+        )
+        results = []
+        raster = runpy.run_path(str(ROOT / "scripts/verify-response-qr.py"))["raster"]
+        for profile in profiles:
+            profile_output = self.output / profile
+            profile_output.mkdir()
+            instrument = self.run(
+                "run-native-producer-" + profile,
+                self.adb_target + [
+                    "shell", "am", "instrument", "-w", "-r",
+                    "-e", "lane", "shared-spend",
+                    "-e", "nativeProducerProfile", profile,
+                    SIGNER_INSTRUMENTATION,
+                ],
+                timeout=900,
+                capture=True,
+            )
+            matches = re.findall(
+                r"^INSTRUMENTATION_RESULT: sharedSpendEvidence=(\{.*\})$",
+                instrument,
+                re.MULTILINE,
+            )
+            if len(matches) != 1 or re.search(
+                    r"^INSTRUMENTATION_CODE: -1\s*$", instrument, re.MULTILINE) is None:
+                raise RuntimeError(f"{profile} instrumentation did not return passing evidence")
+            evidence = json.loads(matches[0])
+            response, matrices = self.verify_native_producer_evidence(evidence, profile)
+            evidence_path = profile_output / "native-evidence.json"
+            evidence_path.write_text(json.dumps(evidence, indent=2) + "\n")
+            response_path = profile_output / "response.cbor"
+            response_path.write_bytes(response)
+            self.run("verify-native-producer-" + profile, [
+                "cargo", "run", "--locked", "-p", "seal-test-host", "--bin",
+                "verify_native_producer_spend_response", "--", profile, response_path,
+            ], timeout=180)
+            qr = profile_output / "response-qr"
+            self.run("generate-native-producer-qr-" + profile, [
+                "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+                "native-producer-response-qr-fixture", profile, response_path, qr,
+            ], timeout=180)
+            expected_matrices = json.loads((qr / "expected-matrices.json").read_text())
+            if expected_matrices != matrices:
+                raise RuntimeError(f"{profile} native matrices differ from canonical response")
+            rendered = profile_output / "native-response-matrices"
+            rendered.mkdir()
+            shutil.copyfile(qr / "frames.json", rendered / "frames.json")
+            for index, frame in enumerate(matrices["frames"]):
+                (rendered / f"frame-{index:03}.pgm").write_bytes(raster({
+                    "size": frame["size"], "modules": frame["modules"],
+                }))
+            self.run("decode-native-producer-qr-" + profile, [
+                "swift", ROOT / "scripts/decode-qr-raster.swift", rendered,
+            ], timeout=180)
+            decoded = rendered / "decoded-frames.json"
+            self.run("verify-native-producer-frames-" + profile, [
+                "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+                "verify-native-producer-response-frames", profile, decoded, response_path,
+            ], timeout=180)
+            results.append({
+                "profile": profile,
+                "evidenceSha256": digest(evidence_path),
+                "responseSha256": digest(response_path),
+                "decodedFramesSha256": digest(decoded),
+                "proofAndFinalTransaction": "pending-proven-pczt-and-sapling-verification-keys",
+            })
+        return results
+
     def execute(self):
         source = self.source_identity()
         head = subprocess.check_output(
@@ -1079,12 +1226,14 @@ class SharedSpendRun:
         state = self.run("adb-state", self.adb_target + ["get-state"], capture=True).strip()
         if state != "device":
             raise RuntimeError("Owned Android emulator is unavailable")
-        fixture = self.output / "shared-fixture"
-        self.run("generate-shared-fixture", [
-            "cargo", "run", "--locked", "-p", "seal-test-host", "--",
-            "vault-shared-fixture", fixture,
-        ], timeout=180)
-        expected_review = json.loads((fixture / "review.json").read_text())
+        expected_review = None
+        if not self.native_producer_profiles:
+            fixture = self.output / "shared-fixture"
+            self.run("generate-shared-fixture", [
+                "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+                "vault-shared-fixture", fixture,
+            ], timeout=180)
+            expected_review = json.loads((fixture / "review.json").read_text())
         self.run("build-shared-spend-app", [
             "./gradlew", ":app:assembleE2e", ":app:assembleE2eAndroidTest",
             "-PsealNativeE2e=true",
@@ -1114,6 +1263,29 @@ class SharedSpendRun:
         self.run("grant-camera", self.adb_target + [
             "shell", "pm", "grant", SIGNER_PACKAGE, "android.permission.CAMERA",
         ])
+        if self.native_producer_profiles:
+            profiles = self.execute_native_producer_profiles()
+            if self.source_identity() != source or subprocess.check_output(
+                    ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() != head:
+                raise RuntimeError("Source identity changed during native producer app runs")
+            self.report.update(
+                status="pass", head=head, sourceHashes=source,
+                appSha256=app_hash, testApkSha256=test_hash,
+                nativeLibrarySha256=native_hash,
+                packagedNativeLibrarySha256=stripped_hash,
+                profiles=profiles,
+                verified=[
+                    "authenticated BIP39-zero Vault pairing equals every captured kind-9 envelope",
+                    "decoded request frames stop capture before fresh protected review",
+                    "slide approval performs a second fresh protected read",
+                    "kind-3 and kind-11 signatures apply to retained original PCZTs with unchanged effects",
+                    "native response matrices decode and reassemble to each exact response",
+                    "response-hidden acknowledgement releases the exact native owner",
+                ],
+                proofAndFinalTransaction="pending-proven-pczt-and-sapling-verification-keys",
+            )
+            self.save()
+            return
         output = self.run("run-shared-spend-instrumentation", self.adb_target + [
             "shell", "am", "instrument", "-w", "-r", "-e", "lane", "shared-spend",
             SIGNER_INSTRUMENTATION,
@@ -1191,7 +1363,10 @@ def main():
     parser.add_argument("--resources", type=Path, default=DEFAULT_RESOURCES)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--shared-spend-harness", action="store_true")
+    parser.add_argument("--native-producer-profiles", action="store_true")
     args = parser.parse_args()
+    if args.native_producer_profiles and not args.shared_spend_harness:
+        parser.error("--native-producer-profiles requires --shared-spend-harness")
     active = SharedSpendRun(args) if args.shared_spend_harness else Run(args)
     try:
         active.execute()

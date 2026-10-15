@@ -394,6 +394,7 @@ class E2EMainActivity : MainActivity() {
     @Volatile internal var signedFixtureResponse: ByteArray? = null
     @Volatile internal var sharedSpendReviewPacket: ByteArray? = null
     @Volatile internal var sharedSpendResponse: ByteArray? = null
+    @Volatile internal var pairingContextExport: ByteArray? = null
     @Volatile internal var twoAppRequestFrames: List<String>? = null
     @Volatile internal var lastInventoryState: VaultInventoryState? = null
 
@@ -427,7 +428,13 @@ class E2EMainActivity : MainActivity() {
             override fun networkStatus(payload: ByteArray) = NativeBridge.vaultNetworkStatus(payload)
             override fun export(payload: ByteArray) = NativeBridge.vaultExport(payload)
             override fun exportPairingContext(payload: ByteArray): ByteArray = try {
-                NativeBridge.vaultExportPairingContext(payload).also(pairingBoundaryDiagnostic::exportPacket)
+                NativeBridge.vaultExportPairingContext(payload).also { packet ->
+                    pairingBoundaryDiagnostic.exportPacket(packet)
+                    if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
+                        pairingContextExport?.fill(0)
+                        pairingContextExport = packet.copyOfRange(4, packet.size)
+                    }
+                }
             } catch (error: Throwable) {
                 pairingBoundaryDiagnostic.exportFailure(error)
                 throw error

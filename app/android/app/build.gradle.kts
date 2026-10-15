@@ -135,6 +135,8 @@ abstract class GenerateE2eAssets : DefaultTask() {
     @get:InputDirectory abstract val compiledAccountSource: DirectoryProperty
     @get:InputDirectory abstract val multipleRecipientSource: DirectoryProperty
     @get:InputDirectory abstract val independentBatchSource: DirectoryProperty
+    @get:InputDirectory abstract val nativeProducerSource: DirectoryProperty
+    @get:InputDirectory abstract val nativeProducerQrSource: DirectoryProperty
     @get:InputDirectory abstract val requestQr: DirectoryProperty
     @get:OutputDirectory abstract val output: DirectoryProperty
     @get:Inject abstract val files: FileSystemOperations
@@ -159,11 +161,44 @@ abstract class GenerateE2eAssets : DefaultTask() {
             }
             into(output.dir("independent-batch-native-vault"))
         }
+        listOf("maximum-no-change", "v5-external-sapling", "v5-owned-internal-sapling").forEach { profile ->
+            files.sync {
+                from(nativeProducerSource.dir(profile)) {
+                    include("account-pairing.cbor", "manifest.json", "request.cbor")
+                }
+                from(nativeProducerQrSource.dir(profile)) {
+                    include("frames.json")
+                    rename("frames.json", "request-frames.json")
+                }
+                into(output.dir("native-vault-producer/$profile"))
+            }
+        }
     }
 }
 
 val e2eRequestQr = layout.buildDirectory.dir("generated/e2eRequestQr")
 val e2eCompiledAccount = layout.buildDirectory.dir("generated/e2eCompiledAccount")
+val e2eNativeProducerQr = layout.buildDirectory.dir("generated/e2eNativeProducerQr")
+val nativeProducerProfiles = listOf(
+    "maximum-no-change",
+    "v5-external-sapling",
+    "v5-owned-internal-sapling",
+)
+val generateE2eNativeProducerQr = nativeProducerProfiles.map { profile ->
+    tasks.register<Exec>("generateE2eNativeProducerQr" + profile.split('-').joinToString("") { part ->
+        part.replaceFirstChar(Char::uppercaseChar)
+    }) {
+        workingDir = rootProject.file("../..")
+        commandLine(
+            "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+            "native-producer-request-qr-fixture", profile,
+            e2eNativeProducerQr.get().dir(profile).asFile.absolutePath,
+        )
+        inputs.file(rootProject.file("../../fixtures/native-vault-producer/$profile/request.cbor"))
+        outputs.dir(e2eNativeProducerQr.map { it.dir(profile) })
+        outputs.upToDateWhen { false }
+    }
+}
 val generateE2eCompiledAccount by tasks.registering(Exec::class) {
     workingDir = rootProject.file("../..")
     commandLine("cargo", "run", "--locked", "-p", "seal-test-host", "--",
@@ -191,11 +226,13 @@ val generateE2eReceiveQr by tasks.registering(Exec::class) {
 }
 
 val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
-    dependsOn(generateE2eReceiveQr, generateE2eCompiledAccount)
+    dependsOn(generateE2eReceiveQr, generateE2eCompiledAccount, *generateE2eNativeProducerQr.toTypedArray())
     source.set(rootProject.file("../../fixtures/native-vault"))
     compiledAccountSource.set(e2eCompiledAccount)
     multipleRecipientSource.set(rootProject.file("../../crates/seal-mobile/test-fixtures/multiple-recipient-native-vault"))
     independentBatchSource.set(rootProject.file("../../crates/seal-mobile/test-fixtures/independent-batch-native-vault"))
+    nativeProducerSource.set(rootProject.file("../../fixtures/native-vault-producer"))
+    nativeProducerQrSource.set(e2eNativeProducerQr)
     requestQr.set(e2eRequestQr)
     output.set(layout.buildDirectory.dir("generated/e2eAssets"))
 }

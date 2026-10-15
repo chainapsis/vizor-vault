@@ -107,6 +107,15 @@ internal class E2EReviewQrView(
                     "independent-batch-native-vault/request-frames.json"
                 activity.intent.getBooleanExtra("sealMultipleRecipient", false) ->
                     "multiple-recipient-native-vault/request-frames.json"
+                activity.intent.getStringExtra("sealNativeProducerProfile") != null -> {
+                    val profile = checkNotNull(activity.intent.getStringExtra("sealNativeProducerProfile"))
+                    check(profile in setOf(
+                        "maximum-no-change",
+                        "v5-external-sapling",
+                        "v5-owned-internal-sapling",
+                    ))
+                    "native-vault-producer/$profile/request-frames.json"
+                }
                 else -> "native-vault/request-frames.json"
             }
         ).use {

@@ -118,6 +118,59 @@ pub fn write_vault_request_fixture(destination: &Path) -> Result<()> {
     )
 }
 
+pub fn write_native_producer_request_fixture(
+    destination: &Path,
+    profile: crate::native_producer_spend_fixture::NativeProducerProfile,
+) -> Result<()> {
+    write_message(
+        destination,
+        profile.request_bytes(),
+        MAX_FRAGMENT_DATA_BYTES,
+        "NativeProducerSigningRequest",
+    )
+}
+
+pub fn write_native_producer_response_fixture(
+    destination: &Path,
+    profile: crate::native_producer_spend_fixture::NativeProducerProfile,
+    bytes: &[u8],
+) -> Result<()> {
+    crate::native_producer_spend_fixture::verify_response(profile, bytes)?;
+    write_message(destination, bytes, 400, "NativeProducerSigningResponse")?;
+    let message = Message::decode(bytes)?;
+    let mut encoder = UrFragmentEncoder::new(&message, 400)?;
+    let count = encoder.fragment_count();
+    ensure!(count <= 12, "native producer response exceeds frame bound");
+    let frames = (0..count)
+        .map(|index| {
+            let fragment = encoder.next_fragment()?;
+            let code = QrCode::with_error_correction_level(fragment.as_bytes(), EcLevel::M)?;
+            let size = code.width();
+            ensure!(size <= 117, "native producer response exceeds matrix bound");
+            let modules: String = code
+                .into_colors()
+                .into_iter()
+                .map(|color| if color == Color::Dark { '1' } else { '0' })
+                .collect();
+            Ok(json!({"index": index, "count": count, "size": size, "modules": modules}))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    fs::write(
+        destination.join("expected-matrices.json"),
+        serde_json::to_vec_pretty(&json!({"version": 1, "frames": frames}))?,
+    )?;
+    Ok(())
+}
+
+pub fn verify_native_producer_response_frames(
+    path: &Path,
+    profile: crate::native_producer_spend_fixture::NativeProducerProfile,
+    original: &[u8],
+) -> Result<()> {
+    crate::native_producer_spend_fixture::verify_response(profile, original)?;
+    verify_frames(path, original, 12)
+}
+
 pub fn write_response_fixture(destination: &Path, bytes: &[u8]) -> Result<()> {
     ensure!(bytes.len() <= 1536, "response exceeds display input bound");
     let message = Message::decode(bytes)?;

@@ -79,6 +79,73 @@ fn run() -> Result<()> {
                 &read_mobile_response(path)?,
             )
         }
+        Some("native-producer-request-qr-fixture") => {
+            let profile = args.next().context("expected native producer profile")?;
+            let destination = args
+                .next()
+                .map(PathBuf::from)
+                .context("expected destination")?;
+            if args.next().is_some() {
+                bail!(
+                    "usage: seal-test-host native-producer-request-qr-fixture <profile> <destination>"
+                );
+            }
+            let profile =
+                seal_test_host::native_producer_spend_fixture::NativeProducerProfile::parse(
+                    &profile,
+                )?;
+            seal_test_host::qr_fixture::write_native_producer_request_fixture(&destination, profile)
+        }
+        Some("native-producer-response-qr-fixture") => {
+            let profile = args.next().context("expected native producer profile")?;
+            let response = args
+                .next()
+                .map(PathBuf::from)
+                .context("expected response.cbor")?;
+            let destination = args
+                .next()
+                .map(PathBuf::from)
+                .context("expected destination")?;
+            if args.next().is_some() {
+                bail!(
+                    "usage: seal-test-host native-producer-response-qr-fixture <profile> <response.cbor> <destination>"
+                );
+            }
+            let profile =
+                seal_test_host::native_producer_spend_fixture::NativeProducerProfile::parse(
+                    &profile,
+                )?;
+            seal_test_host::qr_fixture::write_native_producer_response_fixture(
+                &destination,
+                profile,
+                &read_mobile_response(response)?,
+            )
+        }
+        Some("verify-native-producer-response-frames") => {
+            let profile = args.next().context("expected native producer profile")?;
+            let frames = args
+                .next()
+                .map(PathBuf::from)
+                .context("expected decoded-frames.json")?;
+            let response = args
+                .next()
+                .map(PathBuf::from)
+                .context("expected response.cbor")?;
+            if args.next().is_some() {
+                bail!(
+                    "usage: seal-test-host verify-native-producer-response-frames <profile> <decoded-frames.json> <response.cbor>"
+                );
+            }
+            let profile =
+                seal_test_host::native_producer_spend_fixture::NativeProducerProfile::parse(
+                    &profile,
+                )?;
+            seal_test_host::qr_fixture::verify_native_producer_response_frames(
+                &frames,
+                profile,
+                &read_mobile_response(response)?,
+            )
+        }
         Some("verify-shared-response-frames") => {
             let frames = args
                 .next()
@@ -293,7 +360,7 @@ fn run() -> Result<()> {
             reprove(base)
         }
         _ => bail!(
-            "usage: seal-test-host <companion-account-vectors <destination.json> | generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | vault-pairing-context-qr-fixture [destination] | vault-compiled-account-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-response-transport <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | verify-pairing-frames <decoded-frames.json> <pairing.cbor> | verify-pairing-context-frames <decoded-frames.json> <expected-kind9.cbor> | vault-fixture [destination] | verify-mobile-response <response.cbor> | verify-vault-response <response.cbor> | vault-shared-fixture [destination] | verify-vault-shared-response <response.cbor> | shared-response-qr-fixture <response.cbor> [destination] | verify-shared-response-frames <decoded-frames.json> <response.cbor>>"
+            "usage: seal-test-host <companion-account-vectors <destination.json> | generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | native-producer-request-qr-fixture <profile> <destination> | native-producer-response-qr-fixture <profile> <response.cbor> <destination> | verify-native-producer-response-frames <profile> <decoded-frames.json> <response.cbor> | vault-pairing-context-qr-fixture [destination] | vault-compiled-account-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-response-transport <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | verify-pairing-frames <decoded-frames.json> <pairing.cbor> | verify-pairing-context-frames <decoded-frames.json> <expected-kind9.cbor> | vault-fixture [destination] | verify-mobile-response <response.cbor> | verify-vault-response <response.cbor> | vault-shared-fixture [destination] | verify-vault-shared-response <response.cbor> | shared-response-qr-fixture <response.cbor> [destination] | verify-shared-response-frames <decoded-frames.json> <response.cbor>>"
         ),
     }
 }
