@@ -285,7 +285,7 @@ mod tests {
     fn payload() -> Zeroizing<[u8; PAYLOAD_BYTES]> {
         let mut words = Zeroizing::new([0u16; WORD_COUNT]);
         words[23] = 102;
-        let draft = VaultDraft::restore(words.as_slice()).unwrap();
+        let draft = VaultDraft::restore_for_network(words.as_slice(), SIGNER_NETWORK).unwrap();
         let answers = Zeroizing::new(draft.confirmation_positions().map(|i| words[i as usize]));
         draft
             .confirm(answers.as_slice())
@@ -311,6 +311,28 @@ mod tests {
     #[test]
     fn actual_protected_vault_distinguishes_rotation_internal_and_other_account() {
         let payload = payload();
+        if SIGNER_NETWORK == NetworkId::Mainnet {
+            for case in vectors()["cases"].as_array().unwrap() {
+                assert_eq!(
+                    candidate(case["address"].as_str().unwrap().as_bytes()),
+                    Err(SealNativeStatus::InvalidInput),
+                );
+            }
+            let own = seal_core::derive_orchard_only_address(
+                NetworkId::Mainnet,
+                &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
+                [0; 11],
+            )
+            .unwrap();
+            candidate(own.as_bytes()).unwrap();
+            assert_eq!(compute(payload.as_slice(), &own).unwrap().ownership, 1);
+            let other =
+                seal_core::derive_orchard_only_address(NetworkId::Mainnet, &[1; 64], [0; 11])
+                    .unwrap();
+            candidate(other.as_bytes()).unwrap();
+            assert_eq!(compute(payload.as_slice(), &other).unwrap().ownership, 3);
+            return;
+        }
         for case in vectors()["cases"].as_array().unwrap() {
             let now = Instant::now();
             let mut owner = SessionOwner::default();

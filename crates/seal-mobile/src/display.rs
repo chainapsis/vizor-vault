@@ -345,20 +345,54 @@ mod tests {
 
     #[test]
     fn account_display_is_bounded_and_contains_exact_encoded_qr_modules() {
-        let display = account_display(&hex::encode(ACCOUNT)).unwrap();
+        let encoded = match SIGNER_NETWORK {
+            NetworkId::Testnet => ACCOUNT.to_vec(),
+            NetworkId::Mainnet => {
+                assert!(matches!(
+                    account_display(&hex::encode(ACCOUNT)),
+                    Err(StableError::WrongNetwork)
+                ));
+                let mut words = [0; WORD_COUNT];
+                words[23] = 102;
+                let draft = VaultDraft::restore_for_network(&words, NetworkId::Mainnet).unwrap();
+                let answers = Zeroizing::new(
+                    draft
+                        .confirmation_positions()
+                        .map(|position| words[position as usize]),
+                );
+                Message::AccountExport(
+                    draft
+                        .confirm(answers.as_slice())
+                        .unwrap()
+                        .account_export()
+                        .unwrap(),
+                )
+                .encode()
+                .unwrap()
+            }
+        };
+        let display = account_display(&hex::encode(&encoded)).unwrap();
         assert!(display.len() <= MAX_DISPLAY_BYTES);
         let value: serde_json::Value = serde_json::from_slice(&display).unwrap();
-        let frozen: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../app/test/fixtures/account-display.json"
-        ))
-        .unwrap();
-        assert_eq!(
-            value, frozen,
-            "Flutter must render the current canonical public fixture"
-        );
         assert_eq!(value["kind"], "account");
-        assert_eq!(value["network"], "testnet");
-        let message = Message::decode(ACCOUNT).unwrap();
+        assert_eq!(
+            value["network"],
+            match SIGNER_NETWORK {
+                NetworkId::Mainnet => "mainnet",
+                NetworkId::Testnet => "testnet",
+            },
+        );
+        if SIGNER_NETWORK == NetworkId::Testnet {
+            let frozen: serde_json::Value = serde_json::from_str(include_str!(
+                "../../../app/test/fixtures/account-display.json"
+            ))
+            .unwrap();
+            assert_eq!(
+                value, frozen,
+                "Flutter must render the current canonical public fixture"
+            );
+        }
+        let message = Message::decode(&encoded).unwrap();
         let mut encoder = UrFragmentEncoder::new(&message, FRAGMENT_BYTES).unwrap();
         let frames = value["frames"].as_array().unwrap();
         assert_eq!(frames.len(), encoder.fragment_count());

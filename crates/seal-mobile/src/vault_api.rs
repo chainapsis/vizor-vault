@@ -782,19 +782,27 @@ mod tests {
         assert_eq!(*payload, stored);
     }
 
-    #[cfg(feature = "mainnet")]
     #[test]
-    fn mainnet_expanded_scan_is_rejected_before_record_derivation() {
+    fn expanded_scan_matches_the_selected_network_policy() {
+        let payload = review_payload();
         for profile in [
             SigningProfile::MultipleRecipientV1,
             SigningProfile::IndependentTransactionBatchV1,
         ] {
             let mut owner = SessionOwner::default();
-            assert!(matches!(
-                begin_review_scan(&mut owner, &[], profile, Instant::now()),
-                Err(SealNativeStatus::InvalidInput)
-            ));
-            assert!(matches!(owner.state, SessionState::Idle));
+            let now = Instant::now();
+            let result = begin_review_scan(&mut owner, payload.as_slice(), profile, now);
+            match SIGNER_NETWORK {
+                NetworkId::Mainnet => {
+                    assert_eq!(result.err(), Some(SealNativeStatus::InvalidInput));
+                    assert!(matches!(owner.state, SessionState::Idle));
+                }
+                NetworkId::Testnet => {
+                    let token = result.unwrap();
+                    assert!(matches!(owner.state, SessionState::Scanning(_)));
+                    assert!(owner.cancel_handle(token.bytes, now).is_ok());
+                }
+            }
         }
     }
 
@@ -887,6 +895,19 @@ mod tests {
         let now = Instant::now();
         let payload = review_payload();
         let mut owner = SessionOwner::default();
+        if SIGNER_NETWORK == NetworkId::Mainnet {
+            assert!(matches!(
+                begin_review_scan(
+                    &mut owner,
+                    payload.as_slice(),
+                    SigningProfile::MultipleRecipientV1,
+                    now,
+                ),
+                Err(SealNativeStatus::InvalidInput)
+            ));
+            assert!(matches!(owner.state, SessionState::Idle));
+            return;
+        }
         let token = begin_review_scan(
             &mut owner,
             payload.as_slice(),

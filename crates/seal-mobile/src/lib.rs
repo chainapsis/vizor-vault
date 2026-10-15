@@ -1302,7 +1302,13 @@ mod tests {
         let mut owner = SessionOwner::default();
         let opened = open(&mut owner, now);
         assert_eq!(opened["ok"], true);
-        assert_eq!(opened["review"]["network"], "testnet");
+        assert_eq!(
+            opened["review"]["network"],
+            match SIGNER_NETWORK {
+                NetworkId::Mainnet => "mainnet",
+                NetworkId::Testnet => "testnet",
+            },
+        );
         assert_eq!(opened["review"]["pool"], "ironwood");
         assert_eq!(opened["review"]["external"]["amount_zat"], 200_000);
         assert_eq!(opened["review"]["change"]["amount_zat"], 790_000);
@@ -1528,11 +1534,18 @@ mod tests {
             );
         }
 
-        for (bytes, expected_error) in [
-            (WRONG_NETWORK_REQUEST, "wrong_network"),
-            (WRONG_ACCOUNT_REQUEST, "validation_failed"),
-            (TAMPERED_REQUEST, "validation_failed"),
-        ] {
+        for (bytes, expected_error) in match SIGNER_NETWORK {
+            NetworkId::Testnet => [
+                (WRONG_NETWORK_REQUEST, "wrong_network"),
+                (WRONG_ACCOUNT_REQUEST, "validation_failed"),
+                (TAMPERED_REQUEST, "validation_failed"),
+            ],
+            NetworkId::Mainnet => [
+                (WRONG_NETWORK_REQUEST, "validation_failed"),
+                (WRONG_ACCOUNT_REQUEST, "wrong_network"),
+                (TAMPERED_REQUEST, "wrong_network"),
+            ],
+        } {
             let (begun, rejected) = scan_message(&mut owner, Message::decode(bytes).unwrap(), now);
             assert_eq!(rejected, json!({"ok": false, "error": expected_error}));
             assert_eq!(

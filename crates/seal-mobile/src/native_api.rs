@@ -776,6 +776,25 @@ mod tests {
         crate::tests::selected_vault_wires()
     }
 
+    fn assert_expanded_profile_unavailable(profile: SigningProfile) {
+        assert_eq!(SIGNER_NETWORK, NetworkId::Mainnet);
+        let Message::AccountExport(account) = Message::decode(&ordinary_wires().0).unwrap() else {
+            panic!("account fixture")
+        };
+        let context = AccountContext::from_ufvk(
+            account.network,
+            &account.canonical_ufvk,
+            account.account_commitment,
+        )
+        .unwrap();
+        let mut owner = SessionOwner::default();
+        assert!(matches!(
+            owner.scan_begin_account(context, profile, Instant::now()),
+            Err(StableError::WrongNetwork)
+        ));
+        assert!(matches!(owner.state, SessionState::Idle));
+    }
+
     fn command(owner: &mut SessionOwner, command: Value, now: Instant) -> Value {
         serde_json::from_slice(&dispatch_with_owner(
             owner,
@@ -1237,6 +1256,10 @@ mod tests {
 
     #[test]
     fn multiple_recipient_profile_owns_review_signing_and_response_display() {
+        if SIGNER_NETWORK == NetworkId::Mainnet {
+            assert_expanded_profile_unavailable(SigningProfile::MultipleRecipientV1);
+            return;
+        }
         let now = Instant::now();
         let mut current = SessionOwner::default();
         let (binding, review) = reviewed_multiple(&mut current, now);
@@ -1271,6 +1294,10 @@ mod tests {
 
     #[test]
     fn independent_batch_uses_one_owner_and_publishes_only_the_complete_set() {
+        if SIGNER_NETWORK == NetworkId::Mainnet {
+            assert_expanded_profile_unavailable(SigningProfile::IndependentTransactionBatchV1);
+            return;
+        }
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let (binding, review) = reviewed_independent_batch(&mut owner, now);
@@ -1309,6 +1336,10 @@ mod tests {
 
     #[test]
     fn independent_batch_binding_and_profile_crossovers_fail_closed() {
+        if SIGNER_NETWORK == NetworkId::Mainnet {
+            assert_expanded_profile_unavailable(SigningProfile::IndependentTransactionBatchV1);
+            return;
+        }
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let (binding, _) = reviewed_independent_batch(&mut owner, now);
@@ -1336,6 +1367,38 @@ mod tests {
     #[test]
     fn ordinary_and_multiple_recipient_validation_do_not_cross_profiles() {
         let now = Instant::now();
+        if SIGNER_NETWORK == NetworkId::Mainnet {
+            assert_expanded_profile_unavailable(SigningProfile::MultipleRecipientV1);
+            let mut ordinary = SessionOwner::default();
+            let Message::AccountExport(account) = Message::decode(&ordinary_wires().0).unwrap()
+            else {
+                panic!("account fixture")
+            };
+            let context = AccountContext::from_ufvk(
+                account.network,
+                &account.canonical_ufvk,
+                account.account_commitment,
+            )
+            .unwrap();
+            let handle = ordinary
+                .scan_begin_account(context, SigningProfile::Ordinary, now)
+                .unwrap();
+            let request = Message::decode(include_bytes!(
+                "../../../fixtures/multiple-recipient/request.cbor"
+            ))
+            .unwrap();
+            let mut terminal = Value::Null;
+            for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
+                terminal = command(
+                    &mut ordinary,
+                    json!({"op":"scanframe", "handle":hex::encode(handle), "fragment":fragment}),
+                    now,
+                );
+            }
+            assert_eq!(terminal, json!({"ok":false,"error":"wrong_network"}));
+            assert!(matches!(ordinary.state, SessionState::Idle));
+            return;
+        }
         let mut ordinary = SessionOwner::default();
         let Message::AccountExport(account) = Message::decode(include_bytes!(
             "../../../fixtures/multiple-recipient/account-export.cbor"
@@ -1743,6 +1806,10 @@ mod tests {
 
     #[test]
     fn multiple_recipient_cancellation_withholds_late_output_and_preserves_new_owner() {
+        if SIGNER_NETWORK == NetworkId::Mainnet {
+            assert_expanded_profile_unavailable(SigningProfile::MultipleRecipientV1);
+            return;
+        }
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let (binding, _) = reviewed_multiple(&mut owner, now);
