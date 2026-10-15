@@ -187,17 +187,11 @@ class _SourceNode extends StatelessWidget {
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: HazeSpacing.xxs),
-              Wrap(
-                spacing: HazeSpacing.xs,
-                runSpacing: HazeSpacing.xxs,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    'Selected input',
-                    style: Theme.of(context).textTheme.labelMedium,
-                  ),
-                  _AmountText(amountZat, emphasized: true),
-                ],
+              _FlowFactRow(
+                label: 'Selected input',
+                labelStyle: Theme.of(context).textTheme.labelMedium,
+                amountZat: amountZat,
+                emphasized: true,
               ),
               const SizedBox(height: HazeSpacing.xs),
               _PoolTag(label: 'Input pool', value: poolLabel),
@@ -595,12 +589,12 @@ class _CompactValueNode extends StatelessWidget {
   final int amountZat;
 
   @override
-  Widget build(BuildContext context) => _LabelValue(
-    semanticLabel: semanticLabel,
-    label: label,
-    amountZat: amountZat,
-    icon: icon,
-    semanticOrder: semanticOrder,
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    sortKey: OrdinalSortKey(semanticOrder),
+    label: semanticLabel,
+    excludeSemantics: true,
+    child: _FlowFactRow(label: label, amountZat: amountZat, icon: icon),
   );
 }
 
@@ -634,7 +628,7 @@ class _ChangeNode extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _LabelValue(
+          _FlowFactRow(
             label: 'Change retained',
             amountZat: amountZat,
             icon: Icons.keyboard_return,
@@ -652,83 +646,72 @@ class _ChangeNode extends StatelessWidget {
   }
 }
 
-class _LabelValue extends StatelessWidget {
-  const _LabelValue({
-    this.semanticLabel,
+/// A value row on the shared fact geometry: label (with its optional icon) at
+/// the leading edge, the exact amount at the trailing edge, stacked under the
+/// label at large text or narrow width.
+class _FlowFactRow extends StatelessWidget {
+  const _FlowFactRow({
     required this.label,
     required this.amountZat,
     this.icon,
+    this.labelStyle,
     this.valueColor,
-    this.semanticOrder,
+    this.emphasized = false,
   });
 
-  final String? semanticLabel;
   final String label;
   final int amountZat;
   final IconData? icon;
+  final TextStyle? labelStyle;
   final Color? valueColor;
-  final double? semanticOrder;
+  final bool emphasized;
 
   @override
-  Widget build(BuildContext context) {
-    final labelWidget = Row(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (icon case final icon?) ...[
-          Icon(icon, size: 16, color: context.secondaryText),
-          const SizedBox(width: 6),
-        ],
-        Flexible(
-          child: Text(label, style: Theme.of(context).textTheme.bodyMedium),
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      final stacked = HazeFactRow.stacks(context, bounds.maxWidth);
+      final style = labelStyle ?? Theme.of(context).textTheme.bodyMedium;
+      return HazeFactRow(
+        label: label,
+        labelChild: icon == null
+            ? Text(label, style: style)
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(icon, size: 16, color: context.secondaryText),
+                  const SizedBox(width: 6),
+                  Flexible(child: Text(label, style: style)),
+                ],
+              ),
+        valueChild: _AmountText(
+          amountZat,
+          emphasized: emphasized,
+          color: valueColor,
+          textAlign: stacked ? TextAlign.start : TextAlign.end,
         ),
-      ],
-    );
-    final valueWidget = _AmountText(amountZat, color: valueColor);
-    final content = LayoutBuilder(
-      builder: (context, constraints) {
-        final largeText = MediaQuery.textScalerOf(context).scale(14) >= 21;
-        if (largeText || constraints.maxWidth < 280) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              labelWidget,
-              const SizedBox(height: HazeSpacing.xxs),
-              valueWidget,
-            ],
-          );
-        }
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(child: labelWidget),
-            const SizedBox(width: HazeSpacing.sm),
-            Flexible(child: valueWidget),
-          ],
-        );
-      },
-    );
-    if (semanticLabel == null) return content;
-    return Semantics(
-      container: true,
-      sortKey: semanticOrder == null ? null : OrdinalSortKey(semanticOrder!),
-      label: semanticLabel,
-      excludeSemantics: true,
-      child: content,
-    );
-  }
+      );
+    },
+  );
 }
 
 class _AmountText extends StatelessWidget {
-  const _AmountText(this.amountZat, {this.emphasized = false, this.color});
+  const _AmountText(
+    this.amountZat, {
+    this.emphasized = false,
+    this.color,
+    this.textAlign,
+  });
 
   final int amountZat;
   final bool emphasized;
   final Color? color;
+  final TextAlign? textAlign;
 
   @override
   Widget build(BuildContext context) => HazeAmountText(
     amountZat,
+    textAlign: textAlign,
     style:
         (emphasized
                 ? Theme.of(context).textTheme.titleMedium
