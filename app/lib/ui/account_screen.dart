@@ -88,6 +88,8 @@ class AccountScreen extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 20),
+                    const HazeDirectionLabel(HazeDirection.toWalletApp),
+                    const SizedBox(height: 8),
                     Text(
                       'Scan with your wallet app',
                       style: Theme.of(context).textTheme.headlineMedium,
