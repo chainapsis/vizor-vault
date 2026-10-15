@@ -457,7 +457,7 @@ impl ValidatedSpendV2 {
         self.account_commitment
     }
 
-    #[cfg(feature = "test-authorization")]
+    #[cfg(any(test, feature = "test-authorization"))]
     pub fn authorize_for_test(self) -> AuthorizedSpendV2 {
         AuthorizedSpendV2 { validated: self }
     }
