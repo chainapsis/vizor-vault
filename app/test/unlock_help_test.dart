@@ -158,59 +158,100 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  for (final viewport in captureViewports) {
-    testWidgets(
-      'unlock help keeps its action fixed and scrollable at ${viewport.name}',
-      (tester) async {
-        configureCaptureViewport(tester, viewport);
-        final rig = await _UnlockHelpRig.create(openHelp: true);
-        addTearDown(rig.dispose);
-        final boundary = GlobalKey();
-        await _pumpShell(
-          tester,
-          rig,
-          brightness: viewport.brightness,
-          boundaryKey: boundary,
-        );
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final viewport in captureViewports) {
+      testWidgets(
+        '${platform.name} unlock help uses device terms with a fixed action at ${viewport.name}',
+        (tester) async {
+          configureCaptureViewport(tester, viewport);
+          final rig = await _UnlockHelpRig.create(openHelp: true);
+          addTearDown(rig.dispose);
+          final boundary = GlobalKey();
+          await _pumpShell(
+            tester,
+            rig,
+            brightness: viewport.brightness,
+            platform: platform,
+            boundaryKey: boundary,
+          );
+          final android = platform == TargetPlatform.android;
+          expect(
+            find.text(
+              android
+                  ? 'Fingerprint or face unlock didn’t work'
+                  : 'Face ID or Touch ID didn’t work',
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.textContaining(
+              android ? 'Face ID' : 'Fingerprint or face unlock',
+            ),
+            findsNothing,
+          );
+          expect(
+            find.textContaining(
+              android
+                  ? 'You can use your PIN, pattern or password'
+                  : 'You can use your device passcode',
+            ),
+            findsOneWidget,
+          );
 
-        final action = find
-            .ancestor(
-              of: find.text('Unlock vault'),
-              matching: find.bySubtype<ButtonStyleButton>(),
-            )
-            .first;
-        expect(action.hitTestable(), findsOneWidget);
-        expect(
-          find.ancestor(of: action, matching: find.byType(HazeActionDock)),
-          findsOneWidget,
-        );
-        final before = tester.getRect(action);
-        expect(before.height, greaterThanOrEqualTo(56));
-        expect(viewport.size.height - before.bottom, lessThanOrEqualTo(72));
+          final action = find
+              .ancestor(
+                of: find.text('Unlock vault'),
+                matching: find.bySubtype<ButtonStyleButton>(),
+              )
+              .first;
+          expect(action.hitTestable(), findsOneWidget);
+          expect(
+            find.ancestor(of: action, matching: find.byType(HazeActionDock)),
+            findsOneWidget,
+          );
+          final before = tester.getRect(action);
+          expect(before.height, greaterThanOrEqualTo(56));
+          expect(viewport.size.height - before.bottom, lessThanOrEqualTo(72));
 
-        await captureDesignSurface(
-          tester,
-          boundaryKey: boundary,
-          scenario: 'unlock-help',
-          viewport: viewport,
-          primaryControls: const ['Unlock vault', 'Back'],
-          evidence: const {
-            'fixture': 'public synthetic IOS-K03 storage observation',
-            'route': 'Vault locked -> Trouble unlocking',
-            'capturePosition': 'initial viewport',
-            'protectedCalls': 0,
-            'deviceValidated': false,
-          },
-        );
-        final scrollable = find.byType(Scrollable).first;
-        await tester.drag(scrollable, const Offset(0, -360));
-        await tester.pumpAndSettle();
-        expect(tester.getRect(action), before);
-        expect(action.hitTestable(), findsOneWidget);
-        expect(find.text('Remove wallet from this phone'), findsNothing);
-        expect(tester.takeException(), isNull);
-      },
-    );
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'unlock-help-${platform.name}',
+            viewport: viewport,
+            primaryControls: const ['Unlock vault', 'Back'],
+            evidence: {
+              'fixture': 'public synthetic IOS-K03 storage observation',
+              'route': 'Vault locked -> Trouble unlocking',
+              'presentationPlatform': platform.name,
+              'platformAuthenticationExecuted': false,
+              'capturePosition': 'initial viewport',
+              'protectedCalls': 0,
+              'deviceValidated': false,
+            },
+          );
+          for (final title
+              in android
+                  ? const [
+                      'Fingerprint or face unlock is locked',
+                      'Screen lock was turned off',
+                      'I forgot this phone’s screen lock',
+                    ]
+                  : const [
+                      'Face ID or passcode is locked',
+                      'The phone’s passcode was turned off',
+                      'I forgot this phone’s passcode',
+                    ]) {
+            await tester.scrollUntilVisible(find.text(title), 240);
+            await tester.pumpAndSettle();
+            expect(find.text(title).hitTestable(), findsOneWidget);
+          }
+          expect(tester.getRect(action), before);
+          expect(action.hitTestable(), findsOneWidget);
+          expect(find.text('Remove wallet from this phone'), findsNothing);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
   }
 }
 
@@ -276,12 +317,13 @@ Future<void> _pumpShell(
   WidgetTester tester,
   _UnlockHelpRig rig, {
   Brightness brightness = Brightness.light,
+  TargetPlatform platform = TargetPlatform.iOS,
   GlobalKey? boundaryKey,
 }) async {
   final shell = ProductShell(controller: rig.app);
   await tester.pumpWidget(
     MaterialApp(
-      theme: buildAppTheme(brightness),
+      theme: buildAppTheme(brightness).copyWith(platform: platform),
       home: boundaryKey == null
           ? shell
           : RepaintBoundary(key: boundaryKey, child: shell),
