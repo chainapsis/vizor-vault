@@ -551,16 +551,16 @@ final class AppFlowUITests: XCTestCase {
       if index == 0 {
         authenticate("Deny")
         wait("Authentication was cancelled. Start a new scan when you are ready.")
-        XCTAssertFalse(element("This address belongs to Account 0").exists)
+        XCTAssertFalse(element("This address belongs to Account\u{00A0}0").exists)
         tap("Close address check")
       } else {
         authenticate("Allow")
-        let title = name == "rotated_external" ? "This address belongs to Account 0" :
+        let title = name == "rotated_external" ? "This address belongs to Account\u{00A0}0" :
           name == "internal_change" ? "This is a change address" : "Not from this wallet"
         wait(title)
         reveal(cases.first { $0["name"] == name }!["address"]!)
-        for fact in ["Wallet account", "Account 0", "Wallet network", "Zcash testnet", "Shielded pool", "Orchard"] { reveal(fact) }
-        if index != 1 { XCTAssertFalse(element("This address belongs to Account 0").exists) }
+        for fact in ["Wallet account", "Account\u{00A0}0", "Wallet network", "Zcash testnet", "Shielded pool", "Orchard"] { reveal(fact) }
+        if index != 1 { XCTAssertFalse(element("This address belongs to Account\u{00A0}0").exists) }
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "app-address-\(name).png"
         screenshot.lifetime = .keepAlways
@@ -848,7 +848,7 @@ final class AppFlowUITests: XCTestCase {
   }
   private func waitForLockedHome() {
     wait("Scan request")
-    XCTAssertTrue(element("Account 0").exists)
+    XCTAssertTrue(element("Account\u{00A0}0").exists)
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
   }
 

@@ -1324,13 +1324,13 @@ class RecoveryInstrumentation : Instrumentation() {
                 await { activity.testAuth.dialog?.isShowing == true }
                 mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
                 awaitFlutter("Authentication was cancelled. Start a new scan when you are ready.")
-                check(flutterNode("This address belongs to Account 0") == null)
+                check(flutterNode("This address belongs to Account\u00a00") == null)
                 clickFlutter("Close address check")
             } else {
                 stage = "Flutter receive-address ownership $name"
                 allow(activity)
                 val title = when (name) {
-                    "rotated_external" -> "This address belongs to Account 0"
+                    "rotated_external" -> "This address belongs to Account\u00a00"
                     "internal_change" -> "This is a change address"
                     else -> "Not from this wallet"
                 }
@@ -1343,8 +1343,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 }
                 val item = (0 until cases.length()).map { cases.getJSONObject(it) }.single { it.getString("name") == name }
                 revealFlutter(item.getString("address"))
-                for (fact in listOf("Wallet account", "Account 0", "Wallet network", "Zcash testnet", "Shielded pool", "Orchard")) revealFlutter(fact)
-                if (index != 1) check(flutterNode("This address belongs to Account 0") == null)
+                for (fact in listOf("Wallet account", "Account\u00a00", "Wallet network", "Zcash testnet", "Shielded pool", "Orchard")) revealFlutter(fact)
+                if (index != 1) check(flutterNode("This address belongs to Account\u00a00") == null)
                 mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
                 try {
                     // Wait for the excluded test window's public-fixture
