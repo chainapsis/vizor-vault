@@ -32,9 +32,10 @@ pub use native_api::{
 };
 pub use phrase_api::{SealPhraseBeginResult, seal_phrase_reveal_begin, seal_vault_reveal_phrase};
 pub use spend_api::{
-    SealSpendBinding, SealSpendReviewResult, SealSpendScanResult, seal_spend_abort,
-    seal_spend_begin, seal_spend_camera_stopped, seal_spend_render_response, seal_spend_scan_begin,
-    seal_spend_scan_frame, seal_spend_status, seal_vault_spend_finish, seal_vault_spend_review,
+    SealSpendBinding, SealSpendPhaseResult, SealSpendReviewResult, SealSpendScanResult,
+    seal_spend_abort, seal_spend_begin, seal_spend_camera_stopped, seal_spend_phase,
+    seal_spend_render_response, seal_spend_scan_begin, seal_spend_scan_frame, seal_spend_status,
+    seal_vault_spend_finish, seal_vault_spend_review,
 };
 pub use vault_api::{
     SealVaultScanResult, seal_vault_abort, seal_vault_begin_independent_batch_review_scan,

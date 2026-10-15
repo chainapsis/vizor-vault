@@ -108,6 +108,15 @@ pub struct SealSpendScanResult {
     pub expected_fragments: u32,
 }
 
+/// Stable phase/deadline snapshot for the exact active spend token.
+/// Phase values are documented in `seal_mobile.h`.
+#[repr(C)]
+pub struct SealSpendPhaseResult {
+    pub status: SealNativeStatus,
+    pub phase: u32,
+    pub remaining_ms: u32,
+}
+
 #[repr(C)]
 pub struct SealSpendReviewResult {
     pub status: SealNativeStatus,
@@ -191,6 +200,90 @@ pub(super) fn is_expired(state: &SessionState, now: Instant) -> bool {
         _ => return false,
     };
     now.saturating_duration_since(opened_at) >= timeout
+}
+
+fn phase_snapshot(
+    state: &SessionState,
+    token: &[u8; HANDLE_BYTES],
+    now: Instant,
+) -> Option<(u32, u32)> {
+    let (matches, phase, opened_at, timeout) = match state {
+        SessionState::SpendScanning(value) => {
+            (value.handle == *token, 1, value.opened_at, SCAN_TIMEOUT)
+        }
+        SessionState::SpendAwaitingCameraStop(value) => {
+            (value.handle == *token, 2, value.opened_at, REVIEW_TIMEOUT)
+        }
+        SessionState::SpendAwaitingReview(value) => {
+            (value.handle == *token, 3, value.opened_at, REVIEW_TIMEOUT)
+        }
+        SessionState::SpendReviewAuthenticating(value) => {
+            (value.handle == *token, 4, value.opened_at, AUTH_TIMEOUT)
+        }
+        SessionState::SpendReviewing(value) => {
+            (value.handle == *token, 5, value.opened_at, REVIEW_TIMEOUT)
+        }
+        SessionState::SpendAuthorizing(value) => (
+            value.operation.matches_lease(token),
+            6,
+            value.opened_at,
+            AUTH_TIMEOUT,
+        ),
+        SessionState::SpendSigning(value) => {
+            (&*value.lease == token, 7, value.opened_at, AUTH_TIMEOUT)
+        }
+        SessionState::SpendResponded(value) => {
+            (&*value.lease == token, 8, value.opened_at, RESPONSE_TIMEOUT)
+        }
+        _ => return None,
+    };
+    if !matches {
+        return None;
+    }
+    let remaining = timeout.saturating_sub(now.saturating_duration_since(opened_at));
+    Some((
+        phase,
+        u32::try_from(remaining.as_millis()).unwrap_or(u32::MAX),
+    ))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn seal_spend_phase(token: SealNativeToken) -> SealSpendPhaseResult {
+    catch_unwind(AssertUnwindSafe(|| {
+        native_api::with_owner(|owner| {
+            let now = Instant::now();
+            if is_expired(&owner.state, now) {
+                owner.state = SessionState::Idle;
+                return SealSpendPhaseResult {
+                    status: SealNativeStatus::Expired,
+                    phase: 0,
+                    remaining_ms: 0,
+                };
+            }
+            match phase_snapshot(&owner.state, &token.bytes, now) {
+                Some((phase, remaining_ms)) => SealSpendPhaseResult {
+                    status: SealNativeStatus::Ok,
+                    phase,
+                    remaining_ms,
+                },
+                None => SealSpendPhaseResult {
+                    status: SealNativeStatus::InvalidHandle,
+                    phase: 0,
+                    remaining_ms: 0,
+                },
+            }
+        })
+        .unwrap_or(SealSpendPhaseResult {
+            status: SealNativeStatus::Internal,
+            phase: 0,
+            remaining_ms: 0,
+        })
+    }))
+    .unwrap_or(SealSpendPhaseResult {
+        status: SealNativeStatus::Internal,
+        phase: 0,
+        remaining_ms: 0,
+    })
 }
 
 fn pool(value: ReviewPoolV2) -> &'static str {
@@ -1362,6 +1455,14 @@ mod tests {
         let payload = material.protected_payload().unwrap();
         let begun = seal_spend_scan_begin();
         assert_eq!(begun.status, SealNativeStatus::Ok);
+        let phase = seal_spend_phase(begun.handle);
+        assert_eq!(phase.status, SealNativeStatus::Ok);
+        assert_eq!(phase.phase, 1);
+        assert!(phase.remaining_ms <= 120_000 && phase.remaining_ms > 0);
+        assert_eq!(
+            seal_spend_phase(SealNativeToken { bytes: [0x99; 32] }).status,
+            SealNativeStatus::InvalidHandle
+        );
         let mut scanned = SealNativeStatus::Pending;
         for fragment in encode_ur_fragments(&Message::SigningRequest(request())).unwrap() {
             let result =
@@ -1369,22 +1470,31 @@ mod tests {
             scanned = result.status;
         }
         assert_eq!(scanned, SealNativeStatus::Ok);
+        assert_eq!(seal_spend_phase(begun.handle).phase, 2);
         assert_eq!(
             seal_spend_camera_stopped(begun.handle),
             SealNativeStatus::Ok
         );
+        assert_eq!(seal_spend_phase(begun.handle).phase, 3);
         let reviewed =
             unsafe { seal_vault_spend_review(begun.handle, payload.as_ptr(), payload.len()) };
         assert_eq!(reviewed.status, SealNativeStatus::Ok);
+        assert_eq!(seal_spend_phase(begun.handle).phase, 5);
         assert!(!reviewed.review_json.data.is_null());
         assert!(reviewed.review_json.len <= MAX_REVIEW_JSON_BYTES);
         unsafe { seal_mobile_free(reviewed.review_json) };
 
         let approved = seal_spend_begin(reviewed.binding);
         assert_eq!(approved.status, SealNativeStatus::Ok);
+        assert_eq!(
+            seal_spend_phase(begun.handle).status,
+            SealNativeStatus::InvalidHandle
+        );
+        assert_eq!(seal_spend_phase(approved.lease).phase, 6);
         let finished =
             unsafe { seal_vault_spend_finish(approved.lease, payload.as_ptr(), payload.len()) };
         assert_eq!(finished.status, SealNativeStatus::Ok);
+        assert_eq!(seal_spend_phase(approved.lease).phase, 8);
         let response_bytes = unsafe {
             std::slice::from_raw_parts(finished.response.data, finished.response.len).to_vec()
         };

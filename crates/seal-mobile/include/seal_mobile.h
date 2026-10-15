@@ -111,9 +111,21 @@ typedef struct SealSpendReviewResult {
   SealMobileBuffer review_json;
 } SealSpendReviewResult;
 
+typedef struct SealSpendPhaseResult {
+  uint32_t status;
+  uint32_t phase;
+  uint32_t remaining_ms;
+} SealSpendPhaseResult;
+
 SealSpendScanResult seal_spend_scan_begin(void);
 SealSpendScanResult seal_spend_scan_frame(SealNativeToken handle,
     const uint8_t *fragment, size_t len);
+/* Exact active handle before approval, or exact lease after approval. Phases:
+ * 0 none, 1 scanning, 2 awaiting camera stop, 3 awaiting review,
+ * 4 review authentication, 5 review, 6 signing authentication, 7 signing,
+ * 8 response. Remaining time is monotonic-deadline based and never renews a
+ * phase. */
+SealSpendPhaseResult seal_spend_phase(SealNativeToken handle_or_lease);
 /* Call only after the platform has stopped and hidden the camera. */
 uint32_t seal_spend_camera_stopped(SealNativeToken handle);
 /* Fresh authenticated 80-byte protected record. Success returns bounded,
