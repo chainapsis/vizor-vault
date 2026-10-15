@@ -170,6 +170,47 @@ void main() {
   });
 
   test(
+    'a setup inspection code explains the failure without opening custody',
+    () async {
+      await ready();
+      recovery.onLaunch = () async {
+        vault.onInventory = () async => VaultInventory.fromNative({
+          'version': 1,
+          'state': 'inconsistent',
+          'inspectionCode': 'IOS-A04',
+        });
+        return RecoveryOutcome.completed;
+      };
+      await app.launchRecovery(RecoveryMode.create);
+      expect(app.stage, AppStage.storageBlocked);
+      expect(app.storageProblem.title, 'Vault setup is unverified');
+      expect(
+        app.storageProblem.description,
+        contains('Storage inspection code: IOS-A04.'),
+      );
+      expect(app.canAttemptRecovery, isFalse);
+      expect(app.hasLockedVault, isFalse);
+      await app.refreshInventory();
+      expect(app.stage, AppStage.storageBlocked);
+      expect(vault.inspections, 3);
+      expect(recovery.calls, hasLength(1));
+      expect(native.calls, [
+        {'op': 'reset'},
+      ]);
+
+      vault.onInventory = null;
+      vault.state = VaultState.locked;
+      vault.profile = RecoveryProfile.androidStrongBox.wireId;
+      await app.refreshInventory();
+      expect(app.stage, AppStage.shell);
+      expect(
+        app.storageProblem.description,
+        isNot(contains('Storage inspection code:')),
+      );
+    },
+  );
+
+  test(
     'launch is exclusive and stale completion after disposal does not navigate',
     () async {
       await ready();

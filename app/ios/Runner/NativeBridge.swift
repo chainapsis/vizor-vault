@@ -155,10 +155,14 @@ final class NativeBridge {
   #endif
 
   private func inspectVaultInventory() -> IOSVaultInventory {
+    inspectVaultObservation().state
+  }
+
+  private func inspectVaultObservation() -> IOSVaultInventoryObservation {
     #if DEBUG
-    if let testInventory { return testInventory() }
+    if let testInventory { return IOSVaultInventoryObservation(testInventory()) }
     #endif
-    return IOSVaultInventory.inspect()
+    return IOSVaultInventory.observe()
   }
 
   private var cameraAuthorized: Bool {
@@ -871,7 +875,8 @@ final class NativeBridge {
         message: "Vault inventory is unavailable now.")); return }
       let ownerTicket = rustAdmission.ticket()
       rustQueue.async {
-        let inventory = observation.isCurrent ? self.inspectVaultInventory() : .unavailable
+        let inventory = observation.isCurrent
+          ? self.inspectVaultObservation() : IOSVaultInventoryObservation(.unavailable)
         DispatchQueue.main.async {
           defer { observation.close() }
           guard observation.isCurrent, self.lifecycleGate.isCurrent(ticket),

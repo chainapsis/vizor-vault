@@ -196,7 +196,10 @@ class AppController extends ChangeNotifier {
     }
     if (custodyFault case final fault?) return VaultProblem.custody(fault.kind);
     if (_expectedCreatedProfile != null) {
-      return const VaultProblem.observation(VaultProblemKind.setupUnverified);
+      return VaultProblem.observation(
+        VaultProblemKind.setupUnverified,
+        inspectionCode: inventory?.inspectionCode,
+      );
     }
     return VaultProblem.observation(switch (inventory?.state) {
       VaultState.empty when _establishedProfile != null =>
@@ -209,7 +212,7 @@ class AppController extends ChangeNotifier {
       VaultState.corrupt => VaultProblemKind.corrupt,
       VaultState.inconsistent => VaultProblemKind.inconsistent,
       _ => VaultProblemKind.unavailable,
-    });
+    }, inspectionCode: inventory?.inspectionCode);
   }
 
   void _newPrivateRoute() {

@@ -2254,22 +2254,33 @@ final class VaultTests: XCTestCase {
       kSecAttrGeneric as String: IOSVaultQueries.policyMarker,
     ]
     keychain.result = attributes as CFDictionary
-    XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: expectations), .locked)
+    let healthy = IOSVaultInventory.observe(keychain: keychain, expectations: expectations)
+    XCTAssertEqual(healthy.state, .locked)
+    XCTAssertNil(healthy.issue)
+    XCTAssertEqual(Set(healthy.wire.keys), ["version", "state", "profile"])
     expectations.present = false
-    XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: expectations), .inconsistent)
+    let unmarked = IOSVaultInventory.observe(keychain: keychain, expectations: expectations)
+    XCTAssertEqual(unmarked.state, .inconsistent)
+    XCTAssertEqual(unmarked.issue, .markerMissing)
     expectations.present = true
     XCTAssertEqual(IOSVaultInventory.locked.wire["profile"] as? String, "ios-keychain-user-presence")
     XCTAssertEqual(Set(IOSVaultInventory.locked.wire.keys), ["version", "state", "profile"])
-    for (key, value) in [
-      (kSecAttrService as String, "wrong" as Any), (kSecAttrAccount as String, "wrong" as Any),
-      (kSecAttrSynchronizable as String, true as Any),
-      (kSecAttrAccessible as String, kSecAttrAccessibleAfterFirstUnlock as Any),
-      (kSecAttrAccessControl as String, "invalid" as Any), (kSecAttrGeneric as String, Data() as Any),
-      (kSecValueData as String, Data([0]) as Any),
+    for (key, value, issue) in [
+      (kSecAttrService as String, "wrong" as Any, IOSVaultInspectionIssue.serviceMismatch),
+      (kSecAttrAccount as String, "wrong" as Any, .accountMismatch),
+      (kSecAttrSynchronizable as String, true as Any, .synchronizationMismatch),
+      (kSecAttrAccessible as String, kSecAttrAccessibleAfterFirstUnlock as Any, .accessibilityMismatch),
+      (kSecAttrAccessControl as String, "invalid" as Any, .accessControlMismatch),
+      (kSecAttrGeneric as String, Data() as Any, .policyMismatch),
+      (kSecValueData as String, Data([0]) as Any, .unexpectedData),
     ] {
       var altered = attributes; altered[key] = value
       keychain.result = altered as CFDictionary
-      XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: expectations), .inconsistent)
+      let observed = IOSVaultInventory.observe(keychain: keychain, expectations: expectations)
+      XCTAssertEqual(observed.state, .inconsistent)
+      XCTAssertEqual(observed.issue, issue)
+      XCTAssertEqual(observed.wire["inspectionCode"] as? String, issue.rawValue)
+      XCTAssertEqual(Set(observed.wire.keys), ["version", "state", "inspectionCode"])
     }
     for key in attributes.keys {
       var altered = attributes; altered.removeValue(forKey: key)
@@ -2277,7 +2288,9 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: expectations), .inconsistent)
     }
     keychain.result = Data([0]) as CFData
-    XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: expectations), .inconsistent)
+    let invalid = IOSVaultInventory.observe(keychain: keychain, expectations: expectations)
+    XCTAssertEqual(invalid.state, .inconsistent)
+    XCTAssertEqual(invalid.issue, .attributesInvalid)
     XCTAssertEqual(keychain.copies, 16)
     for context in keychain.contexts {
       var error: NSError?
@@ -2289,14 +2302,20 @@ final class VaultTests: XCTestCase {
   func testFailedInventoryNeverTreatsAuthenticationOrStorageFailureAsAnEmptyVault() {
     let expectations = SyntheticVaultExpectations()
     let keychain = InventoryKeychain()
-    for (status, expected) in [
-      (errSecItemNotFound, IOSVaultInventory.empty), (errSecDecode, .corrupt),
-      (errSecInteractionNotAllowed, .unavailable), (errSecNotAvailable, .unavailable),
-      (errSecAuthFailed, .unavailable), (errSecMissingEntitlement, .unavailable),
-      (errSecParam, .unavailable), (errSecUserCanceled, .unavailable),
+    for (status, expected, issue) in [
+      (errSecItemNotFound, IOSVaultInventory.empty, nil as IOSVaultInspectionIssue?),
+      (errSecDecode, .corrupt, .keychainCorrupt),
+      (errSecInteractionNotAllowed, .unavailable, .interactionRequired),
+      (errSecNotAvailable, .unavailable, .keychainUnavailable),
+      (errSecAuthFailed, .unavailable, .keychainFailure),
+      (errSecMissingEntitlement, .unavailable, .keychainFailure),
+      (errSecParam, .unavailable, .keychainFailure),
+      (errSecUserCanceled, .unavailable, .keychainFailure),
     ] {
       keychain.status = status
-      XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: expectations), expected)
+      let observed = IOSVaultInventory.observe(keychain: keychain, expectations: expectations)
+      XCTAssertEqual(observed.state, expected)
+      XCTAssertEqual(observed.issue, issue)
     }
     XCTAssertEqual(keychain.copies, 8)
     XCTAssertEqual(Set(IOSVaultInventory.empty.wire.keys), ["version", "state"])
@@ -2308,14 +2327,20 @@ final class VaultTests: XCTestCase {
     keychain.status = errSecItemNotFound
     XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: marker), .empty)
     marker.present = true
-    XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: marker), .missing)
+    let missing = IOSVaultInventory.observe(keychain: keychain, expectations: marker)
+    XCTAssertEqual(missing.state, .missing)
+    XCTAssertEqual(missing.issue, .keychainMissing)
     keychain.status = errSecNotAvailable
     XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: marker), .unavailable)
     let copies = keychain.copies
     marker.readFailure = .corrupt
-    XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: marker), .corrupt)
+    let corrupt = IOSVaultInventory.observe(keychain: keychain, expectations: marker)
+    XCTAssertEqual(corrupt.state, .corrupt)
+    XCTAssertEqual(corrupt.issue, .markerCorrupt)
     marker.readFailure = .unavailable
-    XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: marker), .unavailable)
+    let unavailable = IOSVaultInventory.observe(keychain: keychain, expectations: marker)
+    XCTAssertEqual(unavailable.state, .unavailable)
+    XCTAssertEqual(unavailable.issue, .markerUnavailable)
     XCTAssertEqual(keychain.copies, copies)
     XCTAssertEqual(Set(IOSVaultInventory.missing.wire.keys), ["version", "state"])
   }

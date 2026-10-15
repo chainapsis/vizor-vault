@@ -433,11 +433,7 @@ void main() {
           if (title != 'Device observation') {
             expect(
               tester.getSemantics(label),
-              isSemantics(
-                isButton: true,
-                isEnabled: true,
-                hasTapAction: true,
-              ),
+              isSemantics(isButton: true, isEnabled: true, hasTapAction: true),
               reason: title,
             );
           }
@@ -683,6 +679,36 @@ void main() {
     );
     expect(find.text('Create wallet'), findsNothing);
     expect(find.text('Create a wallet'), findsNothing);
+  });
+
+  testWidgets('storage inspection displays a fixed code and remains blocked', (
+    tester,
+  ) async {
+    final native = ProductNative();
+    final signer = _controller(native);
+    addTearDown(signer.dispose);
+    final vault = MemoryVaultService()
+      ..onInventory = () async => VaultInventory.fromNative({
+        'version': 1,
+        'state': 'inconsistent',
+        'inspectionCode': 'IOS-A04',
+      });
+    await tester.pumpWidget(SealApp(controller: signer, vaultService: vault));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Storage inspection code: IOS-A04.'),
+      findsOneWidget,
+    );
+    expect(find.text('Create a wallet'), findsNothing);
+    expect(find.text('Scan request'), findsNothing);
+    await tester.tap(find.text('Inspect storage again'));
+    await tester.pumpAndSettle();
+    expect(vault.inspections, 2);
+    expect(
+      find.textContaining('Storage inspection code: IOS-A04.'),
+      findsOneWidget,
+    );
+    expect(native.calls, isEmpty);
   });
 
   testWidgets('basic Home and Security stay readable at narrow large text', (

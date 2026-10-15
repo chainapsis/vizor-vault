@@ -1,4 +1,5 @@
 import '../data/custody_fault.dart';
+import '../data/vault_service.dart';
 
 enum VaultProblemKind {
   unavailable,
@@ -12,18 +13,22 @@ enum VaultProblemKind {
 
 /// Public explanation and allowed next action, not authority to use a key.
 class VaultProblem {
-  const VaultProblem.observation(this.kind) : canInspect = true;
+  const VaultProblem.observation(this.kind, {this.inspectionCode})
+    : canInspect = true;
   const VaultProblem.custody(CustodyFaultKind fault)
     : kind = fault == CustodyFaultKind.missing
           ? VaultProblemKind.missing
           : VaultProblemKind.corrupt,
-      canInspect = false;
+      canInspect = false,
+      inspectionCode = null;
   const VaultProblem.cleanup()
     : kind = VaultProblemKind.cleanupUncertain,
-      canInspect = false;
+      canInspect = false,
+      inspectionCode = null;
 
   final VaultProblemKind kind;
   final bool canInspect;
+  final VaultInspectionCode? inspectionCode;
 
   String get title => switch (kind) {
     VaultProblemKind.unavailable => 'Storage could not be checked',
@@ -35,7 +40,11 @@ class VaultProblem {
     VaultProblemKind.cleanupUncertain => 'Private cleanup is unconfirmed',
   };
 
-  String get description => switch (kind) {
+  String get description => inspectionCode == null
+      ? _description
+      : '$_description\n\nStorage inspection code: ${inspectionCode!.wireId}.';
+
+  String get _description => switch (kind) {
     VaultProblemKind.unavailable => 'Return to this app and inspect storage again. This check does not access recovery words or sign a transaction.',
     VaultProblemKind.missing => 'The protected vault needed by this app could not be found. Keep your recovery backup. Do not overwrite storage or reinstall the app to repair it.',
     VaultProblemKind.corrupt =>

@@ -4,13 +4,44 @@ import 'native_service.dart';
 
 enum VaultState { empty, locked, missing, inconsistent, corrupt, unavailable }
 
+enum VaultInspectionCode {
+  iosMarkerCorrupt('IOS-M01', VaultState.corrupt),
+  iosMarkerUnavailable('IOS-M02', VaultState.unavailable),
+  iosMarkerMissing('IOS-M03', VaultState.inconsistent),
+  iosKeychainMissing('IOS-K01', VaultState.missing),
+  iosKeychainCorrupt('IOS-K02', VaultState.corrupt),
+  iosInteractionRequired('IOS-K03', VaultState.unavailable),
+  iosKeychainUnavailable('IOS-K04', VaultState.unavailable),
+  iosKeychainFailure('IOS-K05', VaultState.unavailable),
+  iosAttributesInvalid('IOS-A00', VaultState.inconsistent),
+  iosServiceMismatch('IOS-A01', VaultState.inconsistent),
+  iosAccountMismatch('IOS-A02', VaultState.inconsistent),
+  iosSynchronizationMismatch('IOS-A03', VaultState.inconsistent),
+  iosAccessibilityMismatch('IOS-A04', VaultState.inconsistent),
+  iosPolicyMismatch('IOS-A05', VaultState.inconsistent),
+  iosUnexpectedData('IOS-A06', VaultState.inconsistent),
+  iosAccessControlMismatch('IOS-A07', VaultState.inconsistent);
+
+  const VaultInspectionCode(this.wireId, this.state);
+
+  final String wireId;
+  final VaultState state;
+
+  static VaultInspectionCode parse(Object? value) {
+    for (final code in values) {
+      if (value == code.wireId) return code;
+    }
+    throw const NativeFailure('invalid_vault_inventory');
+  }
+}
+
 /// Public storage observations only. A locked inventory does not establish
 /// payload integrity, authentication, device support or permission to sign.
 class VaultInventory {
-  const VaultInventory._(this.state, this.profile);
+  const VaultInventory._(this.state, this.profile, this.inspectionCode);
 
   factory VaultInventory.fromNative(Map<String, dynamic> source) {
-    const allowed = {'version', 'state', 'profile'};
+    const allowed = {'version', 'state', 'profile', 'inspectionCode'};
     if (source['version'] is! int ||
         source['version'] != 1 ||
         source.keys.any((key) => !allowed.contains(key))) {
@@ -37,11 +68,18 @@ class VaultInventory {
     } else if (source.containsKey('profile')) {
       throw const NativeFailure('invalid_vault_inventory');
     }
-    return VaultInventory._(state, profile as String?);
+    final inspectionCode = source.containsKey('inspectionCode')
+        ? VaultInspectionCode.parse(source['inspectionCode'])
+        : null;
+    if (inspectionCode != null && inspectionCode.state != state) {
+      throw const NativeFailure('invalid_vault_inventory');
+    }
+    return VaultInventory._(state, profile as String?, inspectionCode);
   }
 
   final VaultState state;
   final String? profile;
+  final VaultInspectionCode? inspectionCode;
 }
 
 abstract interface class VaultService {

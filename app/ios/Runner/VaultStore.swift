@@ -159,6 +159,32 @@ enum IOSVaultRemoval {
   }
 }
 
+enum IOSVaultInspectionIssue: String {
+  case markerCorrupt = "IOS-M01", markerUnavailable = "IOS-M02", markerMissing = "IOS-M03"
+  case keychainMissing = "IOS-K01", keychainCorrupt = "IOS-K02"
+  case interactionRequired = "IOS-K03", keychainUnavailable = "IOS-K04", keychainFailure = "IOS-K05"
+  case attributesInvalid = "IOS-A00", serviceMismatch = "IOS-A01", accountMismatch = "IOS-A02"
+  case synchronizationMismatch = "IOS-A03", accessibilityMismatch = "IOS-A04"
+  case policyMismatch = "IOS-A05", unexpectedData = "IOS-A06", accessControlMismatch = "IOS-A07"
+}
+
+/// A bounded failure location only; never item values, payloads or OS error text.
+struct IOSVaultInventoryObservation {
+  let state: IOSVaultInventory
+  let issue: IOSVaultInspectionIssue?
+
+  init(_ state: IOSVaultInventory, _ issue: IOSVaultInspectionIssue? = nil) {
+    self.state = state
+    self.issue = issue
+  }
+
+  var wire: [String: Any] {
+    var value = state.wire
+    if let issue { value["inspectionCode"] = issue.rawValue }
+    return value
+  }
+}
+
 /// LOCKED means public metadata matches the creation contract. It does not
 /// attest ACL flags or validate payload integrity without protected retrieval.
 enum IOSVaultInventory: String {
@@ -172,37 +198,56 @@ enum IOSVaultInventory: String {
 
   static func inspect(keychain: IOSVaultKeychain = IOSSystemVaultKeychain(),
                       expectations: IOSVaultExpectations = IOSFileVaultExpectations.forApp()) -> Self {
+    observe(keychain: keychain, expectations: expectations).state
+  }
+
+  static func observe(keychain: IOSVaultKeychain = IOSSystemVaultKeychain(),
+                      expectations: IOSVaultExpectations = IOSFileVaultExpectations.forApp()) -> IOSVaultInventoryObservation {
     IOSVaultStorage.withLock { inspectLocked(keychain: keychain, expectations: expectations) }
   }
 
-  private static func inspectLocked(keychain: IOSVaultKeychain, expectations: IOSVaultExpectations) -> Self {
+  private static func inspectLocked(keychain: IOSVaultKeychain, expectations: IOSVaultExpectations) -> IOSVaultInventoryObservation {
     let expected: Bool
     do { expected = try expectations.read() }
-    catch let failure as IOSVaultFailure { return failure == .corrupt ? .corrupt : .unavailable }
-    catch { return .unavailable }
+    catch let failure as IOSVaultFailure {
+      return failure == .corrupt
+        ? IOSVaultInventoryObservation(.corrupt, .markerCorrupt)
+        : IOSVaultInventoryObservation(.unavailable, .markerUnavailable)
+    }
+    catch { return IOSVaultInventoryObservation(.unavailable, .markerUnavailable) }
     let context = LAContext()
     context.interactionNotAllowed = true
     context.touchIDAuthenticationAllowableReuseDuration = 0
     defer { context.invalidate() }
     let (status, result) = keychain.copy(IOSVaultQueries.inventory(context: context))
     switch status {
-    case errSecItemNotFound: return expected ? .missing : .empty
-    case errSecDecode: return .corrupt
+    case errSecItemNotFound:
+      return expected ? IOSVaultInventoryObservation(.missing, .keychainMissing) : IOSVaultInventoryObservation(.empty)
+    case errSecDecode: return IOSVaultInventoryObservation(.corrupt, .keychainCorrupt)
+    case errSecInteractionNotAllowed: return IOSVaultInventoryObservation(.unavailable, .interactionRequired)
+    case errSecNotAvailable: return IOSVaultInventoryObservation(.unavailable, .keychainUnavailable)
     case errSecSuccess: break
-    default: return .unavailable
+    default: return IOSVaultInventoryObservation(.unavailable, .keychainFailure)
     }
-    guard expected, let result, CFGetTypeID(result) == CFDictionaryGetTypeID(),
-          let attributes = result as? [String: Any] else { return .inconsistent }
-    guard attributes[kSecAttrService as String] as? String == "com.chainapsis.seal.vault.v1",
-          attributes[kSecAttrAccount as String] as? String == "bip39-english-24-testnet-0",
-          attributes[kSecAttrSynchronizable as String] as? Bool == false,
-          attributes[kSecAttrAccessible as String] as? String == kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly as String,
-          attributes[kSecAttrGeneric as String] as? Data == IOSVaultQueries.policyMarker,
-          attributes[kSecValueData as String] == nil,
-          let access = attributes[kSecAttrAccessControl as String],
+    guard expected else { return IOSVaultInventoryObservation(.inconsistent, .markerMissing) }
+    guard let result, CFGetTypeID(result) == CFDictionaryGetTypeID(),
+          let attributes = result as? [String: Any] else { return IOSVaultInventoryObservation(.inconsistent, .attributesInvalid) }
+    guard attributes[kSecAttrService as String] as? String == "com.chainapsis.seal.vault.v1"
+    else { return IOSVaultInventoryObservation(.inconsistent, .serviceMismatch) }
+    guard attributes[kSecAttrAccount as String] as? String == "bip39-english-24-testnet-0"
+    else { return IOSVaultInventoryObservation(.inconsistent, .accountMismatch) }
+    guard attributes[kSecAttrSynchronizable as String] as? Bool == false
+    else { return IOSVaultInventoryObservation(.inconsistent, .synchronizationMismatch) }
+    guard attributes[kSecAttrAccessible as String] as? String == kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly as String
+    else { return IOSVaultInventoryObservation(.inconsistent, .accessibilityMismatch) }
+    guard attributes[kSecAttrGeneric as String] as? Data == IOSVaultQueries.policyMarker
+    else { return IOSVaultInventoryObservation(.inconsistent, .policyMismatch) }
+    guard attributes[kSecValueData as String] == nil
+    else { return IOSVaultInventoryObservation(.inconsistent, .unexpectedData) }
+    guard let access = attributes[kSecAttrAccessControl as String],
           CFGetTypeID(access as CFTypeRef) == SecAccessControlGetTypeID()
-    else { return .inconsistent }
-    return .locked
+    else { return IOSVaultInventoryObservation(.inconsistent, .accessControlMismatch) }
+    return IOSVaultInventoryObservation(.locked)
   }
 }
 

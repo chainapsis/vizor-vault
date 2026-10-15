@@ -71,6 +71,49 @@ void main() {
     expect((await PlatformVaultService().inventory()).state, VaultState.empty);
   });
 
+  test('inspection codes accept only fixed values bound to a failed state', () {
+    for (final code in VaultInspectionCode.values) {
+      final parsed = VaultInventory.fromNative({
+        'version': 1,
+        'state': code.state.name,
+        'inspectionCode': code.wireId,
+      });
+      expect(parsed.inspectionCode, code);
+      expect(parsed.profile, isNull);
+      for (final state in VaultState.values.where(
+        (state) => state != code.state,
+      )) {
+        expect(
+          () => VaultInventory.fromNative({
+            'version': 1,
+            'state': state.name,
+            if (state == VaultState.locked)
+              'profile': 'ios-keychain-user-presence',
+            'inspectionCode': code.wireId,
+          }),
+          fails('invalid_vault_inventory'),
+        );
+      }
+    }
+    for (final value in <Object?>[
+      null,
+      'IOS-A99',
+      'private provider detail',
+      4,
+      {},
+      [],
+    ]) {
+      expect(
+        () => VaultInventory.fromNative({
+          'version': 1,
+          'state': 'inconsistent',
+          'inspectionCode': value,
+        }),
+        fails('invalid_vault_inventory'),
+      );
+    }
+  });
+
   test(
     'platform inventory fails closed on a missing or malformed response',
     () async {
