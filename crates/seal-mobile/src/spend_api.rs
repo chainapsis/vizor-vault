@@ -1376,6 +1376,9 @@ pub unsafe extern "C" fn seal_spend_render_response(
 }
 
 #[cfg(test)]
+mod actual_producer_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use seal_core::native_vault::{VaultDraft, WORD_COUNT};
