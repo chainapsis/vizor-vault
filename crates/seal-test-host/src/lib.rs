@@ -56,6 +56,7 @@ pub mod linked_tex_fixture;
 pub mod multiple_recipient_fixture;
 pub mod native_vault_independent_batch_fixture;
 pub mod native_vault_multiple_recipient_fixture;
+pub mod shared_spend_fixture;
 pub mod signed_fixture;
 
 pub mod qr_fixture;

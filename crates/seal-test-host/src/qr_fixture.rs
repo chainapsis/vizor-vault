@@ -103,6 +103,40 @@ pub fn write_response_fixture(destination: &Path, bytes: &[u8]) -> Result<()> {
     write_message(destination, bytes, 256, "SigningResponse")
 }
 
+/// Match the shared native response renderer's 400-byte transport profile.
+pub fn write_shared_response_fixture(destination: &Path, bytes: &[u8]) -> Result<()> {
+    crate::shared_spend_fixture::verify_response(bytes)?;
+    write_message(destination, bytes, 400, "SigningResponse")?;
+    let message = Message::decode(bytes)?;
+    let mut encoder = UrFragmentEncoder::new(&message, 400)?;
+    let count = encoder.fragment_count();
+    ensure!(count <= 12, "shared response exceeds native frame bound");
+    let frames = (0..count)
+        .map(|index| {
+            let fragment = encoder.next_fragment()?;
+            let code = QrCode::with_error_correction_level(fragment.as_bytes(), EcLevel::M)?;
+            let size = code.width();
+            ensure!(size <= 117, "shared response exceeds native matrix bound");
+            let modules: String = code
+                .into_colors()
+                .into_iter()
+                .map(|color| if color == Color::Dark { '1' } else { '0' })
+                .collect();
+            Ok(json!({"index": index, "count": count, "size": size, "modules": modules}))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    fs::write(
+        destination.join("expected-matrices.json"),
+        serde_json::to_vec_pretty(&json!({"version": 1, "frames": frames}))?,
+    )?;
+    Ok(())
+}
+
+pub fn verify_shared_response_frames(path: &Path, original: &[u8]) -> Result<()> {
+    crate::shared_spend_fixture::verify_response(original)?;
+    verify_frames(path, original, 12)
+}
+
 fn write_message(
     destination: &Path,
     bytes: &[u8],

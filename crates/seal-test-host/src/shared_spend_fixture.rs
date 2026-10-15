@@ -1,0 +1,137 @@
+//! Independent schema-2 checks for the frozen public BIP39 vault fixture.
+
+use std::{fs, path::Path};
+
+use anyhow::{Context, Result, ensure};
+use seal_core::{
+    native_vault::VaultDraft,
+    spend_v2::{SpendPolicyV2, SpendScopeV2, ValidatedSpendV2, validate_spend_v2},
+};
+use seal_protocol::{Message, NetworkId, SigningRequest};
+
+use crate::finalization::{FinalizedTransaction, verify_and_finalize};
+
+const REQUEST: &[u8] = include_bytes!("../../../fixtures/native-vault/request.cbor");
+const PROVEN: &[u8] = include_bytes!("../../../fixtures/native-vault/proven.pczt");
+const REVIEW: &[u8] = include_bytes!("../../seal-mobile/test-fixtures/spend-v2-review.json");
+
+fn validated_request() -> Result<(SigningRequest, ValidatedSpendV2)> {
+    // Published entropy-zero BIP39 vector. This fixture controls no funds.
+    let mut words = [0_u16; 24];
+    words[23] = 102;
+    let draft = VaultDraft::restore_for_network(&words, NetworkId::Testnet)
+        .map_err(|_| anyhow::anyhow!("restore public fixture failed"))?;
+    let answers: Vec<_> = draft
+        .confirmation_positions()
+        .iter()
+        .map(|position| words[*position as usize])
+        .collect();
+    let account = draft
+        .confirm(&answers)
+        .and_then(|material| material.into_private_review_context())
+        .map_err(|_| anyhow::anyhow!("derive public fixture account failed"))?;
+    let Message::SigningRequest(request) = Message::decode(REQUEST)? else {
+        anyhow::bail!("invalid frozen vault request");
+    };
+    ensure!(Message::SigningRequest(request.clone()).encode()? == REQUEST);
+    let validated = validate_spend_v2(
+        SpendPolicyV2::provisional(NetworkId::Testnet),
+        &request,
+        &account,
+        SpendScopeV2::Single,
+    )?;
+    Ok((request, validated))
+}
+
+pub fn verify_response(bytes: &[u8]) -> Result<FinalizedTransaction> {
+    let message = Message::decode(bytes)?;
+    ensure!(
+        message.encode()? == bytes,
+        "shared response must be canonical"
+    );
+    let Message::SigningResponse(response) = message else {
+        anyhow::bail!("expected the public vault's kind-3 shared response");
+    };
+    let (request, validated) = validated_request()?;
+    let finalized = verify_and_finalize(PROVEN, &request, *validated.review_hash(), &response)
+        .context("verify shared review, original signatures, proofs and effects")?;
+    ensure!(
+        finalized.effect_hash == *validated.effect_hash()
+            && finalized.txid == finalized.effect_hash
+            && !finalized.bytes.is_empty(),
+        "shared transaction effects differ"
+    );
+    Ok(finalized)
+}
+
+pub fn write_fixture(destination: &Path) -> Result<()> {
+    let (request, validated) = validated_request()?;
+    let expected: serde_json::Value = serde_json::from_slice(REVIEW)?;
+    ensure!(
+        expected["schema_version"] == 2
+            && expected["request_id"] == hex::encode(request.request_id.as_bytes())
+            && expected["request_digest"] == hex::encode(validated.request_digest().as_bytes())
+            && expected["review_hash"] == hex::encode(validated.review_hash().as_bytes())
+            && expected["account_commitment"] == hex::encode(request.account_commitment.as_bytes())
+            && expected["effect_hash"] == hex::encode(validated.effect_hash())
+            && expected["shielded_sighash"] == hex::encode(validated.shielded_sighash()),
+        "frozen shared review binding differs from the actual protected account"
+    );
+    crate::qr_fixture::write_vault_request_fixture(destination)?;
+    fs::copy(
+        destination.join("frames.json"),
+        destination.join("request-frames.json"),
+    )?;
+    fs::write(destination.join("request.cbor"), REQUEST)?;
+    fs::write(destination.join("review.json"), REVIEW)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use seal_core::spend_v2::sign_spend_v2;
+
+    #[test]
+    fn shared_response_uses_new_review_and_original_proven_transaction() {
+        let (_, validated) = validated_request().unwrap();
+        let response = sign_spend_v2(
+            validated.authorize_for_test(),
+            &crate::fixture::SYNTHETIC_VAULT_SEED,
+        )
+        .unwrap();
+        let wire = Message::SigningResponse(response.clone()).encode().unwrap();
+        assert!(verify_response(&wire).is_ok());
+        let legacy = include_bytes!("../../../fixtures/native-vault/response.cbor");
+        assert!(verify_response(legacy).is_err());
+        for mutation in 0..4 {
+            let mut changed = response.clone();
+            match mutation {
+                0 => changed.review_hash = seal_protocol::ReviewHash::new([0; 32]),
+                1 => changed.request_digest = seal_protocol::RequestDigest::new([0; 32]),
+                2 => changed.signatures.clear(),
+                _ => changed.signatures[0].signature[0] ^= 1,
+            }
+            let wire = Message::SigningResponse(changed).encode();
+            assert!(wire.is_err() || verify_response(&wire.unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn shared_fixture_keeps_the_original_request_and_native_review() {
+        let directory = tempfile::tempdir().unwrap();
+        write_fixture(directory.path()).unwrap();
+        assert_eq!(
+            fs::read(directory.path().join("request.cbor")).unwrap(),
+            REQUEST
+        );
+        assert_eq!(
+            fs::read(directory.path().join("review.json")).unwrap(),
+            REVIEW
+        );
+        crate::qr_fixture::verify_vault_request_frames(
+            &directory.path().join("request-frames.json"),
+        )
+        .unwrap();
+    }
+}

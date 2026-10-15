@@ -36,6 +36,68 @@ fn main() -> ExitCode {
 fn run() -> Result<()> {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
+        Some("vault-shared-fixture") => {
+            let destination = args
+                .next()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("artifacts/vault-shared-fixture"));
+            if args.next().is_some() {
+                bail!("usage: seal-test-host vault-shared-fixture [destination]");
+            }
+            seal_test_host::shared_spend_fixture::write_fixture(&destination)
+        }
+        Some("verify-vault-shared-response") => {
+            let path = args
+                .next()
+                .map(PathBuf::from)
+                .context("usage: seal-test-host verify-vault-shared-response <response.cbor>")?;
+            if args.next().is_some() {
+                bail!("usage: seal-test-host verify-vault-shared-response <response.cbor>");
+            }
+            seal_test_host::shared_spend_fixture::verify_response(&read_mobile_response(path)?)?;
+            println!(
+                "Shared response: schema-2 review, exact original signatures, proofs, finalization and unchanged effects passed (public fixture only)."
+            );
+            Ok(())
+        }
+        Some("shared-response-qr-fixture") => {
+            let path = args
+                .next()
+                .map(PathBuf::from)
+                .context("expected public shared response.cbor")?;
+            let destination = args
+                .next()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("artifacts/shared-response-qr"));
+            if args.next().is_some() {
+                bail!(
+                    "usage: seal-test-host shared-response-qr-fixture <response.cbor> [destination]"
+                );
+            }
+            seal_test_host::qr_fixture::write_shared_response_fixture(
+                &destination,
+                &read_mobile_response(path)?,
+            )
+        }
+        Some("verify-shared-response-frames") => {
+            let frames = args
+                .next()
+                .map(PathBuf::from)
+                .context("expected decoded-frames.json")?;
+            let response = args
+                .next()
+                .map(PathBuf::from)
+                .context("expected response.cbor")?;
+            if args.next().is_some() {
+                bail!(
+                    "usage: seal-test-host verify-shared-response-frames <decoded-frames.json> <response.cbor>"
+                );
+            }
+            seal_test_host::qr_fixture::verify_shared_response_frames(
+                &frames,
+                &read_mobile_response(response)?,
+            )
+        }
         Some("companion-account-vectors") => {
             let destination = args
                 .next()
@@ -173,7 +235,7 @@ fn run() -> Result<()> {
             reprove(base)
         }
         _ => bail!(
-            "usage: seal-test-host <companion-account-vectors <destination.json> | generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-response-transport <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | vault-fixture [destination] | verify-mobile-response <response.cbor> | verify-vault-response <response.cbor>>"
+            "usage: seal-test-host <companion-account-vectors <destination.json> | generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-response-transport <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | vault-fixture [destination] | verify-mobile-response <response.cbor> | verify-vault-response <response.cbor> | vault-shared-fixture [destination] | verify-vault-shared-response <response.cbor> | shared-response-qr-fixture <response.cbor> [destination] | verify-shared-response-frames <decoded-frames.json> <response.cbor>>"
         ),
     }
 }
