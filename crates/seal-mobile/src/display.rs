@@ -1,7 +1,7 @@
 //! Bounded QR presentation, with no spending authorization or key access.
 
 use crate::{
-    SigningProfile, StableError, decode_hex,
+    SIGNER_NETWORK, SigningProfile, StableError, decode_hex,
     native_api::{NativeDisplayBinding, ResponseAuthority},
     serialize_json,
 };
@@ -82,7 +82,7 @@ pub(crate) fn account_display(account_hex: &str) -> Result<Vec<u8>, StableError>
     let Message::AccountExport(account) = &message else {
         return Err(StableError::InvalidAccount);
     };
-    if account.network != NetworkId::Testnet {
+    if account.network != SIGNER_NETWORK {
         return Err(StableError::WrongNetwork);
     }
     if account.account_index != 0
@@ -103,7 +103,10 @@ pub(crate) fn account_display(account_hex: &str) -> Result<Vec<u8>, StableError>
         ok: true,
         kind: "account",
         protocol_version: PROTOCOL_VERSION,
-        network: "testnet",
+        network: match SIGNER_NETWORK {
+            NetworkId::Mainnet => "mainnet",
+            NetworkId::Testnet => "testnet",
+        },
         account_index: account.account_index,
         account_commitment: hex::encode(account.account_commitment.0),
         seed_fingerprint: hex::encode(account.seed_fingerprint.0),
@@ -231,8 +234,36 @@ fn bounded_output(display: &impl Serialize) -> Result<Vec<u8>, StableError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use seal_core::native_vault::{VaultDraft, WORD_COUNT};
 
     const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
+
+    #[test]
+    fn selected_network_display_accepts_and_labels_derived_export() {
+        let mut words = [0; WORD_COUNT];
+        words[23] = 102;
+        let draft = VaultDraft::restore_for_network(&words, SIGNER_NETWORK).unwrap();
+        let answers = Zeroizing::new(
+            draft
+                .confirmation_positions()
+                .map(|position| words[position as usize]),
+        );
+        let export = draft
+            .confirm(answers.as_slice())
+            .unwrap()
+            .account_export()
+            .unwrap();
+        let encoded = Message::AccountExport(export).encode().unwrap();
+        let display = account_display(&hex::encode(encoded)).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&display).unwrap();
+        assert_eq!(
+            value["network"],
+            match SIGNER_NETWORK {
+                NetworkId::Mainnet => "mainnet",
+                NetworkId::Testnet => "testnet",
+            }
+        );
+    }
 
     #[test]
     fn account_display_is_bounded_and_contains_exact_encoded_qr_modules() {

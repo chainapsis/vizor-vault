@@ -258,6 +258,11 @@ pub struct AccountContext {
 }
 
 impl AccountContext {
+    /// The immutable network bound to this canonical viewing-key context.
+    pub fn network(&self) -> NetworkId {
+        self.network
+    }
+
     pub fn account_commitment(&self) -> AccountCommitment {
         self.account_commitment
     }

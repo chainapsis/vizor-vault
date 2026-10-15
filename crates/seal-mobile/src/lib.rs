@@ -1,5 +1,10 @@
 //! Shared mobile request owner and separate JSON/direct-native boundaries.
 
+#[cfg(all(feature = "mainnet", feature = "testnet"))]
+compile_error!("seal-mobile supports exactly one signing network");
+#[cfg(not(any(feature = "mainnet", feature = "testnet")))]
+compile_error!("seal-mobile requires either the mainnet or testnet feature");
+
 mod address_api;
 mod display;
 mod native_api;
@@ -51,6 +56,17 @@ const MAX_INPUT_BYTES: usize = 256 * 1024;
 const MAX_OUTPUT_BYTES: usize = 256 * 1024;
 const HANDLE_BYTES: usize = 32;
 const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
+
+#[cfg(feature = "mainnet")]
+pub(crate) const SIGNER_NETWORK: NetworkId = NetworkId::Mainnet;
+#[cfg(feature = "testnet")]
+pub(crate) const SIGNER_NETWORK: NetworkId = NetworkId::Testnet;
+
+/// Returns the selected protocol `NetworkId` wire value (mainnet 1, testnet 2).
+#[unsafe(no_mangle)]
+pub extern "C" fn seal_signer_network() -> u32 {
+    SIGNER_NETWORK as u32
+}
 
 static OWNER: OnceLock<Mutex<SessionOwner>> = OnceLock::new();
 
@@ -317,9 +333,7 @@ impl SessionOwner {
         else {
             return Err(StableError::InvalidRequest);
         };
-        if account_export.network != NetworkId::Testnet
-            || signing_request.network != NetworkId::Testnet
-        {
+        if account_export.network != SIGNER_NETWORK || signing_request.network != SIGNER_NETWORK {
             return Err(StableError::WrongNetwork);
         }
         let account = AccountContext::from_ufvk(
@@ -328,12 +342,9 @@ impl SessionOwner {
             account_export.account_commitment,
         )
         .map_err(|_| StableError::InvalidAccount)?;
-        let validated = validate_signing_request(
-            Policy::nu6_3(NetworkId::Testnet),
-            &signing_request,
-            &account,
-        )
-        .map_err(|_| StableError::ValidationFailed)?;
+        let validated =
+            validate_signing_request(Policy::nu6_3(SIGNER_NETWORK), &signing_request, &account)
+                .map_err(|_| StableError::ValidationFailed)?;
         let handle = random_handle()?;
         self.state = SessionState::Reviewing(PendingSession {
             handle,
@@ -355,7 +366,7 @@ impl SessionOwner {
         else {
             return Err(StableError::InvalidAccount);
         };
-        if account_export.network != NetworkId::Testnet {
+        if account_export.network != SIGNER_NETWORK {
             return Err(StableError::WrongNetwork);
         }
         let account = AccountContext::from_ufvk(
@@ -381,6 +392,12 @@ impl SessionOwner {
         self.clear_expired(now);
         if !matches!(self.state, SessionState::Idle) || vault_api::has_draft(now) {
             return Err(StableError::SessionPending);
+        }
+        if SIGNER_NETWORK == NetworkId::Mainnet && profile != SigningProfile::Ordinary {
+            return Err(StableError::WrongNetwork);
+        }
+        if account.network() != SIGNER_NETWORK {
+            return Err(StableError::WrongNetwork);
         }
         let handle = random_handle()?;
         self.state = SessionState::Scanning(ScanningSession {
@@ -445,13 +462,13 @@ impl SessionOwner {
                 })
             }
             Ok(ReceiveStatus::Complete(Message::SigningRequest(signing_request))) => {
-                if signing_request.network != NetworkId::Testnet {
+                if signing_request.network != SIGNER_NETWORK {
                     return Err(StableError::WrongNetwork);
                 }
                 let request = match scanning.profile {
                     SigningProfile::Ordinary => PendingRequest::Ordinary(
                         validate_signing_request(
-                            Policy::nu6_3(NetworkId::Testnet),
+                            Policy::nu6_3(SIGNER_NETWORK),
                             &signing_request,
                             &scanning.account,
                         )
@@ -782,6 +799,15 @@ mod android {
         sys::{jbyteArray, jint},
     };
 
+    /// Returns the selected protocol `NetworkId` wire value.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_signerNetwork<'local>(
+        _env: JNIEnv<'local>,
+        _object: JObject<'local>,
+    ) -> jint {
+        seal_signer_network() as jint
+    }
+
     pub(super) fn fixed_bytes<const N: usize>(
         env: &JNIEnv<'_>,
         array: &JByteArray<'_>,
@@ -1041,6 +1067,7 @@ mod android {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use seal_core::native_vault::{VaultDraft, WORD_COUNT};
     use seal_protocol::{
         AccountCommitment, AccountExport, MAX_FRAGMENT_DATA_BYTES, MAX_INGEST_ATTEMPTS,
         MAX_PCZT_BYTES, Message, RequestId, SigningRequest, UrFragmentEncoder, encode_ur_fragments,
@@ -1062,6 +1089,64 @@ mod tests {
         "../../../fixtures/ordinary-send/negative/incorrect-note-commitment-request.cbor"
     );
     const OVERSIZED_LINKED_TEX_SIGNATURE_COUNT_UR: &str = "ur:bytes/hkadbzloadayhdcxbybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybyhdcxcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcphdcxeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeohdcxfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfylphdcxgogogogogogogogogogogogogogogogogogogogogogogogogogogogogogogogohdcxiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyhdcxktktktktktktktktktktktktktktktktktktktktktktktktktktktktktktktkthdcxlolololololololololololololololololololololololololololololololomegwlsgwft";
+
+    fn account_for(network: NetworkId) -> AccountExport {
+        let mut words = [0; WORD_COUNT];
+        words[23] = 102;
+        let draft = VaultDraft::restore_for_network(&words, network).unwrap();
+        let answers = Zeroizing::new(
+            draft
+                .confirmation_positions()
+                .map(|position| words[position as usize]),
+        );
+        draft
+            .confirm(answers.as_slice())
+            .unwrap()
+            .account_export()
+            .unwrap()
+    }
+
+    #[test]
+    fn selected_network_abi_and_ordinary_admission_are_bound_together() {
+        assert_eq!(seal_signer_network(), SIGNER_NETWORK as u32);
+        let account = account_for(SIGNER_NETWORK);
+        let selected_request = SigningRequest::new(
+            RequestId::new([0x21; 32]),
+            SIGNER_NETWORK,
+            account.account_commitment,
+            vec![1],
+        )
+        .unwrap();
+        let mut owner = SessionOwner::default();
+        assert!(matches!(
+            owner.open(
+                &hex::encode(Message::AccountExport(account.clone()).encode().unwrap()),
+                &hex::encode(Message::SigningRequest(selected_request).encode().unwrap()),
+                Instant::now(),
+            ),
+            Err(StableError::ValidationFailed)
+        ));
+
+        let foreign = match SIGNER_NETWORK {
+            NetworkId::Mainnet => NetworkId::Testnet,
+            NetworkId::Testnet => NetworkId::Mainnet,
+        };
+        let foreign_request = SigningRequest::new(
+            RequestId::new([0x22; 32]),
+            foreign,
+            account.account_commitment,
+            vec![1],
+        )
+        .unwrap();
+        assert!(matches!(
+            owner.open(
+                &hex::encode(Message::AccountExport(account).encode().unwrap()),
+                &hex::encode(Message::SigningRequest(foreign_request).encode().unwrap()),
+                Instant::now(),
+            ),
+            Err(StableError::WrongNetwork)
+        ));
+    }
 
     fn call(owner: &mut SessionOwner, value: Value, now: Instant) -> Value {
         serde_json::from_slice(&dispatch_with_owner(

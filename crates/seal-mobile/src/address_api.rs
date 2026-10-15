@@ -160,7 +160,7 @@ fn candidate(input: &[u8]) -> Result<&str, SealNativeStatus> {
         return Err(SealNativeStatus::InvalidInput);
     }
     let address = std::str::from_utf8(input).map_err(|_| SealNativeStatus::InvalidInput)?;
-    seal_core::validate_orchard_only_address_format(NetworkId::Testnet, address)
+    seal_core::validate_orchard_only_address_format(SIGNER_NETWORK, address)
         .map_err(|_| SealNativeStatus::InvalidInput)?;
     Ok(address)
 }
@@ -170,7 +170,8 @@ fn compute(
     address: &str,
 ) -> Result<SealAddressVerificationResult, SealNativeStatus> {
     let material = VaultMaterial::from_protected_payload(payload)
-        .map_err(|_| SealNativeStatus::InvalidInput)?;
+        .map_err(|_| SealNativeStatus::InvalidInput)?
+        .into_network(SIGNER_NETWORK);
     match material.verify_address(address) {
         Ok(mut owned) => {
             let ownership = match owned.scope {

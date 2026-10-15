@@ -562,6 +562,7 @@ fn finish_authenticated(
         .map_err(|_| SealNativeStatus::SigningFailed)
         .and_then(|material| match operation {
             NativeSigningOperation::Ordinary(operation) => material
+                .into_network(SIGNER_NETWORK)
                 .finish(operation, &lease.bytes)
                 .map(Message::SigningResponse)
                 .map_err(|_| SealNativeStatus::SigningFailed),
