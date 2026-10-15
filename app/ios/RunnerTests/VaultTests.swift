@@ -1,5 +1,6 @@
 import Darwin
 import CoreGraphics
+import CoreML
 import Flutter
 import Foundation
 import LocalAuthentication
@@ -5798,7 +5799,10 @@ extension VaultTests {
   }
 }
 
-private enum TestPairingDecodeError: Error { case invalid }
+private enum TestPairingDecodeError: Error {
+  case invalid
+  case simulatorCpuUnavailable
+}
 
 private struct TestCborReader {
   private let bytes: [UInt8]
@@ -6037,10 +6041,30 @@ private enum TestPairingQr {
           ) else { throw TestPairingDecodeError.invalid }
     let request = VNDetectBarcodesRequest()
     request.symbologies = [.qr]
+    try configureSimulatorCpu(for: request)
     try VNImageRequestHandler(cgImage: image).perform([request])
     guard request.results?.count == 1, let payload = request.results?.first?.payloadStringValue,
           payload.hasPrefix("ur:bytes/") else { throw TestPairingDecodeError.invalid }
     return payload
+  }
+
+  private static func configureSimulatorCpu(for request: VNRequest) throws {
+    #if targetEnvironment(simulator)
+      if #available(iOS 17.0, *) {
+        let devicesByStage = try request.supportedComputeStageDevices
+        for (stage, devices) in devicesByStage {
+          guard let cpu = devices.first(where: { device in
+            if case .cpu = device { return true }
+            return false
+          }) else {
+            throw TestPairingDecodeError.simulatorCpuUnavailable
+          }
+          request.setComputeDevice(cpu, for: stage)
+        }
+      } else {
+        request.usesCPUOnly = true
+      }
+    #endif
   }
 }
 
