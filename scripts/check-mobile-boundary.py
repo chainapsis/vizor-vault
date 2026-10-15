@@ -9,6 +9,17 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def validate_mobile_privileges(metadata, reachable_packages):
+    """Require exclusive mobile privilege in the selected normal/build graph."""
+    consumers = sorted(package["name"] for package in metadata["packages"]
+        if package["name"] in reachable_packages
+        and any(dependency["name"] == "seal-core" and "native-vault" in dependency["features"]
+                for dependency in package["dependencies"]))
+    if consumers != ["seal-mobile"]:
+        raise AssertionError(consumers)
+    return consumers
+
+
 def main():
     spec = importlib.util.spec_from_file_location("signer_boundary", ROOT / "scripts/check-signer-boundary.py")
     baseline = importlib.util.module_from_spec(spec)
@@ -17,10 +28,6 @@ def main():
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"],
         cwd=ROOT, text=True))
-    privileged_consumers = sorted(package["name"] for package in metadata["packages"]
-        if any(dependency["name"] == "seal-core" and "native-vault" in dependency["features"]
-               for dependency in package["dependencies"]))
-    assert privileged_consumers == ["seal-mobile"], privileged_consumers
     records = []
     for target in ("aarch64-linux-android", "aarch64-apple-ios", "aarch64-apple-ios-sim"):
         command = ["cargo", "tree", "--locked", "-p", "seal-mobile", "--target", target,
@@ -41,11 +48,14 @@ def main():
                 assert enabled == {"zeroize"}, (target, enabled)
             packages.add(name)
         assert native_vault_seen, target
-        records.append({"target": target, "package_count": len(packages), "command": command})
+        consumers = validate_mobile_privileges(metadata, packages)
+        records.append({"target": target, "package_count": len(packages), "command": command,
+                        "privileged_core_consumers": consumers})
     destination = ROOT / "artifacts/mobile-boundary.json"
     destination.parent.mkdir(exist_ok=True)
     destination.write_text(json.dumps({"result": "passed", "targets": records,
-        "privileged_core_consumers": privileged_consumers,
+        "privileged_core_consumers": sorted({name for record in records
+            for name in record["privileged_core_consumers"]}),
         "scope": "independent normal/build feature graphs; source and final artifacts need separate inspection",
     }, indent=2) + "\n")
     print("Mobile graphs: all three targets exclude prover, database, network client and test authorization.")
