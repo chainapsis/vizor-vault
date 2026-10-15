@@ -153,6 +153,42 @@ review, obtain deliberate approval and fresh native signing authentication,
 then export a one-use response. Keep unsupported requests ahead of secret
 access where possible. Secret material remains native-only.
 
+### Native-to-app handoff
+
+One scan entry means signing requests only. Receiving-address verification and
+explicit viewing-key export retain their separate intent and ownership routes.
+A keyless native preflight may bound/decode QR and check envelope kind,
+version, build network and resource policy before protected access. It does
+not establish input ownership or authorize signing. Ownership validation still
+uses authenticated native account context; final signing retains fresh
+operation-bound key-access authentication. Do not remove an existing protected
+read merely to reduce prompt count without replacing its integrity boundary.
+
+Freeze the native/channel contract before the Flutter model is changed. The
+handoff must include verified output pool and ownership role, every internal
+output, input/output pool totals, actual fee, external debit excluding owned
+self outputs, and movement between owned pools. Clearly distinguish a
+single-transaction approval from an approved dependent migration scope; the
+latter also binds the parent, part, schedule and fee scope. An independent
+batch model cannot supply that authority.
+
+Native session lifetime, transaction expiry height and migration schedule are
+distinct. UI shows native remaining lifetime without extending it on retry;
+the offline signer must not invent a chain-height countdown. Cancellation
+before signing ends the exact owner. After response creation, hide, timeout
+or background must disclose that the response might already have been received.
+Response acknowledgement means handoff completion, not broadcast, confirmation
+or whole-migration completion.
+
+Define bounded non-secret error categories for malformed input, network or
+account mismatch, unsupported kind/version/pool, resource limit, session or
+transaction expiry, OS authorization cancellation/unavailability, custody
+fault and cleanup uncertainty. Their allowed next actions must match the
+native terminal state. Keep app/native build mismatch distinct from protected
+record mismatch/adoption-required and interrupted-adoption uncertainty. Never
+show raw request/native exception text or turn those states into an empty
+wallet, automatic reset, or automatic signing retry.
+
 Acceptance requires real-producer round trips for ordinary multi-input,
 no-change Max, self payments, multiple change, denomination splits and both
 migration modes. Each runs producer → PCZT → shared validator → native signer
