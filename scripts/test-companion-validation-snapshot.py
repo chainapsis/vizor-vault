@@ -162,7 +162,9 @@ class SnapshotTests(unittest.TestCase):
                 path.write_bytes(original)
 
     def test_operation_source_requires_the_approved_schedule_capture(self):
-        (self.poc / "crates/seal-core/src/operation_prototype.rs").write_text("// synthetic module\n")
+        (self.poc / "crates/seal-core/src/operation_prototype.rs").write_text(
+            'const FIXTURE_ROOT: &str = "../../fixtures/approved-schedule-producer";\n'
+        )
         fixture = self.poc / "fixtures/producer-contract/graph.json"
         fixture.parent.mkdir(parents=True)
         fixture.write_bytes(b"public synthetic graph")
@@ -173,7 +175,9 @@ class SnapshotTests(unittest.TestCase):
             API["expected_snapshot"](self.poc, revision)
 
     def test_approved_schedule_capture_is_pinned_and_tamper_checked(self):
-        (self.poc / "crates/seal-core/src/operation_prototype.rs").write_text("// synthetic module\n")
+        (self.poc / "crates/seal-core/src/operation_prototype.rs").write_text(
+            'const FIXTURE_ROOT: &str = "../../fixtures/approved-schedule-producer";\n'
+        )
         graph = self.poc / "fixtures/producer-contract/graph.json"
         graph.parent.mkdir(parents=True)
         graph.write_bytes(b"public synthetic graph")
@@ -194,6 +198,17 @@ class SnapshotTests(unittest.TestCase):
         (self.snapshot / name).write_bytes(b"substituted schedule node")
         with self.assertRaises(ERROR):
             self.verify()
+
+    def test_prior_operation_projection_does_not_require_a_later_capture(self):
+        (self.poc / "crates/seal-core/src/operation_prototype.rs").write_text("// graph-only projection\n")
+        graph = self.poc / "fixtures/producer-contract/graph.json"
+        graph.parent.mkdir(parents=True)
+        graph.write_bytes(b"public synthetic graph")
+        GIT(["add", "."], cwd=self.poc)
+        GIT(["commit", "-qm", "test: pin graph-only operation projection"], cwd=self.poc)
+        revision = GIT(["rev-parse", "HEAD"], cwd=self.poc).stdout.strip()
+        _, expected = API["expected_snapshot"](self.poc, revision)
+        self.assertFalse(any(name.startswith("fixtures/approved-schedule-producer/") for name in expected))
 
     def test_missing_and_extra_files_are_rejected(self):
         path = self.snapshot / "crates/seal-core/src/lib.rs"

@@ -74,9 +74,12 @@ def expected_snapshot(poc: Path, revision: str) -> tuple[dict, dict[str, bytes]]
     if "crates/seal-core/src/spend_v2.rs" in paths:
         required_fixtures.append("fixtures/producer-contract")
     if "crates/seal-core/src/operation_prototype.rs" in paths:
-        required_fixtures.extend((
-            "fixtures/producer-contract", "fixtures/approved-schedule-producer",
-        ))
+        required_fixtures.append("fixtures/producer-contract")
+        operation_source = GIT([
+            "show", revision + ":crates/seal-core/src/operation_prototype.rs",
+        ], cwd=poc, text=False).stdout
+        if b"../../fixtures/approved-schedule-producer" in operation_source:
+            required_fixtures.append("fixtures/approved-schedule-producer")
     if not paths or not all(prefix + "/Cargo.toml" in paths for prefix in PREFIXES[:2]) or not all(
         any(name.startswith(prefix + "/") for name in paths) for prefix in required_fixtures
     ):
