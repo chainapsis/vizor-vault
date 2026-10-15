@@ -160,7 +160,11 @@ final class AppFlowUITests: XCTestCase {
       app.launchArguments += ["--seal-presentation-preferences-e2e", "--seal-presentation-fresh"]
     }
     if name.contains("testNativeProducerSigningProfiles") {
+      let runId = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_NATIVE_PRODUCER_RUN_ID"])
+      XCTAssertNotNil(runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression))
+      app.launchEnvironment["SEAL_NATIVE_PRODUCER_RUN_ID"] = runId
       app.launchArguments += ["--seal-native-producer-profile", Self.nativeProducerProfiles[0]]
+      try awaitNativeProducerHostVerification(runId)
     }
     if name.contains("testNetworkAdoptionFlow") {
       let network = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_ADOPTION_NETWORK"])
@@ -388,10 +392,43 @@ final class AppFlowUITests: XCTestCase {
       observed("native-cleanup-captured")
       try recordPublicDesignReceipt([
         "schema": "seal.ios-native-producer-ui.v1", "syntheticOnly": true,
+        "runId": app.launchEnvironment["SEAL_NATIVE_PRODUCER_RUN_ID"]!,
         "profile": profile, "actions": actions, "accountQrFrames": accountFrames,
         "responseQrFrames": responseFrames, "terminalRoute": "locked-home",
       ], name: "seal-ios-native-producer-ui-\(profile).json")
     }
+  }
+
+  private func awaitNativeProducerHostVerification(_ runId: String) throws {
+    let manager = FileManager.default
+    let documents = manager.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    try manager.createDirectory(at: documents, withIntermediateDirectories: true)
+    let container = documents.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+    let attributes = try manager.attributesOfItem(atPath: container.path)
+    let ready = documents.appendingPathComponent("seal-native-producer-\(runId)-ready.json")
+    let ack = documents.appendingPathComponent("seal-native-producer-\(runId)-ack.json")
+    XCTAssertFalse(manager.fileExists(atPath: ready.path) || manager.fileExists(atPath: ack.path))
+    let data = try JSONSerialization.data(withJSONObject: [
+      "schema": "seal.ios-native-producer-ready.v1", "runId": runId,
+      "runnerDataContainer": container.path,
+      "directoryDevice": (attributes[.systemNumber] as! NSNumber).stringValue,
+      "directoryInode": (attributes[.systemFileNumber] as! NSNumber).stringValue,
+    ], options: [.sortedKeys])
+    try data.write(to: ready, options: [.atomic])
+    let deadline = ProcessInfo.processInfo.systemUptime + 90
+    while ProcessInfo.processInfo.systemUptime < deadline {
+      if manager.fileExists(atPath: ack.path) {
+        let attributes = try manager.attributesOfItem(atPath: ack.path)
+        XCTAssertEqual(attributes[.type] as? FileAttributeType, .typeRegular)
+        XCTAssertLessThanOrEqual((attributes[.size] as! NSNumber).intValue, 4096)
+        let value = try JSONSerialization.jsonObject(with: Data(contentsOf: ack)) as! [String: String]
+        XCTAssertEqual(value, ["schema": "seal.ios-native-producer-ack.v1", "runId": runId])
+        return
+      }
+      RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+    throw NSError(domain: "NativeProducerPrelaunch", code: 1,
+      userInfo: [NSLocalizedDescriptionKey: "Host did not verify deployed artifacts before app launch"])
   }
 
   private func captureNativeProducer(_ profile: String, _ label: String) {

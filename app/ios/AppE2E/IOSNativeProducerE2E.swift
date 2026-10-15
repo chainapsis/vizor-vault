@@ -90,6 +90,8 @@ enum IOSNativeProducerE2E {
     let profile: Profile
     let evidence: URL
     let responseFile: URL
+    let executionMarker: URL
+    let runId: String
     let notificationPrefix: String
     private let protectedReads: () -> Int
     private let nativeCreations: () -> Int
@@ -117,18 +119,34 @@ enum IOSNativeProducerE2E {
     private var sawMatchingRevocation = false
     private var fixture: [String: Any] = [:]
     private var expectedPairing = Data()
+    private var executionAnchor = Data()
+    private var execution: [String: Any] = [:]
 
     init(profile: Profile, protectedReads: @escaping () -> Int, nativeCreations: @escaping () -> Int) {
       self.profile = profile
       self.protectedReads = protectedReads
       self.nativeCreations = nativeCreations
+      runId = ProcessInfo.processInfo.environment["SEAL_NATIVE_PRODUCER_RUN_ID"] ?? ""
+      precondition(runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
       let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+      executionMarker = documents.appendingPathComponent("seal-ios-native-producer-\(runId)-execution.json")
       evidence = documents.appendingPathComponent("seal-ios-native-producer-\(profile.rawValue).json")
       responseFile = documents.appendingPathComponent("seal-ios-native-producer-\(profile.rawValue)-response.cbor")
       notificationPrefix = "com.chainapsis.seal.native-producer-e2e.\(profile.rawValue)."
     }
 
     func prepare() {
+      // XCTest may install the app before its first launch. The first profile
+      // anchors that deployed container; later processes must retain it.
+      executionAnchor = currentExecutionAnchor()
+      if profile.rawValue.hasSuffix("maximum-no-change") {
+        try! executionAnchor.write(to: executionMarker, options: [.withoutOverwriting])
+      } else {
+        precondition((try! Data(contentsOf: executionMarker)) == executionAnchor,
+          "Native-producer execution container changed between profiles")
+      }
+      execution = try! JSONSerialization.jsonObject(with: executionAnchor) as! [String: Any]
+      execution["anchorSha256"] = Self.sha256(executionAnchor)
       for url in [evidence, responseFile] where FileManager.default.fileExists(atPath: url.path) {
         try! FileManager.default.removeItem(at: url)
       }
@@ -424,11 +442,15 @@ enum IOSNativeProducerE2E {
     }
 
     private func writeLocked() {
+      precondition(currentExecutionAnchor() == executionAnchor
+        && (try! Data(contentsOf: executionMarker)) == executionAnchor,
+        "Native-producer execution container changed during a profile")
       let value: [String: Any] = [
         "schema": IOSNativeProducerE2E.schema,
         "syntheticCustodyOnly": true,
         "network": "testnet",
         "profile": profile.rawValue,
+        "execution": execution,
         "fixture": fixture,
         "events": events,
         "snapshots": snapshots,
@@ -444,6 +466,19 @@ enum IOSNativeProducerE2E {
       let data = try! JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
       precondition(data.count <= 512 * 1024)
       try! data.write(to: evidence, options: [.atomic])
+    }
+
+    private func currentExecutionAnchor() -> Data {
+      let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+      let container = documents.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+      let attributes = try! FileManager.default.attributesOfItem(atPath: container.path)
+      precondition(attributes[.type] as? FileAttributeType == .typeDirectory)
+      return try! JSONSerialization.data(withJSONObject: [
+        "schema": "seal.ios-native-producer-execution.v1", "runId": runId,
+        "dataContainer": container.path,
+        "directoryDevice": (attributes[.systemNumber] as! NSNumber).stringValue,
+        "directoryInode": (attributes[.systemFileNumber] as! NSNumber).stringValue,
+      ], options: [.sortedKeys])
     }
 
     private func post(_ action: String) {

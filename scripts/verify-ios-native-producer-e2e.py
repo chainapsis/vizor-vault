@@ -9,11 +9,13 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import secrets
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -229,19 +231,18 @@ def inject_test_manifest(base: Path, destination: Path) -> dict:
     target = manifest["RunnerAppUITests"]
     for key in ("EnvironmentVariables", "TestingEnvironmentVariables", "UITargetAppEnvironmentVariables"):
         values = target.setdefault(key, {})
-        for stale in ("SEAL_SIGNING_PROFILE", "SEAL_TWO_APP_NAMESPACE", "SEAL_ADOPTION_NETWORK"):
+        for stale in ("SEAL_SIGNING_PROFILE", "SEAL_TWO_APP_NAMESPACE", "SEAL_ADOPTION_NETWORK", "SEAL_NATIVE_PRODUCER_RUN_ID"):
             values.pop(stale, None)
+    run_id = secrets.token_hex(32)
+    for key in ("EnvironmentVariables", "TestingEnvironmentVariables"):
+        target[key]["SEAL_NATIVE_PRODUCER_RUN_ID"] = run_id
     target["UITargetAppCommandLineArguments"] = []
     if target.get("TestHostBundleIdentifier") != RUNNER_PACKAGE or \
             target.get("TestBundlePath") != DESTINATION_TEST_BUNDLE:
         raise RuntimeError("Unexpected native-producer test host or bundle path")
-    # xcodebuild.xctestrun(5): deploy both products ourselves, then prohibit
-    # XCTest from installing them again after the data-container baseline.
-    for key in ("TestHostPath", "TestBundlePath", "UITargetAppPath"):
-        target.pop(key, None)
-    target["UseDestinationArtifacts"] = True
-    target["TestBundleDestinationRelativePath"] = DESTINATION_TEST_BUNDLE
-    target["UITargetAppBundleIdentifier"] = PACKAGE
+    target.pop("UseDestinationArtifacts", None)
+    target.pop("TestBundleDestinationRelativePath", None)
+    target.pop("UITargetAppBundleIdentifier", None)
     with destination.open("xb") as stream:
         plistlib.dump(manifest, stream)
     return target
@@ -300,7 +301,8 @@ def build_lane(build: Path, current: Path, destination: str) -> dict:
         "appPath": app, "runnerPath": runner, "testRunPath": selected,
         "baseTestRunSha256": sha256(manifests[0]), "testRunSha256": sha256(selected),
         "installedAppHashes": app_identity(app), "testRunnerHashes": tree_identity(runner),
-        "testBundlePath": target["TestBundleDestinationRelativePath"],
+        "testBundlePath": target["TestBundlePath"],
+        "runId": target["EnvironmentVariables"]["SEAL_NATIVE_PRODUCER_RUN_ID"],
         "packagedFixtures": packaged,
     }
 
@@ -336,11 +338,13 @@ def verify_test_result(summary: dict, tests: dict, simulator: str) -> str:
     return identifier
 
 
-def verify_ui_receipt(value: object, profile: str) -> tuple[int, int]:
-    required = {"schema", "syntheticOnly", "profile", "actions", "accountQrFrames", "responseQrFrames", "terminalRoute"}
+def verify_ui_receipt(value: object, profile: str, *, run_id: str | None = None) -> tuple[int, int]:
+    required = {"schema", "syntheticOnly", "profile", "actions", "accountQrFrames", "responseQrFrames", "terminalRoute", "runId"}
     if not isinstance(value, dict) or set(value) != required or value["schema"] != UI_SCHEMA or \
             value["syntheticOnly"] is not True or value["profile"] != profile or value["terminalRoute"] != "locked-home":
         raise RuntimeError("Invalid native-producer UI receipt")
+    if not _hex64(value["runId"]) or (run_id is not None and value["runId"] != run_id):
+        raise RuntimeError("Native-producer UI receipt belongs to another run")
     actions = value["actions"]
     expected = [{"sequence": index, "kind": "ui", "label": label}
                 for index, label in enumerate(EXPECTED_ACTIONS, start=1)]
@@ -402,15 +406,26 @@ def verify_scan_owner_order(events: list[dict], handle: str, frame_count: int) -
 
 
 def verify_native_evidence(value: object, profile: str, packaged: dict,
-                           canonical_matrices: dict) -> None:
+                           canonical_matrices: dict, *, expected_execution: dict | None = None) -> None:
     evidence = _exact(value, {
         "schema", "syntheticCustodyOnly", "network", "profile", "fixture", "events",
-        "snapshots", "pairing", "review", "response", "authentication",
+        "snapshots", "pairing", "review", "response", "authentication", "execution",
     }, "evidence")
     if evidence["schema"] != "seal.ios-native-producer-app-e2e.v1" or \
             evidence["syntheticCustodyOnly"] is not True or evidence["network"] != "testnet" or \
             evidence["profile"] != profile:
         raise RuntimeError("Native-producer evidence has the wrong profile or network")
+    execution = _exact(evidence["execution"], {
+        "schema", "runId", "dataContainer", "directoryDevice", "directoryInode", "anchorSha256",
+    }, "execution")
+    if execution["schema"] != "seal.ios-native-producer-execution.v1" or not _hex64(execution["runId"]) or \
+            not _hex64(execution["anchorSha256"]) or not isinstance(execution["dataContainer"], str) or \
+            not Path(execution["dataContainer"]).is_absolute() or any(
+                not isinstance(execution[key], str) or re.fullmatch(r"[0-9]{1,20}", execution[key]) is None
+                for key in ("directoryDevice", "directoryInode")):
+        raise RuntimeError("Invalid native-producer execution identity")
+    if expected_execution is not None and execution != expected_execution:
+        raise RuntimeError("Native-producer evidence belongs to another execution container")
     fixture = _exact(evidence["fixture"], {
         "manifestSha256", "accountPairingBytes", "accountPairingSha256", "requestFramesSha256",
     }, "fixture")
@@ -709,12 +724,12 @@ def deploy_artifacts(app: Path, runner: Path, test_run: Path, simulator: str,
     manifest = plistlib.loads(regular_file_bytes(test_run, 8 * 1024 * 1024))
     target = manifest.get("RunnerAppUITests", {})
     if set(manifest) - {"__xctestrun_metadata__"} != {"RunnerAppUITests"} or \
-            target.get("UseDestinationArtifacts") is not True or \
+            any(key in target for key in ("UseDestinationArtifacts", "TestBundleDestinationRelativePath", "UITargetAppBundleIdentifier")) or \
             target.get("TestHostBundleIdentifier") != RUNNER_PACKAGE or \
-            target.get("UITargetAppBundleIdentifier") != PACKAGE or \
-            target.get("TestBundleDestinationRelativePath") != DESTINATION_TEST_BUNDLE or \
-            any(key in target for key in ("TestHostPath", "TestBundlePath", "UITargetAppPath")):
-        raise RuntimeError("Native-producer XCTest must use the explicitly deployed artifacts")
+            target.get("TestHostPath") != str(runner.absolute()) or \
+            target.get("UITargetAppPath") != str(app.absolute()) or \
+            target.get("TestBundlePath") != DESTINATION_TEST_BUNDLE:
+        raise RuntimeError("Native-producer XCTest must use the selected Simulator artifact paths")
     runner_info = plistlib.loads(regular_file_bytes(runner / "Info.plist", 1024 * 1024))
     if runner_info.get("CFBundleIdentifier") != RUNNER_PACKAGE:
         raise RuntimeError("UI runner is outside the isolated bundle identity")
@@ -728,6 +743,119 @@ def deploy_artifacts(app: Path, runner: Path, test_run: Path, simulator: str,
     require_artifact_identity(app, installed, runner, test_run, expected_app,
                               expected_runner, expected_test_run, installed_runner=installed_runner)
     return Path(command(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "data"]))
+
+
+def execution_container(data: Path, run_id: str, profiles=PROFILES) -> dict:
+    if not _hex64(run_id) or not data.is_dir() or data.is_symlink():
+        raise RuntimeError("Invalid native-producer execution container")
+    attributes = data.stat()
+    anchor = {"schema": "seal.ios-native-producer-execution.v1", "runId": run_id,
+              "dataContainer": str(data.resolve()), "directoryDevice": str(attributes.st_dev),
+              "directoryInode": str(attributes.st_ino)}
+    documents = data / "Documents"
+    marker = documents / f"seal-ios-native-producer-{run_id}-execution.json"
+    encoded = regular_file_bytes(marker, 4096)
+    if json.loads(encoded) != anchor:
+        raise RuntimeError("Native-producer execution container changed after the first app launch")
+    expected = {**anchor, "anchorSha256": hashlib.sha256(encoded).hexdigest()}
+    for profile in profiles:
+        evidence = strict_json(documents / f"seal-ios-native-producer-{profile}.json", 512 * 1024)
+        if evidence.get("profile") != profile or evidence.get("execution") != expected:
+            raise RuntimeError("Native-producer execution container changed between profiles")
+    return expected
+
+
+def container_identity(data: Path) -> dict:
+    if not data.is_dir() or data.is_symlink():
+        raise RuntimeError("Missing or unsafe native-producer data container")
+    attributes = data.stat()
+    return {"path": str(data.resolve()), "device": str(attributes.st_dev), "inode": str(attributes.st_ino)}
+
+
+def require_containers(anchors: dict) -> None:
+    for identity in anchors.values():
+        if container_identity(Path(identity["path"])) != identity:
+            raise RuntimeError("Native-producer data container changed during execution")
+
+
+def acknowledge_prelaunch(process, artifact: dict, simulator: str, current: Path, deadline: float) -> dict:
+    run_id = artifact["runId"]
+    if not _hex64(run_id):
+        raise RuntimeError("Invalid native-producer run identifier")
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError("XCTest exited before its native-producer prelaunch barrier")
+        runner_data = Path(command([
+            "xcrun", "simctl", "get_app_container", simulator, RUNNER_PACKAGE, "data"], timeout=10))
+        ready_path = runner_data / "Documents" / f"seal-native-producer-{run_id}-ready.json"
+        if ready_path.exists() or ready_path.is_symlink():
+            ready_bytes = regular_file_bytes(ready_path, 4096)
+            ready = json.loads(ready_bytes)
+            runner_anchor = container_identity(runner_data)
+            if ready != {"schema": "seal.ios-native-producer-ready.v1", "runId": run_id,
+                         "runnerDataContainer": runner_anchor["path"],
+                         "directoryDevice": runner_anchor["device"], "directoryInode": runner_anchor["inode"]}:
+                raise RuntimeError("Invalid native-producer prelaunch ready identity")
+            installed = Path(command(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "app"]))
+            installed_runner = Path(command([
+                "xcrun", "simctl", "get_app_container", simulator, RUNNER_PACKAGE, "app"]))
+            require_artifact_identity(artifact["appPath"], installed, artifact["runnerPath"], artifact["testRunPath"],
+                                      artifact["installedAppHashes"], artifact["testRunnerHashes"], artifact["testRunSha256"],
+                                      installed_runner=installed_runner)
+            data = Path(command(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "data"]))
+            anchors = {"app": container_identity(data), "runner": runner_anchor}
+            for stale in (data / "Documents").glob("seal-ios-native-producer-*"):
+                regular_file_bytes(stale, 512 * 1024)
+                stale.unlink()
+            require_containers(anchors)
+            for role, package in (("app", PACKAGE), ("runner", RUNNER_PACKAGE)):
+                selected_data = Path(command(["xcrun", "simctl", "get_app_container", simulator, package, "data"]))
+                if container_identity(selected_data) != anchors[role]:
+                    raise RuntimeError("Native-producer deployment changed before acknowledgement")
+            if process.poll() is not None or time.monotonic() >= deadline:
+                raise RuntimeError("Native-producer prelaunch barrier expired before acknowledgement")
+            # Persist the pre-app-launch baseline before the atomic acknowledgement.
+            (current / "prelaunch-ready.json").write_bytes(ready_bytes)
+            (current / "deployment-anchor.json").write_text(json.dumps(anchors, sort_keys=True) + "\n")
+            ack = runner_data / "Documents" / f"seal-native-producer-{run_id}-ack.json"
+            pending = ack.with_suffix(".json.pending")
+            if ack.exists() or ack.is_symlink():
+                raise RuntimeError("Native-producer prelaunch acknowledgement already exists")
+            with pending.open("xb") as stream:
+                stream.write(json.dumps({"schema": "seal.ios-native-producer-ack.v1", "runId": run_id}).encode())
+            pending.replace(ack)
+            return anchors
+        time.sleep(0.1)
+    raise RuntimeError("Timed out waiting for the native-producer prelaunch barrier")
+
+
+def execute_ui_test(arguments: list, artifact: dict, simulator: str, current: Path) -> dict:
+    deadline = time.monotonic() + 1800
+    with (current / "test.log").open("w") as log:
+        process = subprocess.Popen(arguments, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            anchors = acknowledge_prelaunch(process, artifact, simulator, current, min(deadline, time.monotonic() + 90))
+            while process.poll() is None:
+                require_containers(anchors)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RuntimeError("Native-producer XCTest exceeded its execution deadline")
+                try:
+                    process.wait(timeout=min(0.25, remaining))
+                except subprocess.TimeoutExpired:
+                    pass
+            if process.returncode != 0:
+                raise RuntimeError(f"Native-producer XCTest failed with exit {process.returncode}")
+            require_containers(anchors)
+            return anchors
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
 
 
 def verify(args: argparse.Namespace) -> Path:
@@ -781,9 +909,9 @@ def verify(args: argparse.Namespace) -> Path:
 
 
 def run_lane(artifact: dict, simulator: str, current: Path) -> dict:
-    app = artifact.pop("appPath")
-    runner = artifact.pop("runnerPath")
-    test_run = artifact.pop("testRunPath")
+    app = artifact["appPath"]
+    runner = artifact["runnerPath"]
+    test_run = artifact["testRunPath"]
     expected_app = artifact["installedAppHashes"]
     expected_runner = artifact["testRunnerHashes"]
     expected_test_run = artifact["testRunSha256"]
@@ -796,13 +924,12 @@ def run_lane(artifact: dict, simulator: str, current: Path) -> dict:
         else:
             raise RuntimeError("Unsafe stale native-producer evidence path")
     result = current / "NativeProducer.xcresult"
-    with (current / "test.log").open("w") as log:
-        subprocess.run([
-            "xcodebuild", "test-without-building", "-xctestrun", str(test_run),
-            "-destination", f"platform=iOS Simulator,id={simulator}", "-parallel-testing-enabled", "NO",
-            "-only-testing:" + TEST_SELECTOR, "-collect-test-diagnostics", "never",
-            "-resultBundlePath", str(result),
-        ], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=1800)
+    anchors = execute_ui_test([
+        "xcodebuild", "test-without-building", "-xctestrun", str(test_run),
+        "-destination", f"platform=iOS Simulator,id={simulator}", "-parallel-testing-enabled", "NO",
+        "-only-testing:" + TEST_SELECTOR, "-collect-test-diagnostics", "never",
+        "-resultBundlePath", str(result),
+    ], artifact, simulator, current)
     summary = json.loads(command(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", result]))
     tests = json.loads(command(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", result]))
     identifier_url = verify_test_result(summary, tests, simulator)
@@ -812,8 +939,11 @@ def run_lane(artifact: dict, simulator: str, current: Path) -> dict:
     require_artifact_identity(app, installed_after, runner, test_run, expected_app,
                               expected_runner, expected_test_run, installed_runner=installed_runner_after)
     data_after = Path(command(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "data"]))
-    if data_after != data:
-        raise RuntimeError("Native-producer app data container changed during execution")
+    runner_data_after = Path(command(["xcrun", "simctl", "get_app_container", simulator, RUNNER_PACKAGE, "data"]))
+    if container_identity(data_after) != anchors["app"] or container_identity(runner_data_after) != anchors["runner"]:
+        raise RuntimeError("Native-producer data container changed during execution")
+    execution = execution_container(data_after, artifact["runId"])
+    documents = data_after / "Documents"
     exported, rows = collect_attachment_rows(result)
     profiles = []
     for profile in PROFILES:
@@ -822,7 +952,7 @@ def run_lane(artifact: dict, simulator: str, current: Path) -> dict:
         receipt_row = ui_receipt_row(rows, profile)
         receipt_path = profile_output / "ui-receipt.json"
         receipt = json.loads(copy_attachment(receipt_row, exported, receipt_path, 64 * 1024))
-        account_count, response_count = verify_ui_receipt(receipt, profile)
+        account_count, response_count = verify_ui_receipt(receipt, profile, run_id=artifact["runId"])
         account_rows = screenshot_rows(rows, profile, "account", account_count)
         response_rows = screenshot_rows(rows, profile, "signed-response", response_count)
         account_decoded, account_captures = decode_screenshots(
@@ -853,7 +983,8 @@ def run_lane(artifact: dict, simulator: str, current: Path) -> dict:
         evidence_bytes = regular_file_bytes(evidence_source, 512 * 1024)
         evidence_path.write_bytes(evidence_bytes)
         evidence = json.loads(evidence_bytes)
-        verify_native_evidence(evidence, profile, artifact["packagedFixtures"][profile], canonical_matrices)
+        verify_native_evidence(evidence, profile, artifact["packagedFixtures"][profile], canonical_matrices,
+                               expected_execution=execution)
         if evidence["response"]["bytes"] != response.stat().st_size or \
                 evidence["response"]["sha256"] != sha256(response) or \
                 evidence["pairing"]["frameCount"] != account_count:
@@ -865,9 +996,14 @@ def run_lane(artifact: dict, simulator: str, current: Path) -> dict:
             "decodedAccountFrames": artifact_path(account_decoded),
             "decodedResponseFrames": artifact_path(response_decoded),
         })
+    final_data = Path(command(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "data"]))
+    require_containers(anchors)
+    if container_identity(final_data) != anchors["app"] or execution_container(final_data, artifact["runId"]) != execution:
+        raise RuntimeError("Native-producer app data container changed during collection")
     shutil.rmtree(exported)
-    return {**artifact, "xcresult": artifact_path(result), "testIdentifierURL": identifier_url,
-            "profiles": profiles}
+    return {**{key: value for key, value in artifact.items() if not key.endswith("Path")},
+            "xcresult": artifact_path(result), "testIdentifierURL": identifier_url,
+            "preTestDataContainer": str(data), "deploymentAnchors": anchors, "execution": execution, "profiles": profiles}
 
 
 def parse_args(argv=None) -> argparse.Namespace:
