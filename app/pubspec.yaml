@@ -39,10 +39,6 @@ flutter:
       fonts:
         - asset: assets/fonts/GeistMono-Regular.ttf
           weight: 400
-    - family: Young Serif
-      fonts:
-        - asset: assets/fonts/YoungSerif-Regular.ttf
-          weight: 400
     - family: Newsreader
       fonts:
         - asset: assets/fonts/Newsreader72pt-Regular.ttf
