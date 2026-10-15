@@ -275,9 +275,9 @@ def main():
         raise RuntimeError("Missing or oversized native shared-spend response")
     response = current / "shared-spend-response.cbor"
     shutil.copyfile(response_path, response)
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-vault-response", response], timeout=180)
+    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-vault-shared-response", response], timeout=180)
     qr = current / "response-qr"
-    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "response-qr-fixture", response, qr], timeout=180)
+    run(["cargo", "run", "--locked", "-p", "seal-test-host", "--", "shared-response-qr-fixture", response, qr], timeout=180)
     attachment = runpy.run_path(str(ROOT / "scripts/verify-ios-native-vault.py"))["attachment"]
     pixels = attachment(result, REQUIRED_TEST, "*shared-spend-v2-response*", 16 * 1024 * 1024)
     if not pixels.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -285,7 +285,7 @@ def main():
     (qr / "frame-000.png").write_bytes(pixels)
     run(["swift", ROOT / "scripts/decode-qr-raster.swift", qr], timeout=180)
     run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
-         "verify-response-frames", qr / "decoded-frames.json", response], timeout=180)
+         "verify-shared-response-frames", qr / "decoded-frames.json", response], timeout=180)
 
     report = {
         "schema": "seal.ios-shared-spend-e2e.v1", "status": "pass",
