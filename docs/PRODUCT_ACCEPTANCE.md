@@ -54,7 +54,9 @@ provider regression reproduced two mainnet failures before the fix; all
 funds movement was performed.
 
 The signer now shows a normal unlock screen and reuses only fully verified
-public iOS inventory for foreground route returns. Full Flutter 542 tests,
+public iOS inventory for foreground route returns. The human separately
+confirmed that returning from account QR/address-check pages no longer
+repeats unlock authentication. Full Flutter 542 tests,
 the mainnet Flutter lane 32 tests, six mainnet Rust tests including independent
 original-PCZT signature/finalization, and Android native compilation plus
 221 JVM tests pass at the recorded software revisions. The latter Android
@@ -63,7 +65,7 @@ checks include subsequent portable native-build/test-boundary corrections at
 iPhone artifact inspections pass.
 
 This checkpoint does not establish physical ordinary signing/response QR,
-the iPhone's Home-return authentication frequency, Android signer custody,
+Android signer custody,
 backup/transfer/recovery, runtime network isolation, distribution lifetime,
 real-chain broadcast or final MVP acceptance. Historical unsigned/synthetic
 checkpoints below describe their own revisions rather than the current
