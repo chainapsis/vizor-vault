@@ -60,7 +60,7 @@ class AccountScreen extends StatelessWidget {
                     SizedBox(height: compactConsent ? 16 : 28),
                     const _AccountAside(
                       icon: Icons.info_outline,
-                      text: 'This code works with Vizor. Other wallet apps can’t read it yet.',
+                      text: 'In your wallet app, choose to connect Vizor Vault, then scan this code.',
                     ),
                     const SizedBox(height: 12),
                     const _AccountAside(

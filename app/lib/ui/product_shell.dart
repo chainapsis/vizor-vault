@@ -736,7 +736,7 @@ class HomeScreen extends StatelessWidget {
             _ActionRow(
               icon: Icons.qr_code_2,
               title: 'Connect a wallet app',
-              detail: 'Works with Vizor',
+              detail: 'Your wallet app scans this account’s QR',
               onTap: controller.busy ? null : controller.openAccountReveal,
             ),
             const Divider(height: 1),
@@ -1121,7 +1121,6 @@ class SettingsScreen extends StatelessWidget {
           for (final (index, (label, value)) in const [
             ('Network', 'Zcash testnet'),
             ('Connection', 'QR only'),
-            ('Works with', 'Vizor'),
             ('Signing profile', 'Ordinary testnet signing'),
           ].indexed) ...[
             if (index > 0) const Divider(height: 1),
