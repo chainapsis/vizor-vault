@@ -7,6 +7,7 @@ import copy
 import datetime as dt
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -598,6 +599,49 @@ class StableSnapshotPolicyTests(unittest.TestCase):
             with self.assertRaisesRegex(inspector.InspectionError, "changed while"):
                 inspector.create_stable_bundle_snapshot(bundle, snapshot, copy_tree=copy_then_mutate)
 
+    def test_non_file_non_directory_entry_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary) / "Input.app"
+            bundle.mkdir()
+            (bundle / "Runner").write_bytes(b"stable artifact")
+            os.mkfifo(bundle / "unexpected-pipe")
+            with self.assertRaisesRegex(inspector.InspectionError, "unsupported filesystem entry"):
+                inspector.bundle_identity(bundle)
+
+    def test_empty_directory_creation_removal_and_mode_changes_fail_closed(self) -> None:
+        def create(directory: Path) -> None:
+            (directory / "Unexpected").mkdir()
+
+        def remove(directory: Path) -> None:
+            (directory / "Empty").rmdir()
+
+        def change_mode(directory: Path) -> None:
+            (directory / "Empty").chmod(0o755)
+
+        for name, prepare, mutate in (
+            ("create", False, create),
+            ("remove", True, remove),
+            ("chmod", True, change_mode),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                bundle = root / "Input.app"
+                snapshot = root / "Snapshot.app"
+                bundle.mkdir()
+                (bundle / "Runner").write_bytes(b"stable artifact")
+                if prepare:
+                    empty = bundle / "Empty"
+                    empty.mkdir()
+                    empty.chmod(0o700)
+
+                def copy_then_mutate(source, destination, **options):
+                    result = inspector.shutil.copytree(source, destination, **options)
+                    mutate(bundle)
+                    return result
+
+                with self.assertRaisesRegex(inspector.InspectionError, "changed while"):
+                    inspector.create_stable_bundle_snapshot(bundle, snapshot, copy_tree=copy_then_mutate)
+
 
 class LinkagePolicyTests(unittest.TestCase):
     def test_exact_observed_linkage_passes_and_is_classified(self) -> None:
@@ -642,7 +686,10 @@ class LinkagePolicyTests(unittest.TestCase):
 class FreshReportTests(unittest.TestCase):
     def test_failed_collection_removes_stale_success_and_pending_file(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            destination = Path(temporary) / "report.json"
+            root = Path(temporary)
+            bundle = root / "Runner.app"
+            bundle.mkdir()
+            destination = root / "report.json"
             destination.write_text('{"status":"pass","stale":true}\n', encoding="utf-8")
             pending = destination.with_name(destination.name + ".pending")
             pending.write_text("partial", encoding="utf-8")
@@ -651,18 +698,21 @@ class FreshReportTests(unittest.TestCase):
                 raise inspector.InspectionError("rejected")
 
             with self.assertRaisesRegex(inspector.InspectionError, "rejected"):
-                inspector.write_fresh_report(destination, fail)
+                inspector.write_fresh_report(destination, bundle, fail)
 
             self.assertFalse(destination.exists())
             self.assertFalse(pending.exists())
 
     def test_success_replaces_stale_report_atomically(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            destination = Path(temporary) / "report.json"
+            root = Path(temporary)
+            bundle = root / "Runner.app"
+            bundle.mkdir()
+            destination = root / "report.json"
             destination.write_text('{"status":"pass","stale":true}\n', encoding="utf-8")
             expected = {"schema": "test", "status": "pass", "inspectionId": "fresh"}
 
-            actual = inspector.write_fresh_report(destination, lambda: copy.deepcopy(expected))
+            actual = inspector.write_fresh_report(destination, bundle, lambda: copy.deepcopy(expected))
 
             self.assertEqual(actual, expected)
             self.assertEqual(json.loads(destination.read_text(encoding="utf-8")), expected)
@@ -670,12 +720,71 @@ class FreshReportTests(unittest.TestCase):
 
     def test_serialization_failure_does_not_leave_success_report(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            destination = Path(temporary) / "report.json"
+            root = Path(temporary)
+            bundle = root / "Runner.app"
+            bundle.mkdir()
+            destination = root / "report.json"
             destination.write_text('{"status":"pass","stale":true}\n', encoding="utf-8")
             with self.assertRaises(TypeError):
-                inspector.write_fresh_report(destination, lambda: {"notJson": object()})
+                inspector.write_fresh_report(destination, bundle, lambda: {"notJson": object()})
             self.assertFalse(destination.exists())
             self.assertFalse(destination.with_name(destination.name + ".pending").exists())
+
+    def test_unsafe_report_paths_do_not_touch_source_or_call_collector(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source_parent = root / "source"
+            bundle = source_parent / "Runner.app"
+            bundle.mkdir(parents=True)
+            sentinel = bundle / "source-sentinel"
+            sentinel.write_text("preserve", encoding="utf-8")
+            alias = root / "bundle-alias"
+            alias.symlink_to(bundle, target_is_directory=True)
+            outside = root / "outside-report.json"
+            outside.write_text("preserve outside", encoding="utf-8")
+            pending = outside.with_name(outside.name + ".pending")
+            pending.symlink_to(sentinel)
+            called = []
+
+            def collector() -> dict:
+                called.append(True)
+                return {"status": "pass"}
+
+            for destination in (
+                sentinel,
+                bundle,
+                source_parent,
+                Path(bundle.anchor),
+                alias / "report.json",
+                outside,
+            ):
+                with self.subTest(destination=destination), self.assertRaisesRegex(
+                    inspector.InspectionError,
+                    "overlaps the source bundle",
+                ):
+                    inspector.write_fresh_report(destination, bundle, collector)
+
+            self.assertEqual(called, [])
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "preserve")
+            self.assertEqual(outside.read_text(encoding="utf-8"), "preserve outside")
+            self.assertTrue(pending.is_symlink())
+
+    def test_cli_rejects_bundle_descendant_report_before_collection(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary) / "Runner.app"
+            bundle.mkdir()
+            sentinel = bundle / "source-sentinel"
+            sentinel.write_text("preserve", encoding="utf-8")
+            result = subprocess.run(
+                ["python3", str(SCRIPT), "--bundle", str(bundle), "--report", str(sentinel)],
+                cwd=inspector.ROOT,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("overlaps the source bundle", result.stderr)
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "preserve")
+            self.assertFalse((bundle / "source-sentinel.pending").exists())
 
 
 if __name__ == "__main__":

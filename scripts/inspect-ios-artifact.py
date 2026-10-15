@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import plistlib
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -579,17 +580,37 @@ def validate_linkage(observed: dict[str, set[str]]) -> dict[str, list[dict[str, 
 def bundle_identity(bundle: Path) -> dict:
     digest = hashlib.sha256()
     files = 0
+    directories = 0
+    root_metadata = bundle.lstat()
+    require(stat.S_ISDIR(root_metadata.st_mode) and not bundle.is_symlink(),
+            "Artifact root is not one regular directory")
+    digest.update(b".\0directory\0" + f"{root_metadata.st_mode & 0o777:o}".encode() + b"\0")
+    directories += 1
     for path in sorted(bundle.rglob("*")):
-        require(not path.is_symlink(), f"Artifact contains a symlink: {path.relative_to(bundle)}")
-        if not path.is_file():
-            continue
         relative = str(path.relative_to(bundle))
-        content = sha256_file(path)
-        mode = path.stat().st_mode & 0o777
-        digest.update(relative.encode() + b"\0" + f"{mode:o}".encode() + b"\0" + content.encode() + b"\0")
-        files += 1
+        metadata = path.lstat()
+        require(not stat.S_ISLNK(metadata.st_mode), f"Artifact contains a symlink: {relative}")
+        mode = f"{metadata.st_mode & 0o777:o}".encode()
+        if stat.S_ISDIR(metadata.st_mode):
+            digest.update(relative.encode() + b"\0directory\0" + mode + b"\0")
+            directories += 1
+        elif stat.S_ISREG(metadata.st_mode):
+            content = sha256_file(path)
+            digest.update(relative.encode() + b"\0file\0" + mode + b"\0" + content.encode() + b"\0")
+            files += 1
+        else:
+            raise InspectionError(f"Artifact contains an unsupported filesystem entry: {relative}")
     require(files > 0, "Artifact bundle is empty")
-    return {"path": str(bundle), "treeSha256": digest.hexdigest(), "regularFileCount": files}
+    return {
+        "path": str(bundle),
+        "treeSha256": digest.hexdigest(),
+        "regularFileCount": files,
+        "directoryCount": directories,
+        "treeDigestScope": (
+            "Root and descendant directory paths, types and modes; descendant regular-file paths, types, modes and "
+            "content SHA-256 values. Symlinks and other filesystem entry types are rejected."
+        ),
+    }
 
 
 def source_identity() -> dict:
@@ -796,6 +817,7 @@ def _same_bundle_identity(left: dict, right: dict) -> bool:
     return (
         left["treeSha256"] == right["treeSha256"]
         and left["regularFileCount"] == right["regularFileCount"]
+        and left["directoryCount"] == right["directoryCount"]
     )
 
 
@@ -844,6 +866,8 @@ def collect_report(bundle: Path, signed_expectations: SignedExpectations | None 
         "snapshotTreeSha256AfterInspection": snapshot_after["treeSha256"],
         "inputTreeSha256AfterInspection": original_after["treeSha256"],
         "regularFileCount": snapshot_after["regularFileCount"],
+        "directoryCount": snapshot_after["directoryCount"],
+        "treeDigestScope": snapshot_after["treeDigestScope"],
         "bindingLimit": (
             "Every plist, Mach-O, linkage and signature check used one private copied tree. "
             "The source copy is not an atomic filesystem snapshot; matching SHA-256 tree identities before copying, "
@@ -854,9 +878,29 @@ def collect_report(bundle: Path, signed_expectations: SignedExpectations | None 
     return report
 
 
-def write_fresh_report(destination: Path, collector) -> dict:
+def validate_report_destination(source_bundle: Path, destination: Path) -> None:
+    pending = destination.parent / (destination.name + ".pending")
+    try:
+        resolved_source = source_bundle.resolve(strict=False)
+    except (OSError, RuntimeError) as error:
+        raise InspectionError(f"Source bundle path could not be resolved safely: {error}") from error
+    for label, candidate in (("report", destination), ("pending report", pending)):
+        try:
+            resolved_candidate = candidate.resolve(strict=False)
+        except (OSError, RuntimeError) as error:
+            raise InspectionError(f"{label.capitalize()} path could not be resolved safely: {error}") from error
+        overlaps_source = (
+            resolved_candidate == resolved_source
+            or resolved_source in resolved_candidate.parents
+            or resolved_candidate in resolved_source.parents
+        )
+        require(not overlaps_source, f"Resolved {label} path overlaps the source bundle")
+
+
+def write_fresh_report(destination: Path, source_bundle: Path, collector) -> dict:
+    validate_report_destination(source_bundle, destination)
+    pending = destination.parent / (destination.name + ".pending")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    pending = destination.with_name(destination.name + ".pending")
     destination.unlink(missing_ok=True)
     pending.unlink(missing_ok=True)
     try:
@@ -956,6 +1000,7 @@ def main() -> int:
             expectations.validate()
         report = write_fresh_report(
             arguments.report.absolute(),
+            arguments.bundle.absolute(),
             lambda: collect_report(arguments.bundle.absolute(), expectations),
         )
     except (InspectionError, OSError, ValueError, KeyError, plistlib.InvalidFileException, subprocess.SubprocessError) as error:
