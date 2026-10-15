@@ -684,6 +684,21 @@ def _collect_codesign_evidence(
     return CodeSignatureEvidence(verify_result, display_result, certificates)
 
 
+def _collect_signed_entitlements(image: Path, temporary: Path) -> dict:
+    entitlement_path = temporary / "effective-entitlements.plist"
+    entitlement_result = subprocess.run(
+        ["codesign", "--display", "--xml", "--entitlements", str(entitlement_path), str(image)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    require(entitlement_result.returncode == 0 and entitlement_path.is_file(),
+            "Effective app entitlements could not be extracted")
+    app_entitlements = plistlib.loads(entitlement_path.read_bytes())
+    require(isinstance(app_entitlements, dict), "Effective app entitlements are not a dictionary")
+    return app_entitlements
+
+
 def collect_signed_evidence(bundle: Path, expectations: SignedExpectations) -> dict:
     profile_path = bundle / "embedded.mobileprovision"
     require(profile_path.is_file() and not profile_path.is_symlink(),
@@ -701,17 +716,7 @@ def collect_signed_evidence(bundle: Path, expectations: SignedExpectations) -> d
             )
             for name in sorted(EXPECTED_FRAMEWORKS)
         }
-        entitlement_path = temporary_path / "effective-entitlements.plist"
-        entitlement_result = subprocess.run(
-            ["codesign", "--display", "--entitlements", str(entitlement_path), str(bundle)],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-        )
-        require(entitlement_result.returncode == 0 and entitlement_path.is_file(),
-                "Effective app entitlements could not be extracted")
-        app_entitlements = plistlib.loads(entitlement_path.read_bytes())
-        require(isinstance(app_entitlements, dict), "Effective app entitlements are not a dictionary")
+        app_entitlements = _collect_signed_entitlements(bundle, temporary_path)
 
     return validate_signed_codesign(
         bundle,

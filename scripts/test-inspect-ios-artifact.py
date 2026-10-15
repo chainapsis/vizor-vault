@@ -360,6 +360,17 @@ class CodeSignatureCollectionTests(unittest.TestCase):
             self.assertEqual(set(directory.iterdir()), set(paths))
             self.assertEqual(evidence.certificates, [path.read_bytes() for path in paths])
 
+    @unittest.skipUnless(
+        sys.platform == "darwin" and shutil.which("codesign"),
+        "Real entitlement extraction requires the macOS codesign tool.",
+    )
+    def test_extracts_real_host_entitlements_as_a_plist_dictionary(self) -> None:
+        image = Path(shutil.which("codesign"))
+        with tempfile.TemporaryDirectory() as temporary:
+            entitlements = inspector._collect_signed_entitlements(image, Path(temporary))
+            self.assertIsInstance(entitlements, dict)
+            self.assertTrue(entitlements)
+
 
 class SignedCodeSignaturePolicyTests(unittest.TestCase):
     def test_pinned_ad_hoc_signature_and_profile_pass(self) -> None:
