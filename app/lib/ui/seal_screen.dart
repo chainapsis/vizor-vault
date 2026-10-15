@@ -71,7 +71,16 @@ class _SealScreenState extends State<SealScreen> with WidgetsBindingObserver {
       final formattedAmount = formatZat(
         review?.external['amount_zat'] as int? ?? 0,
       );
-      final amountParts = formattedAmount.split(RegExp(r'[. ]'));
+      final unitOffset = formattedAmount.lastIndexOf(' ');
+      final amountNumber = formattedAmount.substring(0, unitOffset);
+      final amountUnit = formattedAmount.substring(unitOffset + 1);
+      final decimalOffset = amountNumber.indexOf('.');
+      final amountWhole = decimalOffset < 0
+          ? amountNumber
+          : amountNumber.substring(0, decimalOffset);
+      final amountFraction = decimalOffset < 0
+          ? ''
+          : amountNumber.substring(decimalOffset + 1);
       return Scaffold(
         appBar: AppBar(
           leading: widget.onExit == null
@@ -158,7 +167,7 @@ class _SealScreenState extends State<SealScreen> with WidgetsBindingObserver {
                             crossAxisAlignment: WrapCrossAlignment.end,
                             children: [
                               Text(
-                                '${amountParts[0]}.',
+                                '$amountWhole${amountFraction.isEmpty ? '' : '.'}',
                                 key: const ValueKey('review-amount-whole'),
                                 style: Theme.of(context)
                                     .textTheme
@@ -170,7 +179,7 @@ class _SealScreenState extends State<SealScreen> with WidgetsBindingObserver {
                                     ),
                               ),
                               Text(
-                                amountParts[1],
+                                amountFraction,
                                 key: const ValueKey('review-amount-fraction'),
                                 style: Theme.of(context)
                                     .textTheme
@@ -183,7 +192,7 @@ class _SealScreenState extends State<SealScreen> with WidgetsBindingObserver {
                               ),
                               const SizedBox(width: 8),
                               Text(
-                                amountParts[2],
+                                amountUnit,
                                 key: const ValueKey('review-amount-unit'),
                                 style: Theme.of(context).textTheme.titleLarge,
                               ),

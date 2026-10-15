@@ -1,4 +1,4 @@
-const int _zatoshiPerZec = 100000000;
+import '../data/review.dart' show formatZat;
 
 /// Formats an unsigned review amount exactly, without a denomination.
 ///
@@ -8,16 +8,7 @@ String formatReviewZecAmount(int zatoshi) {
   if (zatoshi < 0) {
     throw ArgumentError.value(zatoshi, 'zatoshi', 'Must be unsigned');
   }
-
-  final whole = zatoshi ~/ _zatoshiPerZec;
-  final remainder = zatoshi % _zatoshiPerZec;
-  if (remainder == 0) return whole.toString();
-
-  final fraction = remainder
-      .toString()
-      .padLeft(8, '0')
-      .replaceFirst(RegExp(r'0+$'), '');
-  return '$whole.$fraction';
+  return formatZat(zatoshi).replaceFirst(' ZEC', '');
 }
 
 /// Compacts a display address after trimming surrounding whitespace.

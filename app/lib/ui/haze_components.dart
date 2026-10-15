@@ -412,21 +412,14 @@ class HazeStatusBlock extends StatelessWidget {
   }
 }
 
-/// Splits an exact amount into the digits Vizor shows and the trailing zeros
-/// it trims. All eight fractional digits stay on screen.
+/// Splits an exact amount while retaining the legacy two-part caller shape.
+/// Canonical amounts do not render fractional padding.
 ({String significant, String trailing}) splitZat(int amount) {
   final full = formatZat(amount).replaceFirst(' ZEC', '');
-  final dot = full.indexOf('.');
-  var end = full.length;
-  while (end > dot + 1 && full[end - 1] == '0') {
-    end--;
-  }
-  if (end == dot + 1) end = dot;
-  return (significant: full.substring(0, end), trailing: full.substring(end));
+  return (significant: full, trailing: '');
 }
 
-/// Inline spans for an exact amount: significant digits in the inherited
-/// colour, trailing zeros in the secondary text colour, optional unit.
+/// Inline spans for a canonical exact amount and optional unit.
 List<InlineSpan> hazeAmountSpans(
   BuildContext context,
   int amount, {

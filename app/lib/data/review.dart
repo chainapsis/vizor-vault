@@ -588,7 +588,14 @@ Object? _freezeJson(Object? value) {
 
 String formatZat(int amount) {
   if (amount < 0) throw const FormatException('Negative amount');
-  return '${amount ~/ 100000000}.${(amount % 100000000).toString().padLeft(8, '0')} ZEC';
+  final whole = amount ~/ 100000000;
+  final remainder = amount % 100000000;
+  if (remainder == 0) return '$whole ZEC';
+  final fraction = remainder
+      .toString()
+      .padLeft(8, '0')
+      .replaceFirst(RegExp(r'0+$'), '');
+  return '$whole.$fraction ZEC';
 }
 
 String escapeControls(String text) => text.runes.map((rune) {

@@ -36,6 +36,7 @@ class FakeNative implements NativeService {
   final calls = <Map<String, dynamic>>[];
   final opens = <Completer<Map<String, dynamic>>>[];
   bool delayOpen = false;
+  Map<String, dynamic> Function()? onOpen;
 
   @override
   Future<Map<String, dynamic>> call(Map<String, dynamic> command) async {
@@ -46,7 +47,7 @@ class FakeNative implements NativeService {
         opens.add(result);
         return result.future;
       }
-      return nativeReview();
+      return onOpen?.call() ?? nativeReview();
     }
     return {'ok': true};
   }
@@ -108,7 +109,7 @@ void main() {
       final response = nativeReview();
       final review = TransactionReview.fromNative(response);
       expect(review.external['amount_zat'], 200000);
-      expect(formatZat(200000), '0.00200000 ZEC');
+      expect(formatZat(200000), '0.002 ZEC');
       expect(formatZat(1), '0.00000001 ZEC');
       expect(escapeControls('a\n\u202eb\u2066'), r'a\u000a\u202eb\u2066');
       expect(review.memoHex.length, 1024);
@@ -288,9 +289,9 @@ void main() {
         expect(rect.bottom, lessThanOrEqualTo(tester.view.physicalSize.height));
       }
       expect(find.text('0.'), findsOneWidget);
-      expect(find.text('00200000'), findsOneWidget);
+      expect(find.text('002'), findsOneWidget);
       expect(find.text('ZEC'), findsOneWidget);
-      expect(find.bySemanticsLabel('0.00200000 ZEC'), findsOneWidget);
+      expect(find.bySemanticsLabel('0.002 ZEC'), findsOneWidget);
       final address = controller.review!.external['address'] as String;
       await tester.dragUntilVisible(
         find.text(address),
@@ -299,11 +300,11 @@ void main() {
       );
       expect(find.text(address), findsOneWidget);
       await tester.dragUntilVisible(
-        find.text('0.00010000 ZEC'),
+        find.text('0.0001 ZEC'),
         find.byType(ListView),
         const Offset(0, -200),
       );
-      expect(find.text('0.00010000 ZEC'), findsOneWidget);
+      expect(find.text('0.0001 ZEC'), findsOneWidget);
       await tester.dragUntilVisible(
         find.text('Inspect all 512 memo bytes'),
         find.byType(ListView),
@@ -324,6 +325,51 @@ void main() {
       await tester.pump();
     },
   );
+
+  testWidgets('whole ZEC amount keeps the canonical value without a decimal', (
+    tester,
+  ) async {
+    final native = FakeNative()
+      ..onOpen = () {
+        final response = jsonDecode(jsonEncode(nativeReview()))
+            as Map<String, dynamic>;
+        final review = response['review'] as Map<String, dynamic>;
+        final external = review['external'] as Map<String, dynamic>;
+        final change = review['change'] as Map<String, dynamic>;
+        final input = (review['inputs'] as List).single as Map<String, dynamic>;
+        external['amount_zat'] = 100000000;
+        input['value_zat'] =
+            100000000 +
+            (change['amount_zat'] as int) +
+            (review['fee_zat'] as int);
+        return response;
+      };
+    final controller = controllerFor(native);
+    addTearDown(controller.dispose);
+    await controller.loadRequest();
+
+    await tester.pumpWidget(
+      SealApp(controller: controller, startInSyntheticReview: true),
+    );
+
+    expect(tester.takeException(), isNull);
+    expect(find.bySemanticsLabel('1 ZEC'), findsOneWidget);
+    expect(
+      tester.widget<Text>(
+        find.byKey(const ValueKey('review-amount-whole')),
+      ).data,
+      '1',
+    );
+    expect(
+      tester.widget<Text>(
+        find.byKey(const ValueKey('review-amount-fraction')),
+      ).data,
+      isEmpty,
+    );
+    expect(find.text('ZEC'), findsOneWidget);
+    await controller.cancel();
+    await tester.pump();
+  });
 
   testWidgets('capture prototype home for visual inspection', (tester) async {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);

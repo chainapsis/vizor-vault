@@ -191,7 +191,9 @@ void main() {
     }
   });
 
-  testWidgets('shows trimmed zeros in the secondary colour', (tester) async {
+  testWidgets('shows canonical amounts without faint fractional padding', (
+    tester,
+  ) async {
     final review = TransactionReview.fromNative(requestReviewFixture('c' * 64));
     await _pumpFlow(tester, TransactionValueFlow.transaction(review: review));
 
@@ -200,13 +202,10 @@ void main() {
     final number = tester.widget<Text>(finder);
     final inherited = number.style!.color;
     expect(inherited, Theme.of(context).colorScheme.onSurface);
-    expect(_colouredRuns(number.textSpan!, inherited), [
-      ('0.002', inherited),
-      ('00000', context.secondaryText),
-    ]);
+    expect(_colouredRuns(number.textSpan!, inherited), [('0.002', inherited)]);
     expect(
       _semanticsLabel(tester, const ValueKey('value-flow-recipient-summary-0')),
-      'To recipient, 0.00200000 ZEC',
+      'To recipient, 0.002 ZEC',
     );
 
     final fee = find.descendant(
@@ -214,18 +213,17 @@ void main() {
       matching: find.byType(Text),
     );
     final feeText = tester.widget<Text>(fee.at(fee.evaluate().length - 1));
-    expect(feeText.semanticsLabel, '0.00010000 ZEC');
-    expect(feeText.textSpan!.toPlainText(), '0.00010000 ZEC');
+    expect(feeText.semanticsLabel, '0.0001 ZEC');
+    expect(feeText.textSpan!.toPlainText(), '0.0001 ZEC');
     final feeColour = feeText.textSpan!.style?.color;
     expect(feeColour, isNotNull);
     expect(_colouredRuns(feeText.textSpan!, null), [
       ('0.0001', feeColour),
-      ('0000', context.secondaryText),
       (' ZEC', feeColour),
     ]);
     expect(
       _semanticsLabel(tester, const ValueKey('value-flow-fee')),
-      'Network fee, 0.00010000 ZEC',
+      'Network fee, 0.0001 ZEC',
     );
   });
 
@@ -252,7 +250,7 @@ void main() {
       expect(find.text('Returns to Account 0'), findsOneWidget);
       expect(
         _semanticsLabel(tester, const ValueKey('value-flow-change')),
-        startsWith('Change retained, 0.00790000 ZEC, Returns to Account 0,'),
+        startsWith('Change retained, 0.0079 ZEC, Returns to Account 0,'),
       );
     }
   });
@@ -327,7 +325,7 @@ void main() {
 
     await _pumpFlow(tester, TransactionValueFlow.transaction(review: review));
 
-    expect(find.text('0.00000000 ZEC'), findsOneWidget);
+    expect(find.text('0 ZEC'), findsOneWidget);
     expect(find.text('No value returned'), findsOneWidget);
     expect(_chunked(review.change['address'] as String), findsOneWidget);
     expect(
@@ -336,7 +334,7 @@ void main() {
     );
   });
 
-  testWidgets('reflows the maximum supported amount only at the decimal', (
+  testWidgets('keeps the maximum canonical amount exact at large text', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(320, 740);
@@ -360,29 +358,14 @@ void main() {
     await _pumpFlow(tester, TransactionValueFlow.transaction(review: review));
 
     expect(tester.takeException(), isNull);
-    expect(
-      find.byKey(const ValueKey('value-flow-recipient-number-0')),
-      findsNothing,
-    );
-    final integer = find.byKey(
-      const ValueKey('value-flow-recipient-integer-0'),
-    );
-    final fraction = find.byKey(
-      const ValueKey('value-flow-recipient-fraction-0'),
-    );
-    expect(find.text('21000000.'), findsOneWidget);
-    expect(find.text('00000000'), findsOneWidget);
-    _expectSingleLineText(tester, integer);
-    _expectSingleLineText(tester, fraction);
-    expect(
-      tester.getTopLeft(fraction).dy,
-      greaterThan(tester.getTopLeft(integer).dy),
-    );
-    expect(tester.getRect(integer).right, lessThanOrEqualTo(320));
-    expect(tester.getRect(fraction).right, lessThanOrEqualTo(320));
+    final number = find.byKey(const ValueKey('value-flow-recipient-number-0'));
+    expect(number, findsOneWidget);
+    expect(find.text('21000000'), findsOneWidget);
+    _expectSingleLineText(tester, number);
+    expect(tester.getRect(number).right, lessThanOrEqualTo(320));
     expect(
       _semanticsLabel(tester, const ValueKey('value-flow-recipient-summary-0')),
-      'To recipient, 21000000.00000000 ZEC',
+      'To recipient, 21000000 ZEC',
     );
   });
 
@@ -420,19 +403,19 @@ void main() {
     expect(find.byType(SelectableText), findsNothing);
     expect(
       _semanticsLabel(tester, const ValueKey('value-flow-source')),
-      'From Account 0, selected input 0.01000000 ZEC, input pool Ironwood',
+      'From Account 0, selected input 0.01 ZEC, input pool Ironwood',
     );
     expect(
       _semanticsLabel(tester, const ValueKey('value-flow-recipient-summary-0')),
-      'To recipient, 0.00200000 ZEC',
+      'To recipient, 0.002 ZEC',
     );
     expect(
       _semanticsLabel(tester, const ValueKey('value-flow-fee')),
-      'Network fee, 0.00010000 ZEC',
+      'Network fee, 0.0001 ZEC',
     );
     expect(
       _semanticsLabel(tester, const ValueKey('value-flow-change')),
-      startsWith('Change retained, 0.00790000 ZEC'),
+      startsWith('Change retained, 0.0079 ZEC'),
     );
 
     final orderedKeys = [
@@ -501,11 +484,11 @@ void main() {
     }
     expect(
       _semanticsLabel(tester, const ValueKey('value-flow-fee')),
-      'Network fee, 0.00010000 ZEC',
+      'Network fee, 0.0001 ZEC',
     );
     expect(
       _semanticsLabel(tester, const ValueKey('value-flow-source')),
-      'From Account 0, selected input 0.01000000 ZEC, input pool Ironwood',
+      'From Account 0, selected input 0.01 ZEC, input pool Ironwood',
     );
   });
 
