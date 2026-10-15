@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""Host-only binding tests for the Android APK artifact inspector."""
+
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+SCRIPT = Path(__file__).with_name("inspect-android-artifact.py")
+SPEC = importlib.util.spec_from_file_location("inspect_android_artifact", SCRIPT)
+assert SPEC is not None and SPEC.loader is not None
+inspector = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(inspector)
+
+
+class StableApkSnapshotTests(unittest.TestCase):
+    def test_all_evidence_and_report_identity_bind_to_one_snapshot(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "selected.apk"
+            payload = b"public synthetic apk bytes"
+            source.write_bytes(payload)
+            observed = {}
+
+            def collect(snapshot):
+                observed["path"] = snapshot
+                observed["bytes"] = snapshot.read_bytes()
+                observed["sha256"] = inspector.sha256(snapshot)
+                return {
+                    "artifact": {"bytes": 1, "sha256": "stale"},
+                    "signing": {"inspectedSha256": observed["sha256"]},
+                    "limitations": [],
+                }
+
+            report = inspector.inspect_stable_apk(source, collect)
+
+            expected_hash = hashlib.sha256(payload).hexdigest()
+            self.assertNotEqual(observed["path"], source)
+            self.assertEqual(observed["bytes"], payload)
+            self.assertEqual(report["signing"]["inspectedSha256"], expected_hash)
+            self.assertEqual(report["artifact"]["sha256"], expected_hash)
+            self.assertEqual(report["artifact"]["bytes"], len(payload))
+            self.assertEqual(report["artifact"]["path"], str(source))
+            binding = report["artifact"]["inspectionSnapshot"]
+            self.assertEqual(binding["sourceSha256BeforeCopy"], expected_hash)
+            self.assertEqual(binding["snapshotSha256AfterInspection"], expected_hash)
+            self.assertIn("not an atomic filesystem snapshot", binding["bindingLimit"])
+            self.assertIn("do not establish official provenance", binding["bindingLimit"])
+
+    def test_source_replacement_during_copy_fails_closed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "selected.apk"
+            source.write_bytes(b"before")
+
+            def copy_then_replace(selected, snapshot):
+                inspector.copy_regular_apk(selected, snapshot)
+                replacement = root / "replacement.apk"
+                replacement.write_bytes(b"before")
+                replacement.replace(selected)
+
+            with self.assertRaisesRegex(RuntimeError, "changed while the inspection snapshot"):
+                inspector.inspect_stable_apk(
+                    source,
+                    lambda snapshot: {"artifact": {}},
+                    copy_file=copy_then_replace,
+                )
+
+    def test_source_replacement_during_inspection_fails_closed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "selected.apk"
+            source.write_bytes(b"before")
+
+            def replace_source(snapshot):
+                replacement = root / "replacement.apk"
+                replacement.write_bytes(b"before")
+                replacement.replace(source)
+                return {"artifact": {}}
+
+            with self.assertRaisesRegex(RuntimeError, "Source APK changed during inspection"):
+                inspector.inspect_stable_apk(source, replace_source)
+
+    def test_snapshot_mutation_during_inspection_fails_closed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "selected.apk"
+            source.write_bytes(b"before")
+
+            def mutate_snapshot(snapshot):
+                snapshot.write_bytes(b"after")
+                return {"artifact": {}}
+
+            with self.assertRaisesRegex(RuntimeError, "snapshot changed during inspection"):
+                inspector.inspect_stable_apk(source, mutate_snapshot)
+
+    def test_special_file_replacement_before_copy_is_rejected_without_blocking(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "selected.apk"
+            source.write_bytes(b"before")
+
+            def replace_with_fifo(selected, snapshot):
+                selected.unlink()
+                os.mkfifo(selected)
+                inspector.copy_regular_apk(selected, snapshot)
+
+            with self.assertRaisesRegex(RuntimeError, "must remain a regular file"):
+                inspector.inspect_stable_apk(
+                    source,
+                    lambda snapshot: {"artifact": {}},
+                    copy_file=replace_with_fifo,
+                )
+
+    def test_symlink_fifo_and_directory_inputs_are_rejected_without_reading(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            regular = root / "regular.apk"
+            regular.write_bytes(b"public")
+            alias = root / "alias.apk"
+            alias.symlink_to(regular)
+            fifo = root / "fifo.apk"
+            os.mkfifo(fifo)
+            directory = root / "directory.apk"
+            directory.mkdir()
+            for candidate in (alias, fifo, directory):
+                with self.subTest(candidate=candidate), self.assertRaisesRegex(
+                    RuntimeError,
+                    "regular non-symlink file",
+                ):
+                    inspector.regular_file_identity(candidate)
+
+
+class ReportBoundaryTests(unittest.TestCase):
+    def test_normal_outside_report_replaces_stale_output_atomically(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "selected.apk"
+            source.write_bytes(b"public")
+            destination = root / "reports" / "artifact.json"
+            destination.parent.mkdir()
+            destination.write_text("stale", encoding="utf-8")
+            expected = {"schema": "test", "status": "pass"}
+
+            report = inspector.write_fresh_report(destination, source, lambda: dict(expected))
+
+            self.assertEqual(report, expected)
+            self.assertEqual(json.loads(destination.read_text(encoding="utf-8")), expected)
+            self.assertFalse((destination.parent / "artifact.json.pending").exists())
+
+    def test_dual_leaf_aliases_to_external_files_are_preserved(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "selected.apk"
+            source.write_bytes(b"public")
+            outside_report = root / "outside-report"
+            outside_pending = root / "outside-pending"
+            outside_report.write_text("preserve report", encoding="utf-8")
+            outside_pending.write_text("preserve pending", encoding="utf-8")
+            destination = root / "selected.apk.report"
+            pending = root / "selected.apk.report.pending"
+            destination.symlink_to(outside_report)
+            pending.symlink_to(outside_pending)
+            called = []
+
+            with self.assertRaisesRegex(RuntimeError, "symbolic link"):
+                inspector.write_fresh_report(
+                    destination,
+                    source,
+                    lambda: called.append(True),
+                )
+
+            self.assertEqual(called, [])
+            self.assertTrue(destination.is_symlink())
+            self.assertTrue(pending.is_symlink())
+            self.assertEqual(outside_report.read_text(encoding="utf-8"), "preserve report")
+            self.assertEqual(outside_pending.read_text(encoding="utf-8"), "preserve pending")
+
+    def test_failed_collection_removes_stale_reports_without_touching_source(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "selected.apk"
+            source.write_bytes(b"public")
+            destination = root / "report.json"
+            pending = root / "report.json.pending"
+            destination.write_text("stale pass", encoding="utf-8")
+            pending.write_text("stale pending", encoding="utf-8")
+
+            def fail():
+                raise RuntimeError("inspection rejected")
+
+            with self.assertRaisesRegex(RuntimeError, "inspection rejected"):
+                inspector.write_fresh_report(destination, source, fail)
+
+            self.assertFalse(destination.exists())
+            self.assertFalse(pending.exists())
+            self.assertEqual(source.read_bytes(), b"public")
+
+    def test_report_and_pending_hardlinks_to_source_fail_before_collection(self):
+        for selected in ("report", "pending"):
+            with self.subTest(selected=selected), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                source = root / "selected.apk"
+                source.write_bytes(b"public")
+                destination = root / "outside.json"
+                pending = root / "outside.json.pending"
+                if selected == "report":
+                    os.link(source, destination)
+                else:
+                    destination.write_text("preserve output", encoding="utf-8")
+                    os.link(source, pending)
+                called = []
+
+                with self.assertRaisesRegex(RuntimeError, "hard link to the source APK"):
+                    inspector.write_fresh_report(
+                        destination,
+                        source,
+                        lambda: called.append(True),
+                    )
+
+                self.assertEqual(called, [])
+                self.assertEqual(source.read_bytes(), b"public")
+                if selected == "report":
+                    self.assertTrue(destination.exists())
+                else:
+                    self.assertEqual(destination.read_text(encoding="utf-8"), "preserve output")
+                    self.assertTrue(pending.exists())
+
+    def test_unsafe_equal_ancestor_descendant_and_leaf_alias_paths_do_not_collect(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source_dir = root / "source"
+            source_dir.mkdir()
+            source = source_dir / "selected.apk"
+            source.write_bytes(b"public")
+            external = root / "external"
+            external.write_text("preserve", encoding="utf-8")
+            alias = root / "alias.json"
+            alias.symlink_to(external)
+            called = []
+
+            for destination in (source, source_dir, alias):
+                expected = "symbolic link" if destination == alias else "overlaps the source APK"
+                with self.subTest(destination=destination), self.assertRaisesRegex(RuntimeError, expected):
+                    inspector.write_fresh_report(
+                        destination,
+                        source,
+                        lambda: called.append(True),
+                    )
+
+            self.assertEqual(called, [])
+            self.assertEqual(source.read_bytes(), b"public")
+            self.assertTrue(alias.is_symlink())
+            self.assertEqual(external.read_text(encoding="utf-8"), "preserve")
+
+    def test_cli_rejects_source_output_alias_before_sdk_lookup(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "selected.apk"
+            source.write_bytes(b"public")
+            result = subprocess.run(
+                ["python3", str(SCRIPT), "--apk", str(source), "--output", str(source)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("overlaps the source APK", result.stderr)
+            self.assertEqual(source.read_bytes(), b"public")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
