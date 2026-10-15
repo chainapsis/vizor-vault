@@ -5802,6 +5802,7 @@ extension VaultTests {
 private enum TestPairingDecodeError: Error {
   case invalid
   case simulatorCpuUnavailable
+  case simulatorRevisionUnavailable(supported: [Int])
   case emptyFrames
   case frameKeys(index: Int, keys: [String])
   case frameSize(index: Int, value: Any.Type?)
@@ -6075,28 +6076,35 @@ private enum TestPairingQr {
     }
     let scale = 6, quiet = 4
     let width = (size + quiet * 2) * scale
-    var pixels = [UInt8](repeating: 255, count: width * width)
+    let bytesPerPixel = 4
+    var pixels = [UInt8](repeating: 255, count: width * width * bytesPerPixel)
     let values = Array(modules.utf8)
     for row in 0..<size {
       for column in 0..<size where values[row * size + column] == 49 {
         let y = (row + quiet) * scale, x = (column + quiet) * scale
         for line in y..<(y + scale) {
-          pixels.replaceSubrange((line * width + x)..<(line * width + x + scale),
-                                 with: repeatElement(0, count: scale))
+          let start = (line * width + x) * bytesPerPixel
+          for offset in stride(from: start, to: start + scale * bytesPerPixel,
+                               by: bytesPerPixel) {
+            pixels[offset] = 0
+            pixels[offset + 1] = 0
+            pixels[offset + 2] = 0
+          }
         }
       }
     }
     let data = Data(pixels)
     guard let provider = CGDataProvider(data: data as CFData),
           let image = CGImage(
-            width: width, height: width, bitsPerComponent: 8, bitsPerPixel: 8,
-            bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
-            bitmapInfo: CGBitmapInfo(rawValue: 0), provider: provider,
+            width: width, height: width, bitsPerComponent: 8, bitsPerPixel: 32,
+            bytesPerRow: width * bytesPerPixel, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+            provider: provider,
             decode: nil, shouldInterpolate: false, intent: .defaultIntent
           ) else { throw TestPairingDecodeError.rasterCreation(index: index, size: size) }
     let request = VNDetectBarcodesRequest()
     request.symbologies = [.qr]
-    try configureSimulatorCpu(for: request)
+    try configureSimulatorVision(for: request)
     try VNImageRequestHandler(cgImage: image).perform([request])
     guard request.results?.count == 1 else {
       throw TestPairingDecodeError.visionResultCount(
@@ -6115,8 +6123,20 @@ private enum TestPairingQr {
     return payload
   }
 
-  private static func configureSimulatorCpu(for request: VNRequest) throws {
+  private static func configureSimulatorVision(for request: VNDetectBarcodesRequest) throws {
     #if targetEnvironment(simulator)
+      let revision: Int
+      if #available(iOS 16.0, *) {
+        revision = VNDetectBarcodesRequestRevision3
+      } else {
+        revision = VNDetectBarcodesRequestRevision2
+      }
+      guard VNDetectBarcodesRequest.supportedRevisions.contains(revision) else {
+        throw TestPairingDecodeError.simulatorRevisionUnavailable(
+          supported: VNDetectBarcodesRequest.supportedRevisions.map { $0 }
+        )
+      }
+      request.revision = revision
       if #available(iOS 17.0, *) {
         let devicesByStage = try request.supportedComputeStageDevices
         for (stage, devices) in devicesByStage {
