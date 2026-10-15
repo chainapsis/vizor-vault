@@ -209,6 +209,11 @@ class _RequestScreenState extends State<RequestScreen> {
       }
       final review = controller.review;
       final response = controller.response;
+      final returnedMessage =
+          controller.message ??
+          (controller.hasUnconfirmedResponse
+              ? RequestController.unconfirmedResponseMessage
+              : null);
       final handle = controller.scanHandle;
       final id = controller.operationId;
       final ordinary =
@@ -354,7 +359,7 @@ class _RequestScreenState extends State<RequestScreen> {
                           expectedFragments: controller.expectedFragments,
                         ),
                       ] else ...[
-                        if (controller.message case final message?) ...[
+                        if (returnedMessage case final message?) ...[
                           _ReturnedStatus(
                             key: const ValueKey('request-message'),
                             message: message,
@@ -391,7 +396,7 @@ class _RequestScreenState extends State<RequestScreen> {
                         ),
                         const SizedBox(height: 24),
                       ],
-                      if (controller.message case final message?
+                      if (returnedMessage case final message?
                           when !showsIntro) ...[
                         const SizedBox(height: 16),
                         Text(message, key: const ValueKey('request-message')),
@@ -1147,6 +1152,11 @@ class _ReturnedStatus extends StatelessWidget {
           'Signed response unavailable',
           'Check your wallet app before starting a new request.',
         ),
+    RequestController.unconfirmedResponseMessage: (
+      Icons.warning_amber_outlined,
+      'Signed response hidden',
+      'It may already be in your wallet app. Check before signing again.',
+    ),
     'Camera permission is required. Allow it in settings and retry.': (
       Icons.no_photography_outlined,
       'Camera permission is required',

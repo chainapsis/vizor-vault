@@ -658,11 +658,82 @@ void main() {
       controller.dispose();
     });
   }
+
+  for (final action in ['Discard response', 'Close request']) {
+    testWidgets(
+      '$action hides a signed response and shows ambiguity before another scan',
+      (tester) async {
+        final (controller, service) = await _pumpRequestScreen(
+          tester,
+          closeControllerOnExit: true,
+        );
+        await controller.start();
+        final id = controller.operationId!;
+        final handle = controller.scanHandle!;
+        controller.acceptCameraResult(id, handle, requestReviewFixture(handle));
+        await controller.approve();
+        await tester.pumpAndSettle();
+        expect(find.byType(QrFramePlayer), findsOneWidget);
+
+        if (action == 'Close request') {
+          await tester.tap(find.byTooltip(action));
+        } else {
+          await tester.tap(find.text(action));
+        }
+        await tester.pumpAndSettle();
+
+        expect(find.byType(QrFramePlayer), findsNothing);
+        expect(find.text('Signed response hidden'), findsOneWidget);
+        expect(
+          find.text(
+            'It may already be in your wallet app. Check before signing again.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Start scan'), findsOneWidget);
+        expect(service.cancellations, [id]);
+        expect(service.acknowledgements, [id]);
+        expect(controller.hasUnconfirmedResponse, isTrue);
+
+        // AppController may close the route again while returning Home. The
+        // public marker survives, and reopening the request route restores the
+        // warning without retaining review or QR data.
+        await controller.close();
+        await tester.pumpAndSettle();
+        expect(controller.message, isNull);
+        expect(controller.hasUnconfirmedResponse, isTrue);
+        expect(find.text('Signed response hidden'), findsOneWidget);
+        expect(service.cancellations, [id]);
+        expect(service.acknowledgements, [id]);
+
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: RequestScreen(
+              controller: controller,
+              onExit: controller.close,
+              cameraBuilder: (_, _) => const ColoredBox(
+                key: ValueKey('request-camera'),
+                color: Colors.black,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Signed response hidden'), findsOneWidget);
+        expect(find.text('Start scan'), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+        controller.dispose();
+      },
+    );
+  }
 }
 
 Future<(RequestController, RecordingReviewScanService)> _pumpRequestScreen(
   WidgetTester tester, {
   double textScale = 1,
+  bool closeControllerOnExit = false,
 }) async {
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
@@ -682,7 +753,7 @@ Future<(RequestController, RecordingReviewScanService)> _pumpRequestScreen(
       theme: buildAppTheme(Brightness.light),
       home: RequestScreen(
         controller: controller,
-        onExit: Future<void>.value,
+        onExit: closeControllerOnExit ? controller.close : Future<void>.value,
         cameraBuilder: (_, _) => const ColoredBox(
           key: ValueKey('request-camera'),
           color: Colors.black,

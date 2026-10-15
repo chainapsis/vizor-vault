@@ -120,6 +120,8 @@ void main() {
           controller.phase,
           fault ? RequestPhase.blocked : RequestPhase.handoff,
         );
+        expect(controller.hasUnconfirmedResponse, isFalse);
+        if (!fault) expect(controller.message, isNull);
         expect(service.acknowledgements, hasLength(acknowledgements + 1));
         await controller.close();
       }
@@ -149,7 +151,97 @@ void main() {
     await controller.close();
     expect(display.frames.single.isDark(0, 0), isFalse);
     expect(service.acknowledgements, hasLength(1));
+    expect(controller.message, RequestController.unconfirmedResponseMessage);
+    expect(controller.hasUnconfirmedResponse, isTrue);
   });
+
+  test('signed response route close hides immediately and retains only public ambiguity through exact cleanup', () async {
+    await reviewed();
+    await controller.approve();
+    final id = controller.operationId!;
+    final display = controller.response!;
+    hidden = Completer<void>();
+    service.onCancel = (cancelled) async {
+      expect(cancelled, id);
+      expect(display.isClosed, isTrue);
+      expect(controller.response, isNull);
+      expect(controller.review, isNull);
+      expect(controller.message, RequestController.unconfirmedResponseMessage);
+    };
+
+    final closing = controller.close();
+    expect(display.isClosed, isTrue);
+    expect(controller.response, isNull);
+    expect(controller.review, isNull);
+    expect(controller.phase, RequestPhase.closing);
+    expect(controller.hasUnconfirmedResponse, isTrue);
+    expect(service.acknowledgements, isEmpty);
+
+    hidden!.complete();
+    await closing;
+    hidden = null;
+    expect(controller.phase, RequestPhase.idle);
+    expect(service.cancellations, [id]);
+    expect(service.acknowledgements, [id]);
+    expect(controller.message, RequestController.unconfirmedResponseMessage);
+    expect(controller.message, isNot(contains(id)));
+    expect(controller.hasUnconfirmedResponse, isTrue);
+
+    await controller.close();
+    expect(controller.message, isNull);
+    expect(controller.hasUnconfirmedResponse, isTrue);
+    expect(service.cancellations, [id]);
+    expect(service.acknowledgements, [id]);
+
+    service.onCancel = null;
+    controller.selectProfile(ReviewScanProfile.multipleRecipientV1);
+    expect(controller.hasUnconfirmedResponse, isTrue);
+    await controller.start();
+    expect(controller.message, isNull);
+  });
+
+  test('background then route close keeps ambiguity and retires the exact owner once', () async {
+    await reviewed();
+    await controller.approve();
+    final id = controller.operationId!;
+    final display = controller.response!;
+
+    controller.onLifecycle(AppLifecycleState.paused);
+    expect(controller.covered, isTrue);
+    expect(display.isClosed, isTrue);
+    expect(controller.response, isNull);
+    expect(controller.hasUnconfirmedResponse, isTrue);
+    await settle();
+    expect(service.cancellations, [id]);
+    expect(service.acknowledgements, [id]);
+
+    controller.onLifecycle(AppLifecycleState.resumed);
+    expect(controller.covered, isFalse);
+    expect(controller.phase, RequestPhase.idle);
+    expect(controller.message, RequestController.unconfirmedResponseMessage);
+
+    await controller.close();
+    expect(controller.message, isNull);
+    expect(controller.hasUnconfirmedResponse, isTrue);
+    expect(service.cancellations, [id]);
+    expect(service.acknowledgements, [id]);
+  });
+
+  test(
+    'unsigned cancellation does not claim a signed response may exist',
+    () async {
+      await controller.start();
+      final id = controller.operationId!;
+
+      await controller.close();
+
+      expect(controller.phase, RequestPhase.idle);
+      expect(controller.message, isNull);
+      expect(controller.hasUnconfirmedResponse, isFalse);
+      expect(service.cancellations, [id]);
+      expect(service.acknowledgements, [id]);
+    },
+  );
 
   test('pending native auth inactivity hides data until resumed; real background retires', () async {
     for (final background in [false, true]) {

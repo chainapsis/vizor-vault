@@ -76,6 +76,12 @@ class RequestController extends ChangeNotifier {
       'Request expired. Scan it again to start a new review.';
   static const cleanupMessage =
       'Private request cleanup could not be confirmed. Close and reopen the app before continuing.';
+
+  /// Public, non-sensitive status that a route owner may carry to Home after
+  /// hiding an unacknowledged signed response. No request or response content
+  /// is retained with it.
+  static const unconfirmedResponseMessage =
+      'Signed response hidden. It may already be in your wallet app. Check before signing again.';
   _RequestOperation? _operation;
   Timer? _timeout;
   Completer<void>? _resume;
@@ -83,6 +89,7 @@ class RequestController extends ChangeNotifier {
   bool _active = true;
   bool _disposed = false;
   bool _cleanupFault = false;
+  bool _hasUnconfirmedResponse = false;
   CustodyFault? _custodyFault;
   RequestPhase phase = RequestPhase.idle;
   ReviewedOperation? review;
@@ -94,6 +101,7 @@ class RequestController extends ChangeNotifier {
 
   bool get hasOwner => _operation != null;
   bool get hasCleanupFault => _cleanupFault;
+  bool get hasUnconfirmedResponse => _hasUnconfirmedResponse;
   CustodyFault? get custodyFault => _custodyFault;
   bool get covered => !_active;
   bool get busy =>
@@ -136,13 +144,14 @@ class RequestController extends ChangeNotifier {
   void selectProfile(ReviewScanProfile profile) {
     if (!canStart || selectedProfile == profile) return;
     selectedProfile = profile;
-    message = null;
+    if (!hasUnconfirmedResponse) message = null;
     _notify();
   }
 
   Future<void> start() async {
     if (!canStart) return;
     final generation = ++_generation;
+    _hasUnconfirmedResponse = false;
     phase = RequestPhase.permission;
     message = null;
     _notify();
@@ -363,7 +372,7 @@ class RequestController extends ChangeNotifier {
         response == null) {
       return;
     }
-    final cleanup = close();
+    final cleanup = _close(responseAcknowledged: true);
     final generation = _generation;
     await cleanup;
     if (!_disposed &&
@@ -377,9 +386,19 @@ class RequestController extends ChangeNotifier {
     }
   }
 
-  Future<void> close({String? message}) {
+  Future<void> close({String? message}) => _close(message: message);
+
+  Future<void> _close({String? message, bool responseAcknowledged = false}) {
     final current = _operation;
     if (current?.cleanup case final pending?) return pending;
+    final unconfirmedResponse =
+        !responseAcknowledged &&
+        (phase == RequestPhase.responded || response != null);
+    if (unconfirmedResponse) {
+      _hasUnconfirmedResponse = true;
+    } else if (responseAcknowledged) {
+      _hasUnconfirmedResponse = false;
+    }
     if (current != null || phase == RequestPhase.permission) ++_generation;
     _wake();
     _timeout?.cancel();
@@ -389,7 +408,7 @@ class RequestController extends ChangeNotifier {
     response = null;
     uniqueFragments = 0;
     expectedFragments = 0;
-    this.message = message;
+    this.message = unconfirmedResponse ? unconfirmedResponseMessage : message;
     if (current == null) {
       phase = _cleanupFault || _custodyFault != null
           ? RequestPhase.blocked

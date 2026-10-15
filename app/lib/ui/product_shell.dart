@@ -705,6 +705,17 @@ class HomeScreen extends StatelessWidget {
       Semantics(liveRegion: true, child: Text(message)),
       const SizedBox(height: 24),
     ],
+    if (controller.requests.hasUnconfirmedResponse) ...[
+      Semantics(
+        liveRegion: true,
+        child: const HazeNotice(
+          tone: HazeNoticeTone.caution,
+          title: 'Signed response hidden',
+          body: 'It may already be in your wallet app. Check before signing again.',
+        ),
+      ),
+      const SizedBox(height: 24),
+    ],
     if (controller.hasLockedVault) ...[
       HazeSurface(
         child: Column(
