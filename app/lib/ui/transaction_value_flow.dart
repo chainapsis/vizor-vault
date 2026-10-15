@@ -4,6 +4,7 @@ import 'package:flutter/semantics.dart';
 import '../data/review.dart';
 import 'app_theme.dart';
 import 'design_tokens.dart';
+import 'haze_components.dart';
 
 /// Presents value, address and memo facts from an immutable native review.
 class TransactionValueFlow extends StatelessWidget {
@@ -94,7 +95,7 @@ class TransactionValueFlow extends StatelessWidget {
         semanticOrder: (_recipients.length + 1).toDouble(),
         icon: Icons.toll_outlined,
         label: 'Network fee',
-        value: formatZat(_feeZat),
+        amountZat: _feeZat,
       ),
       _ChangeNode(
         key: const ValueKey('value-flow-change'),
@@ -182,7 +183,7 @@ class _SourceNode extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'From Account 0',
+                'From Account\u00A00',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: HazeSpacing.xxs),
@@ -195,7 +196,7 @@ class _SourceNode extends StatelessWidget {
                     'Selected input',
                     style: Theme.of(context).textTheme.labelMedium,
                   ),
-                  _AmountText(formatZat(amountZat), emphasized: true),
+                  _AmountText(amountZat, emphasized: true),
                 ],
               ),
               const SizedBox(height: HazeSpacing.xs),
@@ -408,7 +409,8 @@ class _RecipientAmountText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final largeText = MediaQuery.textScalerOf(context).scale(14) >= 21;
-    final number = formatZat(amountZat).replaceFirst(' ZEC', '');
+    final parts = splitZat(amountZat);
+    final number = '${parts.significant}${parts.trailing}';
     final amountStyle = TextStyle(
       color: Theme.of(context).colorScheme.onSurface,
       fontFamily: HazeType.uiFamily,
@@ -418,6 +420,24 @@ class _RecipientAmountText extends StatelessWidget {
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     final currencyStyle = amountStyle.copyWith(fontSize: largeText ? 16 : 12);
+    final trimmed = context.secondaryText;
+    // One exact number: digits Vizor shows inherit the amount colour; the
+    // trailing zeros it trims stay visible in the secondary colour.
+    TextSpan segment(int start, int end) {
+      final cut = parts.significant.length.clamp(start, end);
+      return TextSpan(
+        style: amountStyle,
+        children: [
+          if (cut > start) TextSpan(text: number.substring(start, cut)),
+          if (end > cut)
+            TextSpan(
+              text: number.substring(cut, end),
+              style: TextStyle(color: trimmed),
+            ),
+        ],
+      );
+    }
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final scaler = MediaQuery.textScalerOf(context);
@@ -431,8 +451,8 @@ class _RecipientAmountText extends StatelessWidget {
         painter.dispose();
         final decimal = number.indexOf('.');
         final numberWidget = numberFits || decimal < 0
-            ? Text(
-                number,
+            ? Text.rich(
+                segment(0, number.length),
                 key: ValueKey('value-flow-recipient-number-$index'),
                 maxLines: 1,
                 softWrap: false,
@@ -442,15 +462,15 @@ class _RecipientAmountText extends StatelessWidget {
                 spacing: 0,
                 runSpacing: 0,
                 children: [
-                  Text(
-                    number.substring(0, decimal + 1),
+                  Text.rich(
+                    segment(0, decimal + 1),
                     key: ValueKey('value-flow-recipient-integer-$index'),
                     maxLines: 1,
                     softWrap: false,
                     style: amountStyle,
                   ),
-                  Text(
-                    number.substring(decimal + 1),
+                  Text.rich(
+                    segment(decimal + 1, number.length),
                     key: ValueKey('value-flow-recipient-fraction-$index'),
                     maxLines: 1,
                     softWrap: false,
@@ -565,20 +585,20 @@ class _CompactValueNode extends StatelessWidget {
     required this.semanticOrder,
     required this.icon,
     required this.label,
-    required this.value,
+    required this.amountZat,
   });
 
   final String semanticLabel;
   final double semanticOrder;
   final IconData icon;
   final String label;
-  final String value;
+  final int amountZat;
 
   @override
   Widget build(BuildContext context) => _LabelValue(
     semanticLabel: semanticLabel,
     label: label,
-    value: value,
+    amountZat: amountZat,
     icon: icon,
     semanticOrder: semanticOrder,
   );
@@ -601,10 +621,10 @@ class _ChangeNode extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final zero = amountZat == 0;
-    final returnCopy = zero ? 'No value returned' : 'Returns to Account 0';
+    final returnCopy = zero ? 'No value returned' : 'Returns to Account\u00A00';
     final semanticReturnCopy = zero
         ? 'No value returned to Account 0'
-        : returnCopy;
+        : 'Returns to Account 0';
     return Semantics(
       container: true,
       sortKey: OrdinalSortKey(semanticOrder),
@@ -616,9 +636,9 @@ class _ChangeNode extends StatelessWidget {
         children: [
           _LabelValue(
             label: 'Change retained',
-            value: formatZat(amountZat),
+            amountZat: amountZat,
             icon: Icons.keyboard_return,
-            valueColor: context.positiveMark,
+            valueColor: Theme.of(context).colorScheme.onSurface,
           ),
           const SizedBox(height: HazeSpacing.xxs),
           Text(returnCopy, style: Theme.of(context).textTheme.labelMedium),
@@ -636,7 +656,7 @@ class _LabelValue extends StatelessWidget {
   const _LabelValue({
     this.semanticLabel,
     required this.label,
-    required this.value,
+    required this.amountZat,
     this.icon,
     this.valueColor,
     this.semanticOrder,
@@ -644,7 +664,7 @@ class _LabelValue extends StatelessWidget {
 
   final String? semanticLabel;
   final String label;
-  final String value;
+  final int amountZat;
   final IconData? icon;
   final Color? valueColor;
   final double? semanticOrder;
@@ -664,7 +684,7 @@ class _LabelValue extends StatelessWidget {
         ),
       ],
     );
-    final valueWidget = _AmountText(value, color: valueColor);
+    final valueWidget = _AmountText(amountZat, color: valueColor);
     final content = LayoutBuilder(
       builder: (context, constraints) {
         final largeText = MediaQuery.textScalerOf(context).scale(14) >= 21;
@@ -700,16 +720,15 @@ class _LabelValue extends StatelessWidget {
 }
 
 class _AmountText extends StatelessWidget {
-  const _AmountText(this.value, {this.emphasized = false, this.color});
+  const _AmountText(this.amountZat, {this.emphasized = false, this.color});
 
-  final String value;
+  final int amountZat;
   final bool emphasized;
   final Color? color;
 
   @override
-  Widget build(BuildContext context) => Text(
-    value,
-    softWrap: true,
+  Widget build(BuildContext context) => HazeAmountText(
+    amountZat,
     style:
         (emphasized
                 ? Theme.of(context).textTheme.titleMedium
@@ -750,15 +769,6 @@ class _FullAddress extends StatelessWidget {
   final String address;
 
   @override
-  Widget build(BuildContext context) => Directionality(
-    textDirection: TextDirection.ltr,
-    child: Text(
-      address,
-      textAlign: TextAlign.start,
-      softWrap: true,
-      overflow: TextOverflow.visible,
-      textWidthBasis: TextWidthBasis.parent,
-      style: HazeType.value.copyWith(color: context.secondaryText),
-    ),
-  );
+  Widget build(BuildContext context) =>
+      HazeChunkedValue(address, style: HazeType.value);
 }
