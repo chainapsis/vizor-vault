@@ -20,6 +20,7 @@ PREFIXES = (
     "fixtures/ordinary-send",
     "fixtures/independent-batch",
     "fixtures/multiple-recipient",
+    "fixtures/producer-contract",
 )
 PACKAGE_FIELDS = {
     "version": "0.1.0", "edition": "2024", "rust-version": "1.95",
@@ -68,8 +69,11 @@ def expected_snapshot(poc: Path, revision: str) -> tuple[dict, dict[str, bytes]]
         if not re.search(rf"(?m)^{re.escape(key)} = {re.escape(literal)}$", package_section.group(1)):
             raise SnapshotError("The canonical package fields have changed.")
     paths = GIT(["ls-tree", "-r", "--name-only", revision, "--", *PREFIXES], cwd=poc).stdout.splitlines()
+    required_fixtures = list(PREFIXES[2:5])
+    if "crates/seal-core/src/spend_v2.rs" in paths:
+        required_fixtures.append("fixtures/producer-contract")
     if not paths or not all(prefix + "/Cargo.toml" in paths for prefix in PREFIXES[:2]) or not all(
-        any(name.startswith(prefix + "/") for name in paths) for prefix in PREFIXES[2:]
+        any(name.startswith(prefix + "/") for name in paths) for prefix in required_fixtures
     ):
         raise SnapshotError("The canonical validation crates are incomplete.")
     files = {}

@@ -117,6 +117,34 @@ class SnapshotTests(unittest.TestCase):
         with self.assertRaises(ERROR):
             API["expected_snapshot"](self.poc, revision)
 
+    def test_shared_spend_source_requires_its_producer_fixture_family(self):
+        (self.poc / "crates/seal-core/src/spend_v2.rs").write_text("// synthetic module\n")
+        GIT(["add", "."], cwd=self.poc)
+        GIT(["commit", "-qm", "test: add shared spend source without vectors"], cwd=self.poc)
+        revision = GIT(["rev-parse", "HEAD"], cwd=self.poc).stdout.strip()
+        with self.assertRaises(ERROR):
+            API["expected_snapshot"](self.poc, revision)
+
+    def test_shared_spend_producer_vectors_are_pinned_and_tamper_checked(self):
+        (self.poc / "crates/seal-core/src/spend_v2.rs").write_text("// synthetic module\n")
+        name = "fixtures/producer-contract/max-no-change/signer-view.pczt"
+        fixture = self.poc / name
+        fixture.parent.mkdir(parents=True)
+        fixture.write_bytes(b"public producer bytes\x00\xff")
+        GIT(["add", "."], cwd=self.poc)
+        GIT(["commit", "-qm", "test: pin shared spend producer vectors"], cwd=self.poc)
+        self.revision = GIT(["rev-parse", "HEAD"], cwd=self.poc).stdout.strip()
+        _, expected = API["expected_snapshot"](self.poc, self.revision)
+        for path, data in expected.items():
+            output = self.snapshot / path
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(data)
+        self.assertEqual(expected[name], fixture.read_bytes())
+        self.verify()
+        (self.snapshot / name).write_bytes(b"changed producer bytes")
+        with self.assertRaises(ERROR):
+            self.verify()
+
     def test_modified_source_or_provenance_is_rejected(self):
         for name in [
             "crates/seal-core/src/lib.rs",
