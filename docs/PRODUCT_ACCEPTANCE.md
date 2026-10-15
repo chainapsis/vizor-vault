@@ -15,7 +15,7 @@ This specification defines observable acceptance requirements for the Android/iO
 | Deliberate wallet removal | Both native storage/admission/final-intent flows and shared Flutter receipt/fresh-empty flow implemented | Held-file, marker-last and provider-absence tests; exact iOS coordinator/presentation roots, queued dispatch, permission callback, detached camera shutdown, worker drain and terminal reentry tests; Android native component lifecycle/replay cases; strict Flutter service/controller and narrow/large-text widget checks. Both actual app lanes verify healthy cancellation, corrupt-vault removal, exact receipt/fresh-empty state clearing, restoration in the same engine and healthy removal with synthetic custody and no protected read during removal. iOS additionally verifies actual preconfirm Home/background/return, native UIKit attachment/dismissal, real-storage close/identity uncertainty, committed worker drain and immutable channel replay. Physical deletion acceptance remains outstanding |
 | Operation-bound platform authorization | Native coordinators and immutable ordinary approval connected through a continuous 1200ms hold or deliberate assistive-technology activation | Short release, secondary pointer, scroll drag, covered route, focus/lifecycle and changed-binding interruption checks; fresh synthetic protected retrieval/signing in both actual app lanes. Actual OS authentication and physical acceptance remain outstanding |
 | Account QR reveal | Explicit warning, protected export and bounded transient display connected | Exact-owner/lifecycle tests and actual Android/iOS app reveal/denial/hide; independent account QR pixel decoding is Android-only. No physical capture or camera acceptance |
-| Protected account scan ownership | Native transfer, camera/review owners and shared Flutter presentation connected on both platforms | Native and widget tests plus actual Android/iOS app review/discard/replacement with synthetic custody and injected UR input, exact original review/bindings and installed-artifact checks. Sensor acquisition, request camera pixel decoding and physical acceptance remain outstanding |
+| Protected account scan ownership | Native transfer, camera/review owners and shared Flutter presentation connected on both platforms | Native/widget and both app lanes verify review/discard/replacement with synthetic custody. The separate Android virtual-scene lane uses production CameraX/YUV/ZXing with no injected captures and verifies the exact original immutable review. iOS camera acquisition and physical acceptance remain outstanding |
 | Mobile signing response and response QR | Native exact-lease conversion, platform buffer transfer and strict Flutter display connected | Native ownership/erasure/deadline/cleanup tests, actual Flutter response screenshots independently decoded to fresh canonical CBOR and original-PCZT signatures/effects on both platforms. Synthetic custody only; the mobile graph excludes test authorization |
 | Receive-address ownership | Native-only candidate capture, fresh protected verification and Flutter result connected | Six original-vault vectors in Rust/C-ABI/iOS native tests; both app lanes require denial, rotated external, internal/change and not-owned results with full addresses, distinct owners and hidden ACK before Home. Plain QR inputs are Vision-decoded host rasters injected by excluded test views; real camera acquisition and OS authentication remain unverified |
 | Real account pairing and Vizor companion flow | Native account import/storage, dedicated onboarding and scoped ordinary transaction UI implemented | Actual iOS import/locked restart with public synthetic input; Android-signer/iOS-companion, two-iOS and iOS-signer/Android-companion ordinary software lanes pass. Physical camera acceptance remains outstanding |
@@ -26,7 +26,7 @@ This specification defines observable acceptance requirements for the Android/iO
 | Native ordinary durable checkpoint | Exact native publication and application lost-reply recovery implemented | Required native SQL/COMMIT/deadline/family/foreign-file cases and both ordinary two-app software lanes through checkpoint/submission/adoption/ACK. Full grouped-profile and physical acceptance remain required |
 | Ordinary app signing software E2E | Ordinary software vertical verified with synthetic custody | Both actual app lanes drive restoration, review, deliberate approval, fresh synthetic authentication, native signing, response QR and cleanup/handoff. Broader fault/profile/restart/rotation/private-companion acceptance remains incomplete |
 | Expanded two-app software E2E | Multiple-recipient and independent-batch verticals verified at their recorded revisions | Actual QR pixels, fresh native signatures, immutable-request and signed/proven checkpoint verification, one submission per transaction, native history adoption and complete ACK/cleanup. Synthetic custody, injected camera input, Debug artifacts and loopback RPC; physical and release acceptance remain unverified |
-| Android emulator and iOS simulator signing acceptance | Ordinary synthetic software flow verified on both | Fresh app/test/installed-artifact evidence and independent response-pixel verification; real OS custody, camera sensor exchange and physical signing acceptance remain unverified |
+| Android emulator and iOS simulator signing acceptance | Ordinary synthetic software flow verified on both | Fresh app/test/installed-artifact evidence and independent response-pixel verification; Android additionally passes virtual-scene camera request intake. Real OS custody, iOS camera acquisition, physical camera exchange and physical signing acceptance remain unverified |
 | Security and privacy audit status | Separate complete source scans recorded at PoC `31ab7d5` and companion `352db2f5`; full product closure pending | PoC coverage completes ten surfaces with no deferred surface; its single medium Android artifact-inspection finding has a separately reviewed correction. Companion coverage completes eight surfaces with no deferred surface or reportable finding. Neither scan covers later source changes, runtime, final-artifact, release or physical acceptance |
 | Supported-device, offline distribution and update continuity | Unverified | Development APK and unsigned iOS artifact are build evidence only |
 
@@ -289,14 +289,33 @@ text settings. Custody and decoded request input remain explicit test-only
 substitutes. These runs do not establish real key-access authentication or
 physical camera exchange.
 
-The separate Android camera lane selects the production CameraX platform view
-with no injected request captures. Its virtual-scene observations verify an
-attached view, an open streaming camera and a public preview image. Complete
-QR-to-review acceptance still fails at the recorded scene placements and is
-not accepted. Camera readiness, an unobscured complete QR including its quiet
-zone, decoded input and the exact immutable native review remain separate
-checks. Earlier unsigned Release artifact results and fixed-revision security
-scans do not extend to this revision; signed distribution, physical custody,
+The separate Android camera lane passes at
+`6cfd3588ffc73102f5e04b954f3c2db80f1b0738`. It selects the production CameraX
+platform view, reads actual ImageProxy YUV through ZXing and records zero
+injected request captures. An incomplete original fragment set cannot open
+review; supplying its final unique fragment opens the exact original request,
+review and effect hashes. Late unrelated and original QR images cannot replace
+that review. Discard and the rendered-hidden acknowledgement return locked Home
+with the native owner idle. The installed and post-run APK identities agree.
+This lane verifies request intake and review; ordinary signing and response
+verification retain their separate app evidence above.
+
+The pinned test pose shows the complete public QR without the earlier scene
+occlusion. It follows the emulator's version-2
+[automation format](https://android.googlesource.com/platform/external/qemu/+/emu-35-4-release/android/emu/protos/automation.proto)
+and [camera transform](https://android.googlesource.com/platform/external/qemu/+/emu-35-4-release/android/android-emu/android/virtualscene/SceneCamera.cpp).
+The verifier rejects changed installed poster geometry, unsupported console
+commands and active instrumentation before positioning, then records the pose
+and resource hashes. Twenty-seven Python checks and a separate source review
+pass. The full native lane passes at unchanged source and HEAD; its public
+preview, command output and generated request PNGs are retained. Earlier failed
+placements remain failed evidence. Production camera/decoder code, original QR
+fragments, cadence and deadlines are unchanged.
+
+Virtual-scene decoding does not establish physical screen-to-camera usability,
+real OS authentication, iOS camera acquisition or runtime network isolation.
+Earlier unsigned Release artifact results and fixed-revision security scans do
+not extend to this revision; signed distribution, physical custody,
 update/recovery and named-chain acceptance remain outstanding.
 
 ## Supported transaction and trust contract
