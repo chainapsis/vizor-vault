@@ -33,9 +33,13 @@ pub struct IndependentBatchPolicy {
 
 impl IndependentBatchPolicy {
     pub fn bounded_testnet() -> Self {
+        Self::bounded(NetworkId::Testnet)
+    }
+
+    pub fn bounded(network: NetworkId) -> Self {
         Self {
             ordinary: Policy {
-                network: NetworkId::Testnet,
+                network,
                 consensus_branch_id: BranchId::Nu6_3.into(),
                 max_pczt_bytes: crate::MAX_PCZT_BYTES,
                 max_actions: crate::MAX_ACTIONS,
@@ -47,8 +51,7 @@ impl IndependentBatchPolicy {
         self.ordinary
             .validate_limits()
             .map_err(IndependentBatchError::Policy)?;
-        if self.ordinary.network != NetworkId::Testnet
-            || self.ordinary.max_pczt_bytes != seal_protocol::MAX_PCZT_BYTES
+        if self.ordinary.max_pczt_bytes != seal_protocol::MAX_PCZT_BYTES
             || seal_protocol::MIN_INDEPENDENT_BATCH_ITEMS != 2
             || seal_protocol::MAX_INDEPENDENT_BATCH_ITEMS != 4
             || seal_protocol::MAX_INDEPENDENT_BATCH_PCZT_BYTES != seal_protocol::MAX_PCZT_BYTES
@@ -404,6 +407,41 @@ mod tests {
             request,
             account,
         )
+    }
+
+    #[test]
+    fn network_bound_legacy_policies_reject_cross_network_requests() {
+        let (account, batch) = account_and_request();
+        assert!(matches!(
+            validate_independent_batch_request(
+                IndependentBatchPolicy::bounded(NetworkId::Mainnet),
+                &batch,
+                &account,
+            ),
+            Err(IndependentBatchError::Policy(
+                OrdinaryError::NetworkMismatch
+            ))
+        ));
+        let Message::SigningRequest(multiple) = Message::decode(include_bytes!(
+            "../../../fixtures/multiple-recipient/request.cbor"
+        ))
+        .unwrap() else {
+            panic!("multiple recipient fixture")
+        };
+        assert!(matches!(
+            crate::multiple_recipient::validate_multiple_recipient_signing_request(
+                crate::multiple_recipient::MultipleRecipientPolicy::bounded(NetworkId::Mainnet),
+                &multiple,
+                &account,
+            ),
+            Err(OrdinaryError::NetworkMismatch)
+        ));
+        assert!(IndependentBatchPolicy::bounded_testnet().validate().is_ok());
+        assert!(
+            IndependentBatchPolicy::bounded(NetworkId::Mainnet)
+                .validate()
+                .is_ok()
+        );
     }
 
     #[test]
