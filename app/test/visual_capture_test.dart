@@ -294,7 +294,7 @@ void main() {
             entry.key == 'ordinary-authorizing') {
           await _makeVisible(tester, 'Hold to sign');
           if (viewport.textScale == 2) {
-            await _makeVisible(tester, 'Total leaving Account 0');
+            await _makeVisible(tester, 'Total leaving Account\u00A00');
           }
           final decisionKey = ValueKey(
             viewport.textScale == 2
@@ -305,7 +305,7 @@ void main() {
           expect(decision, findsOneWidget);
           if (viewport.textScale == 2) await tester.ensureVisible(decision);
           await _renderStableFrame(tester);
-          expect(find.text('Total leaving Account 0'), findsOneWidget);
+          expect(find.text('Total leaving Account\u00A00'), findsOneWidget);
           expect(
             find.text('Includes 0.00010000 ZEC network fee'),
             findsOneWidget,
@@ -356,7 +356,7 @@ void main() {
                 find.text('Single payment · 1 transaction'),
                 findsOneWidget,
               );
-              expect(find.text('Total leaving Account 0'), findsOneWidget);
+              expect(find.text('Total leaving Account\u00A00'), findsOneWidget);
               expect(
                 find.text('Includes 0.00010000 ZEC network fee'),
                 findsOneWidget,
