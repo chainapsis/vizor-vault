@@ -1,8 +1,10 @@
 import Darwin
+import CoreGraphics
 import Flutter
 import Foundation
 import LocalAuthentication
 import Security
+import Vision
 import XCTest
 import UIKit
 @testable import Runner
@@ -297,6 +299,14 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   var abortAfterRender = false
   var finishOverride: (() -> SealNativeFinishResult)?
   var renderOverride: (() -> SealNativeDisplayResult)?
+  var pairingExports = 0
+  var pairingRenders = 0
+  var exportedProtectedRecords: [Data] = []
+  var renderedPairings: [Data] = []
+  var beforePairingRender: (() -> Void)?
+  var afterPairingRender: (() -> Void)?
+  var pairingExportOverride: (() -> SealNativeFinishResult)?
+  var pairingRenderOverride: (() -> SealNativeDisplayResult)?
   func finish(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
     finishOverride?() ?? seal_native_finish(lease, protected.baseAddress, protected.count)
   }
@@ -312,6 +322,21 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
       seal_mobile_free(result.display)
       return SealNativeDisplayResult(status: renderFailure, display: SealMobileBuffer(data: nil, len: 0))
     }
+    return result
+  }
+  func exportPairingContext(_ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
+    pairingExports += 1
+    exportedProtectedRecords.append(Data(buffer: protected))
+    return pairingExportOverride?()
+      ?? seal_vault_export_pairing_context(protected.baseAddress, protected.count)
+  }
+  func renderPairingContext(_ pairing: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
+    pairingRenders += 1
+    renderedPairings.append(Data(buffer: pairing))
+    beforePairingRender?()
+    let result = pairingRenderOverride?()
+      ?? seal_vault_render_pairing_context(pairing.baseAddress, pairing.count)
+    afterPairingRender?()
     return result
   }
   func begin(_ binding: SealNativeBinding) -> SealNativeLeaseResult {
@@ -2141,6 +2166,110 @@ final class VaultTests: XCTestCase {
     for value in invalid { XCTAssertNil(IOSAccountReveal.parse(value)) }
   }
 
+  func testProtectedAccountRevealExportsAndRendersTheExactPairingContext() throws {
+    let keychain = SyntheticVaultKeychain()
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions
+    )
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+
+    let displayBytes = try XCTUnwrap(export(coordinator))
+    XCTAssertEqual(sessions.pairingExports, 1)
+    XCTAssertEqual(sessions.pairingRenders, 1)
+    XCTAssertEqual(sessions.exportedProtectedRecords.count, 1)
+    let pairingBytes = try XCTUnwrap(sessions.renderedPairings.first)
+
+    let historical = sessions.exportedProtectedRecords[0].withUnsafeBytes {
+      seal_vault_export($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+    }
+    defer { seal_mobile_free(historical.response) }
+    XCTAssertEqual(historical.status, 0)
+    let historicalBytes = Data(bytes: historical.response.data!, count: historical.response.len)
+    let pairing = try TestPairingEnvelope(pairingBytes)
+    let base = try TestAccountExport(historicalBytes)
+    XCTAssertEqual(pairing.baseAccount, historicalBytes)
+    XCTAssertEqual(pairing.baseCommitment, base.accountCommitment)
+    XCTAssertEqual(pairing.contextBaseCommitment, base.accountCommitment)
+    XCTAssertFalse(pairing.saplingDfvk.isEmpty)
+    XCTAssertEqual(pairing.reviewContextCommitment.count, 32)
+
+    let display = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: displayBytes) as? [String: Any]
+    )
+    XCTAssertEqual(Set(display.keys), [
+      "ok", "kind", "protocolVersion", "network", "accountIndex",
+      "accountCommitment", "seedFingerprint", "frames",
+    ])
+    XCTAssertEqual(display["ok"] as? Bool, true)
+    XCTAssertEqual(display["kind"] as? String, "account")
+    XCTAssertEqual(display["protocolVersion"] as? Int, 1)
+    XCTAssertEqual(display["network"] as? String, IOSVaultNetwork.selected.label)
+    XCTAssertEqual(display["accountIndex"] as? Int, 0)
+    XCTAssertEqual(display["accountCommitment"] as? String, base.accountCommitment.hex)
+    XCTAssertEqual(display["seedFingerprint"] as? String, base.seedFingerprint.hex)
+    let frames = try XCTUnwrap(display["frames"] as? [[String: Any]])
+    XCTAssertEqual(try TestPairingQr.decode(frames), pairingBytes)
+    XCTAssertEqual(nativeJSON(["op": "displayaccount", "account": pairingBytes.hex])["ok"] as? Bool, false)
+  }
+
+  func testAccountPairingDoesNotReachNativeExportWhenAuthenticationFails() {
+    let keychain = SyntheticVaultKeychain()
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions
+    )
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    keychain.copyFailure = errSecAuthFailed
+    XCTAssertNil(export(coordinator, expected: .denied))
+    XCTAssertEqual(sessions.pairingExports, 0)
+    XCTAssertEqual(sessions.pairingRenders, 0)
+    XCTAssertEqual(keychain.readPolicies.count, 1)
+    XCTAssertFalse(keychain.readPolicies[0].noninteractive)
+    XCTAssertEqual(keychain.readPolicies[0].reuse, 0)
+  }
+
+  func testCancelledLatePairingRenderCannotPublishOrRetireAReplacement() {
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), sessions: sessions
+    )
+    onMain { coordinator.didBecomeActive() }
+    create(coordinator)
+    let rendering = expectation(description: "pairing renderer entered")
+    let terminal = expectation(description: "cancelled pairing owner retired")
+    let release = DispatchSemaphore(value: 0)
+    sessions.beforePairingRender = {
+      rendering.fulfill()
+      _ = release.wait(timeout: .now() + 8)
+    }
+    var callbacks = 0
+    onMain { coordinator.exportAccount { result in
+      XCTAssertEqual(result.failure, .cancelled)
+      callbacks += 1
+      terminal.fulfill()
+    } }
+    wait(for: [rendering], timeout: 8)
+    onMain { coordinator.didEnterBackground() }
+    release.signal()
+    wait(for: [terminal], timeout: 8)
+    awaitCleanup(coordinator)
+    XCTAssertEqual(callbacks, 1)
+    XCTAssertEqual(sessions.pairingExports, 1)
+    XCTAssertEqual(sessions.pairingRenders, 1)
+    XCTAssertFalse(coordinator.hasCleanupFault)
+
+    sessions.beforePairingRender = nil
+    onMain { coordinator.didBecomeActive() }
+    XCTAssertNotNil(export(coordinator))
+    XCTAssertEqual(sessions.pairingExports, 2)
+    XCTAssertEqual(sessions.pairingRenders, 2)
+    XCTAssertEqual(callbacks, 1)
+  }
+
   func testCompletedReviewBindingIsExactImmutableAndClosedWithItsOwner() {
     let handle = String(repeating: "ab", count: 32)
     var source: [String: Any] = ["ok": true, "handle": handle, "review": [String: Any](),
@@ -2289,9 +2418,9 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(metadata[kSecAttrGeneric as String] as? Data, IOSVaultQueries.policyMarker)
     XCTAssertTrue(keychain.creationPolicies[0].noninteractive)
     XCTAssertEqual(keychain.creationPolicies[0].reuse, 0)
-    XCTAssertEqual(export(coordinator), currentAccountExportFixture())
+    XCTAssertEqual(export(coordinator), currentAccountPairingDisplayFixture())
     create(coordinator, expected: .alreadyExists)
-    XCTAssertEqual(export(coordinator), currentAccountExportFixture())
+    XCTAssertEqual(export(coordinator), currentAccountPairingDisplayFixture())
     XCTAssertEqual(keychain.additionMetadata.count, 1)
     XCTAssertEqual(keychain.contexts.count, 2)
     XCTAssertFalse(keychain.contexts[0] === keychain.contexts[1])
@@ -2786,13 +2915,13 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(finishes, 1)
     XCTAssertFalse(coordinator.hasCleanupFault)
     XCTAssertFalse(coordinator.isBusy)
-    XCTAssertEqual(export(coordinator), currentAccountExportFixture())
+    XCTAssertEqual(export(coordinator), currentAccountPairingDisplayFixture())
   }
 
   func testNativeAddressStatusOneDoesNotClassifyValidCustodyAsCorrupt() {
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
     onMain { coordinator.didBecomeActive() }; create(coordinator)
-    XCTAssertEqual(export(coordinator), currentAccountExportFixture())
+    XCTAssertEqual(export(coordinator), currentAccountPairingDisplayFixture())
     let address = Array((receiveCases()[1]["address"] as! String).utf8)
     address.withUnsafeBufferPointer { candidate in
       var result = SealAddressVerificationResult()
@@ -2839,7 +2968,7 @@ final class VaultTests: XCTestCase {
     let done = expectation(description: "delivered when active")
     onMain {
       coordinator.exportAccount { result in
-        XCTAssertEqual((try? result.get())?.withBytes { Data(buffer: $0) }, self.currentAccountExportFixture())
+        XCTAssertEqual((try? result.get())?.withBytes { Data(buffer: $0) }, self.currentAccountPairingDisplayFixture())
         exports += 1
         done.fulfill()
       }
@@ -2883,7 +3012,7 @@ final class VaultTests: XCTestCase {
     keychain.onCopy = nil
     resume.signal()
     awaitCleanup(coordinator)
-    XCTAssertEqual(export(coordinator), currentAccountExportFixture())
+    XCTAssertEqual(export(coordinator), currentAccountPairingDisplayFixture())
     XCTAssertEqual(cancelled, 1)
   }
 
@@ -3468,7 +3597,7 @@ final class VaultTests: XCTestCase {
     }
     if let failure { throw failure }
     wait(for: [done], timeout: 8)
-    XCTAssertEqual(export(coordinator), currentAccountExportFixture())
+    XCTAssertEqual(export(coordinator), currentAccountPairingDisplayFixture())
     let signed = expectation(description: "restored native vault signs original PCZT")
     let reviewed = reviewedSigningOperation()
     onMain { coordinator.finishSigning(binding: reviewed.binding, deadline: reviewed.deadline) { result in
@@ -3586,7 +3715,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.resets, 1)
     XCTAssertFalse(coordinator.hasCleanupFault)
     create(coordinator)
-    XCTAssertEqual(export(coordinator), currentAccountExportFixture())
+    XCTAssertEqual(export(coordinator), currentAccountPairingDisplayFixture())
   }
 
   func testBackgroundDuringPendingCleanupCannotStartAnUnacknowledgedSecondReset() {
@@ -4567,15 +4696,18 @@ final class VaultTests: XCTestCase {
     return try! Data(contentsOf: bundle.url(forResource: name, withExtension: ext)!)
   }
 
-  /// Keep the checked-in account fixture as the frozen capability-3 wire used
-  /// by legacy request vectors. A fresh platform export advertises the added
-  /// shared-spend bit without changing the protected vault record.
-  private func currentAccountExportFixture() -> Data {
-    var value = fixture("account-export", "cbor")
-    let capabilityIndex = value.count - 35
-    XCTAssertEqual(value[capabilityIndex], 3)
-    value[capabilityIndex] = 7
-    return value
+  private func currentAccountPairingDisplayFixture() -> Data {
+    let record = IOSVaultNetwork.selected == .mainnet
+      ? NetworkAdoptionFixture.adoptedRecord : NetworkAdoptionFixture.legacyRecord
+    let pairing = record.withUnsafeBytes {
+      seal_vault_export_pairing_context($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+    }
+    defer { seal_mobile_free(pairing.response) }
+    XCTAssertEqual(pairing.status, 0)
+    let rendered = seal_vault_render_pairing_context(pairing.response.data, pairing.response.len)
+    defer { seal_mobile_free(rendered.display) }
+    XCTAssertEqual(rendered.status, 0)
+    return Data(bytes: rendered.display.data!, count: rendered.display.len)
   }
 
   private func nativeJSON(_ object: [String: Any]) -> [String: Any] {
@@ -5663,6 +5795,252 @@ extension VaultTests {
       XCTAssertEqual(reply?.failure, commit ? nil : .storage)
       XCTAssertEqual(h.inventory().state, commit ? .locked : .adoptionRequired)
     }
+  }
+}
+
+private enum TestPairingDecodeError: Error { case invalid }
+
+private struct TestCborReader {
+  private let bytes: [UInt8]
+  private(set) var offset = 0
+
+  init(_ data: Data) { bytes = Array(data) }
+
+  mutating func array() throws -> Int { try value(major: 4) }
+  mutating func unsigned() throws -> Int { try value(major: 0) }
+
+  mutating func data() throws -> Data {
+    let count = try value(major: 2)
+    guard count >= 0, offset <= bytes.count, count <= bytes.count - offset else {
+      throw TestPairingDecodeError.invalid
+    }
+    defer { offset += count }
+    return Data(bytes[offset..<(offset + count)])
+  }
+
+  mutating func string() throws -> String {
+    guard let value = String(data: try data(major: 3), encoding: .utf8) else {
+      throw TestPairingDecodeError.invalid
+    }
+    return value
+  }
+
+  mutating func finish() throws {
+    guard offset == bytes.count else { throw TestPairingDecodeError.invalid }
+  }
+
+  private mutating func data(major: UInt8) throws -> Data {
+    let count = try value(major: major)
+    guard count >= 0, offset <= bytes.count, count <= bytes.count - offset else {
+      throw TestPairingDecodeError.invalid
+    }
+    defer { offset += count }
+    return Data(bytes[offset..<(offset + count)])
+  }
+
+  private mutating func value(major: UInt8) throws -> Int {
+    guard offset < bytes.count else { throw TestPairingDecodeError.invalid }
+    let head = bytes[offset]
+    offset += 1
+    guard head >> 5 == major else { throw TestPairingDecodeError.invalid }
+    let additional = head & 0x1f
+    if additional < 24 { return Int(additional) }
+    let count: Int
+    switch additional {
+    case 24: count = 1
+    case 25: count = 2
+    case 26: count = 4
+    case 27: count = 8
+    default: throw TestPairingDecodeError.invalid
+    }
+    guard offset <= bytes.count, count <= bytes.count - offset else {
+      throw TestPairingDecodeError.invalid
+    }
+    var value: UInt64 = 0
+    for byte in bytes[offset..<(offset + count)] { value = (value << 8) | UInt64(byte) }
+    offset += count
+    guard value <= UInt64(Int.max) else { throw TestPairingDecodeError.invalid }
+    return Int(value)
+  }
+}
+
+private struct TestAccountExport {
+  let seedFingerprint: Data
+  let accountCommitment: Data
+
+  init(_ bytes: Data) throws {
+    var reader = TestCborReader(bytes)
+    guard try reader.array() == 8, try reader.unsigned() == 1,
+          try reader.unsigned() == 1, [1, 2].contains(try reader.unsigned()),
+          try reader.unsigned() == 0 else { throw TestPairingDecodeError.invalid }
+    seedFingerprint = try reader.data()
+    _ = try reader.string()
+    _ = try reader.unsigned()
+    accountCommitment = try reader.data()
+    try reader.finish()
+    guard seedFingerprint.count == 32, accountCommitment.count == 32 else {
+      throw TestPairingDecodeError.invalid
+    }
+  }
+}
+
+private struct TestPairingEnvelope {
+  let baseAccount: Data
+  let baseCommitment: Data
+  let contextBaseCommitment: Data
+  let saplingDfvk: Data
+  let reviewContextCommitment: Data
+
+  init(_ bytes: Data) throws {
+    var reader = TestCborReader(bytes)
+    guard try reader.array() == 4, try reader.unsigned() == 1,
+          try reader.unsigned() == 9 else { throw TestPairingDecodeError.invalid }
+    baseAccount = try reader.data()
+    baseCommitment = try TestAccountExport(baseAccount).accountCommitment
+    guard try reader.array() == 4 else { throw TestPairingDecodeError.invalid }
+    contextBaseCommitment = try reader.data()
+    saplingDfvk = try reader.data()
+    _ = try reader.unsigned()
+    reviewContextCommitment = try reader.data()
+    try reader.finish()
+    guard contextBaseCommitment.count == 32, reviewContextCommitment.count == 32 else {
+      throw TestPairingDecodeError.invalid
+    }
+  }
+}
+
+private enum TestPairingQr {
+  private struct Part {
+    let sequence: Int
+    let count: Int
+    let messageLength: Int
+    let checksum: Int
+    let bytes: Data
+  }
+
+  static func decode(_ frames: [[String: Any]]) throws -> Data {
+    guard !frames.isEmpty else { throw TestPairingDecodeError.invalid }
+    let fragments = try frames.map(decodeFrame)
+    let first = fragments[0].split(separator: "/", omittingEmptySubsequences: false)
+    let payload: Data
+    if first.count == 2 {
+      guard fragments.count == 1, first[0] == "ur:bytes" else {
+        throw TestPairingDecodeError.invalid
+      }
+      payload = try bytewords(String(first[1]))
+    } else {
+      let parts = try fragments.map(decodePart)
+      guard let initial = parts.first, initial.count == parts.count,
+            Set(parts.map(\.sequence)) == Set(1...initial.count),
+            parts.allSatisfy({
+              $0.count == initial.count && $0.messageLength == initial.messageLength
+                && $0.checksum == initial.checksum && $0.bytes.count == initial.bytes.count
+            }) else { throw TestPairingDecodeError.invalid }
+      let joined = parts.sorted { $0.sequence < $1.sequence }.reduce(into: Data()) {
+        $0.append($1.bytes)
+      }
+      guard initial.messageLength <= joined.count else { throw TestPairingDecodeError.invalid }
+      payload = joined.prefix(initial.messageLength)
+    }
+    var reader = TestCborReader(payload)
+    let envelope = try reader.data()
+    try reader.finish()
+    return envelope
+  }
+
+  private static func decodePart(_ fragment: String) throws -> Part {
+    let pieces = fragment.split(separator: "/", omittingEmptySubsequences: false)
+    guard pieces.count == 3, pieces[0] == "ur:bytes" else {
+      throw TestPairingDecodeError.invalid
+    }
+    let sequence = pieces[1].split(separator: "-")
+    guard sequence.count == 2, let headerSequence = Int(sequence[0]),
+          let headerCount = Int(sequence[1]) else { throw TestPairingDecodeError.invalid }
+    var reader = TestCborReader(try bytewords(String(pieces[2])))
+    guard try reader.array() == 5 else { throw TestPairingDecodeError.invalid }
+    let part = Part(
+      sequence: try reader.unsigned(), count: try reader.unsigned(),
+      messageLength: try reader.unsigned(), checksum: try reader.unsigned(),
+      bytes: try reader.data()
+    )
+    try reader.finish()
+    guard part.sequence == headerSequence, part.count == headerCount else {
+      throw TestPairingDecodeError.invalid
+    }
+    return part
+  }
+
+  private static func bytewords(_ value: String) throws -> Data {
+    let words = """
+    able acid also apex aqua arch atom aunt away axis back bald barn belt beta bias
+    blue body brag brew bulb buzz calm cash cats chef city claw code cola cook cost
+    crux curl cusp cyan dark data days deli dice diet door down draw drop drum dull
+    duty each easy echo edge epic even exam exit eyes fact fair fern figs film fish
+    fizz flap flew flux foxy free frog fuel fund gala game gear gems gift girl glow
+    good gray grim guru gush gyro half hang hard hawk heat help high hill holy hope
+    horn huts iced idea idle inch inky into iris iron item jade jazz join jolt jowl
+    judo jugs jump junk jury keep keno kept keys kick kiln king kite kiwi knob lamb
+    lava lazy leaf legs liar limp lion list logo loud love luau luck lung main many
+    math maze memo menu meow mild mint miss monk nail navy need news next noon note
+    numb obey oboe omit onyx open oval owls paid part peck play plus poem pool pose
+    puff puma purr quad quiz race ramp real redo rich road rock roof ruby ruin runs
+    rust safe saga scar sets silk skew slot soap solo song stub surf swan taco task
+    taxi tent tied time tiny toil tomb toys trip tuna twin ugly undo unit urge user
+    vast very veto vial vibe view visa void vows wall wand warm wasp wave waxy webs
+    what when whiz wolf work yank yawn yell yoga yurt zaps zero zest zinc zone zoom
+    """.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+    guard words.count == 256, value.utf8.count.isMultiple(of: 2) else {
+      throw TestPairingDecodeError.invalid
+    }
+    let index = Dictionary(uniqueKeysWithValues: words.enumerated().map {
+      (String($0.element.first!) + String($0.element.last!), UInt8($0.offset))
+    })
+    let pairs = stride(from: 0, to: value.count, by: 2).map { offset -> String in
+      let start = value.index(value.startIndex, offsetBy: offset)
+      return String(value[start..<value.index(start, offsetBy: 2)])
+    }
+    guard var decoded = Optional(pairs.compactMap { index[$0] }),
+          decoded.count == pairs.count, decoded.count >= 4 else {
+      throw TestPairingDecodeError.invalid
+    }
+    decoded.removeLast(4)
+    return Data(decoded)
+  }
+
+  private static func decodeFrame(_ frame: [String: Any]) throws -> String {
+    guard Set(frame.keys) == ["size", "modules"], let size = frame["size"] as? Int,
+          (21...117).contains(size), let modules = frame["modules"] as? String,
+          modules.utf8.count == size * size,
+          modules.utf8.allSatisfy({ $0 == 48 || $0 == 49 }) else {
+      throw TestPairingDecodeError.invalid
+    }
+    let scale = 6, quiet = 4
+    let width = (size + quiet * 2) * scale
+    var pixels = [UInt8](repeating: 255, count: width * width)
+    let values = Array(modules.utf8)
+    for row in 0..<size {
+      for column in 0..<size where values[row * size + column] == 49 {
+        let y = (row + quiet) * scale, x = (column + quiet) * scale
+        for line in y..<(y + scale) {
+          pixels.replaceSubrange((line * width + x)..<(line * width + x + scale),
+                                 with: repeatElement(0, count: scale))
+        }
+      }
+    }
+    let data = Data(pixels)
+    guard let provider = CGDataProvider(data: data as CFData),
+          let image = CGImage(
+            width: width, height: width, bitsPerComponent: 8, bitsPerPixel: 8,
+            bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: CGBitmapInfo(rawValue: 0), provider: provider,
+            decode: nil, shouldInterpolate: false, intent: .defaultIntent
+          ) else { throw TestPairingDecodeError.invalid }
+    let request = VNDetectBarcodesRequest()
+    request.symbologies = [.qr]
+    try VNImageRequestHandler(cgImage: image).perform([request])
+    guard request.results?.count == 1, let payload = request.results?.first?.payloadStringValue,
+          payload.hasPrefix("ur:bytes/") else { throw TestPairingDecodeError.invalid }
+    return payload
   }
 }
 

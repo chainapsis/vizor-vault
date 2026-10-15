@@ -1249,7 +1249,18 @@ private final class IOSVaultStore {
         }) else { return .failure(.cancelled) }
         result = finished
       case .exportAccount:
-        result = seal_vault_export(pointer, IOSVaultQueries.payloadBytes)
+        let pairing = IOSNativeVaultBuffer(sessions.exportPairingContext(
+          UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes)
+        ))
+        defer { pairing.close() }
+        guard pairing.status == 0 else { return pairing.publicResult() }
+        let rendered: Result<IOSVaultReadResult, IOSVaultFailure>? = pairing.withBytes { bytes in
+          guard isCurrent() else { return .failure(.cancelled) }
+          let display = IOSNativeVaultBuffer(sessions.renderPairingContext(bytes))
+          guard isCurrent() else { display.close(); return .failure(.cancelled) }
+          return display.publicResult(maximumBytes: 96 * 1024)
+        }
+        return rendered ?? .failure(.native)
       case .reviewScan(let owner, let profile):
         let accepted: Result<IOSVaultReadResult, IOSVaultFailure>? = admission.dispatch(admissionTicket) {
           guard isCurrent(), owner.beginAdoption() else { return .failure(.cancelled) }
@@ -1552,6 +1563,8 @@ protocol IOSVaultNativeSessions {
   func beginSpend(_ binding: SealSpendBinding) -> SealNativeLeaseResult
   func finishSpend(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult
   func renderSpend(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult
+  func exportPairingContext(_ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult
+  func renderPairingContext(_ pairing: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult
   func phaseSpend(_ token: SealNativeToken) -> SealSpendPhaseResult
   func statusSpend(_ lease: SealNativeToken) -> UInt32
   func abortSpend(_ lease: SealNativeToken) -> UInt32
@@ -1582,6 +1595,12 @@ extension IOSVaultNativeSessions {
   func phaseSpend(_ token: SealNativeToken) -> SealSpendPhaseResult { seal_spend_phase(token) }
   func statusSpend(_ lease: SealNativeToken) -> UInt32 { seal_spend_status(lease) }
   func abortSpend(_ lease: SealNativeToken) -> UInt32 { seal_spend_abort(lease) }
+  func exportPairingContext(_ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
+    seal_vault_export_pairing_context(protected.baseAddress, protected.count)
+  }
+  func renderPairingContext(_ pairing: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult {
+    seal_vault_render_pairing_context(pairing.baseAddress, pairing.count)
+  }
 }
 
 private struct IOSDirectVaultSessions: IOSVaultNativeSessions {

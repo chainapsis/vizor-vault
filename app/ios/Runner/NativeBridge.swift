@@ -1346,18 +1346,8 @@ final class NativeBridge {
         guard self.lifecycleGate.ticketIfActive() != nil else { conversionFailure = .cancelled; return nil }
         guard self.accountDisplayIsSafe else { conversionFailure = .unavailable; return nil }
         guard IOSMonotonicClock.now() < deadline else { conversionFailure = .expired; return nil }
-        guard !bytes.isEmpty, bytes.count <= 1536 else { conversionFailure = .native; return nil }
-        let hex = bytes.map { String(format: "%02x", $0) }.joined()
-        guard var input = Self.jsonData(["op": "displayaccount", "account": hex]) else { return nil }
-        defer { input.resetBytes(in: input.startIndex..<input.endIndex) }
-        guard var output = Self.callRust(input) else { return nil }
-        var transferred = false
-        defer { if !transferred { output.resetBytes(in: output.startIndex..<output.endIndex) } }
-        guard output.count <= 96 * 1024,
-              let object = try? JSONSerialization.jsonObject(with: output) as? [String: Any],
-              object["ok"] as? Bool == true else { return nil }
-        transferred = true
-        return output
+        guard !bytes.isEmpty, bytes.count <= 96 * 1024 else { return nil }
+        return Data(buffer: bytes)
       } ?? nil
       guard var display else { self.vault.cancel { cleanup in
         if case .failure = cleanup { failed(.storage) } else { failed(conversionFailure) }
