@@ -25,7 +25,7 @@ use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use thiserror::Error;
 use zcash_address::unified::{Address as RawUnifiedAddress, Encoding, Receiver};
-#[cfg(any(test, feature = "test-authorization"))]
+#[cfg(any(test, feature = "test-authorization", feature = "native-vault"))]
 use zcash_keys::keys::UnifiedSpendingKey;
 use zcash_keys::{address::Address as ZcashAddress, keys::UnifiedFullViewingKey};
 use zcash_primitives::transaction::txid::{TxIdDigester, to_txid};
