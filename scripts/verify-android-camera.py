@@ -1,0 +1,703 @@
+#!/usr/bin/env python3
+"""Verify the excluded Android CameraX QR path on one owned emulator."""
+
+import argparse
+import binascii
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import selectors
+import stat
+import struct
+import subprocess
+import sys
+import time
+import zipfile
+import zlib
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = "com.chainapsis.seal.e2e"
+TEST_PACKAGE = PACKAGE + ".test"
+OUTPUT = ROOT / "artifacts/android-camera-path"
+REPORT = OUTPUT / "report.json"
+SOURCE_PATHS = (
+    "app/android",
+    "app/lib",
+    "app/assets",
+    "crates",
+    "fixtures/native-vault",
+    ".fvmrc",
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    "app/pubspec.yaml",
+    "app/pubspec.lock",
+    "scripts/verify-android-camera.py",
+    "scripts/inspect-android-artifact.py",
+    "scripts/decode-qr-raster.swift",
+    "scripts/receive-address-qr.swift",
+    "scripts/build-mobile-native.sh",
+)
+
+
+def run(command, *, stage, timeout=60, cwd=ROOT):
+    result = subprocess.run(
+        [str(item) for item in command],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+    if result.returncode:
+        raise RuntimeError(f"{stage} failed with exit {result.returncode}")
+    return result.stdout
+
+
+def file_identity(path, maximum):
+    path = Path(path)
+    details = path.lstat()
+    if path.is_symlink() or not stat.S_ISREG(details.st_mode) or details.st_nlink != 1:
+        raise RuntimeError("Camera evidence input must be one regular non-linked file")
+    if not 1 <= details.st_size <= maximum:
+        raise RuntimeError("Camera evidence input size is outside its bound")
+    data = path.read_bytes()
+    after = path.lstat()
+    before_id = (details.st_dev, details.st_ino, details.st_size, details.st_mtime_ns, details.st_ctime_ns)
+    after_id = (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+    if before_id != after_id or len(data) != details.st_size:
+        raise RuntimeError("Camera evidence input changed while it was read")
+    return {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}, data
+
+
+def source_identity():
+    names = run(
+        ["git", "ls-files", "-z", "-c", "-o", "--exclude-standard", "--", *SOURCE_PATHS],
+        stage="source selection",
+    )
+    selected = sorted(set(names.split("\0")) - {""})
+    if not selected:
+        raise RuntimeError("Camera source selection is empty")
+    return {name: file_identity(ROOT / name, 8 * 1024 * 1024)[0]["sha256"] for name in selected}
+
+
+def verify_sources(expected, head):
+    if source_identity() != expected:
+        raise RuntimeError("Camera source identity changed during execution")
+    if run(["git", "rev-parse", "HEAD"], stage="HEAD verification").strip() != head:
+        raise RuntimeError("Camera source HEAD changed during execution")
+
+
+def _overlap(left, right):
+    return left == right or left in right.parents or right in left.parents
+
+
+def validate_mutable_location(candidate, protected, label):
+    candidate = Path(candidate)
+    artifacts = (ROOT / "artifacts").resolve()
+    lexical = Path(os.path.abspath(os.fspath(candidate)))
+    resolved = candidate.resolve(strict=False)
+    if artifacts != resolved and artifacts not in resolved.parents:
+        raise RuntimeError(f"{label.capitalize()} must stay inside the repository artifacts directory")
+    if candidate.is_symlink():
+        raise RuntimeError(f"{label.capitalize()} must not be a symbolic link")
+    for source in protected:
+        source = Path(source)
+        if _overlap(lexical, Path(os.path.abspath(os.fspath(source)))) or _overlap(
+            resolved, source.resolve(strict=False)
+        ):
+            raise RuntimeError(f"{label.capitalize()} overlaps a protected input")
+        if candidate.exists() and source.exists():
+            candidate_stat, source_stat = candidate.lstat(), source.lstat()
+            if (candidate_stat.st_dev, candidate_stat.st_ino) == (source_stat.st_dev, source_stat.st_ino):
+                raise RuntimeError(f"{label.capitalize()} aliases a protected input")
+
+
+def prepare_mutable_file(path, protected, label):
+    path = Path(path)
+    validate_mutable_location(path, protected, label)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        details = path.lstat()
+        if not stat.S_ISREG(details.st_mode) or details.st_nlink != 1:
+            raise RuntimeError(f"{label.capitalize()} must be one regular unlinked file")
+        path.unlink()
+    return path
+
+
+def prepare_output_directory(path, protected, label):
+    path = Path(path)
+    validate_mutable_location(path, protected, label)
+    if path.exists():
+        details = path.lstat()
+        if not stat.S_ISDIR(details.st_mode):
+            raise RuntimeError(f"{label.capitalize()} must be a real directory")
+        children = list(path.iterdir())
+        for child in children:
+            child_details = child.lstat()
+            if child.is_symlink() or not stat.S_ISREG(child_details.st_mode) or child_details.st_nlink != 1:
+                raise RuntimeError(f"{label.capitalize()} contains an unsafe prior output")
+            validate_mutable_location(child, protected, f"{label} child")
+        for child in children:
+            child.unlink()
+        path.rmdir()
+    path.mkdir(parents=True)
+    return path
+
+
+def prepare_fresh_report(report, protected):
+    report = Path(report)
+    pending = report.with_name(report.name + ".pending")
+    validate_mutable_location(report, protected, "report")
+    validate_mutable_location(pending, protected, "pending report")
+    report.parent.mkdir(parents=True, exist_ok=True)
+    for candidate, label in ((report, "report"), (pending, "pending report")):
+        if candidate.exists():
+            details = candidate.lstat()
+            if not stat.S_ISREG(details.st_mode) or details.st_nlink != 1:
+                raise RuntimeError(f"{label.capitalize()} must be one regular unlinked file")
+            candidate.unlink()
+    return pending
+
+
+def write_report(report, pending, value):
+    try:
+        with pending.open("x", encoding="utf-8") as stream:
+            json.dump(value, stream, indent=2, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        pending.replace(report)
+    except BaseException:
+        pending.unlink(missing_ok=True)
+        Path(report).unlink(missing_ok=True)
+        raise
+
+
+def parse_pgm(data):
+    match = re.fullmatch(rb"P5\n([1-9][0-9]{0,3}) ([1-9][0-9]{0,3})\n255\n([\s\S]+)", data)
+    if match is None:
+        raise RuntimeError("Generated request raster is not canonical PGM")
+    width, height = int(match[1]), int(match[2])
+    pixels = match[3]
+    if width != height or width > 2048 or len(pixels) != width * height:
+        raise RuntimeError("Generated request raster dimensions are outside bounds")
+    if set(pixels) - {0, 255}:
+        raise RuntimeError("Generated request raster is not binary black and white")
+    return width, height, pixels
+
+
+def _png_chunk(kind, data):
+    body = kind + data
+    return struct.pack(">I", len(data)) + body + struct.pack(">I", binascii.crc32(body) & 0xFFFFFFFF)
+
+
+def png_from_pgm(data):
+    width, height, pixels = parse_pgm(data)
+    rows = b"".join(b"\0" + pixels[y * width : (y + 1) * width] for y in range(height))
+    png = b"\x89PNG\r\n\x1a\n"
+    png += _png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0))
+    png += _png_chunk(b"IDAT", zlib.compress(rows, 9))
+    png += _png_chunk(b"IEND", b"")
+    return png, width, height
+
+
+def png_dimensions(data):
+    if len(data) < 33 or not data.startswith(b"\x89PNG\r\n\x1a\n") or data[12:16] != b"IHDR":
+        raise RuntimeError("Virtual-scene input is not PNG")
+    width, height = struct.unpack(">II", data[16:24])
+    if width != height or not 1 <= width <= 4096:
+        raise RuntimeError("Virtual-scene PNG dimensions are outside bounds")
+    return width, height
+
+
+def atomic_bytes(path, data):
+    pending = path.with_name(path.name + ".pending")
+    pending.unlink(missing_ok=True)
+    try:
+        with pending.open("xb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        pending.replace(path)
+    except BaseException:
+        pending.unlink(missing_ok=True)
+        raise
+
+
+def prepare_request_pngs(generated, installed_frames, output):
+    generated_identity, generated_bytes = file_identity(generated / "frames.json", 96 * 1024)
+    generated_frames = json.loads(generated_bytes)
+    source_identity_record, source_bytes = file_identity(
+        ROOT / "fixtures/native-vault/request-frames.json", 96 * 1024
+    )
+    source_frames = json.loads(source_bytes)
+    if generated_frames != source_frames or generated_frames != installed_frames:
+        raise RuntimeError("Generated, source and installed request fragments differ")
+    frames = generated_frames.get("frames")
+    if not isinstance(frames, list) or not 2 <= len(frames) <= 128:
+        raise RuntimeError("Request fragment count is outside bounds")
+    if any(not isinstance(frame, str) or not 1 <= len(frame.encode()) <= 4096 for frame in frames):
+        raise RuntimeError("Request fragment is outside bounds")
+    prepare_output_directory(
+        output,
+        [generated / "frames.json", ROOT / "fixtures/native-vault/request-frames.json"],
+        "request PNG output",
+    )
+    atomic_bytes(output / "frames.json", source_bytes)
+    records = []
+    for index, fragment in enumerate(frames):
+        pgm_identity, pgm = file_identity(generated / f"frame-{index:03}.pgm", 8 * 1024 * 1024)
+        png, width, height = png_from_pgm(pgm)
+        path = output / f"frame-{index:03}.png"
+        atomic_bytes(path, png)
+        png_identity, verified_png = file_identity(path, 8 * 1024 * 1024)
+        if verified_png != png or png_dimensions(verified_png) != (width, height):
+            raise RuntimeError("Request PNG changed after conversion")
+        records.append(
+            {
+                "path": str(path.relative_to(ROOT)),
+                **png_identity,
+                "width": width,
+                "height": height,
+                "sourceFragmentSha256": hashlib.sha256(fragment.encode()).hexdigest(),
+                "sourceFragmentBytes": len(fragment.encode()),
+                "sourcePgmSha256": pgm_identity["sha256"],
+            }
+        )
+    run(["swift", ROOT / "scripts/decode-qr-raster.swift", output], stage="request PNG decoding", timeout=180)
+    decoded_identity, decoded_bytes = file_identity(output / "decoded-frames.json", 96 * 1024)
+    decoded = json.loads(decoded_bytes)
+    if decoded != {"synthetic": True, "decoder": "macOS Vision QR software raster", "frames": frames}:
+        raise RuntimeError("Request PNGs do not decode to the exact source fragments")
+    return records, generated_identity, source_identity_record, decoded_identity
+
+
+def prepare_wrong_png(generated, output):
+    path = generated / "frame-000.png"
+    identity, data = file_identity(path, 8 * 1024 * 1024)
+    width, height = png_dimensions(data)
+    decoded_identity, decoded_bytes = file_identity(generated / "receive-qr-decoded.json", 16 * 1024)
+    decoded = json.loads(decoded_bytes)
+    cases = decoded.get("cases")
+    if (
+        decoded.get("schema") != "seal.receive-qr-decoded.v1"
+        or decoded.get("syntheticOnly") is not True
+        or not isinstance(cases, list)
+        or not cases
+        or not isinstance(cases[0].get("address"), str)
+    ):
+        raise RuntimeError("Wrong-frame public QR manifest is invalid")
+    expected_address = cases[0]["address"]
+    prepare_output_directory(output, [path, generated / "receive-qr-decoded.json"], "wrong PNG decode output")
+    atomic_bytes(output / "frames.json", json.dumps({"frames": [expected_address]}).encode())
+    atomic_bytes(output / "frame-000.png", data)
+    run(["swift", ROOT / "scripts/decode-qr-raster.swift", output], stage="wrong PNG decoding", timeout=180)
+    verified_identity, verified_bytes = file_identity(output / "decoded-frames.json", 16 * 1024)
+    if json.loads(verified_bytes) != {
+        "synthetic": True,
+        "decoder": "macOS Vision QR software raster",
+        "frames": [expected_address],
+    }:
+        raise RuntimeError("Wrong-frame PNG does not decode to the exact public address")
+    return path, {
+        "path": str(path.relative_to(ROOT)),
+        **identity,
+        "width": width,
+        "height": height,
+        "sourceKind": "publicPlainAddress",
+        "sourceValueSha256": hashlib.sha256(cases[0]["address"].encode()).hexdigest(),
+        "manifestSha256": decoded_identity["sha256"],
+        "visionDecodedSha256": verified_identity["sha256"],
+    }
+
+
+class InstrumentationDriver:
+    def __init__(self, command):
+        self.process = subprocess.Popen(
+            [str(item) for item in command],
+            cwd=ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            bufsize=0,
+        )
+        if self.process.stdout is None:
+            raise RuntimeError("Instrumentation output pipe is unavailable")
+        os.set_blocking(self.process.stdout.fileno(), False)
+        self.selector = selectors.DefaultSelector()
+        self.selector.register(self.process.stdout, selectors.EVENT_READ)
+        self.output = bytearray()
+        self.pending_line = bytearray()
+        self.stages = []
+
+    def _record(self, data):
+        if len(self.output) + len(data) > 256 * 1024:
+            raise RuntimeError("Instrumentation output exceeded its bound")
+        self.output.extend(data)
+        self.pending_line.extend(data)
+        while b"\n" in self.pending_line:
+            line, _, remainder = self.pending_line.partition(b"\n")
+            self.pending_line = bytearray(remainder)
+            text = line.decode("utf-8", errors="replace")
+            match = re.fullmatch(r"INSTRUMENTATION_STATUS: cameraStage=([a-z_]+)\r?", text)
+            if match:
+                self.stages.append(match.group(1))
+
+    def _read(self, timeout):
+        events = self.selector.select(timeout)
+        if not events:
+            return None
+        received = False
+        while True:
+            try:
+                data = os.read(self.process.stdout.fileno(), 64 * 1024)
+            except BlockingIOError:
+                break
+            if not data:
+                break
+            received = True
+            self._record(data)
+        return received
+
+    def wait_stage(self, expected, timeout):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            self._read(min(0.25, deadline - time.monotonic()))
+            if expected in self.stages:
+                return
+            if self.process.poll() is not None:
+                break
+        raise RuntimeError(f"Instrumentation did not reach bounded stage {expected}")
+
+    def assert_no_stage(self, forbidden, duration):
+        deadline = time.monotonic() + duration
+        while time.monotonic() < deadline:
+            self._read(min(0.2, deadline - time.monotonic()))
+            if forbidden in self.stages:
+                raise RuntimeError("Review completed before the final unique request fragment")
+            if self.process.poll() is not None:
+                raise RuntimeError("Instrumentation ended during the negative camera phase")
+
+    def finish(self, timeout):
+        deadline = time.monotonic() + timeout
+        while self.process.poll() is None and time.monotonic() < deadline:
+            self._read(min(0.25, deadline - time.monotonic()))
+        if self.process.poll() is None:
+            self.process.kill()
+            raise RuntimeError("Instrumentation exceeded its bounded completion time")
+        while True:
+            try:
+                data = os.read(self.process.stdout.fileno(), 64 * 1024)
+            except BlockingIOError:
+                break
+            if not data:
+                break
+            self._record(data)
+        self.selector.close()
+        self.process.stdout.close()
+        return self.output.decode("utf-8", errors="replace")
+
+    def abort(self):
+        self.selector.close()
+        if self.process.poll() is None:
+            self.process.kill()
+            self.process.wait(timeout=5)
+        self.process.stdout.close()
+
+
+def present_image(target, path, expected):
+    identity, _ = file_identity(path, 8 * 1024 * 1024)
+    if identity != {"sha256": expected["sha256"], "bytes": expected["bytes"]}:
+        raise RuntimeError("Virtual-scene PNG changed before presentation")
+    run(
+        [*target, "emu", "virtualscene-image", "wall", str(Path(path).resolve())],
+        stage="virtual-scene wall update",
+        timeout=15,
+    )
+    time.sleep(0.9)
+    if file_identity(path, 8 * 1024 * 1024)[0] != identity:
+        raise RuntimeError("Virtual-scene PNG changed during presentation")
+
+
+def prime_incomplete_wall(target, paths, records):
+    if len(paths) != len(records) or len(records) < 2 or records[0]["sha256"] == records[-1]["sha256"]:
+        raise RuntimeError("Camera request does not have a distinct incomplete prefix")
+    present_image(target, paths[0], records[0])
+    return records[0]["sha256"]
+
+
+def verify_virtual_scene_console(target):
+    output = run(
+        [*target, "emu", "help", "virtualscene-image"],
+        stage="virtual-scene console inspection",
+        timeout=15,
+    )
+    usage = "Usage: virtualscene-image <wall|table> [path-to-image]"
+    if usage not in output or not re.search(r"^OK\s*$", output, re.MULTILINE):
+        raise RuntimeError("Installed emulator does not expose the required virtual-scene console command")
+    return hashlib.sha256(output.encode()).hexdigest()
+
+
+def gradle_build_command():
+    return [
+        "./gradlew",
+        "--offline",
+        "--dependency-verification",
+        "strict",
+        "-PsealNativeE2e=true",
+        "assembleE2e",
+        "assembleE2eAndroidTest",
+    ]
+
+
+def run_gradle_build(log_path):
+    with Path(log_path).open("x", encoding="utf-8") as stream:
+        completed = subprocess.run(
+            gradle_build_command(),
+            cwd=ROOT / "app/android",
+            stdout=stream,
+            stderr=subprocess.STDOUT,
+            timeout=600,
+        )
+    if completed.returncode:
+        raise RuntimeError("Excluded camera APK build failed")
+
+
+def parse_camera_result(raw):
+    if len(raw.encode()) > 256 * 1024:
+        raise RuntimeError("Instrumentation report exceeds its bound")
+    if len(re.findall(r"^INSTRUMENTATION_CODE: -1\s*$", raw, re.MULTILINE)) != 1:
+        failure = re.search(r"Native recovery component failed:[^\r\n]{1,512}", raw)
+        raise RuntimeError(failure.group(0) if failure else "Camera instrumentation failed")
+    matches = re.findall(r"^INSTRUMENTATION_RESULT: cameraPathReport=([^\r\n]{1,8192})$", raw, re.MULTILINE)
+    if len(matches) != 1:
+        raise RuntimeError("Missing or ambiguous bounded camera result")
+    value = json.loads(matches[0])
+    required = {
+        "schema",
+        "syntheticOnly",
+        "productionFactorySelected",
+        "productionViewCount",
+        "injectedRequestCaptures",
+        "requestDigest",
+        "reviewHash",
+        "effectHash",
+        "reviewFixtureSha256",
+        "frozenAfterLateFrames",
+        "discardedToLockedHome",
+        "nativeIdle",
+    }
+    if set(value) != required or value["schema"] != "seal.android-camera-path.v1":
+        raise RuntimeError("Camera result schema is not exact")
+    if any(
+        value[key] is not True
+        for key in (
+            "syntheticOnly",
+            "productionFactorySelected",
+            "frozenAfterLateFrames",
+            "discardedToLockedHome",
+            "nativeIdle",
+        )
+    ) or value["productionViewCount"] != 1 or value["injectedRequestCaptures"] != 0:
+        raise RuntimeError("Camera result did not preserve the production-only path")
+    manifest = json.loads((ROOT / "fixtures/native-vault/manifest.json").read_text())
+    review_hash = hashlib.sha256((ROOT / "fixtures/native-vault/review.json").read_bytes()).hexdigest()
+    expected = {
+        "requestDigest": manifest["request_digest"],
+        "reviewHash": manifest["review_hash"],
+        "effectHash": manifest["effect_hash"],
+        "reviewFixtureSha256": review_hash,
+    }
+    if any(value[key] != expected[key] for key in expected):
+        raise RuntimeError("Camera review binding differs from the exact original fixture")
+    return value
+
+
+def inspect_installed(target, package, apk, evidence, aapt):
+    expected_hash = file_identity(apk, 512 * 1024 * 1024)[0]["sha256"]
+    badging = run([aapt, "dump", "badging", apk], stage="APK package inspection")
+    if not re.search(rf"^package: name='{re.escape(package)}'", badging, re.MULTILINE):
+        raise RuntimeError("Camera APK is outside the isolated package")
+    run([*target, "install", "-r", apk], stage="APK installation", timeout=180)
+    paths = run([*target, "shell", "pm", "path", package], stage="installed path inspection").splitlines()
+    if len(paths) != 1 or re.fullmatch(r"package:/data/app/[A-Za-z0-9_./=+~\-]+/base\.apk", paths[0]) is None:
+        raise RuntimeError("Installed camera package has no single bounded base APK")
+    remote = paths[0].removeprefix("package:")
+    if evidence.is_symlink():
+        raise RuntimeError("Installed APK evidence path must not be a symbolic link")
+    if evidence.exists():
+        details = evidence.lstat()
+        if not stat.S_ISREG(details.st_mode) or details.st_nlink != 1:
+            raise RuntimeError("Installed APK evidence path is not one regular file")
+        evidence.unlink()
+    run([*target, "pull", remote, evidence], stage="installed APK evidence copy", timeout=180)
+    if file_identity(evidence, 512 * 1024 * 1024)[0]["sha256"] != expected_hash:
+        raise RuntimeError("Installed camera APK differs from the selected build artifact")
+    return {"package": package, "remotePath": remote, "path": str(evidence.relative_to(ROOT)), "sha256": expected_hash}
+
+
+def main():
+    apks = [
+        ROOT / "app/build/app/outputs/apk/e2e/app-e2e.apk",
+        ROOT / "app/build/app/outputs/apk/androidTest/e2e/app-e2e-androidTest.apk",
+    ]
+    protected = [*apks, ROOT / "fixtures/native-vault/request-frames.json"]
+    pending = prepare_fresh_report(REPORT, protected)
+    try:
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("--serial", required=True, help="task-owned emulator-NNNN serial")
+        parser.add_argument("--avd", required=True, help="expected task-owned AVD name")
+        parser.add_argument("--camera-mode", required=True, choices=("virtualscene",))
+        args = parser.parse_args()
+        if re.fullmatch(r"emulator-[0-9]+", args.serial) is None:
+            raise RuntimeError("Camera lane refuses physical or implicit devices")
+        source = source_identity()
+        head = run(["git", "rev-parse", "HEAD"], stage="HEAD selection").strip()
+        inspection = runpy.run_path(str(ROOT / "scripts/inspect-android-artifact.py"))
+        sdk, _, aapt, _ = inspection["find_build_tools"]()
+        adb = sdk / "platform-tools/adb"
+        target = [adb, "-s", args.serial]
+        avd_name = run([*target, "emu", "avd", "name"], stage="owned AVD inspection").splitlines()
+        if not avd_name or avd_name[0].strip() != args.avd:
+            raise RuntimeError("Emulator AVD does not match the explicit owner")
+        if run([*target, "shell", "getprop", "ro.kernel.qemu"], stage="emulator identity").strip() != "1":
+            raise RuntimeError("Camera lane target is not an emulator")
+        virtual_scene_help_sha256 = verify_virtual_scene_console(target)
+        if run([*target, "shell", "settings", "get", "global", "airplane_mode_on"], stage="airplane-mode inspection").strip() != "1":
+            raise RuntimeError("Owned camera emulator must already be in airplane mode")
+        build_log = prepare_mutable_file(OUTPUT / "build.log", protected, "build log")
+        run_gradle_build(build_log)
+        build_log_identity = file_identity(build_log, 8 * 1024 * 1024)[0]
+        verify_sources(source, head)
+        for apk in apks:
+            file_identity(apk, 512 * 1024 * 1024)
+        installed = [
+            inspect_installed(target, PACKAGE, apks[0], OUTPUT / "installed-app.apk", aapt),
+            inspect_installed(target, TEST_PACKAGE, apks[1], OUTPUT / "installed-test.apk", aapt),
+        ]
+        with zipfile.ZipFile(OUTPUT / "installed-app.apk") as archive:
+            entry = archive.getinfo("assets/native-vault/request-frames.json")
+            if not 1 <= entry.file_size <= 96 * 1024:
+                raise RuntimeError("Installed request fragments exceed their bound")
+            installed_frames = json.loads(archive.read(entry))
+        generated = ROOT / "app/build/generated/e2eRequestQr"
+        request_records, generated_manifest, source_manifest, decoded_manifest = prepare_request_pngs(
+            generated, installed_frames, OUTPUT / "request-png"
+        )
+        wrong_path, wrong_record = prepare_wrong_png(generated, OUTPUT / "wrong-png-decode")
+        run([*target, "shell", "pm", "grant", PACKAGE, "android.permission.CAMERA"], stage="camera permission grant")
+
+        request_paths = [ROOT / item["path"] for item in request_records]
+        initial_wall_sha256 = prime_incomplete_wall(target, request_paths, request_records)
+
+        command = [
+            *target,
+            "shell",
+            "am",
+            "instrument",
+            "-r",
+            "-w",
+            "-e",
+            "lane",
+            "camera",
+            TEST_PACKAGE + "/com.chainapsis.seal.RecoveryInstrumentation",
+        ]
+        driver = InstrumentationDriver(command)
+        driver.wait_stage("awaiting_prefix", 90)
+        prefix = list(range(len(request_paths) - 1))
+        sequence = [*prefix, *reversed(prefix)]
+        for index in sequence:
+            present_image(target, request_paths[index], request_records[index])
+        driver.assert_no_stage("native_review_observed", 1.5)
+        negative_before_final = True
+        present_image(target, request_paths[-1], request_records[-1])
+        driver.wait_stage("native_review_observed", 20)
+        driver.wait_stage("review_ready", 45)
+        present_image(target, wrong_path, wrong_record)
+        present_image(target, request_paths[0], request_records[0])
+        driver.wait_stage("discarded", 20)
+        raw = driver.finish(30)
+        driver = None
+        atomic_bytes(OUTPUT / "instrumentation.txt", raw.encode())
+        camera_result = parse_camera_result(raw)
+
+        for item, apk in zip(installed, apks):
+            paths = run([*target, "shell", "pm", "path", item["package"]], stage="installed APK recheck").splitlines()
+            digest = run([*target, "shell", "sha256sum", item["remotePath"]], stage="installed APK hash recheck").split()
+            if paths != ["package:" + item["remotePath"]] or not digest or digest[0] != item["sha256"]:
+                raise RuntimeError("Installed APK identity changed during camera execution")
+            if file_identity(apk, 512 * 1024 * 1024)[0]["sha256"] != item["sha256"]:
+                raise RuntimeError("Selected APK identity changed during camera execution")
+            if file_identity(ROOT / item["path"], 512 * 1024 * 1024)[0]["sha256"] != item["sha256"]:
+                raise RuntimeError("Copied installed APK evidence changed during camera execution")
+        verify_sources(source, head)
+        report = {
+            "schema": "seal.android-camera-path-evidence.v1",
+            "status": "pass",
+            "head": head,
+            "sourceHashes": source,
+            "buildInvocation": {
+                "command": gradle_build_command(),
+                "completed": True,
+                "log": {"path": str(build_log.relative_to(ROOT)), **build_log_identity},
+                "taskStateEvidence": "Gradle task execution, cache and up-to-date states remain in the build log",
+            },
+            "emulator": {
+                "serial": args.serial,
+                "avd": args.avd,
+                "backCameraMode": args.camera_mode,
+                "sdk": run([*target, "shell", "getprop", "ro.build.version.sdk"], stage="SDK inspection").strip(),
+                "airplaneMode": True,
+                "wallConsoleCommand": "adb -s <owned-emulator> emu virtualscene-image wall <absolute-public-png>",
+                "virtualSceneConsoleHelpSha256": virtual_scene_help_sha256,
+                "initialWallPngSha256": initial_wall_sha256,
+            },
+            "apks": installed,
+            "requestPngs": request_records,
+            "wrongLatePng": wrong_record,
+            "manifests": {
+                "generated": generated_manifest,
+                "source": source_manifest,
+                "visionDecoded": decoded_manifest,
+            },
+            "cameraResult": camera_result,
+            "negativeBeforeFinalUniqueFragment": negative_before_final,
+            "verified": [
+                "production CameraX ImageProxy YUV ZXing platform-view factory selected",
+                "no injected request capture or test-dispatched request frame",
+                "generated public request PNGs decode to exact installed and source fragments",
+                "wall starts from a known public incomplete-prefix PNG before instrumentation",
+                "no native or Flutter review before the final unique original fragment",
+                "exact original visible review and request/review/effect hashes after the full cycle",
+                "late unrelated and original QR pixels do not alter the frozen review",
+                "discard plus rendered hidden acknowledgement returns locked Home with native review idle",
+                "selected, installed and post-run APK identities remain equal",
+            ],
+            "notEstablished": [
+                "physical camera or screen-to-camera usability",
+                "real Keystore or OS authentication",
+                "production signing identity or official distribution provenance",
+                "physical custody, device support or offline distribution",
+                "runtime network isolation or device air gap",
+            ],
+        }
+        write_report(REPORT, pending, report)
+        print("Android virtual-scene CameraX request review passed; synthetic emulator evidence only.")
+        print(f"Evidence: {REPORT}")
+    except BaseException:
+        if "driver" in locals() and driver is not None:
+            driver.abort()
+        pending.unlink(missing_ok=True)
+        REPORT.unlink(missing_ok=True)
+        raise
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
+        print(f"Android camera-path verification failed: {error}", file=sys.stderr)
+        sys.exit(1)

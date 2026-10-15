@@ -6,6 +6,8 @@ import android.os.Looper
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 
@@ -83,8 +85,65 @@ private class E2EVaultScheduler : VaultScheduler {
 class E2EMainActivity : MainActivity() {
     internal val requestCaptures = E2EReviewCaptures()
     internal val addressCaptures = E2EAddressCaptures()
-    internal override fun createQrCameraViewFactory(messenger: io.flutter.plugin.common.BinaryMessenger) =
-        E2EReviewQrViewFactory(this, messenger, requestCaptures)
+    internal val productionCameraFactorySelected = AtomicBoolean()
+    internal val productionCameraViewCount = AtomicInteger()
+    private val productionCameraHandles = mutableListOf<String>()
+    internal override fun createQrCameraViewFactory(
+        messenger: io.flutter.plugin.common.BinaryMessenger,
+    ): io.flutter.plugin.platform.PlatformViewFactory {
+        if (!intent.getBooleanExtra("sealCameraPath", false)) {
+            return E2EReviewQrViewFactory(this, messenger, requestCaptures)
+        }
+        productionCameraFactorySelected.set(true)
+        val production = super.createQrCameraViewFactory(messenger)
+        return object : io.flutter.plugin.platform.PlatformViewFactory(
+            io.flutter.plugin.common.StandardMessageCodec.INSTANCE,
+        ) {
+            override fun create(context: android.content.Context, viewId: Int, args: Any?): io.flutter.plugin.platform.PlatformView {
+                val values = args as? Map<*, *> ?: error("Missing production camera arguments")
+                val handle = values["handle"] as? String ?: error("Missing production camera handle")
+                check(values.size == 1 && handle.length == 64 && handle.all { it in '0'..'9' || it in 'a'..'f' })
+                synchronized(productionCameraHandles) {
+                    check(productionCameraHandles.isEmpty())
+                    productionCameraHandles += handle
+                }
+                productionCameraViewCount.incrementAndGet()
+                return production.create(context, viewId, args)
+            }
+        }
+    }
+
+    internal fun productionCameraHandle(): String = synchronized(productionCameraHandles) {
+        productionCameraHandles.single()
+    }
+
+    // The production camera result is retained by MainActivity's native review
+    // owner. This excluded adapter takes one bounded read-only copy so the
+    // instrumentation can bind the sensor-decoded review to public fixtures.
+    internal fun cameraReviewBindingSnapshot(): ByteArray? {
+        val delegateField = MainActivity::class.java.getDeclaredField("reviewScans\$delegate").apply {
+            isAccessible = true
+        }
+        val reviewScans = (delegateField.get(this) as Lazy<*>).value ?: return null
+        val operationField = reviewScans.javaClass.getDeclaredField("operation").apply { isAccessible = true }
+        val operation = operationField.get(reviewScans) ?: return null
+        val bindingField = operation.javaClass.getDeclaredField("binding").apply { isAccessible = true }
+        val binding = bindingField.get(operation) ?: return null
+        val bytesField = binding.javaClass.getDeclaredField("bytes").apply { isAccessible = true }
+        val bytes = bytesField.get(binding) as? ByteArray ?: return null
+        return bytes.takeIf { it.size == 128 }?.copyOf()
+    }
+
+    internal fun hasCameraReviewOwner(): Boolean {
+        val delegateField = MainActivity::class.java.getDeclaredField("reviewScans\$delegate").apply {
+            isAccessible = true
+        }
+        val reviewScans = (delegateField.get(this) as Lazy<*>).value ?: return false
+        return reviewScans.javaClass.getDeclaredField("operation").let {
+            it.isAccessible = true
+            it.get(reviewScans) != null
+        }
+    }
 
     internal val testRoot by lazy { noBackupFilesDir.toPath().resolve("e2e-recovery").also {
         Files.createDirectories(it)
