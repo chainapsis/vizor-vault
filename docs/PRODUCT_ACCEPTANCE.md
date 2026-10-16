@@ -4,6 +4,47 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+### Shared-spend software checkpoint, 2026-10-16
+
+At `cf0616441a1215dbcbe42cc685617a1a5efbcae2`, the iOS Simulator app passes
+Mainnet/Testnet Immediate migration with 3 and 17 required Orchard signatures.
+The actual review shows the exact owned Ironwood amount, fee, full destination,
+ownership and fee-only external debit. It shows no completion estimate or
+broadcast/confirmation guidance. Every current account and response QR
+screenshot is independently decoded; each response verifies against its retained
+original PCZT before the online host generates fresh proofs and extracts the
+final transaction. Custody/authentication and decoded camera input are synthetic.
+The offline app does not prove, finalize, broadcast or observe the chain.
+
+The Android checkpoint at `aa933141c1a9dbbed22c307d3de797c35fe98eab` passes
+the same Mainnet 3/17 app signing and original-response proof/extraction checks.
+It verifies native response matrices rather than screenshot acquisition. Its
+interrupted-creation recovery passes 271 JVM tests, 13 Rust storage tests on each
+network, and an actual emulator filesystem/JNI probe covering 20 recorded states.
+The probe uses a fresh private directory, public fixture keys and controlled
+in-process interruption/sync faults. It verifies marker-last convergence,
+preservation of unsafe or mismatched custody, removal refusal and exact cleanup;
+it does not establish real process-death, power-loss or Keystore durability.
+The unsigned Android inspection artifact excludes test custody/fixtures and
+network/Bluetooth/NFC permissions. It is not a signed distribution handoff.
+
+The later iOS update-guidance correction distinguishes a process-latched
+uncertain commit from a retryable incomplete update, retains the existing
+restart-required block through inventory refresh and foreground transitions,
+and removes unavailable recovery-word advice. Relevant Flutter tests pass, and
+the updated native disclosure assertion executes on the owned Simulator.
+These checks do not establish a real interrupted protected-store transition.
+
+Source pairing now uses manifest schema 3: exact Companion commit/tree,
+canonical PoC commit/tree and generated validation-snapshot provenance. The
+994-file snapshot and production validation graph at the pinned revisions pass
+independent source checks. This is distinct from current native execution:
+the historical fixed native inventory still needs its shared-spend refresh and
+full execution, followed by current paired-app lifecycle acceptance. Physical
+camera/key-access authentication, custody/update/recovery/distribution,
+named-chain confirmation and final assembled security/privacy closure remain
+required. Earlier checkpoints retain their own narrower revisions and scopes.
+
 ### Core scope and physical checkpoint, 2026-10-15
 
 [CORE_TRANSACTION_CONTRACT.md](CORE_TRANSACTION_CONTRACT.md) defines the
@@ -19,7 +60,7 @@ software results retain their recorded revision and evidence boundaries.
 The human confirmed an actual reduced-amount mainnet transaction was signed
 on iPhone 12 mini Release 4 (`56aed4d`) and broadcast from Samsung SM-A536N
 Companion Release 103 (`1fdd63c8`). Full-amount preparation still failed before
-signing. Self-send is separately rejected by the current validator. No mining
+signing. Self-send was separately rejected by that revision's validator. No mining
 or chain-confirmation result was reported. Release 104 (`ef215009`) installs
 the terminal Done-to-Home correction; its physical retest is outstanding.
 Pairing and foreground returns without repeated authentication were separately
@@ -50,7 +91,7 @@ below retain their recorded revisions and narrower evidence boundaries.
 | Native companion ordinary request/response | Authoritative immutable review, original-PCZT verification, real proof/extraction and typed ordinary API implemented | Native substitution/binding tests and both ordinary two-app software lanes verifying fresh native signatures and final transactions. Camera frames and custody are test substitutes |
 | Native ordinary proposal and QR ownership | Dedicated proposer, atomic input transfer, original lifetime, cancellation/drain and application ownership implemented | Native SQLite/QR/signature/proof races; focused Flutter lifecycle/route-container teardown and exact checkpoint-retirement tests; both ordinary two-app software lanes |
 | Native ordinary submission and result ACK | Native intent/submission/reconcile/ACK plus application adoption/recovery implemented | Native fault/restart/ownership tests and both ordinary two-app software lanes with one submission each, native account history, empty outbox after ACK and retired transient owner. Named-chain submission and confirmation remain unverified |
-| Private companion full-source verification | Complete private source/history repository, direct commits and schema-2 paired revision/tree/fixture verifier implemented | Direct clean-checkout verification requires physical tracked-byte/mode hashes, full history, private origin/guard, regenerated public vectors, exact validation source/production graph and 567 bounded unit/integration tests plus two compile-failure docs. Separate Flutter/app lanes; cache reuse is recorded and not a clean release-build claim |
+| Private companion full-source verification | Complete private source/history repository, direct commits and schema-3 paired commit/tree/provenance verifier implemented | Direct clean-checkout verification requires physical tracked-byte/mode hashes, full history, private origin/guard, regenerated public vectors, exact validation source/production graph and exact native test acceptance. The historical 567-test ordinary inventory needs its shared-spend refresh; current source-only verification is not a native pass. Separate Flutter/app lanes; cache reuse is recorded and not a clean release-build claim |
 | Native ordinary durable checkpoint | Exact native publication and application lost-reply recovery implemented | Required native SQL/COMMIT/deadline/family/foreign-file cases and both ordinary two-app software lanes through checkpoint/submission/adoption/ACK. Full grouped-profile and physical acceptance remain required |
 | Ordinary app signing software E2E | Ordinary software vertical verified with synthetic custody | Both actual app lanes drive restoration, review, deliberate approval, fresh synthetic authentication, native signing, response QR and cleanup/handoff. Broader fault/profile/restart/rotation/private-companion acceptance remains incomplete |
 | Expanded two-app software E2E | Multiple-recipient and independent-batch verticals verified at their recorded revisions | Actual QR pixels, fresh native signatures, immutable-request and signed/proven checkpoint verification, one submission per transaction, native history adoption and complete ACK/cleanup. Synthetic custody, injected camera input, Debug artifacts and loopback RPC; physical and release acceptance remain unverified |

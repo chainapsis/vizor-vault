@@ -25,11 +25,12 @@ Ordinary single-transaction signing and basic wallet behavior are the primary de
 
 The revised [core transaction requirements](docs/CORE_TRANSACTION_CONTRACT.md)
 include existing-producer ZIP-317 MaxSpendable, self payments, multiple inputs,
-zero/multiple change, Orchard note splitting and Ironwood migration. The current
-narrow validator does not implement this unified contract. A human-confirmed
-reduced-amount mainnet signing/broadcast result is recorded in
-[product acceptance](docs/PRODUCT_ACCEPTANCE.md); it does not establish those
-missing flows or final MVP acceptance.
+zero/multiple change and Immediate Orchard-to-Ironwood migration. Shared-spend
+validation and app signing have their own software checkpoints in
+[product acceptance](docs/PRODUCT_ACCEPTANCE.md); the earlier one-input reference
+and human-confirmed reduced-amount mainnet transaction retain their narrower
+evidence. Private scheduled migration and its denomination split are deferred.
+Software checks do not establish final MVP or supported-device acceptance.
 
 The adopted Flutter interface centers Home on scanning, keeps exact payment/debit/fee and validated-pool details in review, and requires a continuous 1200ms ordinary approval hold or deliberate assistive-technology activation before fresh native authentication. Interrupted input and changed owners cancel pending intent. QR-first response presentation, quiet content fades and readable narrow/large-text layouts preserve the existing one-use and cleanup boundaries. Both ordinary two-app software lanes pass; final basic iOS presentation and protected-setup navigation have separate synthetic UI evidence. [Product acceptance](docs/PRODUCT_ACCEPTANCE.md) records the remaining physical and audit requirements.
 
@@ -38,17 +39,15 @@ The adopted Flutter interface centers Home on scanning, keeps exact payment/debi
 Physical Release builds explicitly select the network with
 `--dart-define=SEAL_SIGNER_NETWORK=mainnet` (or `testnet`). Dart and native
 bootstrap must agree before setup or unlock; an omitted Release selection
-fails packaging. Mainnet supports the ordinary account-zero profile, pairing
-and address verification. Expanded profiles retain their separate testnet
-acceptance. Existing vault entropy and protected storage are preserved across
-the network build change; native operations validate the original record
-before deriving the selected network in memory. See the
-[mobile network contract](docs/G2_MOBILE.md#build-selected-signing-network).
-This describes current implementation, not the revised custody requirement:
-automatic cross-network re-derivation must be replaced by explicit network
-binding and a bounded authenticated adoption for the observed installed record.
-Software mainnet PCZT/signature/finalization tests do not establish a physical
-camera exchange or a live-chain transaction.
+fails packaging. Protected custody is network-bound. A mismatched stored record
+does not silently become a signing key for the build's network. The observed
+iOS legacy record has a deliberate native-authenticated Mainnet adoption and
+interrupted-update reconciliation path that preserves its entropy; Android
+unbound legacy custody remains blocked. Shared-spend Mainnet/Testnet software
+evidence is recorded separately from historical ordinary-profile results. See
+the [mobile network contract](docs/G2_MOBILE.md#build-selected-signing-network).
+These checks do not establish a physical protected-store transition, camera
+exchange or live-chain confirmation.
 
 ## Start here
 
