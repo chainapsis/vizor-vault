@@ -54,7 +54,7 @@ VIZOR_SELECTORS = (
 )
 POC_CHECKS = [
     ["cargo", "test", "--locked", "--offline", "-p", "seal-protocol"],
-    ["cargo", "test", "--locked", "--offline", "-p", "seal-test-host"],
+    ["cargo", "test", "--locked", "--offline", "-p", "seal-test-host", "--", "--include-ignored"],
     ["cargo", "test", "--locked", "--offline", "-p", "seal-core"],
 ]
 DEFAULT_SELECTOR_SKIPS = {
@@ -67,6 +67,7 @@ DEFAULT_SELECTOR_SKIPS = {
         "wallet::sync::send::producer_vectors::native_lifecycle::valid_cached_parameters_do_not_open_public_sapling_quotes",
         "wallet::sync::send::producer_vectors::native_roundtrip::frozen::frozen_native_producer_originals_gain_only_proofs_and_finalize_captured_responses",
         "wallet::sync::send::producer_vectors::routed_app::serve_current_shared_spend_app_fixture",
+        "wallet::sync::send::producer_vectors::paired_platform::serve_connect_created_ordinary_platform_fixture",
     ),
 }
 VIZOR_CHECKS = [
@@ -159,7 +160,7 @@ def expected_test_key(arguments: list[str]) -> str:
     command = tuple(arguments)
     for package_command in POC_CHECKS:
         if command == tuple(package_command):
-            return "poc:" + package_command[-1]
+            return "poc:" + package_command[package_command.index("-p") + 1]
     for candidate in VIZOR_CHECKS:
         if command != tuple(candidate):
             continue
@@ -217,8 +218,20 @@ def regular_file_digest(path: Path, label: str) -> tuple[int, str]:
     return path.stat().st_size, SOURCE["sha256"](path)
 
 
+def poc_parameter_directory(arguments: argparse.Namespace) -> Path:
+    spend = arguments.sapling_spend_params.absolute()
+    output = arguments.sapling_output_params.absolute()
+    if (spend.name != "sapling-spend.params" or output.name != "sapling-output.params"
+            or spend.parent != output.parent):
+        raise VerificationError(
+            "PoC proof tests require the two pinned Sapling files under their canonical names in one directory"
+        )
+    return spend.parent
+
+
 def verify_resources(arguments: argparse.Namespace, manifest: dict) -> dict:
-    receipt = {"parameters": {}, "frozen_native_producer": {}}
+    receipt = {"parameters": {}, "frozen_native_producer": {},
+               "poc_parameter_directory": str(poc_parameter_directory(arguments))}
     for attribute, (expected_size, hash_field) in PARAMETER_CONTRACT.items():
         size, digest = regular_file_digest(getattr(arguments, attribute).absolute(), attribute)
         if size != expected_size or digest != manifest[hash_field]:
@@ -256,6 +269,9 @@ def fresh_resource_destination(output: Path, name: str) -> Path:
 
 def resource_environment(command: list[str], base: dict, arguments: argparse.Namespace, output: Path) -> dict:
     environment = dict(base)
+    if command in POC_CHECKS and "seal-test-host" in command:
+        environment["SEAL_SAPLING_PARAMS_DIR"] = str(poc_parameter_directory(arguments))
+        return environment
     target = command[command.index("--lib") + 1] if "--lib" in command else None
     test_name = next((name for names in RESOURCE_TESTS.values() for name in names if name == target), None)
     if test_name is None:

@@ -35,7 +35,7 @@ class VerifierTest(unittest.TestCase):
         self.output = Path(tempfile.mkdtemp(prefix="vizor-verifier-test-", dir=ROOT / "artifacts"))
         self.output.rmdir()
         self.git = FIXTURES["git"]
-        self.arguments = argparse.Namespace(manifest=self.fixture.manifest, source=self.source, output=self.output, reuse_cache=False, sapling_spend_params=Path("unused-spend"), sapling_output_params=Path("unused-output"), frozen_native_producer_dir=Path("unused-corpus"), native_response_report=Path("unused-report"))
+        self.arguments = argparse.Namespace(manifest=self.fixture.manifest, source=self.source, output=self.output, reuse_cache=False, sapling_spend_params=Path("unused/sapling-spend.params"), sapling_output_params=Path("unused/sapling-output.params"), frozen_native_producer_dir=Path("unused-corpus"), native_response_report=Path("unused-report"))
         self.calls = []
 
     def tearDown(self):
@@ -389,8 +389,8 @@ class VerifierTest(unittest.TestCase):
     def test_resources_require_exact_parameter_and_corpus_hashes(self):
         root = Path(tempfile.mkdtemp(prefix="vizor-resource-test-", dir=ROOT / "artifacts"))
         self.addCleanup(shutil.rmtree, root)
-        spend = root / "spend.params"; spend.write_bytes(b"spend")
-        output = root / "output.params"; output.write_bytes(b"output")
+        spend = root / "sapling-spend.params"; spend.write_bytes(b"spend")
+        output = root / "sapling-output.params"; output.write_bytes(b"output")
         corpus = root / "corpus"; corpus.mkdir()
         index = corpus / "INDEX.json"; index.write_text("{}")
         report = root / "report.json"; report.write_text('{"status":"pass"}')
@@ -409,6 +409,21 @@ class VerifierTest(unittest.TestCase):
             spend.write_bytes(b"wrong")
             with self.assertRaises(REJECTED):
                 RUNNER["verify_resources"](arguments, manifest)
+
+    def test_poc_host_executes_opt_in_proof_cases_with_the_verified_parameter_directory(self):
+        command = next(command for command in RUNNER["POC_CHECKS"] if "seal-test-host" in command)
+        self.assertEqual(command[-2:], ["--", "--include-ignored"])
+        self.assertEqual(RUNNER["expected_test_key"](command), "poc:seal-test-host")
+        base = {"KEEP": "unchanged", "SEAL_SAPLING_PARAMS_DIR": "unverified"}
+        selected = RUNNER["resource_environment"](command, base, self.arguments, self.output)
+        self.assertEqual(selected["KEEP"], "unchanged")
+        self.assertEqual(selected["SEAL_SAPLING_PARAMS_DIR"], str(Path("unused").absolute()))
+        self.assertEqual(base["SEAL_SAPLING_PARAMS_DIR"], "unverified")
+        for spend, output in [(Path("renamed.params"), self.arguments.sapling_output_params),
+                              (self.arguments.sapling_spend_params, Path("other/sapling-output.params"))]:
+            arguments = argparse.Namespace(sapling_spend_params=spend, sapling_output_params=output)
+            with self.subTest(spend=spend, output=output), self.assertRaises(REJECTED):
+                RUNNER["resource_environment"](command, base, arguments, self.output)
 
     def test_resource_output_paths_remain_fresh_for_rust_exclusive_creation(self):
         output = Path(tempfile.mkdtemp(prefix="vizor-resource-output-", dir=ROOT / "artifacts"))
@@ -458,7 +473,8 @@ class VerifierTest(unittest.TestCase):
             with self.assertRaises(REJECTED):
                 validate(command, output + "\ntest unknown::manual_case ... ignored")
         routed = "wallet::sync::send::producer_vectors::routed_app::serve_current_shared_spend_app_fixture"
-        self.assertEqual(observed_skips, dedicated | {routed})
+        paired = "wallet::sync::send::producer_vectors::paired_platform::serve_connect_created_ordinary_platform_fixture"
+        self.assertEqual(observed_skips, dedicated | {routed, paired})
         for required in dedicated:
             exact = [command for command in RUNNER["VIZOR_CHECKS"]
                      if required in command and "--exact" in command]

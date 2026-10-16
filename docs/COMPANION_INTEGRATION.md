@@ -24,14 +24,18 @@ The strict schema-3 `pairing.toml` pins the private repository and branch, exact
 
 The verifier runs directly against the clean, committed private companion checkout. It never applies patches, changes its refs or source, or reads/writes the original public checkout. Before and after testing it verifies the exact commit/tree, preserved source-history ancestry, sole private fetch/push URL, development branch, owned Git objects and installed guard. Dirty source, unexpected remotes, shared objects, symlinks or guard tampering fail. A separate remote-free assembly pins the canonical PoC; only this independent PoC source is copied for testing.
 
-The current native gate freezes **802 normal executions plus six explicit
+The current native gate freezes **854 normal executions plus six explicit
 resource-backed executions**, with two additional one-use compile-failure doc
 tests. The exact fully qualified catalog covers canonical protocol/core/host,
 Companion ordinary/shared-spend owners and Immediate producers, adjacent
 Keystone/key/voting/Gift Card/sync/PCZT/send/outbox/mined-recovery behavior, and
-both vendored SDK packages. It passes at Companion `c29f57b691aa` and canonical
-SDK `8e95acbd`. The six explicit resource commands execute with canonical public
-Sapling files; the frozen producer roundtrip additionally consumes an independently
+both vendored SDK packages. It passes at Companion `6ca70af945ad` and canonical
+SDK `e6a8719d`. The canonical host command includes six normally ignored proof/parameter
+cases within its 96 required executions. The six separate Companion resource
+commands execute with canonical public Sapling files; one also repeats a normal
+producer case, so execution counts are not unique test counts. The frozen catalog
+is for Unix hosts and excludes only the two externally coordinated fixture
+servers plus the separately executed ignored resource cases; the frozen producer roundtrip additionally consumes an independently
 accepted native app response. Default selectors exclude only the named resource
 cases executed separately and the manual app-fixture service. Unknown exclusions,
 missing/extra/duplicate cases, failures and skips cannot pass. Both public account
@@ -93,6 +97,28 @@ artifacts and loopback RPC. They do not establish expanded process restart,
 sensor acquisition, real OS authentication, runtime network isolation,
 named-chain confirmation, release or physical acceptance.
 
+## Response receipt and proof lifetime
+
+A complete canonical response returns `received` with zero remaining fragment
+counters. This confirms response reassembly; it does not assert valid signatures,
+proof completion or submission. One native worker retains the original request,
+input reservation and immutable review while independently verifying signatures
+and generating proofs. Exchange expiry cannot discard already admitted work.
+Close, revocation, failure and panic preserve exact-owner drain before release.
+The UI retires its scanner and may tell the signer to hide its response as soon
+as receipt is observed; no user acknowledgement gates native proof or submission.
+Successful verification starts a separate fixed 120-second checkpoint window.
+Retries do not refresh either phase, and committed durable work does not expire
+with its former transient owner. App navigation/disposal must retain the accepted
+lifecycle lease through checkpoint, submission, result adoption and ACK.
+
+A paired view-context record alone grants no new route. The ordinary native
+owner admits context-bound Sapling outputs only with the required account
+capability, verified canonical public parameters and the matching immutable
+request/context. Sapling spends remain refused. Public Sapling-recipient and
+funding composer gates remain closed; internal producer proof coverage does not
+establish an exposed user flow or physical acceptance.
+
 ## Durable ordinary checkpoint
 
 Only the native ordinary operation UUID enters checkpoint admission. The native
@@ -106,7 +132,7 @@ existing-only SQLite open, again before WAL/configuration, and at final native
 admission. One transaction inserts the signed operation and transfers the input
 reservation from session to durable signed ownership. SQL insertion, ownership
 transfer and COMMIT failures roll back together and retain the same verified
-material for retry within its original monotonic deadline. Expiry, clock
+material for retry within its fixed post-proof checkpoint deadline. Expiry, clock
 rollback, revocation or shutdown at final admission prevents commit.
 
 The shared signed-operation table distinguishes fixed Ledger and Offline signer

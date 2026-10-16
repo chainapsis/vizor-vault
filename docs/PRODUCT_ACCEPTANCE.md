@@ -7,8 +7,8 @@ This specification defines observable acceptance requirements for the Android/iO
 ### Exact shared-spend integration checkpoint, 2026-10-16
 
 The complete source-pinned native lane passes at PRIVATE Companion
-`c29f57b691aaca2173d301d2caa98beece49334b` and canonical SDK
-`8e95acbdaf835e11a5b83bd5572972f2f2769be1`: **802 normal executions, six
+`6ca70af945ad3cf3d2b3e181109bea7a73d53528` and canonical SDK
+`e6a8719d7ff8e59254a49f4e22875c469659cbe7`: **854 normal executions, six
 explicit resource-backed executions and two compile-failure docs**. Source,
 tracked bytes, validation graph, toolchain, canonical vectors and cache identity
 are preserved. Real proof/finalization cases use the pinned full public Sapling
@@ -17,6 +17,12 @@ independently captured synthetic Android responses. This is bounded native
 integration acceptance, with cache reuse recorded; it is not a clean release
 rebuild, current paired-platform app test, physical custody/camera acceptance or
 named-chain confirmation.
+
+The native response receipt now precedes detached signature verification and
+proving. Exchange expiry, proof ownership, fixed post-proof checkpoint lifetime,
+route teardown, durable recovery and final ACK remain separate invariants.
+The exact current paired-platform application path still requires its own pass;
+none of the native or generic transport checks substitutes for it.
 
 At Companion `55b017e6e6c4fa79bab724cff1edde4111286eeb`, independent host app
 execution passes ten cases on both networks. Six ordinary/self/Max cases use the
@@ -67,7 +73,7 @@ Source pairing now uses manifest schema 3: exact Companion commit/tree,
 canonical PoC commit/tree and generated validation-snapshot provenance. The
 994-file snapshot and production validation graph at the pinned revisions pass
 independent source checks. The refreshed exact native lane passes at Companion
-`c29f57b691aa` and canonical SDK `8e95acbd`: 802 normal executions, six explicit resource-backed executions
+`6ca70af945ad` and canonical SDK `e6a8719d`: 854 normal executions, six explicit resource-backed executions
 and two one-use compile-failure docs. Current paired-app lifecycle acceptance
 remains separate and open. Physical camera/key-access authentication, custody/update/recovery/distribution,
 named-chain confirmation and final assembled security/privacy closure remain
@@ -119,7 +125,7 @@ below retain their recorded revisions and narrower evidence boundaries.
 | Native companion ordinary request/response | Authoritative immutable review, original-PCZT verification, real proof/extraction and typed ordinary API implemented | Native substitution/binding tests and both ordinary two-app software lanes verifying fresh native signatures and final transactions. Camera frames and custody are test substitutes |
 | Native ordinary proposal and QR ownership | Dedicated proposer, atomic input transfer, original lifetime, cancellation/drain and application ownership implemented | Native SQLite/QR/signature/proof races; focused Flutter lifecycle/route-container teardown and exact checkpoint-retirement tests; both ordinary two-app software lanes |
 | Native ordinary submission and result ACK | Native intent/submission/reconcile/ACK plus application adoption/recovery implemented | Native fault/restart/ownership tests and both ordinary two-app software lanes with one submission each, native account history, empty outbox after ACK and retired transient owner. Named-chain submission and confirmation remain unverified |
-| Private companion full-source verification | Complete private source/history repository, direct commits and schema-3 paired commit/tree/provenance verifier implemented | Direct clean-checkout verification requires physical tracked-byte/mode hashes, full history, private origin/guard, regenerated public vectors, exact validation source/production graph and exact native test acceptance. The pinned c29f57b691aa/8e95acbd shared-spend lane passes 802 normal plus six resource-backed executions and two compile-failure docs. Source-only verification remains distinct; later app sources do not inherit paired-platform acceptance. Separate Flutter/app lanes; cache reuse is recorded and not a clean release-build claim |
+| Private companion full-source verification | Complete private source/history repository, direct commits and schema-3 paired commit/tree/provenance verifier implemented | Direct clean-checkout verification requires physical tracked-byte/mode hashes, full history, private origin/guard, regenerated public vectors, exact validation source/production graph and exact native test acceptance. The pinned 6ca70af945ad/e6a8719d shared-spend lane passes 854 normal plus six resource-backed executions and two compile-failure docs. Source-only verification remains distinct; later app sources do not inherit paired-platform acceptance. Separate Flutter/app lanes; cache reuse is recorded and not a clean release-build claim |
 | Native ordinary durable checkpoint | Exact native publication and application lost-reply recovery implemented | Required native SQL/COMMIT/deadline/family/foreign-file cases and both ordinary two-app software lanes through checkpoint/submission/adoption/ACK. Full grouped-profile and physical acceptance remain required |
 | Ordinary app signing software E2E | Ordinary software vertical verified with synthetic custody | Both actual app lanes drive restoration, review, deliberate approval, fresh synthetic authentication, native signing, response QR and cleanup/handoff. Broader fault/profile/restart/rotation/private-companion acceptance remains incomplete |
 | Expanded two-app software E2E | Multiple-recipient and independent-batch verticals verified at their recorded revisions | Actual QR pixels, fresh native signatures, immutable-request and signed/proven checkpoint verification, one submission per transaction, native history adoption and complete ACK/cleanup. Synthetic custody, injected camera input, Debug artifacts and loopback RPC; physical and release acceptance remain unverified |
