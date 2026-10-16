@@ -17,9 +17,9 @@ Ordinary single-transaction signing and basic wallet tasks are primary. [CORE_TR
 
 ## Presentation
 
-The shipped presentation follows the Haze design system in [DESIGN.md](../DESIGN.md): locally bundled Newsreader for the Welcome headline and threshold status headlines, Geist for interface text and Geist Mono for addresses and identifiers, the Vizor Vault lockup, the crimson seal for signing, and the Welcome ink scene limited to threshold screens and Home's horizon band. The clickable wireframe predates that system; its Vizor colors, Young Serif covers and signet-ring motif are historical references only.
+The shipped presentation follows the Haze design system in [DESIGN.md](../DESIGN.md): locally bundled Newsreader for the Welcome headline and threshold status headlines, Geist for interface text and Geist Mono for addresses and identifiers, the Vizor Vault lockup, the crimson seal for signing, and the Welcome ink scene limited to threshold screens and Home's horizon band. The clickable wireframe predates that system; its Vizor colors, Young Serif covers and signet-ring motif are historical references only. Its route and state map below records that prototype. Current action names, approval controls and request flow follow DESIGN.md; current transaction admission follows CORE_TRANSACTION_CONTRACT.md.
 
-Home has one focal action: scan a signing request. Account export and address verification are secondary rows. Payment review leads with the amount and recipient, then groups fees, total debit and change. TEX uses a connected funding-to-payment rail so the temporary wallet address and the final recipient are distinct. Step details remain available before approval.
+First-run Home leads with **Connect a wallet app**; the connected signing flow keeps **Scan request**. Account export and address verification remain deliberate tasks. Payment review follows Vizor's amount, recipient, message and fee rows, with verified signer-only facts separated as DESIGN.md specifies. TEX's historical connected funding-to-payment rail remains a separate lower-priority study.
 
 Reviewer controls, capability labels and simulated native events sit outside the phone surface. The prototype opens on Home for design review; this bypass is not an onboarding or custody policy. At large text sizes, content and actions reflow and scroll instead of shrinking the type.
 
@@ -35,24 +35,24 @@ Reviewer controls, capability labels and simulated native events sit outside the
 | App lock | Native access protection and lifecycle concealment | MVP default uses fresh native protection per key access, without a separate custom PIN. The wireframe unlock cover is not an implemented reusable authorization | LCK-01 |
 | Home, Security | Account summary, operating status, recovery entry | Locked/empty storage shells, account-reveal entry and deliberate phrase-viewing warning implemented. Native viewing connected on both platforms | HOME-01, SEC-01 |
 | Account export | UFVK reveal warning and account QR | Connected protected native export and bounded Flutter QR; Android synthetic-custody app lane and independent pixel decoding. Private companion iOS native import and locked restart verified with public synthetic input; physical camera acceptance pending | ACC-01, ACC-02 |
-| Birthday handoff | Start height for Vizor scanning | Unresolved (D3) | ACC-02 |
+| Birthday handoff | Start height for Vizor scanning | Vizor owns date/height selection during import. Vault's local creation/restoration guidance is not a chain-height attestation | ACC-02 |
 | Receive check | Local ownership of a scanned address | Keyless native scan, stopped-camera/fresh protected verification and full-address result connected on both platforms; external, internal/change and not-owned are distinct. Synthetic-custody app evidence; physical camera/authentication pending | RCV-01 |
 | Camera and scan | Permission, bounded multi-part scan, scan errors | Implemented (software; no physical acceptance) | SCN-01, SCN-02 |
 | Ordinary review | Immutable review, memo inspection, discard | Native-derived ordinary review connected to Flutter with complete values, safe memo text/bytes and exact discard; synthetic-custody app lanes on both platforms | REV-01, REV-03 |
 | Fee detail | Recomputed per-transaction fee | Native ordinary review recomputes value balance; Flutter displays exact amount, fee, debit and owned change. This does not establish a live market quote or current chain validity | REV-02 |
-| Multiple recipients | One transaction with several full recipient disclosures | Separate bounded core and independent-host pipeline covers 2..4 recipients, including original-PCZT signatures, real proofs and final effects. Mobile/native and companion application admission remain closed | MUL-01 |
-| Independent payment batch | Ordered review, per-item details and memo, aggregate fees, one proposed approval | Unresolved (no batch envelope or mobile signing) | BAT-01, BAT-02, BAT-03, BAT-04, BAT-05 |
+| Multiple recipients | One transaction with several full recipient disclosures | Shared single-transaction contract; the historical bounded profile retains separate native/app evidence. Admission and acceptance remain specific to the paired capabilities and release | MUL-01 |
+| Independent payment batch | Ordered review, per-item details and memo, aggregate fees, one proposed approval | Separate legacy software evidence and acceptance; a shared single-transaction capability does not advertise independent batches | BAT-01, BAT-02, BAT-03, BAT-04, BAT-05 |
 | TEX review | Linked overview and per-step detail | Unresolved (no transparent/TEX support) | TEX-01, TEX-02 |
 | TEX approval | Batch versus per-round approval | Unresolved (D1) | TEX-03 |
-| Approve a request | Approval, OS key unlock, native signing | Ordinary approval requires a continuous 1200ms hold, or deliberate assistive-technology activation, bound to the immutable review. Fresh native protected retrieval/signing follows; actual Android/iOS app lanes use synthetic authentication. OS enforcement remains unverified | SGN-01, SGN-02 |
+| Approve a request | Approval, OS key unlock, native signing | Slide to sign, or deliberate assistive-technology activation, is bound to the immutable review. Fresh native protected retrieval/signing follows; actual Android/iOS app lanes use synthetic authentication. OS enforcement remains unverified | SGN-01, SGN-02 |
 | Response | Response QR and signed handoff | Transient Flutter QR and acknowledged handoff connected; actual app screenshots independently decode to fresh native signatures/effects on both platforms | SGN-03, SGN-04 |
 | Rejections | Session, account, network, pool, plan, parse, post-unlock check | Partly implemented (synthetic parse/policy only) | ERR-01 |
 | Authorization ended | Denied, cancelled, background, timeout, lockout | Proposed | ERR-02 |
 | Settings | Fixed network/account, update guide, lock | Flutter settings and maintenance guidance connected; platform distribution and update acceptance unresolved (D9) | SET-01, SET-02 |
 | Erase, retire | Confirmed removal of app custody | Native final warning/acknowledgement and one-use deletion on both platforms; exact receipt plus fresh empty observation clears Flutter state. Both app lanes use synthetic custody; physical deletion remains unverified | SET-03 |
-| Out of scope | Mainnet, more accounts, Sapling/transparent spends, blind/hash signing, balance/history, any network, share or clipboard export | Unsupported | None |
+| Out of scope | More accounts, Sapling/transparent spending, blind/hash signing, balance/history, radio/network product transport, share or clipboard export | Unsupported | None |
 
-The current reference core accepts one bounded Ironwood-only testnet transaction profile (PCZT encoding v2, Ironwood note version 3, transaction V6 / NU6.3). Its QR session has a single 120-second deadline starting at scan begin and covering both accumulation and review. Orchard payment and viewing-key examples in these wireframes illustrate a possible future product profile; they do not expand the accepted core profile. Pool labels and authorization types must ultimately come from the parsed PCZT. The proposed five-minute inactivity timer is not current behavior. TEX and transparent authorization require a separate accepted protocol and implementation.
+The historical reference profile accepts one bounded Ironwood-only testnet transaction (PCZT encoding v2, Ironwood note version 3, transaction V6 / NU6.3) with its original 120-second session. The current shared single-transaction path instead uses the build-selected mainnet or testnet contract, verified Orchard/Ironwood producer shapes and separate native phases. Its compiled scan, review, authentication/signing and response caps are 120, 300, 120 and 120 seconds respectively. These are monotonic phase limits, not inactivity timers renewed by interaction. Pool labels and authorization types come from the parsed PCZT. A cycle-derived scan budget and physical QR usability remain separate acceptance work; TEX and transparent spending require their own accepted implementation.
 
 ## Information architecture
 
@@ -121,7 +121,7 @@ The current Flutter presentation follows the Haze system in [DESIGN.md](../DESIG
 - Checklists and confirmations validate on submit, focus the first open item and keep the action enabled.
 - Addresses appear in full in monospace, grouped in fours, never truncated. Amounts are exact integer zatoshis rendered as ZEC; fee detail also shows zatoshis.
 - Memos are escaped and bidi-isolated. Direction and control characters render as visible code-point labels. A non-text memo shows all 512 bytes as hex.
-- The transaction expiry height is shown as a number with a note that the signer can't see chain height. The implemented local scan/review/authorization timeout is 120 seconds from the original native request opening; the wireframe's 5-minute value remains a design placeholder.
+- The transaction expiry height is shown as a number with a note that the signer can't see chain height. Shared single-transaction scan, review, authentication/signing and response have separate native phase limits; the UI cannot renew them. Historical profiles retain their own original session deadline.
 - Text scaling to 200% wraps content; actions stay in normal flow and nothing uses a fixed height.
 - Erase and retire use a distinct outline treatment, name the consequence and require confirmation that the paper backup exists.
 - A public metadata check cannot clear a fault confirmed during protected retrieval. Native custody missing/corrupt and cleanup uncertainty block private routes while permitting public guidance after the cleanup attempt settles. Guidance preserves its fault context and distinguishes a broken device from possibly exposed words; it does not retrieve keys or erase storage.
@@ -230,17 +230,17 @@ The current single-request schema, singular external-output review, mobile owner
 
 - Account 0 remains the current account scope. Historical testnet/Ironwood-only reference results retain their own evidence; mainnet and the existing Orchard/Ironwood producer shapes are now core requirements under CORE_TRANSACTION_CONTRACT.md. Render self payments, every internal output and pool movement distinctly. No-change review must not claim knowledge of the online wallet's entire balance. These requirements await unified implementation and acceptance.
 - Fixture fees, heights, addresses and txids are synthetic and are not a fee oracle.
-- The wireframe's 5-minute review value is a placeholder. Native requests and protected account reveal expire after 120 seconds; native recovery drafts after 300 seconds. The native recovery profile uses 24 English BIP39 words with no passphrase; dedicated create/restore/confirmation and protected phrase-viewing screens are connected. Phrase viewing has a separate 120-second original deadline including authentication; page changes never renew it.
+- The shared single-transaction path has a 300-second native review phase, separate from its 120-second scan, authentication/signing and response phases. Protected account reveal expires after 120 seconds and native recovery drafts after 300 seconds. The native recovery profile uses 24 English BIP39 words with no passphrase; dedicated create/restore/confirmation and protected phrase-viewing screens are connected. Phrase viewing has a separate 120-second original deadline including authentication; page changes never renew it.
 
 ## Open decisions
 
 - D1: Production batch authorization and response protocol, including independent batches versus linked TEX plans.
 - D2: Production detail-open gates; the walkthrough requires every independent item and both TEX steps to be opened.
-- D3: Birthday handoff (Vizor entry or signer creation-date hint).
+- D3: Vizor owns birthday entry; local creation/restoration guidance on the signer does not replace the original account-history date.
 - D4: Whether TEE-only Android is a supported profile.
 - D5: MVP default resolved to per-access native protection and lifecycle concealment, with no separate custom app PIN or reusable app-unlock credential. Physical authentication and privacy acceptance remain pending. The wireframe unlock cover is reference material.
 - D6: Whether denial or cancel keeps the review session or requires a rescan.
 - D7: Native implementation default is 24 English BIP39 words, empty passphrase and three random distinct confirmation positions for create and restore. Native UI, accessibility, recovery usability and physical acceptance remain to be verified.
-- D8: Review and authentication timeout values.
+- D8: Shared native phase caps are implemented as described above; physical scan and review usability acceptance remains open.
 - D9: Android and iOS distribution and update lanes.
 - D10: Product name and mark.

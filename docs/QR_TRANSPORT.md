@@ -139,13 +139,14 @@ not require a wire-version change:
   key-access/signing lease only at deliberate signing authentication, and keep
   transaction expiry height separate from all monotonic UI deadlines.
 
-`resource_policy.rs` provides the pure shape and phase calculations. It is kept
-as a separate module until the shared protocol owner registers it in
-`seal-protocol`; that integration must preserve the protocol owner's concurrent
-schema work. The count limits for signatures, actions, recipients and batch
-items are transaction-policy decisions and are not justified by these transport
-measurements. Independent batch admission needs per-item and aggregate budgets
-and remains lower priority than the ordinary/Core path.
+`seal-protocol` exports the pure shape and phase calculations from
+`resource_policy.rs`. Exporting those calculations does not integrate a measured
+transport profile into the mobile owner: the shared mobile path still uses
+compiled phase limits rather than a cycle-derived scan window. The count limits
+for signatures, actions, recipients and batch items are transaction-policy
+decisions and are not justified by these transport measurements. Independent
+batch admission needs per-item and aggregate budgets and remains lower priority
+than the ordinary/Core path.
 
 ## Platform adapters and privacy
 
