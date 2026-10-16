@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Frozen Unix native catalog for Companion 74d1ae0d and canonical PoC e6a8719.
+"""Frozen Unix native catalog for Companion 8f540e20 and canonical PoC e6a8719.
 
 Immutable inventories and independent source review precede these literals.
 Runtime verification must execute this exact set; a listing is not a pass.
 """
 
-INVENTORY_PROVENANCE = {'companion_revision': '74d1ae0dfae68841c69f30dcbb5c862ea073a7f2',
- 'inventory_sha256': '68886de77edd822466ae6f2422c4ce24f2057ecc39847233e35d599057a7b585',
- 'manifest_sha256': '4b84d4071ad8ca57eb51a623015474c0e295aa839123250c117d2c247daa4af8',
+INVENTORY_PROVENANCE = {'companion_revision': '8f540e201cd923f026fb27f238edbcd7dd34c217',
+ 'inventory_sha256': '3bf92e2fb14270554f57f7923cdf99b2b56c7a2aa8d7ee03c8a6646ee5073b96',
+ 'manifest_sha256': '3d79213942c71879153504c456b02182283b21311e0c4c3614c671d456ffd96b',
  'poc_lists': {'seal-core': 'c45262d87861158de85d18fc60bb45beed43d022b88fc537608642ada89cdc9c',
                'seal-protocol': '765d26bf3aabde3e1e40f3116a6f91172aa67f2beb8a7d28e687d35e452919a6',
                'seal-test-host': '9412d028566817750c027a7e246ad58aed15a44e01931a9c6e57b9f579c049cb'},
@@ -733,6 +733,7 @@ EXPECTED_TESTS = {'poc:seal-core': ['bounded::tests::allows_actions_length_at_al
                                                   'wallet::sync::send::producer_vectors::migration::production_preparation_graphs_measure_owned_zero_spends_and_deferred_stages',
                                                   'wallet::sync::send::producer_vectors::native_lifecycle::sapling_submission_restart_child',
                                                   'wallet::sync::send::producer_vectors::native_roundtrip::native_mainnet_and_testnet_bip39_requests_preserve_producer_and_proof_identity',
+                                                  'wallet::sync::send::producer_vectors::paired_platform::actual_core_producers_preserve_zero_authorizations_and_positive_funding',
                                                   'wallet::sync::send::producer_vectors::paired_platform::core_cases_reject_unknown_profiles_and_hidden_note_overrides',
                                                   'wallet::sync::send::producer_vectors::paired_platform::funds_every_core_case_into_the_actual_import_without_replacing_metadata',
                                                   'wallet::sync::send::producer_vectors::paired_platform::funds_fresh_connect_imports_without_replacing_metadata',
