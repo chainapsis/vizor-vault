@@ -157,8 +157,12 @@ internal class AndroidVaultCoordinator(
     private val sessions: VaultNativeSessions,
     private val owner: () -> AndroidVaultStorageGate.Owner,
     private val onCustodyAdmission: () -> Unit,
-    private val sharedSpendLeaseStatus: (ByteArray) -> Int = NativeBridge::spendStatus,
-    private val sharedSpendLeaseAbort: (ByteArray) -> Int = NativeBridge::spendAbort,
+    private val sharedSpendLeaseStatus: (SharedSpendProfile, ByteArray) -> Int = { profile, lease ->
+        DirectSharedSpendNative.status(profile, lease)
+    },
+    private val sharedSpendLeaseAbort: (SharedSpendProfile, ByteArray) -> Int = { profile, lease ->
+        DirectSharedSpendNative.abort(profile, lease)
+    },
 ) : SharedSpendProtectedAccess {
     private enum class Phase { PREPARING, AUTHENTICATING, RUNNING, RESPONDED, RENDERING, DISPLAY_READY, FINISHED }
     private sealed interface Intent {
@@ -168,8 +172,8 @@ internal class AndroidVaultCoordinator(
         data object ReviewScan : Intent
         data object MultipleRecipientReviewScan : Intent
         data object IndependentBatchReviewScan : Intent
-        class SharedSpendReview(val handle: ByteArray) : Intent
-        class SharedSpendSign(val lease: ByteArray) : Intent
+        class SharedSpendReview(val profile: SharedSpendProfile, val handle: ByteArray) : Intent
+        class SharedSpendSign(val profile: SharedSpendProfile, val lease: ByteArray) : Intent
         class Sign(val lease: ByteArray) : Intent
         class AddressVerify(val handle: ByteArray, val address: ByteArray) : Intent
         class PhraseReveal(val id: String, val handle: ByteArray, val conceal: (VaultFailureCode) -> Unit) : Intent
@@ -258,24 +262,34 @@ internal class AndroidVaultCoordinator(
         start(Intent.IndependentBatchReviewScan, completion)
     }
 
-    override fun review(handle: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit) {
+    override fun review(
+        profile: SharedSpendProfile,
+        handle: ByteArray,
+        deadline: Long,
+        completion: (Result<ByteArray>) -> Unit,
+    ) {
         scheduler.requireMain()
         if (handle.size != 32 || handle.all { it == 0.toByte() }) {
             completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))
             return
         }
-        start(Intent.SharedSpendReview(handle.copyOf()), { result ->
+        start(Intent.SharedSpendReview(profile, handle.copyOf()), { result ->
             completion(result.mapCatching { it ?: throw VaultFailure(VaultFailureCode.NATIVE) })
         }, deadline = deadline)
     }
 
-    override fun finish(lease: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit) {
+    override fun finish(
+        profile: SharedSpendProfile,
+        lease: ByteArray,
+        deadline: Long,
+        completion: (Result<ByteArray>) -> Unit,
+    ) {
         scheduler.requireMain()
         if (lease.size != 32 || lease.all { it == 0.toByte() }) {
             completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))
             return
         }
-        start(Intent.SharedSpendSign(lease.copyOf()), { result ->
+        start(Intent.SharedSpendSign(profile, lease.copyOf()), { result ->
             completion(result.mapCatching { it ?: throw VaultFailure(VaultFailureCode.NATIVE) })
         }, deadline = deadline)
     }
@@ -605,8 +619,14 @@ internal class AndroidVaultCoordinator(
                 val prepared = when (intent) {
                     is Intent.Create -> store.prepareCreation(intent.profile)
                     is Intent.Sign -> store.prepareSigning(intent.lease)
-                    is Intent.SharedSpendReview -> store.prepareSharedSpendReview(intent.handle)
-                    is Intent.SharedSpendSign -> store.prepareSharedSpendSigning(intent.lease)
+                    is Intent.SharedSpendReview -> when (intent.profile) {
+                        SharedSpendProfile.SHARED_SPEND -> store.prepareSharedSpendReview(intent.handle)
+                        SharedSpendProfile.LINKED_TEX_V1 -> store.prepareLinkedTexReview(intent.handle)
+                    }
+                    is Intent.SharedSpendSign -> when (intent.profile) {
+                        SharedSpendProfile.SHARED_SPEND -> store.prepareSharedSpendSigning(intent.lease)
+                        SharedSpendProfile.LINKED_TEX_V1 -> store.prepareLinkedTexSigning(intent.lease)
+                    }
                     Intent.AccountExport -> store.prepareAccountExport()
                     Intent.PairingContextExport -> store.preparePairingContextExport()
                     Intent.ReviewScan -> store.prepareReviewScan()
@@ -637,7 +657,7 @@ internal class AndroidVaultCoordinator(
         val leaseStatus = try {
             when (val intent = current.intent) {
                 is Intent.Sign -> sessions.status(intent.lease)
-                is Intent.SharedSpendSign -> sharedSpendLeaseStatus(intent.lease)
+                is Intent.SharedSpendSign -> sharedSpendLeaseStatus(intent.profile, intent.lease)
                 else -> null
             }
         }
@@ -834,7 +854,9 @@ internal class AndroidVaultCoordinator(
             return@transition true
         }
         if (intent is Intent.SharedSpendSign) {
-            return@transition runCatching { sharedSpendLeaseAbort(intent.lease) in setOf(0, 2, 5, 6) }.getOrDefault(false)
+            return@transition runCatching {
+                sharedSpendLeaseAbort(intent.profile, intent.lease) in setOf(0, 2, 5, 6)
+            }.getOrDefault(false)
         }
         // Expired means the native owner has already removed its state. Other
         // nonzero statuses are not proof of cleanup, including a consumed draft.
@@ -915,8 +937,14 @@ internal class AndroidVaultCoordinator(
     private fun reason(intent: Intent): String = when (intent) {
         is Intent.Create -> "Protect the confirmed recovery phrase."
         is Intent.Sign -> "Sign the reviewed transaction."
-        is Intent.SharedSpendReview -> "Authenticate to review this transaction."
-        is Intent.SharedSpendSign -> "Sign the reviewed transaction."
+        is Intent.SharedSpendReview -> when (intent.profile) {
+            SharedSpendProfile.SHARED_SPEND -> "Authenticate to review this transaction."
+            SharedSpendProfile.LINKED_TEX_V1 -> "Authenticate to review a linked TEX request."
+        }
+        is Intent.SharedSpendSign -> when (intent.profile) {
+            SharedSpendProfile.SHARED_SPEND -> "Sign the reviewed transaction."
+            SharedSpendProfile.LINKED_TEX_V1 -> "Sign the reviewed linked TEX request."
+        }
         Intent.AccountExport -> "Reveal this account's viewing key."
         Intent.PairingContextExport -> "Pair this account for offline signing."
         Intent.ReviewScan -> "Authenticate to review a request for this account."
