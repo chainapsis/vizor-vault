@@ -110,10 +110,11 @@ time; UI activity, duplicate frames and retries do not renew it. These phase
 limits differ from the historical ordinary entry point's original session
 deadline. A measured cycle-derived scan allowance remains separate work.
 
-Response acknowledgement and concealment finish on the Vault before Vizor's
-proof generation and submission. This handoff does not attest network broadcast
-or confirmation, and Vizor's preparation/proof/checkpoint lifetime is a separate
-online-owner contract.
+Once Vizor has completely received the signed response, the user acknowledges
+the scan on the Vault to conceal it. That acknowledgement must not depend on
+Vizor's proof generation, submission or confirmation, and is not an authenticated
+receipt. Vizor's preparation/proof/checkpoint lifetime is a separate online-owner
+contract.
 
 Vault records retain the authenticated version-1, 80-byte format. Creation
 and restoration encode the selected network. Normal protected operations
