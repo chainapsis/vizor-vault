@@ -1,0 +1,362 @@
+//! Protected review admission for general transparent operations.
+
+use super::*;
+use crate::spend_api::{SpendClaimSession, SpendPreflightRequest};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TransparentOperationReviewResponse<'a> {
+    ok: bool,
+    handle: String,
+    profile: &'static str,
+    review: &'a TransparentOperationReview,
+    operation_digest: String,
+    review_hash: String,
+}
+
+fn retire_claim(handle: [u8; HANDLE_BYTES]) {
+    let _ = native_api::with_owner(|owner| {
+        if matches!(&owner.state, SessionState::SpendReviewAuthenticating(value)
+            if value.handle == handle && value.profile == 3)
+        {
+            owner.state = SessionState::Idle;
+        }
+    });
+}
+
+fn protected_review(
+    handle: SealNativeToken,
+    payload: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
+    let (request, opened_at) = native_api::with_owner(|owner| {
+        let now = Instant::now();
+        owner.clear_expired(now);
+        let SessionState::SpendAwaitingReview(value) = &owner.state else {
+            return Err(SealNativeStatus::InvalidHandle);
+        };
+        if value.handle != handle.bytes {
+            return Err(SealNativeStatus::InvalidHandle);
+        }
+        if !matches!(
+            value.request,
+            SpendPreflightRequest::TransparentOperation(_)
+        ) {
+            return Err(SealNativeStatus::BindingMismatch);
+        }
+        let SessionState::SpendAwaitingReview(value) = std::mem::replace(
+            &mut owner.state,
+            SessionState::SpendReviewAuthenticating(SpendClaimSession {
+                handle: handle.bytes,
+                opened_at: now,
+                profile: 3,
+            }),
+        ) else {
+            unreachable!()
+        };
+        let SpendPreflightRequest::TransparentOperation(request) = value.request else {
+            unreachable!()
+        };
+        Ok((*request, now))
+    })??;
+    let validated = vault_api::selected_material(payload).and_then(|material| {
+        material
+            .into_transparent_operation_context()
+            .map_err(|_| SealNativeStatus::SigningFailed)
+            .and_then(|context| {
+                request
+                    .validate(&context)
+                    .map_err(|_| SealNativeStatus::SigningFailed)
+            })
+    });
+    let validated = match validated {
+        Ok(value) => value,
+        Err(status) => {
+            retire_claim(handle.bytes);
+            return Err(status);
+        }
+    };
+    native_api::with_owner(|owner| {
+        let now = Instant::now();
+        if owner.is_expired(now) {
+            owner.state = SessionState::Idle;
+            return Err(SealNativeStatus::Expired);
+        }
+        if !matches!(&owner.state, SessionState::SpendReviewAuthenticating(value)
+            if value.handle == handle.bytes && value.profile == 3)
+        {
+            return Err(SealNativeStatus::InvalidHandle);
+        }
+        let review = serialize_json(&TransparentOperationReviewResponse {
+            ok: true,
+            handle: hex::encode(handle.bytes),
+            profile: "transparent_operation_v1",
+            review: validated.review(),
+            operation_digest: hex::encode(validated.operation_digest().0),
+            review_hash: hex::encode(validated.review_hash().0),
+        })
+        .map_err(|_| SealNativeStatus::ResponseLimit)?;
+        if review.len() > 128 * 1024 {
+            owner.state = SessionState::Idle;
+            return Err(SealNativeStatus::ResponseLimit);
+        }
+        owner.state = SessionState::Reviewing(PendingSession {
+            handle: handle.bytes,
+            opened_at,
+            request: PendingRequest::TransparentOperation(Box::new(validated)),
+        });
+        Ok(Zeroizing::new(review))
+    })?
+}
+
+/// Consumes only a keyless general transparent-operation request after capture
+/// has stopped and fresh protected access has succeeded. Returns review JSON.
+///
+/// # Safety
+/// `payload` must be readable for `len` bytes and cleared by its native owner.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn seal_vault_transparent_operation_review(
+    handle: SealNativeToken,
+    payload: *const u8,
+    len: usize,
+) -> SealNativeFinishResult {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if payload.is_null() || len != seal_core::native_vault::PAYLOAD_BYTES {
+            return Err(SealNativeStatus::InvalidInput);
+        }
+        protected_review(handle, unsafe { std::slice::from_raw_parts(payload, len) })
+    }))
+    .unwrap_or_else(|_| {
+        retire_claim(handle.bytes);
+        Err(SealNativeStatus::Internal)
+    });
+    match result {
+        Ok(mut bytes) => SealNativeFinishResult {
+            status: SealNativeStatus::Ok,
+            response: into_buffer(std::mem::take(&mut *bytes)),
+        },
+        Err(status) => SealNativeFinishResult::failure(status),
+    }
+}
+
+#[cfg(all(test, feature = "testnet"))]
+mod tests {
+    use super::*;
+    use seal_core::{
+        native_vault::{VaultDraft, VaultMaterial, WORD_COUNT},
+        transparent_operation::TransparentOperationContext,
+    };
+    use seal_protocol::{
+        Message, NetworkId, OperationEdge, OperationTransaction, RequestId,
+        TransparentOperationRequest, encode_ur_fragments,
+    };
+    use serde_json::Value;
+
+    const FUNDING: &[u8] =
+        include_bytes!("../test-fixtures/linked-tex-native-vault/funding-base.pczt");
+    const PAYMENT: &[u8] =
+        include_bytes!("../test-fixtures/linked-tex-native-vault/payment-base.pczt");
+
+    fn material() -> VaultMaterial {
+        let mut words = [0; WORD_COUNT];
+        words[23] = 102;
+        let draft = VaultDraft::restore_for_network(&words, NetworkId::Testnet).unwrap();
+        let answers = Zeroizing::new(
+            draft
+                .confirmation_positions()
+                .map(|position| words[position as usize]),
+        );
+        draft.confirm(answers.as_slice()).unwrap()
+    }
+
+    fn request(material: &VaultMaterial) -> TransparentOperationRequest {
+        let account = crate::vault_api::paired_account_envelope(material).unwrap();
+        TransparentOperationRequest::new(
+            RequestId([0x51; 32]),
+            NetworkId::Testnet,
+            account.base_account.account_commitment,
+            account.operation_context_commitment().unwrap(),
+            vec![
+                OperationTransaction::new(
+                    RequestId([0x52; 32]),
+                    seal_test_host::transparent_operation::signer_view_bytes(FUNDING).unwrap(),
+                )
+                .unwrap(),
+                OperationTransaction::new(
+                    RequestId([0x53; 32]),
+                    seal_test_host::transparent_operation::signer_view_bytes(PAYMENT).unwrap(),
+                )
+                .unwrap(),
+            ],
+            Some(OperationEdge {
+                parent_output_index: 0,
+                child_input_index: 0,
+            }),
+            None,
+        )
+        .unwrap()
+    }
+
+    fn scan(request: &TransparentOperationRequest) -> SealNativeToken {
+        let begun = seal_spend_scan_begin();
+        assert_eq!(begun.status, SealNativeStatus::Ok);
+        let mut status = SealNativeStatus::Pending;
+        for fragment in encode_ur_fragments(&Message::TransparentOperationRequest(Box::new(
+            request.clone(),
+        )))
+        .unwrap()
+        {
+            // SAFETY: Each public transport fragment remains live for the call.
+            status = unsafe {
+                seal_spend_scan_frame(begun.handle, fragment.as_ptr(), fragment.len()).status
+            };
+        }
+        assert_eq!(status, SealNativeStatus::Ok);
+        assert_eq!(seal_request_profile(begun.handle), 3);
+        assert_eq!(seal_spend_phase(begun.handle).phase, 2);
+        assert_eq!(
+            seal_spend_camera_stopped(begun.handle),
+            SealNativeStatus::Ok
+        );
+        begun.handle
+    }
+
+    fn review(handle: SealNativeToken, payload: &[u8]) -> Result<Value, SealNativeStatus> {
+        // SAFETY: The synthetic protected payload remains live for the call.
+        let result = unsafe {
+            seal_vault_transparent_operation_review(handle, payload.as_ptr(), payload.len())
+        };
+        if result.status != SealNativeStatus::Ok {
+            assert!(result.response.data.is_null());
+            return Err(result.status);
+        }
+        let value = serde_json::from_slice(unsafe {
+            std::slice::from_raw_parts(result.response.data, result.response.len)
+        })
+        .unwrap();
+        unsafe { seal_mobile_free(result.response) };
+        Ok(value)
+    }
+
+    fn binding(value: &Value) -> SealNativeTransparentOperationBinding {
+        let field = |key: &str| -> [u8; 32] {
+            hex::decode(value[key].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap()
+        };
+        SealNativeTransparentOperationBinding {
+            handle: SealNativeToken {
+                bytes: field("handle"),
+            },
+            operation_digest: field("operationDigest"),
+            review_hash: field("reviewHash"),
+        }
+    }
+
+    fn reset() {
+        native_api::with_owner(|owner| owner.state = SessionState::Idle).unwrap();
+    }
+
+    #[test]
+    fn general_operation_owner_is_terminal_on_failure_and_replay() {
+        let _global = crate::global_c_abi_test_guard();
+        reset();
+        let material = material();
+        let payload = Zeroizing::new(material.protected_payload().unwrap().to_vec());
+        let request = request(&material);
+
+        let failed_review = scan(&request);
+        let mut invalid = payload.clone();
+        invalid[0] ^= 1;
+        assert!(review(failed_review, &invalid).is_err());
+        assert_eq!(seal_request_profile(failed_review), 0);
+        assert_eq!(
+            seal_native_cancel_handle(failed_review),
+            SealNativeStatus::InvalidHandle
+        );
+
+        let failed_binding = scan(&request);
+        let reviewed = review(failed_binding, &payload).unwrap();
+        let mut wrong = binding(&reviewed);
+        wrong.review_hash[0] ^= 1;
+        assert_eq!(
+            seal_native_begin_transparent_operation(wrong).status,
+            SealNativeStatus::BindingMismatch
+        );
+        assert_eq!(
+            seal_native_begin_transparent_operation(binding(&reviewed)).status,
+            SealNativeStatus::InvalidHandle
+        );
+
+        let handle = scan(&request);
+        let reviewed = review(handle, &payload).unwrap();
+        assert_eq!(reviewed["profile"], "transparent_operation_v1");
+        let approved = seal_native_begin_transparent_operation(binding(&reviewed));
+        assert_eq!(approved.status, SealNativeStatus::Ok);
+        assert_eq!(seal_request_profile(approved.lease), 3);
+        assert_eq!(
+            seal_native_begin_transparent_operation(binding(&reviewed)).status,
+            SealNativeStatus::Pending
+        );
+
+        // SAFETY: The second fresh synthetic protected read remains live.
+        let finished =
+            unsafe { seal_native_finish(approved.lease, payload.as_ptr(), payload.len()) };
+        assert_eq!(finished.status, SealNativeStatus::Ok);
+        let response = unsafe {
+            std::slice::from_raw_parts(finished.response.data, finished.response.len).to_vec()
+        };
+        let Message::TransparentOperationResponse(operation_response) =
+            Message::decode(&response).unwrap()
+        else {
+            panic!("complete transparent operation response")
+        };
+        assert_eq!(operation_response.transactions.len(), 2);
+        let account = crate::vault_api::paired_account_envelope(&material).unwrap();
+        let context = TransparentOperationContext::from_pairing(&account).unwrap();
+        seal_test_host::transparent_operation::verify_original_operation(
+            &context,
+            &request,
+            &operation_response,
+            &[FUNDING.to_vec(), PAYMENT.to_vec()],
+        )
+        .unwrap();
+        let repeated_finish =
+            unsafe { seal_native_finish(approved.lease, payload.as_ptr(), payload.len()) };
+        assert_eq!(repeated_finish.status, SealNativeStatus::InvalidLease);
+
+        let mut wrong_response = response.clone();
+        let final_byte = wrong_response.len() - 1;
+        wrong_response[final_byte] ^= 1;
+        let wrong_display = unsafe {
+            seal_native_render_response(
+                approved.lease,
+                wrong_response.as_ptr(),
+                wrong_response.len(),
+            )
+        };
+        assert_eq!(wrong_display.status, SealNativeStatus::BindingMismatch);
+        let display = unsafe {
+            seal_native_render_response(approved.lease, response.as_ptr(), response.len())
+        };
+        assert_eq!(display.status, SealNativeStatus::Ok);
+        let display_json: Value = serde_json::from_slice(unsafe {
+            std::slice::from_raw_parts(display.display.data, display.display.len)
+        })
+        .unwrap();
+        assert_eq!(display_json["profile"], "transparent_operation_v1");
+        assert_eq!(display_json["transactionCount"], 2);
+        assert!(display_json["frames"].as_array().unwrap().len() <= 24);
+        let replay = unsafe {
+            seal_native_render_response(approved.lease, response.as_ptr(), response.len())
+        };
+        assert_eq!(replay.status, SealNativeStatus::InvalidLease);
+        unsafe {
+            seal_mobile_free(display.display);
+            seal_mobile_free(finished.response);
+        }
+        assert_eq!(seal_native_abort(approved.lease, 1), SealNativeStatus::Ok);
+        assert_eq!(seal_request_profile(approved.lease), 0);
+        reset();
+    }
+}

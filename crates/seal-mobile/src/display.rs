@@ -9,6 +9,7 @@ use qrcode::{Color, EcLevel, QrCode};
 use seal_core::{
     AccountContext,
     spend_v2::{ReviewPoolV2, SignatureLocationV2},
+    transparent_operation::TransparentOperationContext,
 };
 use seal_protocol::{
     AccountCapabilities, LINKED_TEX_SIGHASH_ALL, Message, NetworkId, PROTOCOL_VERSION, PoolId,
@@ -22,9 +23,11 @@ const FRAGMENT_BYTES: usize = 256;
 const MAX_FRAMES: usize = 6;
 const SPEND_RESPONSE_FRAGMENT_BYTES: usize = 400;
 const MAX_SPEND_RESPONSE_FRAMES: usize = 12;
+const MAX_TRANSPARENT_OPERATION_RESPONSE_FRAMES: usize = 24;
 const MAX_SIDE: usize = 117;
 pub(super) const MAX_DISPLAY_BYTES: usize = 96 * 1024;
 pub(super) const MAX_SPEND_DISPLAY_BYTES: usize = 192 * 1024;
+pub(super) const MAX_TRANSPARENT_OPERATION_DISPLAY_BYTES: usize = 512 * 1024;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,8 +37,6 @@ struct AccountDisplay {
     protocol_version: u8,
     network: &'static str,
     account_index: u32,
-    account_commitment: String,
-    seed_fingerprint: String,
     frames: Vec<QrFrame>,
 }
 
@@ -99,6 +100,22 @@ struct LinkedTexResponseDisplay {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TransparentOperationResponseDisplay {
+    ok: bool,
+    kind: &'static str,
+    protocol_version: u8,
+    profile: &'static str,
+    operation_id: String,
+    account_commitment: String,
+    context_commitment: String,
+    operation_digest: String,
+    review_hash: String,
+    transaction_count: usize,
+    frames: Vec<QrFrame>,
+}
+
+#[derive(Serialize)]
 struct QrFrame {
     size: usize,
     modules: String,
@@ -141,10 +158,12 @@ pub(super) fn pairing_account_display(bytes: &[u8]) -> Result<Vec<u8>, StableErr
     };
     if envelope.review_context.is_none()
         || envelope.base_account.capabilities.0 & AccountCapabilities::SIGN_SHARED_SPEND_V2 == 0
+        || envelope.transparent_context.is_none()
     {
         return Err(StableError::InvalidAccount);
     }
     AccountContext::from_pairing_envelope(envelope).map_err(|_| StableError::InvalidAccount)?;
+    TransparentOperationContext::from_pairing(envelope).map_err(|_| StableError::InvalidAccount)?;
     account_message_display(&message, &envelope.base_account, bytes)
 }
 
@@ -174,8 +193,6 @@ fn account_message_display(
             NetworkId::Testnet => "testnet",
         },
         account_index: account.account_index,
-        account_commitment: hex::encode(account.account_commitment.0),
-        seed_fingerprint: hex::encode(account.seed_fingerprint.0),
         frames,
     };
     bounded_output(&display)
@@ -220,6 +237,16 @@ fn spend_response_qr_frames(message: &Message) -> Result<Vec<QrFrame>, StableErr
     )
 }
 
+fn transparent_operation_response_qr_frames(
+    message: &Message,
+) -> Result<Vec<QrFrame>, StableError> {
+    qr_frames_with(
+        message,
+        SPEND_RESPONSE_FRAGMENT_BYTES,
+        MAX_TRANSPARENT_OPERATION_RESPONSE_FRAMES,
+    )
+}
+
 fn qr_frames_with(
     message: &Message,
     fragment_bytes: usize,
@@ -261,6 +288,38 @@ pub(super) fn signing_response_display(
     authority: ResponseAuthority,
 ) -> Result<Vec<u8>, StableError> {
     let message = Message::decode(bytes).map_err(|_| StableError::InvalidInput)?;
+    if let (
+        NativeDisplayBinding::TransparentOperation(binding),
+        Message::TransparentOperationResponse(response),
+        SigningProfile::TransparentOperationV1,
+    ) = (binding, &message, authority.profile)
+    {
+        if response.operation_digest.0 != binding.operation_digest
+            || response.review_hash.as_bytes() != &binding.review_hash
+            || response.transactions.len() != authority.action_count as usize
+            || !(1..=2).contains(&response.transactions.len())
+            || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidInput)?).as_slice()
+                != bytes
+        {
+            return Err(StableError::InvalidInput);
+        }
+        return bounded_output_with_limit(
+            &TransparentOperationResponseDisplay {
+                ok: true,
+                kind: "transparentOperationResponse",
+                protocol_version: PROTOCOL_VERSION,
+                profile: "transparent_operation_v1",
+                operation_id: hex::encode(response.operation_id.0),
+                account_commitment: hex::encode(response.account_commitment.0),
+                context_commitment: hex::encode(response.context_commitment.0),
+                operation_digest: hex::encode(response.operation_digest.0),
+                review_hash: hex::encode(response.review_hash.0),
+                transaction_count: response.transactions.len(),
+                frames: transparent_operation_response_qr_frames(&message)?,
+            },
+            MAX_TRANSPARENT_OPERATION_DISPLAY_BYTES,
+        );
+    }
     if let (
         NativeDisplayBinding::LinkedTex(binding),
         Message::LinkedTexResponse(response),
@@ -342,7 +401,9 @@ pub(super) fn signing_response_display(
                 (3..=5).contains(&authority.action_count)
                     && response.signatures[0].action_index < authority.action_count
             }
-            SigningProfile::IndependentTransactionBatchV1 | SigningProfile::LinkedTexV1 => false,
+            SigningProfile::IndependentTransactionBatchV1
+            | SigningProfile::LinkedTexV1
+            | SigningProfile::TransparentOperationV1 => false,
         };
     if response.request_digest.as_bytes() != &binding.request_digest
         || response.review_hash.as_bytes() != &binding.review_hash
@@ -449,7 +510,15 @@ fn bounded_output_with_limit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native_api::{
+        MAX_RESPONSE_DISPLAY_INPUT, MAX_TRANSPARENT_OPERATION_RESPONSE_DISPLAY_INPUT,
+        SealNativeToken, SealNativeTransparentOperationBinding,
+    };
     use seal_core::native_vault::{VaultDraft, WORD_COUNT};
+    use seal_protocol::{
+        AccountCommitment, ActionSignature, OperationContextCommitment, OperationDigest,
+        RequestDigest, RequestId, ReviewHash, SigningResponse, TransparentOperationResponse,
+    };
 
     const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
 
@@ -599,5 +668,80 @@ mod tests {
         let mut trailing = ACCOUNT.to_vec();
         trailing.push(0);
         assert!(account_display(&hex::encode(trailing)).is_err());
+    }
+
+    #[test]
+    fn maximum_transparent_operation_response_fits_its_distinct_native_qr_budget() {
+        fn member(request: u8, first_action: u32) -> SigningResponse {
+            SigningResponse::new(
+                RequestId::new([request; 32]),
+                AccountCommitment::new([0x33; 32]),
+                RequestDigest::new([request + 10; 32]),
+                ReviewHash::new([request + 20; 32]),
+                (first_action..first_action + 32)
+                    .map(|action_index| ActionSignature {
+                        pool: PoolId::Transparent,
+                        action_index,
+                        signature: [action_index as u8; 64],
+                    })
+                    .collect(),
+            )
+            .unwrap()
+        }
+
+        let operation_digest = [0x55; 32];
+        let review_hash = [0x66; 32];
+        let message = Message::TransparentOperationResponse(Box::new(
+            TransparentOperationResponse::new(
+                RequestId::new([0x11; 32]),
+                AccountCommitment::new([0x33; 32]),
+                OperationContextCommitment([0x44; 32]),
+                OperationDigest(operation_digest),
+                ReviewHash::new(review_hash),
+                vec![member(0x21, 0), member(0x22, 32)],
+            )
+            .unwrap(),
+        ));
+        let encoded = message.encode().unwrap();
+        assert_eq!(encoded.len(), 4_918);
+        assert!(encoded.len() > MAX_RESPONSE_DISPLAY_INPUT);
+        assert!(encoded.len() <= MAX_TRANSPARENT_OPERATION_RESPONSE_DISPLAY_INPUT);
+
+        let rendered = signing_response_display(
+            &encoded,
+            &NativeDisplayBinding::TransparentOperation(SealNativeTransparentOperationBinding {
+                handle: SealNativeToken { bytes: [0x77; 32] },
+                operation_digest,
+                review_hash,
+            }),
+            ResponseAuthority {
+                profile: SigningProfile::TransparentOperationV1,
+                action_count: 2,
+                linked_funding_index: None,
+            },
+        )
+        .unwrap();
+        assert!(rendered.len() <= MAX_TRANSPARENT_OPERATION_DISPLAY_BYTES);
+        let display: serde_json::Value = serde_json::from_slice(&rendered).unwrap();
+        assert_eq!(display["kind"], "transparentOperationResponse");
+        assert_eq!(display["transactionCount"], 2);
+        let frames = display["frames"].as_array().unwrap();
+        assert_eq!(frames.len(), 13);
+        assert!(frames.len() <= MAX_TRANSPARENT_OPERATION_RESPONSE_FRAMES);
+        for frame in frames {
+            let side = frame["size"].as_u64().unwrap() as usize;
+            assert!(side <= MAX_SIDE);
+            assert_eq!(frame["modules"].as_str().unwrap().len(), side * side);
+        }
+
+        // Profile 3 receives a dedicated aggregate-response budget. The
+        // existing account and schema-2/legacy native limits remain fixed.
+        assert_eq!(FRAGMENT_BYTES, 256);
+        assert_eq!(MAX_FRAMES, 6);
+        assert_eq!(MAX_SPEND_RESPONSE_FRAMES, 12);
+        assert_eq!(MAX_TRANSPARENT_OPERATION_RESPONSE_FRAMES, 24);
+        assert_eq!(MAX_RESPONSE_DISPLAY_INPUT, 1_536);
+        assert_eq!(MAX_TRANSPARENT_OPERATION_RESPONSE_DISPLAY_INPUT, 8 * 1_024);
+        assert_eq!(MAX_SIDE, 117);
     }
 }

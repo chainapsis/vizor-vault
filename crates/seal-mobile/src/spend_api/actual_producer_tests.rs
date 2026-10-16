@@ -22,11 +22,26 @@ fn copied_buffer(buffer: SealMobileBuffer) -> Vec<u8> {
     bytes
 }
 
+fn assert_pairing_extends_frozen_schema2(exported: &[u8], frozen: &[u8]) {
+    let Message::AccountPairingEnvelopeV1(envelope) = Message::decode(exported).unwrap() else {
+        panic!("kind-9 pairing envelope")
+    };
+    assert!(envelope.transparent_context.is_some());
+    seal_core::transparent_operation::TransparentOperationContext::from_pairing(&envelope).unwrap();
+    let projected = envelope.with_transparent_context(None).unwrap();
+    assert_eq!(
+        Message::AccountPairingEnvelopeV1(Box::new(projected))
+            .encode()
+            .unwrap(),
+        frozen
+    );
+}
+
 fn assert_pairing_export(profile: NativeProducerProfile, payload: &[u8]) {
     let exported = unsafe { seal_vault_export_pairing_context(payload.as_ptr(), payload.len()) };
     assert_eq!(exported.status, SealNativeStatus::Ok);
     let bytes = copied_buffer(exported.response);
-    assert_eq!(bytes, profile.pairing_bytes());
+    assert_pairing_extends_frozen_schema2(&bytes, profile.pairing_bytes());
     let rendered = unsafe { seal_vault_render_pairing_context(bytes.as_ptr(), bytes.len()) };
     assert_eq!(rendered.status, SealNativeStatus::Ok);
     assert!(!copied_buffer(rendered.display).is_empty());
@@ -260,7 +275,7 @@ fn run_corpus_flow(case: NativeCorpusCase) {
     let exported = unsafe { seal_vault_export_pairing_context(payload.as_ptr(), payload.len()) };
     assert_eq!(exported.status, SealNativeStatus::Ok, "{}", case.label());
     let pairing = copied_buffer(exported.response);
-    assert_eq!(pairing, case.pairing_bytes(), "{}", case.label());
+    assert_pairing_extends_frozen_schema2(&pairing, case.pairing_bytes());
     let pairing_display =
         unsafe { seal_vault_render_pairing_context(pairing.as_ptr(), pairing.len()) };
     assert_eq!(

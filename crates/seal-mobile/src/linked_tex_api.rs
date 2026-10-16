@@ -26,11 +26,13 @@ fn profile(state: &SessionState, token: &[u8; HANDLE_BYTES], now: Instant) -> u3
         {
             match value.request {
                 SpendPreflightRequest::LinkedTex(_) => 2,
+                SpendPreflightRequest::TransparentOperation(_) => 3,
                 _ => 1,
             }
         }
         SessionState::SpendReviewAuthenticating(value) if value.handle == *token => value.profile,
         state if native_api::is_linked_tex_token(state, token) => 2,
+        state if native_api::is_transparent_operation_token(state, token) => 3,
         state
             if spend_api::is_spend_state(state)
                 && spend_api::phase_snapshot(state, token, now).is_some() =>

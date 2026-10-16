@@ -590,7 +590,7 @@ pub(super) fn compiled_account_export(
     Ok(export)
 }
 
-fn paired_account_envelope(
+pub(super) fn paired_account_envelope(
     material: &VaultMaterial,
 ) -> Result<AccountPairingEnvelopeV1, SealNativeStatus> {
     material
@@ -1128,6 +1128,74 @@ mod tests {
             assert_eq!(rejected.status, SealNativeStatus::InvalidInput);
             assert!(rejected.display.data.is_null());
         }
+    }
+
+    #[test]
+    fn one_pairing_qr_carries_the_policy_enabled_transparent_context() {
+        let _global = crate::global_c_abi_test_guard();
+        let payload = review_payload();
+        let original = *payload;
+        // SAFETY: Exact protected payload and returned pairing regions remain
+        // live for their calls; every owned result buffer is freed once.
+        let result = unsafe { seal_vault_export_pairing_context(payload.as_ptr(), payload.len()) };
+        assert_eq!(result.status, SealNativeStatus::Ok);
+        let wire = Zeroizing::new(
+            unsafe { std::slice::from_raw_parts(result.response.data, result.response.len) }
+                .to_vec(),
+        );
+        unsafe { seal_mobile_free(result.response) };
+        let message = Message::decode(wire.as_slice()).unwrap();
+        let Message::AccountPairingEnvelopeV1(account) = &message else {
+            panic!("account pairing envelope")
+        };
+        assert_eq!(account.base_account.network, SIGNER_NETWORK);
+        assert_eq!(account.base_account.account_index, 0);
+        assert!(account.review_context.is_some());
+        assert!(account.transparent_context.is_some());
+        assert_eq!(
+            account.base_account.capabilities.0,
+            AccountCapabilities::LEGACY_ORDINARY_MASK | AccountCapabilities::SIGN_SHARED_SPEND_V2
+        );
+        seal_core::transparent_operation::TransparentOperationContext::from_pairing(account)
+            .unwrap();
+        assert_eq!(message.encode().unwrap(), *wire);
+        assert_eq!(*payload, original);
+
+        let display = unsafe { seal_vault_render_pairing_context(wire.as_ptr(), wire.len()) };
+        assert_eq!(display.status, SealNativeStatus::Ok);
+        let value: serde_json::Value = serde_json::from_slice(unsafe {
+            std::slice::from_raw_parts(display.display.data, display.display.len)
+        })
+        .unwrap();
+        unsafe { seal_mobile_free(display.display) };
+        assert_eq!(value["kind"], "account");
+        assert_eq!(
+            value["network"],
+            if SIGNER_NETWORK == NetworkId::Mainnet {
+                "mainnet"
+            } else {
+                "testnet"
+            }
+        );
+        assert_eq!(value["accountIndex"], 0);
+        assert!(value.get("accountCommitment").is_none());
+        assert!(value.get("seedFingerprint").is_none());
+        assert!(value.get("transparentAccountPubkey").is_none());
+        assert!(value.get("contextCommitment").is_none());
+        assert!(value.get("profile").is_none());
+        assert!(!value["frames"].as_array().unwrap().is_empty());
+
+        let foreign = network_payload(foreign_network());
+        let foreign_material = VaultMaterial::from_protected_payload(foreign.as_slice()).unwrap();
+        let foreign_account = paired_account_envelope(&foreign_material).unwrap();
+        assert_ne!(
+            account.operation_context_commitment().unwrap(),
+            foreign_account.operation_context_commitment().unwrap()
+        );
+        assert_ne!(
+            account.base_account.account_commitment,
+            foreign_account.base_account.account_commitment
+        );
     }
 
     #[test]

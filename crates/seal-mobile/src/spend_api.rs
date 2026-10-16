@@ -39,6 +39,7 @@ pub(super) enum SpendPreflightRequest {
     Legacy(PreflightedSpendV2),
     Context(PreflightedContextSpendV2),
     LinkedTex(Box<seal_core::linked_tex::PreflightedLinkedTexRequest>),
+    TransparentOperation(Box<seal_core::transparent_operation::PreflightedTransparentOperation>),
 }
 
 pub(super) struct SpendClaimSession {
@@ -878,6 +879,20 @@ pub unsafe extern "C" fn seal_spend_scan_frame(
                     });
                     Ok((SealNativeStatus::Ok, 0, 0))
                 }
+                Ok(ReceiveStatus::Complete(Message::TransparentOperationRequest(request))) => {
+                    let request =
+                        seal_core::transparent_operation::preflight_transparent_operation(
+                            SpendPolicyV2::provisional(SIGNER_NETWORK),
+                            *request,
+                        )
+                        .map_err(|_| SealNativeStatus::InvalidInput)?;
+                    owner.state = SessionState::SpendAwaitingCameraStop(SpendPreflightSession {
+                        handle: handle.bytes,
+                        opened_at: now,
+                        request: SpendPreflightRequest::TransparentOperation(Box::new(request)),
+                    });
+                    Ok((SealNativeStatus::Ok, 0, 0))
+                }
                 Ok(ReceiveStatus::Complete(_)) => Err(SealNativeStatus::InvalidInput),
                 Err(_) => Err(SealNativeStatus::InvalidInput),
             }
@@ -940,7 +955,10 @@ fn validate_review(
         if value.handle != handle.bytes {
             return Err(SealNativeStatus::InvalidHandle);
         }
-        if matches!(value.request, SpendPreflightRequest::LinkedTex(_)) {
+        if matches!(
+            value.request,
+            SpendPreflightRequest::LinkedTex(_) | SpendPreflightRequest::TransparentOperation(_)
+        ) {
             return Err(SealNativeStatus::BindingMismatch);
         }
         let SessionState::SpendAwaitingReview(value) = std::mem::replace(
@@ -972,6 +990,7 @@ fn validate_review(
             })
         }
         SpendPreflightRequest::LinkedTex(_) => Err(SealNativeStatus::BindingMismatch),
+        SpendPreflightRequest::TransparentOperation(_) => Err(SealNativeStatus::BindingMismatch),
     });
     let validated = match result {
         Ok(value) => value,
@@ -1781,6 +1800,7 @@ mod tests {
             historical.seed_fingerprint
         );
         assert!(envelope.review_context.is_some());
+        assert!(envelope.transparent_context.is_some());
         assert!(display::account_display(&hex::encode(&bytes)).is_err());
         let rendered = unsafe { seal_vault_render_pairing_context(bytes.as_ptr(), bytes.len()) };
         assert_eq!(rendered.status, SealNativeStatus::Ok);
@@ -1789,10 +1809,9 @@ mod tests {
         };
         let display_json: Value = serde_json::from_slice(&display).unwrap();
         assert_eq!(display_json["kind"], "account");
-        assert_eq!(
-            display_json["accountCommitment"].as_str().unwrap().len(),
-            64
-        );
+        assert!(display_json.get("accountCommitment").is_none());
+        assert!(display_json.get("seedFingerprint").is_none());
+        assert!(display_json.get("transparentAccountPubkey").is_none());
         unsafe {
             seal_mobile_free(rendered.display);
             seal_mobile_free(exported.response);

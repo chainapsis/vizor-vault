@@ -3,12 +3,14 @@
 use super::*;
 use seal_core::native_operation::{
     BeginError, IndependentBatchReviewBinding, LinkedTexReviewBinding,
-    NativeIndependentBatchOperation, NativeLinkedTexOperation, NativeOperation, ReviewBinding,
+    NativeIndependentBatchOperation, NativeLinkedTexOperation, NativeOperation,
+    NativeTransparentOperation, ReviewBinding, TransparentOperationReviewBinding,
 };
 use sha2::{Digest, Sha256};
 
 const AUTHENTICATED_BYTES: usize = seal_core::native_vault::PAYLOAD_BYTES;
 pub(super) const MAX_RESPONSE_DISPLAY_INPUT: usize = 1536;
+pub(super) const MAX_TRANSPARENT_OPERATION_RESPONSE_DISPLAY_INPUT: usize = 8 * 1024;
 
 pub(super) struct AuthorizingSession {
     pub(super) handle: [u8; HANDLE_BYTES],
@@ -54,6 +56,7 @@ enum NativeSigningOperation {
     Ordinary(NativeOperation),
     IndependentBatch(NativeIndependentBatchOperation),
     LinkedTex(Box<NativeLinkedTexOperation>),
+    TransparentOperation(Box<NativeTransparentOperation>),
 }
 
 impl NativeSigningOperation {
@@ -62,6 +65,7 @@ impl NativeSigningOperation {
             Self::Ordinary(operation) => operation.lease_bytes(),
             Self::IndependentBatch(operation) => operation.lease_bytes(),
             Self::LinkedTex(operation) => operation.lease_bytes(),
+            Self::TransparentOperation(operation) => operation.lease_bytes(),
         }
     }
 
@@ -70,6 +74,7 @@ impl NativeSigningOperation {
             Self::Ordinary(operation) => operation.matches_lease(candidate),
             Self::IndependentBatch(operation) => operation.matches_lease(candidate),
             Self::LinkedTex(operation) => operation.matches_lease(candidate),
+            Self::TransparentOperation(operation) => operation.matches_lease(candidate),
         }
     }
 }
@@ -79,6 +84,7 @@ pub(super) enum NativeDisplayBinding {
     Ordinary(SealNativeBinding),
     IndependentBatch(SealNativeBatchBinding),
     LinkedTex(SealNativeLinkedTexBinding),
+    TransparentOperation(SealNativeTransparentOperationBinding),
 }
 
 impl Zeroize for NativeDisplayBinding {
@@ -87,6 +93,7 @@ impl Zeroize for NativeDisplayBinding {
             Self::Ordinary(binding) => binding.zeroize(),
             Self::IndependentBatch(binding) => binding.zeroize(),
             Self::LinkedTex(binding) => binding.zeroize(),
+            Self::TransparentOperation(binding) => binding.zeroize(),
         }
     }
 }
@@ -122,10 +129,26 @@ pub struct SealNativeLinkedTexBinding {
     pub review_hash: [u8; 32],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SealNativeTransparentOperationBinding {
+    pub handle: SealNativeToken,
+    pub operation_digest: [u8; 32],
+    pub review_hash: [u8; 32],
+}
+
 impl Zeroize for SealNativeLinkedTexBinding {
     fn zeroize(&mut self) {
         self.handle.zeroize();
         self.linked_digest.zeroize();
+        self.review_hash.zeroize();
+    }
+}
+
+impl Zeroize for SealNativeTransparentOperationBinding {
+    fn zeroize(&mut self) {
+        self.handle.zeroize();
+        self.operation_digest.zeroize();
         self.review_hash.zeroize();
     }
 }
@@ -224,12 +247,37 @@ pub(super) fn is_linked_tex_token(state: &SessionState, token: &[u8; HANDLE_BYTE
     }
 }
 
+pub(super) fn is_transparent_operation_token(
+    state: &SessionState,
+    token: &[u8; HANDLE_BYTES],
+) -> bool {
+    match state {
+        SessionState::Reviewing(value) => {
+            value.handle == *token
+                && matches!(value.request, PendingRequest::TransparentOperation(_))
+        }
+        SessionState::Authorizing(value) => {
+            value.authority.profile == SigningProfile::TransparentOperationV1
+                && (value.handle == *token || value.operation.matches_lease(token))
+        }
+        SessionState::Signing(value) => {
+            value.authority.profile == SigningProfile::TransparentOperationV1
+                && (value.handle == *token || *value.lease == *token)
+        }
+        SessionState::Responded(value) => {
+            value.authority.profile == SigningProfile::TransparentOperationV1
+                && (value.handle == *token || *value.lease == *token)
+        }
+        _ => false,
+    }
+}
+
 pub(super) fn linked_tex_phase_snapshot(
     state: &SessionState,
     token: &[u8; HANDLE_BYTES],
     now: Instant,
 ) -> Option<(u32, u32)> {
-    if !is_linked_tex_token(state, token) {
+    if !is_linked_tex_token(state, token) && !is_transparent_operation_token(state, token) {
         return None;
     }
     let (phase, opened_at, matches) = match state {
@@ -308,9 +356,9 @@ impl SessionOwner {
             PendingRequest::MultipleRecipient(request) => {
                 NativeOperation::begin_multiple_recipient(request, observed)
             }
-            PendingRequest::IndependentBatch(_) | PendingRequest::LinkedTex(_) => {
-                Err(BeginError::BindingMismatch)
-            }
+            PendingRequest::IndependentBatch(_)
+            | PendingRequest::LinkedTex(_)
+            | PendingRequest::TransparentOperation(_) => Err(BeginError::BindingMismatch),
         }
         .map_err(|error| match error {
             BeginError::BindingMismatch => SealNativeStatus::BindingMismatch,
@@ -435,6 +483,61 @@ impl SessionOwner {
             opened_at: pending.opened_at,
             operation: NativeSigningOperation::LinkedTex(Box::new(operation)),
             binding: Zeroizing::new(NativeDisplayBinding::LinkedTex(binding)),
+            authority,
+        });
+        Ok(lease)
+    }
+
+    fn begin_native_transparent_operation(
+        &mut self,
+        binding: SealNativeTransparentOperationBinding,
+        now: Instant,
+    ) -> Result<SealNativeToken, SealNativeStatus> {
+        self.native_expiry(now)?;
+        if matches!(
+            self.state,
+            SessionState::Authorizing(_) | SessionState::Signing(_)
+        ) {
+            return Err(SealNativeStatus::Pending);
+        }
+        let SessionState::Reviewing(pending) = &self.state else {
+            return Err(SealNativeStatus::InvalidHandle);
+        };
+        if pending.handle != binding.handle.bytes {
+            return Err(SealNativeStatus::InvalidHandle);
+        }
+        let SessionState::Reviewing(pending) =
+            std::mem::replace(&mut self.state, SessionState::Idle)
+        else {
+            unreachable!("review state checked above");
+        };
+        let PendingRequest::TransparentOperation(request) = pending.request else {
+            return Err(SealNativeStatus::BindingMismatch);
+        };
+        let authority = ResponseAuthority {
+            profile: SigningProfile::TransparentOperationV1,
+            action_count: request.members().len() as u32,
+            linked_funding_index: None,
+        };
+        let operation = NativeTransparentOperation::begin(
+            *request,
+            TransparentOperationReviewBinding::from_bytes(
+                binding.operation_digest,
+                binding.review_hash,
+            ),
+        )
+        .map_err(|error| match error {
+            BeginError::BindingMismatch => SealNativeStatus::BindingMismatch,
+            BeginError::EntropyUnavailable => SealNativeStatus::Unavailable,
+        })?;
+        let lease = SealNativeToken {
+            bytes: *operation.lease_bytes(),
+        };
+        self.state = SessionState::Authorizing(AuthorizingSession {
+            handle: pending.handle,
+            opened_at: pending.opened_at,
+            operation: NativeSigningOperation::TransparentOperation(Box::new(operation)),
+            binding: Zeroizing::new(NativeDisplayBinding::TransparentOperation(binding)),
             authority,
         });
         Ok(lease)
@@ -584,7 +687,20 @@ fn render_response_with(
     mut response: Zeroizing<Vec<u8>>,
     render: impl FnOnce(&[u8], &NativeDisplayBinding, ResponseAuthority) -> Result<Vec<u8>, StableError>,
 ) -> Result<Zeroizing<Vec<u8>>, SealNativeStatus> {
-    if response.is_empty() || response.len() > MAX_RESPONSE_DISPLAY_INPUT {
+    let input_limit =
+        owner
+            .lock()
+            .map_err(|_| SealNativeStatus::Internal)
+            .map(|owner| match &owner.state {
+                SessionState::Responded(value)
+                    if *value.lease == lease.bytes
+                        && value.authority.profile == SigningProfile::TransparentOperationV1 =>
+                {
+                    MAX_TRANSPARENT_OPERATION_RESPONSE_DISPLAY_INPUT
+                }
+                _ => MAX_RESPONSE_DISPLAY_INPUT,
+            })?;
+    if response.is_empty() || response.len() > input_limit {
         return Err(SealNativeStatus::ResponseLimit);
     }
     let mut accepted = false;
@@ -599,7 +715,12 @@ fn render_response_with(
         let output = render(&response, &binding, authority).map(Zeroizing::new);
         response.zeroize();
         let output = output.map_err(|_| SealNativeStatus::ResponseLimit)?;
-        if output.is_empty() || output.len() > display::MAX_DISPLAY_BYTES {
+        let output_limit = if authority.profile == SigningProfile::TransparentOperationV1 {
+            display::MAX_TRANSPARENT_OPERATION_DISPLAY_BYTES
+        } else {
+            display::MAX_DISPLAY_BYTES
+        };
+        if output.is_empty() || output.len() > output_limit {
             return Err(SealNativeStatus::ResponseLimit);
         }
         owner
@@ -642,7 +763,7 @@ pub unsafe extern "C" fn seal_native_render_response(
         if input.is_null() || len == 0 {
             return Err(SealNativeStatus::InvalidInput);
         }
-        if len > MAX_RESPONSE_DISPLAY_INPUT {
+        if len > MAX_TRANSPARENT_OPERATION_RESPONSE_DISPLAY_INPUT {
             return Err(SealNativeStatus::ResponseLimit);
         }
         // SAFETY: The native caller supplies a bounded readable borrowed region.
@@ -727,6 +848,10 @@ fn finish_authenticated(
                 .finish_linked_tex(*operation, &lease.bytes)
                 .map(|response| Message::LinkedTexResponse(Box::new(response)))
                 .map_err(|_| SealNativeStatus::SigningFailed),
+            NativeSigningOperation::TransparentOperation(operation) => material
+                .finish_transparent_operation(*operation, &lease.bytes)
+                .map(|response| Message::TransparentOperationResponse(Box::new(response)))
+                .map_err(|_| SealNativeStatus::SigningFailed),
         });
     authenticated.zeroize();
     let encoded = response.and_then(|response| {
@@ -798,6 +923,24 @@ pub extern "C" fn seal_native_begin_linked_tex(
 ) -> SealNativeLeaseResult {
     let result = catch_unwind(AssertUnwindSafe(|| {
         with_owner(|owner| owner.begin_native_linked_tex(binding, Instant::now()))?
+    }));
+    match result {
+        Ok(Ok(lease)) => SealNativeLeaseResult {
+            status: SealNativeStatus::Ok,
+            lease,
+        },
+        Ok(Err(status)) => SealNativeLeaseResult::failure(status),
+        Err(_) => SealNativeLeaseResult::failure(SealNativeStatus::Internal),
+    }
+}
+
+/// Begins authorization for one complete general transparent operation.
+#[unsafe(no_mangle)]
+pub extern "C" fn seal_native_begin_transparent_operation(
+    binding: SealNativeTransparentOperationBinding,
+) -> SealNativeLeaseResult {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        with_owner(|owner| owner.begin_native_transparent_operation(binding, Instant::now()))?
     }));
     match result {
         Ok(Ok(lease)) => SealNativeLeaseResult {

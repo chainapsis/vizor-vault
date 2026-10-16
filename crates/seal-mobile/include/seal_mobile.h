@@ -22,7 +22,8 @@ uint32_t seal_signer_network(void);
 typedef struct SealNativeToken {
   uint8_t bytes[32];
 } SealNativeToken;
-/* Exact native route after keyless preflight: 0 unknown, 1 shared spend, 2 linked TEX.
+/* Exact native route after keyless preflight: 0 unknown, 1 shared spend,
+ * 2 linked TEX, 3 general transparent operation.
  * The token is an owned handle/lease, never inferred by byte size. */
 uint32_t seal_request_profile(SealNativeToken token);
 
@@ -48,6 +49,13 @@ typedef struct SealNativeLinkedTexBinding {
   uint8_t review_hash[32];
 } SealNativeLinkedTexBinding;
 
+/* General one- or two-transaction transparent-operation binding. */
+typedef struct SealNativeTransparentOperationBinding {
+  SealNativeToken handle;
+  uint8_t operation_digest[32];
+  uint8_t review_hash[32];
+} SealNativeTransparentOperationBinding;
+
 /* Status: 0 ok, 1 invalid input, 2 invalid handle, 3 binding mismatch,
  * 4 pending, 5 expired, 6 invalid lease, 7 unavailable, 8 operation failed,
  * 9 internal, 10 response limit, 11 protected record for another network,
@@ -68,9 +76,15 @@ SealNativeLeaseResult seal_native_begin(SealNativeBinding binding);
 SealNativeLeaseResult seal_native_begin_independent_batch(
     SealNativeBatchBinding binding);
 SealNativeLeaseResult seal_native_begin_linked_tex(SealNativeLinkedTexBinding binding);
+SealNativeLeaseResult seal_native_begin_transparent_operation(
+    SealNativeTransparentOperationBinding binding);
 /* Complete keyless TEX capture must be stopped and acknowledged first.
  * Native callers enforce fresh protected retrieval; returns only review JSON. */
 SealNativeFinishResult seal_vault_linked_tex_review(
+    SealNativeToken handle, const uint8_t *payload, size_t len);
+/* General transparent-input, linked-pair and return-shielding review. The
+ * complete kind-15 capture must be stopped and acknowledged first. */
+SealNativeFinishResult seal_vault_transparent_operation_review(
     SealNativeToken handle, const uint8_t *payload, size_t len);
 uint32_t seal_native_status(SealNativeToken lease);
 /* Exact originating request handle, never an authentication lease. */
@@ -88,9 +102,10 @@ typedef struct SealNativeDisplayResult {
   uint32_t status;
   SealMobileBuffer display;
 } SealNativeDisplayResult;
-/* Exact completed lease and canonical response CBOR, borrowed, at most 1536
- * bytes. No signing or key access. Success returns bounded QR-matrix JSON;
- * free display once with seal_mobile_free and erase caller-owned CBOR.
+/* Exact completed lease and canonical response CBOR, borrowed. Legacy profiles
+ * remain capped at 1536 bytes; profile 3 alone permits 8192 bytes. No signing
+ * or key access. Success returns bounded QR-matrix JSON; free display once
+ * with seal_mobile_free and erase caller-owned CBOR.
  * Wrong input/lease/hash preserves ownership. Post-admission failure aborts
  * only this lease; repeated rendering cannot restart signing or presentation. */
 SealNativeDisplayResult seal_native_render_response(SealNativeToken lease,
