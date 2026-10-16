@@ -699,9 +699,8 @@ mod tests {
                     &[],
                 );
             }
-            match VaultFiles::open(f.path()) {
-                Ok(files) => assert!(files.remove_ciphertext().is_err()),
-                Err(_) => {}
+            if let Ok(files) = VaultFiles::open(f.path()) {
+                assert!(files.remove_ciphertext().is_err());
             }
             assert!(f.marker_present());
             assert!(f.directory.join("vault.bin").exists());

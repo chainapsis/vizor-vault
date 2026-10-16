@@ -83,6 +83,42 @@ pub extern "C" fn seal_signer_network() -> u32 {
 
 static OWNER: OnceLock<Mutex<SessionOwner>> = OnceLock::new();
 
+#[cfg(test)]
+static PROCESS_OWNER_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+struct ProcessOwnerTestGuard {
+    _serial: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(test)]
+fn reset_process_owner_for_test() {
+    let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
+    let mut state = owner
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    state.state = SessionState::Idle;
+    drop(state);
+    owner.clear_poison();
+}
+
+#[cfg(test)]
+fn lock_process_owner_for_test() -> ProcessOwnerTestGuard {
+    let serial = PROCESS_OWNER_TEST_LOCK.lock().unwrap_or_else(|poisoned| {
+        PROCESS_OWNER_TEST_LOCK.clear_poison();
+        poisoned.into_inner()
+    });
+    reset_process_owner_for_test();
+    ProcessOwnerTestGuard { _serial: serial }
+}
+
+#[cfg(test)]
+impl Drop for ProcessOwnerTestGuard {
+    fn drop(&mut self) {
+        reset_process_owner_for_test();
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Command {
@@ -1926,8 +1962,7 @@ mod tests {
 
     #[test]
     fn c_abi_returns_owned_bounded_json_and_free_accepts_it() {
-        static ABI_TEST: Mutex<()> = Mutex::new(());
-        let _guard = ABI_TEST.lock().unwrap();
+        let _process_owner = lock_process_owner_for_test();
         let reset = br#"{"op":"reset"}"#;
         // SAFETY: Test inputs remain readable for the duration of each call,
         // and every returned allocation is copied then freed exactly once.

@@ -7,15 +7,9 @@ use seal_test_host::native_producer_spend_fixture::{
     NativeProducerProfile, public_vault_material, verify_response,
 };
 
-static TEST_OWNER: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 struct CompletedFlow {
     lease: SealNativeToken,
     response: Vec<u8>,
-}
-
-fn reset_owner() {
-    native_api::with_owner(|owner| owner.state = SessionState::Idle).unwrap();
 }
 
 fn copied_buffer(buffer: SealMobileBuffer) -> Vec<u8> {
@@ -61,7 +55,7 @@ fn scan_to_review(profile: NativeProducerProfile, payload: &[u8]) -> SealSpendRe
 }
 
 fn run_flow(profile: NativeProducerProfile) -> CompletedFlow {
-    reset_owner();
+    reset_process_owner_for_test();
     let material = public_vault_material().unwrap();
     let payload = material.protected_payload().unwrap();
     assert_pairing_export(profile, payload.as_slice());
@@ -109,9 +103,9 @@ fn run_flow(profile: NativeProducerProfile) -> CompletedFlow {
 
 #[test]
 fn actual_native_vault_producer_requests_complete_protected_signing_and_cleanup() {
-    let _test_owner = TEST_OWNER.lock().unwrap();
+    let _process_owner = lock_process_owner_for_test();
     if SIGNER_NETWORK != NetworkId::Testnet {
-        reset_owner();
+        reset_process_owner_for_test();
         for profile in NativeProducerProfile::ALL {
             let message = Message::decode(profile.request_bytes()).unwrap();
             let begun = seal_spend_scan_begin();
@@ -123,7 +117,7 @@ fn actual_native_vault_producer_requests_complete_protected_signing_and_cleanup(
                 };
             }
             assert_eq!(terminal, SealNativeStatus::InvalidInput);
-            reset_owner();
+            reset_process_owner_for_test();
         }
         return;
     }
@@ -153,12 +147,12 @@ fn actual_native_vault_producer_requests_complete_protected_signing_and_cleanup(
 
 #[test]
 fn actual_native_flow_rejects_binding_payload_and_response_substitution() {
-    let _test_owner = TEST_OWNER.lock().unwrap();
+    let _process_owner = lock_process_owner_for_test();
     if SIGNER_NETWORK != NetworkId::Testnet {
         return;
     }
 
-    reset_owner();
+    reset_process_owner_for_test();
     let material = public_vault_material().unwrap();
     let payload = material.protected_payload().unwrap();
     let reviewed = scan_to_review(NativeProducerProfile::MaximumNoChange, payload.as_slice());
@@ -173,7 +167,7 @@ fn actual_native_flow_rejects_binding_payload_and_response_substitution() {
         seal_spend_begin(reviewed.binding).status,
         SealNativeStatus::InvalidHandle
     );
-    reset_owner();
+    reset_process_owner_for_test();
 
     let reviewed = scan_to_review(NativeProducerProfile::MaximumNoChange, payload.as_slice());
     unsafe { seal_mobile_free(reviewed.review_json) };
@@ -255,7 +249,7 @@ fn scan_corpus_to_review(
 }
 
 fn run_corpus_flow(case: NativeCorpusCase) {
-    reset_owner();
+    reset_process_owner_for_test();
     let material = corpus_material();
     let payload = material.protected_payload().unwrap();
 
@@ -409,7 +403,7 @@ fn run_corpus_flow(case: NativeCorpusCase) {
 
 #[test]
 fn immutable_native_corpus_completes_the_mobile_one_use_signing_boundary() {
-    let _test_owner = TEST_OWNER.lock().unwrap();
+    let _process_owner = lock_process_owner_for_test();
     let cases = current_corpus_cases().collect::<Vec<_>>();
     assert_eq!(
         cases.len(),
@@ -426,12 +420,12 @@ fn immutable_native_corpus_completes_the_mobile_one_use_signing_boundary() {
 
 #[test]
 fn opposite_network_corpus_never_reaches_protected_review() {
-    let _test_owner = TEST_OWNER.lock().unwrap();
+    let _process_owner = lock_process_owner_for_test();
     for case in NativeCorpusCase::ALL
         .into_iter()
         .filter(|case| case.network() != SIGNER_NETWORK)
     {
-        reset_owner();
+        reset_process_owner_for_test();
         let message = Message::decode(case.request_bytes()).unwrap();
         let begun = seal_spend_scan_begin();
         assert_eq!(begun.status, SealNativeStatus::Ok);

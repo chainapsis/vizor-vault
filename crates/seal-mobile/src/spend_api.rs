@@ -1619,7 +1619,7 @@ mod tests {
 
     #[test]
     fn public_native_flow_scans_reviews_and_finishes_the_vault_request() {
-        native_api::with_owner(|owner| owner.state = SessionState::Idle).unwrap();
+        let _process_owner = lock_process_owner_for_test();
         let material = vault_material();
         let payload = material.protected_payload().unwrap();
         let begun = seal_spend_scan_begin();
@@ -1697,6 +1697,7 @@ mod tests {
 
     #[test]
     fn protected_pairing_export_and_context_flow_work_on_the_selected_network() {
+        let _process_owner = lock_process_owner_for_test();
         let material = vault_material();
         let payload = material.protected_payload().unwrap();
         let historical = material.account_export().unwrap();
@@ -1749,6 +1750,7 @@ mod tests {
         if SIGNER_NETWORK == NetworkId::Mainnet {
             return;
         }
+        let _process_owner = lock_process_owner_for_test();
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/producer-contract");
         for name in ["maximum-no-change", "v5-orchard-to-sapling"] {
@@ -1782,7 +1784,7 @@ mod tests {
 
     #[test]
     fn context_commitment_and_fresh_protected_seed_are_rechecked() {
-        native_api::with_owner(|owner| owner.state = SessionState::Idle).unwrap();
+        let _process_owner = lock_process_owner_for_test();
         let material = vault_material();
         let payload = material.protected_payload().unwrap();
         let valid = context_request_for_pczt(request().into_pczt());
@@ -1872,6 +1874,7 @@ mod tests {
 
     #[test]
     fn maximum_signature_response_reaches_qr_rendering() {
+        let _process_owner = lock_process_owner_for_test();
         let lease = SealNativeToken { bytes: [0x81; 32] };
         let binding = SealSpendBinding {
             handle: SealNativeToken { bytes: [0x80; 32] },
