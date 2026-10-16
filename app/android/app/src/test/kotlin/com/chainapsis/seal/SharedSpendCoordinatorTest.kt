@@ -130,6 +130,8 @@ private class SharedSpendProtectedFake : SharedSpendProtectedAccess {
             .flatMap { value -> List(32) { value.toInt(16).toByte() } }.toByteArray()
         val linkedBinding = listOf("01", "77", "33")
             .flatMap { value -> List(32) { value.toInt(16).toByte() } }.toByteArray()
+        val transparentBinding = listOf("01", "88", "33")
+            .flatMap { value -> List(32) { value.toInt(16).toByte() } }.toByteArray()
 
     }
 }
@@ -145,8 +147,11 @@ class SharedSpendCoordinatorTest {
         init {
             native.requestProfile = profile
             protected.reviewResult = Result.success(
-                if (profile == SharedSpendProfile.LINKED_TEX_V1) SharedSpendProtectedFake.linkedBinding.copyOf()
-                else SharedSpendProtectedFake.binding.copyOf(),
+                when (profile) {
+                    SharedSpendProfile.SHARED_SPEND -> SharedSpendProtectedFake.binding.copyOf()
+                    SharedSpendProfile.LINKED_TEX_V1 -> SharedSpendProtectedFake.linkedBinding.copyOf()
+                    SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> SharedSpendProtectedFake.transparentBinding.copyOf()
+                },
             )
         }
         val coordinator = AndroidSharedSpendCoordinator(
@@ -156,6 +161,7 @@ class SharedSpendCoordinatorTest {
                 when (decodedProfile) {
                     SharedSpendProfile.SHARED_SPEND -> SharedSpendBinding.parse(bytes)
                     SharedSpendProfile.LINKED_TEX_V1 -> LinkedTexBinding.parse(bytes)
+                    SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> TransparentOperationBinding.parse(bytes)
                 }?.let { binding -> SharedSpendReview(binding, mapOf("network" to "testnet")) }
             },
             { _, _, _ -> listOf(SharedSpendFrame(0, 1, 21, "1" + "0".repeat(440))) },
@@ -436,6 +442,84 @@ class SharedSpendCoordinatorTest {
         assertTrue(f.coordinator.hasOwner)
     }
 
+    @Test fun transparentOperationUsesExactBindingAndGenericNativeLifecycle() {
+        val f = Fixture(SharedSpendProfile.TRANSPARENT_OPERATION_V1)
+        f.coordinator.start(f.id).getOrThrow()
+        f.coordinator.scanFrame(f.handle, byteArrayOf(1)).getOrThrow()
+        assertTrue(f.coordinator.cameraStopped(f.handle))
+        assertTrue(f.coordinator.acknowledgeCaptureHidden(f.id))
+        assertEquals(SharedSpendProfile.TRANSPARENT_OPERATION_V1, f.protected.reviewProfile)
+
+        @Suppress("UNCHECKED_CAST")
+        val result = f.events.last()["result"] as Map<String, Any?>
+        assertEquals("transparent_operation_v1", result["profile"])
+        @Suppress("UNCHECKED_CAST")
+        val binding = result["binding"] as Map<String, String>
+        assertEquals(setOf("profile", "handle", "operationDigest", "reviewHash"), binding.keys)
+
+        var rejected: Result<SharedSpendResponse>? = null
+        f.coordinator.finish(f.id, binding + ("profile" to "linked_tex_v1")) { rejected = it }
+        assertEquals(VaultFailureCode.CANCELLED, (rejected!!.exceptionOrNull() as VaultFailure).code)
+        assertEquals(0, f.protected.finishes)
+
+        var finished: Result<SharedSpendResponse>? = null
+        f.coordinator.finish(f.id, binding) { finished = it }
+        assertEquals(1, finished!!.getOrThrow().frameCount)
+        assertEquals(SharedSpendProfile.TRANSPARENT_OPERATION_V1, f.native.begunProfile)
+        assertEquals(SharedSpendProfile.TRANSPARENT_OPERATION_V1, f.protected.finishProfile)
+        assertEquals(SharedSpendProfile.TRANSPARENT_OPERATION_V1, f.native.renderedProfile)
+    }
+
+    @Test fun transparentOperationRecipientMemoContractIsStrict() {
+        fun review(recipient: Map<String, Any?>) = mapOf<String, Any?>(
+            "schema_version" to 1,
+            "network" to "testnet",
+            "account_commitment" to List(32) { 1 },
+            "presentation_kind" to "payment",
+            "amount_zat" to 75_000,
+            "total_fee_zat" to 1_000,
+            "total_debit_zat" to 76_000,
+            "recipient" to recipient,
+            "owned_internal_outputs" to emptyList<Map<String, Any?>>(),
+            "transaction_count" to 1,
+            "transactions" to listOf(
+                mapOf(
+                    "fee_zat" to 1_000,
+                    "expiry_height" to 100,
+                    "transparent_input_count" to 1,
+                    "shielded_input_count" to 0,
+                    "temporary_output_zat" to 0,
+                    "temporary_input_zat" to 0,
+                ),
+            ),
+        )
+        fun recipient(kind: String, memoKind: String, memo: Any?) = mapOf(
+            "kind" to kind,
+            "address" to when (kind) {
+                "transparent" -> "tm" + "1".repeat(33)
+                "sapling" -> "ztestsapling1" + "q".repeat(74)
+                else -> "utest1" + "q".repeat(104)
+            },
+            "memo_kind" to memoKind,
+            "memo" to memo,
+        )
+        val empty = listOf(0xf6) + List(511) { 0 }
+        val text = "hello".encodeToByteArray().map { it.toInt() } + List(507) { 0 }
+        val arbitrary = List(512) { 0xff }
+
+        assertTrue(validateTransparentOperationReview(review(recipient("unified", "empty", empty))))
+        assertTrue(validateTransparentOperationReview(review(recipient("sapling", "text", text))))
+        assertTrue(validateTransparentOperationReview(review(recipient("unified", "arbitrary", arbitrary))))
+        assertTrue(validateTransparentOperationReview(review(recipient("transparent", "none", null))))
+        assertFalse(validateTransparentOperationReview(review(recipient("transparent", "empty", empty))))
+        assertFalse(validateTransparentOperationReview(review(recipient("unified", "none", null))))
+        assertFalse(validateTransparentOperationReview(review(recipient("sapling", "text", empty))))
+        assertFalse(validateTransparentOperationReview(review(recipient("unified", "arbitrary", List(511) { 0xff }))))
+        assertFalse(validateTransparentOperationReview(review(
+            recipient("unified", "empty", empty) + ("address" to ("u1" + "q".repeat(104))),
+        )))
+    }
+
     @Test fun linkedTexBackgroundDuringReviewAuthenticationDiscardsLateResult() {
         val f = Fixture(SharedSpendProfile.LINKED_TEX_V1)
         f.protected.delayReview = true
@@ -453,7 +537,7 @@ class SharedSpendCoordinatorTest {
 
     @Test fun unknownCompletedProfileRetiresBeforeProtectedAuthentication() {
         val f = Fixture()
-        // A profile getter outside the recognized 1/2 contract must fail closed.
+        // A profile getter outside the recognized 1/2/3 contract must fail closed.
         val invalidNative = object : SharedSpendNative by f.native {
             override fun requestProfile(token: ByteArray) = 0
         }

@@ -192,6 +192,8 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     var spendSignatures = 0
     var linkedTexReviews = 0
     var linkedTexSignatures = 0
+    var transparentOperationReviews = 0
+    var transparentOperationSignatures = 0
     var spendBuffersWereDirect = true
     val spendBuffers = mutableListOf<ByteBuffer>()
     var addressVerifications = 0
@@ -307,6 +309,14 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     override fun linkedTexFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
         linkedTexSignatures++
         return spendFinish(lease, payload)
+    }
+    override fun transparentOperationReview(handle: ByteArray, payload: ByteBuffer): ByteArray {
+        transparentOperationReviews++
+        return linkedTexReview(handle, payload)
+    }
+    override fun transparentOperationFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
+        transparentOperationSignatures++
+        return linkedTexFinish(lease, payload)
     }
     private fun packet(bytes: ByteArray, code: Int = 0) =
         ByteBuffer.allocate(4 + bytes.size).putInt(code).put(bytes).array()

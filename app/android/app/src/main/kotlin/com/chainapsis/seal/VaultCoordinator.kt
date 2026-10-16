@@ -622,10 +622,14 @@ internal class AndroidVaultCoordinator(
                     is Intent.SharedSpendReview -> when (intent.profile) {
                         SharedSpendProfile.SHARED_SPEND -> store.prepareSharedSpendReview(intent.handle)
                         SharedSpendProfile.LINKED_TEX_V1 -> store.prepareLinkedTexReview(intent.handle)
+                        SharedSpendProfile.TRANSPARENT_OPERATION_V1 ->
+                            store.prepareTransparentOperationReview(intent.handle)
                     }
                     is Intent.SharedSpendSign -> when (intent.profile) {
                         SharedSpendProfile.SHARED_SPEND -> store.prepareSharedSpendSigning(intent.lease)
                         SharedSpendProfile.LINKED_TEX_V1 -> store.prepareLinkedTexSigning(intent.lease)
+                        SharedSpendProfile.TRANSPARENT_OPERATION_V1 ->
+                            store.prepareTransparentOperationSigning(intent.lease)
                     }
                     Intent.AccountExport -> store.prepareAccountExport()
                     Intent.PairingContextExport -> store.preparePairingContextExport()
@@ -940,10 +944,12 @@ internal class AndroidVaultCoordinator(
         is Intent.SharedSpendReview -> when (intent.profile) {
             SharedSpendProfile.SHARED_SPEND -> "Authenticate to review this transaction."
             SharedSpendProfile.LINKED_TEX_V1 -> "Authenticate to review a linked TEX request."
+            SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> "Authenticate to review this transaction."
         }
         is Intent.SharedSpendSign -> when (intent.profile) {
             SharedSpendProfile.SHARED_SPEND -> "Sign the reviewed transaction."
             SharedSpendProfile.LINKED_TEX_V1 -> "Sign the reviewed linked TEX request."
+            SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> "Sign the reviewed transaction."
         }
         Intent.AccountExport -> "Reveal this account's viewing key."
         Intent.PairingContextExport -> "Pair this account for offline signing."
