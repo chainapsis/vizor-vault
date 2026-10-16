@@ -29,14 +29,20 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
             "namespace": self.namespace, "runId": self.run_id,
             "network": "mainnet", "pairingSha256": pairing_hash,
         }))
-        request = b"current request"
-        frames = ["ur:zcash-sign-request/example"]
+        repository = Path(__file__).resolve().parents[3]
+        request = (repository / "fixtures/native-vault/request.cbor").read_bytes()
+        frames = json.loads(
+            (repository / "fixtures/native-vault/request-frames.json").read_bytes()
+        )["frames"]
+        self.assertEqual(len(frames), 6)
+        self.assertTrue(all(frame.startswith("ur:bytes/") for frame in frames))
         handoff.publish_request(
             self.root, request=request, frames=frames, pairing_sha256=pairing_hash)
         ready = json.loads((self.root / "input" / "request-ready.json").read_bytes())
         published = json.loads((self.root / "input" / "handoff.json").read_bytes())
         self.assertEqual(published["pairingSha256"], pairing_hash)
         self.assertEqual(published["requestSha256"], hashlib.sha256(request).hexdigest())
+        self.assertEqual(published["urType"], "bytes")
         self.assertEqual(ready["handoffSha256"], hashlib.sha256(
             (self.root / "input" / "handoff.json").read_bytes()).hexdigest())
 
@@ -46,6 +52,20 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
                 self.root, namespace=self.namespace, run_id=self.run_id, network="mainnet",
                 poc_commit="3" * 40, poc_tree="4" * 40,
                 companion_commit="5" * 40, companion_tree="6" * 40,
+            )
+
+    def test_request_rejects_non_bytes_ur_type(self) -> None:
+        pairing_hash = "7" * 64
+        (self.root / "output" / "pairing-ready.json").write_text(json.dumps({
+            "schema": "seal.current-shared-pairing-ready.v1",
+            "namespace": self.namespace, "runId": self.run_id,
+            "network": "mainnet", "pairingSha256": pairing_hash,
+        }))
+        with self.assertRaisesRegex(ValueError, "invalid current request"):
+            handoff.publish_request(
+                self.root, request=b"current request",
+                frames=["ur:zcash-sign-request/example"],
+                pairing_sha256=pairing_hash,
             )
 
     def test_response_ack_binds_request_response_and_source(self) -> None:

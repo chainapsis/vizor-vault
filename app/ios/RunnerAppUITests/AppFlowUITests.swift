@@ -465,7 +465,7 @@ final class AppFlowUITests: XCTestCase {
     allowCameraIfPrompted()
     authenticate("Allow", timeout: 100)
     wait("Review send")
-    for label in ["Amount", "To", "Network fee", "Only on Vizor Vault", "Signing with"] {
+    for label in ["Amount", "To", "Tx fee", "Only on Vizor Vault", "Signing with"] {
       reveal(label)
     }
     captureCurrentShared(prefix: prefix, label: "review")

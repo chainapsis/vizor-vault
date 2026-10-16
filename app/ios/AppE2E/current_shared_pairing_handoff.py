@@ -76,7 +76,7 @@ def publish_request(root: Path, *, request: bytes, frames: list[str],
             or not HEX64.fullmatch(pairing_sha256):
         raise ValueError("pairing publication mismatch")
     if not 1 <= len(request) <= 64 * 1024 or not 1 <= len(frames) <= 128 \
-            or any(not frame.startswith("ur:zcash-sign-request/") for frame in frames):
+            or any(not frame.startswith("ur:bytes/") for frame in frames):
         raise ValueError("invalid current request")
     frame_document = {
         "schema": "seal.current-shared-request-frames.v1", "syntheticOnly": True,
@@ -89,7 +89,7 @@ def publish_request(root: Path, *, request: bytes, frames: list[str],
         "pairingSha256": pairing_sha256,
         "requestBytes": len(request), "requestSha256": _digest(request),
         "framesBytes": len(frame_bytes), "framesSha256": _digest(frame_bytes),
-        "frameCount": len(frames), "urType": "zcash-sign-request",
+        "frameCount": len(frames), "urType": "bytes",
         "fragmentBytes": 200, "intervalMs": 200,
     }
     handoff_bytes = _json(handoff)

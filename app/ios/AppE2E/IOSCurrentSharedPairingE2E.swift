@@ -240,7 +240,7 @@ enum IOSCurrentSharedPairingE2E {
             handoff["framesBytes"] as? Int == frameData.count,
             handoff["framesSha256"] as? String == frameHash,
             handoff["frameCount"] as? Int == frames.count,
-            handoff["urType"] as? String == "zcash-sign-request",
+            handoff["urType"] as? String == "bytes",
             handoff["fragmentBytes"] as? Int == 200,
             handoff["intervalMs"] as? Int == 200,
             Set(frameDocument.keys) == Set(["schema", "syntheticOnly", "namespace", "frames"]),
@@ -339,7 +339,8 @@ enum IOSCurrentSharedPairingE2E {
     }
 
     func recordPairingExport(_ result: SealNativeFinishResult) {
-      guard result.status == 0, let data = Self.data(result.response), !data.isEmpty else {
+      let expectedBytes = IOSVaultNetwork.selected == .mainnet ? 477 : 481
+      guard result.status == 0, let data = Self.data(result.response), data.count == expectedBytes else {
         preconditionFailure("Current native pairing export failed")
       }
       mutate {
@@ -368,7 +369,9 @@ enum IOSCurrentSharedPairingE2E {
         (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
       }
       mutate {
-        guard result.status == 0, let json, let object, binding.count == 7 else {
+        guard result.status == 0, let json, let object, binding.count == 7,
+              object["schema_version"] as? Int == 2,
+              object["network"] as? String == IOSVaultNetwork.selected.label else {
           preconditionFailure("Current shared-spend review failed")
         }
         self.review = ["status": result.status, "bindingBytes": MemoryLayout<SealSpendBinding>.size,
