@@ -28,10 +28,27 @@ pub fn sign_fixture(fixture: &FixtureBuild) -> Result<SignedFixture> {
 }
 
 pub fn sign_vault_fixture(fixture: &FixtureBuild) -> Result<SignedFixture> {
-    sign_for_seed(fixture, &SYNTHETIC_VAULT_SEED)
+    sign_vault_fixture_for_network(fixture, NetworkId::Testnet)
+}
+
+/// Signs the public entropy-zero vault fixture for the selected network.
+/// Production code never links this host-only helper.
+pub fn sign_vault_fixture_for_network(
+    fixture: &FixtureBuild,
+    network: NetworkId,
+) -> Result<SignedFixture> {
+    sign_for_seed_and_network(fixture, &SYNTHETIC_VAULT_SEED, network)
 }
 
 fn sign_for_seed(fixture: &FixtureBuild, seed: &[u8]) -> Result<SignedFixture> {
+    sign_for_seed_and_network(fixture, seed, NetworkId::Testnet)
+}
+
+fn sign_for_seed_and_network(
+    fixture: &FixtureBuild,
+    seed: &[u8],
+    network: NetworkId,
+) -> Result<SignedFixture> {
     let seed_fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
         .context("derive synthetic ZIP 32 seed fingerprint")?;
     let capabilities = AccountCapabilities::new(
@@ -39,7 +56,7 @@ fn sign_for_seed(fixture: &FixtureBuild, seed: &[u8]) -> Result<SignedFixture> {
     )
     .map_err(|e| anyhow::anyhow!("construct account capabilities: {e}"))?;
     let account_export = AccountExport::new(
-        NetworkId::Testnet,
+        network,
         0,
         SeedFingerprint::new(seed_fingerprint.to_bytes()),
         fixture.account_ufvk.clone(),
@@ -48,18 +65,18 @@ fn sign_for_seed(fixture: &FixtureBuild, seed: &[u8]) -> Result<SignedFixture> {
     .map_err(|e| anyhow::anyhow!("construct account export: {e}"))?;
     let request = SigningRequest::new(
         RequestId::new([0x51; 32]),
-        NetworkId::Testnet,
+        network,
         account_export.account_commitment,
         fixture.signer_pczt.clone(),
     )
     .map_err(|e| anyhow::anyhow!("construct signing request: {e}"))?;
     let account = AccountContext::from_ufvk(
-        NetworkId::Testnet,
+        network,
         &fixture.account_ufvk,
         account_export.account_commitment,
     )
     .context("construct non-secret account context")?;
-    let validated = validate_signing_request(Policy::nu6_3(NetworkId::Testnet), &request, &account)
+    let validated = validate_signing_request(Policy::nu6_3(network), &request, &account)
         .context("validate signer-view request")?;
     ensure!(
         validated.effect_hash() == &fixture.effect_hash,

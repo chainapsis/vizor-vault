@@ -1,0 +1,39 @@
+{
+  "accountCommitment": "0213d2bcd0895a303067930e5bda1fe79057b95da0b42fff7adefdd915ca44df",
+  "accountIndex": 0,
+  "cases": [
+    {
+      "address": "u1gsqvqxx6lmmqg05uvx57gjdg5j3a54nxw09z4vq4z0yp7dfdcjrqk5wq64quwzrufmujd5e8xu5jn7cyewjaptxc8lsqwa2lk559u4cd",
+      "name": "default_external",
+      "ownership": "external"
+    },
+    {
+      "address": "u1qe20zwts6r04rexv24awjk35dxf2g0e6ej64pemdueh6rwv3g2au52jeyspekkmzvf3rt08cnwl4d3qlstr4u0q6clfmrtktjvchugvc",
+      "name": "rotated_external",
+      "ownership": "external"
+    },
+    {
+      "address": "u17ts8uqz9a3kr2psrtx9uq820pqnn3xcc7rdyftvnw0u6emp3px7rmrnqdg8pk4lfnpm6y24vnvj0hx6c9k67ls0zffpj6y495uwakrkx",
+      "name": "maximum_diversifier",
+      "ownership": "external"
+    },
+    {
+      "address": "u1m4ms0vv2zmcygetg2nhmu7ad9l0s405p6j7dagg0ghqjdh6dmrfazerr8yxt5jsws30xqqejv40yxttu7jnyg2m6s5xk4pkuf5c7tr02",
+      "name": "internal_change",
+      "ownership": "internal"
+    },
+    {
+      "address": "u1y7xzu93l6wm3hjctslysp76zzmglnepnz46386nhnkl66w7qg8pzlqgr06t376f6zmqduf3g0y905lcn2nqlhjt3yw5nxpthtqy8dfwq",
+      "name": "other_account",
+      "ownership": "not_owned"
+    },
+    {
+      "address": "u1y8u28sjt5e625xuu87tcd34glakptuxqqw20vzeflkeue78tgz7k5rt82amt4gq993l8pgh524vt5ghy2aggwr9kzrguqq46ngxymy3h",
+      "name": "same_seed_account_one",
+      "ownership": "not_owned"
+    }
+  ],
+  "network": "mainnet",
+  "schema": "seal.native-vault-receive.v1",
+  "syntheticOnly": true
+}

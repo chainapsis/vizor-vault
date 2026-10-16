@@ -1,0 +1,83 @@
+{
+  "account_commitment": "0213d2bcd0895a303067930e5bda1fe79057b95da0b42fff7adefdd915ca44df",
+  "account_index": 0,
+  "canonical_base_commit": "dbdafeb5419b0bbb1dc967c52db28bff3eb4e5e8",
+  "effect_hash": "588d13dcc76cc6a586869cf18ae3247197c25db5c9b03b52992003f465e162d7",
+  "entropy_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+  "files": {
+    "mainnet-account-export.cbor": {
+      "bytes": 271,
+      "path": "mainnet-account-export.cbor",
+      "sha256": "0584e53ab3defdf6eed9544dee312e1c1966f32de5d8640d7447bfb996711dcf"
+    },
+    "mainnet-base.pczt": {
+      "bytes": 4756,
+      "path": "mainnet-base.pczt",
+      "sha256": "60e93dc8d757d170a03b94318eb78463a430988dca51c5965f52466d97ad723e"
+    },
+    "mainnet-proven.pczt": {
+      "bytes": 12022,
+      "path": "mainnet-proven.pczt",
+      "sha256": "6a2677014319b7a6025d2d44c528521e0c50ce8a6d7539dad79bc5950878761b"
+    },
+    "mainnet-receive-addresses.json": {
+      "bytes": 1454,
+      "path": "mainnet-receive-addresses.json",
+      "sha256": "d4362cc7fb37c0915f5634857c86bbcdd154a25a82e01e465c9c35f430a03a06"
+    },
+    "mainnet-request-frames.json": {
+      "bytes": 3414,
+      "path": "mainnet-request-frames.json",
+      "sha256": "7da823981f278cc74ae4d5c55c2adb73bc34f174a177f51b0a883087ee80fbb3"
+    },
+    "mainnet-request.cbor": {
+      "bytes": 1452,
+      "path": "mainnet-request.cbor",
+      "sha256": "bf89e1679286d6a04cdb71784690fc8ab9913c9f2c6bafc0830407fa69df4001"
+    },
+    "mainnet-response.cbor": {
+      "bytes": 209,
+      "path": "mainnet-response.cbor",
+      "sha256": "8937acb705e1c74e22252318018dff3f58e494055e07245148b1df8c38e8d7ee"
+    },
+    "mainnet-review.json": {
+      "bytes": 12157,
+      "path": "mainnet-review.json",
+      "sha256": "0961eb296430200a8c05aa3f2715ea34e9997fb74df850edde2e96b132afbdba"
+    },
+    "mainnet-transaction.bin": {
+      "bytes": 9166,
+      "path": "mainnet-transaction.bin",
+      "sha256": "f0f5b6a6100fc8736a728382f1b8a9a7ec3cd72f6b064d49a241b7ea81027def"
+    }
+  },
+  "generator_sources": {
+    "Cargo.lock": {
+      "bytes": 85148,
+      "sha256": "44f4e0b301e1d2e78ce2da231a358f46d605f62734c25ae1aaa298c28b575297"
+    },
+    "fixture.rs": {
+      "bytes": 47908,
+      "sha256": "d40874a70ce82d9965fb161bf0c58deaad9f5fe26d82356ed48b4a588cc7ec80"
+    },
+    "receive_fixture.rs": {
+      "bytes": 4333,
+      "sha256": "e6ed4d818fb38daa4ffc25f6028ff149c192e94b3141e0a2b871447a7d9a031d"
+    },
+    "signed_fixture.rs": {
+      "bytes": 4065,
+      "sha256": "015877166e219f6fba78e85d769ad44c776404e3ff1c925378f0343c89ed38b9"
+    },
+    "vault_fixture.rs": {
+      "bytes": 11227,
+      "sha256": "88f2406838fb7a980f12690e358674814b7a7467e3784c45d2c79f97b858f7f3"
+    }
+  },
+  "network": "mainnet",
+  "recovery_profile": "bip39-english-24-empty-passphrase",
+  "request_digest": "9ef6d30e5084b0062d8f00142a1fe20c8524d041c41acd1676ba355f1e51c5dc",
+  "review_hash": "02aa73c220ed480e65d477cc0b1e7bd15fda47c048e9cde10fd923a25b6fdc7e",
+  "schema": "seal.native-vault-network-fixture.v2",
+  "seed_fingerprint": "e62855dc1419972e2d8fd349b740de6a67d8cf6feaafe90cf2f37a2344566ccc",
+  "synthetic_only": true
+}

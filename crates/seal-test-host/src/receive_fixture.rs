@@ -14,17 +14,21 @@ use zcash_keys::{
 use zcash_protocol::consensus::Network;
 use zip32::{AccountId, DiversifierIndex};
 
-fn fixture() -> Result<serde_json::Value> {
-    let Message::AccountExport(account) = Message::decode(include_bytes!(
-        "../../../fixtures/native-vault/account-export.cbor"
-    ))?
-    else {
+fn fixture_for(
+    network_id: NetworkId,
+    account_bytes: &[u8],
+    review_bytes: &[u8],
+) -> Result<serde_json::Value> {
+    let Message::AccountExport(account) = Message::decode(account_bytes)? else {
         bail!("expected public native-vault account fixture");
     };
-    if account.network != NetworkId::Testnet || account.account_index != 0 {
+    if account.network != network_id || account.account_index != 0 {
         bail!("unsupported public fixture account");
     }
-    let network = Network::TestNetwork;
+    let network = match network_id {
+        NetworkId::Mainnet => Network::MainNetwork,
+        NetworkId::Testnet => Network::TestNetwork,
+    };
     let ufvk = UnifiedFullViewingKey::decode(&network, &account.canonical_ufvk)
         .map_err(|_| anyhow::anyhow!("invalid public fixture UFVK"))?;
     let mut cases = Vec::new();
@@ -49,8 +53,7 @@ fn fixture() -> Result<serde_json::Value> {
         .context("invalid internal fixture")?
         .encode(&network);
     cases.push(json!({"name":"internal_change","address":internal,"ownership":"internal"}));
-    let original: serde_json::Value =
-        serde_json::from_slice(include_bytes!("../../../fixtures/native-vault/review.json"))?;
+    let original: serde_json::Value = serde_json::from_slice(review_bytes)?;
     cases.push(json!({"name":"other_account","address":original["external"]["address"],"ownership":"not_owned"}));
     let other = UnifiedSpendingKey::from_seed(
         &network,
@@ -66,9 +69,31 @@ fn fixture() -> Result<serde_json::Value> {
     .encode(&network);
     cases.push(json!({"name":"same_seed_account_one","address":other,"ownership":"not_owned"}));
     Ok(json!({
-        "schema":"seal.native-vault-receive.v1", "syntheticOnly":true, "network":"testnet", "accountIndex":0,
+        "schema":"seal.native-vault-receive.v1", "syntheticOnly":true,
+        "network": match network_id { NetworkId::Mainnet => "mainnet", NetworkId::Testnet => "testnet" },
+        "accountIndex":0,
         "accountCommitment":hex::encode(account.account_commitment.as_bytes()), "cases":cases,
     }))
+}
+
+fn fixture() -> Result<serde_json::Value> {
+    fixture_for(
+        NetworkId::Testnet,
+        include_bytes!("../../../fixtures/native-vault/account-export.cbor"),
+        include_bytes!("../../../fixtures/native-vault/review.json"),
+    )
+}
+
+pub fn fixture_for_network(
+    network: NetworkId,
+    account_bytes: &[u8],
+    review_bytes: &[u8],
+) -> Result<Vec<u8>> {
+    Ok(serde_json::to_vec_pretty(&fixture_for(
+        network,
+        account_bytes,
+        review_bytes,
+    )?)?)
 }
 
 pub fn write_fixture(destination: &Path) -> Result<()> {
