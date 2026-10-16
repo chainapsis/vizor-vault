@@ -33,6 +33,8 @@ class RecoveryInstrumentation : Instrumentation() {
     private var creationFilesystemNonce: String? = null
     private var twoAppNamespace: String? = null
     private var currentPairedNamespace: String? = null
+    private var currentPairedProfile: String? = null
+    private var currentPairedImmediateNoteCount: Int? = null
     private var accountQrFailureDiagnostic: String? = null
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -83,12 +85,13 @@ class RecoveryInstrumentation : Instrumentation() {
             "Select one native producer fixture family"
         }
         val requestedProfile = arguments?.getString("profile")
+        val requestedImmediateNoteCount = arguments?.getString("immediateNoteCount")
         check(creationFilesystemNonce == null || requestedProfile == null)
         check(
             requestedProfile == null || requestedProfile in setOf(
                 "multiple_recipient_v1",
                 "independent_transaction_batch_v1",
-                CurrentPairedSigningContract.PROFILE,
+                *CurrentPairedSigningContract.PROFILES.toTypedArray(),
             ),
         ) { "Unsupported excluded profile" }
         multipleRecipient = requestedProfile == "multiple_recipient_v1"
@@ -97,7 +100,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(!independentBatch || appFlow || lane == "two-app")
         check(!multipleRecipient || appFlow || lane == "two-app")
         check(!cameraPath || requestedProfile == null)
-        check(requestedProfile != CurrentPairedSigningContract.PROFILE || lane == "current-paired")
+        check(requestedProfile !in CurrentPairedSigningContract.PROFILES || lane == "current-paired")
         if (lane == "two-app") {
             twoAppNamespace = arguments.getString("namespace")
                 ?: error("Two-app lane requires an explicit namespace")
@@ -105,11 +108,19 @@ class RecoveryInstrumentation : Instrumentation() {
         if (lane == "current-paired") {
             currentPairedNamespace = arguments.getString("namespace")
                 ?: error("Current paired lane requires an explicit namespace")
-            check(requestedProfile == CurrentPairedSigningContract.PROFILE) {
-                "Current paired lane requires its closed profile"
+            currentPairedProfile = requestedProfile
+                ?: error("Current paired lane requires an explicit closed profile")
+            currentPairedImmediateNoteCount = requestedImmediateNoteCount?.let {
+                check(it == "3" || it == "17") { "Invalid Immediate note count" }
+                it.toInt()
             }
+            CurrentPairedSigningContract.validateProfileSelection(
+                currentPairedProfile!!,
+                currentPairedImmediateNoteCount,
+            )
         } else {
             check(currentPairedNamespace == null)
+            check(requestedImmediateNoteCount == null)
         }
         start()
     }
@@ -123,7 +134,12 @@ class RecoveryInstrumentation : Instrumentation() {
                 return
             }
             currentPairedNamespace?.let { namespace ->
-                runCurrentPairedPublicSapling(namespace, report)
+                runCurrentPaired(
+                    namespace,
+                    checkNotNull(currentPairedProfile),
+                    currentPairedImmediateNoteCount,
+                    report,
+                )
                 return
             }
             if (sharedSpendPath) {
@@ -522,9 +538,19 @@ class RecoveryInstrumentation : Instrumentation() {
         finish(Activity.RESULT_OK, report)
     }
 
-    private fun runCurrentPairedPublicSapling(namespace: String, report: Bundle) {
+    private fun runCurrentPaired(
+        namespace: String,
+        profile: String,
+        immediateNoteCount: Int?,
+        report: Bundle,
+    ) {
         check(targetContext.packageName == "com.chainapsis.seal.e2e")
-        val contract = CurrentPairedSigningContract.open(targetContext.filesDir.toPath(), namespace)
+        val contract = CurrentPairedSigningContract.open(
+            targetContext.filesDir.toPath(),
+            namespace,
+            profile,
+            immediateNoteCount,
+        )
         contract.reset()
         val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
         Files.deleteIfExists(root.resolve("vault/vault.bin"))
@@ -536,7 +562,7 @@ class RecoveryInstrumentation : Instrumentation() {
         currentActivity = activity
         waitForIdleSync()
 
-        stage = "current paired public fixture restoration"
+        stage = "current paired fixture restoration"
         verifyAppNavigation(activity)
         enterAndConfirm(activity)
         click(activity, "Protect vault")
@@ -581,7 +607,7 @@ class RecoveryInstrumentation : Instrumentation() {
             scrollFlutterToTop()
             clickFlutter("Scan request")
             allow(activity)
-            awaitFlutter("Review send")
+            awaitFlutter(if (profile == "immediate") "Review migration" else "Review send")
             val reviewPacket = activity.sharedSpendReviewPacket
                 ?: error("Missing current paired native review")
             check(reviewPacket.size == SharedSpendBinding.BYTES + request.nativeReview.size)
@@ -594,7 +620,12 @@ class RecoveryInstrumentation : Instrumentation() {
                 actualReview.fill(0)
             }
             try {
-                verifyCurrentPairedPublicSaplingDisclosure(JSONObject(request.nativeReview.toString(Charsets.UTF_8)))
+                verifyCurrentPairedDisclosure(
+                    JSONObject(request.nativeReview.toString(Charsets.UTF_8)),
+                    profile,
+                    immediateNoteCount,
+                    report,
+                )
             } catch (error: Throwable) {
                 val failedStage = stage
                 try {
@@ -640,7 +671,10 @@ class RecoveryInstrumentation : Instrumentation() {
             check(closed.getInt("ownerCount") == 0 && !closed.getBoolean("cleanupFault"))
             contract.publishComplete(request.requestSha256, responseSha256)
             report.putString("currentPairedNamespace", namespace)
-            report.putString("currentPairedProfile", CurrentPairedSigningContract.PROFILE)
+            report.putString("currentPairedProfile", profile)
+            if (immediateNoteCount != null) {
+                report.putInt("currentPairedImmediateNoteCount", immediateNoteCount)
+            }
             report.putString("currentPairedPairingSha256", pairingSha256)
             report.putString("currentPairedRequestSha256", request.requestSha256)
             report.putString("currentPairedResponseSha256", responseSha256)
@@ -656,37 +690,151 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
-    private fun verifyCurrentPairedPublicSaplingDisclosure(review: JSONObject) {
-        CurrentPairedSigningContract.validateNativeReview(review)
+    private fun verifyCurrentPairedDisclosure(
+        review: JSONObject,
+        profile: String,
+        immediateNoteCount: Int?,
+        report: Bundle,
+    ) {
+        CurrentPairedSigningContract.validateNativeReview(review, profile, immediateNoteCount)
         val outputs = review.getJSONArray("outputs")
         val payments = mutableListOf<JSONObject>()
         val internal = mutableListOf<JSONObject>()
+        val addressEvidence = org.json.JSONArray()
         repeat(outputs.length()) { index ->
             val output = outputs.getJSONObject(index)
             when (output.getString("role")) {
-                "external_payment" -> payments.add(output)
+                "external_payment", "owned_external_payment" -> payments.add(output)
                 "owned_internal" -> internal.add(output)
+                else -> error("Unknown current paired output role")
             }
         }
-        val payment = payments.single()
-        revealFlutter("${formatZat(payment.getLong("amount_zat"))} ZEC")
-        revealFlutter(payment.getString("address"))
-        revealFlutter("Output pool · ${poolLabel(payment.getString("pool"))}")
-        revealFlutter("Tx fee")
-        revealFlutter("${formatZat(review.getLong("fee_zat"))} ZEC")
-        val change = internal.single()
-        revealFlutter("Change")
-        revealFlutter("${formatZat(change.getLong("amount_zat"))} ZEC")
-        revealFlutter("Back to Account 0 · verified by this phone")
-        revealFlutter(poolLabel(change.getString("pool")))
-        clickFlutterBelow("Full address", "Change")
-        revealFlutter(change.getString("address"))
+        if (profile == "immediate") {
+            check(payments.isEmpty() && internal.size == 1)
+            val output = internal.single()
+            revealFlutter("Amount")
+            revealFlutter("${formatZat(output.getLong("amount_zat"))} ZEC")
+            revealFlutter("Fees")
+            revealFlutter("${formatZat(review.getLong("fee_zat"))} ZEC")
+            revealFlutter("Belongs to Account 0 · verified by this phone")
+            revealFlutter(poolLabel(output.getString("pool")))
+            verifyCurrentPairedOwnedAddress(
+                output = output,
+                anchor = "Belongs to Account 0 · verified by this phone",
+                index = 0,
+                evidence = addressEvidence,
+            )
+            check(flutterNode("Migration complete in") == null) {
+                "Immediate review must not claim migration timing"
+            }
+        } else {
+            if (payments.size > 1) {
+                revealFlutter("Amount")
+                revealFlutter("${formatZat(payments.sumOf { it.getLong("amount_zat") })} ZEC")
+                revealFlutter("Tx fee")
+                revealFlutter("${formatZat(review.getLong("fee_zat"))} ZEC")
+            }
+            payments.forEachIndexed { index, payment ->
+                if (payments.size > 1) revealFlutter("Recipient ${index + 1} of ${payments.size}")
+                revealFlutter("${formatZat(payment.getLong("amount_zat"))} ZEC")
+                revealFlutter("To")
+                if (payment.getString("role") == "owned_external_payment") {
+                    revealFlutter("This address belongs to Account 0")
+                }
+                revealFlutter(payment.getString("address"))
+                revealFlutter("Output pool · ${poolLabel(payment.getString("pool"))}")
+            }
+            if (payments.size == 1) {
+                revealFlutter("Tx fee")
+                revealFlutter("${formatZat(review.getLong("fee_zat"))} ZEC")
+            }
+            if (internal.isEmpty()) {
+                revealFlutter("No change returned")
+            } else {
+                internal.forEachIndexed { index, output ->
+                    val label = if (internal.size == 1) "Change" else {
+                        "Change ${index + 1} of ${internal.size}"
+                    }
+                    revealFlutter(label)
+                    revealFlutter("${formatZat(output.getLong("amount_zat"))} ZEC")
+                    revealFlutter("Back to Account 0 · verified by this phone")
+                    revealFlutter(poolLabel(output.getString("pool")))
+                    verifyCurrentPairedOwnedAddress(output, label, index, addressEvidence)
+                }
+            }
+        }
+        report.putString("currentPairedOwnedAddressChecks", addressEvidence.toString())
         revealFlutter("Total leaving Account 0")
         revealFlutter("${formatZat(review.getLong("external_debit_zat"))} ZEC")
         revealFlutter("Signing with")
         revealFlutter("Account 0 · Zcash ${review.getString("network")}")
         revealFlutter("Expires at block")
         revealFlutter(review.getLong("expiry_height").toString())
+    }
+
+    private fun verifyCurrentPairedOwnedAddress(
+        output: JSONObject,
+        anchor: String,
+        index: Int,
+        evidence: org.json.JSONArray,
+    ) {
+        val address = output.getString("address")
+        val collapsedVisibleCountBefore = visibleFlutterNodeCount(address)
+        check(collapsedVisibleCountBefore == 0) {
+            "Current paired owned address must start collapsed"
+        }
+        clickFlutterBelow("Full address", anchor)
+        for (attempt in 0 until 40) {
+            if (visibleFlutterNodeCount(address) == 1) break
+            Thread.sleep(100)
+        }
+        val expandedVisibleCount = visibleFlutterNodeCount(address)
+        check(expandedVisibleCount == 1) {
+            "Current paired owned address did not expand exactly once"
+        }
+        val node = flutterNode(address) ?: error("Missing expanded current paired address")
+        val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+        val viewport = android.graphics.Rect().also {
+            checkNotNull(uiAutomation.rootInActiveWindow).getBoundsInScreen(it)
+        }
+        check(node.isVisibleToUser && !bounds.isEmpty && viewport.contains(bounds)) {
+            "Current paired owned address is outside the visible viewport"
+        }
+        clickFlutterBelow("Full address", anchor)
+        for (attempt in 0 until 40) {
+            if (visibleFlutterNodeCount(address) == 0) break
+            Thread.sleep(100)
+        }
+        val collapsedVisibleCountAfter = visibleFlutterNodeCount(address)
+        check(collapsedVisibleCountAfter == 0) {
+            "Current paired owned address did not collapse"
+        }
+        evidence.put(JSONObject()
+            .put("index", index)
+            .put("addressSha256", CurrentPairedSigningContract.sha256(address.encodeToByteArray()))
+            .put("left", bounds.left)
+            .put("top", bounds.top)
+            .put("right", bounds.right)
+            .put("bottom", bounds.bottom)
+            .put("viewportLeft", viewport.left)
+            .put("viewportTop", viewport.top)
+            .put("viewportRight", viewport.right)
+            .put("viewportBottom", viewport.bottom)
+            .put("collapsedVisibleCountBefore", collapsedVisibleCountBefore)
+            .put("expandedVisibleCount", expandedVisibleCount)
+            .put("collapsedVisibleCountAfter", collapsedVisibleCountAfter))
+    }
+
+    private fun visibleFlutterNodeCount(label: String): Int {
+        var count = 0
+        fun visit(node: AccessibilityNodeInfo) {
+            val matches = node.text?.toString() == label ||
+                node.contentDescription?.toString()?.lineSequence()?.any { it == label } == true
+            if (matches && node.isVisibleToUser) count += 1
+            repeat(node.childCount) { node.getChild(it)?.let(::visit) }
+        }
+        uiAutomation.rootInActiveWindow?.let(::visit)
+        return count
     }
 
     private fun verifyNativeProducerPairing(activity: E2EMainActivity, profile: String) {
