@@ -1364,6 +1364,247 @@ mod tests {
         assert!(matches!(owner.state, SessionState::Idle));
     }
 
+    fn begin_independent_batch(
+        owner: &mut SessionOwner,
+        now: Instant,
+    ) -> (SealNativeBatchBinding, SealNativeToken) {
+        let (binding, _) = reviewed_independent_batch(owner, now);
+        let lease = owner.begin_native_independent_batch(binding, now).unwrap();
+        (binding, lease)
+    }
+
+    fn responded_independent_batch() -> (
+        Arc<Mutex<SessionOwner>>,
+        SealNativeToken,
+        Zeroizing<Vec<u8>>,
+    ) {
+        let mut owner = SessionOwner::default();
+        let (_, lease) = begin_independent_batch(&mut owner, Instant::now());
+        let owner = Arc::new(Mutex::new(owner));
+        let response = finish_authenticated(&owner, lease, synthetic_payload(true)).unwrap();
+        (owner, lease, response)
+    }
+
+    #[test]
+    fn independent_batch_cancelled_review_cannot_authorize_a_replacement() {
+        if SIGNER_NETWORK == NetworkId::Mainnet {
+            assert_expanded_profile_unavailable(SigningProfile::IndependentTransactionBatchV1);
+            return;
+        }
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let (old, _) = reviewed_independent_batch(&mut owner, now);
+        owner.cancel_handle(old.handle.bytes, now).unwrap();
+        let (current, _) = reviewed_independent_batch(&mut owner, now);
+        assert_ne!(old.handle.bytes, current.handle.bytes);
+        assert_eq!(old.batch_digest, current.batch_digest);
+        assert_eq!(old.review_hash, current.review_hash);
+        assert!(matches!(
+            owner.begin_native_independent_batch(old, now),
+            Err(SealNativeStatus::InvalidHandle)
+        ));
+        assert!(owner.review_for_handle(current.handle.bytes).is_ok());
+        let lease = owner.begin_native_independent_batch(current, now).unwrap();
+        assert_eq!(owner.native_status(lease, now), SealNativeStatus::Ok);
+        assert_eq!(owner.abort_native(lease, now), SealNativeStatus::Ok);
+    }
+
+    #[test]
+    fn independent_batch_cancel_or_reset_discards_the_complete_late_signature_set() {
+        if SIGNER_NETWORK == NetworkId::Mainnet {
+            assert_expanded_profile_unavailable(SigningProfile::IndependentTransactionBatchV1);
+            return;
+        }
+        let now = Instant::now();
+        for reset in [false, true] {
+            let mut owner = SessionOwner::default();
+            let (binding, lease) = begin_independent_batch(&mut owner, now);
+            let operation = owner.take_native_operation(lease, now).unwrap();
+            assert_eq!(owner.native_status(lease, now), SealNativeStatus::Pending);
+            let cancel = if reset {
+                json!({"op":"reset"})
+            } else {
+                json!({"op":"cancel","handle":hex::encode(binding.handle.bytes)})
+            };
+            assert_eq!(command(&mut owner, cancel, now), json!({"ok":true}));
+            let (_, replacement) = begin_independent_batch(&mut owner, now);
+            let NativeSigningOperation::IndependentBatch(operation) = operation else {
+                panic!("batch operation")
+            };
+            let complete = synthetic_vault(true)
+                .finish_independent_batch(operation, &lease.bytes)
+                .unwrap();
+            assert_eq!(complete.items.len(), 3);
+            let response = Zeroizing::new(
+                Message::IndependentBatchResponse(complete)
+                    .encode()
+                    .unwrap(),
+            );
+            assert!(matches!(
+                owner.commit_native_response(lease, Ok(response), now),
+                Err(SealNativeStatus::InvalidLease)
+            ));
+            assert_eq!(
+                owner.abort_native(lease, now),
+                SealNativeStatus::InvalidLease
+            );
+            assert_eq!(owner.native_status(replacement, now), SealNativeStatus::Ok);
+            assert_eq!(owner.abort_native(replacement, now), SealNativeStatus::Ok);
+        }
+    }
+
+    #[test]
+    fn independent_batch_concurrent_finish_returns_one_complete_response() {
+        if SIGNER_NETWORK == NetworkId::Mainnet {
+            assert_expanded_profile_unavailable(SigningProfile::IndependentTransactionBatchV1);
+            return;
+        }
+        let mut owner = SessionOwner::default();
+        let (_, lease) = begin_independent_batch(&mut owner, Instant::now());
+        let owner = Arc::new(Mutex::new(owner));
+        let barrier = Arc::new(Barrier::new(3));
+        let workers = (0..2)
+            .map(|_| {
+                let owner = Arc::clone(&owner);
+                let barrier = Arc::clone(&barrier);
+                thread::spawn(move || {
+                    barrier.wait();
+                    finish_authenticated(&owner, lease, synthetic_payload(true))
+                })
+            })
+            .collect::<Vec<_>>();
+        barrier.wait();
+        let results = workers
+            .into_iter()
+            .map(|w| w.join().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+        assert_eq!(
+            results
+                .iter()
+                .filter(|r| matches!(r, Err(SealNativeStatus::InvalidLease)))
+                .count(),
+            1
+        );
+        for response in results.into_iter().filter_map(Result::ok) {
+            let Message::IndependentBatchResponse(batch) = Message::decode(&response).unwrap()
+            else {
+                panic!("complete batch")
+            };
+            assert_eq!(batch.items.len(), 3);
+            let output = render_response_with(
+                &owner,
+                lease,
+                response.clone(),
+                display::signing_response_display,
+            )
+            .unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&output).unwrap()["itemCount"],
+                3
+            );
+            assert!(matches!(
+                render_response_with(&owner, lease, response, display::signing_response_display),
+                Err(SealNativeStatus::InvalidLease)
+            ));
+        }
+        assert_eq!(
+            owner.lock().unwrap().abort_native(lease, Instant::now()),
+            SealNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn independent_batch_render_after_cancel_cannot_publish_or_abort_a_replacement() {
+        if SIGNER_NETWORK == NetworkId::Mainnet {
+            assert_expanded_profile_unavailable(SigningProfile::IndependentTransactionBatchV1);
+            return;
+        }
+        let (owner, lease, response) = responded_independent_batch();
+        let (entered, ready) = std::sync::mpsc::sync_channel(0);
+        let (resume, resumed) = std::sync::mpsc::sync_channel(0);
+        let worker_owner = Arc::clone(&owner);
+        let worker = thread::spawn(move || {
+            render_response_with(
+                &worker_owner,
+                lease,
+                response,
+                |bytes, binding, authority| {
+                    entered.send(()).map_err(|_| StableError::InternalError)?;
+                    resumed
+                        .recv_timeout(Duration::from_secs(8))
+                        .map_err(|_| StableError::InternalError)?;
+                    display::signing_response_display(bytes, binding, authority)
+                },
+            )
+        });
+        ready
+            .recv_timeout(Duration::from_secs(8))
+            .expect("renderer reached the controlled boundary");
+        let replacement = {
+            let mut current = owner.lock().unwrap();
+            assert_eq!(
+                current.abort_native(lease, Instant::now()),
+                SealNativeStatus::Ok
+            );
+            begin_independent_batch(&mut current, Instant::now()).1
+        };
+        resume.send(()).unwrap();
+        assert!(matches!(
+            worker.join().unwrap(),
+            Err(SealNativeStatus::InvalidLease)
+        ));
+        let mut current = owner.lock().unwrap();
+        assert_eq!(
+            current.native_status(replacement, Instant::now()),
+            SealNativeStatus::Ok
+        );
+        assert_eq!(
+            current.abort_native(replacement, Instant::now()),
+            SealNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn independent_batch_wrong_response_preserves_ready_owner_and_exact_abort_retires_it() {
+        if SIGNER_NETWORK == NetworkId::Mainnet {
+            assert_expanded_profile_unavailable(SigningProfile::IndependentTransactionBatchV1);
+            return;
+        }
+        let (owner, lease, response) = responded_independent_batch();
+        let mut changed = response.clone();
+        changed[0] ^= 1;
+        assert!(matches!(
+            render_response_with(&owner, lease, changed, display::signing_response_display),
+            Err(SealNativeStatus::BindingMismatch)
+        ));
+        assert!(
+            matches!(&owner.lock().unwrap().state, SessionState::Responded(p) if p.render_stage == RenderStage::Ready)
+        );
+        assert_eq!(
+            owner.lock().unwrap().abort_native(lease, Instant::now()),
+            SealNativeStatus::Ok
+        );
+        assert!(matches!(
+            render_response_with(&owner, lease, response, display::signing_response_display),
+            Err(SealNativeStatus::InvalidLease)
+        ));
+        let mut current = owner.lock().unwrap();
+        let (_, replacement) = begin(&mut current, Instant::now());
+        assert_eq!(
+            current.abort_native(lease, Instant::now()),
+            SealNativeStatus::InvalidLease
+        );
+        assert_eq!(
+            current.native_status(replacement, Instant::now()),
+            SealNativeStatus::Ok
+        );
+        assert_eq!(
+            current.abort_native(replacement, Instant::now()),
+            SealNativeStatus::Ok
+        );
+    }
+
     #[test]
     fn ordinary_and_multiple_recipient_validation_do_not_cross_profiles() {
         let now = Instant::now();
