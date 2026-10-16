@@ -996,6 +996,15 @@ def verify(args: argparse.Namespace) -> Path:
     return output / "report.json"
 
 
+def verify_pairing_transport(profile: str, decoded: Path, *, corpus_case=None) -> None:
+    arguments = ["cargo", "run", "--locked", "-p", "seal-test-host", "--"]
+    if corpus_case is None:
+        arguments += ["verify-pairing-context-frames", decoded, FIXTURE_ROOT / profile / "account-pairing.cbor"]
+    else:
+        arguments += ["verify-native-corpus-pairing-frames", corpus_case.identifier, decoded]
+    command(arguments, timeout=180)
+
+
 def run_lane(artifact: dict, simulator: str, current: Path, *, corpus_cases=(), expected_reviews=None) -> dict:
     by_case = {case.identifier: case for case in corpus_cases}
     profiles_to_run = tuple(by_case) if corpus_cases else PROFILES
@@ -1054,9 +1063,7 @@ def run_lane(artifact: dict, simulator: str, current: Path, *, corpus_cases=(), 
             response_rows, exported, profile_output / "response-screenshots", f"{profile} response")
 
         case = by_case.get(profile)
-        pairing = (case.directory if case else FIXTURE_ROOT / profile) / "account-pairing.cbor"
-        command(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
-                 "verify-pairing-context-frames", account_decoded, pairing], timeout=180)
+        verify_pairing_transport(profile, account_decoded, corpus_case=case)
         response_source = documents / f"seal-ios-native-producer-{profile}-response.cbor"
         response = profile_output / "response.cbor"
         response.write_bytes(regular_file_bytes(response_source, 192 * 1024))

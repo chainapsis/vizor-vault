@@ -91,6 +91,24 @@ def native_shape(case):
 
 
 class NativeCorpusAppLaneTests(unittest.TestCase):
+    def test_pairing_verification_selects_case_bound_commands_and_preserves_legacy(self):
+        decoded = Path("actual-decoded-account-frames.json")
+        with patch.object(BASE, "command") as command:
+            BASE.verify_pairing_transport(BASE.PROFILES[0], decoded)
+            command.assert_called_once_with(
+                ["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-pairing-context-frames",
+                 decoded, BASE.FIXTURE_ROOT / BASE.PROFILES[0] / "account-pairing.cbor"], timeout=180)
+        for case in corpus.load_corpus()[0]:
+            with self.subTest(case=case.identifier), patch.object(BASE, "command") as command:
+                BASE.verify_pairing_transport(case.identifier, decoded, corpus_case=case)
+                command.assert_called_once_with(
+                    ["cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-native-corpus-pairing-frames",
+                     case.identifier, decoded], timeout=180)
+        for case in (None, corpus.select_cases("mainnet")[0]):
+            with self.subTest(case=case), patch.object(BASE, "command", side_effect=RuntimeError("pairing rejected")):
+                with self.assertRaisesRegex(RuntimeError, "pairing rejected"):
+                    BASE.verify_pairing_transport(case.identifier if case else BASE.PROFILES[0], decoded, corpus_case=case)
+
     def test_attachment_export_and_manifest_use_the_same_selected_test(self):
         for selected in (None, BASE.CORPUS_TEST_ID):
             for wrong_manifest in (False, True):
@@ -292,8 +310,8 @@ class NativeCorpusAppLaneTests(unittest.TestCase):
                         })
                         SHAPES["qr_shape"](destination / "response-qr", "NativeCorpusSigningResponse", 400)
                         SHAPES["write_json"](destination / "response-qr/expected-matrices.json", matrices)
-                    elif arguments[6] == "verify-pairing-context-frames":
-                        self.assertEqual(arguments[-1], case.directory / "account-pairing.cbor")
+                    elif arguments[6] == "verify-native-corpus-pairing-frames":
+                        self.assertEqual(arguments[7:], [case.identifier, root / "decoded.json"])
                     elif arguments[6] == "verify-native-corpus-response-frames":
                         self.assertEqual(arguments[7], case.identifier)
                         self.assertEqual(Path(arguments[-1]).read_bytes(), response_bytes)
@@ -326,7 +344,7 @@ class NativeCorpusAppLaneTests(unittest.TestCase):
                         result = BASE.run_lane(artifact, "owned", root, corpus_cases=(case,), expected_reviews={case.identifier: expected})
                         self.assertEqual(result["profiles"][0]["responseSha256"], corpus.digest(response_bytes))
                 verifications = [call[6] for call in calls if call[0] == "cargo"]
-                self.assertEqual(verifications, ["verify-pairing-context-frames", "native-corpus-response-qr-fixture"]
+                self.assertEqual(verifications, ["verify-native-corpus-pairing-frames", "native-corpus-response-qr-fixture"]
                                  + ([] if substitute else ["verify-native-corpus-response-frames"]))
 
     def test_build_only_never_resolves_a_device_and_keeps_network_reports_separate(self):
