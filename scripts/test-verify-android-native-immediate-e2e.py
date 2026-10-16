@@ -145,6 +145,36 @@ class AndroidNativeImmediateEvidenceTests(unittest.TestCase):
         self.assertIn('"seal.android-native-immediate-spend-e2e.v1"', instrumentation)
         self.assertIn('put("allNoteSelectionAuthenticated", false)', instrumentation)
         self.assertIn('"camera permission pre-grant"', instrumentation)
+        self.assertIn(
+            'if (nativeImmediateCase == null) "Review send" else "Review migration"',
+            instrumentation,
+        )
+        for label in (
+            'revealFlutter("Amount")',
+            'revealFlutter("Fees")',
+            'revealFlutter("Migration complete in")',
+            'revealFlutter("~5 mins after broadcast")',
+            'revealFlutter("This account")',
+            'revealFlutter("Signed migration details")',
+            'clickFlutter("How this is funded")',
+        ):
+            self.assertIn(label, instrumentation)
+        self.assertIn("immediateMigration = true", instrumentation)
+        self.assertIn("if (!immediateMigration)", instrumentation)
+        self.assertIn("check(payments.isEmpty() && internal.size == 1)", instrumentation)
+        self.assertIn(
+            'check(review.getLong("external_debit_zat") == review.getLong("fee_zat"))',
+            instrumentation,
+        )
+        self.assertIn(
+            'clickFlutterBelow("Full address", if (immediateMigration) ownership else label)',
+            instrumentation,
+        )
+        self.assertIn(
+            "This transaction moves Orchard funds to Ironwood. Vizor must broadcast it; actual confirmation time can vary.",
+            instrumentation,
+        )
+        self.assertIn("nativeImmediateTargetAmount(reviewPacket)", instrumentation)
 
     def test_accepts_fee_only_debit_and_full_owned_internal_target(self):
         evidence, expected, response = fixture()

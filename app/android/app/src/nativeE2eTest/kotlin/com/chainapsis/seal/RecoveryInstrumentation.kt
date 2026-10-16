@@ -384,7 +384,7 @@ class RecoveryInstrumentation : Instrumentation() {
         scrollFlutterToTop()
         clickFlutter("Scan request")
         allow(activity)
-        awaitFlutter("Review send")
+        awaitFlutter(if (nativeImmediateCase == null) "Review send" else "Review migration")
         val reviewLabels = when {
             nativeProducerProfile != null ->
                 listOf("Tx fee", "Signing with", "Account 0 · Zcash testnet")
@@ -406,6 +406,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val immediateVisibility = nativeImmediateCase?.let { case ->
             verifyNativeCorpusReviewVisibility(
                 "native-immediate-producer", case, nativeImmediateNetwork(case), reviewPacket,
+                immediateMigration = true,
             )
         }
 
@@ -413,6 +414,14 @@ class RecoveryInstrumentation : Instrumentation() {
         activateFlutterAssistive("Slide to sign")
         allow(activity)
         awaitFlutter("Show to Vizor")
+        if (nativeImmediateCase != null) {
+            val targetAmount = nativeImmediateTargetAmount(reviewPacket)
+            revealFlutter("Amount")
+            revealFlutter("${formatZat(targetAmount)} ZEC")
+            revealFlutter("To")
+            revealFlutter("This account")
+            revealFlutter("Signed migration details")
+        }
         val response = activity.sharedSpendResponse ?: error("Missing native shared-spend response")
         check(response.size in 1..(if (nativeImmediateCase == null) 1536 else 64 * 1024))
         var matrices: JSONObject? = null
@@ -619,6 +628,7 @@ class RecoveryInstrumentation : Instrumentation() {
         case: String,
         network: String,
         reviewPacket: ByteArray,
+        immediateMigration: Boolean = false,
     ): JSONObject {
         check(reviewPacket.size in (SharedSpendBinding.BYTES + 2)..(SharedSpendBinding.BYTES + 128 * 1024))
         val reviewBytes = reviewPacket.copyOfRange(SharedSpendBinding.BYTES, reviewPacket.size)
@@ -652,7 +662,22 @@ class RecoveryInstrumentation : Instrumentation() {
                 else -> error("Unknown schema-2 output role")
             }
         }
-        if (payments.isEmpty()) {
+        if (immediateMigration) {
+            check(payments.isEmpty() && internal.size == 1)
+            val target = internal.single()
+            check(target.getString("pool") == "ironwood" && target.getLong("amount_zat") > 0)
+            check(review.getLong("external_payment_zat") == 0L)
+            check(review.getLong("external_debit_zat") == review.getLong("fee_zat"))
+            revealFlutter("Amount")
+            revealFlutter("${formatZat(target.getLong("amount_zat"))} ZEC")
+            revealFlutter("Fees")
+            revealFlutter("${formatZat(review.getLong("fee_zat"))} ZEC")
+            revealFlutter("Migration complete in")
+            revealFlutter("~5 mins after broadcast")
+            revealFlutter(
+                "This transaction moves Orchard funds to Ironwood. Vizor must broadcast it; actual confirmation time can vary.",
+            )
+        } else if (payments.isEmpty()) {
             revealFlutter("Within this account")
             revealFlutter("No payment leaves this account.")
             revealFlutter("Tx fee")
@@ -688,15 +713,18 @@ class RecoveryInstrumentation : Instrumentation() {
                     payments.isEmpty() -> "Internal output"
                     else -> "Change"
                 }
-                revealFlutter(label)
-                revealFlutter("${formatZat(output.getLong("amount_zat"))} ZEC")
-                revealFlutter(if (payments.isEmpty()) {
+                if (!immediateMigration) {
+                    revealFlutter(label)
+                    revealFlutter("${formatZat(output.getLong("amount_zat"))} ZEC")
+                }
+                val ownership = if (payments.isEmpty()) {
                     "Belongs to Account 0 · verified by this phone"
                 } else {
                     "Back to Account 0 · verified by this phone"
-                })
+                }
+                revealFlutter(ownership)
                 revealFlutter(poolLabel(output.getString("pool")))
-                clickFlutterBelow("Full address", label)
+                clickFlutterBelow("Full address", if (immediateMigration) ownership else label)
                 revealFlutter(output.getString("address"))
             }
         }
@@ -706,6 +734,26 @@ class RecoveryInstrumentation : Instrumentation() {
         revealFlutter("Account 0 · Zcash ${review.getString("network")}")
         revealFlutter("Expires at block")
         revealFlutter(review.getLong("expiry_height").toString())
+        if (immediateMigration) {
+            clickFlutter("How this is funded")
+            val requiredInputs = review.getJSONArray("inputs").let { inputs ->
+                (0 until inputs.length()).count {
+                    inputs.getJSONObject(it).getString("authorization") == "required"
+                }
+            }
+            revealFlutter("$requiredInputs ${if (requiredInputs == 1) "input" else "inputs"}")
+            val balances = review.getJSONArray("pool_balances")
+            repeat(balances.length()) { index ->
+                val balance = balances.getJSONObject(index)
+                if (balance.getLong("input_zat") != 0L || balance.getLong("output_zat") != 0L) {
+                    val pool = poolLabel(balance.getString("pool"))
+                    revealFlutter("$pool inputs")
+                    revealFlutter("${formatZat(balance.getLong("input_zat"))} ZEC")
+                    revealFlutter("$pool outputs")
+                    revealFlutter("${formatZat(balance.getLong("output_zat"))} ZEC")
+                }
+            }
+        }
 
         return JSONObject()
             .put("expectedReviewSha256", sha256(expectedBytes))
@@ -718,6 +766,19 @@ class RecoveryInstrumentation : Instrumentation() {
             }.map { it.getString("address") }))
             .put("internalAddresses", org.json.JSONArray(internal.map { it.getString("address") }))
             .put("noChangeReturned", internal.isEmpty())
+    }
+
+    private fun nativeImmediateTargetAmount(reviewPacket: ByteArray): Long {
+        check(reviewPacket.size > SharedSpendBinding.BYTES)
+        val review = JSONObject(
+            reviewPacket.copyOfRange(SharedSpendBinding.BYTES, reviewPacket.size).toString(Charsets.UTF_8),
+        )
+        val outputs = review.getJSONArray("outputs")
+        val targets = (0 until outputs.length()).map { outputs.getJSONObject(it) }.filter {
+            it.getString("role") == "owned_internal" && it.getString("pool") == "ironwood"
+        }
+        check(targets.size == 1 && targets.single().getLong("amount_zat") > 0)
+        return targets.single().getLong("amount_zat")
     }
 
     private fun formatZat(value: Long): String {
