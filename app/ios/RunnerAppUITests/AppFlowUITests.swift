@@ -985,10 +985,10 @@ final class AppFlowUITests: XCTestCase {
       reveal("Tx fee")
       reveal("0.0002 ZEC")
       verifyNativeProducerInternalOutput(
-        heading: "Internal output 1 of 2", pool: "Orchard", amount: "0.0007 ZEC",
+        heading: "Change 1 of 2", pool: "Orchard", amount: "0.0007 ZEC",
         address: "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f")
       verifyNativeProducerInternalOutput(
-        heading: "Internal output 2 of 2", pool: "Sapling", amount: "0.0001 ZEC",
+        heading: "Change 2 of 2", pool: "Sapling", amount: "0.0001 ZEC",
         address: "ztestsapling1pyvu0z4ekjxuas5r3l63cxqhfadesfpff63yau8xe5cwl3e5dmcpjuklpql506yezn0qkdrrm0a")
     } else {
       reveal(profile == "maximum-no-change" ? "0.00105 ZEC" : "0.0001 ZEC")
@@ -1049,8 +1049,8 @@ final class AppFlowUITests: XCTestCase {
     if internalOutputs.isEmpty { reveal("No change returned") }
     for (index, output) in internalOutputs.enumerated() {
       let heading = internalOutputs.count == 1
-        ? (payments.isEmpty ? "Internal output" : "Change")
-        : "Internal output \(index + 1) of \(internalOutputs.count)"
+        ? "Change"
+        : "Change \(index + 1) of \(internalOutputs.count)"
       verifyNativeProducerInternalOutput(heading: heading, pool: output.pool.capitalized,
         amount: corpusZec(output.amountZat), address: output.address)
     }

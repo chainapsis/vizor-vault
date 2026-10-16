@@ -104,8 +104,8 @@ class SpendReviewBody extends StatelessWidget {
                   if (migrationOutput == null)
                     _Amount(
                       label: review.internalOutputs.length == 1
-                          ? (payments.isEmpty ? 'Internal output' : 'Change')
-                          : 'Internal output ${index + 1} of ${review.internalOutputs.length}',
+                          ? 'Change'
+                          : 'Change ${index + 1} of ${review.internalOutputs.length}',
                       amount: output.amountZat,
                     ),
                   Text(

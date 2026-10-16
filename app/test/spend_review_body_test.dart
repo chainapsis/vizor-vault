@@ -175,8 +175,8 @@ void main() {
         amountFact(find.text(feeLabel), feeLabel, review.feeZat);
         for (var index = 0; index < review.internalOutputs.length; index++) {
           final title = review.internalOutputs.length == 1
-              ? (review.payments.isEmpty ? 'Internal output' : 'Change')
-              : 'Internal output ${index + 1} of ${review.internalOutputs.length}';
+              ? 'Change'
+              : 'Change ${index + 1} of ${review.internalOutputs.length}';
           if (migrationOutput == null) {
             amountFact(
               find.text(title),
@@ -453,8 +453,9 @@ void main() {
     'multiple internal outputs retain distinct amounts and full addresses',
     (tester) async {
       await tester.pumpWidget(frame(spendReviewFixture('multiple-change')));
-      expect(find.text('Internal output 1 of 2'), findsOneWidget);
-      expect(find.text('Internal output 2 of 2'), findsOneWidget);
+      expect(find.text('Change 1 of 2'), findsOneWidget);
+      expect(find.text('Change 2 of 2'), findsOneWidget);
+      expect(find.textContaining('Internal output'), findsNothing);
       expect(
         find.text('Back to Account 0 · verified by this phone'),
         findsNWidgets(2),
@@ -554,6 +555,21 @@ void main() {
             'numericDock': false,
           },
         );
+        if (scenario == 'multiple-change') {
+          for (var index = 1; index <= 2; index++) {
+            final heading = find.text('Change $index of 2');
+            expect(heading, findsOneWidget);
+            await tester.ensureVisible(heading);
+            await tester.pumpAndSettle();
+            await captureDesignSurface(
+              tester,
+              boundaryKey: boundary,
+              scenario: 'core-spend-change-$index-of-2',
+              viewport: viewport,
+              primaryControls: ['Slide to sign', 'Cancel request'],
+            );
+          }
+        }
       });
     }
   }

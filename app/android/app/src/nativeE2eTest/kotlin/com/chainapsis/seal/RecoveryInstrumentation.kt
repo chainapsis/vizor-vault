@@ -716,10 +716,10 @@ class RecoveryInstrumentation : Instrumentation() {
             revealFlutter("No change returned")
         } else {
             internal.forEachIndexed { index, output ->
-                val label = when {
-                    internal.size > 1 -> "Internal output ${index + 1} of ${internal.size}"
-                    payments.isEmpty() -> "Internal output"
-                    else -> "Change"
+                val label = if (internal.size > 1) {
+                    "Change ${index + 1} of ${internal.size}"
+                } else {
+                    "Change"
                 }
                 if (!immediateMigration) {
                     revealFlutter(label)
