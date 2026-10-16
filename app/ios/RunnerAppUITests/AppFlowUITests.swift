@@ -571,6 +571,7 @@ final class AppFlowUITests: XCTestCase {
     }
     let count = initial.1
     if count > 1 {
+      XCTAssertTrue(waitForStableAction("Pause QR"), "Pause QR did not settle before capture")
       tap("Pause QR")
       wait("Play QR")
       for _ in 0..<count where position()?.0 != 1 { tap("Next frame") }
