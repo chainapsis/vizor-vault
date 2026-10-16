@@ -20,6 +20,8 @@ Android production Release requires the ignored `app/android/key.properties` and
 
 The tracked Gradle 9.3.1 Wrapper JAR and distribution checksum match the [official checksum list](https://gradle.org/release-checksums/). Strict [dependency verification](https://docs.gradle.org/current/userguide/dependency_verification.html) covers artifact bytes and metadata through `app/android/gradle/verification-metadata.xml`, including build plugins and the Flutter included build. The initial checksum baseline uses the existing resolved cache and has no trusted-artifact exemptions. It must be reviewed when dependencies change; recording cached checksums does not independently authenticate every upstream publisher.
 
+Seed and signing randomness use each platform's default `getrandom` backend: `CCRandomGenerateBytes` on iOS and the libc `getrandom` path on Android. `crates/seal-mobile/build.rs` fails any Vault mobile build that carries a `getrandom_backend` cfg, for every getrandom version in the graph. `scripts/check-rng-backend.py --library ios=… --library android=…` checks the unstripped cargo outputs (`target/<triple>/release/libseal_mobile.{a,so}`) for that platform import and for custom-backend names. Packaged libraries supply only the positive import evidence, because Android packaging strips the symbol table.
+
 ### Android release artifact inspection
 
 `scripts/inspect-android-artifact.py` inspects either the unsigned inspection
