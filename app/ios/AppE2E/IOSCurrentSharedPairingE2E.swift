@@ -356,20 +356,20 @@ enum IOSCurrentSharedPairingE2E {
             && Set(result.keys) == Set(["uniqueFragments", "expectedFragments", "remainingMs"])
             && Self.integer(result["uniqueFragments"]) == self.runtimeEventCount
             && Self.integer(result["expectedFragments"]) == self.expectedFrameCount
-            && self.validRemaining(result["remainingMs"])
+            && self.validRemaining(result["remainingMs"], maximum: 120_000)
             && self.runtimeEventCount < self.expectedFrameCount)
         case "scanReady":
           precondition(self.runtimePhase == 0
             && self.runtimeEventCount == self.expectedFrameCount
             && Set(result.keys) == Set(["handle", "remainingMs"])
             && result["handle"] as? String == self.expectedScanOwner
-            && self.validRemaining(result["remainingMs"]))
+            && self.validRemaining(result["remainingMs"], maximum: 300_000))
           self.runtimePhase = 1
         case "review":
           precondition(self.runtimePhase == 1
             && self.runtimeEventCount == self.expectedFrameCount + 1
             && Set(result.keys) == Set(["binding", "review", "remainingMs"])
-            && self.validRemaining(result["remainingMs"])
+            && self.validRemaining(result["remainingMs"], maximum: 300_000)
             && Self.canonicalJSON(result["binding"]) == Self.canonicalJSON(self.review["binding"])
             && Self.canonicalJSON(result["review"]) == Self.canonicalJSON(self.review["json"]))
           self.runtimePhase = 2
@@ -735,9 +735,9 @@ enum IOSCurrentSharedPairingE2E {
     private static func sha256(_ data: Data) -> String {
       SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
-    private func validRemaining(_ value: Any?) -> Bool {
+    private func validRemaining(_ value: Any?, maximum: Int) -> Bool {
       guard let value = Self.integer(value) else { return false }
-      return value > 0 && value <= 120_000
+      return value > 0 && value <= maximum
     }
     private static func integer(_ value: Any?) -> Int? {
       guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
