@@ -17,7 +17,7 @@ internal fun jvmVaultBlobs(
 ) = FileVaultBlobs(
     path, { source, target -> Files.createLink(target, source); Files.delete(source) }, sync,
     ::inspectJvmVaultTemporary, ::requireCurrentJvmVaultTemporary,
-    ::restrictJvmVaultTemporary,
+    ::restrictJvmVaultTemporary, ::inspectIncompleteJvmVaultTemporary,
 )
 
 private fun restrictJvmVaultTemporary(path: Path) = Files.setPosixFilePermissions(path, setOf(
@@ -25,16 +25,16 @@ private fun restrictJvmVaultTemporary(path: Path) = Files.setPosixFilePermission
     java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
 ))
 
-private fun inspectJvmVaultTemporary(path: Path, expectedSize: Int): VaultTemporaryInspection {
+private fun inspectIncompleteJvmVaultTemporary(path: Path, maximumSize: Int): VaultTemporaryInspection {
     val basic = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes::class.java, java.nio.file.LinkOption.NOFOLLOW_LINKS)
     val uid = (Files.getAttribute(path, "unix:uid", java.nio.file.LinkOption.NOFOLLOW_LINKS) as Number).toInt()
     val currentUid = (Files.getAttribute(path.parent, "unix:uid", java.nio.file.LinkOption.NOFOLLOW_LINKS) as Number).toInt()
     val links = (Files.getAttribute(path, "unix:nlink", java.nio.file.LinkOption.NOFOLLOW_LINKS) as Number).toLong()
     val mode = (Files.getAttribute(path, "unix:mode", java.nio.file.LinkOption.NOFOLLOW_LINKS) as Number).toInt()
-    validateVaultTemporaryAttributes(
-        VaultTemporaryAttributes(basic.isRegularFile, basic.size(), uid, links, mode), expectedSize, currentUid,
+    validateVaultTemporaryAttributesAtMost(
+        VaultTemporaryAttributes(basic.isRegularFile, basic.size(), uid, links, mode), maximumSize, currentUid,
     )
-    val bytes = ByteArray(expectedSize)
+    val bytes = ByteArray(basic.size().toInt())
     java.nio.channels.FileChannel.open(path, java.nio.file.StandardOpenOption.READ, java.nio.file.LinkOption.NOFOLLOW_LINKS).use { channel ->
         val destination = ByteBuffer.wrap(bytes)
         while (destination.hasRemaining()) if (channel.read(destination) <= 0) throw VaultFailure(VaultFailureCode.STORAGE)
@@ -43,6 +43,19 @@ private fun inspectJvmVaultTemporary(path: Path, expectedSize: Int): VaultTempor
     val device = (Files.getAttribute(path, "unix:dev", java.nio.file.LinkOption.NOFOLLOW_LINKS) as Number).toLong()
     val inode = (Files.getAttribute(path, "unix:ino", java.nio.file.LinkOption.NOFOLLOW_LINKS) as Number).toLong()
     return VaultTemporaryInspection(bytes, VaultTemporaryIdentity(device, inode))
+}
+
+private fun inspectJvmVaultTemporary(path: Path, expectedSize: Int): VaultTemporaryInspection =
+    inspectIncompleteJvmVaultTemporary(path, expectedSize).also {
+        if (it.bytes.size != expectedSize) {
+            it.bytes.fill(0)
+            throw VaultFailure(VaultFailureCode.STORAGE)
+        }
+    }
+
+private fun validateIncompleteJvmVaultTemporary(path: Path, maximumSize: Long) {
+    if (maximumSize > Int.MAX_VALUE) throw VaultFailure(VaultFailureCode.STORAGE)
+    inspectIncompleteJvmVaultTemporary(path, maximumSize.toInt()).bytes.fill(0)
 }
 
 private fun requireCurrentJvmVaultTemporary(path: Path, inspection: VaultTemporaryInspection) {
@@ -782,6 +795,8 @@ class VaultStoreTest {
                 val attributes = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes::class.java)
                 if (!attributes.isRegularFile || attributes.size() != size) throw VaultFailure(VaultFailureCode.CORRUPT)
             },
+            ::validateIncompleteJvmVaultTemporary,
+            ::restrictJvmVaultTemporary,
         )
         val prepared = pending.prepare(AndroidVaultProfile.STRONGBOX, VaultNetwork.TESTNET)
         assertEquals(VaultPendingCreationState.PREPARED, pending.read()!!.state)
@@ -834,6 +849,319 @@ class VaultStoreTest {
         assertEquals(0, keys.deleted)
         assertArrayEquals(ByteArray(3) { 7 }, Files.readAllBytes(foreign))
         assertTrue(pending.read()!!.sameValue(prepared))
+    }
+
+    @Test fun preparedJournalRollsBackItsTruncatedAuthorizationUpdateBeforeDeletingKey() {
+        val directory = temporary.newFolder().toPath()
+        val pending = FileVaultPendingCreations(
+            directory,
+            { source, target -> Files.createLink(target, source) },
+            {},
+            { path, size ->
+                val attributes = Files.readAttributes(
+                    path, java.nio.file.attribute.BasicFileAttributes::class.java,
+                    java.nio.file.LinkOption.NOFOLLOW_LINKS,
+                )
+                if (!attributes.isRegularFile || attributes.size() != size) {
+                    throw VaultFailure(VaultFailureCode.CORRUPT)
+                }
+            },
+            ::validateIncompleteJvmVaultTemporary,
+            ::restrictJvmVaultTemporary,
+        )
+        val prepared = pending.prepare(AndroidVaultProfile.STRONGBOX, VaultNetwork.TESTNET)
+        val keys = SyntheticVaultKeys().also { it.generate(AndroidVaultProfile.STRONGBOX) }
+        val update = directory.resolve(
+            ".creation-${prepared.transactionId.joinToString("") { "%02x".format(it) }}.update.tmp",
+        )
+        val truncated = ByteArray(31) { 0x5a }
+        Files.write(update, truncated)
+        restrictJvmVaultTemporary(update)
+
+        reconcilePendingCreation(
+            keys,
+            object : VaultBlobs {
+                override fun contains() = false
+                override fun read() = error("absent")
+                override fun commitNew(record: ByteArray) = error("unused")
+            },
+            SyntheticVaultExpectations(), pending, VaultNetwork.TESTNET,
+        )
+
+        assertFalse(keys.contains())
+        assertEquals(1, keys.deleted)
+        assertNull(pending.read())
+        assertFalse(Files.exists(update))
+    }
+
+    @Test fun authorizedJournalRepairsItsTruncatedBlobAndExpectationTemporaries() {
+        fun authorized(): Triple<SyntheticVaultKeys, MemoryVaultPendingCreations, VaultPendingCreation> {
+            val keys = SyntheticVaultKeys().also { it.generate(AndroidVaultProfile.STRONGBOX) }
+            val pending = MemoryVaultPendingCreations()
+            val prepared = pending.prepare(AndroidVaultProfile.STRONGBOX, VaultNetwork.TESTNET)
+            val record = encryptedRecord(
+                prepared.form,
+                KeyGenerator.getInstance("AES").apply { init(256) }.generateKey(),
+                ByteArray(VaultEnvelope.PLAINTEXT_BYTES),
+            )
+            return Triple(
+                keys, pending,
+                pending.authorize(prepared, record, VaultExpectationCodec.encode(prepared.form.profile, VaultNetwork.TESTNET)),
+            )
+        }
+
+        run {
+            val directory = temporary.newFolder().toPath()
+            val (keys, pending, journal) = authorized()
+            val blobs = jvmVaultBlobs(directory)
+            val partial = directory.resolve(
+                ".vault-${journal.transactionId.joinToString("") { "%02x".format(it) }}.tmp",
+            )
+            Files.write(partial, journal.record.copyOf(37))
+            restrictJvmVaultTemporary(partial)
+            val expectations = SyntheticVaultExpectations()
+            reconcilePendingCreation(keys, blobs, expectations, pending, VaultNetwork.TESTNET)
+            assertTrue(keys.contains())
+            assertNull(pending.read())
+            assertFalse(Files.exists(partial))
+            assertArrayEquals(journal.record, blobs.read())
+            assertEquals(journal.form.profile, expectations.profile)
+        }
+
+        run {
+            val directory = temporary.newFolder().toPath()
+            val (keys, pending, journal) = authorized()
+            val blobs = jvmVaultBlobs(directory)
+            blobs.commitOwned(journal.record, journal.transactionId)
+            val partial = directory.resolve(
+                ".expected-${journal.transactionId.joinToString("") { "%02x".format(it) }}.tmp",
+            )
+            Files.write(partial, journal.expectation.copyOf(7))
+            restrictJvmVaultTemporary(partial)
+            val diskExpectations = FileVaultExpectations(
+                directory, VaultNetwork.TESTNET,
+                { _, _ -> error("publication is covered by the synthetic marker below") },
+                {}, ::inspectJvmVaultTemporary, ::requireCurrentJvmVaultTemporary,
+                ::restrictJvmVaultTemporary, ::inspectIncompleteJvmVaultTemporary,
+            )
+            val committed = SyntheticVaultExpectations()
+            val expectations = object : VaultExpectations by committed {
+                override fun reconcileOwnedTemporary(
+                    profile: AndroidVaultProfile,
+                    transactionId: ByteArray,
+                    expected: ByteArray,
+                ) = diskExpectations.reconcileOwnedTemporary(profile, transactionId, expected)
+            }
+            reconcilePendingCreation(keys, blobs, expectations, pending, VaultNetwork.TESTNET)
+            assertTrue(keys.contains())
+            assertNull(pending.read())
+            assertFalse(Files.exists(partial))
+            assertEquals(journal.form.profile, committed.profile)
+        }
+    }
+
+    @Test fun exactAuthorizedJournalCanReplaceFullPrivateUnfinishedBlobButDirectCommitCannot() {
+        val directory = temporary.newFolder().toPath()
+        val keys = SyntheticVaultKeys().also { it.generate(AndroidVaultProfile.STRONGBOX) }
+        val pending = MemoryVaultPendingCreations()
+        val prepared = pending.prepare(AndroidVaultProfile.STRONGBOX, VaultNetwork.TESTNET)
+        val record = encryptedRecord(
+            prepared.form,
+            KeyGenerator.getInstance("AES").apply { init(256) }.generateKey(),
+            ByteArray(VaultEnvelope.PLAINTEXT_BYTES),
+        )
+        val marker = VaultExpectationCodec.encode(prepared.form.profile, VaultNetwork.TESTNET)
+        val authorized = pending.authorize(prepared, record, marker)
+        val blobs = jvmVaultBlobs(directory)
+        val path = directory.resolve(
+            ".vault-${authorized.transactionId.joinToString("") { "%02x".format(it) }}.tmp",
+        )
+        val mismatch = ByteArray(VaultEnvelope.BYTES) { 0x44 }
+        Files.write(path, mismatch)
+        restrictJvmVaultTemporary(path)
+
+        fails(VaultFailureCode.STORAGE) { blobs.commitOwned(record, authorized.transactionId) }
+        assertArrayEquals(mismatch, Files.readAllBytes(path))
+
+        val expectations = SyntheticVaultExpectations()
+        reconcilePendingCreation(keys, blobs, expectations, pending, VaultNetwork.TESTNET)
+        assertArrayEquals(record, blobs.read())
+        assertEquals(prepared.form.profile, expectations.profile)
+        assertNull(pending.read())
+        assertFalse(Files.exists(path))
+        assertEquals(0, keys.deleted)
+    }
+
+    @Test fun incompleteRepairPreservesUnsafeMetadataAndInspectionCloseFailure() {
+        run {
+            val directory = temporary.newFolder().toPath()
+            val pending = FileVaultPendingCreations(
+                directory,
+                { source, target -> Files.createLink(target, source) },
+                {},
+                { path, size ->
+                    val attributes = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes::class.java)
+                    if (!attributes.isRegularFile || attributes.size() != size) {
+                        throw VaultFailure(VaultFailureCode.CORRUPT)
+                    }
+                },
+                ::validateIncompleteJvmVaultTemporary,
+                ::restrictJvmVaultTemporary,
+            )
+            val prepared = pending.prepare(AndroidVaultProfile.STRONGBOX, VaultNetwork.TESTNET)
+            val keys = SyntheticVaultKeys().also { it.generate(AndroidVaultProfile.STRONGBOX) }
+            val update = directory.resolve(
+                ".creation-${prepared.transactionId.joinToString("") { "%02x".format(it) }}.update.tmp",
+            )
+            Files.write(update, ByteArray(19) { 3 })
+            restrictJvmVaultTemporary(update)
+            val alias = directory.resolve("update-hardlink")
+            Files.createLink(alias, update)
+            fails(VaultFailureCode.STORAGE) {
+                reconcilePendingCreation(
+                    keys,
+                    object : VaultBlobs {
+                        override fun contains() = false
+                        override fun read() = error("absent")
+                        override fun commitNew(record: ByteArray) = error("unused")
+                    },
+                    SyntheticVaultExpectations(), pending, VaultNetwork.TESTNET,
+                )
+            }
+            assertTrue(keys.contains())
+            assertTrue(pending.read()!!.sameValue(prepared))
+            assertTrue(Files.exists(update))
+            assertTrue(Files.exists(alias))
+        }
+
+        run {
+            val directory = temporary.newFolder().toPath()
+            val keys = SyntheticVaultKeys().also { it.generate(AndroidVaultProfile.STRONGBOX) }
+            val pending = MemoryVaultPendingCreations()
+            val prepared = pending.prepare(AndroidVaultProfile.STRONGBOX, VaultNetwork.TESTNET)
+            val record = encryptedRecord(
+                prepared.form,
+                KeyGenerator.getInstance("AES").apply { init(256) }.generateKey(),
+                ByteArray(VaultEnvelope.PLAINTEXT_BYTES),
+            )
+            val authorized = pending.authorize(
+                prepared, record,
+                VaultExpectationCodec.encode(prepared.form.profile, VaultNetwork.TESTNET),
+            )
+            val path = directory.resolve(
+                ".vault-${authorized.transactionId.joinToString("") { "%02x".format(it) }}.tmp",
+            )
+            Files.write(path, record.copyOf(23))
+            restrictJvmVaultTemporary(path)
+            val blobs = FileVaultBlobs(
+                directory, { _, _ -> fail("close failure must reject before publication") }, {},
+                ::inspectJvmVaultTemporary, ::requireCurrentJvmVaultTemporary, ::restrictJvmVaultTemporary,
+                { _, _ -> throw VaultFailure(VaultFailureCode.STORAGE) },
+            )
+            fails(VaultFailureCode.STORAGE) {
+                reconcilePendingCreation(keys, blobs, SyntheticVaultExpectations(), pending, VaultNetwork.TESTNET)
+            }
+            assertTrue(keys.contains())
+            assertTrue(pending.read()!!.sameValue(authorized))
+            assertArrayEquals(record.copyOf(23), Files.readAllBytes(path))
+        }
+    }
+
+    @Test fun authorizedCrashPointsAfterBlobAndMarkerConvergeWithoutDeletingKey() {
+        for (markerAlreadyPublished in listOf(false, true)) {
+            val directory = temporary.newFolder().toPath()
+            val keys = SyntheticVaultKeys().also { it.generate(AndroidVaultProfile.STRONGBOX) }
+            val pending = MemoryVaultPendingCreations()
+            val prepared = pending.prepare(AndroidVaultProfile.STRONGBOX, VaultNetwork.TESTNET)
+            val record = encryptedRecord(
+                prepared.form,
+                KeyGenerator.getInstance("AES").apply { init(256) }.generateKey(),
+                ByteArray(VaultEnvelope.PLAINTEXT_BYTES),
+            )
+            val marker = VaultExpectationCodec.encode(prepared.form.profile, VaultNetwork.TESTNET)
+            val authorized = pending.authorize(prepared, record, marker)
+            val blobs = jvmVaultBlobs(directory)
+            val expectations = SyntheticVaultExpectations()
+            blobs.commitOwned(record, authorized.transactionId)
+            if (markerAlreadyPublished) {
+                expectations.commitOwned(prepared.form.profile, authorized.transactionId, marker)
+            }
+
+            reconcilePendingCreation(keys, blobs, expectations, pending, VaultNetwork.TESTNET)
+
+            assertArrayEquals(record, blobs.read())
+            assertEquals(prepared.form.profile, expectations.profile)
+            assertNull(pending.read())
+            assertTrue(keys.contains())
+            assertEquals(0, keys.deleted)
+        }
+    }
+
+    @Test fun postRenameSyncFailuresConvergeFromPublishedJournalBlobAndMarker() {
+        val directory = temporary.newFolder().toPath()
+        var journalSyncs = 0
+        val pending = FileVaultPendingCreations(
+            directory,
+            { source, target -> Files.createLink(target, source) },
+            { if (++journalSyncs == 2) throw java.io.IOException("authorized journal sync") },
+            { path, size ->
+                val attributes = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes::class.java)
+                if (!attributes.isRegularFile || attributes.size() != size) throw VaultFailure(VaultFailureCode.CORRUPT)
+            },
+            ::validateIncompleteJvmVaultTemporary,
+            ::restrictJvmVaultTemporary,
+        )
+        val prepared = pending.prepare(AndroidVaultProfile.STRONGBOX, VaultNetwork.TESTNET)
+        val record = encryptedRecord(
+            prepared.form,
+            KeyGenerator.getInstance("AES").apply { init(256) }.generateKey(),
+            ByteArray(VaultEnvelope.PLAINTEXT_BYTES),
+        )
+        val marker = VaultExpectationCodec.encode(prepared.form.profile, VaultNetwork.TESTNET)
+        fails(VaultFailureCode.STORAGE) { pending.authorize(prepared, record, marker) }
+        val authorized = pending.read()!!
+        assertEquals(VaultPendingCreationState.AUTHORIZED, authorized.state)
+
+        val keys = SyntheticVaultKeys().also { it.generate(AndroidVaultProfile.STRONGBOX) }
+        var blobSyncs = 0
+        val failingBlobs = FileVaultBlobs(
+            directory,
+            { source, target -> Files.createLink(target, source); Files.delete(source) },
+            { if (++blobSyncs == 2) throw java.io.IOException("blob sync") },
+            ::inspectJvmVaultTemporary, ::requireCurrentJvmVaultTemporary, ::restrictJvmVaultTemporary,
+        )
+        val expectations = object : VaultExpectations {
+            var form: AndroidVaultStorageForm? = null
+            var failOnce = true
+            override fun read() = form?.profile
+            override fun readForm() = form
+            override fun commitNew(profile: AndroidVaultProfile) = error("unused")
+            override fun commitOwned(profile: AndroidVaultProfile, transactionId: ByteArray, expected: ByteArray) {
+                form = AndroidVaultStorageForm.bound(profile, VaultNetwork.TESTNET)
+                if (failOnce) {
+                    failOnce = false
+                    throw VaultFailure(VaultFailureCode.STORAGE)
+                }
+            }
+        }
+        try {
+            reconcilePendingCreation(keys, failingBlobs, expectations, pending, VaultNetwork.TESTNET)
+            fail("Expected post-rename directory sync failure")
+        } catch (_: java.io.IOException) { }
+        assertArrayEquals(record, failingBlobs.read())
+        assertTrue(pending.read()!!.sameValue(authorized))
+
+        val stableBlobs = jvmVaultBlobs(directory)
+        fails(VaultFailureCode.STORAGE) {
+            reconcilePendingCreation(keys, stableBlobs, expectations, pending, VaultNetwork.TESTNET)
+        }
+        assertEquals(prepared.form, expectations.readForm())
+        assertTrue(pending.read()!!.sameValue(authorized))
+
+        reconcilePendingCreation(keys, stableBlobs, expectations, pending, VaultNetwork.TESTNET)
+        assertNull(pending.read())
+        assertTrue(keys.contains())
+        assertEquals(0, keys.deleted)
     }
 
     @Test fun authorizedInterruptionResumesExactCiphertextThenPublishesMarkerLast() {
@@ -1084,6 +1412,7 @@ class VaultStoreTest {
         val temporary = directory.resolve(name)
         val foreign = ByteArray(VaultEnvelope.BYTES) { 0x55 }
         Files.write(temporary, foreign)
+        restrictJvmVaultTemporary(temporary)
         fails(VaultFailureCode.STORAGE) { f.blobs.commitOwned(record, transactionId) }
         assertArrayEquals(foreign, Files.readAllBytes(temporary))
         assertFalse(Files.exists(directory.resolve("vault.bin")))
@@ -1092,6 +1421,12 @@ class VaultStoreTest {
     @Test fun deterministicTemporaryRequiresPrivateSingleLinkCurrentOwnerAndExactSize() {
         val valid = VaultTemporaryAttributes(true, VaultEnvelope.BYTES.toLong(), 501, 1, 0x180)
         validateVaultTemporaryAttributes(valid, VaultEnvelope.BYTES, 501)
+        validateVaultTemporaryAttributesAtMost(valid.copy(size = 0), VaultEnvelope.BYTES, 501)
+        fails(VaultFailureCode.STORAGE) {
+            validateVaultTemporaryAttributesAtMost(
+                valid.copy(size = VaultEnvelope.BYTES + 1L), VaultEnvelope.BYTES, 501,
+            )
+        }
         for (unsafe in listOf(
             valid.copy(regular = false), valid.copy(size = VaultEnvelope.BYTES + 1L),
             valid.copy(uid = 502), valid.copy(links = 2), valid.copy(mode = 0x184),

@@ -157,6 +157,7 @@ internal interface VaultBlobs {
     fun commitNew(record: ByteArray)
     fun commitOwned(record: ByteArray, transactionId: ByteArray) = commitNew(record)
     fun deleteOwnedTemporary(transactionId: ByteArray) = Unit
+    fun reconcileOwnedTemporary(record: ByteArray, transactionId: ByteArray) = Unit
 }
 
 private fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
@@ -177,39 +178,68 @@ internal fun validateVaultTemporaryAttributes(
     expectedSize: Int,
     currentUid: Int,
 ) {
-    if (!attributes.regular || attributes.size != expectedSize.toLong() || attributes.uid != currentUid ||
+    validateVaultTemporaryAttributesAtMost(attributes, expectedSize, currentUid)
+    if (attributes.size != expectedSize.toLong()) throw VaultFailure(VaultFailureCode.STORAGE)
+}
+
+internal fun validateVaultTemporaryAttributesAtMost(
+    attributes: VaultTemporaryAttributes,
+    maximumSize: Int,
+    currentUid: Int,
+) {
+    if (!attributes.regular || attributes.size < 0 || attributes.size > maximumSize.toLong() ||
+        attributes.uid != currentUid ||
         attributes.links != 1L || attributes.mode and 0x3F != 0) {
         throw VaultFailure(VaultFailureCode.STORAGE)
     }
 }
 
-internal fun inspectAndroidVaultTemporary(path: Path, expectedSize: Int): VaultTemporaryInspection {
+private fun inspectAndroidVaultTemporaryAtMost(path: Path, maximumSize: Int): VaultTemporaryInspection {
     val descriptor = try {
         Os.open(path.toString(), OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK, 0)
     } catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
+    var bytes: ByteArray? = null
     try {
         val stat = Os.fstat(descriptor)
-        validateVaultTemporaryAttributes(VaultTemporaryAttributes(
+        validateVaultTemporaryAttributesAtMost(VaultTemporaryAttributes(
             OsConstants.S_ISREG(stat.st_mode), stat.st_size, stat.st_uid, stat.st_nlink, stat.st_mode,
-        ), expectedSize, Os.getuid())
-        val bytes = ByteArray(expectedSize)
-        if (Os.pread(descriptor, bytes, 0, bytes.size, 0L) != bytes.size ||
-            Os.pread(descriptor, ByteArray(1), 0, 1, expectedSize.toLong()) != 0) {
-            bytes.fill(0)
+        ), maximumSize, Os.getuid())
+        val contents = ByteArray(stat.st_size.toInt())
+        bytes = contents
+        if (Os.pread(descriptor, contents, 0, contents.size, 0L) != contents.size ||
+            Os.pread(descriptor, ByteArray(1), 0, 1, contents.size.toLong()) != 0) {
+            contents.fill(0)
             throw VaultFailure(VaultFailureCode.STORAGE)
         }
         val named = Os.lstat(path.toString())
         if (named.st_dev != stat.st_dev || named.st_ino != stat.st_ino) {
-            bytes.fill(0)
+            contents.fill(0)
             throw VaultFailure(VaultFailureCode.STORAGE)
         }
-        return VaultTemporaryInspection(bytes, VaultTemporaryIdentity(stat.st_dev, stat.st_ino))
-    } catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
+        return VaultTemporaryInspection(contents, VaultTemporaryIdentity(stat.st_dev, stat.st_ino))
+    } catch (_: Exception) {
+        bytes?.fill(0)
+        throw VaultFailure(VaultFailureCode.STORAGE)
+    }
     finally {
         try { Os.close(descriptor) }
-        catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
+        catch (_: Exception) {
+            bytes?.fill(0)
+            throw VaultFailure(VaultFailureCode.STORAGE)
+        }
     }
 }
+
+internal fun inspectAndroidVaultTemporary(path: Path, expectedSize: Int): VaultTemporaryInspection =
+    inspectAndroidVaultTemporaryAtMost(path, expectedSize).also {
+        if (it.bytes.size != expectedSize) {
+            it.bytes.fill(0)
+            throw VaultFailure(VaultFailureCode.STORAGE)
+        }
+    }
+
+internal fun inspectIncompleteAndroidVaultTemporary(path: Path, maximumSize: Int): VaultTemporaryInspection =
+    inspectAndroidVaultTemporaryAtMost(path, maximumSize)
 
 internal fun requireCurrentAndroidVaultTemporary(path: Path, inspection: VaultTemporaryInspection) {
     val named = try { Os.lstat(path.toString()) }
@@ -260,6 +290,7 @@ internal class FileVaultBlobs(
     private val inspectTemporary: (Path, Int) -> VaultTemporaryInspection = ::inspectAndroidVaultTemporary,
     private val requireCurrentTemporary: (Path, VaultTemporaryInspection) -> Unit = ::requireCurrentAndroidVaultTemporary,
     private val restrictTemporary: (Path) -> Unit = ::restrictAndroidVaultTemporary,
+    private val inspectIncompleteTemporary: (Path, Int) -> VaultTemporaryInspection = ::inspectIncompleteAndroidVaultTemporary,
 ) : VaultBlobs {
     private val record = directory.resolve("vault.bin")
 
@@ -343,8 +374,34 @@ internal class FileVaultBlobs(
     }
 
     override fun deleteOwnedTemporary(transactionId: ByteArray) {
+        if (transactionId.size != VaultPendingCreation.TRANSACTION_ID_BYTES) {
+            throw VaultFailure(VaultFailureCode.STORAGE)
+        }
         val temporary = directory.resolve(".vault-${transactionId.hex()}.tmp")
         if (Files.exists(temporary, NOFOLLOW_LINKS)) throw VaultFailure(VaultFailureCode.STORAGE)
+    }
+
+    override fun reconcileOwnedTemporary(record: ByteArray, transactionId: ByteArray) {
+        VaultEnvelope.parse(record).close()
+        if (transactionId.size != VaultPendingCreation.TRANSACTION_ID_BYTES) {
+            throw VaultFailure(VaultFailureCode.STORAGE)
+        }
+        val temporary = directory.resolve(".vault-${transactionId.hex()}.tmp")
+        if (!Files.exists(temporary, NOFOLLOW_LINKS)) return
+        val inspection = inspectIncompleteTemporary(temporary, VaultEnvelope.BYTES)
+        try {
+            if (inspection.bytes.size == record.size && inspection.bytes.contentEquals(record)) return
+            // The caller has already validated the exact AUTHORIZED journal and
+            // fixed target absence under the exclusive process writer. Within
+            // that boundary this exact random transaction name is the unfinished
+            // write; direct commitOwned never receives this repair authority.
+            requireCurrentTemporary(temporary, inspection)
+            Files.delete(temporary)
+            syncDirectory(directory)
+            if (Files.exists(temporary, NOFOLLOW_LINKS)) throw VaultFailure(VaultFailureCode.STORAGE)
+        } catch (failure: VaultFailure) { throw failure }
+        catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
+        finally { inspection.bytes.fill(0) }
     }
 }
 
@@ -515,11 +572,15 @@ internal fun reconcilePendingCreation(
         finally { existing.fill(0) }
     } else {
         if (marker != null) throw VaultFailure(VaultFailureCode.STORAGE)
+        blobs.reconcileOwnedTemporary(pending.record, pending.transactionId)
         blobs.commitOwned(pending.record, pending.transactionId)
     }
 
     when (marker) {
-        null -> expectations.commitOwned(form.profile, pending.transactionId, pending.expectation)
+        null -> {
+            expectations.reconcileOwnedTemporary(form.profile, pending.transactionId, pending.expectation)
+            expectations.commitOwned(form.profile, pending.transactionId, pending.expectation)
+        }
         form -> Unit
         else -> throw VaultFailure(VaultFailureCode.STORAGE)
     }

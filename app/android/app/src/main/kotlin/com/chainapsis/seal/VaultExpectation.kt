@@ -61,6 +61,11 @@ internal interface VaultExpectations {
         }
         commitNew(profile)
     }
+    fun reconcileOwnedTemporary(
+        profile: AndroidVaultProfile,
+        transactionId: ByteArray,
+        expected: ByteArray,
+    ) = Unit
 
     private fun expectedNetwork(expected: ByteArray): VaultNetwork =
         VaultExpectationCodec.decodeForm(expected).network ?: throw VaultFailure(VaultFailureCode.STORAGE)
@@ -107,6 +112,7 @@ internal class FileVaultExpectations(
     private val inspectTemporary: (Path, Int) -> VaultTemporaryInspection = ::inspectAndroidVaultTemporary,
     private val requireCurrentTemporary: (Path, VaultTemporaryInspection) -> Unit = ::requireCurrentAndroidVaultTemporary,
     private val restrictTemporary: (Path) -> Unit = ::restrictAndroidVaultTemporary,
+    private val inspectIncompleteTemporary: (Path, Int) -> VaultTemporaryInspection = ::inspectIncompleteAndroidVaultTemporary,
 ) : VaultExpectations {
     private val path = directory.resolve("vault.expected")
     private fun directoryPresent(): Boolean {
@@ -160,6 +166,34 @@ internal class FileVaultExpectations(
             throw VaultFailure(VaultFailureCode.STORAGE)
         }
         commit(profile, transactionId, expected)
+    }
+
+    override fun reconcileOwnedTemporary(
+        profile: AndroidVaultProfile,
+        transactionId: ByteArray,
+        expected: ByteArray,
+    ) {
+        if (!VaultExpectationCodec.encode(profile, network).contentEquals(expected) ||
+            transactionId.size != VaultPendingCreation.TRANSACTION_ID_BYTES) {
+            throw VaultFailure(VaultFailureCode.STORAGE)
+        }
+        val temporary = directory.resolve(
+            ".expected-${transactionId.joinToString("") { byte -> "%02x".format(byte) }}.tmp",
+        )
+        if (!Files.exists(temporary, NOFOLLOW_LINKS)) return
+        val inspection = inspectIncompleteTemporary(temporary, VaultExpectationCodec.BYTES)
+        try {
+            if (inspection.bytes.size == expected.size && inspection.bytes.contentEquals(expected)) return
+            // Only reconciliation of an exact durable AUTHORIZED journal calls
+            // this method, after proving the fixed marker is absent. Direct
+            // publication remains conservative and never repairs a mismatch.
+            requireCurrentTemporary(temporary, inspection)
+            Files.delete(temporary)
+            syncDirectory(directory)
+            if (Files.exists(temporary, NOFOLLOW_LINKS)) throw VaultFailure(VaultFailureCode.STORAGE)
+        } catch (failure: VaultFailure) { throw failure }
+        catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
+        finally { inspection.bytes.fill(0) }
     }
 
     private fun commit(profile: AndroidVaultProfile, transactionId: ByteArray?, encoded: ByteArray) {

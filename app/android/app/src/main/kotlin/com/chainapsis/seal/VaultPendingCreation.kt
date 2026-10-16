@@ -169,6 +169,8 @@ internal class FileVaultPendingCreations(
     private val publish: (Path, Path) -> Unit = ::publishAndroidVaultFile,
     private val syncDirectory: (Path) -> Unit = ::syncVaultDirectory,
     private val validateOwnedFile: (Path, Long) -> Unit = ::validatePendingCreationFile,
+    private val validateOwnedIncompleteFile: (Path, Long) -> Unit = ::validateIncompletePendingCreationFile,
+    private val restrictTemporary: (Path) -> Unit = ::restrictAndroidVaultTemporary,
 ) : VaultPendingCreations {
     private val path = directory.resolve("vault.creation.pending")
 
@@ -222,13 +224,22 @@ internal class FileVaultPendingCreations(
     override fun deleteOwnedTemporary(value: VaultPendingCreation) {
         val temporary = updateTemporary(value)
         if (!Files.exists(temporary, NOFOLLOW_LINKS)) return
-        val candidate = try { VaultPendingCreationCodec.decode(readExact(temporary)) }
-        catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
-        if (candidate.state != VaultPendingCreationState.AUTHORIZED || !candidate.sameTransaction(value)) {
+        // Atomic replacement consumes this name. Its presence beside an
+        // AUTHORIZED main journal is therefore not produced by the protocol.
+        if (value.state != VaultPendingCreationState.PREPARED) {
             throw VaultFailure(VaultFailureCode.STORAGE)
         }
-        Files.delete(temporary)
-        syncDirectory(directory)
+        try {
+            // PREPARED was durable before this exact random name could be
+            // created. Under the private-directory/exclusive-writer boundary,
+            // a strict file no larger than one journal is the interrupted update,
+            // even when force or close left it too short to decode.
+            validateOwnedIncompleteFile(temporary, VaultPendingCreationCodec.BYTES.toLong())
+            Files.delete(temporary)
+            syncDirectory(directory)
+            if (Files.exists(temporary, NOFOLLOW_LINKS)) throw VaultFailure(VaultFailureCode.STORAGE)
+        } catch (failure: VaultFailure) { throw failure }
+        catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
     }
 
     private fun updateTemporary(value: VaultPendingCreation) =
@@ -237,6 +248,7 @@ internal class FileVaultPendingCreations(
     private fun writeNew(target: Path, bytes: ByteArray) {
         try {
             FileChannel.open(target, WRITE, CREATE_NEW, NOFOLLOW_LINKS).use { channel ->
+                restrictTemporary(target)
                 val source = ByteBuffer.wrap(bytes)
                 while (source.hasRemaining()) channel.write(source)
                 channel.force(true)
@@ -277,4 +289,25 @@ private fun validatePendingCreationFile(path: Path, size: Long) {
             throw VaultFailure(VaultFailureCode.CORRUPT)
         }
     } finally { Os.close(descriptor) }
+}
+
+private fun validateIncompletePendingCreationFile(path: Path, maximumSize: Long) {
+    val descriptor = try {
+        Os.open(path.toString(), OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK, 0)
+    } catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
+    try {
+        val stat = Os.fstat(descriptor)
+        if (maximumSize > Int.MAX_VALUE) throw VaultFailure(VaultFailureCode.STORAGE)
+        validateVaultTemporaryAttributesAtMost(
+            VaultTemporaryAttributes(
+                OsConstants.S_ISREG(stat.st_mode), stat.st_size, stat.st_uid, stat.st_nlink, stat.st_mode,
+            ),
+            maximumSize.toInt(), Os.getuid(),
+        )
+    } catch (failure: VaultFailure) { throw failure }
+    catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
+    finally {
+        try { Os.close(descriptor) }
+        catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
+    }
 }
