@@ -191,6 +191,32 @@ The JSON C ABI uses `seal_mobile_call` and `seal_mobile_free`, with a pointer/le
 
 The selected mobile graph excludes the proving host, database, network client and `test-authorization` feature. Only `seal-mobile` enables the privileged `seal-core/native-vault` feature; the independently selected core has no authorization feature. Its consuming `VaultMaterial` completion requires a confirmed canonical vault record; the raw-seed operation completion is crate-private. There is no public generic authorization constructor or signing/hash-signing command. The synthetic test-authorization capability remains unavailable through the app.
 
+## Closed linked-TEX native extension
+
+The Testnet-only linked-TEX extension has a dedicated native scan and approval
+binding. It shares the process-wide request owner with ordinary, independent
+batch and schema-2 shared-spend work. Its 96-byte binding contains the scan
+handle, linked digest and review hash; the equally sized independent-batch
+binding is a distinct type and cannot authorize a TEX pair.
+
+Protected retrieval derives the ordinary account context and transparent
+account extension from the same seed. The ordinary export, protected record,
+network binding and capabilities remain unchanged. A separate explicit native
+reveal exports the extension; it never silently extends ordinary pairing.
+Mainnet admission remains closed before TEX key derivation.
+
+Approval consumes the complete funding/payment pair. Fresh protected retrieval
+produces both signatures or no response. Rendering requires the exact completed
+lease, canonical response hash, linked/review bindings and verified funding
+signature location. Original deadlines, one-use rendering and exact-owner
+cancellation apply through retry and delayed worker completion. QR and response
+limits are unchanged. The online-only test host independently verifies both
+signatures against the original PCZTs and extracts both effect transactions.
+
+These native entries do not add a Flutter product route or extend schema-2
+messages. Android/iOS custody wiring, shared Scan routing, UX and application
+acceptance remain separate work; native host tests establish none of those.
+
 ## Direct native ordinary-signing boundary
 
 This interface implements shared signing mechanics, not platform authentication. Trusted Kotlin/Swift custody adapters must call it only after deliberate approval and actual protected retrieval; the native coordinators and the deliberate shared-app approval route implement that composition. Rust cannot verify an OS authentication result from plaintext bytes. A native process/OS compromise is outside this enforcement boundary.

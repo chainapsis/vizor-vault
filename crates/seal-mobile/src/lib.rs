@@ -26,8 +26,9 @@ pub use adoption_api::{
 };
 pub use native_api::{
     SealNativeBatchBinding, SealNativeBinding, SealNativeDisplayResult, SealNativeFinishResult,
-    SealNativeLeaseResult, SealNativeStatus, SealNativeToken, seal_native_abort, seal_native_begin,
-    seal_native_begin_independent_batch, seal_native_cancel_handle, seal_native_finish,
+    SealNativeLeaseResult, SealNativeLinkedTexBinding, SealNativeStatus, SealNativeToken,
+    seal_native_abort, seal_native_begin, seal_native_begin_independent_batch,
+    seal_native_begin_linked_tex, seal_native_cancel_handle, seal_native_finish,
     seal_native_render_response, seal_native_status,
 };
 pub use phrase_api::{SealPhraseBeginResult, seal_phrase_reveal_begin, seal_vault_reveal_phrase};
@@ -39,10 +40,12 @@ pub use spend_api::{
 };
 pub use vault_api::{
     SealVaultScanResult, seal_vault_abort, seal_vault_begin_independent_batch_review_scan,
-    seal_vault_begin_multiple_recipient_review_scan, seal_vault_begin_review_scan,
-    seal_vault_challenge, seal_vault_confirm, seal_vault_create, seal_vault_dictionary,
-    seal_vault_export, seal_vault_export_pairing_context, seal_vault_network_status,
-    seal_vault_render_pairing_context, seal_vault_restore, seal_vault_validate, seal_vault_words,
+    seal_vault_begin_linked_tex_review_scan, seal_vault_begin_multiple_recipient_review_scan,
+    seal_vault_begin_review_scan, seal_vault_challenge, seal_vault_confirm, seal_vault_create,
+    seal_vault_dictionary, seal_vault_export, seal_vault_export_pairing_context,
+    seal_vault_export_tex_account_extension, seal_vault_network_status,
+    seal_vault_render_pairing_context, seal_vault_render_tex_account_extension, seal_vault_restore,
+    seal_vault_validate, seal_vault_words,
 };
 
 use std::{
@@ -56,12 +59,15 @@ use seal_core::independent_batch::{
     IndependentBatchPolicy, IndependentBatchReview, ValidatedIndependentBatchRequest,
     validate_independent_batch_request,
 };
+use seal_core::linked_tex::{
+    LinkedTexReview, ValidatedLinkedTexRequest, validate_linked_tex_request,
+};
 use seal_core::multiple_recipient::{
     MultipleRecipientPolicy, MultipleRecipientReview, ValidatedMultipleRecipientRequest,
     validate_multiple_recipient_signing_request,
 };
 use seal_core::{AccountContext, Policy, ValidatedRequest, validate_signing_request};
-use seal_protocol::{Message, NetworkId, ReceiveStatus, UrReassembler};
+use seal_protocol::{Message, NetworkId, ReceiveStatus, TexAccountExtension, UrReassembler};
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -129,6 +135,7 @@ enum PendingRequest {
     Ordinary(ValidatedRequest),
     MultipleRecipient(ValidatedMultipleRecipientRequest),
     IndependentBatch(ValidatedIndependentBatchRequest),
+    LinkedTex(Box<ValidatedLinkedTexRequest>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,6 +143,7 @@ enum SigningProfile {
     Ordinary,
     MultipleRecipientV1,
     IndependentTransactionBatchV1,
+    LinkedTexV1,
 }
 
 impl PendingRequest {
@@ -144,6 +152,7 @@ impl PendingRequest {
             Self::Ordinary(_) => SigningProfile::Ordinary,
             Self::MultipleRecipient(_) => SigningProfile::MultipleRecipientV1,
             Self::IndependentBatch(_) => SigningProfile::IndependentTransactionBatchV1,
+            Self::LinkedTex(_) => SigningProfile::LinkedTexV1,
         }
     }
 
@@ -152,6 +161,7 @@ impl PendingRequest {
             Self::Ordinary(request) => request.review().action_count,
             Self::MultipleRecipient(request) => request.review().action_count,
             Self::IndependentBatch(request) => request.review().items.len() as u32,
+            Self::LinkedTex(_) => 2,
         }
     }
 
@@ -173,6 +183,27 @@ impl PendingRequest {
                 *request.review_hash(),
                 [0; 32],
             ),
+            Self::LinkedTex(request) => (
+                *request.request().linked_digest.as_bytes(),
+                *request.review_hash(),
+                [0; 32],
+            ),
+        }
+    }
+}
+
+enum ScanAuthority {
+    Account(AccountContext),
+    LinkedTex {
+        account: AccountContext,
+        extension: TexAccountExtension,
+    },
+}
+
+impl ScanAuthority {
+    fn account(&self) -> &AccountContext {
+        match self {
+            Self::Account(account) | Self::LinkedTex { account, .. } => account,
         }
     }
 }
@@ -180,7 +211,7 @@ impl PendingRequest {
 struct ScanningSession {
     handle: [u8; HANDLE_BYTES],
     opened_at: Instant,
-    account: AccountContext,
+    authority: ScanAuthority,
     profile: SigningProfile,
     reassembler: UrReassembler,
 }
@@ -315,6 +346,26 @@ struct IndependentBatchReviewResponse<'a> {
     review_hash: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LinkedTexReviewResponse<'a> {
+    ok: bool,
+    handle: String,
+    profile: &'static str,
+    review: LinkedTexPresentation<'a>,
+    linked_digest: String,
+    review_hash: String,
+}
+
+#[derive(Serialize)]
+struct LinkedTexPresentation<'a> {
+    #[serde(flatten)]
+    review: &'a LinkedTexReview,
+    // The full address is validated against the payment script and bound by
+    // linkedDigest; presentation never changes the frozen core review hash.
+    recipient_tex_address: &'a str,
+}
+
 impl SessionOwner {
     fn dispatch(&mut self, command: &Command, now: Instant) -> Result<Vec<u8>, StableError> {
         match command {
@@ -411,6 +462,46 @@ impl SessionOwner {
         profile: SigningProfile,
         now: Instant,
     ) -> Result<[u8; HANDLE_BYTES], StableError> {
+        if profile == SigningProfile::LinkedTexV1 {
+            return Err(StableError::InvalidRequest);
+        }
+        self.scan_begin_authority(ScanAuthority::Account(account), profile, now)
+    }
+
+    fn scan_begin_linked_tex(
+        &mut self,
+        account: AccountContext,
+        extension: TexAccountExtension,
+        now: Instant,
+    ) -> Result<[u8; HANDLE_BYTES], StableError> {
+        self.scan_begin_authority(
+            ScanAuthority::LinkedTex { account, extension },
+            SigningProfile::LinkedTexV1,
+            now,
+        )
+    }
+
+    fn scan_begin_authority(
+        &mut self,
+        authority: ScanAuthority,
+        profile: SigningProfile,
+        now: Instant,
+    ) -> Result<[u8; HANDLE_BYTES], StableError> {
+        if !matches!(
+            (&authority, profile),
+            (ScanAuthority::LinkedTex { .. }, SigningProfile::LinkedTexV1)
+                | (ScanAuthority::Account(_), SigningProfile::Ordinary)
+                | (
+                    ScanAuthority::Account(_),
+                    SigningProfile::MultipleRecipientV1
+                )
+                | (
+                    ScanAuthority::Account(_),
+                    SigningProfile::IndependentTransactionBatchV1
+                )
+        ) {
+            return Err(StableError::InvalidRequest);
+        }
         self.clear_expired(now);
         if !matches!(self.state, SessionState::Idle) || vault_api::has_draft(now) {
             return Err(StableError::SessionPending);
@@ -418,14 +509,14 @@ impl SessionOwner {
         if SIGNER_NETWORK == NetworkId::Mainnet && profile != SigningProfile::Ordinary {
             return Err(StableError::WrongNetwork);
         }
-        if account.network() != SIGNER_NETWORK {
+        if authority.account().network() != SIGNER_NETWORK {
             return Err(StableError::WrongNetwork);
         }
         let handle = random_handle()?;
         self.state = SessionState::Scanning(ScanningSession {
             handle,
             opened_at: now,
-            account,
+            authority,
             profile,
             reassembler: UrReassembler::new(),
         });
@@ -492,7 +583,7 @@ impl SessionOwner {
                         validate_signing_request(
                             Policy::nu6_3(SIGNER_NETWORK),
                             &signing_request,
-                            &scanning.account,
+                            scanning.authority.account(),
                         )
                         .map_err(|_| StableError::ValidationFailed)?,
                     ),
@@ -500,11 +591,11 @@ impl SessionOwner {
                         validate_multiple_recipient_signing_request(
                             MultipleRecipientPolicy::bounded_testnet(),
                             &signing_request,
-                            &scanning.account,
+                            scanning.authority.account(),
                         )
                         .map_err(|_| StableError::ValidationFailed)?,
                     ),
-                    SigningProfile::IndependentTransactionBatchV1 => {
+                    SigningProfile::IndependentTransactionBatchV1 | SigningProfile::LinkedTexV1 => {
                         return Err(StableError::InvalidRequest);
                     }
                 };
@@ -524,9 +615,35 @@ impl SessionOwner {
                 let request = validate_independent_batch_request(
                     IndependentBatchPolicy::bounded_testnet(),
                     &request,
-                    &scanning.account,
+                    scanning.authority.account(),
                 )
                 .map(PendingRequest::IndependentBatch)
+                .map_err(|_| StableError::ValidationFailed)?;
+                self.state = SessionState::Reviewing(PendingSession {
+                    handle,
+                    opened_at: scanning.opened_at,
+                    request,
+                });
+                self.review_for_handle(handle)
+            }
+            Ok(ReceiveStatus::Complete(Message::LinkedTexRequest(request))) => {
+                if scanning.profile != SigningProfile::LinkedTexV1 {
+                    return Err(StableError::InvalidRequest);
+                }
+                if request.network != NetworkId::Testnet {
+                    return Err(StableError::WrongNetwork);
+                }
+                let ScanAuthority::LinkedTex { account, extension } = &scanning.authority else {
+                    return Err(StableError::InvalidRequest);
+                };
+                let request = validate_linked_tex_request(
+                    Policy::nu6_3(NetworkId::Testnet),
+                    &request,
+                    extension,
+                    account,
+                )
+                .map(Box::new)
+                .map(PendingRequest::LinkedTex)
                 .map_err(|_| StableError::ValidationFailed)?;
                 self.state = SessionState::Reviewing(PendingSession {
                     handle,
@@ -608,6 +725,17 @@ impl SessionOwner {
                     review_hash: hex::encode(request.review_hash()),
                 })
             }
+            PendingRequest::LinkedTex(request) => serialize_json(&LinkedTexReviewResponse {
+                ok: true,
+                handle: hex::encode(pending.handle),
+                profile: "linked_tex_v1",
+                review: LinkedTexPresentation {
+                    review: request.review(),
+                    recipient_tex_address: &request.request().original_tex_address,
+                },
+                linked_digest: hex::encode(request.request().linked_digest.as_bytes()),
+                review_hash: hex::encode(request.review_hash()),
+            }),
         }
     }
 
@@ -1962,6 +2090,18 @@ mod tests {
     }
 
     #[test]
+    fn linked_tex_native_binding_has_a_distinct_fixed_layout() {
+        use std::mem::{align_of, offset_of, size_of};
+        assert_eq!(size_of::<SealNativeLinkedTexBinding>(), 96);
+        assert_eq!(align_of::<SealNativeLinkedTexBinding>(), 1);
+        assert_eq!(offset_of!(SealNativeLinkedTexBinding, handle), 0);
+        assert_eq!(offset_of!(SealNativeLinkedTexBinding, linked_digest), 32);
+        assert_eq!(offset_of!(SealNativeLinkedTexBinding, review_hash), 64);
+        assert_eq!(size_of::<SealNativeBatchBinding>(), 96);
+        assert_eq!(size_of::<SealNativeBinding>(), 128);
+    }
+
+    #[test]
     fn public_header_keeps_json_and_fixed_native_operations_separate() {
         let header = include_str!("../include/seal_mobile.h");
         for symbol in [
@@ -1971,6 +2111,10 @@ mod tests {
             "seal_native_status",
             "seal_native_abort",
             "seal_native_finish",
+            "seal_native_begin_linked_tex(",
+            "seal_vault_export_tex_account_extension(",
+            "seal_vault_render_tex_account_extension(",
+            "seal_vault_begin_linked_tex_review_scan(",
         ] {
             assert!(header.contains(symbol));
         }

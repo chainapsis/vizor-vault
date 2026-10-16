@@ -68,6 +68,11 @@ impl ValidatedLinkedTexRequest {
     pub fn review(&self) -> &LinkedTexReview {
         &self.review
     }
+    /// Exact verified funding signature locations for native response admission.
+    pub fn required_funding_signatures(&self) -> &[SignatureLocation] {
+        &self.funding_signatures
+    }
+
     pub fn review_hash(&self) -> &[u8; 32] {
         &self.review_hash
     }

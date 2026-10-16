@@ -1501,6 +1501,40 @@ mod tests {
     }
 
     #[test]
+    fn shared_spend_scan_excludes_the_closed_linked_tex_scan_owner() {
+        if SIGNER_NETWORK != NetworkId::Testnet {
+            return;
+        }
+        let now = Instant::now();
+        let handle = [0xa7; HANDLE_BYTES];
+        let mut owner = SessionOwner {
+            state: SessionState::SpendScanning(SpendScanningSession {
+                handle,
+                opened_at: now,
+                reassembler: UrReassembler::new(),
+            }),
+        };
+        let (account, extension) = vault_material().into_linked_tex_review_context().unwrap();
+        assert!(matches!(
+            owner.scan_begin_linked_tex(account, extension, now),
+            Err(StableError::SessionPending)
+        ));
+        assert_eq!(owner.active_handle(), Some(handle));
+        owner.cancel_handle(handle, now).unwrap();
+        let (account, extension) = vault_material().into_linked_tex_review_context().unwrap();
+        let linked = owner
+            .scan_begin_linked_tex(account, extension, now)
+            .unwrap();
+        assert!(matches!(owner.state, SessionState::Scanning(_)));
+        assert!(matches!(
+            owner.cancel_handle(handle, now),
+            Err(StableError::InvalidHandle)
+        ));
+        assert_eq!(owner.active_handle(), Some(linked));
+        owner.cancel_handle(linked, now).unwrap();
+    }
+
+    #[test]
     fn keyless_preflight_private_review_and_native_finish_share_one_binding() {
         let material = vault_material();
         let payload = material.protected_payload().unwrap();

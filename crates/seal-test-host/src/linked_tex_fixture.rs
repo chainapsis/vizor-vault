@@ -277,11 +277,132 @@ pub fn build_linked_tex_fixture() -> Result<LinkedTexFixtureBuild> {
     })
 }
 
+/// Independently verifies a complete native response against the host's
+/// original pair and extracts both transactions. No partial result escapes.
+/// The funding proof must belong to the host's original funding PCZT.
+pub fn verify_and_finalize_linked_tex(
+    proven_funding: &[u8],
+    request: &seal_protocol::LinkedTexRequest,
+    response: &seal_protocol::LinkedTexResponse,
+) -> Result<(
+    crate::finalization::FinalizedTransaction,
+    crate::finalization::FinalizedTransaction,
+)> {
+    use crate::finalization::{FinalizedTransaction, verify_and_finalize};
+    use pczt::{
+        Pczt,
+        roles::{
+            signer::Signer, spend_finalizer::SpendFinalizer, tx_extractor::TransactionExtractor,
+        },
+    };
+
+    response.verify_binding(request)?;
+    let funding_request = seal_protocol::SigningRequest::new(
+        request.funding.request_id,
+        request.network,
+        request.account_commitment,
+        request.funding.pczt().to_vec(),
+    )?;
+    let funding = verify_and_finalize(
+        proven_funding,
+        &funding_request,
+        request.funding.review_hash,
+        &response.funding,
+    )?;
+    ensure!(
+        funding.txid == *request.funding.effect_hash.as_bytes(),
+        "funding effect changed"
+    );
+
+    let original_payment = Pczt::parse(request.payment.pczt())
+        .map_err(|error| anyhow::anyhow!("payment PCZT: {error:?}"))?;
+    let payment = Updater::new(original_payment)
+        .update_transparent_with(|mut bundle| {
+            bundle.update_input_with(0, |mut input| {
+                input.set_hash160_preimage(request.funding.ephemeral_pubkey.to_vec());
+                Ok(())
+            })
+        })
+        .map_err(|error| anyhow::anyhow!("payment preimage: {error:?}"))?
+        .finish();
+    let serialized = payment
+        .clone()
+        .serialize()
+        .map_err(|error| anyhow::anyhow!("payment encoding: {error:?}"))?;
+    let payment_effect = crate::fixture::effect_hash(&serialized)?;
+    ensure!(
+        payment_effect == *request.payment.effect_hash.as_bytes(),
+        "payment effect changed"
+    );
+    let mut signer =
+        Signer::new(payment).map_err(|error| anyhow::anyhow!("payment signer: {error:?}"))?;
+    let signature = secp256k1::ecdsa::Signature::from_der(response.payment.signature.as_bytes())?;
+    signer
+        .append_transparent_signature(response.payment.input_index as usize, signature)
+        .map_err(|error| anyhow::anyhow!("payment signature: {error:?}"))?;
+    let payment = SpendFinalizer::new(signer.finish())
+        .finalize_spends()
+        .map_err(|error| anyhow::anyhow!("payment finalization: {error:?}"))?;
+    let payment = TransactionExtractor::new(payment)
+        .extract()
+        .map_err(|error| anyhow::anyhow!("payment extraction: {error:?}"))?;
+    let txid = *payment.txid().as_ref();
+    ensure!(
+        txid == payment_effect,
+        "payment transaction ID differs from reviewed effects"
+    );
+    let mut bytes = Vec::new();
+    payment.write(&mut bytes)?;
+    Ok((
+        funding,
+        FinalizedTransaction {
+            bytes,
+            txid,
+            effect_hash: payment_effect,
+        },
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use pczt::Pczt;
 
     use super::*;
+
+    #[test]
+    fn frozen_native_pair_verifies_both_preserved_signatures_and_current_review() {
+        use seal_protocol::Message;
+        let request_bytes =
+            include_bytes!("../../seal-mobile/test-fixtures/linked-tex-native-vault/request.cbor");
+        let response_bytes =
+            include_bytes!("../../seal-mobile/test-fixtures/linked-tex-native-vault/response.cbor");
+        let Message::LinkedTexRequest(request) = Message::decode(request_bytes).unwrap() else {
+            panic!("linked request");
+        };
+        let response = Message::decode(response_bytes).unwrap();
+        assert_eq!(response.encode().unwrap(), response_bytes);
+        let Message::LinkedTexResponse(response) = response else {
+            panic!("linked response");
+        };
+        let review: seal_core::linked_tex::LinkedTexReview = serde_json::from_slice(
+            include_bytes!("../../seal-mobile/test-fixtures/linked-tex-native-vault/review.json"),
+        )
+        .unwrap();
+        let hash = seal_core::linked_tex::compute_linked_tex_review_hash(&review).unwrap();
+        assert_eq!(request.funding.review_hash.as_bytes(), &hash);
+        assert_eq!(request.payment.review_hash.as_bytes(), &hash);
+        let (funding, payment) = verify_and_finalize_linked_tex(
+            include_bytes!(
+                "../../seal-mobile/test-fixtures/linked-tex-native-vault/funding-proven.pczt"
+            ),
+            &request,
+            &response,
+        )
+        .unwrap();
+        assert_eq!(funding.txid, *request.funding.effect_hash.as_bytes());
+        assert_eq!(payment.txid, *request.payment.effect_hash.as_bytes());
+        assert!(!funding.bytes.is_empty() && !payment.bytes.is_empty());
+    }
 
     #[test]
     fn wallet_proposal_builds_exact_linked_original_pczts() {

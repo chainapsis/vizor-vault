@@ -39,6 +39,13 @@ typedef struct SealNativeBatchBinding {
   uint8_t review_hash[32];
 } SealNativeBatchBinding;
 
+/* Distinct linked-pair authority, even though its size equals the batch binding. */
+typedef struct SealNativeLinkedTexBinding {
+  SealNativeToken handle;
+  uint8_t linked_digest[32];
+  uint8_t review_hash[32];
+} SealNativeLinkedTexBinding;
+
 /* Status: 0 ok, 1 invalid input, 2 invalid handle, 3 binding mismatch,
  * 4 pending, 5 expired, 6 invalid lease, 7 unavailable, 8 operation failed,
  * 9 internal, 10 response limit, 11 protected record for another network,
@@ -58,6 +65,7 @@ typedef struct SealNativeFinishResult {
 SealNativeLeaseResult seal_native_begin(SealNativeBinding binding);
 SealNativeLeaseResult seal_native_begin_independent_batch(
     SealNativeBatchBinding binding);
+SealNativeLeaseResult seal_native_begin_linked_tex(SealNativeLinkedTexBinding binding);
 uint32_t seal_native_status(SealNativeToken lease);
 /* Exact originating request handle, never an authentication lease. */
 uint32_t seal_native_cancel_handle(SealNativeToken handle);
@@ -162,6 +170,11 @@ uint32_t seal_vault_abort(SealNativeToken token);
  * record encoded for this build's network; there is no in-memory conversion.
  * A foreign record returns 11 or 12 and, for signing, ends the exact lease. */
 SealNativeFinishResult seal_vault_export(const uint8_t *input, size_t len);
+/* Separate protected reveal; closed Testnet extension, never ordinary pairing. */
+SealNativeFinishResult seal_vault_export_tex_account_extension(
+    const uint8_t *input, size_t len);
+SealNativeDisplayResult seal_vault_render_tex_account_extension(
+    const uint8_t *input, size_t len);
 /* Explicit re-pairing payload: the unchanged account identity plus an
  * authenticated public Sapling review context in canonical kind-9 CBOR. */
 SealNativeFinishResult seal_vault_export_pairing_context(
@@ -242,6 +255,10 @@ SealVaultScanResult seal_vault_begin_multiple_recipient_review_scan(
     const uint8_t *input, size_t len);
 /* Separate bounded 2..4 independent-transaction batch authority. */
 SealVaultScanResult seal_vault_begin_independent_batch_review_scan(
+    const uint8_t *input, size_t len);
+
+/* Closed Testnet linked funding/payment pair; no product route admission. */
+SealVaultScanResult seal_vault_begin_linked_tex_review_scan(
     const uint8_t *input, size_t len);
 
 /* Plain canonical Testnet Orchard-only UA, 1..128 bytes; no URI/normalization.

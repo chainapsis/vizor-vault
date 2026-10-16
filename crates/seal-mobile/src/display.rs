@@ -11,8 +11,8 @@ use seal_core::{
     spend_v2::{ReviewPoolV2, SignatureLocationV2},
 };
 use seal_protocol::{
-    AccountCapabilities, Message, NetworkId, PROTOCOL_VERSION, PoolId, ReviewContextCommitment,
-    UrFragmentEncoder,
+    AccountCapabilities, LINKED_TEX_SIGHASH_ALL, Message, NetworkId, PROTOCOL_VERSION, PoolId,
+    ReviewContextCommitment, UrFragmentEncoder,
 };
 use serde::Serialize;
 use zeroize::{Zeroize, Zeroizing};
@@ -65,6 +65,36 @@ struct IndependentBatchResponseDisplay {
     batch_digest: String,
     review_hash: String,
     item_count: usize,
+    frames: Vec<QrFrame>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TexAccountExtensionDisplay {
+    ok: bool,
+    kind: &'static str,
+    protocol_version: u8,
+    profile: &'static str,
+    network: &'static str,
+    account_index: u32,
+    ordinary_account_commitment: String,
+    tex_context_commitment: String,
+    capabilities: u32,
+    frames: Vec<QrFrame>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LinkedTexResponseDisplay {
+    ok: bool,
+    kind: &'static str,
+    protocol_version: u8,
+    profile: &'static str,
+    request_id: String,
+    account_commitment: String,
+    tex_context_commitment: String,
+    linked_digest: String,
+    review_hash: String,
     frames: Vec<QrFrame>,
 }
 
@@ -151,6 +181,33 @@ fn account_message_display(
     bounded_output(&display)
 }
 
+pub(crate) fn tex_account_extension_display(bytes: &[u8]) -> Result<Vec<u8>, StableError> {
+    let message = Message::decode(bytes).map_err(|_| StableError::InvalidAccount)?;
+    let Message::TexAccountExtension(extension) = &message else {
+        return Err(StableError::InvalidAccount);
+    };
+    if extension.network != NetworkId::Testnet
+        || extension.account_index != 0
+        || extension.capabilities.0 != seal_protocol::TexCapabilities::SIGN_LINKED_TEX
+        || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidAccount)?).as_slice()
+            != bytes
+    {
+        return Err(StableError::InvalidAccount);
+    }
+    bounded_output(&TexAccountExtensionDisplay {
+        ok: true,
+        kind: "texAccountExtension",
+        protocol_version: PROTOCOL_VERSION,
+        profile: "linked_tex_v1",
+        network: "testnet",
+        account_index: extension.account_index,
+        ordinary_account_commitment: hex::encode(extension.ordinary_account_commitment.0),
+        tex_context_commitment: hex::encode(extension.tex_context_commitment.0),
+        capabilities: extension.capabilities.0,
+        frames: qr_frames(&message)?,
+    })
+}
+
 fn qr_frames(message: &Message) -> Result<Vec<QrFrame>, StableError> {
     qr_frames_with(message, FRAGMENT_BYTES, MAX_FRAMES)
 }
@@ -205,6 +262,41 @@ pub(super) fn signing_response_display(
 ) -> Result<Vec<u8>, StableError> {
     let message = Message::decode(bytes).map_err(|_| StableError::InvalidInput)?;
     if let (
+        NativeDisplayBinding::LinkedTex(binding),
+        Message::LinkedTexResponse(response),
+        SigningProfile::LinkedTexV1,
+    ) = (binding, &message, authority.profile)
+    {
+        let signatures_match = authority.action_count == 2
+            && response.funding.signatures.len() == 1
+            && response.funding.signatures[0].pool == PoolId::Ironwood
+            && Some(response.funding.signatures[0].action_index) == authority.linked_funding_index;
+        if response.linked_digest.as_bytes() != &binding.linked_digest
+            || response.funding.review_hash.as_bytes() != &binding.review_hash
+            || response.payment.review_hash.as_bytes() != &binding.review_hash
+            || response.funding.account_commitment != response.account_commitment
+            || !signatures_match
+            || response.payment.input_index != 0
+            || response.payment.sighash_type != LINKED_TEX_SIGHASH_ALL
+            || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidInput)?).as_slice()
+                != bytes
+        {
+            return Err(StableError::InvalidInput);
+        }
+        return bounded_output(&LinkedTexResponseDisplay {
+            ok: true,
+            kind: "linkedTexResponse",
+            protocol_version: PROTOCOL_VERSION,
+            profile: "linked_tex_v1",
+            request_id: hex::encode(response.request_id.0),
+            account_commitment: hex::encode(response.account_commitment.0),
+            tex_context_commitment: hex::encode(response.tex_context_commitment.0),
+            linked_digest: hex::encode(response.linked_digest.0),
+            review_hash: hex::encode(binding.review_hash),
+            frames: qr_frames(&message)?,
+        });
+    }
+    if let (
         NativeDisplayBinding::IndependentBatch(binding),
         Message::IndependentBatchResponse(response),
         SigningProfile::IndependentTransactionBatchV1,
@@ -250,7 +342,7 @@ pub(super) fn signing_response_display(
                 (3..=5).contains(&authority.action_count)
                     && response.signatures[0].action_index < authority.action_count
             }
-            SigningProfile::IndependentTransactionBatchV1 => false,
+            SigningProfile::IndependentTransactionBatchV1 | SigningProfile::LinkedTexV1 => false,
         };
     if response.request_digest.as_bytes() != &binding.request_digest
         || response.review_hash.as_bytes() != &binding.review_hash
