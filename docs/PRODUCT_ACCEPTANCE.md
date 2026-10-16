@@ -4,6 +4,32 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+### Mainnet release-mode artifact checkpoint, 2026-10-16 UTC
+
+Explicit Mainnet build commands and artifact inspections pass at Vault
+`2b66493a9513d60b2c6c97d8db49172129aa80d3` / tree
+`d5bb759b1e7dff514c8a0e9ec278a59387623695`. The unsigned Android arm64
+`inspection` APK passes all 17 static checks, including permission, backup and
+test-code exclusions. The unsigned iPhoneOS Release/AOT bundle passes its
+linkage, configuration and test-code/fixture exclusions. Both unstripped native
+libraries pass the platform RNG backend check. Exact build logs, inspection
+receipts and stable artifact copies have an independent integrity review.
+
+The APK SHA-256 is
+`920a21c73149f37f8555edbd369f115d0c60c0162fd374e07a9fec6fe7dcd6e9`;
+the iOS bundle tree SHA-256 is
+`f687627e914ca02451b62ff26ef10518e677a1750b8f080e619e96c2c1964f80`.
+Both are byte-identical to the preserved `df7d688` artifacts. These commands
+reuse existing build caches; this is not an independent clean rebuild or
+reproducibility result. The observed source snapshot is not embedded
+compile-source attestation. RNG imports do not establish physical key custody.
+
+Neither artifact is an officially signed distribution or a same-team signed
+iPhone candidate. No device installation or real-wallet operation occurs in
+this checkpoint. Existing-install identity, effective Keychain access-group
+continuity, provisioning/offline-launch conditions and attended physical
+acceptance remain open. Earlier app executions retain their exact revisions.
+
 ### Android core paired software checkpoint, 2026-10-16 UTC
 
 Six Mainnet Android-signer/iOS-Vizor cases pass with PRIVATE Companion
