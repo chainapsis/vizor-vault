@@ -45,6 +45,30 @@ binary result. Strict fmt and all-target Clippy remain failed, separately from
 this passing native lane. Physical and signed-distribution acceptance remain
 open. See [PRODUCT_ACCEPTANCE.md](PRODUCT_ACCEPTANCE.md) for the exact limits.
 
+### Android core app checkpoint — 2026-10-16 UTC
+
+Six fresh Android-signer/iOS-Vizor cases pass at Companion
+`31dbf2e2c1c76da6b0a57abc570ff129de8d9d17` and canonical SDK `e6a8719`:
+ordinary, self, actual native Max over three notes, four internal changes, and
+Immediate migration with three and seventeen Orchard inputs. Ordinary/self/Max
+execute at Vault `ab188c6`; four-change and both Immediate cases execute at
+`2186733`. Only excluded Android test sources differ, and the application APK
+is byte-identical across those two Vault revisions.
+
+Every case imports the displayed account QR, cold-restarts the same connected
+account, retains the actual native producer plan, independently decodes displayed
+request/response pixels, verifies the complete signature set against the original
+PCZT and finishes fresh proof, checkpoint, one loopback submission, native history,
+result ACK, empty outbox and both Homes. Each has an independent receipt review.
+The four owned change cards each require full-address expansion inside the review
+scroll viewport and collapse before the next card. The successful retry preserves
+the initial pre-sign test failure and the existing Companion data identity.
+
+These are synthetic custody/authentication, injected-camera and loopback software
+results. They do not replace physical measurements, complete either platform's
+matrix or change the separate strict-formatting/Clippy and distribution gates.
+See [PRODUCT_ACCEPTANCE.md](PRODUCT_ACCEPTANCE.md) for exact scope and sources.
+
 ### Standalone Sapling source and app checkpoint — 2026-10-16 UTC
 
 Companion `87a73ead47a9f9cb7d6b251994eebf18e7ec9317` admits standalone

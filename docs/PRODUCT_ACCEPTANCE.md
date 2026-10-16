@@ -4,6 +4,49 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+### Android core paired software checkpoint, 2026-10-16 UTC
+
+Six Mainnet Android-signer/iOS-Vizor cases pass with PRIVATE Companion
+`31dbf2e2c1c76da6b0a57abc570ff129de8d9d17` and canonical SDK
+`e6a8719d7ff8e59254a49f4e22875c469659cbe7`:
+
+| Case | Verified shape | Vault execution source |
+| --- | --- | --- |
+| Ordinary | Two funded Ironwood inputs, recipient payment and internal change | `ab188c6997dcfb96dfb74fd9d6b4192b556f64e1` |
+| Self | Owned external payment, complete required set including a zero-value input, only fees leaving the account | `ab188c6` |
+| Max | Actual native Max selection over three spendable notes, ZIP-317 fee and no change | `ab188c6` |
+| Four changes | One Ironwood input, recipient payment and four verified internal outputs | `2186733df4a40b08af0e3b1e10e7d9fd65537755` |
+| Immediate, three inputs | Three required Orchard signatures and one owned Ironwood output | `2186733` |
+| Immediate, seventeen inputs | Seventeen required Orchard signatures and one owned Ironwood output | `2186733` |
+
+Each case connects through displayed account QR pixels, preserves the connected
+account across a cold restart, and uses the existing native producer's retained
+original PCZT. Displayed request and response QR pixels are independently
+decoded. Every required signature is verified against that original transaction;
+fresh proof/extraction, durable checkpoint, exactly one loopback submission,
+native history, result acknowledgement, empty outbox and both Homes complete.
+Independent receipt reviews pass for all six cases.
+
+The four-change case verifies each full address separately, including repeated
+addresses: collapsed, one visible expansion fully inside the review ScrollView,
+then collapsed again. Immediate shows the verified migration amount, fee and
+account ownership without a completion-time claim. The iOS Vizor updates retain
+the original data-container identity and eight earlier public synthetic files.
+An initial four-change test stopped before signing because its fourth button
+was below the viewport; that failed run remains failed. The successful retry
+uses a corrected test locator and a fresh namespace without resetting data.
+
+These Vault changes affect only three excluded Android test files. The actual
+application APK is byte-identical before and after the locator correction;
+only the instrumentation APK changes. Earlier results retain their execution
+sources. JVM tests pass 305 cases; the core host adapters pass 24 cases and the
+bounded failed-run resource observation passes six additional host cases.
+
+Custody and key-access authentication are synthetic, camera input is injected,
+and RPC is loopback. These selected shapes do not establish physical camera
+timing, OS authentication, the full resource envelope, the other paired-platform
+combinations, signed distribution, physical update/recovery or full MVP acceptance.
+
 ### Complete native catalog checkpoint, 2026-10-16 UTC
 
 The complete strict native lane passes with verifier/pairing source
