@@ -2105,7 +2105,7 @@ final class IOSVaultCoordinator {
           self.retire(operation, failure: self.lifetime.currentFailure(ticket) ?? .cancelled)
           return
         }
-        let result = self.lifetime.commitIfActive(ticket) {
+        let result = self.lifetime.commitIfActive(ticket) { () -> Result<IOSVaultReadResult, IOSVaultFailure> in
           guard custody.isCurrent else { return .failure(.cancelled) }
           self.creationReconciled = false
           let committed = self.store.addConfirmed(buffer)
