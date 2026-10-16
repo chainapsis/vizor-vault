@@ -26,12 +26,14 @@ internal class SyntheticVaultKeys : VaultKeys {
     var cleanupNoop = false
     var exactForm: AndroidVaultStorageForm? = null
     var ambiguous = false
+    var beforeGenerate: (() -> Unit)? = null
 
     override fun contains() = current != null
     override fun containsExactly(form: AndroidVaultStorageForm) =
         current != null && !ambiguous && (exactForm == null || exactForm == form)
     override fun generate(profile: AndroidVaultProfile): VaultWrappingKey {
         check(current == null)
+        beforeGenerate?.invoke()
         return VaultWrappingKey(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey(), observed)
             .also { current = it }
     }
@@ -259,7 +261,8 @@ class VaultStoreTest {
         val keys = SyntheticVaultKeys()
         val native = SyntheticVaultNative()
         val expectations = SyntheticVaultExpectations()
-        val store = AndroidVaultStore(keys, blobs, native, expectations, AndroidVaultStorageGate().reserveOwner(), VaultNetwork.TESTNET)
+        val pending = MemoryVaultPendingCreations()
+        val store = AndroidVaultStore(keys, blobs, native, expectations, AndroidVaultStorageGate().reserveOwner(), VaultNetwork.TESTNET, pending)
         val lifetime = AndroidVaultLifetime().also { it.resume() }
         var ticket = lifetime.reserve()
 
@@ -696,6 +699,137 @@ class VaultStoreTest {
         assertEquals(0, keyOnly.keys.deleted)
     }
 
+    @Test fun preparedJournalIsDurableBeforeWrappingKeyGeneration() {
+        val f = fixture()
+        f.keys.beforeGenerate = {
+            assertEquals(VaultPendingCreationState.PREPARED, f.pending.read()?.state)
+            assertFalse(f.blobs.contains())
+            assertNull(f.expectations.profile)
+        }
+        f.store.prepareCreation(AndroidVaultProfile.STRONGBOX).close()
+        assertNull(f.pending.read())
+        assertFalse(f.keys.contains())
+    }
+
+    @Test fun pendingCreationCodecRejectsEveryAuthenticatedFieldMutation() {
+        val prepared = VaultPendingCreationCodec.prepared(
+            AndroidVaultProfile.STRONGBOX, VaultNetwork.TESTNET, ByteArray(32) { (it + 1).toByte() },
+        )
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        cipher.updateAAD(VaultEnvelope.aad(prepared.form))
+        val encrypted = cipher.doFinal(ByteArray(VaultEnvelope.PLAINTEXT_BYTES))
+        val record = VaultEnvelope.encrypted(prepared.form.profile, cipher.iv, encrypted).use { it.encode() }
+        val authorized = VaultPendingCreationCodec.authorized(
+            prepared, record, VaultExpectationCodec.encode(prepared.form.profile, VaultNetwork.TESTNET),
+        )
+        for (value in listOf(prepared, authorized)) {
+            val encoded = VaultPendingCreationCodec.encode(value)
+            assertEquals(VaultPendingCreationCodec.BYTES, encoded.size)
+            assertEquals(value.state, VaultPendingCreationCodec.decode(encoded).state)
+            for (index in listOf(0, 9, 10, 11, 16, 55, 96, encoded.lastIndex)) {
+                val corrupt = encoded.copyOf().also { it[index] = (it[index].toInt() xor 1).toByte() }
+                fails(VaultFailureCode.CORRUPT) { VaultPendingCreationCodec.decode(corrupt) }
+            }
+        }
+        encrypted.fill(0); record.fill(0)
+    }
+
+    @Test fun filePendingCreationPublishesPreparedWithoutReplacementAndAtomicallyAuthorizes() {
+        val directory = temporary.newFolder().toPath()
+        val syncs = mutableListOf<Path>()
+        val pending = FileVaultPendingCreations(
+            directory,
+            { source, target -> Files.createLink(target, source) },
+            { syncs.add(it) },
+            { path, size ->
+                val attributes = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes::class.java)
+                if (!attributes.isRegularFile || attributes.size() != size) throw VaultFailure(VaultFailureCode.CORRUPT)
+            },
+        )
+        val prepared = pending.prepare(AndroidVaultProfile.STRONGBOX, VaultNetwork.TESTNET)
+        assertEquals(VaultPendingCreationState.PREPARED, pending.read()!!.state)
+        fails(VaultFailureCode.STORAGE) {
+            pending.prepare(AndroidVaultProfile.STRONGBOX, VaultNetwork.TESTNET)
+        }
+        assertTrue(pending.read()!!.sameTransaction(prepared))
+
+        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val record = encryptedRecord(prepared.form, key, ByteArray(VaultEnvelope.PLAINTEXT_BYTES))
+        val marker = VaultExpectationCodec.encode(prepared.form.profile, VaultNetwork.TESTNET)
+        val authorized = pending.authorize(prepared, record, marker)
+        assertEquals(VaultPendingCreationState.AUTHORIZED, pending.read()!!.state)
+        assertArrayEquals(record, pending.read()!!.record)
+        pending.deleteExact(authorized)
+        assertNull(pending.read())
+        assertEquals(3, syncs.size)
+    }
+
+    @Test fun preparedStartupRollsBackOnlyItsExactOwnedKeyAndJournal() {
+        val keys = SyntheticVaultKeys()
+        val pending = MemoryVaultPendingCreations()
+        pending.prepare(AndroidVaultProfile.STRONGBOX, VaultNetwork.TESTNET)
+        keys.generate(AndroidVaultProfile.STRONGBOX)
+        val blobs = object : VaultBlobs {
+            override fun contains() = false
+            override fun read() = error("absent")
+            override fun commitNew(record: ByteArray) = error("unused")
+        }
+        reconcilePendingCreation(keys, blobs, SyntheticVaultExpectations(), pending, VaultNetwork.TESTNET)
+        assertFalse(keys.contains())
+        assertEquals(1, keys.deleted)
+        assertNull(pending.read())
+    }
+
+    @Test fun authorizedInterruptionResumesExactCiphertextThenPublishesMarkerLast() {
+        val directory = temporary.newFolder().toPath()
+        val disk = jvmVaultBlobs(directory)
+        var failPublication = true
+        val blobs = object : VaultBlobs {
+            override fun contains() = disk.contains()
+            override fun read() = disk.read()
+            override fun commitNew(record: ByteArray) = disk.commitNew(record)
+            override fun commitOwned(record: ByteArray, transactionId: ByteArray) {
+                if (failPublication) throw VaultFailure(VaultFailureCode.STORAGE)
+                disk.commitOwned(record, transactionId)
+            }
+        }
+        val f = Fixture(directory, blobs)
+        fails(VaultFailureCode.STORAGE) { f.create() }
+        val authorized = f.pending.read()!!
+        assertEquals(VaultPendingCreationState.AUTHORIZED, authorized.state)
+        assertTrue(f.keys.contains())
+        assertFalse(blobs.contains())
+        assertNull(f.expectations.profile)
+
+        failPublication = false
+        reconcilePendingCreation(f.keys, blobs, f.expectations, f.pending, VaultNetwork.TESTNET)
+        assertArrayEquals(authorized.record, blobs.read())
+        assertEquals(AndroidVaultProfile.STRONGBOX, f.expectations.profile)
+        assertNull(f.pending.read())
+        assertEquals(0, f.keys.deleted)
+    }
+
+    @Test fun reconciliationPreservesForeignOrMismatchedCustody() {
+        val keys = SyntheticVaultKeys()
+        val pending = MemoryVaultPendingCreations()
+        pending.prepare(AndroidVaultProfile.STRONGBOX, VaultNetwork.TESTNET)
+        keys.generate(AndroidVaultProfile.STRONGBOX)
+        keys.ambiguous = true
+        val blobs = object : VaultBlobs {
+            override fun contains() = false
+            override fun read() = error("absent")
+            override fun commitNew(record: ByteArray) = error("unused")
+        }
+        fails(VaultFailureCode.STORAGE) {
+            reconcilePendingCreation(keys, blobs, SyntheticVaultExpectations(), pending, VaultNetwork.TESTNET)
+        }
+        assertTrue(keys.contains())
+        assertNotNull(pending.read())
+        assertEquals(0, keys.deleted)
+    }
+
     @Test fun unexpectedWrappingLevelDoesNotFallBackAndDeletesOnlyNewKey() {
         val f = fixture()
         f.keys.observed = f.keys.observed.copy(securityLevel = 1)
@@ -878,6 +1012,22 @@ class VaultStoreTest {
         catch (_: java.nio.file.FileAlreadyExistsException) { }
         assertArrayEquals(original, f.blobs.read())
         Files.list(directory).use { assertEquals(1L, it.count()) }
+    }
+
+    @Test fun ownedPublicationNeverDeletesMismatchedDeterministicTemporary() {
+        val directory = temporary.newFolder().toPath()
+        val f = Fixture(directory)
+        f.create()
+        val record = f.blobs.read()
+        Files.delete(directory.resolve("vault.bin"))
+        val transactionId = ByteArray(VaultPendingCreation.TRANSACTION_ID_BYTES) { 0x2a }
+        val name = ".vault-${transactionId.joinToString("") { "%02x".format(it) }}.tmp"
+        val temporary = directory.resolve(name)
+        val foreign = ByteArray(VaultEnvelope.BYTES) { 0x55 }
+        Files.write(temporary, foreign)
+        fails(VaultFailureCode.STORAGE) { f.blobs.commitOwned(record, transactionId) }
+        assertArrayEquals(foreign, Files.readAllBytes(temporary))
+        assertFalse(Files.exists(directory.resolve("vault.bin")))
     }
 
     @Test fun cancelledReadCannotExportAndWrongCipherCannotBeReused() {

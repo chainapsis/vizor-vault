@@ -935,15 +935,16 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultRenderPairingC
     .unwrap_or(ptr::null_mut())
 }
 
-/// Publish only the fixed encrypted vault filename using Android API 30's
-/// atomic no-replace rename. App SELinux policy prohibits hard links.
+/// Publish one enumerated fixed vault filename using Android API 30's atomic
+/// no-replace rename. App SELinux policy prohibits hard links.
 /// Status: 0 published, 1 target exists, 2 unsupported, 3 storage/input failure.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_publishVaultRecord<'local>(
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_publishVaultFile<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     directory: JByteArray<'local>,
     temporary: JByteArray<'local>,
+    target: jint,
 ) -> jint {
     catch_unwind(AssertUnwindSafe(|| {
         let bounded = |array: &JByteArray<'_>, maximum| {
@@ -956,29 +957,81 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_publishVaultRecord<
         let Some(directory) = bounded(&directory, 4096) else {
             return 3;
         };
-        let Some(temporary) = bounded(&temporary, 64) else {
+        let Some(temporary) = bounded(&temporary, 128) else {
             return 3;
         };
-        if !directory.starts_with(b"/")
-            || !temporary.starts_with(b".vault-")
-            || !temporary.ends_with(b".tmp")
-            || temporary.len() <= 11
-            || !temporary[7..temporary.len() - 4]
-                .iter()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-        {
+        let Some(target) = VaultPublishTarget::parse(target, &temporary) else {
+            return 3;
+        };
+        if !directory.starts_with(b"/") {
             return 3;
         }
         let (Ok(directory), Ok(temporary)) = (CString::new(directory), CString::new(temporary))
         else {
             return 3;
         };
-        publish_vault_record(&directory, &temporary).unwrap_or(3)
+        publish_vault_file(&directory, &temporary, target).unwrap_or(3)
     }))
     .unwrap_or(3)
 }
 
-fn publish_vault_record(directory: &CString, temporary: &CString) -> Option<jint> {
+#[derive(Clone, Copy)]
+enum VaultPublishTarget {
+    Record,
+    Expectation,
+    PendingCreation,
+}
+
+impl VaultPublishTarget {
+    fn parse(wire: jint, temporary: &[u8]) -> Option<Self> {
+        let (target, prefix, middle_suffix) = match wire {
+            1 => (Self::Record, b".vault-".as_slice(), b".tmp".as_slice()),
+            2 => (
+                Self::Expectation,
+                b".expected-".as_slice(),
+                b".tmp".as_slice(),
+            ),
+            3 => (
+                Self::PendingCreation,
+                b".creation-".as_slice(),
+                b".prepare.tmp".as_slice(),
+            ),
+            _ => return None,
+        };
+        if !temporary.starts_with(prefix)
+            || !temporary.ends_with(middle_suffix)
+            || temporary.len() <= prefix.len() + middle_suffix.len()
+            || !temporary[prefix.len()..temporary.len() - middle_suffix.len()]
+                .iter()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        {
+            return None;
+        }
+        Some(target)
+    }
+
+    fn name(self) -> &'static std::ffi::CStr {
+        match self {
+            Self::Record => c"vault.bin",
+            Self::Expectation => c"vault.expected",
+            Self::PendingCreation => c"vault.creation.pending",
+        }
+    }
+
+    fn size(self) -> u64 {
+        match self {
+            Self::Record => 119,
+            Self::Expectation => 16,
+            Self::PendingCreation => 247,
+        }
+    }
+}
+
+fn publish_vault_file(
+    directory: &CString,
+    temporary: &CString,
+    target: VaultPublishTarget,
+) -> Option<jint> {
     // SAFETY: Both C strings are bounded, NUL-terminated and live through the
     // call. Owned Files close each successfully opened descriptor exactly once.
     let directory_fd = unsafe {
@@ -1004,7 +1057,7 @@ fn publish_vault_record(directory: &CString, temporary: &CString) -> Option<jint
     let source = unsafe { File::from_raw_fd(source_fd) };
     let metadata = source.metadata().ok()?;
     if !metadata.is_file()
-        || metadata.len() != 119
+        || metadata.len() != target.size()
         || metadata.nlink() != 1
         || metadata.uid() != unsafe { libc::getuid() }
         || metadata.mode() & 0o077 != 0
@@ -1018,7 +1071,7 @@ fn publish_vault_record(directory: &CString, temporary: &CString) -> Option<jint
             directory.as_raw_fd(),
             temporary.as_ptr(),
             directory.as_raw_fd(),
-            c"vault.bin".as_ptr(),
+            target.name().as_ptr(),
             libc::RENAME_NOREPLACE as libc::c_uint,
         )
     };

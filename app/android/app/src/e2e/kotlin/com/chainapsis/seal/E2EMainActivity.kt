@@ -500,7 +500,7 @@ class E2EMainActivity : MainActivity() {
             override fun reset() = NativeBridge.resetOwner()
         }
         return AndroidVaultCoordinator({ storageOwner ->
-            val disk = FileVaultBlobs(testRoot.resolve("vault"), ::publishAndroidVaultRecord, ::syncVaultDirectory)
+            val disk = FileVaultBlobs(testRoot.resolve("vault"), ::publishAndroidVaultFile, ::syncVaultDirectory)
             val blobs = object : VaultBlobs {
                 override fun contains() = disk.contains()
                 override fun read() = disk.read()

@@ -58,7 +58,7 @@ internal object NativeBridge {
     external fun vaultValidate(authenticated: ByteArray): Int
     // 0 build network, 1 invalid, 11 another network, 12 adoption required.
     external fun vaultNetworkStatus(authenticated: ByteArray): Int
-    external fun publishVaultRecord(directory: ByteArray, temporaryName: ByteArray): Int
+    external fun publishVaultFile(directory: ByteArray, temporaryName: ByteArray, target: Int): Int
     external fun beginVaultRemovalFiles(directory: ByteArray): ByteArray
     external fun stepVaultRemovalFiles(token: ByteArray, stage: Int): Int
     external fun closeVaultRemovalFiles(token: ByteArray): Int

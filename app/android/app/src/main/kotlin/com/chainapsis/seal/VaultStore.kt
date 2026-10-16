@@ -155,6 +155,24 @@ internal interface VaultBlobs {
     fun contains(): Boolean
     fun read(): ByteArray
     fun commitNew(record: ByteArray)
+    fun commitOwned(record: ByteArray, transactionId: ByteArray) = commitNew(record)
+    fun deleteOwnedTemporary(transactionId: ByteArray) = Unit
+}
+
+private fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
+
+private fun readExactFile(path: Path, size: Int): ByteArray {
+    val attributes = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+    if (!attributes.isRegularFile || attributes.size() != size.toLong()) throw VaultFailure(VaultFailureCode.STORAGE)
+    return ByteArray(size).also { bytes ->
+        FileChannel.open(path, READ, NOFOLLOW_LINKS).use { channel ->
+            val destination = ByteBuffer.wrap(bytes)
+            while (destination.hasRemaining()) {
+                if (channel.read(destination) <= 0) throw VaultFailure(VaultFailureCode.STORAGE)
+            }
+            if (channel.read(ByteBuffer.allocate(1)) != -1) throw VaultFailure(VaultFailureCode.STORAGE)
+        }
+    }
 }
 
 internal fun syncVaultDirectory(path: Path) {
@@ -165,9 +183,17 @@ internal fun syncVaultDirectory(path: Path) {
     } finally { Os.close(descriptor) }
 }
 
-internal fun publishAndroidVaultRecord(source: Path, target: Path) {
-    if (target != source.parent.resolve("vault.bin")) throw VaultFailure(VaultFailureCode.STORAGE)
-    when (NativeBridge.publishVaultRecord(source.parent.toString().encodeToByteArray(), source.fileName.toString().encodeToByteArray())) {
+internal enum class AndroidVaultPublishTarget(val wire: Int, val fileName: String) {
+    RECORD(1, "vault.bin"), EXPECTATION(2, "vault.expected"), PENDING_CREATION(3, "vault.creation.pending"),
+}
+
+internal fun publishAndroidVaultFile(source: Path, target: Path) {
+    val kind = AndroidVaultPublishTarget.entries.singleOrNull {
+        target == source.parent.resolve(it.fileName)
+    } ?: throw VaultFailure(VaultFailureCode.STORAGE)
+    when (NativeBridge.publishVaultFile(
+        source.parent.toString().encodeToByteArray(), source.fileName.toString().encodeToByteArray(), kind.wire,
+    )) {
         0 -> Unit
         1 -> throw java.nio.file.FileAlreadyExistsException(target.toString())
         2 -> throw VaultFailure(VaultFailureCode.UNAVAILABLE)
@@ -217,21 +243,51 @@ internal class FileVaultBlobs(
     }
 
     override fun commitNew(record: ByteArray) {
+        commit(record, null)
+    }
+
+    override fun commitOwned(record: ByteArray, transactionId: ByteArray) {
+        commit(record, transactionId)
+    }
+
+    private fun commit(record: ByteArray, transactionId: ByteArray?) {
         VaultEnvelope.parse(record).close()
-        val temporary = Files.createTempFile(directory, ".vault-", ".tmp")
+        val temporary = transactionId?.let {
+            require(it.size == VaultPendingCreation.TRANSACTION_ID_BYTES)
+            directory.resolve(".vault-${it.hex()}.tmp")
+        } ?: Files.createTempFile(directory, ".vault-", ".tmp")
+        var ownsTemporary = transactionId == null
         try {
-            FileChannel.open(temporary, WRITE, NOFOLLOW_LINKS).use { channel ->
-                val source = ByteBuffer.wrap(record)
-                while (source.hasRemaining()) channel.write(source)
-                channel.force(true)
+            if (transactionId != null && Files.exists(temporary, NOFOLLOW_LINKS)) {
+                val existing = readExactFile(temporary, VaultEnvelope.BYTES)
+                try { if (!existing.contentEquals(record)) throw VaultFailure(VaultFailureCode.STORAGE) }
+                finally { existing.fill(0) }
+                ownsTemporary = true
+            } else {
+                val channel = if (transactionId == null) FileChannel.open(temporary, WRITE, NOFOLLOW_LINKS)
+                    else FileChannel.open(temporary, WRITE, java.nio.file.StandardOpenOption.CREATE_NEW, NOFOLLOW_LINKS)
+                ownsTemporary = true
+                channel.use {
+                    val source = ByteBuffer.wrap(record)
+                    while (source.hasRemaining()) it.write(source)
+                    it.force(true)
+                }
             }
-            // An interrupted commit may leave a ciphertext temporary file. It
-            // is never opened as a vault or used to repair a missing record.
+            // Only the deterministic temporary named by the durable journal
+            // may be resumed. Unowned random or mismatched files are ignored.
             publish(temporary, this.record)
             syncDirectory(directory)
+            val persisted = read()
+            try { if (!persisted.contentEquals(record)) throw VaultFailure(VaultFailureCode.STORAGE) }
+            finally { persisted.fill(0) }
         } finally {
-            Files.deleteIfExists(temporary)
+            if (ownsTemporary) Files.deleteIfExists(temporary)
         }
+    }
+
+    override fun deleteOwnedTemporary(transactionId: ByteArray) {
+        val temporary = directory.resolve(".vault-${transactionId.hex()}.tmp")
+        if (Files.exists(temporary, NOFOLLOW_LINKS)) throw VaultFailure(VaultFailureCode.STORAGE)
     }
 }
 
@@ -355,6 +411,64 @@ private object DirectVaultNativeAccess : VaultNativeAccess {
     override fun finish(lease: ByteArray, payload: ByteArray) = NativeBridge.finishNativeOperation(lease, payload)
 }
 
+/** Reconcile only evidence owned by one exact durable creation transaction. */
+internal fun reconcilePendingCreation(
+    keys: VaultKeys,
+    blobs: VaultBlobs,
+    expectations: VaultExpectations,
+    pendingCreations: VaultPendingCreations,
+    network: VaultNetwork,
+) {
+    val pending = pendingCreations.read() ?: return
+    val form = pending.form
+    if (form.network != network) throw VaultFailure(VaultFailureCode.STORAGE)
+    val marker = expectations.readForm()
+    val hasBlob = blobs.contains()
+
+    if (pending.state == VaultPendingCreationState.PREPARED) {
+        // PREPARED has no authenticated payload, so it can only roll back an
+        // otherwise-empty installation whose key is exactly the owned form.
+        if (marker != null || hasBlob) throw VaultFailure(VaultFailureCode.STORAGE)
+        if (keys.contains()) {
+            if (!keys.containsExactly(form)) throw VaultFailure(VaultFailureCode.STORAGE)
+            val key = keys.load(form)
+            if (!AndroidVaultPolicy.accepts(form.profile, key.observation)) throw VaultFailure(VaultFailureCode.STORAGE)
+            keys.deleteCreated(key)
+            if (keys.contains()) throw VaultFailure(VaultFailureCode.STORAGE)
+        }
+        blobs.deleteOwnedTemporary(pending.transactionId)
+        pendingCreations.deleteOwnedTemporary(pending)
+        pendingCreations.deleteExact(pending)
+        return
+    }
+
+    if (!keys.containsExactly(form)) throw VaultFailure(VaultFailureCode.STORAGE)
+    val key = keys.load(form)
+    if (!AndroidVaultPolicy.accepts(form.profile, key.observation)) throw VaultFailure(VaultFailureCode.STORAGE)
+    val digest = VaultPendingCreationCodec.digest(pending.record)
+    try {
+        if (!digest.contentEquals(pending.recordDigest)) throw VaultFailure(VaultFailureCode.STORAGE)
+    } finally { digest.fill(0) }
+
+    if (hasBlob) {
+        val existing = blobs.read()
+        try { if (!existing.contentEquals(pending.record)) throw VaultFailure(VaultFailureCode.STORAGE) }
+        finally { existing.fill(0) }
+    } else {
+        if (marker != null) throw VaultFailure(VaultFailureCode.STORAGE)
+        blobs.commitOwned(pending.record, pending.transactionId)
+    }
+
+    when (marker) {
+        null -> expectations.commitOwned(form.profile, pending.transactionId, pending.expectation)
+        form -> Unit
+        else -> throw VaultFailure(VaultFailureCode.STORAGE)
+    }
+    if (expectations.readForm() != form) throw VaultFailure(VaultFailureCode.STORAGE)
+    pendingCreations.deleteOwnedTemporary(pending)
+    pendingCreations.deleteExact(pending)
+}
+
 /// Native UI only. The adapter has no plaintext getter or generic key-access callback.
 internal class AndroidVaultStore(
     private val keys: VaultKeys,
@@ -363,6 +477,7 @@ internal class AndroidVaultStore(
     private val expectations: VaultExpectations,
     private val storageOwner: AndroidVaultStorageGate.Owner,
     private val network: VaultNetwork,
+    private val pendingCreations: VaultPendingCreations = MemoryVaultPendingCreations(),
 ) {
     private fun requireProfile(profile: AndroidVaultProfile, key: VaultWrappingKey) {
         if (!AndroidVaultPolicy.accepts(profile, key.observation)) {
@@ -374,16 +489,23 @@ internal class AndroidVaultStore(
         val use = storageOwner.acquireUse()
         try {
             synchronized(CREATION_LOCK) {
-                if (expectations.read() != null || keys.contains() || blobs.contains()) throw VaultFailure(VaultFailureCode.ALREADY_EXISTS)
-                val key = keys.generate(profile)
+                if (expectations.read() != null || keys.contains() || blobs.contains() || pendingCreations.read() != null) {
+                    throw VaultFailure(VaultFailureCode.ALREADY_EXISTS)
+                }
+                // PREPARED is durable before the Keystore alias exists. It is
+                // the proof that a later key and deterministic temporaries are
+                // owned by this exact creation attempt.
+                val pending = pendingCreations.prepare(profile, network)
+                var key: VaultWrappingKey? = null
                 try {
+                    key = keys.generate(profile)
                     requireProfile(profile, key)
                     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                     cipher.init(Cipher.ENCRYPT_MODE, key.key)
                     cipher.updateAAD(VaultEnvelope.aad(profile, network))
-                    Creation(profile, key, cipher, use)
+                    Creation(profile, key, cipher, pending, use)
                 } catch (failure: Exception) {
-                    try { cleanupCreated(key) } catch (cleanup: Exception) { use.block(); throw cleanup }
+                    try { cleanupCreated(key, pending) } catch (cleanup: Exception) { use.block(); throw cleanup }
                     throw failure
                 }
             }
@@ -394,6 +516,7 @@ internal class AndroidVaultStore(
         private val profile: AndroidVaultProfile,
         private val key: VaultWrappingKey,
         val cipher: Cipher,
+        private val pending: VaultPendingCreation,
         private val use: AndroidVaultStorageGate.Use,
     ) : AutoCloseable {
         private val consumed = AtomicBoolean(false)
@@ -419,9 +542,15 @@ internal class AndroidVaultStore(
                             try {
                                 lifetime.commit(ticket) {
                                     synchronized(CREATION_LOCK) {
-                                        // Preserve the committed record/key if the expectation write fails.
-                                        blobs.commitNew(record)
-                                        expectations.commitNew(profile)
+                                        val marker = VaultExpectationCodec.encode(profile, network)
+                                        try {
+                                            // Authorization is durable before either final name. The
+                                            // journal carries the exact encrypted record needed to resume.
+                                            val authorized = pendingCreations.authorize(pending, record, marker)
+                                            blobs.commitOwned(record, authorized.transactionId)
+                                            expectations.commitOwned(profile, authorized.transactionId, marker)
+                                            pendingCreations.deleteExact(authorized)
+                                        } finally { marker.fill(0) }
                                     }
                                 }
                             } finally { record.fill(0) }
@@ -431,7 +560,7 @@ internal class AndroidVaultStore(
             } finally {
                 answers.fill(0)
                 if (claimed) try {
-                    synchronized(CREATION_LOCK) { cleanupCreated(key) }
+                    synchronized(CREATION_LOCK) { cleanupCreated(key, pending) }
                 } catch (failure: Exception) { use.block(); throw failure }
                 finally { use.close() }
             }
@@ -439,7 +568,7 @@ internal class AndroidVaultStore(
 
         @Synchronized override fun close() {
             if (consumed.compareAndSet(false, true)) try {
-                synchronized(CREATION_LOCK) { cleanupCreated(key) }
+                synchronized(CREATION_LOCK) { cleanupCreated(key, pending) }
             } catch (failure: Exception) { use.block(); throw failure }
             finally { use.close() }
         }
@@ -684,15 +813,24 @@ internal class AndroidVaultStore(
         }
     }
 
-    private fun cleanupCreated(key: VaultWrappingKey) {
+    private fun cleanupCreated(key: VaultWrappingKey?, pending: VaultPendingCreation) {
         // If storage inspection fails, preserve the key: commit may already have
         // published the record before an fsync error or process interruption.
         val published = try { blobs.contains() }
             catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
         if (published) return
+        val journal = try { pendingCreations.read() }
+        catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
+        if (journal == null || !journal.sameTransaction(pending)) throw VaultFailure(VaultFailureCode.STORAGE)
+        // Once exact ciphertext authorization is durable, only startup
+        // reconciliation may resume or classify it. Never erase its key.
+        if (journal.state == VaultPendingCreationState.AUTHORIZED) return
         try {
-            keys.deleteCreated(key)
+            if (key != null) keys.deleteCreated(key)
             if (keys.contains()) throw VaultFailure(VaultFailureCode.STORAGE)
+            blobs.deleteOwnedTemporary(pending.transactionId)
+            pendingCreations.deleteOwnedTemporary(pending)
+            pendingCreations.deleteExact(journal)
         } catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
     }
 
@@ -704,6 +842,20 @@ internal class AndroidVaultStore(
             return AndroidVaultRemoval(AndroidVaultStorageGate.process, SystemVaultKeys(VaultNetwork.selected())) {
                 NativeVaultRemovalFiles.open(directory)
             }
+        }
+
+        fun reconcileCreationForApp(context: Context) {
+            val directory = context.applicationContext.noBackupFilesDir.toPath().resolve("vault-v1")
+            if (!Files.exists(directory.resolve("vault.creation.pending"), NOFOLLOW_LINKS)) return
+            val owner = try { AndroidVaultStorageGate.process.reserveOwner() }
+            catch (_: Exception) { return }
+            try {
+                // Construction performs reconciliation while this exact owner
+                // excludes observations, removal and every protected session.
+                forApp(context.applicationContext, owner)
+            } catch (_: Exception) {
+                owner.block()
+            } finally { owner.close() }
         }
 
         fun inventoryForApp(context: Context): AndroidVaultInventory = try {
@@ -721,14 +873,17 @@ internal class AndroidVaultStore(
 
         fun forApp(context: Context, owner: AndroidVaultStorageGate.Owner): AndroidVaultStore = guarded {
             val network = VaultNetwork.selected()
-            AndroidVaultStore(
-                SystemVaultKeys(network),
-                FileVaultBlobs(context.noBackupFilesDir.toPath().resolve("vault-v1"), ::publishAndroidVaultRecord, ::syncVaultDirectory),
-                DirectVaultNativeAccess,
-                FileVaultExpectations(context.noBackupFilesDir.toPath().resolve("vault-v1"), network),
-                owner,
-                network,
-            )
+            val directory = context.noBackupFilesDir.toPath().resolve("vault-v1")
+            val keys = SystemVaultKeys(network)
+            val blobs = FileVaultBlobs(directory, ::publishAndroidVaultFile, ::syncVaultDirectory)
+            val expectations = FileVaultExpectations(directory, network)
+            val pending = FileVaultPendingCreations(directory)
+            owner.acquireUse().use {
+                synchronized(CREATION_LOCK) {
+                    reconcilePendingCreation(keys, blobs, expectations, pending, network)
+                }
+            }
+            AndroidVaultStore(keys, blobs, DirectVaultNativeAccess, expectations, owner, network, pending)
         }
 
         private fun nativePayload(packet: ByteArray, exactSize: Int? = null, maximumSize: Int = 70 * 1024): ByteArray {

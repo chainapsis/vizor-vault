@@ -2557,8 +2557,9 @@ class RecoveryInstrumentation : Instrumentation() {
         fun candidate(size: Int = 119) = Files.createTempFile(directory, ".vault-", ".tmp").also {
             Files.write(it, ByteArray(size) { 0x42 })
         }
-        fun publish(source: java.nio.file.Path) = NativeBridge.publishVaultRecord(
-            directory.toString().encodeToByteArray(), source.fileName.toString().encodeToByteArray())
+        fun publish(source: java.nio.file.Path, target: AndroidVaultPublishTarget = AndroidVaultPublishTarget.RECORD) = NativeBridge.publishVaultFile(
+            directory.toString().encodeToByteArray(), source.fileName.toString().encodeToByteArray(),
+            target.wire)
         val target = directory.resolve("vault.bin")
         try {
             val initial = candidate()
@@ -2577,6 +2578,11 @@ class RecoveryInstrumentation : Instrumentation() {
             val link = directory.resolve(".vault-source-link.tmp")
             Files.createSymbolicLink(link, replacement)
             check(publish(link) == 3 && !Files.exists(target))
+            val expectation = Files.createTempFile(directory, ".expected-", ".tmp")
+            Files.write(expectation, ByteArray(VaultExpectationCodec.BYTES))
+            check(publish(expectation, AndroidVaultPublishTarget.RECORD) == 3)
+            check(publish(expectation, AndroidVaultPublishTarget.EXPECTATION) == 0)
+            check(Files.size(directory.resolve("vault.expected")) == VaultExpectationCodec.BYTES.toLong())
         } finally {
             Files.list(directory).use { entries -> entries.forEach { Files.deleteIfExists(it) } }
             Files.delete(directory)

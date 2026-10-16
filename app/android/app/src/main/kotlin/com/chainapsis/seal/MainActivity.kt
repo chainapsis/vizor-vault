@@ -417,6 +417,7 @@ open class MainActivity : FlutterActivity() {
         window.decorView.importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         window.decorView.importantForContentCapture = android.view.View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
         super.onCreate(savedInstanceState)
+        AndroidVaultStore.reconcileCreationForApp(applicationContext)
     }
 
     // Android 31/32 route Back through this framework method.

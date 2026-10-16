@@ -3,7 +3,14 @@ package com.chainapsis.seal
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption.CREATE_NEW
+import java.nio.file.StandardOpenOption.READ
+import java.nio.file.StandardOpenOption.WRITE
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
 /// The build-selected protocol network (wire values from `seal_signer_network`).
 /// Storage is bound to it; callers never choose it from Flutter or QR data.
@@ -49,6 +56,15 @@ internal interface VaultExpectations {
     /// Only the phrase path may consume a foreign or legacy form.
     fun readForm(): AndroidVaultStorageForm?
     fun commitNew(profile: AndroidVaultProfile)
+    fun commitOwned(profile: AndroidVaultProfile, transactionId: ByteArray, expected: ByteArray) {
+        if (!VaultExpectationCodec.encode(profile, expectedNetwork(expected)).contentEquals(expected)) {
+            throw VaultFailure(VaultFailureCode.STORAGE)
+        }
+        commitNew(profile)
+    }
+
+    private fun expectedNetwork(expected: ByteArray): VaultNetwork =
+        VaultExpectationCodec.decodeForm(expected).network ?: throw VaultFailure(VaultFailureCode.STORAGE)
 }
 
 internal object VaultExpectationCodec {
@@ -83,8 +99,13 @@ internal object VaultExpectationCodec {
 }
 
 /// The parent is prepared by FileVaultBlobs before key generation. Inspection
-/// never creates it. O_EXCL preserves a previous or interrupted expectation.
-internal class FileVaultExpectations(private val directory: Path, private val network: VaultNetwork) : VaultExpectations {
+/// never creates it. The fixed marker is published atomically without replace.
+internal class FileVaultExpectations(
+    private val directory: Path,
+    private val network: VaultNetwork,
+    private val publish: (Path, Path) -> Unit = ::publishAndroidVaultFile,
+    private val syncDirectory: (Path) -> Unit = ::syncVaultDirectory,
+) : VaultExpectations {
     private val path = directory.resolve("vault.expected")
     private fun directoryPresent(): Boolean {
         val descriptor = try { Os.open(directory.toString(), OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK, 0) }
@@ -129,25 +150,50 @@ internal class FileVaultExpectations(private val directory: Path, private val ne
         } finally { Os.close(descriptor) }
     }
     override fun commitNew(profile: AndroidVaultProfile) {
-        val bytes = VaultExpectationCodec.encode(profile, network)
+        commit(profile, null, VaultExpectationCodec.encode(profile, network))
+    }
+
+    override fun commitOwned(profile: AndroidVaultProfile, transactionId: ByteArray, expected: ByteArray) {
+        if (!VaultExpectationCodec.encode(profile, network).contentEquals(expected)) {
+            throw VaultFailure(VaultFailureCode.STORAGE)
+        }
+        commit(profile, transactionId, expected)
+    }
+
+    private fun commit(profile: AndroidVaultProfile, transactionId: ByteArray?, encoded: ByteArray) {
+        val bytes = encoded.copyOf()
+        val temporary = transactionId?.let {
+            if (it.size != VaultPendingCreation.TRANSACTION_ID_BYTES) throw VaultFailure(VaultFailureCode.STORAGE)
+            directory.resolve(".expected-${it.joinToString("") { byte -> "%02x".format(byte) }}.tmp")
+        } ?: Files.createTempFile(directory, ".expected-", ".tmp")
+        var ownsTemporary = transactionId == null
         try {
             if (!directoryPresent()) throw VaultFailure(VaultFailureCode.STORAGE)
-            val descriptor = Os.open(path.toString(), OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL or
-                OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK, 0x180)
-            try {
-                var written = 0
-                while (written < bytes.size) {
-                    val count = Os.write(descriptor, bytes, written, bytes.size - written)
-                    if (count <= 0) throw VaultFailure(VaultFailureCode.STORAGE)
-                    written += count
+            if (transactionId != null && Files.exists(temporary, NOFOLLOW_LINKS)) {
+                val existing = ByteArray(VaultExpectationCodec.BYTES)
+                FileChannel.open(temporary, READ, NOFOLLOW_LINKS).use { channel ->
+                    val destination = ByteBuffer.wrap(existing)
+                    while (destination.hasRemaining()) if (channel.read(destination) <= 0) throw VaultFailure(VaultFailureCode.STORAGE)
                 }
-                Os.fsync(descriptor)
-            } finally { Os.close(descriptor) }
-            syncVaultDirectory(directory)
+                try { if (!existing.contentEquals(bytes)) throw VaultFailure(VaultFailureCode.STORAGE) }
+                finally { existing.fill(0) }
+                ownsTemporary = true
+            } else {
+                val channel = if (transactionId == null) FileChannel.open(temporary, WRITE, NOFOLLOW_LINKS)
+                    else FileChannel.open(temporary, WRITE, CREATE_NEW, NOFOLLOW_LINKS)
+                ownsTemporary = true
+                channel.use {
+                    val source = ByteBuffer.wrap(bytes)
+                    while (source.hasRemaining()) it.write(source)
+                    it.force(true)
+                }
+            }
+            publish(temporary, path)
+            syncDirectory(directory)
             if (read() != profile) throw VaultFailure(VaultFailureCode.STORAGE)
         } catch (_: Exception) {
             // Never remove the marker or a vault already published before it.
             throw VaultFailure(VaultFailureCode.STORAGE)
-        } finally { bytes.fill(0) }
+        } finally { bytes.fill(0); if (ownsTemporary) Files.deleteIfExists(temporary) }
     }
 }
