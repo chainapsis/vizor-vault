@@ -1546,6 +1546,69 @@ final class AppFlowUITests: XCTestCase {
       for (fact, count) in facts {
         XCTAssertEqual(count, 1, "Missing or ambiguous exact internal-output fact: \(fact)")
       }
+      if currentSharedReview {
+        let visibleScrollViews = app.scrollViews.allElementsBoundByIndex.filter {
+          $0.exists && !$0.frame.isEmpty && app.frame.intersects($0.frame)
+        }
+        guard visibleScrollViews.count == 1, let reviewScroll = visibleScrollViews.first else {
+          XCTFail("Current shared review must expose exactly one visible scroll view")
+          return
+        }
+        func visibleExactAddresses() -> [XCUIElement] {
+          app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", address))
+            .allElementsBoundByIndex.filter { element in
+              let frame = element.frame
+              return element.isHittable && !frame.isEmpty && !frame.isNull &&
+                !frame.isInfinite && reviewScroll.frame.contains(frame)
+            }
+        }
+
+        func waitForStableAddressCount(_ expectedCount: Int) -> [XCUIElement]? {
+          let deadline = Date().addingTimeInterval(5)
+          var stableObservations = 0
+          while Date() < deadline {
+            let matches = visibleExactAddresses()
+            if matches.count == expectedCount {
+              stableObservations += 1
+              if stableObservations >= 2 { return matches }
+            } else {
+              stableObservations = 0
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+          }
+          return nil
+        }
+
+        guard visibleExactAddresses().isEmpty else {
+          XCTFail("Current shared internal-output address must start collapsed")
+          return
+        }
+        expand.tap()
+        guard let expanded = waitForStableAddressCount(1), let exactAddress = expanded.first else {
+          XCTFail("Current shared Full address did not expand exactly within its output row")
+          return
+        }
+        XCTAssertEqual(exactAddress.label, address)
+        XCTAssertTrue(exactAddress.isHittable,
+          "Current shared exact internal-output address must be hittable in its output row")
+        XCTAssertTrue(reviewScroll.frame.contains(exactAddress.frame),
+          "Current shared exact internal-output address must fit fully inside the review scroll view")
+        let expandedScreenshot = XCTAttachment(screenshot: app.screenshot())
+        expandedScreenshot.name = "current-shared-\(heading)-expanded-address.png"
+        expandedScreenshot.lifetime = .keepAlways
+        add(expandedScreenshot)
+        guard expand.isHittable else {
+          XCTFail("Current shared Full address button must remain hittable for collapse")
+          return
+        }
+        expand.tap()
+        guard waitForStableAddressCount(0) != nil else {
+          XCTFail("Current shared Full address did not collapse within its output row")
+          return
+        }
+        return
+      }
       expand.tap()
       let expandedAddress = app.descendants(matching: .any)
         .matching(NSPredicate(format: "label == %@", address)).firstMatch
