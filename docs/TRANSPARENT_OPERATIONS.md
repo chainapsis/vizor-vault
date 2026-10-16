@@ -15,6 +15,9 @@ The initial payment surface accepts one final external recipient. Shielding
 requires positive owned shielded outputs and no external recipient. Arbitrary
 P2SH inputs, foreign inputs, custom scripts, Sapling spends and a partially
 authorized group are unsupported. An unsupported shape fails before signing.
+The linked companion producer initially accepts P2PKH recipients; a P2SH
+recipient fails before proposal adoption rather than bypassing the two-step
+policy.
 
 ## One account and one Connect scan
 
@@ -26,10 +29,15 @@ review context and an optional transparent viewing component. There is no kind
 14, second account QR, pool choice or format choice.
 
 The transparent component contains the 65-byte serialized account public key.
-It uses the seed fingerprint in the base account export and never changes that
-account's UFVK, commitment or local account identity. The native Vault derives
-all enabled components from the same freshly retrieved seed. This component is
-included by Vault policy, not a host-supplied ownership assertion.
+It uses the seed fingerprint in the base account export. The export's
+Orchard-only UFVK and commitment remain the stable account identity. Vizor
+combines the enabled public components into the SDK's full viewing key on the
+same account UUID; it verifies that exact combined key and projects its base
+identity back to the frozen export. An existing account's viewing-key upgrade,
+transparent address caches and pairing metadata are committed together. Its
+default receive address remains shielded. The native Vault derives all enabled
+components from the same freshly retrieved seed. This component is included by
+Vault policy, not a host-supplied ownership assertion.
 
 The canonical kind-9 CBOR has four elements when transparent viewing data is not
 enabled. When enabled it appends one `[1, transparent_account_key]` component:
