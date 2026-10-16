@@ -220,6 +220,25 @@ not the zero external-payment total. Preserve exact monetary precision and
 the actual fee. A displayed completion estimate must state that it begins
 after broadcast and is not a current-chain observation or confirmation claim.
 
+The excluded Android and iOS native app lanes cover the real-producer
+Mainnet/Testnet Immediate fixtures with 3 and 17 required Orchard signatures.
+They execute account reveal, request accumulation, protected review, explicit
+approval, fresh signing and response cleanup, compare the complete 23-field
+native review, and verify each current app response against its retained
+original PCZT. The online host then regenerates proofs and extracts the final
+transaction; the offline app does neither. Fixture custody and authentication
+are synthetic, and decoded camera input is injected. Android verifies native
+QR matrices; iOS additionally captures and independently decodes every account
+and response QR screenshot. These are software composition checks, not real
+camera, hardware custody, OS authentication or chain acceptance.
+
+Immediate request fixtures use the companion's 200-byte fragment and 200 ms
+primary-cycle configuration: 22 frames for 3 inputs and 104 for 17. These
+encoder counts are not a measured phone scanning rate or a supported-device
+limit. Current paired-companion lifecycle, physical QR exchange, custody,
+installation/update/recovery and final security/privacy acceptance remain
+separate gates. Private migration and its split remain deferred.
+
 ## Deferred Private migration and anchors
 
 The following design is retained for deferred, test-only Private migration
