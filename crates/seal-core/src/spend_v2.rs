@@ -1338,7 +1338,14 @@ fn transparent_logical_actions(pczt: &Pczt) -> Result<usize, SpendError> {
                     .and_then(|value| value.checked_add(script_len))
                     .ok_or(SpendError::Overflow)
             })?;
-    Ok(serialized_output_bytes.div_ceil(P2PKH_STANDARD_OUTPUT_SIZE))
+    // The operation profile admits only standard P2PKH inputs. ZIP-317 takes
+    // the larger transparent input/output action count, including shielding
+    // transactions with no transparent outputs.
+    Ok(pczt
+        .transparent()
+        .inputs()
+        .len()
+        .max(serialized_output_bytes.div_ceil(P2PKH_STANDARD_OUTPUT_SIZE)))
 }
 
 fn conventional_fee(logical_actions: usize) -> Result<u64, SpendError> {
