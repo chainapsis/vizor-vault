@@ -303,6 +303,59 @@ Future<void> _reachReview(WidgetTester tester, _ScreenRig rig) async {
   await _pumpFrames(tester);
 }
 
+Future<void> _dragReviewGutterUntilVisible(
+  WidgetTester tester, {
+  required Finder target,
+  required String targetName,
+  required ScrollController controller,
+  required Rect cancelRect,
+  required Rect slideRect,
+}) async {
+  final scroll = find.byKey(const ValueKey('shared-request-scroll'));
+  for (var attempt = 0; attempt < 24; attempt++) {
+    if (target.hitTestable().evaluate().length == 1) return;
+
+    final viewport = tester.getRect(scroll);
+    final before = controller.offset;
+    final gesture = await tester.startGesture(
+      Offset(viewport.right - 12, viewport.bottom - 96),
+    );
+    await gesture.moveBy(
+      const Offset(0, -120),
+      timeStamp: const Duration(milliseconds: 180),
+    );
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(
+      controller.offset,
+      greaterThan(before),
+      reason: '$targetName did not advance after short gutter drag $attempt',
+    );
+    expect(
+      tester.getRect(find.byKey(const ValueKey('review-cancel-request'))),
+      cancelRect,
+    );
+    expect(
+      tester.getRect(find.byKey(const ValueKey('slide-to-approve-control'))),
+      slideRect,
+    );
+    expect(
+      find.byKey(const ValueKey('review-cancel-request')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('slide-to-approve-control')).hitTestable(),
+      findsOneWidget,
+    );
+  }
+  expect(
+    target.hitTestable(),
+    findsOneWidget,
+    reason: '$targetName never entered the review viewport',
+  );
+}
+
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   final rigs = <_ScreenRig>[];
@@ -608,6 +661,65 @@ void main() {
       expect(value.presentation.endIds, [_display]);
       expect(find.text('Done'), findsNothing);
       expect(tester.takeException(), isNull);
+      semantics.dispose();
+    },
+  );
+
+  testWidgets(
+    'short review gutter drags reveal signer facts without moving the dock',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final value = rig();
+      final semantics = tester.ensureSemantics();
+      await _reachReview(tester, value);
+
+      final recipient =
+          (_review['outputs'] as List<dynamic>)
+                  .cast<Map<String, dynamic>>()
+                  .singleWhere(
+                    (output) => output['role'] == 'external_payment',
+                  )['address']
+              as String;
+      final fullAddress = find.bySemanticsLabel(recipient);
+      expect(fullAddress, findsOneWidget);
+      expect(fullAddress.hitTestable(), findsOneWidget);
+
+      final scroll = find.byKey(const ValueKey('shared-request-scroll'));
+      final controller = tester.widget<ListView>(scroll).controller!;
+      final cancel = find.byKey(const ValueKey('review-cancel-request'));
+      final slide = find.byKey(const ValueKey('slide-to-approve-control'));
+      final cancelRect = tester.getRect(cancel);
+      final slideRect = tester.getRect(slide);
+      final signerGroup = find.text('Only on Vizor Vault');
+      expect(signerGroup, findsOneWidget);
+      expect(signerGroup.hitTestable(), findsNothing);
+
+      for (final target in <(String, Finder)>[
+        ('Only on Vizor Vault', signerGroup),
+        ('Change', find.text('Change')),
+        ('Total leaving Account 0', find.text('Total leaving Account 0')),
+        ('Signing with', find.text('Signing with')),
+        ('Account 0 · Zcash testnet', find.text('Account 0 · Zcash testnet')),
+      ]) {
+        await _dragReviewGutterUntilVisible(
+          tester,
+          targetName: target.$1,
+          target: target.$2,
+          controller: controller,
+          cancelRect: cancelRect,
+          slideRect: slideRect,
+        );
+      }
+
+      expect(controller.offset, greaterThan(0));
+      expect(cancel.hitTestable(), findsOneWidget);
+      expect(slide.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await _closeController(tester, value.controller);
       semantics.dispose();
     },
   );

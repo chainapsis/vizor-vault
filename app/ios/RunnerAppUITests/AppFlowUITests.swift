@@ -699,25 +699,86 @@ final class AppFlowUITests: XCTestCase {
 
   private func verifyCurrentSharedReview(_ expected: CurrentSharedExpectedReview) {
     let display = expected.display
-    reveal("Amount")
-    reveal(corpusZec(display.externalPaymentZat))
-    reveal("To")
-    reveal(display.recipientAddress)
+    revealCurrentSharedReview("Amount")
+    revealCurrentSharedReview(corpusZec(display.externalPaymentZat))
+    revealCurrentSharedReview("To")
+    revealCurrentSharedReview(display.recipientAddress)
     let recipients = app.descendants(matching: .any)
       .matching(NSPredicate(format: "label == %@", display.recipientAddress)).allElementsBoundByIndex
       .filter { $0.isHittable && !$0.frame.isEmpty }
     XCTAssertEqual(recipients.count, 1, "Missing exact current paired recipient address")
-    reveal("Output pool · \(display.recipientPool.capitalized)")
-    reveal("Tx fee")
-    reveal(corpusZec(display.feeZat))
-    reveal("Only on Vizor Vault")
+    revealCurrentSharedReview("Output pool · \(display.recipientPool.capitalized)")
+    revealCurrentSharedReview("Tx fee")
+    revealCurrentSharedReview(corpusZec(display.feeZat))
+    revealCurrentSharedReview("Only on Vizor Vault")
     verifyNativeProducerInternalOutput(
       heading: "Change", pool: display.changePool.capitalized,
-      amount: corpusZec(display.ownedChangeZat), address: display.changeAddress)
-    reveal("Total leaving Account 0")
-    reveal(corpusZec(display.externalDebitZat))
-    reveal("Signing with")
-    reveal("\(display.accountName) · Zcash \(expected.network)")
+      amount: corpusZec(display.ownedChangeZat), address: display.changeAddress,
+      currentSharedReview: true)
+    revealCurrentSharedReview("Total leaving Account 0")
+    revealCurrentSharedReview(corpusZec(display.externalDebitZat))
+    revealCurrentSharedReview("Signing with")
+    revealCurrentSharedReview("\(display.accountName) · Zcash \(expected.network)")
+  }
+
+  @discardableResult
+  private func revealCurrentSharedReview(
+    _ label: String, captureBand: Bool = false
+  ) -> XCUIElement? {
+    let scrollViews = app.scrollViews.allElementsBoundByIndex.filter {
+      $0.exists && !$0.frame.isEmpty && app.frame.intersects($0.frame)
+    }
+    guard scrollViews.count == 1, let scroll = scrollViews.first else {
+      XCTFail("Current shared review must expose exactly one visible scroll view")
+      return nil
+    }
+    let bandTop = app.frame.minY + app.frame.height * 0.16
+    let bandBottom = app.frame.minY + app.frame.height * 0.34
+    var observations = ["target=\(label) scroll=\(scroll.frame) captureBand=\(captureBand)"]
+
+    for attempt in 0..<24 {
+      let matches = app.descendants(matching: .any)
+        .matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex
+      let candidates = matches.filter { element in
+        let frame = element.frame
+        return element.isHittable && !frame.isEmpty && !frame.isNull &&
+          !frame.isInfinite && scroll.frame.contains(frame)
+      }
+      observations.append(
+        "attempt=\(attempt) scroll=\(scroll.frame) " + matches.map {
+          "type=\($0.elementType.rawValue) frame=\($0.frame) hittable=\($0.isHittable)"
+        }.joined(separator: "; "))
+      if candidates.count == 1, let candidate = candidates.first {
+        if !captureBand ||
+            (candidate.frame.minY >= bandTop && candidate.frame.maxY <= bandBottom) {
+          return candidate
+        }
+        if candidate.frame.maxY < bandTop {
+          break
+        }
+      } else if candidates.count > 1 {
+        break
+      }
+
+      // Keep the gesture inside the review body's right gutter. Short drags
+      // advance the document without hitting the fixed cancel/signing dock or
+      // flinging past a clipped semantics node.
+      scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.72))
+        .press(forDuration: 0.05, thenDragTo:
+          scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.52)),
+          withVelocity: .slow, thenHoldForDuration: 0.2)
+    }
+
+    let geometry = XCTAttachment(string: observations.joined(separator: "\n"))
+    geometry.name = "current-shared-review-scroll-geometry-\(label).txt"
+    geometry.lifetime = .keepAlways
+    add(geometry)
+    let screenshot = XCTAttachment(screenshot: app.screenshot())
+    screenshot.name = "current-shared-review-scroll-failure-\(label).png"
+    screenshot.lifetime = .keepAlways
+    add(screenshot)
+    XCTFail("Current shared review field did not enter its required viewport: \(label)")
+    return nil
   }
 
   private func captureCurrentShared(prefix: String, label: String) {
@@ -1128,14 +1189,18 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func verifyNativeProducerInternalOutput(
-    heading: String, pool: String, amount: String, address: String
+    heading: String, pool: String, amount: String, address: String,
+    currentSharedReview: Bool = false
   ) {
     let ownershipLabel = heading == "Change"
       ? "Back to Account 0 · verified by this phone"
       : "Belongs to Account 0 · verified by this phone"
     var observations: [String] = []
     for attempt in 0..<3 {
-      guard let title = revealNativeProducerOutputForCapture(heading) else { return }
+      let revealedTitle = currentSharedReview
+        ? revealCurrentSharedReview(heading, captureBand: true)
+        : revealNativeProducerOutputForCapture(heading)
+      guard let title = revealedTitle else { return }
       let titleFrame = title.frame
       let viewport = app.frame
       guard titleFrame.minY >= viewport.minY + viewport.height * 0.16 &&
@@ -1189,7 +1254,8 @@ final class AppFlowUITests: XCTestCase {
         XCTFail("Exact internal-output address did not appear after tapping its Full address button")
         return
       }
-      reveal(address)
+      if currentSharedReview { revealCurrentSharedReview(address) }
+      else { reveal(address) }
       let addresses = app.descendants(matching: .any)
         .matching(NSPredicate(format: "label == %@", address)).allElementsBoundByIndex
         .filter { $0.isHittable && !$0.frame.isEmpty }
