@@ -40,8 +40,13 @@ accepted native app response. Default selectors exclude only the named resource
 cases executed separately and the manual app-fixture service. Unknown exclusions,
 missing/extra/duplicate cases, failures and skips cannot pass. Both public account
 vectors regenerate byte for byte against canonical envelopes and the private
-Companion copy. Native acceptance does not establish current paired-platform
-application acceptance or a positive public Sapling-recipient route.
+Companion copy. Native acceptance does not establish paired-platform application
+acceptance or a positive public Sapling-recipient route. A separate two-iOS
+ordinary app run passes at Vault `68f187f` and Companion `6ca70af945ad`, including
+actual QR pixels, a complete-reception native receipt, detached proof/checkpoint,
+one loopback submission, native history and final ACK. Its synthetic custody,
+decoded-input and loopback substitutions are recorded in
+[product acceptance](PRODUCT_ACCEPTANCE.md#exact-shared-spend-integration-checkpoint-2026-10-16).
 
 The companion vendors canonical validation/protocol sources and public ordinary, multiple-recipient and independent-batch vectors required by those sources at the paired PoC revision. `PROVENANCE.json` records every original/output hash and the only permitted transform: expanding five workspace package fields in two manifests. Immutable Git objects, exact inventory/bytes, regular filesystem entries and the actual production Cargo graph are checked before and after execution. The graph retains the wallet root/workspace/resolver, root-only default member, unconditional local validation dependencies, no privileged active/dormant features and one pinned PCZT Git source. Production cannot enable `native-vault` or `test-authorization` or include the fixture-only host/mobile packages. Existing online proof/finalization features remain separate from the validation boundary; release attribution and distribution acceptance remain outstanding.
 

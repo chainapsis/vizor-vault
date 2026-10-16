@@ -21,8 +21,34 @@ named-chain confirmation.
 The native response receipt now precedes detached signature verification and
 proving. Exchange expiry, proof ownership, fixed post-proof checkpoint lifetime,
 route teardown, durable recovery and final ACK remain separate invariants.
-The exact current paired-platform application path still requires its own pass;
-none of the native or generic transport checks substitutes for it.
+A separate current **two-iOS ordinary app run passes** at Vault
+`68f187fbb1df0df22fe3e4c782bf92d8c741199c` and Companion
+`6ca70af945ad3cf3d2b3e181109bea7a73d53528`, using Mainnet rules. Actual account
+QR pixels are consumed for connection; the same installation and connected
+account are retained across a cold process restart, with synthetic funding
+added while the process is stopped. The mobile composer's displayed request
+cycle and the Vault's displayed response cycle are
+independently decoded. The test exercises the verified review and slide-to-sign.
+Its harness acknowledges the Vault display from Vizor's native complete-reception
+receipt, allowing the Vault to return Home. This is a test acknowledgement, not
+an authenticated receipt protocol between phones. The receipt precedes checkpoint
+invocation; detached original-PCZT signature verification and proving run without
+a host release barrier. The Companion then
+checkpoints, submits once to loopback, observes its native transaction history,
+acknowledges the durable result and returns Home with no outbox record.
+
+This app result uses synthetic custody and key-access authentication, injected
+decoded request input, a synthetic funded database and loopback RPC. It covers
+ordinary signing only. It does not establish physical camera acquisition,
+protected-store enforcement, other core transaction shapes in this paired app
+lane, named-chain submission/confirmation or release/distribution acceptance.
+The earlier failed run at Vault `9b420b9` stopped before signing because its UI
+test skipped an offscreen review heading; the accepted run uses a bounded
+review-body scroll and retains all address, amount, fee, change and signer checks.
+At the accepted Vault revision, the complete mobile host consumer lane also
+passes, including default-parallel native tests, all-target Clippy, direct ABI
+and boundary checks, response verification, Flutter analysis and 876 Flutter
+tests. Native, host and app results retain their separate evidence boundaries.
 
 At Companion `55b017e6e6c4fa79bab724cff1edde4111286eeb`, independent host app
 execution passes ten cases on both networks. Six ordinary/self/Max cases use the
@@ -74,8 +100,9 @@ canonical PoC commit/tree and generated validation-snapshot provenance. The
 994-file snapshot and production validation graph at the pinned revisions pass
 independent source checks. The refreshed exact native lane passes at Companion
 `6ca70af945ad` and canonical SDK `e6a8719d`: 854 normal executions, six explicit resource-backed executions
-and two one-use compile-failure docs. Current paired-app lifecycle acceptance
-remains separate and open. Physical camera/key-access authentication, custody/update/recovery/distribution,
+and two one-use compile-failure docs. The current two-iOS ordinary app run
+above has separate acceptance; other core-shape paired-app coverage remains open.
+Physical camera/key-access authentication, custody/update/recovery/distribution,
 named-chain confirmation and final assembled security/privacy closure remain
 required. Earlier checkpoints retain their own narrower revisions and scopes.
 
