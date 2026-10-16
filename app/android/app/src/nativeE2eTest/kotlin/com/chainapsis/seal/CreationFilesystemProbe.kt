@@ -38,6 +38,9 @@ internal object CreationFilesystemProbe {
 
         val states = JSONArray()
         try {
+            orphanPrepareCreatedPrivate(root.resolve("orphan-private-create"), states)
+            orphanPrepareBesideCommittedVault(root.resolve("orphan-committed-vault"), states)
+            orphanPrepareUnsafeSets(root.resolve("orphan-unsafe-sets"), states)
             preparedShortUpdate(root.resolve("prepared-short-update"), states)
             preparedMarkerBlocked(root.resolve("prepared-marker-blocked"), states)
             preparedUnknownPreserved(root.resolve("prepared-unknown"), states)
@@ -68,6 +71,103 @@ internal object CreationFilesystemProbe {
         } finally {
             deleteOwnedTree(root)
         }
+    }
+
+    private fun orphanPrepareCreatedPrivate(directory: Path, states: JSONArray) {
+        prepareDirectory(directory)
+        val keys = FixtureKeys()
+        val orphan = orphanPrepare(directory, '1')
+        expectFailure {
+            withNewPrivatePendingCreationFile(orphan) {
+                val stat = Os.lstat(orphan.toString())
+                check(OsConstants.S_ISREG(stat.st_mode))
+                check(stat.st_uid == Os.getuid() && stat.st_nlink == 1L)
+                check(stat.st_size == 0L && stat.st_mode and 0x1FF == 0x180)
+                throw java.io.IOException("controlled interruption before first write")
+            }
+        }
+        check(!keys.contains())
+        states.put(snapshot("orphan-private-create/zero-byte-0600", directory, keys))
+
+        FileVaultPendingCreations(directory).reconcileOrphanedPrepareTemporaries()
+
+        check(!Files.exists(orphan, NOFOLLOW_LINKS) && !keys.contains())
+        states.put(snapshot("orphan-private-create/reaped-without-key", directory, keys))
+    }
+
+    private fun orphanPrepareBesideCommittedVault(directory: Path, states: JSONArray) {
+        prepareDirectory(directory)
+        val keys = FixtureKeys()
+        val form = AndroidVaultStorageForm.bound(AndroidVaultProfile.STRONGBOX, VaultNetwork.selected())
+        keys.create(form)
+        val originalKey = keys.load(form).key
+        val fixedRecord = record(keys.load(form), form, 0x39)
+        val marker = expectedMarker(form.profile)
+        try {
+            FileVaultBlobs(directory, ::publishAndroidVaultFile, ::syncVaultDirectory).commitNew(fixedRecord)
+            FileVaultExpectations(directory, VaultNetwork.selected()).commitNew(form.profile)
+            val orphan = orphanPrepare(directory, '2')
+            writePrivate(orphan, ByteArray(41) { 0x2A })
+            val before = snapshot("orphan-committed-vault/before-native-removal", directory, keys)
+
+            expectStorage { NativeVaultRemovalFiles.open(directory).close() }
+
+            val refused = snapshot("orphan-committed-vault/native-removal-refused", directory, keys)
+            requireUnchanged(before, refused)
+            states.put(before).put(refused)
+
+            FileVaultPendingCreations(directory).reconcileOrphanedPrepareTemporaries()
+
+            check(!Files.exists(orphan, NOFOLLOW_LINKS))
+            check(keys.load(form).key === originalKey && keys.deleted == 0)
+            val actualRecord = FileVaultBlobs(directory, ::publishAndroidVaultFile, ::syncVaultDirectory).read()
+            try { check(actualRecord.contentEquals(fixedRecord)) }
+            finally { actualRecord.fill(0) }
+            val actualMarker = Files.readAllBytes(directory.resolve("vault.expected"))
+            try { check(actualMarker.contentEquals(marker)) }
+            finally { actualMarker.fill(0) }
+            NativeVaultRemovalFiles.open(directory).close()
+            val after = snapshot("orphan-committed-vault/reaped-native-removal-opened", directory, keys)
+            requireFixedCustodyUnchanged(before, after)
+            states.put(after)
+        } finally {
+            fixedRecord.fill(0)
+            marker.fill(0)
+        }
+    }
+
+    private fun orphanPrepareUnsafeSets(directory: Path, states: JSONArray) {
+        prepareDirectory(directory)
+        val symlinkCase = directory.resolve("symlink")
+        prepareDirectory(symlinkCase)
+        val symlinkKeys = FixtureKeys()
+        writePrivate(orphanPrepare(symlinkCase, '3'), ByteArray(19) { 3 })
+        writePrivate(orphanPrepare(symlinkCase, '4'), ByteArray(VaultPendingCreationCodec.BYTES) { 4 })
+        val target = symlinkCase.resolve("public-target")
+        writePrivate(target, byteArrayOf(5, 6, 7))
+        Files.createSymbolicLink(orphanPrepare(symlinkCase, '5'), target.fileName)
+        val symlinkBefore = snapshot("orphan-unsafe-set/symlink-before", symlinkCase, symlinkKeys)
+
+        expectStorage { FileVaultPendingCreations(symlinkCase).reconcileOrphanedPrepareTemporaries() }
+
+        val symlinkAfter = snapshot("orphan-unsafe-set/symlink-preserved", symlinkCase, symlinkKeys)
+        requireUnchanged(symlinkBefore, symlinkAfter)
+        states.put(symlinkBefore).put(symlinkAfter)
+
+        val malformedCase = directory.resolve("malformed")
+        prepareDirectory(malformedCase)
+        val malformedKeys = FixtureKeys()
+        writePrivate(orphanPrepare(malformedCase, '6'), ByteArray(23) { 6 })
+        writePrivate(orphanPrepare(malformedCase, '7'), ByteArray(VaultPendingCreationCodec.BYTES) { 7 })
+        val malformed = malformedCase.resolve(".creation-${"A".repeat(64)}.prepare.tmp")
+        writePrivate(malformed, byteArrayOf(8))
+        val malformedBefore = snapshot("orphan-unsafe-set/malformed-before", malformedCase, malformedKeys)
+
+        expectStorage { FileVaultPendingCreations(malformedCase).reconcileOrphanedPrepareTemporaries() }
+
+        val malformedAfter = snapshot("orphan-unsafe-set/malformed-preserved", malformedCase, malformedKeys)
+        requireUnchanged(malformedBefore, malformedAfter)
+        states.put(malformedBefore).put(malformedAfter)
     }
 
     private fun preparedShortUpdate(directory: Path, states: JSONArray) {
@@ -312,6 +412,7 @@ internal object CreationFilesystemProbe {
                 .put("expectedMarkerSha256", sha256(marker))
                 .put("fixtureKeyPresent", keys.contains())
                 .put("fixtureKeyDeletes", keys.deleted)
+                .put("fixtureKeySha256", fixtureKeySha256(keys))
                 .put("directory", JSONObject()
                     .put("directory", OsConstants.S_ISDIR(directoryStat.st_mode))
                     .put("uid", directoryStat.st_uid)
@@ -327,8 +428,26 @@ internal object CreationFilesystemProbe {
         check(before.getString("expectedMarkerSha256") == after.getString("expectedMarkerSha256"))
         check(before.getBoolean("fixtureKeyPresent") == after.getBoolean("fixtureKeyPresent"))
         check(before.getInt("fixtureKeyDeletes") == after.getInt("fixtureKeyDeletes"))
+        check(before.optString("fixtureKeySha256") == after.optString("fixtureKeySha256"))
         check(before.getJSONObject("directory").toString() == after.getJSONObject("directory").toString())
         check(before.getJSONArray("files").toString() == after.getJSONArray("files").toString())
+    }
+
+    private fun requireFixedCustodyUnchanged(before: JSONObject, after: JSONObject) {
+        check(before.getString("network") == after.getString("network"))
+        check(before.getString("expectedMarkerSha256") == after.getString("expectedMarkerSha256"))
+        check(before.getBoolean("fixtureKeyPresent") == after.getBoolean("fixtureKeyPresent"))
+        check(before.getInt("fixtureKeyDeletes") == after.getInt("fixtureKeyDeletes"))
+        check(before.optString("fixtureKeySha256") == after.optString("fixtureKeySha256"))
+        val beforeFiles = before.getJSONArray("files")
+        val afterFiles = after.getJSONArray("files")
+        for (fixedName in listOf("vault.bin", "vault.expected")) {
+            val expected = (0 until beforeFiles.length())
+                .map { beforeFiles.getJSONObject(it) }.single { it.getString("name") == fixedName }
+            val actual = (0 until afterFiles.length())
+                .map { afterFiles.getJSONObject(it) }.single { it.getString("name") == fixedName }
+            check(expected.toString() == actual.toString())
+        }
     }
 
     private fun prepareDirectory(path: Path) {
@@ -351,6 +470,16 @@ internal object CreationFilesystemProbe {
 
     private fun expectedMarker(profile: AndroidVaultProfile) =
         VaultExpectationCodec.encode(profile, VaultNetwork.selected())
+
+    private fun orphanPrepare(directory: Path, digit: Char) =
+        directory.resolve(".creation-${digit.toString().repeat(64)}.prepare.tmp")
+
+    private fun fixtureKeySha256(keys: FixtureKeys): Any {
+        if (!keys.contains()) return JSONObject.NULL
+        val encoded = keys.load().key.encoded
+        return try { sha256(encoded) }
+        finally { encoded.fill(0) }
+    }
 
     private fun expectStorage(body: () -> Unit) {
         val failure = runCatching(body).exceptionOrNull() as? VaultFailure
