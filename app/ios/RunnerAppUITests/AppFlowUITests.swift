@@ -296,6 +296,7 @@ final class AppFlowUITests: XCTestCase {
       app.launchEnvironment["SEAL_CURRENT_SHARED_RUN_ID"] = runId
       try prepareCurrentSharedUIBridge(namespace: namespace, runId: runId,
                                        network: network, sources: sources)
+      try awaitNativeProducerHostVerification(runId)
     }
     if name.contains("testNetworkAdoptionFlow") {
       let network = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_ADOPTION_NETWORK"])
@@ -314,6 +315,11 @@ final class AppFlowUITests: XCTestCase {
     }
     allowOwnedCameraPromptIfPresent()
     app.launch()
+    if isCurrentSharedPairingTest {
+      let runId = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_RUN_ID"])
+      try awaitNativeProducerHostVerification(
+        currentSharedSha256(Data(("current-shared-runtime:" + runId).utf8)))
+    }
   }
 
   private func runTwoAppDynamicOrdinarySigningRoundTrip(namespace: String) throws {
