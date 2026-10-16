@@ -1,6 +1,7 @@
 import XCTest
 import UIKit
 import CryptoKit
+import Darwin
 
 private final class DarwinSignal {
   let expectation: XCTestExpectation
@@ -105,6 +106,11 @@ final class AppFlowUITests: XCTestCase {
     let schema: String
     let network: String
     let display: Display
+  }
+  private struct CurrentSharedUIOracle {
+    let expected: CurrentSharedExpectedReview
+    let requestSha256: String
+    let handoffSha256: String
   }
   private static let nativeCorpusDescriptor: NativeCorpusDescriptor? = {
     guard let text = ProcessInfo.processInfo.environment["SEAL_NATIVE_CORPUS_UI_DESCRIPTOR"] else { return nil }
@@ -285,16 +291,7 @@ final class AppFlowUITests: XCTestCase {
       }
       app.launchArguments += ["--seal-current-shared-pairing", namespace]
       app.launchEnvironment["SEAL_CURRENT_SHARED_RUN_ID"] = runId
-      let expectedReview = try XCTUnwrap(
-        ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_EXPECTED_REVIEW"])
-      let expectedReviewSha = try XCTUnwrap(
-        ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_EXPECTED_REVIEW_SHA256"])
-      guard let expectedData = expectedReview.data(using: .utf8),
-            SHA256.hash(data: expectedData).map({ String(format: "%02x", $0) }).joined()
-              == expectedReviewSha else {
-        throw NSError(domain: "CurrentSharedPairingReview", code: 1)
-      }
-      app.launchEnvironment["SEAL_CURRENT_SHARED_EXPECTED_REVIEW_SHA256"] = expectedReviewSha
+      try prepareCurrentSharedUIBridge(namespace: namespace, runId: runId)
     }
     if name.contains("testNetworkAdoptionFlow") {
       let network = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_ADOPTION_NETWORK"])
@@ -470,12 +467,6 @@ final class AppFlowUITests: XCTestCase {
   func testCurrentSharedPairingOrdinaryFlow() throws {
     let namespace = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_NAMESPACE"])
     let prefix = "com.chainapsis.seal.current-shared.\(namespace)."
-    let expectedRaw = try XCTUnwrap(
-      ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_EXPECTED_REVIEW"])
-    let expected = try JSONDecoder().decode(
-      CurrentSharedExpectedReview.self, from: XCTUnwrap(expectedRaw.data(using: .utf8)))
-    XCTAssertEqual(expected.schema, "seal.current-shared-expected-review.v1")
-    XCTAssertEqual(expected.display.accountIndex, 0)
     tap("Create a wallet")
     for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
       tap(label)
@@ -495,11 +486,12 @@ final class AppFlowUITests: XCTestCase {
     tap("Hide account QR")
     waitForLockedHome()
 
+    let oracle = try awaitCurrentSharedUIOracle(namespace: namespace)
     tap("Scan request")
     allowCameraIfPrompted()
     authenticate("Allow", timeout: 100)
     wait("Review send")
-    verifyCurrentSharedReview(expected)
+    verifyCurrentSharedReview(oracle.expected)
     captureCurrentShared(prefix: prefix, label: "review")
     reveal("Slide to sign")
     let slide = element("Slide to sign")
@@ -523,7 +515,133 @@ final class AppFlowUITests: XCTestCase {
       "runId": app.launchEnvironment["SEAL_CURRENT_SHARED_RUN_ID"]!,
       "profile": "ordinary", "pairingQrFrames": pairingFrames,
       "responseQrFrames": responseFrames, "terminalRoute": "locked-home",
+      "requestSha256": oracle.requestSha256, "handoffSha256": oracle.handoffSha256,
     ], name: "seal-ios-current-shared-pairing-ui.json")
+  }
+
+  private func prepareCurrentSharedUIBridge(namespace: String, runId: String) throws {
+    let root = currentSharedUIBridgeRoot(namespace: namespace)
+    let manager = FileManager.default
+    try manager.createDirectory(at: root.deletingLastPathComponent(),
+                                withIntermediateDirectories: true,
+                                attributes: [.posixPermissions: 0o700])
+    guard !manager.fileExists(atPath: root.path) else {
+      throw NSError(domain: "CurrentSharedPairingUIBridgeReuse", code: 1)
+    }
+    try manager.createDirectory(at: root, withIntermediateDirectories: false,
+                                attributes: [.posixPermissions: 0o700])
+    let marker: [String: Any] = [
+      "schema": "seal.current-shared-ui-runner.v1", "syntheticOnly": true,
+      "namespace": namespace, "runId": runId,
+    ]
+    let data = try JSONSerialization.data(withJSONObject: marker, options: [.sortedKeys])
+    try writeCurrentSharedExclusive(data, to: root.appendingPathComponent("runner-launch.json"))
+  }
+
+  private func awaitCurrentSharedUIOracle(namespace: String) throws -> CurrentSharedUIOracle {
+    let root = currentSharedUIBridgeRoot(namespace: namespace)
+    let readyURL = root.appendingPathComponent("request-ready.json")
+    let deadline = Date().addingTimeInterval(180)
+    while !FileManager.default.fileExists(atPath: readyURL.path) && Date() < deadline {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+    }
+    let inventory = Set(try FileManager.default.contentsOfDirectory(atPath: root.path))
+    guard inventory == Set(["runner-launch.json", "handoff.json", "request-ready.json"])
+    else { throw NSError(domain: "CurrentSharedPairingUIOracleInventory", code: 1) }
+    let handoffData = try readCurrentSharedBounded(handoff: root.appendingPathComponent("handoff.json"),
+                                                   maximum: 192 * 1024)
+    let readyData = try readCurrentSharedBounded(handoff: readyURL, maximum: 4096)
+    guard let handoff = try JSONSerialization.jsonObject(with: handoffData) as? [String: Any],
+          let ready = try JSONSerialization.jsonObject(with: readyData) as? [String: Any],
+          Set(handoff.keys) == Set(["schema", "syntheticOnly", "namespace", "runId", "network",
+            "profile", "pocCommit", "pocTree", "companionCommit", "companionTree",
+            "pairingSha256", "requestBytes", "requestSha256", "framesBytes", "framesSha256",
+            "frameCount", "urType", "fragmentBytes", "intervalMs", "expectedReview",
+            "expectedReviewSha256"]),
+          handoff["schema"] as? String == "seal.current-shared-app-handoff.v1",
+          handoff["syntheticOnly"] as? Bool == true,
+          handoff["namespace"] as? String == namespace,
+          handoff["runId"] as? String == app.launchEnvironment["SEAL_CURRENT_SHARED_RUN_ID"],
+          ["mainnet", "testnet"].contains(handoff["network"] as? String ?? ""),
+          handoff["profile"] as? String == "ordinary",
+          handoff["urType"] as? String == "bytes",
+          isCurrentSharedDigest(handoff["pairingSha256"]),
+          isCurrentSharedDigest(handoff["requestSha256"]),
+          isCurrentSharedDigest(handoff["framesSha256"]),
+          isCurrentSharedSource(handoff["pocCommit"]), isCurrentSharedSource(handoff["pocTree"]),
+          isCurrentSharedSource(handoff["companionCommit"]),
+          isCurrentSharedSource(handoff["companionTree"]),
+          let expected = handoff["expectedReview"] as? [String: Any],
+          let expectedData = try? JSONSerialization.data(withJSONObject: expected,
+                                                          options: [.sortedKeys]),
+          handoff["expectedReviewSha256"] as? String == currentSharedSha256(expectedData),
+          Set(ready.keys) == Set(["schema", "namespace", "runId", "handoffSha256"]),
+          ready["schema"] as? String == "seal.current-shared-request-ready.v1",
+          ready["namespace"] as? String == namespace,
+          ready["runId"] as? String == app.launchEnvironment["SEAL_CURRENT_SHARED_RUN_ID"],
+          ready["handoffSha256"] as? String == currentSharedSha256(handoffData)
+    else { throw NSError(domain: "CurrentSharedPairingUIOracle", code: 1) }
+    let decoded = try JSONDecoder().decode(CurrentSharedExpectedReview.self, from: expectedData)
+    guard decoded.schema == "seal.current-shared-expected-review.v1",
+          decoded.network == handoff["network"] as? String, decoded.display.accountIndex == 0
+    else { throw NSError(domain: "CurrentSharedPairingUIReview", code: 1) }
+    return CurrentSharedUIOracle(expected: decoded,
+      requestSha256: handoff["requestSha256"] as! String,
+      handoffSha256: currentSharedSha256(handoffData))
+  }
+
+  private func currentSharedUIBridgeRoot(namespace: String) -> URL {
+    FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("seal-current-shared-ui", isDirectory: true)
+      .appendingPathComponent(namespace, isDirectory: true)
+  }
+
+  private func readCurrentSharedBounded(handoff url: URL, maximum: Int) throws -> Data {
+    let descriptor = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+    guard descriptor >= 0 else { throw NSError(domain: "CurrentSharedPairingUIRead", code: 1) }
+    defer { close(descriptor) }
+    var before = stat(), after = stat()
+    guard fstat(descriptor, &before) == 0, before.st_mode & S_IFMT == S_IFREG,
+          before.st_nlink == 1, before.st_size > 0, before.st_size <= maximum
+    else { throw NSError(domain: "CurrentSharedPairingUIRead", code: 2) }
+    let data = try FileHandle(fileDescriptor: descriptor, closeOnDealloc: false).readToEnd() ?? Data()
+    guard data.count == Int(before.st_size), fstat(descriptor, &after) == 0,
+          before.st_dev == after.st_dev, before.st_ino == after.st_ino,
+          before.st_size == after.st_size,
+          before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec,
+          before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec
+    else { throw NSError(domain: "CurrentSharedPairingUIRead", code: 3) }
+    return data
+  }
+
+  private func writeCurrentSharedExclusive(_ data: Data, to url: URL) throws {
+    let descriptor = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
+                          S_IRUSR | S_IWUSR)
+    guard descriptor >= 0 else { throw NSError(domain: "CurrentSharedPairingUIWrite", code: 1) }
+    defer { close(descriptor) }
+    try data.withUnsafeBytes { bytes in
+      var offset = 0
+      while offset < bytes.count {
+        let count = write(descriptor, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
+        guard count > 0 else { throw NSError(domain: "CurrentSharedPairingUIWrite", code: 2) }
+        offset += count
+      }
+    }
+    guard fsync(descriptor) == 0 else { throw NSError(domain: "CurrentSharedPairingUIWrite", code: 3) }
+  }
+
+  private func currentSharedSha256(_ data: Data) -> String {
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+  }
+
+  private func isCurrentSharedDigest(_ value: Any?) -> Bool {
+    guard let value = value as? String else { return false }
+    return value.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
+  }
+
+  private func isCurrentSharedSource(_ value: Any?) -> Bool {
+    guard let value = value as? String else { return false }
+    return value.range(of: "^(?:[0-9a-f]{40}|[0-9a-f]{64})$", options: .regularExpression) != nil
   }
 
   private func verifyCurrentSharedReview(_ expected: CurrentSharedExpectedReview) {

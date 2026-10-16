@@ -73,6 +73,34 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         self.assertEqual(ready["handoffSha256"], hashlib.sha256(
             (self.root / "input" / "handoff.json").read_bytes()).hexdigest())
 
+    def test_ui_oracle_exists_only_after_pairing_and_request_publication(self) -> None:
+        ui_root = Path(self.temporary.name) / "ui-runner"
+        ui_root.mkdir()
+        (ui_root / "runner-launch.json").write_text(json.dumps({
+            "schema": "seal.current-shared-ui-runner.v1", "syntheticOnly": True,
+            "namespace": self.namespace, "runId": self.run_id,
+        }))
+        with self.assertRaises(FileNotFoundError):
+            handoff.publish_ui_oracle(self.root, ui_root)
+        pairing_hash = "7" * 64
+        (self.root / "output" / "pairing-ready.json").write_text(json.dumps({
+            "schema": "seal.current-shared-pairing-ready.v1",
+            "namespace": self.namespace, "runId": self.run_id,
+            "network": "mainnet", "pairingSha256": pairing_hash,
+        }))
+        repository = Path(__file__).resolve().parents[3]
+        request = (repository / "fixtures/native-vault/request.cbor").read_bytes()
+        frames = json.loads(
+            (repository / "fixtures/native-vault/request-frames.json").read_bytes())["frames"]
+        handoff.publish_request(self.root, request=request, frames=frames,
+                                pairing_sha256=pairing_hash,
+                                expected_review=self.expected_review())
+        handoff.publish_ui_oracle(self.root, ui_root)
+        self.assertEqual(set(path.name for path in ui_root.iterdir()),
+                         {"runner-launch.json", "handoff.json", "request-ready.json"})
+        with self.assertRaises(FileExistsError):
+            handoff.publish_ui_oracle(self.root, ui_root)
+
     def test_publications_do_not_clobber_existing_run_files(self) -> None:
         with self.assertRaises(FileExistsError):
             handoff.prepare(

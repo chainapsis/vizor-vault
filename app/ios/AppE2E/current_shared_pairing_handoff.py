@@ -155,6 +155,29 @@ def publish_request(root: Path, *, request: bytes, frames: list[str],
     }))
 
 
+def publish_ui_oracle(app_root: Path, ui_runner_root: Path) -> None:
+    marker = _read_json(ui_runner_root / "runner-launch.json", 4096)
+    handoff_bytes = _read_bounded_regular(app_root / "input" / "handoff.json", 192 * 1024)
+    ready_bytes = _read_bounded_regular(app_root / "input" / "request-ready.json", 4096)
+    handoff = json.loads(handoff_bytes)
+    ready = json.loads(ready_bytes)
+    if not isinstance(handoff, dict) or not isinstance(ready, dict) \
+            or set(marker) != {"schema", "syntheticOnly", "namespace", "runId"} \
+            or marker.get("schema") != "seal.current-shared-ui-runner.v1" \
+            or marker.get("syntheticOnly") is not True \
+            or handoff.get("schema") != "seal.current-shared-app-handoff.v1" \
+            or handoff.get("namespace") != marker.get("namespace") \
+            or handoff.get("runId") != marker.get("runId") \
+            or ready != {"schema": "seal.current-shared-request-ready.v1",
+                         "namespace": marker.get("namespace"), "runId": marker.get("runId"),
+                         "handoffSha256": _digest(handoff_bytes)}:
+        raise ValueError("UI oracle does not match current request handoff")
+    targets = [ui_runner_root / "handoff.json", ui_runner_root / "request-ready.json"]
+    _require_absent(targets)
+    _exclusive(targets[0], handoff_bytes)
+    _exclusive(targets[1], ready_bytes)
+
+
 def publish_response_consumed(root: Path, *, decoded_response_path: Path,
                               decoded_frame_receipt_path: Path) -> None:
     launch = _read_json(root / "input" / "launch.json", 16 * 1024)

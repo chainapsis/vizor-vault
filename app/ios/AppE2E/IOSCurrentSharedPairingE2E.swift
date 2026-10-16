@@ -81,7 +81,6 @@ enum IOSCurrentSharedPairingE2E {
   private final class Context {
     let namespace: String
     let runId: String
-    let expectedReviewSha256: String
     let notificationPrefix: String
     private let root: URL
     private let input: URL
@@ -128,8 +127,6 @@ enum IOSCurrentSharedPairingE2E {
       self.protectedReads = protectedReads
       self.nativeCreations = nativeCreations
       runId = Self.requiredEnvironment("SEAL_CURRENT_SHARED_RUN_ID", count: 64)
-      expectedReviewSha256 = Self.requiredEnvironment(
-        "SEAL_CURRENT_SHARED_EXPECTED_REVIEW_SHA256", count: 64)
       notificationPrefix = "com.chainapsis.seal.current-shared.\(namespace)."
       let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
       root = documents.appendingPathComponent("seal-current-shared", isDirectory: true)
@@ -256,7 +253,6 @@ enum IOSCurrentSharedPairingE2E {
             let expectedReviewData = try? JSONSerialization.data(withJSONObject: expectedReview,
                                                                   options: [.sortedKeys]),
             handoff["expectedReviewSha256"] as? String == Self.sha256(expectedReviewData),
-            handoff["expectedReviewSha256"] as? String == expectedReviewSha256,
             Set(frameDocument.keys) == Set(["schema", "syntheticOnly", "namespace", "frames"]),
             frameDocument["schema"] as? String == "seal.current-shared-request-frames.v1",
             frameDocument["syntheticOnly"] as? Bool == true,
