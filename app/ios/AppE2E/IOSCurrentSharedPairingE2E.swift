@@ -73,7 +73,7 @@ enum IOSCurrentSharedPairingE2E {
     DispatchQueue.main.async { current.capture(label) }
   }
 
-  fileprivate enum InputError: Error {
+  enum InputError: Error {
     case code(String)
     var value: String { switch self { case .code(let value): return value } }
   }
