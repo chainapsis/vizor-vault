@@ -13,6 +13,7 @@ import 'package:seal/ui/app_theme.dart';
 import 'package:seal/ui/haze_components.dart';
 import 'package:seal/ui/seal_controller.dart';
 import 'package:seal/ui/product_shell.dart';
+import 'package:seal/ui/vault_problem.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
@@ -709,6 +710,79 @@ void main() {
     expect(vault.inspections, 2);
     expect(find.text('Details for support'), findsOneWidget);
     expect(native.calls, isEmpty);
+  });
+
+  group('startup storage fault guidance', () {
+    setUpAll(loadCaptureFonts);
+
+    test('temporary storage unavailability still permits an in-app retry', () {
+      const problem = VaultProblem.observation(
+        VaultProblemKind.unavailable,
+        inspectionCode: VaultInspectionCode.channelBusy,
+      );
+      expect(problem.description, contains('Return to this app'));
+      expect(problem.description, isNot(contains('Close this app')));
+    });
+
+    for (final viewport in captureViewports) {
+      testWidgets('restart advice and support code ${viewport.name}', (
+        tester,
+      ) async {
+        configureCaptureViewport(tester, viewport);
+        final boundary = GlobalKey();
+        final native = ProductNative();
+        final signer = _controller(native);
+        addTearDown(signer.dispose);
+        final vault = MemoryVaultService()
+          ..onInventory = () async =>
+              throw const NativeFailure('vault_storage');
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: boundary,
+            child: SealApp(controller: signer, vaultService: vault),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final advice = find.text(
+          'Close this app completely, then reopen it to check storage again. '
+          'This check does not access recovery words or sign a transaction.',
+        );
+        expect(find.text('Storage could not be checked'), findsOneWidget);
+        expect(advice, findsOneWidget);
+        expect(find.textContaining('APP-I03'), findsNothing);
+        expect(find.textContaining('Return to this app'), findsNothing);
+        await tester.ensureVisible(advice);
+        await tester.pumpAndSettle();
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'startup-storage-restart',
+          viewport: viewport,
+          primaryControls: ['Inspect storage again'],
+        );
+        await tester.tap(find.text('Inspect storage again'));
+        await tester.pumpAndSettle();
+        expect(vault.inspections, 2);
+        expect(advice, findsOneWidget);
+        expect(find.text('Scan request'), findsNothing);
+        expect(native.calls, isEmpty);
+        await tester.scrollUntilVisible(find.text('Details for support'), 180);
+        await tester.tap(find.text('Details for support'));
+        await tester.pumpAndSettle();
+        expect(find.text('Storage inspection code: APP-I03'), findsOneWidget);
+        await tester.ensureVisible(
+          find.text('Storage inspection code: APP-I03'),
+        );
+        await tester.pumpAndSettle();
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'startup-storage-support',
+          viewport: viewport,
+          primaryControls: ['Details for support'],
+        );
+      });
+    }
   });
 
   testWidgets(
