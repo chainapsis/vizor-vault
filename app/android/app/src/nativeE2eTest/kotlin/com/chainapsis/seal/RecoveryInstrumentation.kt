@@ -2308,7 +2308,7 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun awaitSharedSpendHome() {
-        awaitFlutter("Sign a payment")
+        awaitFlutter("Sign a request")
         awaitFlutterActions("Scan request", "Connect a wallet app")
         await {
             val activity = currentActivity ?: error("Missing owned app activity")
