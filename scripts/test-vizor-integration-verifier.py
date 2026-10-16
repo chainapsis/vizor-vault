@@ -35,7 +35,7 @@ class VerifierTest(unittest.TestCase):
         self.output = Path(tempfile.mkdtemp(prefix="vizor-verifier-test-", dir=ROOT / "artifacts"))
         self.output.rmdir()
         self.git = FIXTURES["git"]
-        self.arguments = argparse.Namespace(manifest=self.fixture.manifest, source=self.source, output=self.output, reuse_cache=False)
+        self.arguments = argparse.Namespace(manifest=self.fixture.manifest, source=self.source, output=self.output, reuse_cache=False, sapling_spend_params=Path("unused-spend"), sapling_output_params=Path("unused-output"), frozen_native_producer_dir=Path("unused-corpus"), native_response_report=Path("unused-report"))
         self.calls = []
 
     def tearDown(self):
@@ -43,7 +43,7 @@ class VerifierTest(unittest.TestCase):
             shutil.rmtree(self.output)
         self.fixture.tearDown()
 
-    def synthetic_check(self, arguments, cwd, target, log_path):
+    def synthetic_check(self, arguments, cwd, target, log_path, **_keywords):
         self.calls.append((arguments, cwd))
         log_path.write_text("Synthetic orchestration check; Cargo not executed.\n")
         if "companion-account-vectors" in arguments:
@@ -52,12 +52,16 @@ class VerifierTest(unittest.TestCase):
         return {"arguments": arguments, "executable": provenance["path"], "executable_sha256": provenance["sha256"], "source": str(cwd), "log": str(log_path), "exit_code": 0}
 
     def run_verify(self, check=None, boundary=None):
+        selected_check = check or self.synthetic_check
+        def adapted_check(*args, **_keywords):
+            return selected_check(*args)
         with patch.dict(RUNNER["verify"].__globals__, {
-            "run_check": check or self.synthetic_check,
+            "run_check": adapted_check,
             "require_bundle_manifest": lambda path: None,
             # Source/graph tampering has its own real temporary-source suite.
             # These cases exercise only assembly and orchestration failure gates.
             "verify_validation_boundary": boundary or (lambda *args: {"synthetic_orchestration": True}),
+            "verify_resources": lambda *args: {"synthetic_resources": True},
         }):
             return RUNNER["verify"](self.arguments)
 
@@ -215,7 +219,7 @@ class VerifierTest(unittest.TestCase):
         with self.assertRaises(REJECTED):
             validate(command, "test result: ok. 0 passed; 0 failed;\n")
         complete = "\n".join("test wallet::offline::" + name + " ... ok" for name in RUNNER["REQUIRED_VIZOR_TESTS"])
-        self.assertEqual(validate(command, complete)["passed"], 49)
+        self.assertEqual(validate(command, complete)["passed"], len(RUNNER["REQUIRED_VIZOR_TESTS"]))
         with self.assertRaises(REJECTED):
             validate(command, complete.replace(" ... ok", " ... ignored", 1))
 
@@ -233,7 +237,7 @@ class VerifierTest(unittest.TestCase):
         command = next(value for value in RUNNER["VIZOR_CHECKS"] if value[-1] == selector)
         names = sorted(selector + name for name in RUNNER["REQUIRED_OWNER_TESTS"])
         output = "\n".join("test " + name + " ... ok" for name in names)
-        self.assertEqual(validate(command, output)["passed"], 47)
+        self.assertEqual(validate(command, output)["passed"], len(names))
         for altered in [
             "\n".join(output.splitlines()[1:]),
             output + "\ntest " + names[0] + " ... ok",
@@ -249,7 +253,7 @@ class VerifierTest(unittest.TestCase):
         names = sorted(selector + name for name in RUNNER["REQUIRED_OUTBOX_TESTS"])
         output = "\n".join("test " + name + " ... ok" for name in names)
         validate = RUNNER["verify_test_output"]
-        self.assertEqual(validate(command, output)["passed"], 19)
+        self.assertEqual(validate(command, output)["passed"], len(names))
         for altered in ["\n".join(output.splitlines()[1:]),
                         output + "\ntest " + names[0] + " ... ok",
                         output.replace(names[0], selector + "unrelated"),
@@ -257,30 +261,19 @@ class VerifierTest(unittest.TestCase):
             with self.assertRaises(REJECTED):
                 validate(command, altered)
 
-    def test_adjacent_regressions_require_their_scope_and_named_guards(self):
+    def test_adjacent_regressions_require_exact_frozen_names(self):
         validate = RUNNER["verify_test_output"]
-        for command in RUNNER["VIZOR_CHECKS"][1:]:
-            with self.assertRaises(REJECTED):
-                validate(command, "test result: ok. 0 passed; 0 failed;\n")
-            with self.assertRaises(REJECTED):
-                validate(command, "test unrelated::case ... ok\n")
-        command = next(command for command in RUNNER["VIZOR_CHECKS"]
-                       if command[-1] == "wallet::sync::send::gift_card_input::")
-        selector = command[-1]
-        required = selector + "tests::a_confirmed_card_never_bypasses_an_unavailable_source_signer"
-        output = "\n".join("test " + name + " ... ok" for name in [required] + [selector + f"tests::synthetic_{index}" for index in range(21)])
-        self.assertEqual(validate(command, output)["passed"], 22)
-        with self.assertRaises(REJECTED):
-            validate(command, output.replace(required, selector + "tests::unrelated"))
-
-        selector = "wallet::sync::send::tests::"
-        command = next(command for command in RUNNER["VIZOR_CHECKS"] if selector in command)
-        required = selector + "offline_multiple_recipient_request_is_bounded_and_preserves_memos"
-        output = "\n".join("test " + name + " ... ok" for name in
-                           [required] + [selector + f"synthetic_{index}" for index in range(106)])
-        self.assertEqual(validate(command, output)["passed"], 107)
-        with self.assertRaises(REJECTED):
-            validate(command, output.replace(required, selector + "unrelated"))
+        for command in RUNNER["VIZOR_CHECKS"]:
+            if "--lib" not in command or command[command.index("--lib") + 1] not in RUNNER["VIZOR_REGRESSION_COUNTS"]:
+                continue
+            selector = command[command.index("--lib") + 1]
+            names = RUNNER["EXPECTED_TESTS"]["vizor:" + selector]
+            output = "\n".join("test " + name + " ... ok" for name in names)
+            self.assertEqual(validate(command, output)["passed"], len(names))
+            with self.subTest(selector=selector), self.assertRaises(REJECTED):
+                validate(command, "\n".join(output.splitlines()[1:]))
+            with self.subTest(selector=selector), self.assertRaises(REJECTED):
+                validate(command, output + "\ntest unrelated::case ... ok")
 
     def test_snapshot_failure_prevents_checks_and_a_pass_receipt(self):
         def rejected(poc, vizor, manifest, metadata):
@@ -364,7 +357,7 @@ class VerifierTest(unittest.TestCase):
         units = "\n".join("test " + name + " ... ok" for name in names)
         document = "test crates/seal-core/src/lib.rs - AuthorizedRequest (line 224) - compile fail ... ok"
         result = validate(command, units + "\n" + document)
-        self.assertEqual(result["passed"], 17)
+        self.assertEqual(result["passed"], len(required))
         self.assertEqual(result["doc_passed"], 1)
         for output in [units, units + "\n" + document.replace(" ... ok", " ... ignored"),
                        units + "\n" + document.replace("AuthorizedRequest", "unrelated")]:
@@ -392,6 +385,39 @@ class VerifierTest(unittest.TestCase):
         with self.assertRaises(REJECTED):
             self.run_verify(changed)
         self.assertEqual(self.report()["status"], "fail")
+
+    def test_resources_require_exact_parameter_and_corpus_hashes(self):
+        root = Path(tempfile.mkdtemp(prefix="vizor-resource-test-", dir=ROOT / "artifacts"))
+        self.addCleanup(shutil.rmtree, root)
+        spend = root / "spend.params"; spend.write_bytes(b"spend")
+        output = root / "output.params"; output.write_bytes(b"output")
+        corpus = root / "corpus"; corpus.mkdir()
+        index = corpus / "INDEX.json"; index.write_text("{}")
+        report = root / "report.json"; report.write_text('{"status":"pass"}')
+        arguments = argparse.Namespace(sapling_spend_params=spend, sapling_output_params=output,
+            frozen_native_producer_dir=corpus, native_response_report=report)
+        manifest = {
+            "sapling_spend_params_sha256": hashlib.sha256(b"spend").hexdigest(),
+            "sapling_output_params_sha256": hashlib.sha256(b"output").hexdigest(),
+            "frozen_native_producer_index_sha256": hashlib.sha256(b"{}").hexdigest(),
+        }
+        contract = {"sapling_spend_params": (5, "sapling_spend_params_sha256"),
+                    "sapling_output_params": (6, "sapling_output_params_sha256")}
+        with patch.dict(RUNNER["verify_resources"].__globals__, {"PARAMETER_CONTRACT": contract}):
+            receipt = RUNNER["verify_resources"](arguments, manifest)
+            self.assertEqual(receipt["parameters"]["sapling_spend_params"]["bytes"], 5)
+            spend.write_bytes(b"wrong")
+            with self.assertRaises(REJECTED):
+                RUNNER["verify_resources"](arguments, manifest)
+
+    def test_resource_cases_are_exact_and_cannot_be_reported_as_skipped(self):
+        validate = RUNNER["verify_test_output"]
+        for case, _ignored in RUNNER["RESOURCE_CASES"]:
+            name = RUNNER["RESOURCE_TESTS"][case][0]
+            command = next(command for command in RUNNER["VIZOR_CHECKS"] if name in command)
+            self.assertEqual(validate(command, f"test {name} ... ok\n")["catalog"], "resource:" + case)
+            with self.assertRaises(REJECTED):
+                validate(command, f"test {name} ... ignored\n")
 
     def test_nested_cargo_assembly_keeps_its_own_workspace(self):
         self.output.mkdir()

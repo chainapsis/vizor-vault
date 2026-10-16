@@ -1,19 +1,11 @@
 #!/usr/bin/env python3
-"""Verify the committed full private companion and paired canonical PoC source.
+"""Verify the exact private Companion, canonical PoC and native test catalog.
 
-Schema 3 first verifies the exact shared-spend validation source identity. The
-native test inventory below remains the prior ordinary strict gate until a
-separate reviewed inventory refresh replaces it; this source-binding unit does
-not claim that the latest companion has passed that stale native lane.
-
-The existing native lane verifies account admission, unsupported-operation gates and native
-ordinary proposal ownership, QR/deadline/cancellation, original-PCZT signatures,
-proofs, extraction, atomic checkpoint, owned submission, observation-only restart
-recovery and transactional result acknowledgement. Multiple-recipient and
-independent-batch checks are adjacent native regressions; this lane does not
-claim expanded application or hardware acceptance.
-The typed ordinary bridge is included. Application lifecycle/UI evidence, app
-E2E and physical acceptance remain separate from this bounded native lane.
+Schema 3 binds source/tree/provenance plus an immutable fully-qualified test
+catalog. Every normal and resource-gated shared-spend command must execute the
+exact reviewed set; missing public parameters, frozen corpus inputs, skips,
+extra names and stale listings fail closed. App, simulator and physical-device
+acceptance remain separate evidence.
 """
 
 from __future__ import annotations
@@ -45,202 +37,63 @@ GIT = SOURCE["run_git"]
 SOURCE["GIT_ENV"]["GIT_OPTIONAL_LOCKS"] = "0"
 VECTOR_PATH = "fixtures/companion-account/vectors.json"
 VIZOR_VECTOR_PATH = "rust/src/wallet/offline/fixtures/account-vectors.json"
-SCOPE = "native-ordinary-durable-submission-and-original-pczt-verification"
+SCOPE = "native-shared-spend-durable-submission-original-pczt-and-resource-verification"
+CATALOG = runpy.run_path(str(ROOT / "scripts/vizor-native-test-catalog.py"))
+EXPECTED_TESTS = CATALOG["EXPECTED_TESTS"]
+RESOURCE_TESTS = CATALOG["RESOURCE_TESTS"]
+INVENTORY_PROVENANCE = CATALOG["INVENTORY_PROVENANCE"]
+VIZOR_SELECTORS = (
+    "wallet::offline::", "wallet::sync::offline_signing::tests::",
+    "api::offline_signing::tests::", "wallet::ledger::operations::tests::",
+    "wallet::keystone::", "wallet::keys::", "api::voting::",
+    "api::voting_session::", "wallet::sync::send::gift_card_input::",
+    "wallet::sync::tests::", "wallet::sync::proposal_locks::tests::",
+    "wallet::sync::pczt::tests::", "wallet::sync::send::tests::",
+    "wallet::ledger::operations::mined_recovery_tests::",
+    "wallet::sync::send::producer_vectors::",
+)
 POC_CHECKS = [
     ["cargo", "test", "--locked", "--offline", "-p", "seal-protocol"],
     ["cargo", "test", "--locked", "--offline", "-p", "seal-test-host"],
     ["cargo", "test", "--locked", "--offline", "-p", "seal-core"],
 ]
-VIZOR_REGRESSION_COUNTS = {
-    "wallet::keystone::": 26,
-    "wallet::keys::": 46,
-    "api::voting::": 54,
-    "api::voting_session::": 8,
-    "wallet::sync::send::gift_card_input::": 22,
-    "wallet::sync::tests::": 13,
-    "wallet::sync::proposal_locks::tests::": 15,
-    "wallet::sync::pczt::tests::": 29,
-    "wallet::sync::send::tests::": 107,
-    "wallet::ledger::operations::mined_recovery_tests::": 13,
-}
-OWNER_SELECTOR = "wallet::sync::offline_signing::tests::"
-API_SELECTOR = "api::offline_signing::tests::"
-REQUIRED_API_TESTS = {
-    "bridge_errors_are_fixed_and_do_not_forward_native_diagnostics",
-    "only_final_results_can_be_acknowledged_by_the_app",
-    "malformed_operation_ids_fail_before_native_lookup",
-}
-REQUIRED_OWNER_TESTS = {
-    "real_sqlite_proposal_claim_qr_signature_and_proof_keep_exact_owner",
-    "generic_consumers_and_mismatched_claims_cannot_take_offline_provenance",
-    "claim_and_generic_discard_have_one_atomic_unlock_winner",
-    "preparing_cancel_drains_before_unlock_and_old_token_cannot_close_replacement",
-    "profile_close_is_idempotent_and_cannot_close_a_foreign_owner",
-    "response_replay_is_busy_and_cancelled_verification_cannot_publish",
-    "invalid_response_and_wrong_message_kind_are_terminal_for_only_the_exact_owner",
-    "original_deadline_and_clock_rollback_reject_before_first_response_frame",
-    "cleanup_row_failure_blocks_replacement_and_explicit_worker_failure_reports_it",
-    "proposal_origin_rejects_same_account_database_replacement_and_retains_cleanup_tombstone",
-    "database_replacement_never_recreates_or_unlocks_a_foreign_file",
-    "request_frame_cycle_stays_bounded_without_encoder_exhaustion",
-    "prepare_cancel_wakes_owned_network_wait_and_drains_before_replacement",
-    "aborted_prepare_future_retires_its_exact_network_and_input_owner",
-    "dropped_receive_future_keeps_blocking_worker_owned_until_actual_drain",
-    "changed_account_binding_prevents_late_proof_publication",
-    "shutdown_cleans_session_owner_and_preserves_durable_reservations",
-    "checkpoint_recovery_child",
-    "checkpoint_and_process_restart_preserve_exact_durable_owner_and_family",
-    "checkpoint_sql_failures_roll_back_both_rows_and_retry_original_verified_material",
-    "checkpoint_final_expiry_clock_rollback_and_revocation_cannot_commit",
-    "checkpoint_open_rejects_replacement_and_missing_database_before_writes",
-    "checkpoint_commit_serializes_close_without_releasing_durable_inputs",
-    "checkpoint_recovery_is_read_only_and_rejects_account_binding_drift",
-    "independent_batch_checkpoint_and_recovery_preserve_complete_profile",
-    "checkpoint_rejects_unverified_and_stale_tokens_without_consuming_current_owner",
-    "checkpoint_shutdown_at_final_admission_rolls_back_and_retires_session_inputs",
-    "submission::native_submit_stores_clean_result_until_idempotent_ack_and_replays_without_rpc",
-    "submission::independent_batch_submission_recovers_canonical_results_and_acknowledges_all_owners",
-    "submission::dropped_listener_and_duplicate_submit_share_one_owned_network_attempt",
-    "submission::unknown_and_storage_failed_submission_remain_unacknowledgeable_until_mined",
-    "submission::retryable_route_failure_and_definite_rejection_preserve_distinct_native_results",
-    "submission::foreign_and_missing_database_cutpoints_never_write_or_send_from_replacement",
-    "submission::outcome_write_fault_and_worker_panic_preserve_intent_for_observation_only_recovery",
-    "submission::ack_insert_unlock_and_commit_failures_roll_back_exact_final_owner",
-    "submission::accepted_submission_finishes_through_shutdown_while_new_admission_is_closed",
-    "submission::admission_and_cached_final_corruption_never_install_worker_or_dispatch",
-    "submission::ack_reservation_mismatches_and_silent_delete_roll_back_both_owners",
-    "submission::pre_intent_faults_remain_retryable_and_final_reply_fault_replays_without_rpc",
-    "submission::copied_database_and_path_aliases_keep_independent_exact_native_leases",
-    "submission::prior_outbox_schema_survives_native_submission_without_rebuild",
-    "submission::submission_restart_child",
-    "submission::interrupted_submission_restart_observes_only_and_cached_final_replays",
-    "submission::expiry_requires_fully_scanned_evidence_and_allows_exact_recovered_ack",
-    "submission::mined_payload_and_historical_recovery_errors_never_dispatch_expire_or_ack",
-    "submission::admission_without_runtime_never_mutates_or_leaks_a_lease",
-    "submission::database_replacement_before_ack_never_opens_or_changes_foreign_storage",
-}
-OUTBOX_SELECTOR = "wallet::ledger::operations::tests::"
-REQUIRED_OUTBOX_TESTS = {
-    "signed_checkpoint_atomically_owns_reservation_and_rejects_cancelled_pczt",
-    "checkpoint_roundtrip_lists_metadata_without_pczt_bytes",
-    "pczt_batch_encoding_preserves_round_boundaries_and_rejects_corruption",
-    "checkpoint_rejects_mismatched_pczt_expiry",
-    "checkpoint_is_idempotent_only_for_exactly_matching_data",
-    "checkpoint_conflict_with_different_data_is_terminal",
-    "operation_kind_enforces_external_reference_contract",
-    "checkpoint_rejects_a_signature_pczt_that_cannot_be_extracted",
-    "broadcast_guard_serializes_only_the_same_operation",
-    "old_outbox_migrates_without_losing_pending_payloads",
-    "signer_family_constraints_reject_missing_malformed_or_mixed_offline_authority",
-    "ledger_outcome_and_failure_helpers_cannot_release_offline_reservations",
-    "gift_card_requires_reference_and_acknowledgement",
-    "broadcast_outcomes_transition_and_ack_without_network",
-    "retryable_failure_preserves_signed_operation",
-    "a_final_authority_refusal_discards_the_signed_operation",
-    "terminal_failure_discards_signed_operation",
-    "ledger_recovery_child",
-    "restart_recovers_after_wallet_commit_and_before_outbox_commit",
-}
-
-VIZOR_CHECKS = [["cargo", "test", "--locked", "--offline", "--manifest-path", "rust/Cargo.toml", "--lib", selector] for selector in ("wallet::offline::", OWNER_SELECTOR, API_SELECTOR, OUTBOX_SELECTOR, *VIZOR_REGRESSION_COUNTS)]
+VIZOR_CHECKS = [
+    ["cargo", "test", "--locked", "--offline", "--manifest-path", "rust/Cargo.toml", "--lib", selector]
+    for selector in VIZOR_SELECTORS
+]
 for command in VIZOR_CHECKS:
-    if "wallet::sync::send::tests::" in command:
+    if command[-1] == "wallet::sync::send::tests::":
         command.extend(["--", "--include-ignored"])
-VIZOR_CHECKS += [["cargo", "test", "--locked", "--offline", "--manifest-path", "rust/Cargo.toml", "-p", package] for package in ("seal-core", "seal-protocol")]
-REQUIRED_VIZOR_TESTS = {
-    "signing::tests::compact_request_and_full_review_match_independent_frozen_signer",
-    "signing::tests::frozen_signature_applies_to_original_proofs_and_preserves_transaction_identity",
-    "signing::tests::response_cannot_choose_its_own_expected_review_or_request_binding",
-    "signing::tests::forged_and_other_transaction_signatures_fail_on_original_sighash",
-    "signing::tests::response_locations_must_equal_the_original_single_ironwood_action",
-    "signing::tests::retained_original_and_request_cannot_be_replaced_after_review",
-    "signing::tests::proposal_owner_stays_in_original_and_is_absent_from_export",
-    "signing::tests::actual_ironwood_proposal_builder_matches_offline_ordinary_profile",
-    "signing::tests::actual_builder_rejects_regtest_user_address_in_testnet_request",
-    "signing::tests::unknown_online_metadata_never_leaves_in_signing_request",
-    "signing::tests::public_prepare_uses_native_offline_source_and_verified_database_binding",
-    "signing::tests::canonical_batch_validation_rejects_conflicting_inputs",
-    "signing::tests::independent_batch_rejects_partial_foreign_and_reordered_response_sets",
-    "signing::tests::independent_batch_request_matches_canonical_review_and_wire",
-    "signing::tests::independent_batch_response_applies_every_item_to_its_retained_original",
-    "signing::tests::multiple_recipient_request_matches_canonical_review_and_wire",
-    "signing::tests::multiple_recipient_response_applies_only_to_retained_original",
-    "signing::tests::ordinary_and_multiple_recipient_validators_are_not_interchangeable",
-    'session::tests::exact_owner_cancellation_cannot_close_a_replacement',
-    'session::tests::deadline_includes_wait_before_first_frame_and_allows_new_owner',
-    'session::tests::malformed_input_and_clock_rollback_are_terminal_only_for_the_owner',
-    'storage_tests::unsupported_signers_cannot_warm_voting_or_store_signatures_or_ballots',
-    'storage_tests::offline_import_persists_distinct_identity_birthday_binding_and_receive_address',
-    'storage_tests::metadata_insert_failure_rolls_back_library_account_and_receive_address',
-    'storage_tests::invalid_metadata_preserves_offline_identity_without_verified_binding',
-    'storage_tests::metadata_types_lengths_capabilities_and_authoritative_account_are_checked',
-    'storage_tests::explicit_unknown_key_source_never_becomes_software_or_another_vendor',
-    'storage_tests::metadata_delete_failure_rolls_back_account_and_address_cleanup',
-    'storage_tests::unsupported_imports_and_invalid_birthday_never_create_a_database',
-    'storage_tests::unsupported_signers_cannot_create_proposals_migrations_or_reach_network_signing_paths',
-    "qr::tests::unique_fragment_bookkeeping_accepts_maximum_then_rejects_and_disposes",
-    "qr::tests::same_metadata_primary_payload_conflict_closes_and_disposes_the_scan",
-    "qr::tests::noncanonical_or_trailing_inner_cbor_and_bad_bytewords_fail_terminally",
-    "qr::tests::fountain_metadata_and_padding_limits_reject_before_fountain_decoder_ingestion",
-    "qr::tests::cumulative_byte_limit_counts_duplicates_separately_from_attempts",
-    "tests::mixed_accounts_and_single_in_multipart_fail_terminally",
-    "tests::timeout_includes_initial_wait_and_later_frames_and_rejects_clock_rollback",
-    "tests::wrong_ur_types_raw_envelopes_and_noncanonical_wrappers_cannot_pair",
-    "tests::fragment_header_indices_must_match_canonical_inner_indices",
-    "tests::independent_account_vectors_match_the_original_bytes_and_commitments",
-    "tests::fingerprint_is_untrusted_metadata_outside_the_account_commitment",
-    "tests::cancellation_and_old_scan_failures_leave_a_replacement_independent",
-    "tests::account_envelope_rejects_shape_version_kind_network_and_trailing_bytes",
-    "tests::independent_fountain_frames_recover_without_any_primary_frame",
-    "tests::independent_single_and_shuffled_primary_ur_vectors_reconstruct_exact_accounts",
-    "tests::duplicate_attempts_are_bounded_and_error_closes_the_exact_scan",
-    "tests::syntactic_account_compatibility_cannot_expand_the_local_pairing_profile",
-    "tests::valid_mainnet_viewing_key_decodes_but_cannot_expand_pairing_policy",
-    "tests::account_envelope_rejects_bounds_truncation_wrong_types_and_bad_commitments",
-}
+VIZOR_CHECKS += [
+    ["cargo", "test", "--locked", "--offline", "--manifest-path", "rust/Cargo.toml", "-p", package]
+    for package in ("seal-core", "seal-protocol")
+]
+RESOURCE_CASES = (
+    ("sapling-context-proof", True),
+    ("producer-sapling-cache", True),
+    ("producer-sapling-owner", True),
+    ("producer-internal-watch", True),
+    ("producer-frozen-roundtrip", True),
+    ("producer-native-roundtrip", False),
+)
+for case, ignored in RESOURCE_CASES:
+    command = ["cargo", "test", "--locked", "--offline", "--manifest-path", "rust/Cargo.toml", "--lib", RESOURCE_TESTS[case][0], "--"]
+    if ignored:
+        command.append("--ignored")
+    command.append("--exact")
+    VIZOR_CHECKS.append(command)
+DOC_PATTERN = re.compile(r"(?:^|/)seal-core/src/lib\.rs - AuthorizedRequest \(line \d+\) - compile fail$")
+# Compatibility aliases keep the pure-Python regression suite readable while
+# acceptance is driven exclusively by EXPECTED_TESTS and exact command keys.
+OWNER_SELECTOR = "wallet::sync::offline_signing::tests::"
+OUTBOX_SELECTOR = "wallet::ledger::operations::tests::"
+REQUIRED_VIZOR_TESTS = {name.removeprefix("wallet::offline::") for name in EXPECTED_TESTS["vizor:wallet::offline::"]}
+REQUIRED_OWNER_TESTS = {name.removeprefix(OWNER_SELECTOR) for name in EXPECTED_TESTS["vizor:" + OWNER_SELECTOR]}
+REQUIRED_OUTBOX_TESTS = {name.removeprefix(OUTBOX_SELECTOR) for name in EXPECTED_TESTS["vizor:" + OUTBOX_SELECTOR]}
+POC_TEST_COUNTS = {name: len(EXPECTED_TESTS["poc:" + name]) for name in ("seal-protocol", "seal-test-host", "seal-core")}
+REQUIRED_POC_TESTS = {name: set(EXPECTED_TESTS["poc:" + name]) for name in POC_TEST_COUNTS}
+VIZOR_REGRESSION_COUNTS = {selector: len(EXPECTED_TESTS["vizor:" + selector]) for selector in VIZOR_SELECTORS[4:]}
 
-VIZOR_REGRESSION_REQUIRED = {
-    "wallet::sync::send::gift_card_input::": {
-        "tests::a_confirmed_card_never_bypasses_an_unavailable_source_signer",
-    },
-    "wallet::sync::send::tests::": {
-        "offline_multiple_recipient_request_is_bounded_and_preserves_memos",
-    },
-}
-
-POC_TEST_COUNTS = {
-    "seal-protocol": 24,
-    "seal-test-host": 34,
-    "seal-core": 17,
-}
-REQUIRED_POC_TESTS = {
-    "seal-protocol": {
-        "batch_request_rejects_amount_and_binding_tampering",
-        "batch_request_rejects_count_order_duplicates_and_aggregate_bytes",
-        "canonical_batch_messages_round_trip_with_frozen_bindings",
-        "response_requires_the_complete_ordered_exact_item_set",
-    },
-    "seal-test-host": {
-        "qr_fixture::tests::companion_account_vectors_reproduce_both_public_accounts",
-        "derived_nullifiers_reject_a_protocol_valid_conflicting_batch",
-        "frozen_public_batch_replays_through_transport_core_and_host",
-        "host_rejects_partial_reordered_and_foreign_response_sets",
-        "independent_batch_uses_distinct_owned_notes_and_round_trips",
-        "changed_recipient_metadata_is_rejected_before_review",
-        "frozen_single_recipient_contract_does_not_enter_the_new_authority",
-        "maximum_cap_vector_reviews_signs_and_finalizes_the_original_pczt",
-        "middle_three_recipient_pczt_runs_through_the_full_pipeline",
-        "minimum_two_recipient_pczt_runs_through_the_full_pipeline",
-        "original_pczt_substitution_is_rejected",
-        "public_maximum_cap_vector_replays_through_core_and_original_pczt_verification",
-        "response_binding_and_signature_are_checked_against_original_pczt",
-    },
-    "seal-core": {
-        "independent_batch::tests::rejects_foreign_account_conflicting_spend_and_foreign_seed_before_output",
-        "independent_batch::tests::rejects_manifest_tampering_and_derived_item_substitution",
-        "independent_batch::tests::validates_and_signs_the_complete_frozen_batch",
-    },
-}
 
 
 class VerificationError(RuntimeError):
@@ -284,51 +137,43 @@ def toolchain_provenance(checkouts: list[Path], target: Path) -> dict:
     return receipt
 
 
+def expected_test_key(arguments: list[str]) -> str:
+    command = tuple(arguments)
+    for package_command in POC_CHECKS:
+        if command == tuple(package_command):
+            return "poc:" + package_command[-1]
+    for candidate in VIZOR_CHECKS:
+        if command != tuple(candidate):
+            continue
+        for case, _ignored in RESOURCE_CASES:
+            if RESOURCE_TESTS[case][0] in candidate:
+                return "resource:" + case
+        if "--lib" in candidate:
+            return "vizor:" + candidate[candidate.index("--lib") + 1]
+        return "vizor:" + candidate[-1]
+    raise VerificationError("Unexpected test-output scope")
+
+
 def verify_test_output(arguments: list[str], output: str) -> dict:
     if arguments[1] != "test":
         return {}
+    key = expected_test_key(arguments)
     all_passed = re.findall(r"(?m)^test (.+) \.\.\. ok$", output)
     documents = [name for name in all_passed if name.endswith(" - compile fail")]
     passed = [name for name in all_passed if name not in documents]
     if re.search(r"(?m)^test .+ \.\.\. (?:ignored|FAILED)", output):
         raise VerificationError("A required test failed or was skipped")
-    if "wallet::offline::" in arguments:
-        expected = {"wallet::offline::" + name for name in REQUIRED_VIZOR_TESTS}
-        if set(passed) != expected or len(passed) != len(expected):
-            raise VerificationError("The actual Vizor account storage test set is incomplete")
-    elif OWNER_SELECTOR in arguments:
-        expected = {OWNER_SELECTOR + name for name in REQUIRED_OWNER_TESTS}
-        if set(passed) != expected or len(passed) != len(expected):
-            raise VerificationError("The actual native ordinary owner test set is incomplete")
-    elif API_SELECTOR in arguments:
-        expected = {API_SELECTOR + name for name in REQUIRED_API_TESTS}
-        if set(passed) != expected or len(passed) != len(expected):
-            raise VerificationError("The typed ordinary bridge test set is incomplete")
-    elif OUTBOX_SELECTOR in arguments:
-        expected = {OUTBOX_SELECTOR + name for name in REQUIRED_OUTBOX_TESTS}
-        if set(passed) != expected or len(passed) != len(expected):
-            raise VerificationError("The signed-operation family/checkpoint regression set is incomplete")
-    elif any(selector in arguments for selector in VIZOR_REGRESSION_COUNTS):
-        selector = next(selector for selector in VIZOR_REGRESSION_COUNTS if selector in arguments)
-        if len(passed) != VIZOR_REGRESSION_COUNTS[selector] or any(not name.startswith(selector) for name in passed):
-            raise VerificationError("The adjacent signer regression set is incomplete")
-        required = {selector + name for name in VIZOR_REGRESSION_REQUIRED.get(selector, set())}
-        if not required.issubset(passed):
-            raise VerificationError("A named adjacent signer regression is missing")
-    elif any(package in arguments for package in POC_TEST_COUNTS):
-        package = next(package for package in POC_TEST_COUNTS if package in arguments)
-        if len(passed) != POC_TEST_COUNTS[package] or not REQUIRED_POC_TESTS[package].issubset(passed):
-            raise VerificationError(f"The actual pinned {package} test set is incomplete")
-        if package == "seal-core" and (len(documents) != 1 or not documents[0].endswith(
-            "/src/lib.rs - AuthorizedRequest (line 224) - compile fail"
-        )):
-            raise VerificationError("The actual pinned validation core one-use type check is incomplete")
-    else:
-        raise VerificationError("Unexpected test-output scope")
-    if documents and "seal-core" not in arguments:
+    expected = set(RESOURCE_TESTS[key.removeprefix("resource:")]) if key.startswith("resource:") else set(EXPECTED_TESTS[key])
+    if set(passed) != expected or len(passed) != len(expected):
+        raise VerificationError(f"The exact frozen native test set is incomplete for {key}")
+    requires_document = key in {"poc:seal-core", "vizor:seal-core"}
+    if requires_document:
+        if len(documents) != 1 or DOC_PATTERN.search(documents[0]) is None:
+            raise VerificationError("The one-use AuthorizedRequest compile-failure check is incomplete")
+    elif documents:
         raise VerificationError("An unexpected documentation test entered the bounded scope")
-    return {"passed": len(passed), "failed": 0, "ignored": 0, "names": sorted(passed),
-            "doc_passed": len(documents), "doc_names": documents}
+    return {"catalog": key, "passed": len(passed), "failed": 0, "ignored": 0,
+            "names": sorted(passed), "doc_passed": len(documents), "doc_names": documents}
 
 
 def publish_report(output: Path, receipt: dict) -> None:
@@ -340,6 +185,74 @@ def publish_report(output: Path, receipt: dict) -> None:
         os.fsync(handle.fileno())
     pending.replace(output / "report.json")
 
+
+PARAMETER_CONTRACT = {
+    "sapling_spend_params": (47_958_396, "sapling_spend_params_sha256"),
+    "sapling_output_params": (3_592_860, "sapling_output_params_sha256"),
+}
+
+
+def regular_file_digest(path: Path, label: str) -> tuple[int, str]:
+    if not path.is_file() or path.is_symlink():
+        raise VerificationError(f"{label} must be a regular immutable input file")
+    return path.stat().st_size, SOURCE["sha256"](path)
+
+
+def verify_resources(arguments: argparse.Namespace, manifest: dict) -> dict:
+    receipt = {"parameters": {}, "frozen_native_producer": {}}
+    for attribute, (expected_size, hash_field) in PARAMETER_CONTRACT.items():
+        size, digest = regular_file_digest(getattr(arguments, attribute).absolute(), attribute)
+        if size != expected_size or digest != manifest[hash_field]:
+            raise VerificationError(f"{attribute} does not match the pinned public parameter")
+        receipt["parameters"][attribute] = {"bytes": size, "sha256": digest}
+    corpus = arguments.frozen_native_producer_dir.absolute()
+    if not corpus.is_dir() or corpus.is_symlink():
+        raise VerificationError("The frozen native producer corpus must be a regular directory")
+    index = corpus / "INDEX.json"
+    _size, index_digest = regular_file_digest(index, "frozen_native_producer_index")
+    if index_digest != manifest["frozen_native_producer_index_sha256"]:
+        raise VerificationError("The frozen native producer corpus index is not the reviewed corpus")
+    report_path = arguments.native_response_report.absolute()
+    report_size, report_digest = regular_file_digest(report_path, "native_response_report")
+    try:
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise VerificationError("The native response report is not valid JSON") from error
+    if report.get("status") != "pass":
+        raise VerificationError("The native response report is not a passing immutable input")
+    receipt["frozen_native_producer"] = {
+        "index_sha256": index_digest,
+        "response_report": {"bytes": report_size, "sha256": report_digest, "status": "pass"},
+    }
+    return receipt
+
+
+def resource_environment(command: list[str], base: dict, arguments: argparse.Namespace, output: Path) -> dict:
+    environment = dict(base)
+    test_name = next((name for names in RESOURCE_TESTS.values() for name in names if name in command), None)
+    if test_name is None:
+        return environment
+    environment.update({
+        "VIZOR_SAPLING_SPEND_PARAMS": str(arguments.sapling_spend_params.absolute()),
+        "VIZOR_SAPLING_OUTPUT_PARAMS": str(arguments.sapling_output_params.absolute()),
+    })
+    if test_name in RESOURCE_TESTS["producer-native-roundtrip"]:
+        destination = output / "resource-native-roundtrip"
+        destination.mkdir(mode=0o700)
+        environment.update({"VIZOR_PROVE_NATIVE_ROUNDTRIP": "1", "VIZOR_NATIVE_ROUNDTRIP_FIXTURE_DIR": str(destination)})
+    elif test_name in RESOURCE_TESTS["producer-frozen-roundtrip"]:
+        destination = output / "resource-frozen-proof"
+        destination.mkdir(mode=0o700)
+        environment.update({
+            "VIZOR_FROZEN_NATIVE_PRODUCER_DIR": str(arguments.frozen_native_producer_dir.absolute()),
+            "VIZOR_NATIVE_RESPONSE_REPORT": str(arguments.native_response_report.absolute()),
+            "VIZOR_FROZEN_PRODUCER_PROOF_DIR": str(destination),
+        })
+    elif test_name in RESOURCE_TESTS["producer-internal-watch"]:
+        destination = output / "resource-internal-watch"
+        destination.mkdir(mode=0o700)
+        environment["VIZOR_INTERNAL_SAPLING_WATCH_DIR"] = str(destination)
+    return environment
 
 def source_snapshot(path: Path) -> dict:
     """Bind this checkout and protected refs while other worktrees can commit."""
@@ -471,6 +384,13 @@ def verify(arguments: argparse.Namespace) -> dict:
     manifest_path = arguments.manifest.absolute()
     require_bundle_manifest(manifest_path)
     manifest = SOURCE["validate_manifest"](manifest_path, SOURCE["load_manifest"](manifest_path))
+    provenance_fields = {
+        "native_inventory_manifest_sha256": INVENTORY_PROVENANCE["manifest_sha256"],
+        "native_inventory_sha256": INVENTORY_PROVENANCE["inventory_sha256"],
+        "native_test_catalog_sha256": SOURCE["sha256"](ROOT / "scripts/vizor-native-test-catalog.py"),
+    }
+    if any(manifest[name] != value for name, value in provenance_fields.items()):
+        raise VerificationError("The manifest native inventory provenance is not the reviewed immutable catalog")
     poc_commands = [test_command(value) for value in manifest["poc_commands"]]
     vizor_commands = [test_command(value) for value in manifest["vizor_commands"]]
     if poc_commands != POC_CHECKS or vizor_commands != VIZOR_CHECKS:
@@ -488,6 +408,7 @@ def verify(arguments: argparse.Namespace) -> dict:
         manifest["poc_tree"],
         manifest["historical_vector_hash"],
     )
+    resources = verify_resources(arguments, manifest)
     before = {"vizor": source_snapshot(source), "poc": source_snapshot(ROOT)}
     bundle_hash = SOURCE["sha256"](manifest_path)
     output.mkdir(mode=0o700, parents=True)
@@ -496,16 +417,16 @@ def verify(arguments: argparse.Namespace) -> dict:
     receipt = {
         "schema": "vizor.private-integration-verification.v3", "status": "running",
         "scope": SCOPE, "manifest": "integration/vizor/pairing.toml", "manifest_sha256": bundle_hash,
-        "verifier_sources": {name: SOURCE["sha256"](ROOT / "scripts" / name) for name in ("verify-vizor-integration.py", "verify-vizor-integration.sh", "private-companion-source.py", "verify-companion-validation-snapshot.py", "cargo_native_cache.py")},
+        "verifier_sources": {name: SOURCE["sha256"](ROOT / "scripts" / name) for name in ("verify-vizor-integration.py", "vizor-native-test-catalog.py", "verify-vizor-integration.sh", "private-companion-source.py", "verify-companion-validation-snapshot.py", "cargo_native_cache.py")},
         "poc_revision": manifest["poc_revision"], "poc_tree": manifest["poc_tree"],
         "validation_snapshot_provenance_sha256": manifest["validation_snapshot_provenance_sha256"],
         "canonical_source": canonical_source,
         "vizor_base": manifest["base_commit"],
         "source_model": "full-private-repository", "companion_repository": manifest["companion_repository"],
         "companion_revision": manifest["companion_revision"], "companion": companion,
-        "expected_tree": manifest["expected_tree"], "checks": [],
+        "expected_tree": manifest["expected_tree"], "native_inventory": INVENTORY_PROVENANCE, "resources": resources, "checks": [],
         "cache_reused": arguments.reuse_cache,
-        "limitations": ["Schema 3 pins the current shared-spend source; the fixed native test inventory is the prior ordinary strict lane pending a separately reviewed refresh", "Flutter and app checks run separately", "No physical camera acceptance", "Native proposal owner, atomic checkpoint, owned submission/reconciliation/ACK and synthetic SQLite/QR/proof/restart checks; no application lifecycle wiring or complete transaction app E2E", "Synthetic RPC and stored scan observations do not establish named-chain submission or confirmation", "Temporary ordinary-heap copies of non-secret request/QR metadata remain", "No physical device acceptance", "Cargo offline dependency mode; no process network sandbox", "Existing online PCZT features are unified; validation crates have no privileged features"],
+        "limitations": ["The exact native catalog is frozen from immutable listings; this receipt exists only after executing every required command and resource-gated case", "Flutter and app checks run separately", "No physical camera acceptance", "Native proposal owner, atomic checkpoint, owned submission/reconciliation/ACK and synthetic SQLite/QR/proof/restart checks; no application lifecycle wiring or complete transaction app E2E", "Synthetic RPC and stored scan observations do not establish named-chain submission or confirmation", "Temporary ordinary-heap copies of non-secret request/QR metadata remain", "No physical device acceptance", "Cargo offline dependency mode; no process network sandbox", "Existing online PCZT features are unified; validation crates have no privileged features"],
     }
     poc_target = ROOT / "artifacts/canonical-poc-integration-target" if arguments.reuse_cache else output / "poc-target"
     vizor_target = ROOT / "artifacts/vizor-integration-target" if arguments.reuse_cache else output / "vizor-target"
@@ -580,10 +501,12 @@ def verify(arguments: argparse.Namespace) -> dict:
         ]:
             for index, command in enumerate(commands):
                 print(f"Checking {lane} command {index + 1} against its pinned source", flush=True)
+                base_environment = cache_environments[lane] if arguments.reuse_cache else execution_environment(target)
+                environment = resource_environment(command, base_environment, arguments, output)
                 receipt["checks"].append(run_check(
                     command, cwd, target, output / f"{lane}-{index + 1}.log",
-                    **({"environment": cache_environments[lane],
-                        "cargo_path": cache_identities[lane].cargo_path}
+                    environment=environment,
+                    **({"cargo_path": cache_identities[lane].cargo_path}
                        if arguments.reuse_cache else {}),
                 ))
         generated = output / "generated-vectors.json"
@@ -674,6 +597,10 @@ def main() -> int:
     parser.add_argument("--manifest", type=Path, default=ROOT / "integration/vizor/pairing.toml")
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--sapling-spend-params", type=Path, required=True)
+    parser.add_argument("--sapling-output-params", type=Path, required=True)
+    parser.add_argument("--frozen-native-producer-dir", type=Path, required=True)
+    parser.add_argument("--native-response-report", type=Path, required=True)
     parser.add_argument("--reuse-cache", action="store_true", help="Reuse private Cargo caches and record that limitation in the receipt")
     arguments = parser.parse_args()
     try:

@@ -30,6 +30,12 @@ poc_tree = "<exact canonical PoC tree>"
 validation_snapshot_provenance_sha256 = "<generated validation snapshot provenance SHA-256>"
 fixture_manifest_sha256 = "<historical ordinary vector manifest SHA-256>"
 expected_tree = "<exact companion Git tree>"
+native_inventory_manifest_sha256 = "<reviewed listing manifest SHA-256>"
+native_inventory_sha256 = "<reviewed full inventory SHA-256>"
+native_test_catalog_sha256 = "<committed exact test catalog SHA-256>"
+sapling_spend_params_sha256 = "<canonical public spend parameter SHA-256>"
+sapling_output_params_sha256 = "<canonical public output parameter SHA-256>"
+frozen_native_producer_index_sha256 = "<reviewed producer corpus index SHA-256>"
 poc_test_commands = ["<fixed canonical PoC command>"]
 vizor_test_commands = ["<fixed companion command>"]
 ```
@@ -42,13 +48,19 @@ Run from the PoC against the clean committed companion:
 
 ```bash
 bash scripts/verify-vizor-integration.sh \
-  --source /Users/rowan/keplr-workspace/vizor-wallet-offline-local \
-  --output /Users/rowan/keplr-workspace/vizor-offline-wallet-poc/artifacts/companion-owner-run
+  --source /path/to/independent-vizor-wallet-offline-companion \
+  --output /Users/rowan/keplr-workspace/vizor-offline-wallet-poc/artifacts/companion-owner-run \
+  --sapling-spend-params /path/to/sapling-spend.params \
+  --sapling-output-params /path/to/sapling-output.params \
+  --frozen-native-producer-dir /path/to/reviewed-producer-corpus \
+  --native-response-report /path/to/passing-native-response-report.json
 ```
 
 Every invocation requires a new private ignored output directory. The runner tests the companion directly and never injects source, applies patches, changes its refs, or touches the original public Vizor checkout. It verifies exact commit/tree, original-base ancestry, complete non-shallow history, no missing objects/alternates, sole private fetch/push destination, branch and installed guard before and after testing. Tracked working bytes and executable modes are independently hashed against the committed index; hidden assume-unchanged/skip-worktree flags, symlinks and unresolved files fail. The paired canonical PoC alone is assembled into a separate remote-free, deny-push source directory.
 
-Schema 3 pins the current shared-spend validation source before any native checks run. The native command inventory remains the prior strict ordinary scope, `native-ordinary-durable-submission-and-original-pczt-verification`, pending a separate reviewed inventory refresh. A source-identity update alone therefore does not claim a full pass for the current companion. The existing strict gate requires **567 unit/integration tests plus two one-use compile-failure docs**: 24 canonical protocol, 34 host, 17 canonical core, 49 account/transaction validation, 47 named native owner/checkpoint/submission, 3 ordinary API, 26 Keystone, 46 account-key, 54 voting API, 8 voting-session, 22 Gift Card input, 13 shared sync, 15 proposal-lock recovery, 29 PCZT, 107 send, 19 signed-outbox family/checkpoint, 13 mined recovery, 17 vendored core and 24 vendored protocol. Native multiple-recipient and independent-batch regressions alone do not establish app acceptance; separate software app evidence is recorded in PRODUCT_ACCEPTANCE.md. The send lane explicitly includes its ordinarily ignored construction regression. Required test failures, skips, missing names, duplicates and zero-test success fail the receipt.
+Schema 3 pins the shared-spend source and the reviewed native inventory before checks run. The committed catalog was derived from the immutable Companion `08c12c40d419` listing and canonical PoC `8e95acbd` package listings; execution output cannot update or bless it. The gate requires **808 exact unit/integration test executions plus two one-use compile-failure docs** across the canonical PoC and Companion. It includes the complete ordinary, shared-spend owner/checkpoint/submission, Immediate producer, adjacent Keystone/key/voting/Gift Card/sync/PCZT/send/mined-recovery, vendored SDK, and canonical SDK/host sets. Six focused resource cases additionally require the canonical public Sapling parameter files; the frozen producer case also requires the reviewed corpus index and a passing immutable native-response report. Missing resources, hash or size changes, ignored cases, failures, duplicate names, extra names and zero-test success fail the receipt.
+
+The resource paths are supplied explicitly to the verifier. The receipt records logical input names, sizes and hashes without copying private paths or payload diagnostics. Fresh proof-output directories are created below the new verification output. A listing or synthetic orchestration run is inventory evidence only; it is not a native-suite pass. Full native acceptance requires executing this gate against the exact independent object-owning Companion checkout.
 
 The lane regenerates both public account vectors and checks original canonical envelopes. Exact vendored source/provenance/inventory/bytes and production Cargo metadata are checked before and after execution. Validation cannot activate native-vault/test-authorization or depend on fixture-only host/mobile code; existing online proof/finalization features stay separately enabled. Metadata stdout and diagnostic stderr are hashed separately. Atomic receipts bind the full private source, observed revisions/trees, working-byte digest, compiler/verifier/manifest/vector hashes, exact test names/logs and preserved source snapshots. Preservation watches the current checkout's branch, HEAD, upstream and protected local/remote main refs, plus actual tracked/untracked bytes and status. Independent worktree branch commits may proceed; a change to the pinned checkout, protected refs, manifest, canonical source, graph or toolchain still fails the run.
 

@@ -51,6 +51,8 @@ class SourceFixture:
         self.poc_tree = canonical["poc_tree"]
         self.provenance_hash = canonical["validation_snapshot_provenance_sha256"]
         self.fixture_hash = canonical["fixture_manifest_sha256"]
+        for name in ("native_inventory_manifest_sha256", "native_inventory_sha256", "native_test_catalog_sha256", "sapling_spend_params_sha256", "sapling_output_params_sha256", "frozen_native_producer_index_sha256"):
+            setattr(self, name, canonical[name])
         self.manifest = self.root / "pairing.toml"
         self.write_manifest()
 
@@ -64,6 +66,12 @@ class SourceFixture:
             "poc_tree": self.poc_tree,
             "validation_snapshot_provenance_sha256": self.provenance_hash,
             "fixture_manifest_sha256": self.fixture_hash,
+            "native_inventory_manifest_sha256": self.native_inventory_manifest_sha256,
+            "native_inventory_sha256": self.native_inventory_sha256,
+            "native_test_catalog_sha256": self.native_test_catalog_sha256,
+            "sapling_spend_params_sha256": self.sapling_spend_params_sha256,
+            "sapling_output_params_sha256": self.sapling_output_params_sha256,
+            "frozen_native_producer_index_sha256": self.frozen_native_producer_index_sha256,
             "expected_tree": git(self.source, "rev-parse", "HEAD^{tree}").stdout.strip(),
             "poc_test_commands": [" ".join(command) for command in runner["POC_CHECKS"]],
             "vizor_test_commands": [" ".join(command) for command in runner["VIZOR_CHECKS"]],

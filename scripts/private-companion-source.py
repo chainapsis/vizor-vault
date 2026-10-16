@@ -278,7 +278,9 @@ def validate_manifest(path: Path, manifest: dict[str, Any]) -> dict[str, Any]:
         "schema_version", "protocol_version", "companion_repository", "companion_branch",
         "companion_revision", "base_commit", "poc_revision", "poc_tree",
         "validation_snapshot_provenance_sha256", "fixture_manifest_sha256",
-        "expected_tree", "poc_test_commands", "vizor_test_commands",
+        "expected_tree", "native_inventory_manifest_sha256", "native_inventory_sha256", "native_test_catalog_sha256",
+        "sapling_spend_params_sha256", "sapling_output_params_sha256",
+        "frozen_native_producer_index_sha256", "poc_test_commands", "vizor_test_commands",
     }
     if set(manifest) != fields:
         raise SourceError("The full-source pairing manifest has missing or unknown fields")
@@ -292,6 +294,10 @@ def validate_manifest(path: Path, manifest: dict[str, Any]) -> dict[str, Any]:
         require_string(manifest, name, HEX40)
     require_string(manifest, "validation_snapshot_provenance_sha256", HEX64)
     require_string(manifest, "fixture_manifest_sha256", HEX64)
+    for name in ("native_inventory_manifest_sha256", "native_inventory_sha256", "native_test_catalog_sha256",
+                 "sapling_spend_params_sha256", "sapling_output_params_sha256",
+                 "frozen_native_producer_index_sha256"):
+        require_string(manifest, name, HEX64)
     result = dict(manifest)
     result["historical_vector_hash"] = manifest["fixture_manifest_sha256"]
     result["poc_commands"] = require_commands(manifest, "poc_test_commands")
