@@ -1984,7 +1984,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "Flutter review field: $label"
         repeat(40) {
             if (flutterNode(label)?.isVisibleToUser == true) return
-            if (!scrollFlutterForward()) error("Review field unavailable: $label")
+            scrollFlutterForward()
             Thread.sleep(150)
         }
         error("Review field deadline exceeded: $label")
