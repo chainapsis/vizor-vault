@@ -1295,7 +1295,8 @@ final class VaultTests: XCTestCase {
       let protected = bytes.bindMemory(to: UInt8.self)
       let multiple = seal_vault_begin_multiple_recipient_review_scan(protected.baseAddress, protected.count)
       if IOSVaultNetwork.selected == .mainnet {
-        XCTAssertEqual(multiple.status, 11)
+        // Mainnet rejects the unsupported profile before deriving the account.
+        XCTAssertEqual(multiple.status, 1)
         XCTAssertTrue(withUnsafeBytes(of: multiple.handle.bytes) { $0.allSatisfy { $0 == 0 } })
       } else {
         XCTAssertEqual(multiple.status, 0)
@@ -1304,7 +1305,8 @@ final class VaultTests: XCTestCase {
       }
       let batch = seal_vault_begin_independent_batch_review_scan(protected.baseAddress, protected.count)
       if IOSVaultNetwork.selected == .mainnet {
-        XCTAssertEqual(batch.status, 11)
+        // Mainnet rejects the unsupported profile before deriving the account.
+        XCTAssertEqual(batch.status, 1)
         XCTAssertTrue(withUnsafeBytes(of: batch.handle.bytes) { $0.allSatisfy { $0 == 0 } })
       } else {
         XCTAssertEqual(batch.status, 0)
@@ -2641,11 +2643,15 @@ final class VaultTests: XCTestCase {
       let trace = Array(keychain.copyTrace.dropFirst(before))
       let selected = IOSVaultIdentity.bound(.selected)
       let selectedIndex = IOSVaultIdentity.known.firstIndex(of: selected)!
-      let expectedIdentities = status == errSecItemNotFound
+      let scansEveryIdentity = status == errSecItemNotFound || status == errSecInteractionNotAllowed
+      let expectedIdentities = scansEveryIdentity
         ? IOSVaultIdentity.known
         : Array(IOSVaultIdentity.known.prefix(selectedIndex + 1))
       XCTAssertEqual(trace.map(\.identity), expectedIdentities)
-      XCTAssertEqual(trace.last?.status, status)
+      XCTAssertEqual(trace[selectedIndex].status, status)
+      for (index, entry) in trace.enumerated() where index != selectedIndex {
+        XCTAssertEqual(entry.status, errSecItemNotFound)
+      }
     }
     XCTAssertEqual(Set(IOSVaultInventory.empty.wire.keys), ["version", "state"])
   }
@@ -3725,7 +3731,9 @@ final class VaultTests: XCTestCase {
   }
 
   func testTransactionApprovalUsesTheStoredOrdinaryOrMultipleOwnerProfileOnly() {
-    for profile in [IOSVaultReviewProfile.ordinary, .multipleRecipientV1] {
+    let admittedProfiles: [IOSVaultReviewProfile] = IOSVaultNetwork.selected == .mainnet
+      ? [.ordinary] : [.ordinary, .multipleRecipientV1]
+    for profile in admittedProfiles {
       let sessions = FaultVaultSessions()
       let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
         testExpectations: SyntheticVaultExpectations(), sessions: sessions)
@@ -3775,24 +3783,26 @@ final class VaultTests: XCTestCase {
       acknowledgeReview(owner, id: id)
     }
 
-    let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    let registry = IOSCameraAdmissionRegistry()
-    let owner = reviewOwner(coordinator, registry: registry, sessions: sessions)
-    onMain { coordinator.didBecomeActive() }
-    create(coordinator)
-    let id = String(repeating: "ab", count: 32)
-    let handle = startReview(owner, id: id, profile: .independentTransactionBatchV1)!
-    let generic: [String: Any] = ["version": 1, "id": id, "handle": handle,
-      "requestDigest": String(repeating: "01", count: 32),
-      "reviewHash": String(repeating: "02", count: 32),
-      "effectHash": String(repeating: "03", count: 32)]
-    onMain {
-      XCTAssertNil(owner.parseTransactionApproval(generic))
-      XCTAssertTrue(owner.cancel(id: id))
+    if IOSVaultNetwork.selected == .testnet {
+      let sessions = FaultVaultSessions()
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+        testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+      let registry = IOSCameraAdmissionRegistry()
+      let owner = reviewOwner(coordinator, registry: registry, sessions: sessions)
+      onMain { coordinator.didBecomeActive() }
+      create(coordinator)
+      let id = String(repeating: "ab", count: 32)
+      let handle = startReview(owner, id: id, profile: .independentTransactionBatchV1)!
+      let generic: [String: Any] = ["version": 1, "id": id, "handle": handle,
+        "requestDigest": String(repeating: "01", count: 32),
+        "reviewHash": String(repeating: "02", count: 32),
+        "effectHash": String(repeating: "03", count: 32)]
+      onMain {
+        XCTAssertNil(owner.parseTransactionApproval(generic))
+        XCTAssertTrue(owner.cancel(id: id))
+      }
+      acknowledgeReview(owner, id: id)
     }
-    acknowledgeReview(owner, id: id)
   }
 
   func testStaleApprovalPreservesReviewAndEveryCurrentBindingMismatchPreventsRead() {
@@ -5826,7 +5836,9 @@ extension VaultTests {
     let foreign = IOSVaultNetwork.selected == .mainnet
       ? NetworkAdoptionFixture.legacyRecord : NetworkAdoptionFixture.adoptedRecord
     keychain.replaceSyntheticRecord(foreign)
-    XCTAssertNil(export(coordinator, expected: .networkMismatch))
+    let expected: IOSVaultFailure = IOSVaultNetwork.selected == .mainnet
+      ? .adoptionRequired : .networkMismatch
+    XCTAssertNil(export(coordinator, expected: expected))
     XCTAssertTrue(marker.present)
     XCTAssertNotNil(revealPhrase(coordinator))
     closePhrase(coordinator)
