@@ -1200,6 +1200,28 @@ private final class IOSVaultStore {
         guard admission.isCurrent(admissionTicket) else { return .failure(.cancelled) }
         let reviewed: Result<IOSVaultReadResult, IOSVaultFailure>? = owner.withToken { token in
           let profile = sessions.requestProfile(token)
+          if profile == 3 {
+            let buffer = IOSNativeVaultBuffer(sessions.reviewTransparentOperation(
+              token,
+              UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes)
+            ))
+            guard buffer.status == 0 else {
+              guard buffer.withBytes({ _ in true }) == nil else { return .failure(.storage) }
+              switch buffer.status {
+              case 2: return .failure(.cancelled)
+              case 5: return .failure(.expired)
+              case 7: return .failure(.unavailable)
+              case 11: return .failure(.networkMismatch)
+              case 12: return .failure(.adoptionRequired)
+              default: return .failure(.native)
+              }
+            }
+            guard let review = buffer.withBytes({ IOSSharedSpendReview(transparentOperationBytes: $0) }) ?? nil,
+                  review.binding.handleHex() == IOSSharedSpendBinding.hex(token),
+                  isCurrent(), admission.isCurrent(admissionTicket), owner.transfer()
+            else { return .failure(.cancelled) }
+            return .success(.sharedSpendReview(review))
+          }
           if profile == 2 {
             let buffer = IOSNativeVaultBuffer(sessions.reviewLinkedTex(
               token,
@@ -1258,13 +1280,16 @@ private final class IOSVaultStore {
       if case .sharedSpendFinish(let owner) = intent {
         guard admission.isCurrent(admissionTicket) else { return .failure(.cancelled) }
         let finished: Result<IOSVaultReadResult, IOSVaultFailure>? = owner.withToken { lease in
-          let status = owner.profile == .linkedTexV1
+          let status = owner.profile.usesGenericNativeLifetime
             ? sessions.status(lease) : sessions.statusSpend(lease)
           guard status == 0 else { return .failure(status == 5 ? .expired : .cancelled) }
           let protected = UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes)
-          let native = owner.profile == .linkedTexV1
+          let native = owner.profile.usesGenericNativeLifetime
             ? sessions.finish(lease, protected) : sessions.finishSpend(lease, protected)
-          let response = IOSSharedSpendCanonicalResponse(native)
+          let response = IOSSharedSpendCanonicalResponse(
+            native,
+            maximumBytes: owner.profile == .transparentOperationV1 ? 8 * 1024 : 64 * 1024
+          )
           guard response.status == 0, response.withBytes({ !$0.isEmpty }) == true,
                 isCurrent(), admission.isCurrent(admissionTicket),
                 let transferred = owner.transfer()
@@ -1608,8 +1633,10 @@ protocol IOSVaultNativeSessions {
   func reviewSpend(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealSpendReviewResult
   func requestProfile(_ handle: SealNativeToken) -> UInt32
   func reviewLinkedTex(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult
+  func reviewTransparentOperation(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult
   func beginSpend(_ binding: SealSpendBinding) -> SealNativeLeaseResult
   func beginLinkedTex(_ binding: SealNativeLinkedTexBinding) -> SealNativeLeaseResult
+  func beginTransparentOperation(_ binding: SealNativeTransparentOperationBinding) -> SealNativeLeaseResult
   func status(_ lease: SealNativeToken) -> UInt32
   func finishSpend(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult
   func renderSpend(_ lease: SealNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> SealNativeDisplayResult
@@ -1639,9 +1666,15 @@ extension IOSVaultNativeSessions {
   func reviewLinkedTex(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
     seal_vault_linked_tex_review(handle, protected.baseAddress, protected.count)
   }
+  func reviewTransparentOperation(_ handle: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
+    seal_vault_transparent_operation_review(handle, protected.baseAddress, protected.count)
+  }
   func beginSpend(_ binding: SealSpendBinding) -> SealNativeLeaseResult { seal_spend_begin(binding) }
   func beginLinkedTex(_ binding: SealNativeLinkedTexBinding) -> SealNativeLeaseResult {
     seal_native_begin_linked_tex(binding)
+  }
+  func beginTransparentOperation(_ binding: SealNativeTransparentOperationBinding) -> SealNativeLeaseResult {
+    seal_native_begin_transparent_operation(binding)
   }
   func status(_ lease: SealNativeToken) -> UInt32 { seal_native_status(lease) }
   func finishSpend(_ lease: SealNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> SealNativeFinishResult {
@@ -2270,6 +2303,8 @@ final class IOSVaultCoordinator {
       switch binding.profile {
       case .ordinary: begunValue = binding.withValue { sessions.beginSpend($0) }
       case .linkedTexV1: begunValue = binding.withLinkedTexValue { sessions.beginLinkedTex($0) }
+      case .transparentOperationV1:
+        begunValue = binding.withTransparentOperationValue { sessions.beginTransparentOperation($0) }
       }
       guard var begun = begunValue else { return .inactive }
       defer { withUnsafeMutableBytes(of: &begun.lease) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
@@ -2286,7 +2321,7 @@ final class IOSVaultCoordinator {
       }
       let phase = sessions.phaseSpend(begun.lease)
       guard phase.status == 0, phase.phase == 6, phase.remaining_ms > 0 else {
-        let status = binding.profile == .linkedTexV1
+        let status = binding.profile.usesGenericNativeLifetime
           ? sessions.abortSigning(begun.lease) : sessions.abortSpend(begun.lease)
         let released = [UInt32(0), 5, 6].contains(status)
         if !released { latchCleanupFault(custody); return .storage }
@@ -2294,7 +2329,7 @@ final class IOSVaultCoordinator {
       }
       let deadline = now() + TimeInterval(phase.remaining_ms) / 1_000
       guard let ticket = lifetime.reserve(deadline: deadline) else {
-        let status = binding.profile == .linkedTexV1
+        let status = binding.profile.usesGenericNativeLifetime
           ? sessions.abortSigning(begun.lease) : sessions.abortSpend(begun.lease)
         let released = [UInt32(0), 5, 6].contains(status)
         if !released { latchCleanupFault(custody); return .storage }
@@ -2340,7 +2375,7 @@ final class IOSVaultCoordinator {
         #if DEBUG
         self.beforeSharedSpendResponseRender?(bytes)
         #endif
-        let native = binding.profile == .linkedTexV1
+        let native = binding.profile.usesGenericNativeLifetime
           ? self.sessions.renderResponse(lease, bytes) : self.sessions.renderSpend(lease, bytes)
         let display = IOSNativeVaultBuffer(native)
         guard display.status == 0 else {
@@ -2839,7 +2874,7 @@ final class IOSVaultCoordinator {
 
   private func closeSharedSpend(_ owner: IOSSharedSpendLeaseOwner) -> Bool {
     owner.close { lease in
-      owner.profile == .linkedTexV1 ? sessions.abortSigning(lease) : sessions.abortSpend(lease)
+      owner.profile.usesGenericNativeLifetime ? sessions.abortSigning(lease) : sessions.abortSpend(lease)
     }
   }
 

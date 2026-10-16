@@ -22,6 +22,64 @@ final class SharedSpendTests: XCTestCase {
     return IOSSharedSpendBinding(taking: &value)
   }
 
+  private func transparentBinding(seed: UInt8 = 41) -> IOSSharedSpendBinding {
+    var value = SealNativeTransparentOperationBinding()
+    withUnsafeMutableBytes(of: &value) { bytes in
+      for index in bytes.indices { bytes[index] = seed &+ UInt8(index / 32) }
+    }
+    return IOSSharedSpendBinding(taking: &value)
+  }
+
+  private func transparentReviewBytes(
+    _ binding: IOSSharedSpendBinding,
+    mutate: (inout [String: Any]) -> Void = { _ in }
+  ) -> Data {
+    let expected = binding.dictionary()!
+    var envelope: [String: Any] = [
+      "ok": true, "handle": expected["handle"]!, "profile": "transparent_operation_v1",
+      "operationDigest": expected["operationDigest"]!, "reviewHash": expected["reviewHash"]!,
+      "review": [
+        "schema_version": 1, "network": "testnet",
+        "account_commitment": [UInt8](repeating: 1, count: 32),
+        "presentation_kind": "linked_payment", "amount_zat": 75_000,
+        "total_fee_zat": 25_000, "total_debit_zat": 100_000,
+        "recipient": [
+          "kind": "transparent", "address": "tm" + String(repeating: "1", count: 33),
+          "memo_kind": "none", "memo": NSNull(),
+        ],
+        "owned_internal_outputs": [["pool": "orchard", "amount_zat": 0]],
+        "transaction_count": 2,
+        "transactions": [
+          ["fee_zat": 15_000, "expiry_height": 100, "transparent_input_count": 1,
+           "shielded_input_count": 0, "temporary_output_zat": 85_000, "temporary_input_zat": 0],
+          ["fee_zat": 10_000, "expiry_height": 100, "transparent_input_count": 1,
+           "shielded_input_count": 0, "temporary_output_zat": 0, "temporary_input_zat": 85_000],
+        ],
+      ] as [String: Any],
+    ]
+    mutate(&envelope)
+    return try! JSONSerialization.data(withJSONObject: envelope)
+  }
+
+  private func transparentFrames(_ binding: IOSSharedSpendBinding, count: Int = 1) -> IOSSharedSpendFrames? {
+    let expected = binding.dictionary()!
+    let value: [String: Any] = [
+      "ok": true, "kind": "transparentOperationResponse", "protocolVersion": 1,
+      "profile": "transparent_operation_v1", "operationId": String(repeating: "31", count: 32),
+      "accountCommitment": String(repeating: "32", count: 32),
+      "contextCommitment": String(repeating: "33", count: 32),
+      "operationDigest": expected["operationDigest"]!, "reviewHash": expected["reviewHash"]!,
+      "transactionCount": 2,
+      "frames": Array(repeating: ["size": 21, "modules": String(repeating: "0", count: 441)], count: count),
+    ]
+    let data = try! JSONSerialization.data(withJSONObject: value)
+    return data.withUnsafeBytes {
+      IOSSharedSpendFrames(bytes: UnsafeBufferPointer(
+        start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
+      ), binding: binding)
+    }
+  }
+
   private func linkedReviewBytes(_ binding: IOSSharedSpendBinding,
                                  mutate: (inout [String: Any]) -> Void = { _ in }) -> Data {
     let expected = binding.dictionary()!
@@ -312,6 +370,73 @@ final class SharedSpendTests: XCTestCase {
         XCTAssertNil(parsed(field, count: count, values: values), "\(field) accepted \(invalid)")
       }
     }
+  }
+
+  func testTransparentOperationReviewAndResponseUseExactProfileBinding() {
+    let acceptedBinding = transparentBinding()
+    let review = transparentReviewBytes(acceptedBinding).withUnsafeBytes {
+      IOSSharedSpendReview(transparentOperationBytes: UnsafeBufferPointer(
+        start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
+      ))
+    }
+    XCTAssertEqual(review?.binding.profile, .transparentOperationV1)
+    XCTAssertEqual(Set(review!.channelResult()!.keys), ["profile", "review", "binding"])
+    XCTAssertEqual(Set(review!.binding.dictionary()!.keys),
+                   ["profile", "handle", "operationDigest", "reviewHash"])
+
+    var crossProfile = review!.binding.dictionary()!
+    crossProfile["profile"] = "linked_tex_v1"
+    XCTAssertFalse(review!.binding.matches(crossProfile))
+
+    XCTAssertEqual(transparentFrames(transparentBinding(), count: 24)?.count, 24)
+    XCTAssertNil(transparentFrames(transparentBinding(), count: 25))
+  }
+
+  func testTransparentOperationRecipientMemoContractIsStrict() {
+    func parsed(kind: String, memoKind: String, memo: Any) -> IOSSharedSpendReview? {
+      let owner = transparentBinding()
+      let address = switch kind {
+      case "transparent": "tm" + String(repeating: "1", count: 33)
+      case "sapling": "ztestsapling1" + String(repeating: "q", count: 74)
+      default: "utest1" + String(repeating: "q", count: 104)
+      }
+      return transparentReviewBytes(owner) { envelope in
+        var review = envelope["review"] as! [String: Any]
+        review["recipient"] = [
+          "kind": kind, "address": address,
+          "memo_kind": memoKind, "memo": memo,
+        ]
+        envelope["review"] = review
+      }.withUnsafeBytes {
+        IOSSharedSpendReview(transparentOperationBytes: UnsafeBufferPointer(
+          start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
+        ))
+      }
+    }
+    let empty = [0xf6] + [Int](repeating: 0, count: 511)
+    let text = Array("hello".utf8).map(Int.init) + [Int](repeating: 0, count: 507)
+    let arbitrary = [Int](repeating: 0xff, count: 512)
+
+    XCTAssertNotNil(parsed(kind: "unified", memoKind: "empty", memo: empty))
+    XCTAssertNotNil(parsed(kind: "sapling", memoKind: "text", memo: text))
+    XCTAssertNotNil(parsed(kind: "unified", memoKind: "arbitrary", memo: arbitrary))
+    XCTAssertNil(parsed(kind: "transparent", memoKind: "empty", memo: empty))
+    XCTAssertNil(parsed(kind: "unified", memoKind: "none", memo: NSNull()))
+    XCTAssertNil(parsed(kind: "sapling", memoKind: "text", memo: empty))
+    XCTAssertNil(parsed(kind: "unified", memoKind: "arbitrary", memo: [Int](repeating: 0xff, count: 511)))
+    let wrongNetwork = transparentReviewBytes(transparentBinding()) { envelope in
+      var review = envelope["review"] as! [String: Any]
+      review["recipient"] = [
+        "kind": "unified", "address": "u1" + String(repeating: "q", count: 104),
+        "memo_kind": "empty", "memo": empty,
+      ]
+      envelope["review"] = review
+    }.withUnsafeBytes {
+      IOSSharedSpendReview(transparentOperationBytes: UnsafeBufferPointer(
+        start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
+      ))
+    }
+    XCTAssertNil(wrongNetwork)
   }
 
   func testResponseParserRetainsOnlyBoundedIndividualMatrices() {

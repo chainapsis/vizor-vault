@@ -1542,7 +1542,7 @@ final class NativeBridge {
       } else { cameraAdmissions.invalidate()?() }
       return .release
     case "displayaccount":
-      guard keys == ["ok", "kind", "protocolVersion", "network", "accountIndex", "accountCommitment", "seedFingerprint", "frames"],
+      guard keys == ["ok", "kind", "protocolVersion", "network", "accountIndex", "frames"],
             value["kind"] as? String == "account", value["frames"] is [[String: Any]] else { return nil }
       return scope.priorHandle.map { .retain($0) } ?? .release
     default: return nil
