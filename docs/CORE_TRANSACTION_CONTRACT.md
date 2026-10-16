@@ -101,11 +101,13 @@ the bound response by QR. Integrate at the signer transport boundary and reuse
 Vizor's existing producers and operation lifecycle.
 
 Core delivery includes ordinary payments with multiple owned inputs, true
-ZIP-317 MaxSpendable, self payments, zero or multiple change outputs,
-Orchard-to-Orchard denomination splits, and Orchard-to-Ironwood migration.
-Independent payment batches and linked TEX remain separate, lower-priority
-extensions. Migration's dependent stages are part of the migration contract;
-they must not be mistaken for independent payment batches.
+ZIP-317 MaxSpendable, self payments, zero or multiple change outputs, and
+Immediate Orchard-to-Ironwood migration. Private scheduled migration and its
+Orchard denomination split are deferred pending phone-to-phone QR measurements.
+Vizor has no standalone split entry in this MVP. Dependent whole-operation
+work remains test-only: no production kinds 12/13 or additional implementation
+is scheduled. Independent payment batches and linked TEX remain separate,
+lower-priority extensions.
 
 The existing native MaxSpendable producer selects the amount and fee. Retain
 its actual proposal through Review and PCZT preparation. Never replace it with
@@ -192,11 +194,32 @@ Post-submission cancellation must not start a replacement broadcast. Terminal
 Done returns Home; cancellation before signing retains the existing retry
 semantics.
 
-## Migration and deferred anchors
+## Immediate migration
+
+Reuse Vizor's Immediate producer and reservation/outbox lifecycle. It spends
+every spendable Orchard note in one transaction; never truncate the selected
+set to fit the signer. Immediate uses fixed-anchor validation. Bind the
+approved account, network, amount moving to
+Ironwood, actual fee, complete input set and original PCZT. Check the actual
+signature count, serialized PCZT and complete QR request against the accepted
+limits before showing a request QR. The 64-signature ceiling is not a claim
+that every 64-input PCZT fits the independent 64 KiB byte bound.
+
+The offline signer independently verifies owned effects and returns only the
+original-bound signatures. Vizor verifies, proves, extracts, checkpoints and
+submits through its existing durable owner. Acceptance includes real-producer
+Mainnet/Testnet captures and preserves rejection/lock cleanup for requests
+that exceed a limit. A response is not proof of migration completion.
+
+## Deferred Private migration and anchors
+
+The following design is retained for deferred, test-only Private migration
+work. It does not enable production admission, define a required MVP split
+route or authorize additional implementation before transport measurements.
 
 Reuse the existing denomination planner, preparation DAG, schedules,
 reservations, part indices, stored signatures and migration run/outbox state.
-Immediate migration and split stages with `stage.deferred == false` can use
+Private migration split stages with `stage.deferred == false` can use
 fixed-anchor validation. Every scheduled private-migration child uses the
 deferred-anchor profile, including children consuming already mined canonical
 notes: the existing child producer still prepares them with a dummy anchor.
@@ -276,10 +299,12 @@ record mismatch/adoption-required and interrupted-adoption uncertainty. Never
 show raw request/native exception text or turn those states into an empty
 wallet, automatic reset, or automatic signing retry.
 
-Acceptance requires real-producer round trips for ordinary multi-input,
-no-change Max, self payments, multiple change, denomination splits and both
-migration modes. Each runs producer → PCZT → shared validator → native signer
-→ original-PCZT verification → proofs/extraction → effect/txid check. Add
+MVP acceptance requires real-producer round trips for ordinary multi-input,
+no-change Max, self payments, multiple change and Immediate migration. Each
+runs producer → PCZT → shared validator → native signer → original-PCZT
+verification → proofs/extraction → effect/txid check. Private migration and its
+denomination split require separate future acceptance after transport
+measurements; they do not block this MVP. Add
 mutation and interrupted-recovery cases at these boundaries, then paired-app
 simulator and named-device evidence. Physical transaction confirmation,
 custody/privacy, backup/recovery and update/distribution remain separate

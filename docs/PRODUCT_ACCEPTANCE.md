@@ -9,9 +9,12 @@ This specification defines observable acceptance requirements for the Android/iO
 [CORE_TRANSACTION_CONTRACT.md](CORE_TRANSACTION_CONTRACT.md) defines the
 revised core requirements: existing-producer ordinary payments, native ZIP-317
 MaxSpendable, self payments, multiple inputs and zero/multiple change,
-Orchard denomination splitting and Ironwood migration. These requirements are
-not yet implemented by the unified contract. Earlier one-input Ironwood
-fixture results do not establish this scope.
+and Immediate Orchard-to-Ironwood migration. Private scheduled migration and
+its Orchard denomination split are deferred pending phone-to-phone QR
+measurements; no standalone split entry is required for this MVP. Dependent
+whole-operation work remains test-only, with no production kinds 12/13.
+Earlier one-input Ironwood fixture results do not establish this scope; later
+software results retain their recorded revision and evidence boundaries.
 
 The human confirmed an actual reduced-amount mainnet transaction was signed
 on iPhone 12 mini Release 4 (`56aed4d`) and broadcast from Samsung SM-A536N
