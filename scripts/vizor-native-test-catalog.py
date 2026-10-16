@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Frozen Unix native catalog for Companion 6ca70af9 and canonical PoC e6a8719.
+"""Frozen Unix native catalog for Companion 755ae63e and canonical PoC e6a8719.
 
 Immutable inventories and independent source review precede these literals.
 Runtime verification must execute this exact set; a listing is not a pass.
 """
 
-INVENTORY_PROVENANCE = {'companion_revision': '6ca70af945ad3cf3d2b3e181109bea7a73d53528',
- 'inventory_sha256': '12def89042c6acc25ca754dc3296f55cadd48db79194530ef61e1cf374592c06',
- 'manifest_sha256': 'ebf84f7537f6765b69dee3f3dda71566e9e6fcbb65d3f0ba27867d9c14c5617b',
+INVENTORY_PROVENANCE = {'companion_revision': '755ae63e62bf89e4cbe5013494c6ed04fc4f50b9',
+ 'inventory_sha256': '68886de77edd822466ae6f2422c4ce24f2057ecc39847233e35d599057a7b585',
+ 'manifest_sha256': '4bafca91748261fe076ea8024decbeb663a3518bb6c47739b59c947452f490e2',
  'poc_lists': {'seal-core': 'c45262d87861158de85d18fc60bb45beed43d022b88fc537608642ada89cdc9c',
                'seal-protocol': '765d26bf3aabde3e1e40f3116a6f91172aa67f2beb8a7d28e687d35e452919a6',
                'seal-test-host': '9412d028566817750c027a7e246ad58aed15a44e01931a9c6e57b9f579c049cb'},
@@ -733,6 +733,8 @@ EXPECTED_TESTS = {'poc:seal-core': ['bounded::tests::allows_actions_length_at_al
                                                   'wallet::sync::send::producer_vectors::migration::production_preparation_graphs_measure_owned_zero_spends_and_deferred_stages',
                                                   'wallet::sync::send::producer_vectors::native_lifecycle::sapling_submission_restart_child',
                                                   'wallet::sync::send::producer_vectors::native_roundtrip::native_mainnet_and_testnet_bip39_requests_preserve_producer_and_proof_identity',
+                                                  'wallet::sync::send::producer_vectors::paired_platform::core_cases_reject_unknown_profiles_and_hidden_note_overrides',
+                                                  'wallet::sync::send::producer_vectors::paired_platform::funds_every_core_case_into_the_actual_import_without_replacing_metadata',
                                                   'wallet::sync::send::producer_vectors::paired_platform::funds_fresh_connect_imports_without_replacing_metadata',
                                                   'wallet::sync::send::producer_vectors::paired_platform::rejects_existing_funds_and_a_changed_birthday_before_funding',
                                                   'wallet::sync::send::producer_vectors::paired_vault::export_native_vault_matching_retained_maximum_and_v5_sapling_outputs',

@@ -67,6 +67,7 @@ DEFAULT_SELECTOR_SKIPS = {
         "wallet::sync::send::producer_vectors::native_lifecycle::valid_cached_parameters_do_not_open_public_sapling_quotes",
         "wallet::sync::send::producer_vectors::native_roundtrip::frozen::frozen_native_producer_originals_gain_only_proofs_and_finalize_captured_responses",
         "wallet::sync::send::producer_vectors::routed_app::serve_current_shared_spend_app_fixture",
+        "wallet::sync::send::producer_vectors::paired_platform::serve_connect_created_core_platform_fixture",
         "wallet::sync::send::producer_vectors::paired_platform::serve_connect_created_ordinary_platform_fixture",
     ),
 }

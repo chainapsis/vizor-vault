@@ -473,8 +473,9 @@ class VerifierTest(unittest.TestCase):
             with self.assertRaises(REJECTED):
                 validate(command, output + "\ntest unknown::manual_case ... ignored")
         routed = "wallet::sync::send::producer_vectors::routed_app::serve_current_shared_spend_app_fixture"
+        core = "wallet::sync::send::producer_vectors::paired_platform::serve_connect_created_core_platform_fixture"
         paired = "wallet::sync::send::producer_vectors::paired_platform::serve_connect_created_ordinary_platform_fixture"
-        self.assertEqual(observed_skips, dedicated | {routed, paired})
+        self.assertEqual(observed_skips, dedicated | {routed, core, paired})
         for required in dedicated:
             exact = [command for command in RUNNER["VIZOR_CHECKS"]
                      if required in command and "--exact" in command]
