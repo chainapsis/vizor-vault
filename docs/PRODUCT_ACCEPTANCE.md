@@ -4,6 +4,38 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+### Same-candidate paired core checkpoint, 2026-10-16
+
+Five two-iOS software cases pass at Vault
+`3c50a6557c3868c4e53468d7d28b4e170aa96b38` and PRIVATE Companion
+`c247bb5a5daa3046dfdbf929fab5af1def7687b3`, with canonical SDK
+`e6a8719d7ff8e59254a49f4e22875c469659cbe7`: ordinary payment, self payment,
+native ZIP-317 Max, and Immediate migration with 3 and 17 Orchard inputs.
+Each case connects through actual account QR pixels, retains the connected
+account across a cold restart, uses the existing native producer, reviews and
+signs on the Vault, and independently decodes the displayed request and response
+QR pixels. The complete required signature set is verified against that run's
+retained original PCZT. Fresh proving, durable checkpoint, exactly one loopback
+submission, native history, result acknowledgement and Home complete for every
+case. Exact source pins and input hashes are preserved; each synthetic namespace
+is retained before the simulator container is reused.
+
+These results use synthetic custody, synthetic key-access authentication,
+injected decoded camera input and loopback RPC. They do not establish physical
+camera acquisition, OS key-access enforcement, named-chain confirmation,
+same-team signed installation, or distribution and update continuity. The
+separate four-change producer capture still requires its own app acceptance;
+this cohort does not cover every core transaction shape or either platform's
+complete acceptance matrix.
+
+At the same Vault revision, the explicit Mainnet Android inspection APK and
+unsigned iOS Release/AOT bundle pass their artifact checks. The retained APK and
+iOS archive are bound to the inspection reports and source revision. Neither is
+a signed physical-device distribution handoff. A separate isolated source audit
+at `039b3960309f02c171e8e870696d2372b3680712` has partial coverage; final
+assembled security/privacy closure remains open. Earlier checkpoints below
+retain their own revisions and narrower evidence scopes.
+
 ### Exact shared-spend integration checkpoint, 2026-10-16
 
 The complete source-pinned native lane passes at PRIVATE Companion
@@ -100,8 +132,8 @@ canonical PoC commit/tree and generated validation-snapshot provenance. The
 994-file snapshot and production validation graph at the pinned revisions pass
 independent source checks. The refreshed exact native lane passes at Companion
 `6ca70af945ad` and canonical SDK `e6a8719d`: 854 normal executions, six explicit resource-backed executions
-and two one-use compile-failure docs. The current two-iOS ordinary app run
-above has separate acceptance; other core-shape paired-app coverage remains open.
+and two one-use compile-failure docs. That two-iOS ordinary app run has separate
+acceptance; the later same-candidate cohort above adds self, Max and Immediate.
 Physical camera/key-access authentication, custody/update/recovery/distribution,
 named-chain confirmation and final assembled security/privacy closure remain
 required. Earlier checkpoints retain their own narrower revisions and scopes.
