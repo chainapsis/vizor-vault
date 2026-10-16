@@ -38,6 +38,12 @@
 		7D5345414C0000010000000D /* request-frames.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000000D /* request-frames.json */; };
 		7D5345414C00000100000030 /* multiple-recipient-request-frames.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000030 /* multiple-recipient-request-frames.json */; };
 		7D5345414C00000100000021 /* receive-addresses.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000021 /* receive-addresses.json */; };
+		7D5345414C00000100000050 /* mainnet-account-export.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000050 /* mainnet-account-export.cbor */; };
+		7D5345414C00000100000051 /* mainnet-request.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000051 /* mainnet-request.cbor */; };
+		7D5345414C00000100000052 /* mainnet-request-frames.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000052 /* mainnet-request-frames.json */; };
+		7D5345414C00000100000053 /* mainnet-receive-addresses.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000053 /* mainnet-receive-addresses.json */; };
+		7D5345414C00000100000054 /* mainnet-manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000054 /* mainnet-manifest.json */; };
+		7D5345414C00000100000055 /* testnet-manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000055 /* testnet-manifest.json */; };
 		7D5345414C00000100000007 /* RecoverySession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000007 /* RecoverySession.swift */; };
 		7D5345414C00000100000008 /* RecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000008 /* RecoveryTests.swift */; };
 		7D5345414C00000100000009 /* RecoverySubmission.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000009 /* RecoverySubmission.swift */; };
@@ -127,6 +133,12 @@
 		7D5345414C0000020000000D /* request-frames.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault/request-frames.json"; sourceTree = "<group>"; };
 		7D5345414C00000200000030 /* multiple-recipient-request-frames.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../crates/seal-mobile/test-fixtures/multiple-recipient-native-vault/multiple-recipient-request-frames.json"; sourceTree = "<group>"; };
 		7D5345414C00000200000021 /* receive-addresses.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault/receive-addresses.json"; sourceTree = "<group>"; };
+		7D5345414C00000200000050 /* mainnet-account-export.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault-v2/mainnet/mainnet-account-export.cbor"; sourceTree = "<group>"; };
+		7D5345414C00000200000051 /* mainnet-request.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault-v2/mainnet/mainnet-request.cbor"; sourceTree = "<group>"; };
+		7D5345414C00000200000052 /* mainnet-request-frames.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault-v2/mainnet/mainnet-request-frames.json"; sourceTree = "<group>"; };
+		7D5345414C00000200000053 /* mainnet-receive-addresses.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault-v2/mainnet/mainnet-receive-addresses.json"; sourceTree = "<group>"; };
+		7D5345414C00000200000054 /* mainnet-manifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault-v2/mainnet/mainnet-manifest.json"; sourceTree = "<group>"; };
+		7D5345414C00000200000055 /* testnet-manifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault-v2/testnet/testnet-manifest.json"; sourceTree = "<group>"; };
 		7D5345414C00000200000007 /* RecoverySession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoverySession.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000008 /* RecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryTests.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000009 /* RecoverySubmission.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoverySubmission.swift; sourceTree = "<group>"; };
@@ -182,6 +194,12 @@
 				7D5345414C0000020000000D /* request-frames.json */,
 				7D5345414C00000200000030 /* multiple-recipient-request-frames.json */,
 				7D5345414C00000200000021 /* receive-addresses.json */,
+				7D5345414C00000200000050 /* mainnet-account-export.cbor */,
+				7D5345414C00000200000051 /* mainnet-request.cbor */,
+				7D5345414C00000200000052 /* mainnet-request-frames.json */,
+				7D5345414C00000200000053 /* mainnet-receive-addresses.json */,
+				7D5345414C00000200000054 /* mainnet-manifest.json */,
+				7D5345414C00000200000055 /* testnet-manifest.json */,
 			);
 			path = RunnerTests;
 			sourceTree = "<group>";
@@ -414,6 +432,12 @@
 				7D5345414C0000010000000D /* request-frames.json in Resources */,
 				7D5345414C00000100000030 /* multiple-recipient-request-frames.json in Resources */,
 				7D5345414C00000100000021 /* receive-addresses.json in Resources */,
+				7D5345414C00000100000050 /* mainnet-account-export.cbor in Resources */,
+				7D5345414C00000100000051 /* mainnet-request.cbor in Resources */,
+				7D5345414C00000100000052 /* mainnet-request-frames.json in Resources */,
+				7D5345414C00000100000053 /* mainnet-receive-addresses.json in Resources */,
+				7D5345414C00000100000054 /* mainnet-manifest.json in Resources */,
+				7D5345414C00000100000055 /* testnet-manifest.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

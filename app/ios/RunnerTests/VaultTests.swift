@@ -1,4 +1,5 @@
 import Darwin
+import CryptoKit
 import Flutter
 import Foundation
 import LocalAuthentication
@@ -350,6 +351,7 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   var phraseBegins = 0
   var phraseWrites = 0
   var reviewProfiles: [IOSVaultReviewProfile] = []
+  var reviewScanOverride: ((IOSVaultReviewProfile) -> SealVaultScanResult)?
   var renderedResponses: [Data] = []
   var renderedLeases: [Data] = []
   var beforeRender: (() -> Void)?
@@ -414,6 +416,7 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   func beginPhrase() -> SealPhraseBeginResult { phraseBegins += 1; return phraseBeginOverride?() ?? seal_phrase_reveal_begin() }
   func beginReviewScan(_ profile: IOSVaultReviewProfile, _ protected: UnsafeBufferPointer<UInt8>) -> SealVaultScanResult {
     reviewProfiles.append(profile)
+    if let reviewScanOverride { return reviewScanOverride(profile) }
     switch profile {
     case .ordinary: return seal_vault_begin_review_scan(protected.baseAddress, protected.count)
     case .multipleRecipientV1:
@@ -1217,6 +1220,12 @@ final class VaultTests: XCTestCase {
 
   func testCoordinatorSelectsOnlyTheExplicitMultipleRecipientNativeProfile() {
     let sessions = FaultVaultSessions()
+    sessions.cancelStatus = 0
+    sessions.reviewScanOverride = { _ in
+      var result = SealVaultScanResult(); result.status = 0
+      withUnsafeMutableBytes(of: &result.handle.bytes) { $0[0] = 1 }
+      return result
+    }
     let coordinator = IOSVaultCoordinator(
       testKeychain: SyntheticVaultKeychain(),
       testExpectations: SyntheticVaultExpectations(),
@@ -1246,6 +1255,12 @@ final class VaultTests: XCTestCase {
 
   func testCoordinatorSelectsOnlyTheExplicitIndependentBatchNativeProfile() {
     let sessions = FaultVaultSessions()
+    sessions.cancelStatus = 0
+    sessions.reviewScanOverride = { _ in
+      var result = SealVaultScanResult(); result.status = 0
+      withUnsafeMutableBytes(of: &result.handle.bytes) { $0[0] = 2 }
+      return result
+    }
     let coordinator = IOSVaultCoordinator(
       testKeychain: SyntheticVaultKeychain(),
       testExpectations: SyntheticVaultExpectations(),
@@ -1271,6 +1286,32 @@ final class VaultTests: XCTestCase {
     onMain { coordinator.didEnterBackground() }
     awaitCleanup(coordinator)
     XCTAssertEqual(sessions.cancellations, 1)
+  }
+
+  func testSelectedNetworkEnforcesTheRealExpandedReviewProfilePolicy() {
+    let record = IOSVaultNetwork.selected == .mainnet
+      ? NetworkAdoptionFixture.adoptedRecord : NetworkAdoptionFixture.legacyRecord
+    record.withUnsafeBytes { bytes in
+      let protected = bytes.bindMemory(to: UInt8.self)
+      let multiple = seal_vault_begin_multiple_recipient_review_scan(protected.baseAddress, protected.count)
+      if IOSVaultNetwork.selected == .mainnet {
+        XCTAssertEqual(multiple.status, 11)
+        XCTAssertTrue(withUnsafeBytes(of: multiple.handle.bytes) { $0.allSatisfy { $0 == 0 } })
+      } else {
+        XCTAssertEqual(multiple.status, 0)
+        XCTAssertTrue(withUnsafeBytes(of: multiple.handle.bytes) { $0.contains { $0 != 0 } })
+        XCTAssertEqual(seal_native_cancel_handle(multiple.handle), 0)
+      }
+      let batch = seal_vault_begin_independent_batch_review_scan(protected.baseAddress, protected.count)
+      if IOSVaultNetwork.selected == .mainnet {
+        XCTAssertEqual(batch.status, 11)
+        XCTAssertTrue(withUnsafeBytes(of: batch.handle.bytes) { $0.allSatisfy { $0 == 0 } })
+      } else {
+        XCTAssertEqual(batch.status, 0)
+        XCTAssertTrue(withUnsafeBytes(of: batch.handle.bytes) { $0.contains { $0 != 0 } })
+        XCTAssertEqual(seal_native_cancel_handle(batch.handle), 0)
+      }
+    }
   }
 
   func testRemovalUsesExactNoninteractiveIdentityAndVerifiesCustodyBeforeMarker() {
@@ -2025,7 +2066,7 @@ final class VaultTests: XCTestCase {
         let value = try! result.get()
         XCTAssertEqual(Set(value.keys), ["handle", "network", "accountIndex", "ownership", "address"])
         XCTAssertEqual(value["handle"] as? String, handle)
-        XCTAssertEqual(value["network"] as? String, "testnet")
+        XCTAssertEqual(value["network"] as? String, IOSVaultNetwork.selected.label)
         XCTAssertEqual(value["address"] as? String, address)
         let expected = entry["ownership"] as! String
         XCTAssertEqual(value["ownership"] as? String, expected == "not_owned" ? "notOwned" : expected)
@@ -2592,13 +2633,20 @@ final class VaultTests: XCTestCase {
       (errSecParam, .unavailable, .keychainFailure),
       (errSecUserCanceled, .unavailable, .keychainFailure),
     ] {
+      let before = keychain.copyTrace.count
       keychain.status = status
       let observed = IOSVaultInventory.observe(keychain: keychain, expectations: expectations)
       XCTAssertEqual(observed.state, expected)
       XCTAssertEqual(observed.issue, issue)
+      let trace = Array(keychain.copyTrace.dropFirst(before))
+      let selected = IOSVaultIdentity.bound(.selected)
+      let selectedIndex = IOSVaultIdentity.known.firstIndex(of: selected)!
+      let expectedIdentities = status == errSecItemNotFound
+        ? IOSVaultIdentity.known
+        : Array(IOSVaultIdentity.known.prefix(selectedIndex + 1))
+      XCTAssertEqual(trace.map(\.identity), expectedIdentities)
+      XCTAssertEqual(trace.last?.status, status)
     }
-    // An empty result proves all three fixed identities are absent.
-    XCTAssertEqual(keychain.copies, 24)
     XCTAssertEqual(Set(IOSVaultInventory.empty.wire.keys), ["version", "state"])
   }
 
@@ -2716,10 +2764,13 @@ final class VaultTests: XCTestCase {
       }
       wait(for: [finished], timeout: 8)
       let selected = IOSVaultIdentity.bound(.selected)
-      XCTAssertEqual(keychain.copyTrace.map(\.identity), IOSVaultIdentity.known)
-      XCTAssertEqual(keychain.copyTrace.map(\.status), [errSecItemNotFound, errSecItemNotFound, status])
+      let selectedIndex = IOSVaultIdentity.known.firstIndex(of: selected)!
+      let expectedIdentities = Array(IOSVaultIdentity.known.prefix(selectedIndex + 1))
+      XCTAssertEqual(keychain.copyTrace.map(\.identity), expectedIdentities)
+      XCTAssertEqual(keychain.copyTrace.map(\.status),
+                     Array(repeating: errSecItemNotFound, count: selectedIndex) + [status])
       XCTAssertEqual(keychain.copyTrace.last?.identity, selected)
-      XCTAssertEqual(keychain.copyTrace.count, IOSVaultIdentity.known.count)
+      XCTAssertEqual(keychain.copyTrace.count, expectedIdentities.count)
       XCTAssertEqual(keychain.copies, keychain.copyTrace.count)
       XCTAssertEqual(keychain.contexts.count, keychain.copyTrace.count)
       XCTAssertTrue(keychain.copyTrace.allSatisfy {
@@ -5083,15 +5134,22 @@ final class VaultTests: XCTestCase {
 
   private func completedReview(_ owner: IOSVaultReviewScan, registry: IOSCameraAdmissionRegistry) -> [String: Any] {
     let id = String(repeating: "ab", count: 32)
-    let handle = startReview(owner, id: id)!
-    let camera = registry.reserve(viewId: 1, handle: handle)!
-    let input = try! JSONSerialization.jsonObject(with: fixture("request-frames", "json")) as! [String: Any]
+    guard let handle = startReview(owner, id: id),
+          let camera = registry.reserve(viewId: 1, handle: handle),
+          let input = try? JSONSerialization.jsonObject(with: fixture("request-frames", "json")) as? [String: Any],
+          let frames = input["frames"] as? [String] else {
+      XCTFail("selected-network review fixture is invalid")
+      return [:]
+    }
     var terminal: [String: Any] = [:]
-    for fragment in input["frames"] as! [String] {
+    for fragment in frames {
       terminal = nativeJSON(["op": "scanframe", "handle": handle, "fragment": fragment])
       XCTAssertEqual(terminal["ok"] as? Bool, true)
     }
-    let binding = IOSVaultReviewBinding.fromCompleted(terminal, handle: handle)!
+    guard let binding = IOSVaultReviewBinding.fromCompleted(terminal, handle: handle) else {
+      XCTFail("selected-network review fixture did not complete")
+      return [:]
+    }
     onMain { XCTAssertTrue(owner.completeReview(handle, binding: binding) { registry.complete(camera) }) }
     return ["version": 1, "id": id, "handle": handle, "requestDigest": terminal["requestDigest"]!,
       "reviewHash": terminal["reviewHash"]!, "effectHash": terminal["effectHash"]!]
@@ -5224,25 +5282,51 @@ final class VaultTests: XCTestCase {
                              "request": fixture("request", "cbor").hex])
     XCTAssertEqual(review["ok"] as? Bool, true)
     var binding = SealNativeBinding()
-    func copy<T>(_ key: String, _ value: inout T) {
-      let hex = review[key] as! String
-      let bytes = stride(from: 0, to: hex.count, by: 2).map { index -> UInt8 in
+    func copy<T>(_ key: String, _ value: inout T) -> Bool {
+      guard let hex = review[key] as? String, hex.count == MemoryLayout<T>.size * 2 else {
+        XCTFail("selected-network review omitted \(key)")
+        return false
+      }
+      var bytes = [UInt8]()
+      bytes.reserveCapacity(MemoryLayout<T>.size)
+      for index in stride(from: 0, to: hex.count, by: 2) {
         let start = hex.index(hex.startIndex, offsetBy: index)
         let end = hex.index(start, offsetBy: 2)
-        return UInt8(hex[start..<end], radix: 16)!
+        guard let byte = UInt8(hex[start..<end], radix: 16) else {
+          XCTFail("selected-network review returned invalid hex for \(key)")
+          return false
+        }
+        bytes.append(byte)
       }
       withUnsafeMutableBytes(of: &value) { $0.copyBytes(from: bytes) }
+      return true
     }
-    copy("handle", &binding.handle.bytes)
-    copy("requestDigest", &binding.request_digest)
-    copy("reviewHash", &binding.review_hash)
-    copy("effectHash", &binding.effect_hash)
+    guard copy("handle", &binding.handle.bytes),
+          copy("requestDigest", &binding.request_digest),
+          copy("reviewHash", &binding.review_hash),
+          copy("effectHash", &binding.effect_hash) else { return SealNativeBinding() }
     return binding
   }
 
   private func fixture(_ name: String, _ ext: String) -> Data {
     let bundle = Bundle(for: VaultTests.self)
-    return try! Data(contentsOf: bundle.url(forResource: name, withExtension: ext)!)
+    let selectedName = IOSVaultNetwork.selected == .mainnet ? "mainnet-\(name)" : name
+    let manifestName = IOSVaultNetwork.selected == .mainnet ? "mainnet-manifest" : "testnet-manifest"
+    guard let url = bundle.url(forResource: selectedName, withExtension: ext),
+          let manifestURL = bundle.url(forResource: manifestName, withExtension: "json"),
+          let data = try? Data(contentsOf: url),
+          let manifestData = try? Data(contentsOf: manifestURL),
+          let manifest = try? JSONSerialization.jsonObject(with: manifestData) as? [String: Any],
+          manifest["network"] as? String == IOSVaultNetwork.selected.label,
+          let files = manifest["files"] as? [String: Any],
+          let entry = files["\(selectedName).\(ext)"] as? [String: Any],
+          entry["bytes"] as? Int == data.count,
+          let expectedHash = entry["sha256"] as? String,
+          Data(SHA256.hash(data: data)).map({ String(format: "%02x", $0) }).joined() == expectedHash else {
+      XCTFail("missing or altered \(IOSVaultNetwork.selected.label) fixture \(selectedName).\(ext)")
+      return Data()
+    }
+    return data
   }
 
   private func currentAccountPairingDisplayFixture() -> Data {
@@ -5734,13 +5818,14 @@ extension VaultTests {
     }
   }
 
-  func testValidRecordForAnotherNetworkAtTheBoundIdentityIsTypedNotCorrupt() throws {
-    try XCTSkipUnless(IOSVaultNetwork.selected == .testnet, "Uses the testnet-linked library's typing.")
+  func testValidRecordForAnotherNetworkAtTheBoundIdentityIsTypedNotCorrupt() {
     let keychain = SyntheticVaultKeychain(), marker = SyntheticVaultExpectations()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker, sessions: FaultVaultSessions())
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
-    keychain.replaceSyntheticRecord(NetworkAdoptionFixture.adoptedRecord)
+    let foreign = IOSVaultNetwork.selected == .mainnet
+      ? NetworkAdoptionFixture.legacyRecord : NetworkAdoptionFixture.adoptedRecord
+    keychain.replaceSyntheticRecord(foreign)
     XCTAssertNil(export(coordinator, expected: .networkMismatch))
     XCTAssertTrue(marker.present)
     XCTAssertNotNil(revealPhrase(coordinator))
