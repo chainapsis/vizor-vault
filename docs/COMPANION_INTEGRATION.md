@@ -24,6 +24,27 @@ The strict schema-3 `pairing.toml` pins the private repository and branch, exact
 
 The verifier runs directly against the clean, committed private companion checkout. It never applies patches, changes its refs or source, or reads/writes the original public checkout. Before and after testing it verifies the exact commit/tree, preserved source-history ancestry, sole private fetch/push URL, development branch, owned Git objects and installed guard. Dirty source, unexpected remotes, shared objects, symlinks or guard tampering fail. A separate remote-free assembly pins the canonical PoC; only this independent PoC source is copied for testing.
 
+### Complete native catalog checkpoint — 2026-10-16 UTC
+
+Verifier/pairing source `081b45063405ce744d8b4b305195b7d5aded5490` passes the
+complete strict lane at Companion `31dbf2e2c1c76da6b0a57abc570ff129de8d9d17`
+/ tree `54221ff1a59b93d8d61a71d9cf431f4569560957` and canonical SDK
+`e6a8719d7ff8e59254a49f4e22875c469659cbe7`: 859 normal executions, seven
+resource-backed executions and two compile-failure docs, with no ignored tests.
+All 32 commands and their before/after source bindings pass. The unchanged
+catalog retains exactly three manually coordinated app-fixture exclusions;
+resource cases execute separately with verified canonical parameters and the
+frozen producer/response inputs.
+
+The three changed Companion paths since the actual `87a73ead` app runs are
+test-only, including a guarded re-export. The Mainnet/Testnet internal Sapling
+fixture retains public refusal and exact cleanup before exercising positive
+wallet accounting. Product admission remains unchanged. Source equivalence
+preserves the attribution of earlier apps; it is not a fresh app or reproducible
+binary result. Strict fmt and all-target Clippy remain failed, separately from
+this passing native lane. Physical and signed-distribution acceptance remain
+open. See [PRODUCT_ACCEPTANCE.md](PRODUCT_ACCEPTANCE.md) for the exact limits.
+
 ### Standalone Sapling source and app checkpoint — 2026-10-16 UTC
 
 Companion `87a73ead47a9f9cb7d6b251994eebf18e7ec9317` admits standalone
@@ -43,8 +64,8 @@ checkpoint, one loopback submission, native history, result ACK, empty outbox an
 both Homes. The canonical SDK remains
 `e6a8719d7ff8e59254a49f4e22875c469659cbe7`. These selected synthetic app
 results retain their actual source revisions; a later test-only fixture repair
-does not turn them into fresh app executions. The exact catalog at a later
-manifest pin requires its own complete native execution. Current quality,
+does not turn them into fresh app executions. The later complete native
+execution is recorded separately above. Current quality,
 full paired-platform, physical and signed-distribution gates are separate.
 See [PRODUCT_ACCEPTANCE.md](PRODUCT_ACCEPTANCE.md) for substitutions and limits.
 

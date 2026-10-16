@@ -33,8 +33,11 @@ implement this context contract. Existing kind-1 cap-3 pairings never gain it
 automatically. Adding or replacing the context requires an explicit re-pair;
 the Companion stores the complete envelope with the same local account UUID
 in one transaction. Native and host fixture evidence is separate from current
-paired-platform acceptance. Public Sapling recipient quotes remain gated until
-their complete app path is accepted; the context alone grants no new route.
+paired-platform acceptance. Standalone Sapling recipient admission has the
+paired software checkpoint recorded in [PRODUCT_ACCEPTANCE.md](PRODUCT_ACCEPTANCE.md).
+Preparation still requires the paired capability, matching stored context,
+verified canonical parameters and a supported transaction shape; the context
+alone grants no new route or physical acceptance.
 
 One account pairing QR uses protocol version 1, message kind 9, and canonical
 CBOR array `[1, 9, base_account_v1_bytes, review_context_or_null]`.

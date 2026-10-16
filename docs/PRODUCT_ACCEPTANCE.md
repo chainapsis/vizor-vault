@@ -4,6 +4,35 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+### Complete native catalog checkpoint, 2026-10-16 UTC
+
+The complete strict native lane passes with verifier/pairing source
+`081b45063405ce744d8b4b305195b7d5aded5490`, PRIVATE Companion
+`31dbf2e2c1c76da6b0a57abc570ff129de8d9d17` / tree
+`54221ff1a59b93d8d61a71d9cf431f4569560957`, and canonical SDK
+`e6a8719d7ff8e59254a49f4e22875c469659cbe7`. All 32 commands complete:
+859 normal executions, seven explicit resource-backed executions and two
+compile-failure documentation tests pass with no ignored tests. The catalog
+and its three manually coordinated app-fixture exclusions are unchanged.
+Both canonical Sapling parameter files, the frozen native-producer originals
+and the independently accepted response input are verified. Source, tool,
+dependency, snapshot, private destination and guard bindings remain intact
+before and after execution.
+
+The fixture-only internal Sapling case covers Mainnet and Testnet through
+proof, checkpoint, one loopback submission, mined sent/received accounting,
+process reopen and result acknowledgement. It preserves the public route's
+refusal and cleanup assertions; it does not enable owned-internal Sapling
+recipients in the product.
+
+Independent source comparison finds the app/runtime inputs unchanged from the
+actual paired app sources `df7d688` / `87a73ead` below. This is source equivalence,
+not another app execution or binary reproducibility result. Strict Companion
+formatting still fails in 35 files, and all-target Clippy fails with 51 library
+and 87 library-test diagnostics; those separate quality gates remain open.
+The native pass does not close paired-platform, physical, signed-distribution
+or complete MVP acceptance.
+
 ### Standalone Sapling paired software checkpoint, 2026-10-16 UTC
 
 Ordinary standalone Sapling recipients are admitted through the normal Vizor
@@ -33,9 +62,9 @@ artifacts remain attributed to that exact source. At the metadata-only follow-up
 `5d2775f38b6ac26035560174bf7455a92f7f592e`, default-parallel and serial
 `seal-mobile` tests each pass 105 cases, and all-target Clippy passes without
 warnings. This recheck does not claim a fresh execution of the complete mobile
-host script. A later test-only Companion fixture repair and its complete native
-catalog execution remain separate gates; no app execution is relabelled as a
-pass at an unexecuted source revision.
+host script. The later test-only Companion fixture repair and complete native
+catalog result are recorded separately above; no app execution is relabelled
+as a pass at an unexecuted source revision.
 
 Both paired runs use public synthetic custody, test key-access authentication,
 injected decoded camera input and loopback RPC. They do not establish physical
