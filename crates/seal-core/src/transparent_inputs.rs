@@ -193,6 +193,9 @@ pub fn validate_transparent_inputs(
 
     for (index, input) in inputs.iter().enumerate() {
         if input.script_sig.is_some()
+            || input.sequence.is_some_and(|sequence| sequence != u32::MAX)
+            || input.required_time_lock_time.is_some()
+            || input.required_height_lock_time.is_some()
             || input.redeem_script.is_some()
             || !input.partial_signatures.is_empty()
             || !input.ripemd160_preimages.is_empty()
@@ -477,6 +480,7 @@ pub fn sign_transparent_inputs(
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 struct TransparentBundleWire {
     inputs: Vec<TransparentInputWire>,
     #[allow(dead_code)]
@@ -485,14 +489,12 @@ struct TransparentBundleWire {
 
 #[serde_as]
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 struct TransparentInputWire {
     prevout_txid: [u8; 32],
     prevout_index: u32,
-    #[allow(dead_code)]
     sequence: Option<u32>,
-    #[allow(dead_code)]
     required_time_lock_time: Option<u32>,
-    #[allow(dead_code)]
     required_height_lock_time: Option<u32>,
     script_sig: Option<Vec<u8>>,
     value: u64,
@@ -512,6 +514,7 @@ struct TransparentInputWire {
 
 #[serde_as]
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 struct TransparentOutputWire {
     value: u64,
     script_pubkey: Vec<u8>,
@@ -525,6 +528,7 @@ struct TransparentOutputWire {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 struct Zip32Wire {
     seed_fingerprint: [u8; 32],
     derivation_path: Vec<u32>,
@@ -699,6 +703,34 @@ mod tests {
                 maximum: 0
             })
         ));
+    }
+
+    #[test]
+    fn rejects_input_lock_requirements_absent_from_the_product_review() {
+        let (network, pczt, _, context) = fixture();
+        for field in 0..3 {
+            let mut wire = transparent_wire(&pczt).unwrap();
+            match field {
+                0 => wire.inputs[0].sequence = Some(0),
+                1 => wire.inputs[0].required_time_lock_time = Some(500_000_001),
+                _ => wire.inputs[0].required_height_lock_time = Some(100_000),
+            }
+            let original = pczt.clone().serialize().unwrap();
+            // V2 stores this nonempty bundle as Some(bundle) after the global.
+            let start = 9 + postcard::to_allocvec(pczt.global()).unwrap().len();
+            assert_eq!(original[start - 1], 1);
+            let before = postcard::to_allocvec(pczt.transparent()).unwrap();
+            assert_eq!(&original[start..start + before.len()], before);
+            let after = postcard::to_allocvec(&wire).unwrap();
+            let mut modified = original[..start].to_vec();
+            modified.extend(after);
+            modified.extend_from_slice(&original[start + before.len()..]);
+            let modified = Pczt::parse(&modified).unwrap();
+            assert!(matches!(
+                validate_transparent_inputs(network, &modified, &context, 1),
+                Err(TransparentInputError::UnexpectedInputMetadata(0))
+            ));
+        }
     }
 
     #[test]
