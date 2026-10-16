@@ -204,6 +204,20 @@ fn run() -> Result<()> {
                 &read_mobile_response(response)?,
             )
         }
+        Some("verify-native-corpus-pairing-frames") => {
+            let case = args.next().context("expected native corpus case")?;
+            let frames = args
+                .next()
+                .map(PathBuf::from)
+                .context("expected decoded-frames.json")?;
+            if args.next().is_some() {
+                bail!(
+                    "usage: seal-test-host verify-native-corpus-pairing-frames <case> <decoded-frames.json>"
+                );
+            }
+            let case = seal_test_host::native_producer_corpus::NativeCorpusCase::parse(&case)?;
+            seal_test_host::qr_fixture::verify_native_corpus_pairing_frames(&frames, case)
+        }
         Some("verify-shared-response-frames") => {
             let frames = args
                 .next()
@@ -418,7 +432,7 @@ fn run() -> Result<()> {
             reprove(base)
         }
         _ => bail!(
-            "usage: seal-test-host <companion-account-vectors <destination.json> | generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | native-producer-request-qr-fixture <profile> <destination> | native-producer-response-qr-fixture <profile> <response.cbor> <destination> | verify-native-producer-response-frames <profile> <decoded-frames.json> <response.cbor> | native-corpus-request-qr-fixture <case> <destination> | native-corpus-response-qr-fixture <case> <response.cbor> <destination> | verify-native-corpus-response-frames <case> <decoded-frames.json> <response.cbor> | vault-pairing-context-qr-fixture [destination] | vault-compiled-account-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-response-transport <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | verify-pairing-frames <decoded-frames.json> <pairing.cbor> | verify-pairing-context-frames <decoded-frames.json> <expected-kind9.cbor> | vault-fixture [destination] | verify-mobile-response <response.cbor> | verify-vault-response <response.cbor> | vault-shared-fixture [destination] | verify-vault-shared-response <response.cbor> | shared-response-qr-fixture <response.cbor> [destination] | verify-shared-response-frames <decoded-frames.json> <response.cbor>>"
+            "usage: seal-test-host <companion-account-vectors <destination.json> | generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | native-producer-request-qr-fixture <profile> <destination> | native-producer-response-qr-fixture <profile> <response.cbor> <destination> | verify-native-producer-response-frames <profile> <decoded-frames.json> <response.cbor> | native-corpus-request-qr-fixture <case> <destination> | native-corpus-response-qr-fixture <case> <response.cbor> <destination> | verify-native-corpus-pairing-frames <case> <decoded-frames.json> | verify-native-corpus-response-frames <case> <decoded-frames.json> <response.cbor> | vault-pairing-context-qr-fixture [destination] | vault-compiled-account-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-response-transport <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | verify-pairing-frames <decoded-frames.json> <pairing.cbor> | verify-pairing-context-frames <decoded-frames.json> <expected-kind9.cbor> | vault-fixture [destination] | verify-mobile-response <response.cbor> | verify-vault-response <response.cbor> | vault-shared-fixture [destination] | verify-vault-shared-response <response.cbor> | shared-response-qr-fixture <response.cbor> [destination] | verify-shared-response-frames <decoded-frames.json> <response.cbor>>"
         ),
     }
 }

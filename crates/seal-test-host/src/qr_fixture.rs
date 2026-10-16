@@ -254,6 +254,29 @@ pub fn verify_native_corpus_response_frames(
     verify_frames(path, response, 12)
 }
 
+/// Verify platform-decoded pairing frames against the exact immutable kind-9
+/// envelope for one native producer corpus case.
+pub fn verify_native_corpus_pairing_frames(
+    path: &Path,
+    case: crate::native_producer_corpus::NativeCorpusCase,
+) -> Result<()> {
+    let fixture = crate::native_producer_corpus::validate_case(case)?;
+    ensure!(fixture.case == case, "native corpus case identity differs");
+    let pairing = case.pairing_bytes();
+    let Message::AccountPairingEnvelopeV1(envelope) = Message::decode(pairing)? else {
+        anyhow::bail!("expected native corpus kind-9 pairing envelope");
+    };
+    ensure!(
+        envelope.base_account.network == case.network(),
+        "native corpus pairing network differs"
+    );
+    ensure!(
+        envelope.base_account.capabilities.0 == AccountCapabilities::KNOWN_MASK,
+        "native corpus pairing capabilities differ"
+    );
+    verify_pairing_frames(path, pairing)
+}
+
 pub fn write_response_fixture(destination: &Path, bytes: &[u8]) -> Result<()> {
     ensure!(bytes.len() <= 1536, "response exceeds display input bound");
     let message = Message::decode(bytes)?;
@@ -835,6 +858,72 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn native_corpus_pairing_transport_accepts_exact_mainnet_and_testnet_cases() {
+        use crate::native_producer_corpus::NativeCorpusCase;
+
+        let root = tempfile::tempdir().unwrap();
+        for case in [
+            NativeCorpusCase::TestnetMaximumNoChange,
+            NativeCorpusCase::MainnetOrdinary,
+        ] {
+            let destination = root.path().join(case.label());
+            write_message(
+                &destination,
+                case.pairing_bytes(),
+                256,
+                "AccountPairingEnvelopeV1",
+            )
+            .unwrap();
+            verify_native_corpus_pairing_frames(&destination.join("frames.json"), case)
+                .unwrap_or_else(|error| panic!("{}: {error:#}", case.label()));
+        }
+    }
+
+    #[test]
+    fn native_corpus_pairing_transport_rejects_substitution_and_bad_frames() {
+        use crate::native_producer_corpus::NativeCorpusCase;
+
+        let mainnet = NativeCorpusCase::MainnetOrdinary;
+        let directory = tempfile::tempdir().unwrap();
+        let pairing = directory.path().join("pairing");
+        write_message(
+            &pairing,
+            mainnet.pairing_bytes(),
+            256,
+            "AccountPairingEnvelopeV1",
+        )
+        .unwrap();
+        let frames = pairing.join("frames.json");
+        assert!(
+            verify_native_corpus_pairing_frames(&frames, NativeCorpusCase::TestnetMaximumNoChange,)
+                .is_err()
+        );
+
+        let wrong_message = directory.path().join("wrong-message");
+        write_message(
+            &wrong_message,
+            mainnet.request_bytes(),
+            250,
+            "ContextSigningRequest",
+        )
+        .unwrap();
+        assert!(
+            verify_native_corpus_pairing_frames(&wrong_message.join("frames.json"), mainnet)
+                .is_err()
+        );
+
+        let report: serde_json::Value =
+            serde_json::from_slice(&fs::read(&frames).unwrap()).unwrap();
+        let mut incomplete = report.clone();
+        incomplete["frames"].as_array_mut().unwrap().pop();
+        fs::write(&frames, serde_json::to_vec(&incomplete).unwrap()).unwrap();
+        assert!(verify_native_corpus_pairing_frames(&frames, mainnet).is_err());
+
+        fs::write(&frames, b"{\"frames\":[7]}").unwrap();
+        assert!(verify_native_corpus_pairing_frames(&frames, mainnet).is_err());
     }
 
     #[test]
