@@ -192,6 +192,7 @@ void main() {
   for (final task in ['account', 'phrase', 'signing', 'address']) {
     test('$task consumes setup notice only after task admission', () async {
       await completeSetup();
+      expect(app.connectionIntroductionPending, isTrue);
 
       switch (task) {
         case 'account':

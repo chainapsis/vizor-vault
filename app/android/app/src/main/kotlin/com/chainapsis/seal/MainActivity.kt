@@ -805,7 +805,15 @@ open class MainActivity : FlutterActivity() {
                                         else -> presentRecovery(launch.mode, launch.profile) { completion ->
                                             val value = RecoveryLaunch.completed(completion)
                                             if (value != null) {
-                                                val bound = runCatching { presentationStore.bindFresh(VaultNetwork.selected()) }.getOrNull()
+                                                val origin = if (launch.mode == AndroidRecoverySession.Mode.CREATE) {
+                                                    VaultSetupOrigin.CREATED
+                                                } else VaultSetupOrigin.RESTORED
+                                                val bound = runCatching {
+                                                    presentationStore.bindFresh(
+                                                        VaultNetwork.selected(),
+                                                        VaultSetupMetadata(origin, VaultSetupMonth.local()),
+                                                    )
+                                                }.getOrNull()
                                                 presentationIdentity = bound
                                                 result.success(value)
                                             }
@@ -826,6 +834,10 @@ open class MainActivity : FlutterActivity() {
                     "vaultPresentationRead" -> {
                         if (!PresentationRequest.read(call.arguments)) result.error("invalid_argument", "Invalid presentation read.", null)
                         else readPresentation(result)
+                    }
+                    "vaultSetupMetadataRead" -> {
+                        if (!PresentationRequest.read(call.arguments)) result.error("invalid_argument", "Invalid setup metadata read.", null)
+                        else readSetupMetadata(result)
                     }
                     "vaultPresentationWrite" -> {
                         val name = PresentationRequest.write(call.arguments)
@@ -1169,6 +1181,32 @@ open class MainActivity : FlutterActivity() {
             runOnUiThread {
                 if (!isForeground) result.error("vault_inactive", "Account name write was interrupted.", null)
                 else outcome.fold(result::success) { result.error("vault_storage", "Account name could not be saved.", null) }
+            }
+        }
+    }
+
+    private fun readSetupMetadata(result: MethodChannel.Result) {
+        if (!isForeground || custodyFault) {
+            result.error("vault_inactive", "Setup metadata is unavailable now.", null); return
+        }
+        val network = runCatching(VaultNetwork::selected).getOrNull()
+        if (network == null) { result.error("vault_native", "Setup metadata is unavailable.", null); return }
+        probeExecutor.execute {
+            val outcome = runCatching {
+                if (inspectNativeInventory().state != VaultInventoryState.LOCKED) throw VaultPresentationStorageException()
+                val identity = presentationIdentity?.takeIf { it.network == network }
+                    ?: presentationStore.bootstrapExisting(network).also { presentationIdentity = it }
+                val metadata = presentationStore.readSetup(identity)
+                mapOf(
+                    "version" to 1,
+                    "network" to if (network == VaultNetwork.MAINNET) 0 else 1,
+                    "origin" to metadata?.origin?.name?.lowercase(java.util.Locale.ROOT),
+                    "month" to metadata?.month,
+                )
+            }
+            runOnUiThread {
+                if (!isForeground) result.error("vault_inactive", "Setup metadata read was interrupted.", null)
+                else outcome.fold(result::success) { result.error("vault_storage", "Setup metadata could not be read.", null) }
             }
         }
     }

@@ -2,6 +2,9 @@ package com.chainapsis.seal
 
 import java.nio.file.Files
 import java.security.SecureRandom
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -47,6 +50,59 @@ class PresentationPreferencesTest {
         val mainnet = store.adopt(testnet, VaultNetwork.MAINNET)
         assertEquals("Ronin", store.readName(mainnet))
         assertFails { store.readName(testnet) }
+    }
+
+    @Test fun restoredSetupSurvivesRestartAndAdoption() {
+        val root = temporary.root.toPath().resolve("presentation")
+        val store = AndroidVaultPresentationStore(root, seededRandom())
+        val testnet = store.bindFresh(
+            VaultNetwork.TESTNET,
+            VaultSetupMetadata(VaultSetupOrigin.RESTORED, "2026-09"),
+        )
+        val reopened = AndroidVaultPresentationStore(root, seededRandom())
+        val existing = reopened.openExisting(VaultNetwork.TESTNET)!!
+        assertArrayEquals(testnet.generation, existing.generation)
+        assertEquals(VaultSetupMetadata(VaultSetupOrigin.RESTORED, "2026-09"), reopened.readSetup(existing))
+        val mainnet = reopened.adopt(existing, VaultNetwork.MAINNET)
+        assertEquals(VaultSetupMetadata(VaultSetupOrigin.RESTORED, "2026-09"), reopened.readSetup(mainnet))
+        assertFails { reopened.readSetup(existing) }
+    }
+
+    @Test fun freshBindingWithoutMetadataIsUnknownAndClearRemovesAllRecords() {
+        val root = temporary.root.toPath().resolve("presentation")
+        val store = AndroidVaultPresentationStore(root, seededRandom())
+        val identity = store.bindFresh(VaultNetwork.TESTNET)
+        assertNull(store.readSetup(identity))
+        store.writeName(identity, "Temporary")
+        store.clear()
+        assertNull(store.openExisting(VaultNetwork.TESTNET))
+        assertEquals(0, Files.list(root).use { it.count() })
+    }
+
+    @Test fun setupMonthUsesLocalZoneAndRejectsInvalidValues() {
+        val clock = Clock.fixed(Instant.parse("2025-12-31T15:30:00Z"), ZoneId.of("Asia/Seoul"))
+        assertEquals("2026-01", VaultSetupMonth.local(clock))
+        assertTrue(VaultSetupMonth.isCanonical("2026-01"))
+        assertFalse(VaultSetupMonth.isCanonical("2026-13"))
+        try { VaultSetupMetadata(VaultSetupOrigin.CREATED, "2026-1"); fail("Expected invalid month") }
+        catch (_: IllegalArgumentException) {}
+    }
+
+    @Test fun optionalSetupWriteFailureDoesNotInvalidateCommittedIdentity() {
+        val root = temporary.root.toPath().resolve("presentation")
+        Files.createDirectories(root.resolve("setup-metadata.v1"))
+        Files.write(root.resolve("setup-metadata.v1/blocked"), byteArrayOf(1))
+        val store = AndroidVaultPresentationStore(root, seededRandom())
+
+        try {
+            store.bindFresh(
+                VaultNetwork.TESTNET,
+                VaultSetupMetadata(VaultSetupOrigin.CREATED, "2026-10"),
+            )
+            fail("Expected optional metadata write failure")
+        } catch (_: Exception) {}
+
+        assertNotNull(store.openExisting(VaultNetwork.TESTNET))
     }
 
     @Test fun clearRemovesIdentityAndAlias() {

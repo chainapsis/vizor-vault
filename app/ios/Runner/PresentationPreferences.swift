@@ -15,6 +15,36 @@ struct IOSVaultPresentationIdentity: Equatable {
 
 enum IOSPresentationFailure: Error, Equatable { case invalid, unavailable, storage }
 
+enum IOSVaultSetupOrigin: UInt8, Equatable { case created = 0, restored = 1 }
+
+struct IOSVaultSetupMetadata: Equatable {
+  let origin: IOSVaultSetupOrigin
+  let month: String
+  init(origin: IOSVaultSetupOrigin, month: String) throws {
+    guard IOSVaultSetupMonth.isCanonical(month) else { throw IOSPresentationFailure.invalid }
+    self.origin = origin; self.month = month
+  }
+}
+
+enum IOSVaultSetupMonth {
+  static func local(date: Date = Date(), timeZone: TimeZone = .current) -> String {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = timeZone
+    let parts = calendar.dateComponents([.year, .month], from: date)
+    precondition(parts.year != nil && parts.month != nil)
+    return String(format: "%04d-%02d", parts.year!, parts.month!)
+  }
+  static func isCanonical(_ value: String) -> Bool {
+    let bytes = Array(value.utf8)
+    guard bytes.count == 7, bytes[4] == 45,
+          bytes.enumerated().allSatisfy({ index, byte in
+            index == 4 || (byte >= 48 && byte <= 57)
+          }),
+          let year = Int(value.prefix(4)), let month = Int(value.suffix(2)) else { return false }
+    return (1...9999).contains(year) && (1...12).contains(month)
+  }
+}
+
 enum IOSVaultAccountName {
   static let maxUTF8Bytes = 128
   static func canonical(_ value: String) -> String? {
@@ -41,6 +71,7 @@ final class IOSVaultPresentationStore {
   private let random: () throws -> Data
   private var identityURL: URL { directory.appendingPathComponent("identity.v1") }
   private var aliasURL: URL { directory.appendingPathComponent("account-name.v1") }
+  private var setupURL: URL { directory.appendingPathComponent("setup-metadata.v1") }
 
   init(directory: URL, random: @escaping () throws -> Data = IOSVaultPresentationStore.randomGeneration) {
     self.directory = directory; self.random = random
@@ -51,10 +82,12 @@ final class IOSVaultPresentationStore {
     return IOSVaultPresentationStore(directory: support.appendingPathComponent("vault-presentation-v1", isDirectory: true))
   }
 
-  func bindFresh(network: IOSVaultNetwork) throws -> IOSVaultPresentationIdentity {
+  func bindFresh(network: IOSVaultNetwork, setup: IOSVaultSetupMetadata? = nil) throws -> IOSVaultPresentationIdentity {
     let identity = try IOSVaultPresentationIdentity(network: network, generation: random())
     try write(identityURL, bytes: IdentityCodec.encode(identity))
     try? FileManager.default.removeItem(at: aliasURL)
+    try? FileManager.default.removeItem(at: setupURL)
+    if let setup { try write(setupURL, bytes: SetupCodec.encode(identity, metadata: setup)) }
     try syncDirectory()
     return identity
   }
@@ -93,8 +126,15 @@ final class IOSVaultPresentationStore {
     return name
   }
 
+  func readSetup(identity: IOSVaultPresentationIdentity) throws -> IOSVaultSetupMetadata? {
+    try requireCurrent(identity)
+    guard let bytes = try read(setupURL, maximum: SetupCodec.bytes) else { return nil }
+    return try SetupCodec.decode(bytes, identity: identity)
+  }
+
   func clear() throws {
     if FileManager.default.fileExists(atPath: aliasURL.path) { try FileManager.default.removeItem(at: aliasURL) }
+    if FileManager.default.fileExists(atPath: setupURL.path) { try FileManager.default.removeItem(at: setupURL) }
     if FileManager.default.fileExists(atPath: identityURL.path) { try FileManager.default.removeItem(at: identityURL) }
     if FileManager.default.fileExists(atPath: directory.path) { try syncDirectory() }
   }
@@ -216,6 +256,26 @@ final class IOSVaultPresentationStore {
             let name = String(data: data.subdata(in: 43..<(43 + length)), encoding: .utf8),
             IOSVaultAccountName.canonical(name) == name else { throw IOSPresentationFailure.storage }
       return name
+    }
+  }
+
+  private enum SetupCodec {
+    static let magic = Data("VZPREFS1".utf8), bytes = 8 + 1 + 32 + 1 + 7 + 32
+    static func encode(_ identity: IOSVaultPresentationIdentity,
+                       metadata: IOSVaultSetupMetadata) -> Data {
+      var body = magic + Data([1]) + identity.generation + Data([metadata.origin.rawValue])
+        + Data(metadata.month.utf8)
+      body += Data(SHA256.hash(data: body)); return body
+    }
+    static func decode(_ data: Data, identity: IOSVaultPresentationIdentity) throws -> IOSVaultSetupMetadata {
+      guard data.count == bytes, data.prefix(8) == magic, data[8] == 1,
+            data.subdata(in: 9..<41) == identity.generation,
+            let origin = IOSVaultSetupOrigin(rawValue: data[41]),
+            let month = String(data: data.subdata(in: 42..<49), encoding: .utf8),
+            Data(SHA256.hash(data: data.prefix(bytes - 32))) == data.suffix(32) else {
+        throw IOSPresentationFailure.storage
+      }
+      return try IOSVaultSetupMetadata(origin: origin, month: month)
     }
   }
 }

@@ -11,6 +11,8 @@ import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.text.Normalizer
+import java.time.Clock
+import java.time.YearMonth
 
 internal data class VaultPresentationIdentity(val network: VaultNetwork, val generation: ByteArray) {
     init { require(generation.size == GENERATION_BYTES) }
@@ -70,6 +72,18 @@ internal object PresentationRequest {
 
 internal class VaultPresentationStorageException : Exception()
 
+internal enum class VaultSetupOrigin(val wire: Byte) { CREATED(0), RESTORED(1) }
+
+internal data class VaultSetupMetadata(val origin: VaultSetupOrigin, val month: String) {
+    init { require(VaultSetupMonth.isCanonical(month)) }
+}
+
+internal object VaultSetupMonth {
+    fun local(clock: Clock = Clock.systemDefaultZone()): String = YearMonth.now(clock).toString()
+    fun isCanonical(value: String): Boolean =
+        value.matches(Regex("^[0-9]{4}-(0[1-9]|1[0-2])$")) && value.substring(0, 4).toInt() in 1..9999
+}
+
 /**
  * Stores display-only metadata under Android's no-backup root. A random
  * generation is replaced for every newly committed vault, so a leftover alias
@@ -81,14 +95,17 @@ internal class AndroidVaultPresentationStore(
 ) {
     private val identityPath = directory.resolve("identity.v1")
     private val aliasPath = directory.resolve("account-name.v1")
+    private val setupPath = directory.resolve("setup-metadata.v1")
 
     @Synchronized
-    fun bindFresh(network: VaultNetwork): VaultPresentationIdentity {
+    fun bindFresh(network: VaultNetwork, setup: VaultSetupMetadata? = null): VaultPresentationIdentity {
         val generation = ByteArray(VaultPresentationIdentity.GENERATION_BYTES).also(random::nextBytes)
         val identity = VaultPresentationIdentity(network, generation)
         writeAtomically(identityPath, IdentityCodec.encode(identity))
         // Once the new identity is durable, an old alias is already unusable.
         Files.deleteIfExists(aliasPath)
+        Files.deleteIfExists(setupPath)
+        if (setup != null) writeAtomically(setupPath, SetupCodec.encode(identity, setup))
         syncDirectory()
         return identity
     }
@@ -135,8 +152,17 @@ internal class AndroidVaultPresentationStore(
     }
 
     @Synchronized
+    fun readSetup(identity: VaultPresentationIdentity): VaultSetupMetadata? {
+        requireCurrent(identity)
+        val bytes = readBounded(setupPath, SetupCodec.BYTES) ?: return null
+        return try { SetupCodec.decode(bytes, identity) }
+        finally { bytes.fill(0) }
+    }
+
+    @Synchronized
     fun clear() {
         Files.deleteIfExists(aliasPath)
+        Files.deleteIfExists(setupPath)
         Files.deleteIfExists(identityPath)
         if (Files.exists(directory)) syncDirectory()
     }
@@ -222,6 +248,28 @@ internal class AndroidVaultPresentationStore(
             if (length !in 1..VaultAccountName.MAX_UTF8_BYTES || bytes.size != 43 + length + 32) throw VaultPresentationStorageException()
             val name = bytes.copyOfRange(43, 43 + length).toString(StandardCharsets.UTF_8)
             return VaultAccountName.canonical(name)?.takeIf(String::isNotEmpty) ?: throw VaultPresentationStorageException()
+        }
+    }
+
+    private object SetupCodec {
+        val magic = "VZPREFS1".toByteArray(StandardCharsets.US_ASCII)
+        const val BYTES = 8 + 1 + VaultPresentationIdentity.GENERATION_BYTES + 1 + 7 + 32
+        fun encode(identity: VaultPresentationIdentity, metadata: VaultSetupMetadata): ByteArray {
+            val body = ByteBuffer.allocate(BYTES - 32).put(magic).put(1)
+                .put(identity.generation).put(metadata.origin.wire)
+                .put(metadata.month.toByteArray(StandardCharsets.US_ASCII)).array()
+            return body + MessageDigest.getInstance("SHA-256").digest(body)
+        }
+        fun decode(bytes: ByteArray, identity: VaultPresentationIdentity): VaultSetupMetadata {
+            if (bytes.size != BYTES || !bytes.copyOfRange(0, 8).contentEquals(magic) || bytes[8] != 1.toByte() ||
+                !bytes.copyOfRange(9, 41).contentEquals(identity.generation) ||
+                !MessageDigest.getInstance("SHA-256").digest(bytes.copyOfRange(0, BYTES - 32))
+                    .contentEquals(bytes.copyOfRange(BYTES - 32, BYTES))) throw VaultPresentationStorageException()
+            val origin = VaultSetupOrigin.entries.singleOrNull { it.wire == bytes[41] }
+                ?: throw VaultPresentationStorageException()
+            val month = bytes.copyOfRange(42, 49).toString(StandardCharsets.US_ASCII)
+            return try { VaultSetupMetadata(origin, month) }
+            catch (_: IllegalArgumentException) { throw VaultPresentationStorageException() }
         }
     }
 }

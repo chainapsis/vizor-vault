@@ -13,6 +13,7 @@ import '../data/phrase_service.dart';
 import '../data/recovery_service.dart';
 import '../data/retirement_service.dart';
 import '../data/shared_spend_service.dart';
+import '../data/setup_metadata_service.dart';
 import '../data/vault_service.dart';
 import '../data/custody_fault.dart';
 import 'vault_problem.dart';
@@ -117,6 +118,7 @@ class AppController extends ChangeNotifier {
     RetirementService? retirementService,
     AccountService? accountService,
     AccountDisplayNameStore? accountDisplayNameStore,
+    SetupMetadataService? setupMetadataService,
     SharedSpendService? sharedSpendService,
     CameraService? requestCameraService,
     AddressService? addressService,
@@ -130,6 +132,7 @@ class AppController extends ChangeNotifier {
        _adoption = adoptionService ?? PlatformAdoptionService(),
        _retirement = retirementService ?? PlatformRetirementService(),
        _account = accountService ?? PlatformAccountService(),
+       _setupMetadata = setupMetadataService,
        _waitForHiddenFrame = waitForHiddenFrame ?? Future<void>.value,
        _accountNow = accountNow ?? _newAccountClock(),
        requests = SharedRequestController(
@@ -169,6 +172,7 @@ class AppController extends ChangeNotifier {
   final AdoptionService _adoption;
   final RetirementService _retirement;
   final AccountService _account;
+  final SetupMetadataService? _setupMetadata;
   final Future<void> Function() _waitForHiddenFrame;
   final Duration Function() _accountNow;
   static const _accountLifetime = Duration(seconds: 120);
@@ -223,6 +227,9 @@ class AppController extends ChangeNotifier {
   var _inventoryEpoch = 0;
   var _accountNameEpoch = 0;
   var _accountNameAvailable = false;
+  VaultSetupMetadata? setupMetadata;
+  bool setupMetadataKnown = false;
+  bool connectionIntroductionPending = false;
   var _disposed = false;
   var _active = true;
   Completer<void>? _resume;
@@ -505,7 +512,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     if (accountNames.busy) return;
-    await _loadAccountNameForVerifiedVault();
+    await _loadPresentationForVerifiedVault();
   }
 
   Future<void> _refreshSessionInventory() =>
@@ -561,7 +568,7 @@ class AppController extends ChangeNotifier {
         _returnToPreviewAfterInventory = false;
       }
       if (!_accountNameAvailable && stage == AppStage.shell) {
-        await _loadAccountNameForVerifiedVault();
+        await _loadPresentationForVerifiedVault();
       }
       notifyListeners();
       return true;
@@ -616,6 +623,7 @@ class AppController extends ChangeNotifier {
           observed?.profile == _expectedCreatedProfile!.wireId) {
         _expectedCreatedProfile = null;
         ++_setupCompletionSerial;
+        connectionIntroductionPending = true;
         section = AppSection.home;
         stage = AppStage.shell;
         recoveryMessage = _setupCompletedMessage;
@@ -664,15 +672,17 @@ class AppController extends ChangeNotifier {
           !addresses.hasCleanupFault;
     }
     if (hasLockedVault && stage == AppStage.shell) {
-      await _loadAccountNameForVerifiedVault();
+      await _loadPresentationForVerifiedVault();
     }
     notifyListeners();
     return true;
   }
 
-  Future<void> _loadAccountNameForVerifiedVault() async {
+  Future<void> _loadPresentationForVerifiedVault() async {
     final epoch = ++_accountNameEpoch;
     _accountNameAvailable = false;
+    setupMetadataKnown = false;
+    setupMetadata = null;
     notifyListeners();
     var loaded = false;
     try {
@@ -680,6 +690,14 @@ class AppController extends ChangeNotifier {
       loaded = true;
     } catch (_) {
       // The native store remains authoritative. Retry requires a fresh read.
+    }
+    VaultSetupMetadata? metadata;
+    var metadataRead = false;
+    try {
+      metadata = await _setupMetadata?.load();
+      metadataRead = _setupMetadata != null;
+    } catch (_) {
+      // Unknown metadata keeps conservative birthday guidance available.
     }
     if (_disposed ||
         !_active ||
@@ -689,12 +707,16 @@ class AppController extends ChangeNotifier {
       return;
     }
     _accountNameAvailable = loaded && !accountNames.busy;
+    setupMetadata = metadata;
+    setupMetadataKnown = metadataRead;
     notifyListeners();
   }
 
   void _invalidateAccountName({bool notify = false}) {
     ++_accountNameEpoch;
     _accountNameAvailable = false;
+    setupMetadata = null;
+    setupMetadataKnown = false;
     if (notify && !_disposed) notifyListeners();
   }
 
@@ -1137,6 +1159,7 @@ class AppController extends ChangeNotifier {
         return;
       }
       accountDisplay = display;
+      connectionIntroductionPending = false;
     } on NativeFailure catch (failure) {
       if (!_disposed && epoch == _accountEpoch) {
         if (failure is CustodyFault) _ownCustodyFault ??= failure;
@@ -1473,7 +1496,7 @@ class AppController extends ChangeNotifier {
     _blockAfterCleanup();
     notifyListeners();
     if (stage == AppStage.shell && hasLockedVault) {
-      await _loadAccountNameForVerifiedVault();
+      await _loadPresentationForVerifiedVault();
     }
   }
 

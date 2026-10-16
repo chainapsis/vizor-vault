@@ -1118,7 +1118,9 @@ final class NativeBridge {
           }
           self.presentRecovery(mode: launch.mode, from: presenter, storageOwner: root) { completion in
             if let value = IOSRecoveryLaunch.completed(completion) {
-              self.presentationIdentity = try? self.presentationStore.bindFresh(network: .selected)
+              let origin: IOSVaultSetupOrigin = launch.mode == .create ? .created : .restored
+              let setup = try? IOSVaultSetupMetadata(origin: origin, month: IOSVaultSetupMonth.local())
+              self.presentationIdentity = try? self.presentationStore.bindFresh(network: .selected, setup: setup)
               result(value)
             }
             else {
@@ -1142,6 +1144,18 @@ final class NativeBridge {
         result(try presentationResponse(name: name))
       }
       catch { result(Self.flutterError(code: "vault_storage", message: "Account name could not be read.")) }
+    case "vaultSetupMetadataRead":
+      guard IOSPresentationRequest.read(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid setup metadata read.")); return
+      }
+      do {
+        let metadata = try presentationStore.readSetup(identity: currentPresentationIdentity())
+        result([
+          "version": 1, "network": IOSVaultNetwork.selected == .mainnet ? 0 : 1,
+          "origin": metadata.map { $0.origin == .created ? "created" : "restored" } ?? NSNull(),
+          "month": metadata?.month ?? NSNull(),
+        ])
+      } catch { result(Self.flutterError(code: "vault_storage", message: "Setup metadata could not be read.")) }
     case "vaultPresentationWrite":
       guard let name = IOSPresentationRequest.write(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid account name.")); return

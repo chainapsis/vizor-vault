@@ -12,6 +12,7 @@ import 'data/shared_spend_service.dart';
 import 'data/vault_service.dart';
 import 'data/signer_network.dart';
 import 'data/presentation_preferences_service.dart';
+import 'data/setup_metadata_service.dart';
 import 'ui/app_controller.dart';
 import 'ui/app_theme.dart';
 import 'ui/product_shell.dart';
@@ -25,6 +26,11 @@ void main() {
     SealApp(
       controller: SealController(PlatformNativeService()),
       accountDisplayNameStore: PlatformAccountDisplayNameStore(
+        expectedNetwork: kSignerNetwork == 'mainnet'
+            ? PresentationNetwork.mainnet
+            : PresentationNetwork.testnet,
+      ),
+      setupMetadataService: PlatformSetupMetadataService(
         expectedNetwork: kSignerNetwork == 'mainnet'
             ? PresentationNetwork.mainnet
             : PresentationNetwork.testnet,
@@ -45,6 +51,7 @@ class SealApp extends StatefulWidget {
     this.retirementService,
     this.accountService,
     this.accountDisplayNameStore,
+    this.setupMetadataService,
     this.sharedSpendService,
     this.requestCameraService,
     this.addressService,
@@ -60,6 +67,7 @@ class SealApp extends StatefulWidget {
   final RetirementService? retirementService;
   final AccountService? accountService;
   final AccountDisplayNameStore? accountDisplayNameStore;
+  final SetupMetadataService? setupMetadataService;
   final SharedSpendService? sharedSpendService;
   final CameraService? requestCameraService;
   final AddressService? addressService;
@@ -78,6 +86,7 @@ class _SealAppState extends State<SealApp> with WidgetsBindingObserver {
     retirementService: widget.retirementService,
     accountService: widget.accountService,
     accountDisplayNameStore: widget.accountDisplayNameStore,
+    setupMetadataService: widget.setupMetadataService,
     sharedSpendService: widget.sharedSpendService,
     requestCameraService: widget.requestCameraService,
     addressService: widget.addressService,

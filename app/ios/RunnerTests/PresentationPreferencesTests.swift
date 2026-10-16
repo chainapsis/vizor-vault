@@ -20,15 +20,50 @@ final class PresentationPreferencesTests: XCTestCase {
     let store = IOSVaultPresentationStore(directory: root) {
       defer { counter &+= 1 }; return Data(repeating: counter, count: 32)
     }
-    let first = try store.bindFresh(network: .testnet)
+    let first = try store.bindFresh(network: .testnet, setup: try IOSVaultSetupMetadata(
+      origin: .created, month: "2026-10"))
     XCTAssertEqual(try store.writeName(identity: first, value: "First"), "First")
+    XCTAssertEqual(try store.readSetup(identity: first), try IOSVaultSetupMetadata(
+      origin: .created, month: "2026-10"))
     let second = try store.bindFresh(network: .testnet)
     XCTAssertNil(try store.readName(identity: second))
+    XCTAssertNil(try store.readSetup(identity: second))
     XCTAssertThrowsError(try store.readName(identity: first))
     XCTAssertEqual(try store.writeName(identity: second, value: "Ronin"), "Ronin")
     let adopted = try store.adopt(second, to: .mainnet)
     XCTAssertEqual(try store.readName(identity: adopted), "Ronin")
     XCTAssertThrowsError(try store.readName(identity: second))
+  }
+
+  func testRestoredSetupSurvivesRestartAndAdoptionAndClearRemovesIt() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let generation = Data(repeating: 7, count: 32)
+    let store = IOSVaultPresentationStore(directory: root, random: { generation })
+    let testnet = try store.bindFresh(network: .testnet, setup: try IOSVaultSetupMetadata(
+      origin: .restored, month: "2026-09"))
+    let reopened = IOSVaultPresentationStore(directory: root, random: { Data(repeating: 8, count: 32) })
+    let existing = try XCTUnwrap(reopened.openExisting(network: .testnet))
+    XCTAssertEqual(existing, testnet)
+    XCTAssertEqual(try reopened.readSetup(identity: existing), try IOSVaultSetupMetadata(
+      origin: .restored, month: "2026-09"))
+    let mainnet = try reopened.adopt(existing, to: .mainnet)
+    XCTAssertEqual(try reopened.readSetup(identity: mainnet), try IOSVaultSetupMetadata(
+      origin: .restored, month: "2026-09"))
+    XCTAssertThrowsError(try reopened.readSetup(identity: existing))
+    try reopened.clear()
+    XCTAssertNil(try reopened.openExisting(network: .mainnet))
+    XCTAssertTrue((try FileManager.default.contentsOfDirectory(atPath: root.path)).isEmpty)
+  }
+
+  func testSetupMonthIsLocalCanonicalAndRejectsInvalidValues() throws {
+    let timeZone = TimeZone(secondsFromGMT: 9 * 3600)!
+    let date = Date(timeIntervalSince1970: 1_767_197_400)
+    XCTAssertEqual(IOSVaultSetupMonth.local(date: date, timeZone: timeZone), "2026-01")
+    XCTAssertTrue(IOSVaultSetupMonth.isCanonical("2026-01"))
+    XCTAssertFalse(IOSVaultSetupMonth.isCanonical("2026-13"))
+    XCTAssertFalse(IOSVaultSetupMonth.isCanonical("＋026-01"))
+    XCTAssertThrowsError(try IOSVaultSetupMetadata(origin: .created, month: "2026-1"))
   }
 
   func testStrictRequestParsersAcceptFoundationCodecTypesWithoutCoercion() {
