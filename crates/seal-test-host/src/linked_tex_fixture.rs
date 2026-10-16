@@ -3,10 +3,18 @@
 use std::convert::Infallible;
 
 use anyhow::{Context, Result, ensure};
+use incrementalmerkletree::Retention;
 use nonempty::NonEmpty;
-use pczt::roles::updater::Updater;
+use orchard::tree::MerkleHashOrchard;
+use pczt::roles::{creator::Creator, io_finalizer::IoFinalizer, updater::Updater};
+use rand::{SeedableRng, rngs::StdRng};
 use secrecy::ExposeSecret;
-use transparent::{bundle::OutPoint, keys::TransparentKeyScope};
+use shardtree::{ShardTree, store::memory::MemoryShardStore};
+use transparent::{
+    address::TransparentAddress,
+    bundle::{OutPoint, TxOut},
+    keys::TransparentKeyScope,
+};
 use zcash_client_backend::{
     data_api::{
         Account, MaxSpendMode, WalletRead,
@@ -23,19 +31,40 @@ use zcash_client_backend::{
 };
 use zcash_client_sqlite::testing::{BlockCache, db::TestDbFactory};
 use zcash_keys::address::Address;
+use zcash_note_encryption::try_note_decryption;
 use zcash_primitives::{
     block::BlockHash,
     transaction::{
         TxVersion,
+        builder::{BuildConfig, Builder, BundlePadding, DEFAULT_TX_EXPIRY_DELTA, PcztResult},
+        fees::zip317,
         txid::{TxIdDigester, to_txid},
     },
 };
-use zcash_protocol::consensus::TEST_NETWORK;
+use zcash_protocol::consensus::{NetworkConstants, Parameters, TEST_NETWORK};
 use zcash_protocol::{
-    ShieldedPool, consensus::BlockHeight, local_consensus::LocalNetwork, value::Zatoshis,
+    ShieldedPool,
+    consensus::BlockHeight,
+    local_consensus::LocalNetwork,
+    memo::{Memo, MemoBytes},
+    value::Zatoshis,
 };
 
 pub const LINKED_TEX_INPUT_VALUE: u64 = 100_000;
+/// Transparent value that lets the negative-balance funding fixture create
+/// more shielded change than its one owned Ironwood spend.
+pub const NEGATIVE_FUNDING_TRANSPARENT_VALUE: u64 = 50_000;
+
+fn linked_tex_network() -> LocalNetwork {
+    let activation = BlockHeight::from_u32(100_000);
+    LocalNetwork {
+        nu6: Some(activation),
+        nu6_1: Some(activation),
+        nu6_2: Some(activation),
+        nu6_3: Some(activation),
+        ..TestBuilder::<(), ()>::DEFAULT_NETWORK
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct LinkedTexFixtureBuild {
@@ -66,17 +95,9 @@ where
 
 /// Produces an actual reserved two-step proposal and both original PCZTs.
 pub fn build_linked_tex_fixture() -> Result<LinkedTexFixtureBuild> {
-    let activation = BlockHeight::from_u32(100_000);
-    let network = LocalNetwork {
-        nu6: Some(activation),
-        nu6_1: Some(activation),
-        nu6_2: Some(activation),
-        nu6_3: Some(activation),
-        ..TestBuilder::<(), ()>::DEFAULT_NETWORK
-    };
     let mut state = TestDsl::from(
         TestBuilder::new()
-            .with_network(network)
+            .with_network(linked_tex_network())
             .with_data_store_factory(TestDbFactory::default())
             .with_block_cache(BlockCache::new())
             .with_account_from_sapling_activation(BlockHash([0; 32])),
@@ -275,6 +296,132 @@ pub fn build_linked_tex_fixture() -> Result<LinkedTexFixtureBuild> {
         ephemeral_pubkey,
         tex_address,
     })
+}
+
+/// Builds a genuine funding PCZT whose one account-owned Ironwood spend is
+/// smaller than its internal change. A synthetic transparent input supplies the
+/// difference, so the Ironwood value balance is negative while every action,
+/// commitment and dummy signature remains valid.
+pub fn build_negative_shielded_funding_pczt(seed: &[u8], expiry_height: u32) -> Result<Vec<u8>> {
+    let network = linked_tex_network();
+    let sk = orchard::keys::SpendingKey::from_zip32_seed(
+        seed,
+        network.network_type().coin_type(),
+        zip32::AccountId::ZERO,
+    )
+    .map_err(|_| anyhow::anyhow!("derive fixture Orchard key"))?;
+    let fvk = orchard::keys::FullViewingKey::from(&sk);
+    let ivk = fvk.to_ivk(orchard::keys::Scope::External);
+
+    let mut note_rng = StdRng::from_seed([0x6e; 32]);
+    let note = {
+        let version = orchard::bundle::BundleVersion::ironwood_v3();
+        let mut builder = orchard::builder::Builder::new(
+            orchard::builder::BundleType::DEFAULT,
+            version,
+            version.default_flags(),
+            orchard::Anchor::empty_tree(),
+        )
+        .expect("the pinned Ironwood bundle configuration is valid");
+        builder
+            .add_output(
+                None,
+                fvk.address_at(0u32, orchard::keys::Scope::External),
+                orchard::value::NoteValue::from_raw(LINKED_TEX_INPUT_VALUE),
+                Memo::Empty.encode().into_bytes(),
+            )
+            .context("build negative-balance funding note")?;
+        let (bundle, metadata) = builder
+            .build::<i64>(&mut note_rng)
+            .context("build negative-balance note bundle")?
+            .context("negative-balance note bundle is non-empty")?;
+        let action = &bundle.actions()[metadata.output_action_index(0).unwrap()];
+        let domain = orchard::note_encryption::IronwoodDomain::for_action(action);
+        let (note, _, _) = try_note_decryption(&domain, &ivk.prepare(), action)
+            .context("decrypt negative-balance funding note")?;
+        note
+    };
+
+    let (anchor, merkle_path) = {
+        let cmx: orchard::note::ExtractedNoteCommitment = note.commitment().into();
+        let leaf = MerkleHashOrchard::from_cmx(&cmx);
+        let mut tree =
+            ShardTree::<_, 32, 16>::new(MemoryShardStore::<MerkleHashOrchard, u32>::empty(), 100);
+        tree.append(leaf, Retention::Marked)
+            .context("append negative-balance note commitment")?;
+        tree.checkpoint(0)
+            .context("checkpoint negative-balance tree")?;
+        let path = tree
+            .witness_at_checkpoint_depth(0.into(), 0)
+            .context("read negative-balance witness")?
+            .context("negative-balance witness exists")?;
+        (path.root(leaf).into(), path.into())
+    };
+
+    let expiry = BlockHeight::from_u32(expiry_height);
+    let mut builder = Builder::new(
+        network,
+        expiry - DEFAULT_TX_EXPIRY_DELTA,
+        BuildConfig::Standard {
+            sapling_anchor: None,
+            orchard_anchor: None,
+            ironwood_anchor: Some(anchor),
+            orchard_padding: BundlePadding::DEFAULT,
+            ironwood_padding: BundlePadding::DEFAULT,
+        },
+    )
+    .with_expiry_height(expiry);
+    let secp = secp256k1::Secp256k1::signing_only();
+    let pubkey = secp256k1::PublicKey::from_secret_key(
+        &secp,
+        &secp256k1::SecretKey::from_slice(&[0x5a; 32]).context("synthetic transparent key")?,
+    );
+    builder
+        .add_transparent_p2pkh_input(
+            pubkey,
+            OutPoint::new([0x7a; 32], 0),
+            TxOut::new(
+                Zatoshis::const_from_u64(NEGATIVE_FUNDING_TRANSPARENT_VALUE),
+                TransparentAddress::from_pubkey(&pubkey).script().into(),
+            ),
+        )
+        .map_err(|error| anyhow::anyhow!("add transparent funding input: {error:?}"))?;
+    builder
+        .add_ironwood_spend::<zip317::FeeError>(fvk.clone(), note, merkle_path)
+        .map_err(|error| anyhow::anyhow!("add owned Ironwood spend: {error:?}"))?;
+    let fee = builder
+        .get_fee(&zip317::FeeRule::standard())
+        .map_err(|error| anyhow::anyhow!("negative-balance funding fee: {error:?}"))?;
+    let change = (LINKED_TEX_INPUT_VALUE + NEGATIVE_FUNDING_TRANSPARENT_VALUE)
+        .checked_sub(fee.into_u64())
+        .context("negative-balance funding fee exceeds inputs")?;
+    ensure!(
+        change > LINKED_TEX_INPUT_VALUE,
+        "change must exceed the shielded spend"
+    );
+    builder
+        .add_ironwood_output::<zip317::FeeError>(
+            Some(fvk.to_ovk(orchard::keys::Scope::Internal)),
+            fvk.address_at(0u32, orchard::keys::Scope::Internal),
+            Zatoshis::from_u64(change).context("negative-balance change value")?,
+            MemoBytes::empty(),
+        )
+        .map_err(|error| anyhow::anyhow!("add Ironwood change output: {error:?}"))?;
+
+    let mut tx_rng = StdRng::from_seed([0x6f; 32]);
+    let PcztResult { pczt_parts, .. } = builder
+        .build_for_pczt(&mut tx_rng, &zip317::FeeRule::standard())
+        .map_err(|error| anyhow::anyhow!("build negative-balance PCZT parts: {error:?}"))?;
+    let created = Creator::build_from_parts(pczt_parts).context("create negative-balance PCZT")?;
+    let pczt = IoFinalizer::new(created)
+        .finalize_io()
+        .map_err(|error| anyhow::anyhow!("finalize negative-balance PCZT IO: {error:?}"))?;
+    ensure!(
+        *pczt.ironwood().value_sum() == (change - LINKED_TEX_INPUT_VALUE, true),
+        "Ironwood value balance must be negative"
+    );
+    pczt.serialize()
+        .map_err(|error| anyhow::anyhow!("serialize negative-balance PCZT: {error:?}"))
 }
 
 #[cfg(test)]
