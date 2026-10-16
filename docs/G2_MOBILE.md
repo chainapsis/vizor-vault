@@ -8,7 +8,7 @@ The Android/iOS app provides storage-aware bootstrap, profile selection, native 
 | --- | --- |
 | `app/lib/ui/` | Flutter screen, controller, visible review, lifecycle discard and late-result rejection |
 | `app/lib/data/` | Bounded non-secret native service and immutable presentation model |
-| `crates/seal-mobile/` | Testnet-only validation, one immutable request owner, separate JSON and privileged direct-native C/JNI operations |
+| `crates/seal-mobile/` | Build-selected network validation, immutable native request ownership, separate JSON and privileged direct-native C/JNI operations |
 | `app/android/` | Kotlin bridge, disposable Keystore probe, foreground gate and screen/backup configuration |
 | `app/ios/` | Swift bridge, disposable Keychain probe, foreground gate and native snapshot cover |
 
@@ -85,13 +85,35 @@ integer wire value and blocks custody routes when the build layers disagree
 or the constant cannot be checked. This bootstrap query reserves no custody,
 requests no authentication and returns no private wallet data.
 
-Mainnet admits ordinary account-zero V6/NU6.3 signing, account pairing and
-Orchard-only address verification. The parsed account, request and native
-context must all match the selected network. Expanded multiple-recipient and
-independent-batch profiles remain testnet-only and are omitted from the
-mainnet request selector. Both platform channels reject these profiles before
-reserving custody or requesting authentication; the Rust gate also remains.
+The current shared account-zero path follows
+[CORE_TRANSACTION_CONTRACT.md](CORE_TRANSACTION_CONTRACT.md), including the
+verified V5 Orchard and V6 Orchard/Ironwood spending shapes and supported
+outputs. Multiple recipients in that single transaction do not require the
+historical multiple-recipient profile. Pairing and address verification retain
+their own scoped admission. The parsed account, request and native context
+must all match the selected network.
+
+The historical protected ordinary entry point retains its Mainnet
+V6/NU6.3 policy. Historical multiple-recipient and independent-batch entry points
+remain testnet-only; both platform channels and Rust reject them on Mainnet.
+Those legacy gates do not define the shared single-transaction capability.
 Network selection is not chain acceptance evidence.
+
+### Shared request phases
+
+The keyless shared scan has a compiled 120-second native limit. Complete
+reassembly starts the 300-second preflight/review window; stopped capture and
+hidden-camera acknowledgement precede protected review. Authentication and
+signing phases each have their own 120-second bound, and the native response
+display has a 120-second bound. `seal_spend_phase` exposes the current remaining
+time; UI activity, duplicate frames and retries do not renew it. These phase
+limits differ from the historical ordinary entry point's original session
+deadline. A measured cycle-derived scan allowance remains separate work.
+
+Response acknowledgement and concealment finish on the Vault before Vizor's
+proof generation and submission. This handoff does not attest network broadcast
+or confirmation, and Vizor's preparation/proof/checkpoint lifetime is a separate
+online-owner contract.
 
 Vault records retain the authenticated version-1, 80-byte format. Creation
 and restoration encode the selected network. Normal protected operations
