@@ -593,7 +593,24 @@ class RecoveryInstrumentation : Instrumentation() {
             } finally {
                 actualReview.fill(0)
             }
-            verifyCurrentPairedPublicSaplingDisclosure(JSONObject(request.nativeReview.toString(Charsets.UTF_8)))
+            try {
+                verifyCurrentPairedPublicSaplingDisclosure(JSONObject(request.nativeReview.toString(Charsets.UTF_8)))
+            } catch (error: Throwable) {
+                val failedStage = stage
+                try {
+                    mainNow {
+                        check(
+                            descendants(activity.window.decorView).none {
+                                it is AndroidRecoveryOverlay || it is AndroidPhraseOverlay
+                            },
+                        ) { "Refusing to capture a protected native overlay" }
+                    }
+                    sendSharedSpendFailureDiagnostic(activity, failedStage, error)
+                } catch (diagnosticError: Throwable) {
+                    error.addSuppressed(diagnosticError)
+                }
+                throw error
+            }
             contract.publishReviewReady(request, CurrentPairedSigningContract.sha256(request.nativeReview))
 
             stage = "current paired protected signing"
