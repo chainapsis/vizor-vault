@@ -15,6 +15,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         self.run_id = "2" * 64
         handoff.prepare(
             self.root, namespace=self.namespace, run_id=self.run_id, network="mainnet",
+            profile="ordinary",
             poc_commit="3" * 40, poc_tree="4" * 40,
             companion_commit="5" * 40, companion_tree="6" * 40,
         )
@@ -22,29 +23,63 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
-    def expected_review(self) -> dict:
+    def expected_review(self, profile: str = "ordinary") -> dict:
         binding = {field: str(index) * 64 for index, field in enumerate((
             "requestId", "requestDigest", "accountCommitment",
             "reviewHash", "effectHash", "shieldedSighash"), start=1)}
-        review = {
-            "schema_version": 2, "network": "mainnet",
-            "external_payment_zat": 100_000, "fee_zat": 10_000,
-            "external_debit_zat": 110_000,
-            "outputs": [
+        outputs = {
+            "ordinary": [
                 {"role": "external_payment", "amount_zat": 100_000,
                  "address": "u-recipient", "pool": "ironwood"},
                 {"role": "owned_internal", "amount_zat": 890_000,
                  "address": "u-change", "pool": "ironwood"},
             ],
+            "self": [
+                {"role": "owned_external_payment", "amount_zat": 100_000,
+                 "address": "u-self", "pool": "ironwood"},
+                {"role": "owned_internal", "amount_zat": 890_000,
+                 "address": "u-change", "pool": "ironwood"},
+            ],
+            "maximum": [
+                {"role": "external_payment", "amount_zat": 990_000,
+                 "address": "u-recipient", "pool": "ironwood"},
+            ],
+            "immediate": [
+                {"role": "owned_internal", "amount_zat": 990_000,
+                 "address": "u-migration", "pool": "ironwood"},
+            ],
+        }[profile]
+        fee = 10_000
+        external_payment = 0 if profile == "immediate" else sum(
+            item["amount_zat"] for item in outputs if item["role"] != "owned_internal")
+        external_debit = fee if profile in {"self", "immediate"} else external_payment + fee
+        review = {
+            "schema_version": 2, "network": "mainnet",
+            "external_payment_zat": external_payment, "fee_zat": fee,
+            "external_debit_zat": external_debit, "outputs": outputs,
         }
+        if profile == "immediate":
+            review["inputs"] = [{"authorization": "required", "pool": "orchard",
+                                  "value_zat": 1_000_000}]
+        payments = [{"outputIndex": index, "role": item["role"],
+                     "amountZat": item["amount_zat"], "address": item["address"],
+                     "pool": item["pool"]}
+                    for index, item in enumerate(outputs) if item["role"] != "owned_internal"]
+        owned = [{"outputIndex": index, "role": item["role"],
+                  "amountZat": item["amount_zat"], "address": item["address"],
+                  "pool": item["pool"]}
+                 for index, item in enumerate(outputs) if item["role"] == "owned_internal"]
         return {
-            "schema": "seal.current-shared-expected-review.v1", "network": "mainnet",
+            "schema": "seal.current-core-expected-review.v1", "case": profile,
+            "network": "mainnet",
             "binding": binding, "review": review,
-            "display": {"accountIndex": 0, "externalPaymentZat": 100_000,
-                        "feeZat": 10_000, "externalDebitZat": 110_000,
-                        "recipientAddress": "u-recipient", "recipientPool": "ironwood",
-                        "ownedChangeZat": 890_000, "changeAddress": "u-change",
-                        "changePool": "ironwood", "accountName": "Account 0"},
+            "display": {"accountIndex": 0, "accountName": "Account 0",
+                        "intent": "immediate_migration" if profile == "immediate" else "payment",
+                        "amountZat": owned[0]["amountZat"] if profile == "immediate"
+                        else sum(item["amountZat"] for item in payments),
+                        "externalPaymentZat": external_payment, "feeZat": fee,
+                        "externalDebitZat": external_debit, "payments": payments,
+                        "ownedOutputs": owned},
         }
 
     def make_ui_capture(self, pngs: list[bytes], phase: str = "response") -> tuple[Path, str]:
@@ -54,6 +89,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         marker = {
             "schema": "seal.current-shared-ui-runner.v1", "syntheticOnly": True,
             "namespace": self.namespace, "runId": self.run_id, "network": "mainnet",
+            "profile": "ordinary",
             "pocCommit": "3" * 40, "pocTree": "4" * 40,
             "companionCommit": "5" * 40, "companionTree": "6" * 40,
         }
@@ -65,7 +101,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
             ordered.append({"index": index, "file": file, "pngBytes": len(png),
                             "pngSha256": hashlib.sha256(png).hexdigest()})
         receipt = {
-            **{key: marker[key] for key in ("namespace", "runId", "network", "pocCommit",
+            **{key: marker[key] for key in ("namespace", "runId", "network", "profile", "pocCommit",
                                              "pocTree", "companionCommit", "companionTree")},
             "schema": "seal.current-shared-ui-capture.v1", "syntheticOnly": True,
             "phase": phase, "frameCount": len(pngs), "orderedFrames": ordered,
@@ -86,7 +122,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         (self.root / "output" / "pairing-ready.json").write_text(json.dumps({
             "schema": "seal.current-shared-pairing-ready.v1",
             "namespace": self.namespace, "runId": self.run_id,
-            "network": "mainnet", "pairingSha256": pairing_hash,
+            "network": "mainnet", "profile": "ordinary", "pairingSha256": pairing_hash,
         }))
         repository = Path(__file__).resolve().parents[3]
         request = (repository / "fixtures/native-vault/request.cbor").read_bytes()
@@ -113,7 +149,8 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         (ui_root / "runner-launch.json").write_text(json.dumps({
             "schema": "seal.current-shared-ui-runner.v1", "syntheticOnly": True,
             "namespace": self.namespace, "runId": self.run_id,
-            "network": "mainnet", "pocCommit": "3" * 40, "pocTree": "4" * 40,
+            "network": "mainnet", "profile": "ordinary",
+            "pocCommit": "3" * 40, "pocTree": "4" * 40,
             "companionCommit": "5" * 40, "companionTree": "6" * 40,
         }))
         with self.assertRaises(FileNotFoundError):
@@ -122,7 +159,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         (self.root / "output" / "pairing-ready.json").write_text(json.dumps({
             "schema": "seal.current-shared-pairing-ready.v1",
             "namespace": self.namespace, "runId": self.run_id,
-            "network": "mainnet", "pairingSha256": pairing_hash,
+            "network": "mainnet", "profile": "ordinary", "pairingSha256": pairing_hash,
         }))
         repository = Path(__file__).resolve().parents[3]
         request = (repository / "fixtures/native-vault/request.cbor").read_bytes()
@@ -144,6 +181,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         marker = {
             "schema": "seal.current-shared-ui-runner.v1", "syntheticOnly": True,
             "namespace": self.namespace, "runId": self.run_id, "network": "mainnet",
+            "profile": "ordinary",
             "pocCommit": "3" * 40, "pocTree": "4" * 40,
             "companionCommit": "5" * 40, "companionTree": "6" * 40,
         }
@@ -158,7 +196,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
             ordered.append({"index": index, "file": file, "pngBytes": len(png),
                             "pngSha256": hashlib.sha256(png).hexdigest()})
         receipt = {
-            **{key: marker[key] for key in ("namespace", "runId", "network", "pocCommit",
+            **{key: marker[key] for key in ("namespace", "runId", "network", "profile", "pocCommit",
                                              "pocTree", "companionCommit", "companionTree")},
             "schema": "seal.current-shared-ui-capture.v1", "syntheticOnly": True,
             "phase": "response", "frameCount": 2, "orderedFrames": ordered,
@@ -181,6 +219,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             handoff.prepare(
                 self.root, namespace=self.namespace, run_id=self.run_id, network="mainnet",
+                profile="ordinary",
                 poc_commit="3" * 40, poc_tree="4" * 40,
                 companion_commit="5" * 40, companion_tree="6" * 40,
             )
@@ -190,7 +229,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         (self.root / "output" / "pairing-ready.json").write_text(json.dumps({
             "schema": "seal.current-shared-pairing-ready.v1",
             "namespace": self.namespace, "runId": self.run_id,
-            "network": "mainnet", "pairingSha256": pairing_hash,
+            "network": "mainnet", "profile": "ordinary", "pairingSha256": pairing_hash,
         }))
         with self.assertRaisesRegex(ValueError, "invalid current request"):
             handoff.publish_request(
@@ -199,6 +238,67 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
                 pairing_sha256=pairing_hash,
                 expected_review=self.expected_review(),
             )
+
+    def test_expected_review_accepts_all_core_profiles_and_rejects_cross_case_data(self) -> None:
+        for profile in ("ordinary", "self", "maximum", "immediate"):
+            with self.subTest(profile=profile):
+                handoff._validate_expected_review(
+                    self.expected_review(profile), "mainnet", profile)
+        zero_change = self.expected_review("ordinary")
+        zero_change["review"]["outputs"] = zero_change["review"]["outputs"][:1]
+        zero_change["display"]["ownedOutputs"] = []
+        handoff._validate_expected_review(zero_change, "mainnet", "ordinary")
+        multiple_change = self.expected_review("ordinary")
+        first_change = multiple_change["review"]["outputs"][1]
+        first_change["amount_zat"] = 400_000
+        second_change = {**first_change, "amount_zat": 490_000, "address": "u-change-2"}
+        multiple_change["review"]["outputs"].append(second_change)
+        multiple_change["display"]["ownedOutputs"] = [
+            {"outputIndex": index, "role": item["role"],
+             "amountZat": item["amount_zat"], "address": item["address"],
+             "pool": item["pool"]}
+            for index, item in enumerate(multiple_change["review"]["outputs"])
+            if item["role"] == "owned_internal"
+        ]
+        handoff._validate_expected_review(multiple_change, "mainnet", "ordinary")
+        changed = self.expected_review("self")
+        changed["case"] = "ordinary"
+        with self.assertRaisesRegex(ValueError, "invalid expected review"):
+            handoff._validate_expected_review(changed, "mainnet", "self")
+        changed = self.expected_review("maximum")
+        del changed["display"]["ownedOutputs"]
+        with self.assertRaises(ValueError):
+            handoff._validate_expected_review(changed, "mainnet", "maximum")
+        changed = self.expected_review("ordinary")
+        changed["display"]["payments"][0]["outputIndex"] = False
+        with self.assertRaises(ValueError):
+            handoff._validate_expected_review(changed, "mainnet", "ordinary")
+
+    def test_each_core_profile_is_bound_from_launch_through_request_handoff(self) -> None:
+        repository = Path(__file__).resolve().parents[3]
+        request = (repository / "fixtures/native-vault/request.cbor").read_bytes()
+        frames = json.loads(
+            (repository / "fixtures/native-vault/request-frames.json").read_bytes())["frames"]
+        for index, profile in enumerate(("ordinary", "self", "maximum", "immediate")):
+            with self.subTest(profile=profile):
+                root = Path(self.temporary.name) / f"profile-{profile}"
+                namespace = f"{index + 7:x}" * 32
+                handoff.prepare(
+                    root, namespace=namespace, run_id=self.run_id, network="mainnet",
+                    profile=profile, poc_commit="3" * 40, poc_tree="4" * 40,
+                    companion_commit="5" * 40, companion_tree="6" * 40)
+                pairing_hash = f"{index + 7:x}" * 64
+                (root / "output/pairing-ready.json").write_text(json.dumps({
+                    "schema": "seal.current-shared-pairing-ready.v1",
+                    "namespace": namespace, "runId": self.run_id, "network": "mainnet",
+                    "profile": profile, "pairingSha256": pairing_hash,
+                }))
+                handoff.publish_request(
+                    root, request=request, frames=frames, pairing_sha256=pairing_hash,
+                    expected_review=self.expected_review(profile))
+                published = json.loads((root / "input/handoff.json").read_bytes())
+                self.assertEqual(published["profile"], profile)
+                self.assertEqual(published["expectedReview"]["case"], profile)
 
     def make_response_receipt(self) -> tuple[Path, Path, str, dict]:
         input_dir, output_dir = self.root / "input", self.root / "output"

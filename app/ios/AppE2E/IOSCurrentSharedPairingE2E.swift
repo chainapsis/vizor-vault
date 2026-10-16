@@ -81,6 +81,7 @@ enum IOSCurrentSharedPairingE2E {
   private final class Context {
     let namespace: String
     let runId: String
+    let profile: String
     let notificationPrefix: String
     private let root: URL
     private let input: URL
@@ -127,6 +128,9 @@ enum IOSCurrentSharedPairingE2E {
       self.protectedReads = protectedReads
       self.nativeCreations = nativeCreations
       runId = Self.requiredEnvironment("SEAL_CURRENT_SHARED_RUN_ID", count: 64)
+      profile = ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_PROFILE"] ?? ""
+      precondition(["ordinary", "self", "maximum", "immediate"].contains(profile),
+                   "Missing or invalid current shared-pairing profile")
       notificationPrefix = "com.chainapsis.seal.current-shared.\(namespace)."
       let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
       root = documents.appendingPathComponent("seal-current-shared", isDirectory: true)
@@ -153,7 +157,7 @@ enum IOSCurrentSharedPairingE2E {
         && launch["namespace"] as? String == namespace
         && launch["runId"] as? String == runId
         && launch["network"] as? String == IOSVaultNetwork.selected.label
-        && launch["profile"] as? String == "ordinary"
+        && launch["profile"] as? String == profile
         && Self.isGitIdentity(launch["pocCommit"])
         && Self.isGitIdentity(launch["pocTree"])
         && Self.isGitIdentity(launch["companionCommit"])
@@ -232,7 +236,7 @@ enum IOSCurrentSharedPairingE2E {
             handoff["namespace"] as? String == namespace,
             handoff["runId"] as? String == runId,
             handoff["network"] as? String == IOSVaultNetwork.selected.label,
-            handoff["profile"] as? String == "ordinary",
+            handoff["profile"] as? String == profile,
             handoff["pocCommit"] as? String == launch["pocCommit"] as? String,
             handoff["pocTree"] as? String == launch["pocTree"] as? String,
             handoff["companionCommit"] as? String == launch["companionCommit"] as? String,
@@ -247,8 +251,9 @@ enum IOSCurrentSharedPairingE2E {
             handoff["fragmentBytes"] as? Int == 200,
             handoff["intervalMs"] as? Int == 200,
             let expectedReview = handoff["expectedReview"] as? [String: Any],
-            Set(expectedReview.keys) == Set(["schema", "network", "binding", "review", "display"]),
-            expectedReview["schema"] as? String == "seal.current-shared-expected-review.v1",
+            Set(expectedReview.keys) == Set(["schema", "case", "network", "binding", "review", "display"]),
+            expectedReview["schema"] as? String == "seal.current-core-expected-review.v1",
+            expectedReview["case"] as? String == profile,
             expectedReview["network"] as? String == IOSVaultNetwork.selected.label,
             let expectedReviewData = try? JSONSerialization.data(withJSONObject: expectedReview,
                                                                   options: [.sortedKeys]),
@@ -634,7 +639,7 @@ enum IOSCurrentSharedPairingE2E {
     private func publishLocked(_ name: String, _ fields: [String: Any]) {
       var value: [String: Any] = ["schema": "seal.current-shared-\(name).v1",
         "syntheticOnly": true, "namespace": namespace, "runId": runId,
-        "network": IOSVaultNetwork.selected.label, "profile": "ordinary",
+        "network": IOSVaultNetwork.selected.label, "profile": profile,
         "pocCommit": launch["pocCommit"]!, "pocTree": launch["pocTree"]!,
         "companionCommit": launch["companionCommit"]!, "companionTree": launch["companionTree"]!]
       fields.forEach { value[$0.key] = $0.value }
@@ -644,7 +649,7 @@ enum IOSCurrentSharedPairingE2E {
     private func writeEvidenceLocked() {
       let value: [String: Any] = ["schema": "seal.ios-current-shared-pairing-e2e.v1",
         "syntheticCustodyOnly": true, "namespace": namespace, "runId": runId,
-        "network": IOSVaultNetwork.selected.label, "profile": "ordinary", "launch": launch,
+        "network": IOSVaultNetwork.selected.label, "profile": profile, "launch": launch,
         "request": request, "pairing": pairing, "review": review, "response": response,
         "events": events, "snapshots": snapshots,
         "authentication": ["events": authenticationEvents]]

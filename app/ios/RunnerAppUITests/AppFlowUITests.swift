@@ -47,6 +47,7 @@ final class AppFlowUITests: XCTestCase {
   private var nativeProducerLaunchAuthorized = false
   private var isCurrentSharedPairingTest: Bool {
     name.contains("testCurrentSharedPairingOrdinaryFlow")
+      || name.contains("testCurrentCorePairingSigningFlow")
   }
   private var isNativeProducerTest: Bool {
     name.contains("testNativeProducerSigningProfiles") || name.contains("testNativeCorpusSigningProfiles")
@@ -91,21 +92,32 @@ final class AppFlowUITests: XCTestCase {
     let cases: [NativeCorpusCase]
   }
   private struct CurrentSharedExpectedReview: Decodable {
+    struct Output: Decodable {
+      let outputIndex: Int
+      let role: String
+      let amountZat: Int64
+      let address: String
+      let pool: String
+    }
     struct Display: Decodable {
       let accountIndex: Int
+      let accountName: String
+      let intent: String
+      let amountZat: Int64
       let externalPaymentZat: Int64
       let feeZat: Int64
       let externalDebitZat: Int64
-      let recipientAddress: String
-      let recipientPool: String
-      let ownedChangeZat: Int64
-      let changeAddress: String
-      let changePool: String
-      let accountName: String
+      let payments: [Output]
+      let ownedOutputs: [Output]
     }
     let schema: String
+    let caseName: String
     let network: String
     let display: Display
+    enum CodingKeys: String, CodingKey {
+      case schema, network, display
+      case caseName = "case"
+    }
   }
   private struct CurrentSharedUIOracle {
     let expected: CurrentSharedExpectedReview
@@ -286,6 +298,7 @@ final class AppFlowUITests: XCTestCase {
       let namespace = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_NAMESPACE"])
       let runId = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_RUN_ID"])
       let network = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_NETWORK"])
+      let profile = try currentSharedProfile()
       let sources = try currentSharedSourceEnvironment()
       guard namespace.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil,
             runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
@@ -294,8 +307,9 @@ final class AppFlowUITests: XCTestCase {
       }
       app.launchArguments += ["--seal-current-shared-pairing", namespace]
       app.launchEnvironment["SEAL_CURRENT_SHARED_RUN_ID"] = runId
+      app.launchEnvironment["SEAL_CURRENT_SHARED_PROFILE"] = profile
       try prepareCurrentSharedUIBridge(namespace: namespace, runId: runId,
-                                       network: network, sources: sources)
+                                       network: network, profile: profile, sources: sources)
       try awaitNativeProducerHostVerification(runId)
     }
     if name.contains("testNetworkAdoptionFlow") {
@@ -475,7 +489,17 @@ final class AppFlowUITests: XCTestCase {
   }
 
   func testCurrentSharedPairingOrdinaryFlow() throws {
+    XCTAssertEqual(try currentSharedProfile(), "ordinary")
+    try runCurrentCorePairingRoundTrip()
+  }
+
+  func testCurrentCorePairingSigningFlow() throws {
+    try runCurrentCorePairingRoundTrip()
+  }
+
+  private func runCurrentCorePairingRoundTrip() throws {
     let namespace = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_NAMESPACE"])
+    let profile = try currentSharedProfile()
     let prefix = "com.chainapsis.seal.current-shared.\(namespace)."
     tap("Create a wallet")
     for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
@@ -500,7 +524,7 @@ final class AppFlowUITests: XCTestCase {
     tap("Scan request")
     allowCameraIfPrompted()
     authenticate("Allow", timeout: 100)
-    wait("Review send")
+    wait(profile == "immediate" ? "Review migration" : "Review send")
     verifyCurrentSharedReview(oracle.expected)
     captureCurrentShared(prefix: prefix, label: "review")
     reveal("Slide to sign")
@@ -523,13 +547,14 @@ final class AppFlowUITests: XCTestCase {
       "schema": "seal.ios-current-shared-pairing-ui.v1", "syntheticOnly": true,
       "namespace": namespace,
       "runId": app.launchEnvironment["SEAL_CURRENT_SHARED_RUN_ID"]!,
-      "profile": "ordinary", "pairingQrFrames": pairingFrames,
+      "profile": profile, "pairingQrFrames": pairingFrames,
       "responseQrFrames": responseFrames, "terminalRoute": "locked-home",
       "requestSha256": oracle.requestSha256, "handoffSha256": oracle.handoffSha256,
     ], name: "seal-ios-current-shared-pairing-ui.json")
   }
 
   private func prepareCurrentSharedUIBridge(namespace: String, runId: String, network: String,
+                                            profile: String,
                                             sources: [String: String]) throws {
     let root = currentSharedUIBridgeRoot(namespace: namespace)
     let manager = FileManager.default
@@ -551,7 +576,7 @@ final class AppFlowUITests: XCTestCase {
     }
     let marker: [String: Any] = [
       "schema": "seal.current-shared-ui-runner.v1", "syntheticOnly": true,
-      "namespace": namespace, "runId": runId, "network": network,
+      "namespace": namespace, "runId": runId, "network": network, "profile": profile,
       "pocCommit": sources["pocCommit"]!, "pocTree": sources["pocTree"]!,
       "companionCommit": sources["companionCommit"]!,
       "companionTree": sources["companionTree"]!,
@@ -587,18 +612,19 @@ final class AppFlowUITests: XCTestCase {
           let markerData = try? readCurrentSharedBounded(
             handoff: root.appendingPathComponent("runner-launch.json"), maximum: 4096),
           let marker = try? JSONSerialization.jsonObject(with: markerData) as? [String: Any],
-          Set(marker.keys) == Set(["schema", "syntheticOnly", "namespace", "runId", "network",
+          Set(marker.keys) == Set(["schema", "syntheticOnly", "namespace", "runId", "network", "profile",
                                   "pocCommit", "pocTree", "companionCommit", "companionTree"]),
           marker["schema"] as? String == "seal.current-shared-ui-runner.v1",
           marker["syntheticOnly"] as? Bool == true,
           marker["namespace"] as? String == namespace,
           marker["runId"] as? String == app.launchEnvironment["SEAL_CURRENT_SHARED_RUN_ID"],
+          marker["profile"] as? String == app.launchEnvironment["SEAL_CURRENT_SHARED_PROFILE"],
           handoff["network"] as? String == marker["network"] as? String,
           handoff["pocCommit"] as? String == marker["pocCommit"] as? String,
           handoff["pocTree"] as? String == marker["pocTree"] as? String,
           handoff["companionCommit"] as? String == marker["companionCommit"] as? String,
           handoff["companionTree"] as? String == marker["companionTree"] as? String,
-          handoff["profile"] as? String == "ordinary",
+          handoff["profile"] as? String == marker["profile"] as? String,
           handoff["urType"] as? String == "bytes",
           isCurrentSharedDigest(handoff["pairingSha256"]),
           isCurrentSharedDigest(handoff["requestSha256"]),
@@ -617,8 +643,10 @@ final class AppFlowUITests: XCTestCase {
           ready["handoffSha256"] as? String == currentSharedSha256(handoffData)
     else { throw NSError(domain: "CurrentSharedPairingUIOracle", code: 1) }
     let decoded = try JSONDecoder().decode(CurrentSharedExpectedReview.self, from: expectedData)
-    guard decoded.schema == "seal.current-shared-expected-review.v1",
-          decoded.network == handoff["network"] as? String, decoded.display.accountIndex == 0
+    guard decoded.schema == "seal.current-core-expected-review.v1",
+          decoded.caseName == marker["profile"] as? String,
+          decoded.network == handoff["network"] as? String, decoded.display.accountIndex == 0,
+          decoded.display.accountName == "Account 0"
     else { throw NSError(domain: "CurrentSharedPairingUIReview", code: 1) }
     return CurrentSharedUIOracle(expected: decoded,
       requestSha256: handoff["requestSha256"] as! String,
@@ -647,6 +675,23 @@ final class AppFlowUITests: XCTestCase {
       result[key] = value
     }
     return result
+  }
+
+  private func currentSharedProfile() throws -> String {
+    let value = ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_PROFILE"]
+    if name.contains("testCurrentSharedPairingOrdinaryFlow") {
+      guard value == nil || value == "ordinary" else {
+        throw NSError(domain: "CurrentSharedPairingProfile", code: 1)
+      }
+      return "ordinary"
+    }
+    guard name.contains("testCurrentCorePairingSigningFlow"), let value else {
+      throw NSError(domain: "CurrentSharedPairingProfile", code: 1)
+    }
+    guard ["ordinary", "self", "maximum", "immediate"].contains(value) else {
+      throw NSError(domain: "CurrentSharedPairingProfile", code: 1)
+    }
+    return value
   }
 
   private func readCurrentSharedBounded(handoff url: URL, maximum: Int) throws -> Data {
@@ -699,26 +744,79 @@ final class AppFlowUITests: XCTestCase {
 
   private func verifyCurrentSharedReview(_ expected: CurrentSharedExpectedReview) {
     let display = expected.display
-    revealCurrentSharedReview("Amount")
-    revealCurrentSharedReview(corpusZec(display.externalPaymentZat))
-    revealCurrentSharedReview("To")
-    revealCurrentSharedReview(display.recipientAddress)
-    let recipients = app.descendants(matching: .any)
-      .matching(NSPredicate(format: "label == %@", display.recipientAddress)).allElementsBoundByIndex
-      .filter { $0.isHittable && !$0.frame.isEmpty }
-    XCTAssertEqual(recipients.count, 1, "Missing exact current paired recipient address")
-    revealCurrentSharedReview("Output pool · \(display.recipientPool.capitalized)")
-    revealCurrentSharedReview("Tx fee")
-    revealCurrentSharedReview(corpusZec(display.feeZat))
+    XCTAssertEqual(expected.caseName, app.launchEnvironment["SEAL_CURRENT_SHARED_PROFILE"])
+    XCTAssertEqual(display.accountIndex, 0)
+    XCTAssertEqual(display.accountName, "Account 0")
+    if expected.caseName == "immediate" {
+      XCTAssertEqual(display.intent, "immediate_migration")
+      XCTAssertTrue(display.payments.isEmpty)
+      XCTAssertEqual(display.ownedOutputs.count, 1)
+      revealCurrentSharedReview("Amount")
+      revealCurrentSharedReview(corpusZec(display.amountZat))
+      revealCurrentSharedReview("Fees")
+      revealCurrentSharedReview(corpusZec(display.feeZat))
+    } else {
+      XCTAssertEqual(display.intent, "payment")
+      XCTAssertFalse(display.payments.isEmpty)
+      revealCurrentSharedReview("Amount")
+      revealCurrentSharedReview(corpusZec(display.amountZat))
+      if display.payments.count > 1 {
+        revealCurrentSharedReview("Tx fee")
+        revealCurrentSharedReview(corpusZec(display.feeZat))
+      }
+      for (index, payment) in display.payments.enumerated() {
+        if display.payments.count > 1 {
+          revealCurrentSharedReview("Recipient \(index + 1) of \(display.payments.count)")
+        }
+        revealCurrentSharedReview(corpusZec(payment.amountZat))
+        revealCurrentSharedReview("To")
+        if payment.role == "owned_external_payment" {
+          revealCurrentSharedReview("This address belongs to Account 0")
+        }
+        revealCurrentSharedReview(payment.address)
+        verifyCurrentSharedExactAddress(payment.address, kind: "payment")
+        revealCurrentSharedReview("Output pool · \(payment.pool.capitalized)")
+      }
+      if display.payments.count == 1 {
+        revealCurrentSharedReview("Tx fee")
+        revealCurrentSharedReview(corpusZec(display.feeZat))
+      }
+    }
     revealCurrentSharedReview("Only on Vizor Vault")
-    verifyNativeProducerInternalOutput(
-      heading: "Change", pool: display.changePool.capitalized,
-      amount: corpusZec(display.ownedChangeZat), address: display.changeAddress,
-      currentSharedReview: true)
+    if display.ownedOutputs.isEmpty {
+      revealCurrentSharedReview("No change returned")
+    } else if expected.caseName == "immediate" {
+      let output = display.ownedOutputs[0]
+      XCTAssertEqual(output.pool, "ironwood")
+      revealCurrentSharedReview("Belongs to Account 0 · verified by this phone")
+      revealCurrentSharedReview("Ironwood")
+      guard let fullAddress = revealCurrentSharedReview("Full address") else { return }
+      XCTAssertTrue(fullAddress.isHittable)
+      fullAddress.tap()
+      revealCurrentSharedReview(output.address)
+      verifyCurrentSharedExactAddress(output.address, kind: "Immediate owned Ironwood")
+      XCTAssertFalse(element("Migration complete in").exists)
+    } else {
+      for (index, output) in display.ownedOutputs.enumerated() {
+        let heading = display.ownedOutputs.count == 1
+          ? "Change" : "Change \(index + 1) of \(display.ownedOutputs.count)"
+        verifyNativeProducerInternalOutput(
+          heading: heading, pool: output.pool.capitalized,
+          amount: corpusZec(output.amountZat), address: output.address,
+          currentSharedReview: true)
+      }
+    }
     revealCurrentSharedReview("Total leaving Account 0")
     revealCurrentSharedReview(corpusZec(display.externalDebitZat))
     revealCurrentSharedReview("Signing with")
     revealCurrentSharedReview("\(display.accountName) · Zcash \(expected.network)")
+  }
+
+  private func verifyCurrentSharedExactAddress(_ address: String, kind: String) {
+    let exact = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label == %@", address)).allElementsBoundByIndex
+      .filter { $0.isHittable && !$0.frame.isEmpty }
+    XCTAssertEqual(exact.count, 1, "Missing or ambiguous exact current paired \(kind) address")
   }
 
   @discardableResult
@@ -856,6 +954,7 @@ final class AppFlowUITests: XCTestCase {
     let receipt: [String: Any] = [
       "schema": "seal.current-shared-ui-capture.v1", "syntheticOnly": true,
       "namespace": namespace, "runId": marker["runId"]!, "network": marker["network"]!,
+      "profile": marker["profile"]!,
       "pocCommit": marker["pocCommit"]!, "pocTree": marker["pocTree"]!,
       "companionCommit": marker["companionCommit"]!,
       "companionTree": marker["companionTree"]!,

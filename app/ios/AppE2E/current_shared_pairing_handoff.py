@@ -15,6 +15,7 @@ from typing import Any
 HEX32 = re.compile(r"^[0-9a-f]{32}$")
 HEX40_OR_64 = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
+CURRENT_SHARED_PROFILES = {"ordinary", "self", "maximum", "immediate"}
 
 
 def _digest(value: bytes) -> str:
@@ -90,19 +91,22 @@ def _identity(value: str) -> str:
 
 
 def prepare(root: Path, *, namespace: str, run_id: str, network: str,
+            profile: str,
             poc_commit: str, poc_tree: str, companion_commit: str,
             companion_tree: str) -> None:
     if not HEX32.fullmatch(namespace) or not HEX64.fullmatch(run_id):
         raise ValueError("invalid run identity")
     if network not in {"mainnet", "testnet"}:
         raise ValueError("invalid network")
+    if profile not in CURRENT_SHARED_PROFILES:
+        raise ValueError("invalid current shared profile")
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
     (root / "input").mkdir(mode=0o700)
     (root / "output").mkdir(mode=0o700)
     launch = {
         "schema": "seal.current-shared-launch.v1", "syntheticOnly": True,
         "namespace": namespace, "runId": run_id, "network": network,
-        "profile": "ordinary", "pocCommit": _identity(poc_commit),
+        "profile": profile, "pocCommit": _identity(poc_commit),
         "pocTree": _identity(poc_tree), "companionCommit": _identity(companion_commit),
         "companionTree": _identity(companion_tree),
     }
@@ -117,13 +121,14 @@ def publish_request(root: Path, *, request: bytes, frames: list[str],
             or pairing.get("namespace") != launch["namespace"] \
             or pairing.get("runId") != launch["runId"] \
             or pairing.get("network") != launch["network"] \
+            or pairing.get("profile") != launch["profile"] \
             or pairing.get("pairingSha256") != pairing_sha256 \
             or not HEX64.fullmatch(pairing_sha256):
         raise ValueError("pairing publication mismatch")
     if not 1 <= len(request) <= 64 * 1024 or not 1 <= len(frames) <= 128 \
             or any(not frame.startswith("ur:bytes/") for frame in frames):
         raise ValueError("invalid current request")
-    _validate_expected_review(expected_review, launch["network"])
+    _validate_expected_review(expected_review, launch["network"], launch["profile"])
     expected_review_bytes = _json(expected_review)
     frame_document = {
         "schema": "seal.current-shared-request-frames.v1", "syntheticOnly": True,
@@ -162,7 +167,7 @@ def publish_ui_oracle(app_root: Path, ui_runner_root: Path) -> None:
     handoff = json.loads(handoff_bytes)
     ready = json.loads(ready_bytes)
     if not isinstance(handoff, dict) or not isinstance(ready, dict) \
-            or set(marker) != {"schema", "syntheticOnly", "namespace", "runId", "network",
+            or set(marker) != {"schema", "syntheticOnly", "namespace", "runId", "network", "profile",
                                "pocCommit", "pocTree", "companionCommit", "companionTree"} \
             or marker.get("schema") != "seal.current-shared-ui-runner.v1" \
             or marker.get("syntheticOnly") is not True \
@@ -170,7 +175,7 @@ def publish_ui_oracle(app_root: Path, ui_runner_root: Path) -> None:
             or handoff.get("namespace") != marker.get("namespace") \
             or handoff.get("runId") != marker.get("runId") \
             or any(handoff.get(key) != marker.get(key) for key in (
-                "network", "pocCommit", "pocTree", "companionCommit", "companionTree")) \
+                "network", "profile", "pocCommit", "pocTree", "companionCommit", "companionTree")) \
             or ready != {"schema": "seal.current-shared-request-ready.v1",
                          "namespace": marker.get("namespace"), "runId": marker.get("runId"),
                          "handoffSha256": _digest(handoff_bytes)}:
@@ -192,7 +197,7 @@ def load_ui_capture(ui_runner_root: Path, phase: str) -> dict[str, Any]:
     receipt = json.loads(receipt_bytes)
     if not isinstance(receipt, dict):
         raise ValueError("invalid capture receipt")
-    source_fields = ("namespace", "runId", "network", "pocCommit", "pocTree",
+    source_fields = ("namespace", "runId", "network", "profile", "pocCommit", "pocTree",
                      "companionCommit", "companionTree")
     frames = receipt.get("orderedFrames")
     frame_count = receipt.get("frameCount")
@@ -205,6 +210,7 @@ def load_ui_capture(ui_runner_root: Path, phase: str) -> dict[str, Any]:
             or not HEX32.fullmatch(marker.get("namespace", "")) \
             or not HEX64.fullmatch(marker.get("runId", "")) \
             or marker.get("network") not in {"mainnet", "testnet"} \
+            or marker.get("profile") not in CURRENT_SHARED_PROFILES \
             or any(not HEX40_OR_64.fullmatch(marker.get(key, "")) for key in (
                 "pocCommit", "pocTree", "companionCommit", "companionTree")) \
             or set(path.name for path in phase_root.iterdir()) != expected_files \
@@ -213,7 +219,7 @@ def load_ui_capture(ui_runner_root: Path, phase: str) -> dict[str, Any]:
             or ready.get("schema") != "seal.current-shared-ui-capture-ready.v1" \
             or ready.get("syntheticOnly") is not True \
             or ready.get("captureSha256") != _digest(receipt_bytes) \
-            or set(receipt) != {"schema", "syntheticOnly", "namespace", "runId", "network",
+            or set(receipt) != {"schema", "syntheticOnly", "namespace", "runId", "network", "profile",
                                 "pocCommit", "pocTree", "companionCommit", "companionTree",
                                 "phase", "frameCount", "orderedFrames"} \
             or receipt.get("schema") != "seal.current-shared-ui-capture.v1" \
@@ -346,9 +352,10 @@ def publish_response_consumed(root: Path, *, native_receipt_path: Path,
     _exclusive(targets[1], _json(value))
 
 
-def _validate_expected_review(value: dict[str, Any], network: str) -> None:
-    if set(value) != {"schema", "network", "binding", "review", "display"} \
-            or value.get("schema") != "seal.current-shared-expected-review.v1" \
+def _validate_expected_review(value: dict[str, Any], network: str, profile: str) -> None:
+    if set(value) != {"schema", "case", "network", "binding", "review", "display"} \
+            or value.get("schema") != "seal.current-core-expected-review.v1" \
+            or value.get("case") != profile or profile not in CURRENT_SHARED_PROFILES \
             or value.get("network") != network:
         raise ValueError("invalid expected review")
     binding = value.get("binding")
@@ -356,43 +363,86 @@ def _validate_expected_review(value: dict[str, Any], network: str) -> None:
     display = value.get("display")
     binding_fields = {"requestId", "requestDigest", "accountCommitment",
                       "reviewHash", "effectHash", "shieldedSighash"}
-    display_fields = {"accountIndex", "externalPaymentZat", "feeZat", "externalDebitZat",
-                      "recipientAddress", "recipientPool", "ownedChangeZat", "changeAddress",
-                      "changePool", "accountName"}
+    display_fields = {"accountIndex", "accountName", "intent", "amountZat",
+                      "externalPaymentZat", "feeZat", "externalDebitZat",
+                      "payments", "ownedOutputs"}
     if not isinstance(binding, dict) or set(binding) != binding_fields \
             or any(not isinstance(item, str) or not HEX64.fullmatch(item)
                    for item in binding.values()) \
-            or not isinstance(review, dict) or review.get("schema_version") != 2 \
+            or not isinstance(review, dict) or type(review.get("schema_version")) is not int \
+            or review.get("schema_version") != 2 \
             or review.get("network") != network \
             or not isinstance(display, dict) or set(display) != display_fields \
-            or display.get("accountIndex") != 0 \
+            or type(display.get("accountIndex")) is not int or display.get("accountIndex") != 0 \
             or any(type(display.get(field)) is not int or display[field] < 0
-                   for field in ("externalPaymentZat", "feeZat", "externalDebitZat",
-                                 "ownedChangeZat")) \
-            or any(not isinstance(display.get(field), str) or not display[field]
-                   for field in ("recipientAddress", "recipientPool", "changeAddress",
-                                 "changePool", "accountName")) \
+                   for field in ("amountZat", "externalPaymentZat", "feeZat",
+                                 "externalDebitZat")) \
             or display.get("accountName") != "Account 0" \
-            or display.get("externalPaymentZat", 0) <= 0 \
-            or display.get("ownedChangeZat", 0) <= 0 \
-            or display.get("externalDebitZat") != (
-                display.get("externalPaymentZat", 0) + display.get("feeZat", 0)):
+            or display.get("intent") not in {"payment", "immediate_migration"}:
         raise ValueError("invalid expected review")
     outputs = review.get("outputs")
     if not isinstance(outputs, list):
         raise ValueError("invalid expected review")
-    payments = [item for item in outputs if isinstance(item, dict)
-                and item.get("role") != "owned_internal"]
-    changes = [item for item in outputs if isinstance(item, dict)
-               and item.get("role") == "owned_internal"]
-    if len(payments) != 1 or len(changes) != 1 \
+    display_outputs = [display.get("payments"), display.get("ownedOutputs")]
+    output_fields = {"outputIndex", "role", "amountZat", "address", "pool"}
+    if any(not isinstance(items, list) for items in display_outputs) \
+            or any(not isinstance(item, dict) or set(item) != output_fields
+                   or type(item.get("outputIndex")) is not int or item["outputIndex"] < 0
+                   or type(item.get("amountZat")) is not int or item["amountZat"] < 0
+                   or any(not isinstance(item.get(field), str) or not item[field]
+                          for field in ("role", "address", "pool"))
+                   for items in display_outputs for item in items):
+        raise ValueError("invalid expected review")
+    def displayed(index: int, item: dict[str, Any]) -> dict[str, Any]:
+        return {"outputIndex": index, "role": item.get("role"),
+                "amountZat": item.get("amount_zat"), "address": item.get("address"),
+                "pool": item.get("pool")}
+    if any(not isinstance(item, dict) or type(item.get("amount_zat")) is not int
+           or item["amount_zat"] < 0 or not isinstance(item.get("role"), str)
+           or not isinstance(item.get("address"), str) or not item["address"]
+           or not isinstance(item.get("pool"), str) or not item["pool"]
+           for item in outputs):
+        raise ValueError("invalid expected review")
+    payments = [displayed(index, item) for index, item in enumerate(outputs)
+                if item["role"] != "owned_internal"]
+    owned = [displayed(index, item) for index, item in enumerate(outputs)
+             if item["role"] == "owned_internal"]
+    if display.get("payments") != payments or display.get("ownedOutputs") != owned \
             or review.get("external_payment_zat") != display["externalPaymentZat"] \
             or review.get("fee_zat") != display["feeZat"] \
-            or review.get("external_debit_zat") != display["externalDebitZat"] \
-            or payments[0].get("amount_zat") != display["externalPaymentZat"] \
-            or payments[0].get("address") != display["recipientAddress"] \
-            or payments[0].get("pool") != display["recipientPool"] \
-            or changes[0].get("amount_zat") != display["ownedChangeZat"] \
-            or changes[0].get("address") != display["changeAddress"] \
-            or changes[0].get("pool") != display["changePool"]:
+            or review.get("external_debit_zat") != display["externalDebitZat"]:
         raise ValueError("expected display does not match native review")
+    payment_total = sum(item["amountZat"] for item in payments)
+    owned_total = sum(item["amountZat"] for item in owned)
+    non_owned_total = sum(item["amountZat"] for item in payments
+                          if item["role"] != "owned_external_payment")
+    fee = display["feeZat"]
+    debit = display["externalDebitZat"]
+    if profile == "ordinary":
+        valid = (display["intent"] == "payment" and non_owned_total > 0
+                 and display["amountZat"] == payment_total
+                 and display["externalPaymentZat"] == non_owned_total
+                 and debit == display["externalPaymentZat"] + fee)
+    elif profile == "self":
+        valid = (display["intent"] == "payment" and non_owned_total == 0
+                 and any(item["role"] == "owned_external_payment" for item in payments)
+                 and display["amountZat"] == payment_total
+                 and display["externalPaymentZat"] == payment_total and debit == fee)
+    elif profile == "maximum":
+        valid = (display["intent"] == "payment" and non_owned_total > 0
+                 and owned_total == 0 and display["amountZat"] == payment_total
+                 and display["externalPaymentZat"] == non_owned_total
+                 and debit == display["externalPaymentZat"] + fee)
+    else:
+        inputs = review.get("inputs")
+        required = [item for item in inputs or [] if isinstance(item, dict)
+                    and item.get("authorization") == "required"]
+        valid = (display["intent"] == "immediate_migration" and payments == []
+                 and len(owned) == 1 and owned[0]["pool"] == "ironwood"
+                 and display["amountZat"] == owned[0]["amountZat"]
+                 and display["externalPaymentZat"] == 0 and debit == fee
+                 and bool(required) and all(item.get("pool") == "orchard"
+                                            and type(item.get("value_zat")) is int
+                                            and item["value_zat"] > 0 for item in required))
+    if not valid:
+        raise ValueError("expected review does not match selected profile")
