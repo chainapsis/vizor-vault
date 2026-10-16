@@ -18,11 +18,13 @@ void seal_mobile_free(SealMobileBuffer buffer);
 
 /* Fixed build-selected protocol network: mainnet = 1, testnet = 2. */
 uint32_t seal_signer_network(void);
-
 /* Direct native custody only. These values never cross a Flutter channel. */
 typedef struct SealNativeToken {
   uint8_t bytes[32];
 } SealNativeToken;
+/* Exact native route after keyless preflight: 0 unknown, 1 shared spend, 2 linked TEX.
+ * The token is an owned handle/lease, never inferred by byte size. */
+uint32_t seal_request_profile(SealNativeToken token);
 
 typedef struct SealNativeBinding {
   SealNativeToken handle;
@@ -66,6 +68,10 @@ SealNativeLeaseResult seal_native_begin(SealNativeBinding binding);
 SealNativeLeaseResult seal_native_begin_independent_batch(
     SealNativeBatchBinding binding);
 SealNativeLeaseResult seal_native_begin_linked_tex(SealNativeLinkedTexBinding binding);
+/* Complete keyless TEX capture must be stopped and acknowledged first.
+ * Native callers enforce fresh protected retrieval; returns only review JSON. */
+SealNativeFinishResult seal_vault_linked_tex_review(
+    SealNativeToken handle, const uint8_t *payload, size_t len);
 uint32_t seal_native_status(SealNativeToken lease);
 /* Exact originating request handle, never an authentication lease. */
 uint32_t seal_native_cancel_handle(SealNativeToken handle);

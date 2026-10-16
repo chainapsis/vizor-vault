@@ -203,6 +203,54 @@ impl SealNativeLeaseResult {
     }
 }
 
+pub(super) fn is_linked_tex_token(state: &SessionState, token: &[u8; HANDLE_BYTES]) -> bool {
+    match state {
+        SessionState::Reviewing(value) => {
+            value.handle == *token && matches!(value.request, PendingRequest::LinkedTex(_))
+        }
+        SessionState::Authorizing(value) => {
+            value.authority.profile == SigningProfile::LinkedTexV1
+                && (value.handle == *token || value.operation.matches_lease(token))
+        }
+        SessionState::Signing(value) => {
+            value.authority.profile == SigningProfile::LinkedTexV1
+                && (value.handle == *token || *value.lease == *token)
+        }
+        SessionState::Responded(value) => {
+            value.authority.profile == SigningProfile::LinkedTexV1
+                && (value.handle == *token || *value.lease == *token)
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn linked_tex_phase_snapshot(
+    state: &SessionState,
+    token: &[u8; HANDLE_BYTES],
+    now: Instant,
+) -> Option<(u32, u32)> {
+    if !is_linked_tex_token(state, token) {
+        return None;
+    }
+    let (phase, opened_at, matches) = match state {
+        SessionState::Reviewing(value) => (5, value.opened_at, value.handle == *token),
+        SessionState::Authorizing(value) => {
+            (6, value.opened_at, value.operation.matches_lease(token))
+        }
+        SessionState::Signing(value) => (7, value.opened_at, *value.lease == *token),
+        SessionState::Responded(value) => (8, value.opened_at, *value.lease == *token),
+        _ => return None,
+    };
+    if !matches {
+        return None;
+    }
+    let remaining = SESSION_TIMEOUT.saturating_sub(now.saturating_duration_since(opened_at));
+    Some((
+        phase,
+        u32::try_from(remaining.as_millis()).unwrap_or(u32::MAX),
+    ))
+}
+
 impl SealNativeFinishResult {
     pub(super) fn failure(status: SealNativeStatus) -> Self {
         Self {

@@ -7,8 +7,6 @@ use seal_test_host::native_producer_spend_fixture::{
     NativeProducerProfile, public_vault_material, verify_response,
 };
 
-static TEST_OWNER: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 struct CompletedFlow {
     lease: SealNativeToken,
     response: Vec<u8>,
@@ -109,7 +107,7 @@ fn run_flow(profile: NativeProducerProfile) -> CompletedFlow {
 
 #[test]
 fn actual_native_vault_producer_requests_complete_protected_signing_and_cleanup() {
-    let _test_owner = TEST_OWNER.lock().unwrap();
+    let _global = crate::global_c_abi_test_guard();
     if SIGNER_NETWORK != NetworkId::Testnet {
         reset_owner();
         for profile in NativeProducerProfile::ALL {
@@ -153,7 +151,7 @@ fn actual_native_vault_producer_requests_complete_protected_signing_and_cleanup(
 
 #[test]
 fn actual_native_flow_rejects_binding_payload_and_response_substitution() {
-    let _test_owner = TEST_OWNER.lock().unwrap();
+    let _global = crate::global_c_abi_test_guard();
     if SIGNER_NETWORK != NetworkId::Testnet {
         return;
     }
@@ -409,7 +407,7 @@ fn run_corpus_flow(case: NativeCorpusCase) {
 
 #[test]
 fn immutable_native_corpus_completes_the_mobile_one_use_signing_boundary() {
-    let _test_owner = TEST_OWNER.lock().unwrap();
+    let _global = crate::global_c_abi_test_guard();
     let cases = current_corpus_cases().collect::<Vec<_>>();
     assert_eq!(
         cases.len(),
@@ -426,7 +424,7 @@ fn immutable_native_corpus_completes_the_mobile_one_use_signing_boundary() {
 
 #[test]
 fn opposite_network_corpus_never_reaches_protected_review() {
-    let _test_owner = TEST_OWNER.lock().unwrap();
+    let _global = crate::global_c_abi_test_guard();
     for case in NativeCorpusCase::ALL
         .into_iter()
         .filter(|case| case.network() != SIGNER_NETWORK)

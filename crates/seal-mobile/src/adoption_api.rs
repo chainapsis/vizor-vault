@@ -312,6 +312,7 @@ mod tests {
 
     #[test]
     fn testnet_build_never_reserves_an_adoption_owner() {
+        let _global = crate::global_c_abi_test_guard();
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         assert_eq!(
@@ -469,6 +470,7 @@ mod tests {
 
     #[test]
     fn abi_rejects_invalid_regions_and_zeroes_output() {
+        let _global = crate::global_c_abi_test_guard();
         let mut output = [0xa5u8; PAYLOAD_BYTES];
         let payload = record(NetworkId::Testnet);
         let stale = SealNativeToken { bytes: [9; 32] };

@@ -282,6 +282,81 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_spendPhase<'local>(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_spendRequestProfile<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    token: JByteArray<'local>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        native_token(&env, &token)
+            .map(|token| seal_request_profile(token))
+            .unwrap_or(0) as jint
+    }))
+    .unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultLinkedTexReview<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    handle: JByteArray<'local>,
+    payload: JByteBuffer<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(handle) = native_token(&env, &handle) else {
+            return ptr::null_mut();
+        };
+        let result = match direct_payload(&env, &payload) {
+            // SAFETY: The exact borrowed 80-byte direct buffer stays live.
+            Ok(payload) => unsafe {
+                seal_vault_linked_tex_review(handle, payload.as_ptr(), payload.len())
+            },
+            Err(status) => SealNativeFinishResult::failure(status),
+        };
+        let accepted = result.status == SealNativeStatus::Ok;
+        let packet = buffer_packet(&env, result);
+        if packet.is_null() && accepted {
+            let _ = seal_native_cancel_handle(handle);
+        }
+        packet
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultLinkedTexFinish<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    lease: JByteArray<'local>,
+    payload: JByteBuffer<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(lease) = native_token(&env, &lease) else {
+            return ptr::null_mut();
+        };
+        if seal_request_profile(lease) != 2 {
+            return native_packet(&env, SealNativeStatus::InvalidLease, &[])
+                .unwrap_or(ptr::null_mut());
+        }
+        let result = match direct_payload(&env, &payload) {
+            // SAFETY: Native custody owns and clears the borrowed record.
+            Ok(payload) => unsafe { seal_native_finish(lease, payload.as_ptr(), payload.len()) },
+            Err(status) => {
+                let _ = seal_native_abort(lease, 3);
+                SealNativeFinishResult::failure(status)
+            }
+        };
+        let accepted = result.status == SealNativeStatus::Ok;
+        let packet = buffer_packet(&env, result);
+        if packet.is_null() && accepted {
+            let _ = seal_native_abort(lease, 3);
+        }
+        packet
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultSpendReview<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,

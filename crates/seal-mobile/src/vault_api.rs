@@ -890,6 +890,7 @@ mod tests {
 
     #[test]
     fn selected_network_record_exports_and_opens_its_own_review_context() {
+        let _global = crate::global_c_abi_test_guard();
         let payload = network_payload(SIGNER_NETWORK);
         let stored = payload.to_vec();
         let historical = selected_material(payload.as_slice())
@@ -928,6 +929,7 @@ mod tests {
 
     #[test]
     fn foreign_network_record_is_rejected_by_export_review_and_typing_abi() {
+        let _global = crate::global_c_abi_test_guard();
         let payload = network_payload(foreign_network());
         let stored = *payload;
         assert_eq!(
@@ -1063,6 +1065,7 @@ mod tests {
 
     #[test]
     fn linked_tex_reveal_and_render_preserve_the_ordinary_record_and_frozen_extension() {
+        let _global = crate::global_c_abi_test_guard();
         let payload = review_payload();
         let original = *payload;
         let result =
@@ -1129,6 +1132,7 @@ mod tests {
 
     #[test]
     fn protected_review_scan_derives_the_local_account_and_only_reaches_review() {
+        let _global = crate::global_c_abi_test_guard();
         let now = Instant::now();
         let payload = review_payload();
         let mut owner = SessionOwner::default();
@@ -1213,6 +1217,7 @@ mod tests {
 
     #[test]
     fn protected_multiple_recipient_scan_retains_its_explicit_profile() {
+        let _global = crate::global_c_abi_test_guard();
         let now = Instant::now();
         let payload = review_payload();
         let mut owner = SessionOwner::default();
@@ -1318,6 +1323,7 @@ mod tests {
 
     #[test]
     fn protected_scan_keeps_its_original_deadline_through_frames_and_duplicates() {
+        let _global = crate::global_c_abi_test_guard();
         let now = Instant::now();
         let payload = review_payload();
         let mut owner = SessionOwner::default();
@@ -1362,6 +1368,7 @@ mod tests {
 
     #[test]
     fn scan_abi_is_handle_only_and_rejects_invalid_regions_with_zero_output() {
+        let _global = crate::global_c_abi_test_guard();
         assert_eq!(std::mem::size_of::<SealVaultScanResult>(), 36);
         for length in [0, 32, 64, 79, 80, 81, usize::MAX] {
             // SAFETY: Null regions are rejected before any dereference.

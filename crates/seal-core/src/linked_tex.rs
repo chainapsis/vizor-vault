@@ -51,6 +51,74 @@ pub struct LinkedTexReview {
     pub recipient_p2pkh_hash: [u8; 20],
 }
 
+/// Structurally bounded untrusted pair, never an ownership or signing grant.
+pub struct PreflightedLinkedTexRequest {
+    policy: Policy,
+    request: LinkedTexRequest,
+}
+
+impl PreflightedLinkedTexRequest {
+    pub fn validate(
+        self,
+        extension: &TexAccountExtension,
+        account: &AccountContext,
+    ) -> Result<ValidatedLinkedTexRequest, LinkedTexError> {
+        validate_linked_tex_request(self.policy, &self.request, extension, account)
+    }
+}
+
+/// Rejects unsupported public shape and resource use before any key access.
+/// Ownership, change and signatures are validated only after protected access.
+pub fn preflight_linked_tex_request(
+    policy: Policy,
+    request: LinkedTexRequest,
+) -> Result<PreflightedLinkedTexRequest, LinkedTexError> {
+    validate_profile(policy)?;
+    if request.network != policy.network {
+        return Err(OrdinaryError::NetworkMismatch.into());
+    }
+    let canonical = LinkedTexRequest::new(
+        request.request_id,
+        request.network,
+        request.account_commitment,
+        request.tex_context_commitment,
+        request.expiry_height,
+        request.original_tex_address.clone(),
+        request.recipient_p2pkh_hash,
+        request.funding.clone(),
+        request.payment.clone(),
+    )
+    .map_err(|error| LinkedTexError::Protocol(error.to_string()))?;
+    if canonical != request {
+        return Err(LinkedTexError::Protocol("non-canonical request".into()));
+    }
+    let address = Address::Tex(request.recipient_p2pkh_hash)
+        .to_zcash_address(&network_params(policy.network))
+        .encode();
+    if address != request.original_tex_address {
+        return Err(LinkedTexError::BindingMismatch("TEX recipient address"));
+    }
+    let funding = parse(policy, request.funding.pczt())?;
+    let payment = parse(policy, request.payment.pczt())?;
+    if funding.ironwood().actions().is_empty()
+        || funding.ironwood().actions().len() > policy.max_actions
+        || funding.has_data_in_pool(PoolType::SAPLING)
+        || funding.has_data_in_pool(PoolType::ORCHARD)
+        || !funding.transparent().inputs().is_empty()
+        || funding.transparent().outputs().len() != 1
+        || payment.has_data_in_pool(PoolType::SAPLING)
+        || payment.has_data_in_pool(PoolType::ORCHARD)
+        || payment.has_data_in_pool(PoolType::IRONWOOD)
+        || payment.transparent().inputs().len() != 1
+        || payment.transparent().outputs().len() != 1
+        || *funding.global().expiry_height() != request.expiry_height
+        || *payment.global().expiry_height() != request.expiry_height
+    {
+        return Err(LinkedTexError::Topology("keyless pair shape"));
+    }
+    Ok(PreflightedLinkedTexRequest { policy, request })
+}
+
 pub struct ValidatedLinkedTexRequest {
     request: LinkedTexRequest,
     extension: TexAccountExtension,

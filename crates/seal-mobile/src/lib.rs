@@ -8,6 +8,7 @@ compile_error!("seal-mobile requires either the mainnet or testnet feature");
 mod address_api;
 mod adoption_api;
 mod display;
+mod linked_tex_api;
 mod native_api;
 mod phrase_api;
 mod spend_api;
@@ -24,6 +25,7 @@ pub use adoption_api::{
     SealAdoptionBeginResult, seal_vault_adopt_network, seal_vault_adoption_begin,
     seal_vault_adoption_verify,
 };
+pub use linked_tex_api::{seal_request_profile, seal_vault_linked_tex_review};
 pub use native_api::{
     SealNativeBatchBinding, SealNativeBinding, SealNativeDisplayResult, SealNativeFinishResult,
     SealNativeLeaseResult, SealNativeLinkedTexBinding, SealNativeStatus, SealNativeToken,
@@ -88,6 +90,14 @@ pub extern "C" fn seal_signer_network() -> u32 {
 }
 
 static OWNER: OnceLock<Mutex<SessionOwner>> = OnceLock::new();
+
+#[cfg(test)]
+pub(crate) fn global_c_abi_test_guard() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
@@ -1084,6 +1094,38 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginLinkedTexOperation<'local>(
+        env: JNIEnv<'local>,
+        _object: JObject<'local>,
+        binding: JByteArray<'local>,
+    ) -> jbyteArray {
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let bytes = fixed_bytes::<96>(&env, &binding)?;
+            let chunk = |offset| {
+                bytes[offset..offset + 32]
+                    .try_into()
+                    .map_err(|_| SealNativeStatus::InvalidInput)
+            };
+            Ok::<_, SealNativeStatus>(seal_native_begin_linked_tex(SealNativeLinkedTexBinding {
+                handle: SealNativeToken { bytes: chunk(0)? },
+                linked_digest: chunk(32)?,
+                review_hash: chunk(64)?,
+            }))
+        }));
+        let result = match result {
+            Ok(Ok(result)) => result,
+            Ok(Err(status)) => SealNativeLeaseResult::failure(status),
+            Err(_) => SealNativeLeaseResult::failure(SealNativeStatus::Internal),
+        };
+        native_packet(&env, result.status, &result.lease.bytes).unwrap_or_else(|_| {
+            if result.status == SealNativeStatus::Ok {
+                let _ = seal_native_abort(result.lease, 3);
+            }
+            ptr::null_mut()
+        })
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_nativeOperationStatus<'local>(
         env: JNIEnv<'local>,
         _object: JObject<'local>,
@@ -2054,8 +2096,7 @@ mod tests {
 
     #[test]
     fn c_abi_returns_owned_bounded_json_and_free_accepts_it() {
-        static ABI_TEST: Mutex<()> = Mutex::new(());
-        let _guard = ABI_TEST.lock().unwrap();
+        let _global = crate::global_c_abi_test_guard();
         let reset = br#"{"op":"reset"}"#;
         // SAFETY: Test inputs remain readable for the duration of each call,
         // and every returned allocation is copied then freed exactly once.
