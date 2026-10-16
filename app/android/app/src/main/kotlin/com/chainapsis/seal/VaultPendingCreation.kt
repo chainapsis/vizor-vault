@@ -12,6 +12,9 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.READ
 import java.nio.file.StandardOpenOption.WRITE
+import java.nio.file.attribute.PosixFilePermission.OWNER_READ
+import java.nio.file.attribute.PosixFilePermission.OWNER_WRITE
+import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.security.SecureRandom
 
@@ -135,6 +138,7 @@ internal object VaultPendingCreationCodec {
 
 internal interface VaultPendingCreations {
     fun read(): VaultPendingCreation?
+    fun reconcileOrphanedPrepareTemporaries() = Unit
     fun prepare(profile: AndroidVaultProfile, network: VaultNetwork): VaultPendingCreation
     fun authorize(prepared: VaultPendingCreation, record: ByteArray, expectation: ByteArray): VaultPendingCreation
     fun deleteExact(value: VaultPendingCreation)
@@ -170,9 +174,42 @@ internal class FileVaultPendingCreations(
     private val syncDirectory: (Path) -> Unit = ::syncVaultDirectory,
     private val validateOwnedFile: (Path, Long) -> Unit = ::validatePendingCreationFile,
     private val validateOwnedIncompleteFile: (Path, Long) -> Unit = ::validateIncompletePendingCreationFile,
-    private val restrictTemporary: (Path) -> Unit = ::restrictAndroidVaultTemporary,
+    private val inspectOwnedIncompleteFile: (Path, Int) -> VaultTemporaryInspection = ::inspectIncompleteAndroidVaultTemporary,
+    private val requireCurrentTemporary: (Path, VaultTemporaryInspection) -> Unit = ::requireCurrentAndroidVaultTemporary,
 ) : VaultPendingCreations {
     private val path = directory.resolve("vault.creation.pending")
+
+    override fun reconcileOrphanedPrepareTemporaries() {
+        val inspections = mutableListOf<Pair<Path, VaultTemporaryInspection>>()
+        try {
+            if (read() != null) return
+            val entries = boundedDirectoryEntries()
+            val creationEntries = entries.filter { it.fileName.toString().startsWith(CREATION_PREFIX) }
+            if (creationEntries.size > MAX_PREPARE_TEMPORARIES ||
+                creationEntries.any { !isPrepareTemporaryName(it.fileName.toString()) }) {
+                throw VaultFailure(VaultFailureCode.STORAGE)
+            }
+            creationEntries.sortedBy { it.fileName.toString() }.forEach { candidate ->
+                inspections += candidate to inspectOwnedIncompleteFile(candidate, VaultPendingCreationCodec.BYTES)
+            }
+            // The fixed journal is the durable ownership record. Its appearance
+            // changes the recovery protocol, so recheck it after classification
+            // and before mutating any candidate.
+            if (read() != null) throw VaultFailure(VaultFailureCode.STORAGE)
+            inspections.forEach { (candidate, inspection) ->
+                val current = inspectOwnedIncompleteFile(candidate, VaultPendingCreationCodec.BYTES)
+                try {
+                    if (current.identity != inspection.identity) throw VaultFailure(VaultFailureCode.STORAGE)
+                    requireCurrentTemporary(candidate, current)
+                    Files.delete(candidate)
+                    if (Files.exists(candidate, NOFOLLOW_LINKS)) throw VaultFailure(VaultFailureCode.STORAGE)
+                } finally { current.bytes.fill(0) }
+            }
+            if (inspections.isNotEmpty()) syncDirectory(directory)
+        } catch (failure: VaultFailure) { throw failure }
+        catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
+        finally { inspections.forEach { (_, inspection) -> inspection.bytes.fill(0) } }
+    }
 
     override fun read(): VaultPendingCreation? = try {
         if (!Files.exists(path, NOFOLLOW_LINKS)) null
@@ -247,8 +284,7 @@ internal class FileVaultPendingCreations(
 
     private fun writeNew(target: Path, bytes: ByteArray) {
         try {
-            FileChannel.open(target, WRITE, CREATE_NEW, NOFOLLOW_LINKS).use { channel ->
-                restrictTemporary(target)
+            withNewPrivatePendingCreationFile(target) { channel ->
                 val source = ByteBuffer.wrap(bytes)
                 while (source.hasRemaining()) channel.write(source)
                 channel.force(true)
@@ -270,6 +306,51 @@ internal class FileVaultPendingCreations(
 
     private fun same(left: VaultPendingCreation?, right: VaultPendingCreation): Boolean =
         left != null && left.sameValue(right)
+
+    private fun boundedDirectoryEntries(): List<Path> {
+        if (!Files.exists(directory, NOFOLLOW_LINKS)) return emptyList()
+        val entries = mutableListOf<Path>()
+        Files.newDirectoryStream(directory).use { stream ->
+            for (entry in stream) {
+                if (entries.size == MAX_DIRECTORY_ENTRIES) throw VaultFailure(VaultFailureCode.STORAGE)
+                entries.add(entry)
+            }
+        }
+        return entries
+    }
+
+    companion object {
+        private const val MAX_DIRECTORY_ENTRIES = 256
+        private const val MAX_PREPARE_TEMPORARIES = 64
+        private const val CREATION_PREFIX = ".creation-"
+        private const val PREPARE_SUFFIX = ".prepare.tmp"
+
+        fun hasReconciliationWork(directory: Path): Boolean {
+            val fixed = directory.resolve("vault.creation.pending")
+            if (Files.exists(fixed, NOFOLLOW_LINKS)) return true
+            if (!Files.exists(directory, NOFOLLOW_LINKS)) return false
+            return try {
+                Files.newDirectoryStream(directory).use { stream ->
+                    stream.any { it.fileName.toString().startsWith(CREATION_PREFIX) }
+                }
+            } catch (_: Exception) {
+                // Let construction under the storage owner classify the path.
+                true
+            }
+        }
+
+        internal fun isPrepareTemporaryName(name: String): Boolean {
+            if (!name.startsWith(CREATION_PREFIX) || !name.endsWith(PREPARE_SUFFIX)) return false
+            val id = name.substring(CREATION_PREFIX.length, name.length - PREPARE_SUFFIX.length)
+            return id.length == VaultPendingCreation.TRANSACTION_ID_BYTES * 2 &&
+                id.all { it in '0'..'9' || it in 'a'..'f' }
+        }
+    }
+}
+
+internal inline fun <T> withNewPrivatePendingCreationFile(target: Path, body: (FileChannel) -> T): T {
+    val permissions = PosixFilePermissions.asFileAttribute(setOf(OWNER_READ, OWNER_WRITE))
+    return FileChannel.open(target, setOf(WRITE, CREATE_NEW, NOFOLLOW_LINKS), permissions).use(body)
 }
 
 private fun randomTransactionId(): ByteArray = ByteArray(VaultPendingCreation.TRANSACTION_ID_BYTES).also {

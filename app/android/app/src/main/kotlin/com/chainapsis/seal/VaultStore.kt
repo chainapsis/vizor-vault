@@ -610,6 +610,7 @@ internal class AndroidVaultStore(
         val use = storageOwner.acquireUse()
         try {
             synchronized(CREATION_LOCK) {
+                pendingCreations.reconcileOrphanedPrepareTemporaries()
                 if (expectations.read() != null || keys.contains() || blobs.contains() || pendingCreations.read() != null) {
                     throw VaultFailure(VaultFailureCode.ALREADY_EXISTS)
                 }
@@ -967,7 +968,7 @@ internal class AndroidVaultStore(
 
         fun reconcileCreationForApp(context: Context) {
             val directory = context.applicationContext.noBackupFilesDir.toPath().resolve("vault-v1")
-            if (!Files.exists(directory.resolve("vault.creation.pending"), NOFOLLOW_LINKS)) return
+            if (!FileVaultPendingCreations.hasReconciliationWork(directory)) return
             val owner = try { AndroidVaultStorageGate.process.reserveOwner() }
             catch (_: Exception) { return }
             try {
@@ -1001,6 +1002,7 @@ internal class AndroidVaultStore(
             val pending = FileVaultPendingCreations(directory)
             owner.acquireUse().use {
                 synchronized(CREATION_LOCK) {
+                    pending.reconcileOrphanedPrepareTemporaries()
                     reconcilePendingCreation(keys, blobs, expectations, pending, network)
                 }
             }

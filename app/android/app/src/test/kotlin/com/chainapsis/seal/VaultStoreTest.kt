@@ -64,6 +64,32 @@ private fun requireCurrentJvmVaultTemporary(path: Path, inspection: VaultTempora
     if (inspection.identity != VaultTemporaryIdentity(device, inode)) throw VaultFailure(VaultFailureCode.STORAGE)
 }
 
+private fun jvmPendingCreations(
+    directory: Path,
+    sync: (Path) -> Unit = {},
+    inspect: (Path, Int) -> VaultTemporaryInspection = ::inspectIncompleteJvmVaultTemporary,
+    requireCurrent: (Path, VaultTemporaryInspection) -> Unit = ::requireCurrentJvmVaultTemporary,
+) = FileVaultPendingCreations(
+    directory,
+    { source, target -> Files.createLink(target, source); Files.delete(source) },
+    sync,
+    { path, size ->
+        if (size > Int.MAX_VALUE) throw VaultFailure(VaultFailureCode.STORAGE)
+        inspectJvmVaultTemporary(path, size.toInt()).bytes.fill(0)
+    },
+    ::validateIncompleteJvmVaultTemporary,
+    inspect,
+    requireCurrent,
+)
+
+private fun orphanPreparePath(directory: Path, digit: Char = '1') =
+    directory.resolve(".creation-${digit.toString().repeat(64)}.prepare.tmp")
+
+private fun writePrivate(path: Path, bytes: ByteArray) {
+    Files.write(path, bytes)
+    restrictJvmVaultTemporary(path)
+}
+
 // Test-target-only adapters use Java AES and a public synthetic plaintext.
 // They exercise storage and cancellation, never Android hardware authentication.
 internal class SyntheticVaultKeys : VaultKeys {
@@ -796,7 +822,8 @@ class VaultStoreTest {
                 if (!attributes.isRegularFile || attributes.size() != size) throw VaultFailure(VaultFailureCode.CORRUPT)
             },
             ::validateIncompleteJvmVaultTemporary,
-            ::restrictJvmVaultTemporary,
+            ::inspectIncompleteJvmVaultTemporary,
+            ::requireCurrentJvmVaultTemporary,
         )
         val prepared = pending.prepare(AndroidVaultProfile.STRONGBOX, VaultNetwork.TESTNET)
         assertEquals(VaultPendingCreationState.PREPARED, pending.read()!!.state)
@@ -814,6 +841,219 @@ class VaultStoreTest {
         pending.deleteExact(authorized)
         assertNull(pending.read())
         assertEquals(3, syncs.size)
+    }
+
+    @Test fun pendingCreationInodeIsPrivateBeforeItsFirstWriteEvenWhenWritingFails() {
+        val directory = temporary.newFolder().toPath()
+        val target = orphanPreparePath(directory)
+        try {
+            withNewPrivatePendingCreationFile(target) {
+                val mode = (Files.getAttribute(target, "unix:mode", java.nio.file.LinkOption.NOFOLLOW_LINKS) as Number).toInt()
+                assertEquals(0, mode and 0x3F)
+                throw java.io.IOException("interrupted before first write")
+            }
+            fail("Expected interrupted write")
+        } catch (_: java.io.IOException) { }
+        assertTrue(Files.exists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        assertEquals(0L, Files.size(target))
+        val mode = (Files.getAttribute(target, "unix:mode", java.nio.file.LinkOption.NOFOLLOW_LINKS) as Number).toInt()
+        assertEquals(0, mode and 0x3F)
+    }
+
+    @Test fun orphanPrepareRecoveryPreclassifiesAndRemovesOnlyExactPrivateCandidates() {
+        val directory = temporary.newFolder().toPath()
+        val candidates = listOf(
+            orphanPreparePath(directory, '1') to ByteArray(0),
+            orphanPreparePath(directory, '2') to ByteArray(23) { 2 },
+            orphanPreparePath(directory, '3') to ByteArray(VaultPendingCreationCodec.BYTES) { 3 },
+        )
+        candidates.forEach { (path, bytes) -> writePrivate(path, bytes) }
+        val neighbor = directory.resolve("vault.bin").also { Files.write(it, byteArrayOf(9, 8, 7)) }
+        val inspected = mutableListOf<ByteArray>()
+        var syncs = 0
+        val pending = jvmPendingCreations(directory, { syncs++ }, { path, maximum ->
+            inspectIncompleteJvmVaultTemporary(path, maximum).also { inspected += it.bytes }
+        })
+
+        pending.reconcileOrphanedPrepareTemporaries()
+
+        candidates.forEach { (path, _) -> assertFalse(Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) }
+        assertArrayEquals(byteArrayOf(9, 8, 7), Files.readAllBytes(neighbor))
+        assertEquals(1, syncs)
+        assertTrue(inspected.all { bytes -> bytes.all { it == 0.toByte() } })
+    }
+
+    @Test fun orphanPrepareRecoveryPreservesAllCandidatesWhenAnyEntryIsUnsafeOrAmbiguous() {
+        val cases = listOf("uppercase", "update", "oversize", "symlink", "hardlink", "permissive")
+        for (case in cases) {
+            val directory = temporary.newFolder().toPath()
+            val safe = orphanPreparePath(directory, '1').also { writePrivate(it, ByteArray(7) { 1 }) }
+            val unsafe = when (case) {
+                "uppercase" -> directory.resolve(".creation-${"A".repeat(64)}.prepare.tmp")
+                    .also { writePrivate(it, ByteArray(1)) }
+                "update" -> directory.resolve(".creation-${"2".repeat(64)}.update.tmp")
+                    .also { writePrivate(it, ByteArray(1)) }
+                "oversize" -> orphanPreparePath(directory, '2')
+                    .also { writePrivate(it, ByteArray(VaultPendingCreationCodec.BYTES + 1)) }
+                "symlink" -> orphanPreparePath(directory, '2').also { path ->
+                    val target = directory.resolve("foreign").also { Files.write(it, byteArrayOf(4)) }
+                    Files.createSymbolicLink(path, target.fileName)
+                }
+                "hardlink" -> orphanPreparePath(directory, '2').also { path ->
+                    writePrivate(path, byteArrayOf(5))
+                    Files.createLink(directory.resolve("alias"), path)
+                }
+                else -> orphanPreparePath(directory, '2').also { path ->
+                    writePrivate(path, byteArrayOf(6))
+                    Files.setPosixFilePermissions(path, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"))
+                }
+            }
+
+            fails(VaultFailureCode.STORAGE) { jvmPendingCreations(directory).reconcileOrphanedPrepareTemporaries() }
+
+            assertTrue("$case safe candidate", Files.exists(safe, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+            assertTrue("$case unsafe candidate", Files.exists(unsafe, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        }
+    }
+
+    @Test fun orphanPrepareRecoveryRejectsReplacementAndAJournalAppearingAfterClassification() {
+        run {
+            val directory = temporary.newFolder().toPath()
+            val candidate = orphanPreparePath(directory).also { writePrivate(it, byteArrayOf(1)) }
+            val pending = jvmPendingCreations(directory, requireCurrent = { path, inspection ->
+                Files.delete(path)
+                writePrivate(path, byteArrayOf(2))
+                requireCurrentJvmVaultTemporary(path, inspection)
+            })
+            fails(VaultFailureCode.STORAGE) { pending.reconcileOrphanedPrepareTemporaries() }
+            assertArrayEquals(byteArrayOf(2), Files.readAllBytes(candidate))
+        }
+
+        run {
+            val directory = temporary.newFolder().toPath()
+            val candidate = orphanPreparePath(directory).also { writePrivate(it, byteArrayOf(2)) }
+            var inspections = 0
+            val pending = jvmPendingCreations(directory, inspect = { path, maximum ->
+                if (++inspections == 2) {
+                    Files.setPosixFilePermissions(
+                        path, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"),
+                    )
+                }
+                inspectIncompleteJvmVaultTemporary(path, maximum)
+            })
+            fails(VaultFailureCode.STORAGE) { pending.reconcileOrphanedPrepareTemporaries() }
+            assertTrue(Files.exists(candidate, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        }
+
+        run {
+            val directory = temporary.newFolder().toPath()
+            val candidate = orphanPreparePath(directory).also { writePrivate(it, byteArrayOf(3)) }
+            var published = false
+            val pending = jvmPendingCreations(directory, inspect = { path, maximum ->
+                inspectIncompleteJvmVaultTemporary(path, maximum).also {
+                    if (!published) {
+                        published = true
+                        val value = VaultPendingCreationCodec.prepared(
+                            AndroidVaultProfile.STRONGBOX, VaultNetwork.TESTNET, ByteArray(32) { 7 },
+                        )
+                        writePrivate(directory.resolve("vault.creation.pending"), VaultPendingCreationCodec.encode(value))
+                    }
+                }
+            })
+            fails(VaultFailureCode.STORAGE) { pending.reconcileOrphanedPrepareTemporaries() }
+            assertTrue(Files.exists(candidate, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+            assertNotNull(pending.read())
+        }
+    }
+
+    @Test fun orphanPrepareRecoveryIsBoundedAndMissingDirectoryIsANoop() {
+        val missing = temporary.root.toPath().resolve("missing")
+        assertFalse(FileVaultPendingCreations.hasReconciliationWork(missing))
+        jvmPendingCreations(missing).reconcileOrphanedPrepareTemporaries()
+
+        val directory = temporary.newFolder().toPath()
+        val candidate = orphanPreparePath(directory).also { writePrivate(it, byteArrayOf(1)) }
+        repeat(256) { Files.write(directory.resolve("neighbor-$it"), byteArrayOf()) }
+        assertTrue(FileVaultPendingCreations.hasReconciliationWork(directory))
+        fails(VaultFailureCode.STORAGE) { jvmPendingCreations(directory).reconcileOrphanedPrepareTemporaries() }
+        assertTrue(Files.exists(candidate, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+
+        val candidateDirectory = temporary.newFolder().toPath()
+        repeat(65) { index ->
+            val id = index.toString(16).padStart(64, '0')
+            writePrivate(candidateDirectory.resolve(".creation-$id.prepare.tmp"), byteArrayOf(index.toByte()))
+        }
+        fails(VaultFailureCode.STORAGE) {
+            jvmPendingCreations(candidateDirectory).reconcileOrphanedPrepareTemporaries()
+        }
+        assertEquals(65, Files.list(candidateDirectory).use { it.count() })
+    }
+
+    @Test fun orphanPrepareRecoveryReportsDirectorySyncFailureAfterSafeRemoval() {
+        val directory = temporary.newFolder().toPath()
+        val candidate = orphanPreparePath(directory).also { writePrivate(it, byteArrayOf(1)) }
+        val pending = jvmPendingCreations(directory, { throw java.io.IOException("fsync failed") })
+
+        fails(VaultFailureCode.STORAGE) { pending.reconcileOrphanedPrepareTemporaries() }
+
+        assertFalse(Files.exists(candidate, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+    }
+
+    @Test fun failedOrphanClassificationCanBeCorrectedAndRetriedWithoutCreatingCustody() {
+        val directory = temporary.newFolder().toPath()
+        val orphan = orphanPreparePath(directory).also { path ->
+            writePrivate(path, ByteArray(11) { 5 })
+            Files.setPosixFilePermissions(path, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"))
+        }
+        val keys = SyntheticVaultKeys()
+        val pending = jvmPendingCreations(directory)
+        val store = AndroidVaultStore(
+            keys, jvmVaultBlobs(directory), SyntheticVaultNative(), SyntheticVaultExpectations(),
+            AndroidVaultStorageGate().reserveOwner(), VaultNetwork.TESTNET, pending,
+        )
+
+        fails(VaultFailureCode.STORAGE) { store.prepareCreation(AndroidVaultProfile.STRONGBOX) }
+        assertFalse(keys.contains())
+        assertTrue(Files.exists(orphan, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+
+        restrictJvmVaultTemporary(orphan)
+        store.prepareCreation(AndroidVaultProfile.STRONGBOX).close()
+        assertFalse(Files.exists(orphan, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        assertFalse(keys.contains())
+        assertNull(pending.read())
+    }
+
+    @Test fun prepareRetryReapsExactOrphanBeforeCheckingCustodyState() {
+        val directory = temporary.newFolder().toPath()
+        val pending = jvmPendingCreations(directory)
+        val orphan = orphanPreparePath(directory).also { writePrivate(it, ByteArray(17) { 4 }) }
+        val keys = SyntheticVaultKeys()
+        val blobs = jvmVaultBlobs(directory)
+        val expectations = SyntheticVaultExpectations()
+        val store = AndroidVaultStore(
+            keys, blobs, SyntheticVaultNative(), expectations, AndroidVaultStorageGate().reserveOwner(),
+            VaultNetwork.TESTNET, pending,
+        )
+
+        store.prepareCreation(AndroidVaultProfile.STRONGBOX).close()
+
+        assertFalse(Files.exists(orphan, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        assertFalse(keys.contains())
+        assertNull(pending.read())
+
+        val stale = orphanPreparePath(directory, '2').also { writePrivate(it, byteArrayOf(8)) }
+        val key = keys.generate(AndroidVaultProfile.STRONGBOX)
+        val record = encryptedRecord(
+            AndroidVaultStorageForm.bound(AndroidVaultProfile.STRONGBOX, VaultNetwork.TESTNET),
+            key.key, ByteArray(VaultEnvelope.PLAINTEXT_BYTES),
+        )
+        blobs.commitNew(record)
+        expectations.profile = AndroidVaultProfile.STRONGBOX
+        fails(VaultFailureCode.ALREADY_EXISTS) { store.prepareCreation(AndroidVaultProfile.STRONGBOX) }
+        assertFalse(Files.exists(stale, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        assertTrue(keys.contains())
+        assertArrayEquals(record, blobs.read())
+        assertEquals(AndroidVaultProfile.STRONGBOX, expectations.profile)
     }
 
     @Test fun preparedStartupRollsBackOnlyItsExactOwnedKeyAndJournal() {
@@ -868,7 +1108,8 @@ class VaultStoreTest {
                     }
                 },
                 ::validateIncompleteJvmVaultTemporary,
-                ::restrictJvmVaultTemporary,
+                ::inspectIncompleteJvmVaultTemporary,
+                ::requireCurrentJvmVaultTemporary,
             )
             val prepared = pending.prepare(AndroidVaultProfile.STRONGBOX, VaultNetwork.TESTNET)
             val keys = SyntheticVaultKeys().also { it.generate(AndroidVaultProfile.STRONGBOX) }
@@ -944,7 +1185,8 @@ class VaultStoreTest {
                 }
             },
             ::validateIncompleteJvmVaultTemporary,
-            ::restrictJvmVaultTemporary,
+            ::inspectIncompleteJvmVaultTemporary,
+            ::requireCurrentJvmVaultTemporary,
         )
         val prepared = pending.prepare(AndroidVaultProfile.STRONGBOX, VaultNetwork.TESTNET)
         val keys = SyntheticVaultKeys().also { it.generate(AndroidVaultProfile.STRONGBOX) }
@@ -1083,7 +1325,8 @@ class VaultStoreTest {
                     }
                 },
                 ::validateIncompleteJvmVaultTemporary,
-                ::restrictJvmVaultTemporary,
+                ::inspectIncompleteJvmVaultTemporary,
+                ::requireCurrentJvmVaultTemporary,
             )
             val prepared = pending.prepare(AndroidVaultProfile.STRONGBOX, VaultNetwork.TESTNET)
             val keys = SyntheticVaultKeys().also { it.generate(AndroidVaultProfile.STRONGBOX) }
@@ -1186,7 +1429,8 @@ class VaultStoreTest {
                 if (!attributes.isRegularFile || attributes.size() != size) throw VaultFailure(VaultFailureCode.CORRUPT)
             },
             ::validateIncompleteJvmVaultTemporary,
-            ::restrictJvmVaultTemporary,
+            ::inspectIncompleteJvmVaultTemporary,
+            ::requireCurrentJvmVaultTemporary,
         )
         val prepared = pending.prepare(AndroidVaultProfile.STRONGBOX, VaultNetwork.TESTNET)
         val record = encryptedRecord(
