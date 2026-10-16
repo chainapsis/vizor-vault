@@ -14,6 +14,54 @@ final class SharedSpendTests: XCTestCase {
     return IOSSharedSpendBinding(taking: &value)
   }
 
+  private func linkedBinding(seed: UInt8 = 21) -> IOSSharedSpendBinding {
+    var value = SealNativeLinkedTexBinding()
+    withUnsafeMutableBytes(of: &value) { bytes in
+      for index in bytes.indices { bytes[index] = seed &+ UInt8(index / 32) }
+    }
+    return IOSSharedSpendBinding(taking: &value)
+  }
+
+  private func linkedReviewBytes(_ binding: IOSSharedSpendBinding,
+                                 mutate: (inout [String: Any]) -> Void = { _ in }) -> Data {
+    let expected = binding.dictionary()!
+    var envelope: [String: Any] = [
+      "ok": true,
+      "handle": expected["handle"]!,
+      "profile": "linked_tex_v1",
+      "linkedDigest": expected["linkedDigest"]!,
+      "reviewHash": expected["reviewHash"]!,
+      "review": [
+        "network": "testnet",
+        "account_commitment": [UInt8](repeating: 1, count: 32),
+        "expiry_height": 100,
+        "funding_input_zat": 100_000,
+        "shielded_change_zat": 0,
+        "ephemeral_value_zat": 85_000,
+        "funding_fee_zat": 15_000,
+        "recipient_value_zat": 75_000,
+        "payment_fee_zat": 10_000,
+        "total_debit_zat": 100_000,
+        "ephemeral_index": 0,
+        "ephemeral_output_index": 0,
+        "recipient_p2pkh_hash": [UInt8](repeating: 4, count: 20),
+        "recipient_tex_address": "textest1synthetic",
+      ] as [String: Any],
+    ]
+    mutate(&envelope)
+    return try! JSONSerialization.data(withJSONObject: envelope)
+  }
+
+  private func linkedReview(_ binding: IOSSharedSpendBinding) -> IOSSharedSpendReview {
+    linkedReviewBytes(binding).withUnsafeBytes {
+      IOSSharedSpendReview(
+        linkedTexBytes: UnsafeBufferPointer(
+          start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
+        )
+      )!
+    }
+  }
+
   private func reviewBytes(_ binding: IOSSharedSpendBinding,
                            mutate: (inout [String: Any]) -> Void = { _ in }) -> Data {
     let expected = binding.dictionary()!
@@ -78,6 +126,29 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
+  private func linkedFrames(_ binding: IOSSharedSpendBinding,
+                            mutate: (inout [String: Any]) -> Void = { _ in }) -> IOSSharedSpendFrames? {
+    let expected = binding.dictionary()!
+    var value: [String: Any] = [
+      "ok": true, "kind": "linkedTexResponse", "protocolVersion": 1,
+      "profile": "linked_tex_v1",
+      "requestId": String(repeating: "31", count: 32),
+      "accountCommitment": String(repeating: "32", count: 32),
+      "texContextCommitment": String(repeating: "33", count: 32),
+      "linkedDigest": expected["linkedDigest"]!,
+      "reviewHash": expected["reviewHash"]!,
+      "frames": [["size": 21, "modules": String(repeating: "01", count: 220) + "0"]],
+    ]
+    mutate(&value)
+    let data = try! JSONSerialization.data(withJSONObject: value)
+    return data.withUnsafeBytes {
+      IOSSharedSpendFrames(
+        bytes: UnsafeBufferPointer(start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count),
+        binding: binding
+      )
+    }
+  }
+
   private func scan(seed: UInt8 = 1, status: UInt32 = 0,
                     unique: UInt32 = 0, expected: UInt32 = 0) -> SealSpendScanResult {
     var result = SealSpendScanResult()
@@ -114,6 +185,21 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertFalse(owner.matches(missing))
     var extra = exact; extra["approved"] = "true"
     XCTAssertFalse(owner.matches(extra))
+  }
+
+  func testLinkedTexBindingHasDedicatedExactNinetySixByteShape() {
+    XCTAssertEqual(MemoryLayout<SealNativeLinkedTexBinding>.size, 96)
+    let owner = linkedBinding()
+    let exact = owner.dictionary()!
+    XCTAssertEqual(Set(exact.keys), ["profile", "handle", "linkedDigest", "reviewHash"])
+    XCTAssertEqual(exact["profile"], "linked_tex_v1")
+    XCTAssertTrue(owner.matches(exact))
+    var ordinaryShape = binding().dictionary()!
+    ordinaryShape["profile"] = "linked_tex_v1"
+    XCTAssertFalse(owner.matches(ordinaryShape))
+    var wrongProfile = exact
+    wrongProfile["profile"] = "ordinary"
+    XCTAssertFalse(owner.matches(wrongProfile))
   }
 
   func testRequestParsersRequireExactDisplayOwnershipShapes() {
@@ -181,6 +267,53 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertNil(mismatch)
   }
 
+  func testLinkedTexReviewParserRequiresExactProfileAndBinding() {
+    let acceptedBinding = linkedBinding()
+    let accepted = linkedReviewBytes(acceptedBinding).withUnsafeBytes {
+      IOSSharedSpendReview(linkedTexBytes: UnsafeBufferPointer(
+        start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
+      ))
+    }
+    XCTAssertEqual(accepted?.binding.profile, .linkedTexV1)
+    XCTAssertEqual(Set(accepted!.channelResult()!.keys), ["profile", "review", "binding"])
+
+    let changed = linkedBinding(seed: 30)
+    let rejected = linkedReviewBytes(changed) { $0["linkedDigest"] = String(repeating: "0", count: 64) }
+      .withUnsafeBytes {
+        IOSSharedSpendReview(linkedTexBytes: UnsafeBufferPointer(
+          start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
+        ))
+      }
+    XCTAssertNotNil(rejected, "A self-consistent native envelope is parsed; approval still binds its exact digest")
+    var crossProfile = accepted!.binding.dictionary()!
+    crossProfile["profile"] = "ordinary"
+    XCTAssertFalse(accepted!.binding.matches(crossProfile))
+  }
+
+  func testLinkedTexReviewParserRequiresCanonicalIntegerByteArrays() {
+    func parsed(_ field: String, count: Int, values: [Any]) -> IOSSharedSpendReview? {
+      let owner = linkedBinding()
+      return linkedReviewBytes(owner) { envelope in
+        var review = envelope["review"] as! [String: Any]
+        review[field] = values
+        envelope["review"] = review
+      }.withUnsafeBytes {
+        IOSSharedSpendReview(linkedTexBytes: UnsafeBufferPointer(
+          start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
+        ))
+      }
+    }
+
+    for (field, count) in [("account_commitment", 32), ("recipient_p2pkh_hash", 20)] {
+      XCTAssertNotNil(parsed(field, count: count, values: [Any](repeating: 7, count: count)))
+      for invalid: Any in [1.5, -0.2, true, -1, 256] {
+        var values = [Any](repeating: 7, count: count)
+        values[count / 2] = invalid
+        XCTAssertNil(parsed(field, count: count, values: values), "\(field) accepted \(invalid)")
+      }
+    }
+  }
+
   func testResponseParserRetainsOnlyBoundedIndividualMatrices() {
     let owner = binding()
     let parsed = frames(owner)!
@@ -195,6 +328,15 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertNil(frames(unknown) { $0["canonicalResponse"] = "00" })
   }
 
+  func testLinkedTexResponseParserRequiresProfileDigestAndReviewHash() {
+    let owner = linkedBinding()
+    XCTAssertEqual(linkedFrames(owner)?.count, 1)
+    XCTAssertNil(linkedFrames(owner) { $0["profile"] = "ordinary" })
+    XCTAssertNil(linkedFrames(owner) { $0["linkedDigest"] = String(repeating: "0", count: 64) })
+    XCTAssertNil(linkedFrames(owner) { $0["reviewHash"] = String(repeating: "0", count: 64) })
+    XCTAssertNil(linkedFrames(owner) { $0["effectHash"] = String(repeating: "0", count: 64) })
+  }
+
   func testPrivacyCoverAllowsLivePhasesAndWaitsForRetirementDrainAndConcealment() {
     onMain {
       let gate = IOSVaultStorageGate()
@@ -205,7 +347,8 @@ final class SharedSpendTests: XCTestCase {
       var renderCallback: ((Result<IOSSharedSpendFrames, IOSVaultFailure>) -> Void)?
       var cleanupCallback: ((Result<Void, IOSVaultFailure>) -> Void)?
       let coordinator = IOSSharedSpendCoordinator(
-        inspectPhase: { _ in self.phase(nativePhase) }, foreground: { foreground },
+        inspectPhase: { _ in self.phase(nativePhase) }, inspectProfile: { _ in 1 },
+        foreground: { foreground },
         review: { _, _, _, completion in reviewCallback = completion },
         finish: { _, _, _, completion in finishCallback = completion },
         render: { _, _, _, _, _, completion in renderCallback = completion },
@@ -277,7 +420,7 @@ final class SharedSpendTests: XCTestCase {
       for protectedFailure in [false, true] {
         let gate = IOSVaultStorageGate()
         let coordinator = IOSSharedSpendCoordinator(
-          inspectPhase: { _ in self.phase(1) }, foreground: { true },
+          inspectPhase: { _ in self.phase(1) }, inspectProfile: { _ in 1 }, foreground: { true },
           review: { _, _, _, _ in XCTFail("No protected review is requested") },
           finish: { _, _, _, _ in XCTFail("No signature is requested") },
           render: { _, _, _, _, _, _ in XCTFail("No response is rendered") },
@@ -309,7 +452,8 @@ final class SharedSpendTests: XCTestCase {
     var events: [[String: Any]] = []
     var nativePhase: UInt32 = 1
     let coordinator = IOSSharedSpendCoordinator(
-      now: { time }, inspectPhase: { _ in self.phase(nativePhase) }, foreground: { true },
+      now: { time }, inspectPhase: { _ in self.phase(nativePhase) }, inspectProfile: { _ in 1 },
+      foreground: { true },
       review: { _, _, _, completion in
         reviewed += 1
         nativePhase = 5
@@ -355,7 +499,7 @@ final class SharedSpendTests: XCTestCase {
     var expectedBinding: IOSSharedSpendBinding?
     var nativePhase: UInt32 = 1
     let coordinator = IOSSharedSpendCoordinator(
-      inspectPhase: { _ in self.phase(nativePhase) }, foreground: { true },
+      inspectPhase: { _ in self.phase(nativePhase) }, inspectProfile: { _ in 1 }, foreground: { true },
       review: { _, _, _, completion in
         let binding = self.binding()
         expectedBinding = binding
@@ -425,13 +569,131 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
+  func testCoordinatorKeepsLinkedTexTypedAcrossReviewApprovalAndResponse() {
+    onMain {
+      let gate = IOSVaultStorageGate()
+      var nativePhase: UInt32 = 1
+      var finishCalls = 0
+      var events: [[String: Any]] = []
+      let acceptedBinding = linkedBinding(seed: 1)
+      let coordinator = IOSSharedSpendCoordinator(
+        inspectPhase: { _ in self.phase(nativePhase) }, inspectProfile: { _ in 2 },
+        foreground: { true },
+        review: { _, _, _, completion in
+          nativePhase = 5
+          completion(.success(self.linkedReview(acceptedBinding)))
+        },
+        finish: { binding, _, _, completion in
+          finishCalls += 1
+          XCTAssertEqual(binding.profile, .linkedTexV1)
+          nativePhase = 8
+          completion(.success((self.token(), IOSSharedSpendCanonicalResponse(
+            SealNativeFinishResult(status: 0, response: SealMobileBuffer(data: nil, len: 0))
+          ))))
+        },
+        render: { _, _, binding, _, _, completion in
+          completion(.success(self.linkedFrames(binding)!))
+        },
+        abortHandle: { _ in 0 }, abortLease: { _ in 0 }, clearCamera: { _ in },
+        event: { events.append($0) }
+      )
+      let id = String(repeating: "7", count: 64)
+      let adopted = try! coordinator.adopt(
+        id: id, begin: scan(), storageOwner: try! gate.reserveOwner()
+      ).get()
+      nativePhase = 2
+      _ = coordinator.acceptFrame(scan(), handle: adopted.handle)
+      nativePhase = 3
+      XCTAssertTrue(coordinator.cameraStopped(handle: adopted.handle, nativeStatus: 0) { true })
+      coordinator.acknowledgeHidden(id: id) { XCTAssertNotNil(try? $0.get()) }
+      let reviewEvent = events.last!
+      let result = reviewEvent["result"] as! [String: Any]
+      XCTAssertEqual(result["profile"] as? String, "linked_tex_v1")
+      XCTAssertEqual(
+        Set((result["binding"] as! [String: Any]).keys),
+        ["profile", "handle", "linkedDigest", "reviewHash"]
+      )
+
+      var changed = acceptedBinding.dictionary()!
+      changed["linkedDigest"] = String(repeating: "0", count: 64)
+      coordinator.finish(id: id, binding: changed) { XCTAssertEqual($0.failure, .native) }
+      XCTAssertEqual(finishCalls, 0, "Changed binding must fail before protected signing")
+
+      var response: [String: Any]?
+      coordinator.finish(id: id, binding: acceptedBinding.dictionary()!) {
+        response = try? $0.get()
+      }
+      XCTAssertEqual(finishCalls, 1)
+      XCTAssertEqual(response?["phase"] as? String, "response")
+      XCTAssertNotNil(try? coordinator.frame(
+        id: id, displayId: response!["displayId"] as! String, index: 0
+      ).get())
+      XCTAssertTrue(coordinator.acknowledgeConcealed(
+        id: id, displayId: response!["displayId"] as? String
+      ) { XCTAssertEqual(try? $0.get(), true) })
+      XCTAssertFalse(coordinator.hasOwner)
+    }
+  }
+
+  func testLinkedTexReviewDenialAndBackgroundRetireBeforeReplacement() {
+    onMain {
+      for background in [false, true] {
+        let gate = IOSVaultStorageGate()
+        var nativePhase: UInt32 = 1
+        var reviewCallback: ((Result<IOSSharedSpendReview, IOSVaultFailure>) -> Void)?
+        let coordinator = IOSSharedSpendCoordinator(
+          inspectPhase: { _ in self.phase(nativePhase) }, inspectProfile: { _ in 2 },
+          foreground: { true },
+          review: { _, _, _, completion in reviewCallback = completion },
+          finish: { _, _, _, _ in XCTFail("Denied review cannot sign") },
+          render: { _, _, _, _, _, _ in XCTFail("Denied review cannot render") },
+          abortHandle: { _ in 0 }, abortLease: { _ in 0 }, clearCamera: { _ in },
+          event: { _ in }
+        )
+        let id = String(repeating: background ? "8" : "6", count: 64)
+        let adopted = try! coordinator.adopt(
+          id: id, begin: scan(), storageOwner: try! gate.reserveOwner()
+        ).get()
+        nativePhase = 2
+        _ = coordinator.acceptFrame(scan(), handle: adopted.handle)
+        nativePhase = 3
+        XCTAssertTrue(coordinator.cameraStopped(handle: adopted.handle, nativeStatus: 0) { true })
+        var outcome: IOSVaultFailure?
+        coordinator.acknowledgeHidden(id: id) { outcome = $0.failure }
+        if background {
+          coordinator.interrupt()
+          XCTAssertEqual(outcome, .cancelled)
+          reviewCallback?(.success(linkedReview(linkedBinding(seed: 1))))
+        } else {
+          reviewCallback?(.failure(.denied))
+          XCTAssertEqual(outcome, .denied)
+        }
+        XCTAssertTrue(coordinator.requiresPrivacyCover)
+        var concealed = false
+        coordinator.acknowledgeConcealed(id: id, displayId: nil) {
+          concealed = (try? $0.get()) == true
+        }
+        XCTAssertTrue(concealed)
+        XCTAssertFalse(coordinator.hasOwner)
+        nativePhase = 1
+        let replacement = coordinator.adopt(
+          id: String(repeating: "5", count: 64),
+          begin: scan(seed: 2), storageOwner: try! gate.reserveOwner()
+        )
+        XCTAssertNotNil(try? replacement.get())
+        XCTAssertTrue(coordinator.cancel(id: String(repeating: "5", count: 64)))
+        coordinator.acknowledgeConcealed(id: String(repeating: "5", count: 64), displayId: nil) { _ in }
+      }
+    }
+  }
+
   func testCoordinatorSeparatesOperationalErrorFromEmptyRevocation() {
     onMain {
       let gate = IOSVaultStorageGate()
       var snapshot = phase(1)
       var events: [[String: Any]] = []
       let coordinator = IOSSharedSpendCoordinator(
-        inspectPhase: { _ in snapshot }, foreground: { true },
+        inspectPhase: { _ in snapshot }, inspectProfile: { _ in 1 }, foreground: { true },
         review: { _, _, _, _ in XCTFail("review is outside this test") },
         finish: { _, _, _, _ in XCTFail("finish is outside this test") },
         render: { _, _, _, _, _, _ in XCTFail("render is outside this test") },
@@ -457,7 +719,7 @@ final class SharedSpendTests: XCTestCase {
       var nativePhase: UInt32 = 1
       var reviewCallback: ((Result<IOSSharedSpendReview, IOSVaultFailure>) -> Void)?
       let coordinator = IOSSharedSpendCoordinator(
-        inspectPhase: { _ in self.phase(nativePhase) }, foreground: { true },
+        inspectPhase: { _ in self.phase(nativePhase) }, inspectProfile: { _ in 1 }, foreground: { true },
         review: { _, _, _, completion in reviewCallback = completion },
         finish: { _, _, _, _ in XCTFail("finish is outside this test") },
         render: { _, _, _, _, _, _ in XCTFail("render is outside this test") },
@@ -498,7 +760,7 @@ final class SharedSpendTests: XCTestCase {
       var finishCallback: ((Result<(SealNativeToken, IOSSharedSpendCanonicalResponse), IOSVaultFailure>) -> Void)?
       var abortedLeases = 0
       let coordinator = IOSSharedSpendCoordinator(
-        inspectPhase: { _ in self.phase(nativePhase) }, foreground: { true },
+        inspectPhase: { _ in self.phase(nativePhase) }, inspectProfile: { _ in 1 }, foreground: { true },
         review: { _, _, _, completion in
           let value = self.binding()
           acceptedBinding = value
@@ -549,7 +811,7 @@ final class SharedSpendTests: XCTestCase {
       var renderCallback: ((Result<IOSSharedSpendFrames, IOSVaultFailure>) -> Void)?
       var abortedLeases = 0
       let coordinator = IOSSharedSpendCoordinator(
-        inspectPhase: { _ in self.phase(nativePhase) }, foreground: { true },
+        inspectPhase: { _ in self.phase(nativePhase) }, inspectProfile: { _ in 1 }, foreground: { true },
         review: { _, _, _, completion in
           let value = self.binding()
           acceptedBinding = value

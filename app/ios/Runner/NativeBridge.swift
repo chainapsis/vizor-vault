@@ -125,6 +125,9 @@ final class NativeBridge {
     abortLease: { [unowned self] lease in
       self.rustAdmission.transition { seal_spend_abort(lease) }
     },
+    abortLinkedLease: { [unowned self] lease in
+      self.rustAdmission.transition { seal_native_abort(lease, 1) }
+    },
     clearCamera: { [unowned self] handle in
       let close = self.rustAdmission.transition { self.cameraAdmissions.clearHandle(handle) }
       close?()
