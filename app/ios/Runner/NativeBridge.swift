@@ -1152,8 +1152,8 @@ final class NativeBridge {
         let metadata = try presentationStore.readSetup(identity: currentPresentationIdentity())
         result([
           "version": 1, "network": IOSVaultNetwork.selected == .mainnet ? 0 : 1,
-          "origin": metadata.map { $0.origin == .created ? "created" : "restored" } ?? NSNull(),
-          "month": metadata?.month ?? NSNull(),
+          "origin": metadata.map { ($0.origin == .created ? "created" : "restored") as Any } ?? NSNull(),
+          "month": metadata.map { $0.month as Any } ?? NSNull(),
         ])
       } catch { result(Self.flutterError(code: "vault_storage", message: "Setup metadata could not be read.")) }
     case "vaultPresentationWrite":
