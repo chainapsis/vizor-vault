@@ -43,6 +43,9 @@ final class AppFlowUITests: XCTestCase {
 
   private var app: XCUIApplication!
   private var nativeProducerLaunchAuthorized = false
+  private var isCurrentSharedPairingTest: Bool {
+    name.contains("testCurrentSharedPairingOrdinaryFlow")
+  }
   private var isNativeProducerTest: Bool {
     name.contains("testNativeProducerSigningProfiles") || name.contains("testNativeCorpusSigningProfiles")
       || name.contains("testNativeImmediateSigningProfiles")
@@ -255,6 +258,16 @@ final class AppFlowUITests: XCTestCase {
       try awaitNativeProducerHostVerification(runId)
       nativeProducerLaunchAuthorized = true
     }
+    if isCurrentSharedPairingTest {
+      let namespace = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_NAMESPACE"])
+      let runId = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_RUN_ID"])
+      guard namespace.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil,
+            runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
+        throw NSError(domain: "CurrentSharedPairing", code: 1)
+      }
+      app.launchArguments += ["--seal-current-shared-pairing", namespace]
+      app.launchEnvironment["SEAL_CURRENT_SHARED_RUN_ID"] = runId
+    }
     if name.contains("testNetworkAdoptionFlow") {
       let network = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_ADOPTION_NETWORK"])
       guard ["mainnet", "testnet"].contains(network) else {
@@ -344,7 +357,8 @@ final class AppFlowUITests: XCTestCase {
   }
 
   override func record(_ issue: XCTIssue) {
-    if isNativeProducerTest, nativeProducerLaunchAuthorized, let app, app.state == .runningForeground {
+    if (isNativeProducerTest && nativeProducerLaunchAuthorized || isCurrentSharedPairingTest),
+       let app, app.state == .runningForeground {
       let screenshot = XCTAttachment(screenshot: app.screenshot())
       screenshot.name = "native-producer-failure.png"
       screenshot.lifetime = .keepAlways
@@ -423,6 +437,100 @@ final class AppFlowUITests: XCTestCase {
 
   func testNativeImmediateSigningProfiles() throws {
     try runNativeProducerSigningProfiles()
+  }
+
+  func testCurrentSharedPairingOrdinaryFlow() throws {
+    let namespace = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_NAMESPACE"])
+    let prefix = "com.chainapsis.seal.current-shared.\(namespace)."
+    tap("Create a wallet")
+    for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
+      tap(label)
+    }
+    tap("Check device protection")
+    tap("Inspect protection")
+    restoreFixture()
+
+    tap("Connect a wallet app")
+    tap("I understand this shares viewing access")
+    tap("Reveal account QR")
+    authenticate("Allow")
+    wait("Scan with your wallet app")
+    let pairingFrames = captureCurrentSharedQr(
+      namespace: namespace, label: "Account QR", suffix: "pairing")
+    captureCurrentShared(prefix: prefix, label: "pairing")
+    tap("Hide account QR")
+    waitForLockedHome()
+
+    tap("Scan request")
+    allowCameraIfPrompted()
+    authenticate("Allow", timeout: 100)
+    wait("Review send")
+    for label in ["Amount", "To", "Network fee", "Only on Vizor Vault", "Signing with"] {
+      reveal(label)
+    }
+    captureCurrentShared(prefix: prefix, label: "review")
+    reveal("Slide to sign")
+    let slide = element("Slide to sign")
+    XCTAssertTrue(slide.isEnabled && waitForStableAction("Slide to sign"))
+    slide.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+      .press(forDuration: 0.15, thenDragTo:
+        slide.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)))
+    authenticate("Allow")
+    wait("Show to Vizor")
+    let responseFrames = captureCurrentSharedQr(
+      namespace: namespace, label: "Signed response QR", suffix: "response")
+    let consumed = DarwinSignal(test: self, name: prefix + "response-consumed")
+    captureCurrentShared(prefix: prefix, label: "response")
+    wait(for: [consumed.expectation], timeout: 118)
+    tap("Done")
+    waitForLockedHome()
+    captureCurrentShared(prefix: prefix, label: "complete")
+    try recordPublicDesignReceipt([
+      "schema": "seal.ios-current-shared-pairing-ui.v1", "syntheticOnly": true,
+      "namespace": namespace,
+      "runId": app.launchEnvironment["SEAL_CURRENT_SHARED_RUN_ID"]!,
+      "profile": "ordinary", "pairingQrFrames": pairingFrames,
+      "responseQrFrames": responseFrames, "terminalRoute": "locked-home",
+    ], name: "seal-ios-current-shared-pairing-ui.json")
+  }
+
+  private func captureCurrentShared(prefix: String, label: String) {
+    let written = DarwinSignal(test: self, name: prefix + label + "-written")
+    DarwinSignal.post(prefix + "capture-" + label)
+    wait(for: [written.expectation], timeout: 10)
+  }
+
+  private func captureCurrentSharedQr(namespace: String, label: String, suffix: String) -> Int {
+    let frame = app.images.matching(NSPredicate(format: "label BEGINSWITH %@", label + " frame ")).firstMatch
+    XCTAssertTrue(frame.waitForExistence(timeout: 15))
+    func position() -> (Int, Int)? {
+      let pattern = "^" + NSRegularExpression.escapedPattern(for: label)
+        + #" frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with your wallet app\.$"#
+      let expression = try! NSRegularExpression(pattern: pattern)
+      let text = frame.label
+      guard let match = expression.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)),
+            let first = Range(match.range(at: 1), in: text),
+            let second = Range(match.range(at: 2), in: text) else { return nil }
+      return (Int(text[first])!, Int(text[second])!)
+    }
+    guard let initial = position(), (1...12).contains(initial.1) else {
+      XCTFail("Missing bounded current shared-pairing QR frame position")
+      return 0
+    }
+    let count = initial.1
+    if count > 1 {
+      XCTAssertTrue(waitForStableAction("Pause QR"))
+      tap("Pause QR")
+      wait("Play QR")
+      for _ in 0..<count where position()?.0 != 1 { tap("Next frame") }
+    }
+    for index in 1...count {
+      wait("\(label) frame \(index) of \(count). Scan with your wallet app.")
+      XCTAssertEqual(position()?.0, index)
+      recordDesignScreen(String(format: "current-shared-%@-%@-frame-%03d.png", namespace, suffix, index))
+      if index < count { tap("Next frame") }
+    }
+    return count
   }
 
   private func runNativeProducerSigningProfiles() throws {
@@ -1558,9 +1666,9 @@ final class AppFlowUITests: XCTestCase {
     if last { tap("r"); tap("t") }
     tap(last ? "art" : "abandon")
   }
-  private func authenticate(_ action: String) {
+  private func authenticate(_ action: String, timeout: TimeInterval = 15) {
     let alert = app.alerts["Synthetic key access"]
-    XCTAssertTrue(alert.waitForExistence(timeout: 15))
+    XCTAssertTrue(alert.waitForExistence(timeout: timeout))
     alert.buttons[action].tap()
   }
   private func allowCameraIfPrompted() {
