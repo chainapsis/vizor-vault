@@ -173,7 +173,7 @@ void main() {
         );
         expect(find.text('Unified full viewing key'), findsNothing);
         final consent = find.byType(CheckboxListTile);
-        final reveal = find.widgetWithText(FilledButton, 'Reveal account QR');
+        final reveal = find.widgetWithText(FilledButton, 'Show account QR');
         expect(consent.hitTestable(), findsOneWidget);
         expect(
           find.ancestor(of: consent, matching: find.byType(HazeActionDock)),
@@ -187,14 +187,14 @@ void main() {
         expect(
           tester
               .widget<FilledButton>(
-                find.widgetWithText(FilledButton, 'Reveal account QR'),
+                find.widgetWithText(FilledButton, 'Show account QR'),
               )
               .onPressed,
           isNull,
         );
         await tester.tap(consent);
         await tester.pump();
-        await tester.tap(find.text('Reveal account QR'));
+        await tester.tap(find.text('Show account QR'));
         await tester.pumpAndSettle();
         expect(account.reveals, hasLength(1));
         expect(find.byType(QrFramePlayer), findsOneWidget);
@@ -236,10 +236,7 @@ void main() {
         // Rendered order below the plate: control bar, direction label,
         // heading. Off-viewport list children keep valid layout rects.
         final direction = find.byType(HazeDirectionLabel, skipOffstage: false);
-        final heading = find.text(
-          'Scan with your wallet app',
-          skipOffstage: false,
-        );
+        final heading = find.text('Scan with Vizor', skipOffstage: false);
         expect(direction, findsOneWidget);
         expect(
           tester.widget<HazeDirectionLabel>(direction).direction,
@@ -254,21 +251,22 @@ void main() {
         );
         await tester.ensureVisible(direction);
         await tester.pumpAndSettle();
-        expect(find.bySemanticsLabel('To your wallet app'), findsOneWidget);
+        expect(find.bySemanticsLabel('To Vizor'), findsOneWidget);
         await tester.drag(find.byType(ListView), const Offset(0, 1000));
         await tester.pumpAndSettle();
         await _captureScreen(tester, captureKey, 'account-display-$suffix');
+        await tester.scrollUntilVisible(find.text('Scan with Vizor'), 150);
+        expect(find.text('Scan with Vizor'), findsOneWidget);
         await tester.scrollUntilVisible(
-          find.text('Scan with your wallet app'),
-          150,
-        );
-        expect(find.text('Scan with your wallet app'), findsOneWidget);
-        await tester.scrollUntilVisible(
-          find.textContaining('cannot determine the wallet birthday'),
+          find.textContaining(
+            'does not know when this wallet was first created',
+          ),
           150,
         );
         expect(
-          find.textContaining('cannot determine the wallet birthday'),
+          find.textContaining(
+            'does not know when this wallet was first created',
+          ),
           findsOneWidget,
         );
         expect(find.text('Viewing key · shielded account'), findsNothing);
@@ -286,8 +284,8 @@ void main() {
               .data,
           isNot(previousFrame),
         );
-        await tester.scrollUntilVisible(find.text('Hide account QR'), 200);
-        await tester.tap(find.text('Hide account QR'));
+        await tester.scrollUntilVisible(find.text('Done'), 200);
+        await tester.tap(find.text('Done'));
         await tester.pumpAndSettle();
         expect(display.isClosed, isTrue);
         expect(account.cancellations, account.reveals);

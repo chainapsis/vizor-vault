@@ -1,10 +1,13 @@
 import 'dart:async';
 
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../data/capability.dart';
 import '../data/recovery_service.dart';
 import '../data/signer_network.dart';
+import '../data/setup_metadata_service.dart';
 import '../data/vault_service.dart';
 import 'account_screen.dart';
 import 'account_name_editor.dart';
@@ -701,8 +704,6 @@ class HomeScreen extends StatelessWidget {
           HazeSpacing.pageInset(contentWidth);
       // The consent-screen rule: under 380 logical points of safe height per
       // unit of text scaling, the decorative aperture yields to the task.
-      final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
-      final compact = bounds.maxHeight / textScale < 380;
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: HazeSpacing.md),
         child: Column(
@@ -741,9 +742,7 @@ class HomeScreen extends StatelessWidget {
                   slivers: [
                     SliverPadding(
                       padding: EdgeInsets.symmetric(horizontal: side),
-                      sliver: SliverList.list(
-                        children: _content(context, compact: compact),
-                      ),
+                      sliver: SliverList.list(children: _content(context)),
                     ),
                     if (controller.hasLockedVault) const _HomeHorizon(),
                   ],
@@ -756,7 +755,7 @@ class HomeScreen extends StatelessWidget {
     },
   );
 
-  List<Widget> _content(BuildContext context, {required bool compact}) => [
+  List<Widget> _content(BuildContext context) => [
     _HomeAccountLine(
       hasVault: controller.hasLockedVault,
       accountLabel: controller.homeAccountLabel,
@@ -774,46 +773,27 @@ class HomeScreen extends StatelessWidget {
       const SizedBox(height: 24),
     ],
     if (controller.hasLockedVault) ...[
-      HazeSurface(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (!compact) ...[
-              const _ScanAperture(),
-              const SizedBox(height: 24),
-            ],
-            Semantics(
-              header: true,
-              child: Text(
-                'Sign a payment',
-                style: HazeType.task.copyWith(
-                  color: Theme.of(context).colorScheme.onSurface,
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Scan a payment request from your wallet app.',
-              style: Theme.of(context).textTheme.bodyLarge,
-            ),
-            const SizedBox(height: 24),
-            FilledButton(
-              onPressed: controller.busy ? null : controller.openRequestReview,
-              child: const Text('Scan request'),
-            ),
-          ],
-        ),
-      ),
+      _HomePrimaryTask(controller: controller),
       const SizedBox(height: 16),
       HazeSurface(
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: Column(
           children: [
             _ActionRow(
-              icon: Icons.qr_code_2,
-              title: 'Connect a wallet app',
-              detail: 'Your wallet app scans this account’s QR',
-              onTap: controller.busy ? null : controller.openAccountReveal,
+              icon: controller.connectionIntroductionPending
+                  ? Icons.qr_code_scanner
+                  : Icons.add_link,
+              title: controller.connectionIntroductionPending
+                  ? 'Scan request'
+                  : 'Connect a wallet app',
+              detail: controller.connectionIntroductionPending
+                  ? 'Sign a payment from Vizor'
+                  : 'Show this account to Vizor',
+              onTap: controller.busy
+                  ? null
+                  : controller.connectionIntroductionPending
+                  ? controller.openRequestReview
+                  : controller.openAccountReveal,
             ),
             const Divider(height: 1),
             _ActionRow(
@@ -838,6 +818,51 @@ class HomeScreen extends StatelessWidget {
       ),
     ],
   ];
+}
+
+class _HomePrimaryTask extends StatelessWidget {
+  const _HomePrimaryTask({required this.controller});
+
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final connecting = controller.connectionIntroductionPending;
+    return HazeSurface(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            header: true,
+            child: Text(
+              connecting ? 'Connect your wallet app' : 'Sign a payment',
+              style: HazeType.task.copyWith(
+                color: Theme.of(context).colorScheme.onSurface,
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            connecting
+                ? controller.setupMetadata?.origin == VaultSetupOrigin.restored
+                      ? 'In Vizor, choose to connect Vizor Vault and scan this phone’s account QR. If Vizor already shows this account, scan a request right away.'
+                      : 'In Vizor, choose to connect Vizor Vault and scan this phone’s account QR.'
+                : 'Scan a payment request from Vizor.',
+            style: Theme.of(context).textTheme.bodyLarge,
+          ),
+          const SizedBox(height: 24),
+          FilledButton(
+            onPressed: controller.busy
+                ? null
+                : connecting
+                ? controller.openAccountReveal
+                : controller.openRequestReview,
+            child: Text(connecting ? 'Connect a wallet app' : 'Scan request'),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Fills only the space Home's content leaves unused, so it never adds scroll
@@ -923,80 +948,6 @@ class _HomeAccountLine extends StatelessWidget {
       );
     },
   );
-}
-
-class _ScanAperture extends StatelessWidget {
-  const _ScanAperture();
-
-  @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-    child: SizedBox.square(
-      dimension: 56,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Positioned.fill(
-            child: CustomPaint(
-              painter: _ScanAperturePainter(
-                color: Theme.of(context).colorScheme.onSurface,
-              ),
-            ),
-          ),
-          Icon(Icons.qr_code_scanner, size: 22, color: context.secondaryText),
-        ],
-      ),
-    ),
-  );
-}
-
-class _ScanAperturePainter extends CustomPainter {
-  const _ScanAperturePainter({required this.color});
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
-      ..strokeCap = StrokeCap.square;
-    final arm = size.width * .22;
-    final right = size.width;
-    final bottom = size.height;
-    canvas.drawPath(
-      Path()
-        ..moveTo(0, arm)
-        ..lineTo(0, 0)
-        ..lineTo(arm, 0),
-      paint,
-    );
-    canvas.drawPath(
-      Path()
-        ..moveTo(right - arm, 0)
-        ..lineTo(right, 0)
-        ..lineTo(right, arm),
-      paint,
-    );
-    canvas.drawPath(
-      Path()
-        ..moveTo(right, bottom - arm)
-        ..lineTo(right, bottom)
-        ..lineTo(right - arm, bottom),
-      paint,
-    );
-    canvas.drawPath(
-      Path()
-        ..moveTo(arm, bottom)
-        ..lineTo(0, bottom)
-        ..lineTo(0, bottom - arm),
-      paint,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_ScanAperturePainter oldDelegate) =>
-      oldDelegate.color != color;
 }
 
 class SecurityScreen extends StatelessWidget {
@@ -1202,6 +1153,8 @@ class SettingsScreen extends StatelessWidget {
         controller: scroll,
         children: [
           const SizedBox(height: 8),
+          Text('This wallet', style: Theme.of(context).textTheme.labelMedium),
+          const SizedBox(height: 10),
           HazeSurface(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: _ActionRow(
@@ -1221,65 +1174,73 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          HazeSurface(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: _ActionRow(
-              icon: Icons.shield_outlined,
-              title: 'Security',
-              detail: 'Vault protection and recovery',
-              onTap: controller.busy
-                  ? null
-                  : () => controller.selectSection(AppSection.security),
-            ),
-          ),
-          const SizedBox(height: 28),
-          Text(
-            'App information',
-            style: Theme.of(context).textTheme.labelMedium,
-          ),
-          const SizedBox(height: 10),
-          for (final (index, (label, value)) in const [
+          for (final (index, (label, value)) in [
+            ('Account', 'Account 0'),
             ('Network', kSignerNetworkLabel),
-            ('Connection', 'QR only'),
-            ('Signing profile', 'Ordinary $kSignerNetwork signing'),
+            ('Protection', _profileLabel(controller.inventory?.profile)),
           ].indexed) ...[
             if (index > 0) const Divider(height: 1),
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 14),
+              padding: const EdgeInsets.symmetric(vertical: 12),
               child: HazeFactRow(label: label, value: value),
             ),
           ],
-          const SizedBox(height: 28),
-          Text('Privacy', style: Theme.of(context).textTheme.labelMedium),
-          const SizedBox(height: 10),
-          const _PrivacyAside(
-            text: 'Use this phone’s screen lock to restrict access. Every protected operation requires device authentication, and leaving the app hides private screens.',
+          const SizedBox(height: 16),
+          HazeNotice(
+            tone: HazeNoticeTone.info,
+            title: 'Keep this phone offline',
+            body:
+                'Keep Wi-Fi, Bluetooth and mobile data off${Platform.isAndroid ? ', and NFC off' : ''} in system settings. This app can’t check them.',
           ),
+          const SizedBox(height: 28),
+          Text(
+            'Recovery backup',
+            style: Theme.of(context).textTheme.labelMedium,
+          ),
+          const SizedBox(height: 10),
+          HazeSurface(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Column(
+              children: [
+                _ActionRow(
+                  icon: Icons.key_outlined,
+                  title: 'View recovery words',
+                  detail: 'Compare with your paper backup',
+                  onTap: controller.busy ? null : controller.openPhraseView,
+                ),
+                const Divider(height: 1),
+                _ActionRow(
+                  icon: Icons.warning_amber_outlined,
+                  title: 'My recovery words may be exposed',
+                  detail: 'Review the safe recovery path',
+                  onTap: controller.canOpenRecoveryGuide
+                      ? () => controller.openRecoveryGuide(
+                          topic: RecoveryTopic.phraseExposure,
+                        )
+                      : null,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 28),
+          Text('About', style: Theme.of(context).textTheme.labelMedium),
+          const SizedBox(height: 10),
+          const HazeFactRow(label: 'Version', value: '0.1.0 (build 1)'),
+          const SizedBox(height: 12),
+          const HazeFactRow(label: 'Connection', value: 'QR only'),
+          if (controller.canOpenRetirement) ...[
+            const SizedBox(height: 32),
+            _ActionRow(
+              icon: Icons.delete_outline,
+              title: 'Remove wallet from this phone',
+              detail: 'Stops this phone from signing for Account 0',
+              destructive: true,
+              onTap: controller.openRetirement,
+            ),
+          ],
         ],
       ),
     ),
-  );
-}
-
-class _PrivacyAside extends StatelessWidget {
-  const _PrivacyAside({required this.text});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Icon(Icons.lock_outline, size: 17, color: context.secondaryText),
-      const SizedBox(width: 8),
-      Expanded(
-        child: Text(
-          text,
-          style: Theme.of(context).textTheme.bodyMedium
-              ?.copyWith(color: context.secondaryText),
-        ),
-      ),
-    ],
   );
 }
 
@@ -1473,6 +1434,7 @@ class _ActionRow extends StatelessWidget {
     this.trailingIcon = Icons.chevron_right,
     this.minTileHeight = 72,
     this.verticalPadding = 12,
+    this.destructive = false,
   });
 
   final IconData? icon;
@@ -1482,6 +1444,7 @@ class _ActionRow extends StatelessWidget {
   final double minTileHeight;
   final double verticalPadding;
   final VoidCallback? onTap;
+  final bool destructive;
 
   /// The large-text threshold shared with fact rows and the account line.
   static bool largeText(BuildContext context) =>
@@ -1509,8 +1472,18 @@ class _ActionRow extends StatelessWidget {
       contentPadding: EdgeInsets.symmetric(vertical: verticalPadding),
       minTileHeight: minTileHeight,
       titleAlignment: large ? ListTileTitleAlignment.top : null,
-      leading: icon == null || large ? null : Icon(icon),
-      title: Text(title, style: titleStyle),
+      leading: icon == null || large
+          ? null
+          : Icon(
+              icon,
+              color: destructive ? Theme.of(context).colorScheme.error : null,
+            ),
+      title: Text(
+        title,
+        style: destructive
+            ? titleStyle.copyWith(color: Theme.of(context).colorScheme.error)
+            : titleStyle,
+      ),
       subtitle: detail == null
           ? null
           : Text(

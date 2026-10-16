@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/account_service.dart';
 import 'package:seal/data/presentation_preferences_service.dart';
 import 'package:seal/data/recovery_service.dart';
+import 'package:seal/data/setup_metadata_service.dart';
 import 'package:seal/data/vault_service.dart';
 import 'package:seal/ui/account_screen.dart';
 import 'package:seal/ui/app_controller.dart';
@@ -113,6 +114,10 @@ void main() {
   testWidgets(
     'account QR uses its exact revealed id only after the display lease is acquired',
     (tester) async {
+      rig.app.setupMetadata = const VaultSetupMetadata(
+        origin: VaultSetupOrigin.created,
+        month: '2026-10',
+      );
       final reveal = Completer<AccountDisplay>();
       final begin = Completer<void>();
       addTearDown(() {
@@ -125,7 +130,7 @@ void main() {
       expect(rig.presentation.begins, isEmpty);
       await tester.tap(find.byType(CheckboxListTile));
       await tester.pump();
-      await tester.tap(find.text('Reveal account QR'));
+      await tester.tap(find.text('Show account QR'));
       await _pump(tester);
       expect(rig.app.accountDisplayId, isNull);
       expect(rig.account.reveals, hasLength(1));
@@ -146,9 +151,18 @@ void main() {
       begin.complete();
       await _pump(tester);
       expect(find.byType(QrFramePlayer), findsOneWidget);
-      expect(find.text('Hide account QR'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.textContaining('created on this phone in 2026-10'),
+        150,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('created on this phone in 2026-10'),
+        findsOneWidget,
+      );
+      expect(find.text('Done'), findsOneWidget);
       final display = rig.app.accountDisplay!;
-      await tester.tap(find.text('Hide account QR'));
+      await tester.tap(find.text('Done'));
       expect(rig.app.accountDisplayId, isNull);
       expect(display.isClosed, isTrue);
       await _pump(tester);

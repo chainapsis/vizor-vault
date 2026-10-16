@@ -77,6 +77,23 @@ void main() {
     },
   );
 
+  test('every account QR reveal requires fresh consent', () async {
+    await open();
+    app.connectionIntroductionPending = true;
+    await app.revealAccount();
+    expect(app.accountDisplay, isNotNull);
+    expect(app.connectionIntroductionPending, isFalse);
+    await app.closeAccountReveal();
+
+    app.openAccountReveal();
+    expect(app.accountAcknowledged, isFalse);
+    await app.revealAccount();
+    expect(account.reveals, hasLength(1));
+    app.acknowledgeAccount(true);
+    await app.revealAccount();
+    expect(account.reveals, hasLength(2));
+  });
+
   test('hide erases modules before frame acknowledgement and exact native cancellation', () async {
     await open();
     await app.revealAccount();

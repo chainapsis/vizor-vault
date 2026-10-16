@@ -741,7 +741,7 @@ class HazeDirectionLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final incoming = direction == HazeDirection.fromWalletApp;
-    final text = incoming ? 'From your wallet app' : 'To your wallet app';
+    final text = incoming ? 'From Vizor' : 'To Vizor';
     final color = context.secondaryText;
     return Semantics(
       label: text,

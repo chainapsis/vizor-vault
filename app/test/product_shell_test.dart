@@ -568,7 +568,7 @@ void main() {
       expect(recovery.calls, [
         (RecoveryMode.restore, RecoveryProfile.androidStrongBox),
       ]);
-      expect(find.text('Sign a payment'), findsOneWidget);
+      expect(find.text('Connect your wallet app'), findsOneWidget);
       expect(find.text('Zcash\u00A0testnet'), findsOneWidget);
       expect(find.textContaining('Zcash testnet ·'), findsNothing);
       expect(find.text('Create a wallet'), findsNothing);
@@ -601,10 +601,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(
-      find.text('Scan a payment request from your wallet app.'),
-      findsOneWidget,
-    );
+    expect(find.text('Scan a payment request from Vizor.'), findsOneWidget);
     expect(find.text('Scan request'), findsOneWidget);
     expect(find.text('Keys stay on this phone'), findsNothing);
     expect(find.text('Zcash\u00A0testnet'), findsOneWidget);
@@ -612,11 +609,8 @@ void main() {
     expect(find.text('Create wallet'), findsNothing);
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Security'));
-    await tester.pumpAndSettle();
-    expect(find.text('Vault protected'), findsOneWidget);
-    expect(find.textContaining('StrongBox ·'), findsOneWidget);
-    expect(find.textContaining('Authentication on access'), findsOneWidget);
+    expect(find.text('This wallet'), findsOneWidget);
+    expect(find.text('Protection'), findsOneWidget);
     expect(find.text('Recovery backup'), findsOneWidget);
     expect(find.text('Compare with your paper backup'), findsOneWidget);
     expect(find.text('Vault access'), findsNothing);
@@ -624,31 +618,12 @@ void main() {
     expect(find.text('Device checklist'), findsNothing);
     expect(find.text('Fresh device authentication'), findsNothing);
     expect(find.text('QR only'), findsNothing);
-    await tester.scrollUntilVisible(
-      find.text('View latest device observation').hitTestable(),
-      180,
-    );
-    expect(find.text('Inspect again').hitTestable(), findsNothing);
-    await tester.tap(find.text('View latest device observation'));
-    await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.textContaining('Keep the OS current'),
-      120,
-    );
-    expect(find.textContaining('Keep the OS current'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('Inspect again').hitTestable(),
-      120,
-    );
-    expect(find.text('Inspect again').hitTestable(), findsOneWidget);
-    await tester.tap(find.byTooltip('Back'));
-    await tester.pumpAndSettle();
-    expect(find.text('App information'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('About'), 120);
     expect(find.text('Connection'), findsOneWidget);
     expect(find.text('QR only'), findsOneWidget);
-    expect(find.text('Signing profile'), findsOneWidget);
+    expect(find.text('Security'), findsNothing);
     expect(find.text('Vault status'), findsNothing);
-    expect(find.text('Protection'), findsNothing);
+    expect(find.text('Protection'), findsOneWidget);
     expect(find.text('Offline updates are not configured'), findsNothing);
     vault.profile = null;
     vault.state = VaultState.inconsistent;
@@ -745,7 +720,7 @@ void main() {
     },
   );
 
-  testWidgets('basic Home and Security stay readable at narrow large text', (
+  testWidgets('basic Home and Settings stay readable at narrow large text', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(320, 740);
@@ -781,28 +756,19 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Security'));
-    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('Compare with your paper backup'),
       180,
     );
     expect(find.text('Compare with your paper backup'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('View latest device observation').hitTestable(),
-      180,
-    );
-    await tester.tap(find.text('View latest device observation'));
-    await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.textContaining('Keep the OS current'),
-      180,
-    );
-    expect(find.textContaining('Keep the OS current'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('About'), 180);
+    expect(find.text('About'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Security rows drop leading icons at large text', (tester) async {
+  testWidgets('Settings recovery rows drop leading icons at large text', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(320, 740);
     tester.view.devicePixelRatio = 1;
     tester.platformDispatcher.textScaleFactorTestValue = 2;
@@ -823,19 +789,16 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Security'));
-    await tester.pumpAndSettle();
-
     final title = find.text('View recovery words');
     await tester.scrollUntilVisible(title.hitTestable(), 160);
     await tester.pumpAndSettle();
     // Rows are built lazily; check the icons once both rows are laid out.
     await tester.ensureVisible(find.text('My recovery words may be exposed'));
     await tester.pumpAndSettle();
-    final security = find.byType(SecurityScreen);
+    final settings = find.byType(SettingsScreen);
     for (final icon in [Icons.key_outlined, Icons.warning_amber_outlined]) {
       expect(
-        find.descendant(of: security, matching: find.byIcon(icon)),
+        find.descendant(of: settings, matching: find.byIcon(icon)),
         findsNothing,
       );
     }
@@ -958,7 +921,6 @@ void main() {
         'rests the horizon band below content in ${brightness.name}',
         (tester) async {
           await pumpLockedHome(tester, brightness: brightness);
-          expect(find.byIcon(Icons.qr_code_scanner), findsOneWidget);
           final band = find.byType(HazeHorizonBand);
           expect(band, findsOneWidget);
           final image = tester.widget<Image>(
@@ -1008,41 +970,20 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('aligns Security notice and removal with the page inset', (
+    testWidgets('keeps merged Settings facts and removal reachable', (
       tester,
     ) async {
       await pumpLockedHome(tester);
       await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
-      expect(find.byType(HazeFactRow), findsNWidgets(3));
+      expect(find.byType(HazeFactRow), findsNWidgets(5));
       expect(find.text('Zcash testnet'), findsOneWidget);
-      await tester.tap(find.text('Security'));
-      await tester.pumpAndSettle();
-      expect(
-        find.widgetWithText(HazeNotice, 'Physical validation pending'),
-        findsOneWidget,
-      );
-      // Ordinary text keeps the leading row icons.
-      expect(
-        find.descendant(
-          of: find.byType(SecurityScreen),
-          matching: find.byIcon(Icons.key_outlined),
-        ),
-        findsOneWidget,
-      );
       final remove = find.text('Remove wallet from this phone');
       await tester.scrollUntilVisible(remove.hitTestable(), 160);
       await tester.pumpAndSettle();
-      final observation = find.text('View latest device observation');
-      expect(
-        tester.getRect(remove).left,
-        closeTo(tester.getRect(observation).left, 1),
-      );
       expect(
         tester
-            .getSize(
-              find.ancestor(of: remove, matching: find.byType(TextButton)),
-            )
+            .getSize(find.ancestor(of: remove, matching: find.byType(ListTile)))
             .height,
         greaterThanOrEqualTo(48),
       );

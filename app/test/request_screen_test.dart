@@ -252,8 +252,8 @@ void main() {
         tester.widget<HazeDirectionLabel>(direction).direction,
         HazeDirection.fromWalletApp,
       );
-      expect(find.bySemanticsLabel('From your wallet app'), findsOneWidget);
-      final heading = find.text('Scan the request shown in your wallet app');
+      expect(find.bySemanticsLabel('From Vizor'), findsOneWidget);
+      final heading = find.text('Scan the request shown in Vizor');
       expect(
         tester.widget<Text>(heading).style,
         Theme.of(tester.element(heading)).textTheme.titleLarge,
@@ -377,7 +377,7 @@ void main() {
         tester.widget<HazeDirectionLabel>(direction).direction,
         HazeDirection.toWalletApp,
       );
-      expect(find.bySemanticsLabel('To your wallet app'), findsOneWidget);
+      expect(find.bySemanticsLabel('To Vizor'), findsOneWidget);
       final qrPlate = find.descendant(
         of: find.byType(QrFramePlayer),
         matching: find.byWidgetPredicate(
@@ -385,10 +385,7 @@ void main() {
               widget is CustomPaint && widget.painter is QrMatrixPainter,
         ),
       );
-      final heading = find.text(
-        'Return this to your wallet app',
-        skipOffstage: false,
-      );
+      final heading = find.text('Return this to Vizor', skipOffstage: false);
       final label = tester.getRect(direction);
       expect(label.top, greaterThanOrEqualTo(tester.getRect(qrPlate).bottom));
       expect(label.bottom, lessThanOrEqualTo(tester.getRect(heading).top));

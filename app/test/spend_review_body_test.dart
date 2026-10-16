@@ -497,7 +497,7 @@ void main() {
       expect(find.text('Dependent transaction'), findsOneWidget);
       expect(find.text('Stage 2 · Part 3'), findsOneWidget);
       expect(
-        find.textContaining('Your wallet app coordinates the remaining steps.'),
+        find.textContaining('Vizor coordinates the remaining steps.'),
         findsOneWidget,
       );
       expect(find.textContaining('independent'), findsNothing);

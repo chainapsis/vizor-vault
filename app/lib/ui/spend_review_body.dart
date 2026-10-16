@@ -42,7 +42,7 @@ class SpendReviewBody extends StatelessWidget {
                   'Stage ${scope.stageIndex + 1} · Part ${scope.partIndex + 1}',
                 ),
                 const Text(
-                  'This response covers this transaction. Your wallet app coordinates the remaining steps.',
+                  'This response covers this transaction. Vizor coordinates the remaining steps.',
                 ),
               ],
             ),

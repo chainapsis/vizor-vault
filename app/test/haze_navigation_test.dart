@@ -14,7 +14,7 @@ void main() {
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
   );
   testWidgets(
-    'Home has no bottom tabs and Settings owns the Security back path',
+    'Home has no bottom tabs and Settings contains wallet protection',
     (tester) async {
       tester.view.physicalSize = const Size(320, 568);
       tester.view.devicePixelRatio = 1;
@@ -36,10 +36,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(NavigationBar), findsNothing);
       expect(find.byType(BottomNavigationBar), findsNothing);
+      expect(find.text('Sign a payment'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('Connect a wallet app').hitTestable(),
         200,
       );
+      await tester.scrollUntilVisible(find.text('Scan request'), 100);
+      expect(find.text('Scan request'), findsOneWidget);
       final homeOffset = tester
           .state<ScrollableState>(find.byType(Scrollable).first)
           .position
@@ -48,26 +51,15 @@ void main() {
       await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
       expect(find.byType(SettingsScreen), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('App information').hitTestable(),
-        140,
-      );
-      expect(find.text('App information'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('Security').hitTestable(),
-        -140,
-      );
-      await tester.tap(find.text('Security').hitTestable());
+      expect(find.text('This wallet'), findsOneWidget);
+      await tester.drag(find.byType(ListView), const Offset(0, -300));
       await tester.pumpAndSettle();
-      expect(find.text('Vault protected'), findsOneWidget);
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(find.byType(SettingsScreen), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('App information').hitTestable(),
-        140,
-      );
-      expect(find.text('App information'), findsOneWidget);
+      expect(find.text('Protection'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Recovery backup'), 140);
+      expect(find.text('Recovery backup'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('About'), 140);
+      expect(find.text('About'), findsOneWidget);
+      expect(find.text('Security'), findsNothing);
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
       expect(find.byType(HomeScreen), findsOneWidget);

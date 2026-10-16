@@ -16,9 +16,7 @@ class RetirementScreen extends StatelessWidget {
     appBar: hazeAppBar(
       context,
       trailing: IconButton(
-        tooltip: controller.retirementBusy || controller.canCheckRetirement
-            ? 'Close removal'
-            : 'Keep wallet',
+        tooltip: 'Keep wallet',
         onPressed: controller.closeRetirement,
         icon: const Icon(Icons.close),
       ),
@@ -70,7 +68,7 @@ class RetirementScreen extends StatelessWidget {
 
                   if (_largeText(context)) ...[
                     const SizedBox(height: 16),
-                    _keepWallet(),
+                    _removeWallet(context),
                   ],
                 ],
               ),
@@ -82,11 +80,15 @@ class RetirementScreen extends StatelessWidget {
     bottomNavigationBar: HazeActionDock(
       key: const ValueKey('retirement-primary-action-dock'),
       child: _largeText(context)
-          ? _primary()
+          ? _keepWallet()
           : Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [_primary(), const SizedBox(height: 8), _keepWallet()],
+              children: [
+                _keepWallet(),
+                const SizedBox(height: 8),
+                _removeWallet(context),
+              ],
             ),
     ),
   );
@@ -95,25 +97,25 @@ class RetirementScreen extends StatelessWidget {
   static bool _largeText(BuildContext context) =>
       MediaQuery.textScalerOf(context).scale(14) >= 21;
 
-  Widget _primary() => FilledButton(
+  Widget _removeWallet(BuildContext context) => OutlinedButton(
     onPressed: controller.canCheckRetirement
         ? controller.checkRetirementAgain
         : controller.canLaunchRetirement
         ? controller.launchRetirement
         : null,
+    style: OutlinedButton.styleFrom(
+      foregroundColor: Theme.of(context).colorScheme.error,
+      side: BorderSide(color: Theme.of(context).colorScheme.error),
+    ),
     child: Text(
       controller.canCheckRetirement
           ? 'Check removal again'
-          : 'Review removal on this phone',
+          : 'Remove from this phone',
     ),
   );
 
-  Widget _keepWallet() => TextButton(
+  Widget _keepWallet() => FilledButton(
     onPressed: controller.closeRetirement,
-    child: Text(
-      controller.retirementBusy || controller.canCheckRetirement
-          ? 'Close removal'
-          : 'Keep wallet',
-    ),
+    child: const Text('Keep wallet'),
   );
 }

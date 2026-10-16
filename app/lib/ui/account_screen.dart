@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../data/presentation_preferences_service.dart';
 import '../data/signer_network.dart';
+import '../data/setup_metadata_service.dart';
 
 import 'app_controller.dart';
 import 'action_dock.dart';
@@ -37,7 +38,7 @@ class AccountScreen extends StatelessWidget {
           onPressed: controller.closeAccountReveal,
           icon: const Icon(Icons.close),
         ),
-        title: Text(compactConsent ? 'Share viewing access' : 'Account QR'),
+        title: const Text('Connect a wallet app'),
       ),
       body: SafeArea(
         child: HazePage(
@@ -53,7 +54,7 @@ class AccountScreen extends StatelessWidget {
                   if (display == null) ...[
                     if (!compactConsent) ...[
                       Text(
-                        'Share account viewing access',
+                        'Check what Vizor can see',
                         style: Theme.of(context).textTheme.headlineMedium,
                       ),
                       const SizedBox(height: 20),
@@ -61,7 +62,7 @@ class AccountScreen extends StatelessWidget {
                     HazeNotice(
                       tone: HazeNoticeTone.caution,
                       icon: Icons.visibility_outlined,
-                      title: 'The wallet app that scans this code can see this account’s activity, amounts and memos. It cannot spend funds. Anyone who copies this viewing key keeps the same access.',
+                      title: 'Vizor gets viewing access to this account’s activity, amounts and memos. Signing keys stay on this phone. Anyone who copies this viewing key keeps the same access.',
                       titleStyle: Theme.of(context).textTheme.bodyMedium,
                     ),
                     SizedBox(height: compactConsent ? 16 : 28),
@@ -74,12 +75,12 @@ class AccountScreen extends StatelessWidget {
                     SizedBox(height: compactConsent ? 16 : 28),
                     const _AccountAside(
                       icon: Icons.info_outline,
-                      text: 'In your wallet app, choose to connect Vizor Vault, then scan this code.',
+                      text: 'In Vizor, choose to connect Vizor Vault, then scan this code.',
                     ),
                     const SizedBox(height: 12),
                     const _AccountAside(
                       icon: Icons.visibility_outlined,
-                      text: 'Show the code only to your own wallet app, on a device where no one else can see or photograph it.',
+                      text: 'Show the code only to Vizor, on a device where no one else can see or photograph it.',
                     ),
                     if (controller.accountMessage case final message?) ...[
                       const SizedBox(height: 16),
@@ -123,7 +124,7 @@ class AccountScreen extends StatelessWidget {
                     const HazeDirectionLabel(HazeDirection.toWalletApp),
                     const SizedBox(height: 8),
                     Text(
-                      'Scan with your wallet app',
+                      'Scan with Vizor',
                       style: Theme.of(context).textTheme.headlineMedium,
                     ),
                     const SizedBox(height: 8),
@@ -133,30 +134,13 @@ class AccountScreen extends StatelessWidget {
                           ?.copyWith(color: context.secondaryText),
                     ),
                     const SizedBox(height: 12),
-                    const _AccountAside(
+                    _AccountAside(
                       icon: Icons.info_outline,
-                      text: 'This signer cannot determine the wallet birthday. Choose it in your wallet app before it scans history.',
-                    ),
-                    const SizedBox(height: 12),
-                    ExpansionTile(
-                      tilePadding: EdgeInsets.zero,
-                      title: const Text('Account details'),
-                      children: [
-                        _Detail(
-                          label: 'Account binding',
-                          value: display.accountCommitment,
-                        ),
-                        const SizedBox(height: 16),
-                        _Detail(
-                          label: 'Seed fingerprint',
-                          value: display.seedFingerprint,
-                        ),
-                        const SizedBox(height: 16),
-                      ],
+                      text: _birthdayGuidance(controller.setupMetadata),
                     ),
                     const SizedBox(height: 24),
                     Text(
-                      'Check that Account\u00A00 appears in your wallet app before hiding this QR. Hiding it clears this screen but cannot revoke a copied viewing key.',
+                      'Vizor should show Account found · Account\u00A00 · $kSignerNetworkLabel. Hiding this QR clears this screen but cannot revoke a copied viewing key.',
                       style: Theme.of(context).textTheme.bodySmall
                           ?.copyWith(color: context.secondaryText),
                     ),
@@ -172,7 +156,7 @@ class AccountScreen extends StatelessWidget {
         child: display != null
             ? FilledButton(
                 onPressed: controller.closeAccountReveal,
-                child: const Text('Hide account QR'),
+                child: const Text('Done'),
               )
             : Column(
                 mainAxisSize: MainAxisSize.min,
@@ -212,7 +196,7 @@ class AccountScreen extends StatelessWidget {
                               Flexible(child: Text('Authenticating')),
                             ],
                           )
-                        : const Text('Reveal account QR'),
+                        : const Text('Show account QR'),
                   ),
                 ],
               ),
@@ -220,6 +204,16 @@ class AccountScreen extends StatelessWidget {
     );
   }
 }
+
+String _birthdayGuidance(
+  VaultSetupMetadata? metadata,
+) => switch (metadata?.origin) {
+  VaultSetupOrigin.created =>
+    'This wallet was created on this phone in ${metadata!.month}. In Vizor, choose that month or an earlier one.',
+  VaultSetupOrigin.restored =>
+    'These recovery words were restored on this phone in ${metadata!.month}. In Vizor, use the wallet’s original date if you know it; otherwise choose an earlier date, not the restore month.',
+  null => 'This phone does not know when this wallet was first created. In Vizor, choose an earlier date rather than a later one so history is not missed.',
+};
 
 class _AccountAside extends StatelessWidget {
   const _AccountAside({required this.icon, required this.text});
@@ -257,30 +251,6 @@ class _AccountFacts extends StatelessWidget {
         ),
         if (index != rows.length - 1) const Divider(height: 1),
       ],
-    ],
-  );
-}
-
-class _Detail extends StatelessWidget {
-  const _Detail({required this.label, required this.value});
-  final String label;
-  final String value;
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(
-        label,
-        style: Theme.of(context).textTheme.bodySmall
-            ?.copyWith(color: context.secondaryText),
-      ),
-      const SizedBox(height: 6),
-      Text(
-        value,
-        textDirection: TextDirection.ltr,
-        style: Theme.of(context).textTheme.bodyMedium
-            ?.copyWith(fontFamily: 'Geist Mono'),
-      ),
     ],
   );
 }

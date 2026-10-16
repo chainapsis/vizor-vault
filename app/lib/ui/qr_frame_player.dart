@@ -62,7 +62,7 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
             Semantics(
               container: true,
               label:
-                  '${widget.label} frame ${_index + 1} of $count. Scan with your wallet app.',
+                  '${widget.label} frame ${_index + 1} of $count. Scan with Vizor.',
               image: true,
               child: ExcludeSemantics(
                 child: Center(

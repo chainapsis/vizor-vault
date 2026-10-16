@@ -73,8 +73,8 @@ class AddressScreen extends StatelessWidget {
                           },
                           message: switch (result.ownership) {
                             AddressOwnership.external => 'The signer derived this external receiving address from the local vault.',
-                            AddressOwnership.internal => 'This address belongs to the vault’s internal change scope. Use an external receiving address shown by your wallet app.',
-                            AddressOwnership.notOwned => 'Do not receive to this address for this vault. Check the account selected in your wallet app.',
+                            AddressOwnership.internal => 'This address belongs to the vault’s internal change scope. Use an external receiving address shown by Vizor.',
+                            AddressOwnership.notOwned => 'Do not receive to this address for this vault. Check the account selected in Vizor.',
                           },
                         ),
                         const SizedBox(height: 28),
@@ -83,7 +83,7 @@ class AddressScreen extends StatelessWidget {
                           const SizedBox(height: 20),
                           const _AddressAside(
                             icon: Icons.compare_arrows_outlined,
-                            text: 'Compare each group with the address in your wallet app before using it. This phone cannot see that app’s screen.',
+                            text: 'Compare each group with the address in Vizor before using it. This phone cannot see that app’s screen.',
                           ),
                         ],
                         const SizedBox(height: 24),
@@ -97,11 +97,11 @@ class AddressScreen extends StatelessWidget {
                         const SizedBox(height: 20),
                         const _AddressAside(
                           icon: Icons.info_outline,
-                          text: 'This check confirms local ownership only. It does not verify the wallet app or check balances and confirmations.',
+                          text: 'This check confirms local ownership only. It does not verify Vizor or check balances and confirmations.',
                         ),
                       ] else if (handle != null && id != null) ...[
                         Text(
-                          'Scan the address shown in your wallet app',
+                          'Scan the address shown in Vizor',
                           style: Theme.of(context).textTheme.headlineSmall,
                         ),
                         const SizedBox(height: 12),
@@ -140,7 +140,7 @@ class AddressScreen extends StatelessWidget {
                         Text(
                           controller.phase == AddressPhase.authenticating
                               ? 'The camera has stopped and the scanned address is fixed for this check. Confirm fresh device authentication to continue.'
-                              : 'Scan a receiving address shown by your wallet app. This signer will use fresh device authentication to check it against the local vault.',
+                              : 'Scan a receiving address shown by Vizor. This signer will use fresh device authentication to check it against the local vault.',
                         ),
                         const SizedBox(height: 28),
                         if (controller.busy)

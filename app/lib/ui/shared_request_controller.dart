@@ -84,7 +84,7 @@ final class SharedRequestController extends ChangeNotifier {
   static const walletAccessMessage =
       'Could not open your wallet on this phone. Review recovery steps before trying again.';
   static const wrongNetworkMessage =
-      'This request uses a different network. Check the network in your wallet app, then scan a matching request.';
+      'This request uses a different network. Check the network in Vizor, then scan a matching request.';
   static const unconfirmedResponseMessage =
       'Check Vizor before signing this payment again.';
 

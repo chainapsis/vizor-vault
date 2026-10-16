@@ -116,7 +116,7 @@ class UnlockHelpScreen extends StatelessWidget {
                         Text(
                           'Enter recovery words only in the offline signer’s '
                           'recovery screen. Never send them through QR or enter '
-                          'them in your wallet app.',
+                          'them in Vizor.',
                         ),
                       ],
                     ),

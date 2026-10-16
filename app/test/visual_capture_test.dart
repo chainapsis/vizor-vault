@@ -471,12 +471,12 @@ void main() {
     'create': ['Create wallet'],
     'restore': ['Use a recovery phrase instead'],
     'locked-home': ['Scan request'],
-    'account-reveal': ['Hide account QR'],
+    'account-reveal': ['Done'],
     'receive-verified': ['Hide and return home'],
     'security': ['View recovery words'],
     'settings': <String>[],
     'storage-fault': ['Review recovery steps'],
-    'removal': ['Review removal on this phone'],
+    'removal': ['Keep wallet'],
   };
   for (final viewport in captureViewports) {
     for (final entry in productScenarios.entries) {
