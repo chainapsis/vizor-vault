@@ -20,7 +20,7 @@ if output.exists():
     shutil.rmtree(output)
 if enabled:
     corpus_mode = os.environ.get("SEAL_NATIVE_PRODUCER_CORPUS", "legacy")
-    if corpus_mode not in {"legacy", "native-roundtrip"}:
+    if corpus_mode not in {"legacy", "native-roundtrip", "native-immediate"}:
         raise RuntimeError("Unknown native-producer fixture corpus")
     generated = Path(os.environ["DERIVED_FILE_DIR"]) / "seal-app-e2e-qr"
     subprocess.run(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
@@ -100,4 +100,34 @@ if enabled:
             ):
                 shutil.copyfile(generated_case / source, target / destination)
         (output / "native-producer-cases.json").write_bytes(lane_descriptor(network, reviews))
+    if corpus_mode == "native-immediate":
+        from ios_native_immediate_corpus import lane_descriptor, select_cases, verify_generated_request
+
+        network = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/read-signer-network.py"), "--require-explicit"],
+            cwd=ROOT, check=True, capture_output=True, text=True,
+        ).stdout.strip()
+        reviews, manifests = {}, {}
+        for case in select_cases(network):
+            generated_case = generated / "native-immediate" / case.identifier
+            if generated_case.is_symlink():
+                raise RuntimeError("Native Immediate generation path must not be a symlink")
+            if generated_case.exists():
+                shutil.rmtree(generated_case)
+            subprocess.run(
+                ["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+                 "immediate-corpus-request-qr-fixture", case.identifier, str(generated_case)],
+                cwd=ROOT, check=True,
+            )
+            reviews[case.identifier], manifests[case.identifier] = verify_generated_request(case, generated_case)
+            target = output / "native-producer" / case.identifier
+            target.mkdir(parents=True)
+            for source, destination in (
+                ("manifest.json", "manifest.json"),
+                ("expected-review.json", "expected-review.json"),
+                ("account-pairing.cbor", "account-pairing.cbor"),
+                ("request-qr/frames.json", "request-frames.json"),
+            ):
+                shutil.copyfile(generated_case / source, target / destination)
+        (output / "native-producer-cases.json").write_bytes(lane_descriptor(network, reviews, manifests))
     print(json.dumps({"testFixtures": "public native-vault QR/review only", "isolatedSimulatorApp": True}))

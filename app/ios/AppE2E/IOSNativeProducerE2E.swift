@@ -22,13 +22,19 @@ enum IOSNativeProducerE2E {
     case mainnetSelf = "mainnet-self-payment"
     case mainnetExternalSapling = "mainnet-external-sapling"
     case mainnetInternalSapling = "mainnet-internal-sapling-self"
+    case mainImmediateThree = "main-immediate-3"
+    case mainImmediateSeventeen = "main-immediate-17"
+    case testImmediateThree = "test-immediate-3"
+    case testImmediateSeventeen = "test-immediate-17"
 
     var network: IOSVaultNetwork {
       switch self {
       case .maximumNoChange, .v5ExternalSapling, .v5OwnedInternalSapling,
-           .testnetMaximum, .testnetExternalSapling, .testnetInternalSapling: return .testnet
+           .testnetMaximum, .testnetExternalSapling, .testnetInternalSapling,
+           .testImmediateThree, .testImmediateSeventeen: return .testnet
       case .mainnetMaximum, .mainnetOrdinary, .mainnetSelf,
-           .mainnetExternalSapling, .mainnetInternalSapling: return .mainnet
+           .mainnetExternalSapling, .mainnetInternalSapling,
+           .mainImmediateThree, .mainImmediateSeventeen: return .mainnet
       }
     }
 
@@ -37,8 +43,22 @@ enum IOSNativeProducerE2E {
       case .maximumNoChange, .v5ExternalSapling, .v5OwnedInternalSapling: return false
       case .testnetMaximum, .testnetExternalSapling, .testnetInternalSapling,
            .mainnetMaximum, .mainnetOrdinary, .mainnetSelf,
-           .mainnetExternalSapling, .mainnetInternalSapling: return true
+           .mainnetExternalSapling, .mainnetInternalSapling,
+           .mainImmediateThree, .mainImmediateSeventeen,
+           .testImmediateThree, .testImmediateSeventeen: return true
       }
+    }
+
+    var isImmediate: Bool {
+      switch self {
+      case .mainImmediateThree, .mainImmediateSeventeen,
+           .testImmediateThree, .testImmediateSeventeen: return true
+      default: return false
+      }
+    }
+
+    var startsExecutionLane: Bool {
+      rawValue.hasSuffix("maximum-no-change") || self == .mainImmediateThree || self == .testImmediateThree
     }
   }
 
@@ -180,7 +200,7 @@ enum IOSNativeProducerE2E {
         .appendingPathComponent("seal-ios-native-producer-\(runId)-runtime-ready.json")
       let ack = executionMarker.deletingLastPathComponent()
         .appendingPathComponent("seal-ios-native-producer-\(runId)-runtime-ack.json")
-      if profile.rawValue.hasSuffix("maximum-no-change") {
+      if profile.startsExecutionLane {
         precondition((try? manager.attributesOfItem(atPath: ready.path)) == nil
           && (try? manager.attributesOfItem(atPath: ack.path)) == nil)
         try! executionAnchor.write(to: executionMarker, options: [.withoutOverwriting])
@@ -225,10 +245,13 @@ enum IOSNativeProducerE2E {
       expectedPairing = try! Data(contentsOf: pairingURL)
       let frames = try! Data(contentsOf: framesURL)
       let source = try! JSONSerialization.jsonObject(with: manifest) as! [String: Any]
-      let pairingRecord = profile.isRoundtrip
-        ? (source["files"] as? [String: Any])?["account"] as? [String: Any]
-        : source["account_pairing"] as? [String: Any]
-      precondition(source["fixture"] as? String == profile.rawValue
+      let pairingRecord = profile.isImmediate
+        ? source["pairing"] as? [String: Any]
+        : profile.isRoundtrip
+          ? (source["files"] as? [String: Any])?["account"] as? [String: Any]
+          : source["account_pairing"] as? [String: Any]
+      let sourceCase = profile.isImmediate ? source["case"] as? String : source["fixture"] as? String
+      precondition(sourceCase == profile.rawValue
         && source["network"] as? String == IOSVaultNetwork.selected.label
         && source["synthetic_only"] as? Bool == true
         && expectedPairing.count == pairingRecord?["bytes"] as? Int

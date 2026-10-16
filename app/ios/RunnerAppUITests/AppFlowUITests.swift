@@ -45,6 +45,7 @@ final class AppFlowUITests: XCTestCase {
   private var nativeProducerLaunchAuthorized = false
   private var isNativeProducerTest: Bool {
     name.contains("testNativeProducerSigningProfiles") || name.contains("testNativeCorpusSigningProfiles")
+      || name.contains("testNativeImmediateSigningProfiles")
   }
   private struct NativeCorpusOutput: Decodable {
     let address: String
@@ -90,14 +91,22 @@ final class AppFlowUITests: XCTestCase {
     precondition((1...(96 * 1024)).contains(data.count))
     let descriptor = try! JSONDecoder().decode(NativeCorpusDescriptor.self, from: data)
     let cases: [String]
-    switch descriptor.network {
-    case "mainnet": cases = ["mainnet-maximum-no-change", "mainnet-ordinary", "mainnet-self-payment",
-                              "mainnet-external-sapling", "mainnet-internal-sapling-self"]
-    case "testnet": cases = ["testnet-maximum-no-change", "testnet-external-sapling", "testnet-internal-sapling-self"]
-    default: preconditionFailure("Invalid native corpus network")
+    switch (descriptor.schema, descriptor.network) {
+    case ("seal.ios-native-corpus-ui.v1", "mainnet"):
+      cases = ["mainnet-maximum-no-change", "mainnet-ordinary", "mainnet-self-payment",
+               "mainnet-external-sapling", "mainnet-internal-sapling-self"]
+    case ("seal.ios-native-corpus-ui.v1", "testnet"):
+      cases = ["testnet-maximum-no-change", "testnet-external-sapling", "testnet-internal-sapling-self"]
+    case ("seal.ios-native-immediate-ui.v1", "mainnet"):
+      cases = ["main-immediate-3", "main-immediate-17"]
+    case ("seal.ios-native-immediate-ui.v1", "testnet"):
+      cases = ["test-immediate-3", "test-immediate-17"]
+    default: preconditionFailure("Invalid native corpus family or network")
     }
-    precondition(descriptor.schema == "seal.ios-native-corpus-ui.v1"
-      && descriptor.indexSha256 == "ee49d62bea190d15bbb15210236738b61c6124daa697d896edd9a98819aad9ac"
+    let index = descriptor.schema == "seal.ios-native-immediate-ui.v1"
+      ? "d1d19a8d8aa2ee65547bf369c5b3225fa15187ae9a03e5acadae8ea7dbaed3e3"
+      : "ee49d62bea190d15bbb15210236738b61c6124daa697d896edd9a98819aad9ac"
+    precondition(descriptor.indexSha256 == index
       && descriptor.cases.map(\.profile) == cases)
     for item in descriptor.cases {
       precondition(item.network == descriptor.network && item.review.network == descriptor.network
@@ -229,7 +238,10 @@ final class AppFlowUITests: XCTestCase {
       app.launchArguments += ["--seal-presentation-preferences-e2e", "--seal-presentation-fresh"]
     }
     if isNativeProducerTest {
-      guard (Self.nativeCorpusDescriptor != nil) == name.contains("testNativeCorpusSigningProfiles") else {
+      let selectedSchema = name.contains("testNativeImmediateSigningProfiles")
+        ? "seal.ios-native-immediate-ui.v1"
+        : name.contains("testNativeCorpusSigningProfiles") ? "seal.ios-native-corpus-ui.v1" : nil
+      guard Self.nativeCorpusDescriptor?.schema == selectedSchema else {
         throw NSError(domain: "NativeCorpusTestSelection", code: 1)
       }
       let runId = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_NATIVE_PRODUCER_RUN_ID"])
@@ -409,6 +421,10 @@ final class AppFlowUITests: XCTestCase {
     try runNativeProducerSigningProfiles()
   }
 
+  func testNativeImmediateSigningProfiles() throws {
+    try runNativeProducerSigningProfiles()
+  }
+
   private func runNativeProducerSigningProfiles() throws {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
@@ -451,7 +467,8 @@ final class AppFlowUITests: XCTestCase {
       allowCameraIfPrompted()
       authenticate("Allow")
       observed("review-authenticated")
-      wait("Review send")
+      wait(Self.nativeCorpusDescriptor?.schema == "seal.ios-native-immediate-ui.v1"
+        ? "Review migration" : "Review send")
       verifyNativeProducerReview(profile)
       observed("review-visible")
       captureNativeProducer(profile, "review")
@@ -465,6 +482,10 @@ final class AppFlowUITests: XCTestCase {
       authenticate("Allow")
       observed("finish-authenticated")
       wait("Show to Vizor")
+      if Self.nativeCorpusDescriptor?.schema == "seal.ios-native-immediate-ui.v1",
+         let expected = Self.nativeCorpusDescriptor?.cases.first(where: { $0.profile == profile }) {
+        verifyNativeImmediateResponse(expected)
+      }
       let responseFrames = captureNativeProducerQr(
         profile: profile, label: "Signed response QR", suffix: "signed-response")
       observed("response-visible")
@@ -612,6 +633,10 @@ final class AppFlowUITests: XCTestCase {
 
   private func verifyNativeCorpusReview(_ expected: NativeCorpusCase) {
     let review = expected.review
+    if Self.nativeCorpusDescriptor?.schema == "seal.ios-native-immediate-ui.v1" {
+      verifyNativeImmediateReview(expected)
+      return
+    }
     let payments = review.outputs.filter { $0.role != "owned_internal" }
     let internalOutputs = review.outputs.filter { $0.role == "owned_internal" }
     if payments.isEmpty {
@@ -651,6 +676,69 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(app.descendants(matching: .any)
       .matching(NSPredicate(format: "label == %@", String(review.expiryHeight))).firstMatch.isHittable)
     recordDesignScreen("native-producer-\(expected.profile)-review.png")
+  }
+
+  private func verifyNativeImmediateReview(_ expected: NativeCorpusCase) {
+    let review = expected.review
+    XCTAssertEqual(review.outputs.count, 1)
+    let output = review.outputs[0]
+    XCTAssertEqual(output.role, "owned_internal")
+    XCTAssertEqual(output.pool, "ironwood")
+    XCTAssertEqual(review.externalPaymentZat, 0)
+    XCTAssertEqual(review.externalDebitZat, review.feeZat)
+    reveal("Amount")
+    reveal(corpusZec(output.amountZat))
+    reveal("Fees")
+    reveal(corpusZec(review.feeZat))
+    reveal("Migration complete in")
+    reveal("~5 mins after broadcast")
+    reveal("This transaction moves Orchard funds to Ironwood. Vizor must broadcast it; actual confirmation time can vary.")
+    reveal("Belongs to Account 0 · verified by this phone")
+    reveal("Ironwood")
+    reveal("Full address")
+    let fullAddress = app.buttons.matching(NSPredicate(format: "label == %@", "Full address")).firstMatch
+    XCTAssertTrue(fullAddress.isHittable)
+    fullAddress.tap()
+    reveal(output.address)
+    let exact = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label == %@", output.address)).allElementsBoundByIndex
+      .filter { $0.isHittable && !$0.frame.isEmpty }
+    XCTAssertEqual(exact.count, 1, "Missing exact Immediate owned Ironwood address")
+    reveal("Total leaving Account 0")
+    reveal(corpusZec(review.externalDebitZat))
+    reveal("Signing with")
+    reveal("Account 0 · Zcash \(expected.network)")
+    reveal("Expires at block")
+    reveal(String(review.expiryHeight))
+    recordDesignScreen("native-producer-\(expected.profile)-review.png")
+  }
+
+  private func verifyNativeImmediateResponse(_ expected: NativeCorpusCase) {
+    let migrated = expected.review.outputs.filter { $0.role == "owned_internal" && $0.pool == "ironwood" }
+    XCTAssertEqual(migrated.count, 1)
+    guard let output = migrated.first else { return }
+    reveal("Amount")
+    reveal(corpusZec(output.amountZat))
+    reveal("To")
+    reveal("This account")
+    XCTAssertFalse(app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label == %@", "0 ZEC")).firstMatch.exists,
+      "Immediate response must not present the zero external-payment amount")
+    reveal("Signed migration details")
+    XCTAssertTrue(element("Signed migration details").isHittable)
+    tap("Signed migration details")
+    reveal("Migration complete in")
+    tap("Signed migration details")
+
+    let qr = app.images
+      .matching(NSPredicate(format: "label BEGINSWITH %@", "Signed response QR frame ")).firstMatch
+    let viewport = app.frame
+    for _ in 0..<16 {
+      let frame = qr.frame
+      if qr.exists && !frame.isEmpty && frame.minY >= viewport.minY && frame.maxY <= viewport.maxY { return }
+      app.swipeDown(velocity: .slow)
+    }
+    XCTFail("Immediate signed-response QR did not return fully into the capture viewport")
   }
 
   private func verifyNativeProducerInternalOutput(

@@ -25,6 +25,7 @@ RUNNER_PACKAGE = PACKAGE + ".uitests.xctrunner"
 DESTINATION_TEST_BUNDLE = "__TESTHOST__/PlugIns/RunnerAppUITests.xctest"
 TEST_ID = "AppFlowUITests/testNativeProducerSigningProfiles()"
 CORPUS_TEST_ID = "AppFlowUITests/testNativeCorpusSigningProfiles()"
+IMMEDIATE_TEST_ID = "AppFlowUITests/testNativeImmediateSigningProfiles()"
 TEST_SELECTOR = "RunnerAppUITests/" + TEST_ID.removesuffix("()")
 REPORT_SCHEMA = "seal.ios-native-producer-e2e.report.v1"
 UI_SCHEMA = "seal.ios-native-producer-ui.v1"
@@ -257,16 +258,20 @@ def inject_test_manifest(base: Path, destination: Path, *, corpus_descriptor: st
     return target
 
 
-def build_command(build: Path, destination: str, *, network: str = "testnet", native_corpus: bool = False) -> list[str | Path]:
+def build_command(build: Path, destination: str, *, network: str = "testnet",
+                  native_corpus: bool = False, native_immediate: bool = False) -> list[str | Path]:
     if network not in {"mainnet", "testnet"}:
         raise RuntimeError("Invalid compiled signer network")
+    if native_corpus and native_immediate:
+        raise RuntimeError("Only one native-producer corpus may be selected")
     define = base64.b64encode(f"SEAL_SIGNER_NETWORK={network}".encode()).decode("ascii")
+    corpus_mode = "native-immediate" if native_immediate else "native-roundtrip" if native_corpus else "legacy"
     return [
         "xcodebuild", "-workspace", "app/ios/Runner.xcworkspace", "-scheme", "RunnerAppE2E",
         "-configuration", "Debug", "-sdk", "iphonesimulator", "-destination", destination,
         "-derivedDataPath", build, "CODE_SIGNING_ALLOWED=NO",
         "SEAL_APP_TEST_CONDITIONS=SEAL_APP_E2E", f"SEAL_APP_BUNDLE_IDENTIFIER={PACKAGE}",
-        f"DART_DEFINES={define}", f"SEAL_NATIVE_PRODUCER_CORPUS={'native-roundtrip' if native_corpus else 'legacy'}",
+        f"DART_DEFINES={define}", f"SEAL_NATIVE_PRODUCER_CORPUS={corpus_mode}",
         "-parallel-testing-enabled", "NO", "build-for-testing",
     ]
 
@@ -375,6 +380,16 @@ def _exact(value: object, keys: set[str], description: str) -> dict:
     if not isinstance(value, dict) or set(value) != keys:
         raise RuntimeError(f"Invalid native-producer {description} schema")
     return value
+
+
+def _same_json(left: object, right: object) -> bool:
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return set(left) == set(right) and all(_same_json(left[key], right[key]) for key in left)
+    if isinstance(left, list):
+        return len(left) == len(right) and all(_same_json(a, b) for a, b in zip(left, right))
+    return left == right
 
 
 def _hex64(value: object) -> bool:
@@ -528,9 +543,9 @@ def verify_native_evidence(value: object, profile: str, packaged: dict,
     if expected_review is None:
         verify_legacy_review(facts, profile)
     else:
-        from ios_native_corpus import same_json
-        if not isinstance(expected_review, dict) or set(expected_review) != REVIEW_KEYS or not same_json(facts, expected_review):
-            raise RuntimeError("Native corpus review differs from the complete SDK-derived frozen review")
+        if not isinstance(expected_review, dict) or set(expected_review) != REVIEW_KEYS or \
+                not _same_json(facts, expected_review):
+            raise RuntimeError("Native corpus review differs from the complete expected review")
 
     response = _exact(evidence["response"], {
         "bytes", "sha256", "render", "frameCount", "matrices", "cleanup",
@@ -1005,10 +1020,14 @@ def verify_pairing_transport(profile: str, decoded: Path, *, corpus_case=None) -
     command(arguments, timeout=180)
 
 
-def run_lane(artifact: dict, simulator: str, current: Path, *, corpus_cases=(), expected_reviews=None) -> dict:
-    by_case = {case.identifier: case for case in corpus_cases}
-    profiles_to_run = tuple(by_case) if corpus_cases else PROFILES
-    test_id = CORPUS_TEST_ID if corpus_cases else TEST_ID
+def run_lane(artifact: dict, simulator: str, current: Path, *, corpus_cases=(), expected_reviews=None,
+             corpus_provider=None) -> dict:
+    if corpus_provider is not None and corpus_cases:
+        raise RuntimeError("Use one explicit corpus provider")
+    by_case = (corpus_provider.by_case if corpus_provider is not None
+               else {case.identifier: case for case in corpus_cases})
+    profiles_to_run = tuple(by_case) if by_case else PROFILES
+    test_id = corpus_provider.test_id if corpus_provider is not None else CORPUS_TEST_ID if corpus_cases else TEST_ID
     test_selector = "RunnerAppUITests/" + test_id.removesuffix("()")
     app = artifact["appPath"]
     runner = artifact["runnerPath"]
@@ -1033,7 +1052,7 @@ def run_lane(artifact: dict, simulator: str, current: Path, *, corpus_cases=(), 
     ], artifact, simulator, current)
     summary = json.loads(command(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", result]))
     tests = json.loads(command(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", result]))
-    identifier_url = (verify_test_result(summary, tests, simulator, test_id=test_id) if corpus_cases
+    identifier_url = (verify_test_result(summary, tests, simulator, test_id=test_id) if by_case
                       else verify_test_result(summary, tests, simulator))
     installed_after = Path(command(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "app"]))
     installed_runner_after = Path(command([
@@ -1063,7 +1082,10 @@ def run_lane(artifact: dict, simulator: str, current: Path, *, corpus_cases=(), 
             response_rows, exported, profile_output / "response-screenshots", f"{profile} response")
 
         case = by_case.get(profile)
-        verify_pairing_transport(profile, account_decoded, corpus_case=case)
+        if corpus_provider is None:
+            verify_pairing_transport(profile, account_decoded, corpus_case=case)
+        else:
+            corpus_provider.verify_pairing(case, account_decoded)
         response_source = documents / f"seal-ios-native-producer-{profile}-response.cbor"
         response = profile_output / "response.cbor"
         response.write_bytes(regular_file_bytes(response_source, 192 * 1024))
@@ -1075,7 +1097,7 @@ def run_lane(artifact: dict, simulator: str, current: Path, *, corpus_cases=(), 
                      "native-producer-response-qr-fixture", profile, response, qr], timeout=180)
             matrix_root = qr
             verify_frames_command = "verify-native-producer-response-frames"
-        else:
+        elif corpus_provider is None:
             from ios_native_corpus import (decode_frames, commitment, same_json, INDEX_SHA256, PRODUCER_COMMIT)
             command(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
                      "native-corpus-response-qr-fixture", profile, response, qr], timeout=180)
@@ -1093,12 +1115,20 @@ def run_lane(artifact: dict, simulator: str, current: Path, *, corpus_cases=(), 
             matrix_root = qr / "response-qr"
             decode_frames(regular_file_bytes(matrix_root / "frames.json", 96 * 1024), "NativeCorpusSigningResponse", 400, 12)
             verify_frames_command = "verify-native-corpus-response-frames"
+        else:
+            matrix_root = corpus_provider.prepare_response(case, response, qr, expected_reviews[profile])
+            verify_frames_command = None
         canonical_matrices = strict_json(matrix_root / "expected-matrices.json", 512 * 1024)
         canonical_frames = strict_json(matrix_root / "frames.json", 128 * 1024).get("frames")
         if not isinstance(canonical_frames, list) or len(canonical_frames) != response_count:
             raise RuntimeError(f"{profile} response screenshot count differs from the canonical transport")
-        command(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
-                 verify_frames_command, profile, response_decoded, response], timeout=180)
+        proof_finalization = None
+        if corpus_provider is None:
+            command(["cargo", "run", "--locked", "-p", "seal-test-host", "--",
+                     verify_frames_command, profile, response_decoded, response], timeout=180)
+        else:
+            proof_finalization = corpus_provider.verify_response_frames(
+                case, response_decoded, response, profile_output)
 
         evidence_source = documents / f"seal-ios-native-producer-{profile}.json"
         evidence_path = profile_output / "native-evidence.json"
@@ -1116,13 +1146,16 @@ def run_lane(artifact: dict, simulator: str, current: Path, *, corpus_cases=(), 
                 evidence["response"]["sha256"] != sha256(response) or \
                 evidence["pairing"]["frameCount"] != account_count:
             raise RuntimeError(f"{profile} native evidence differs from actual response or QR captures")
-        profiles.append({
+        profile_record = {
             "profile": profile, "uiReceiptSha256": sha256(receipt_path),
             "nativeEvidenceSha256": sha256(evidence_path), "responseSha256": sha256(response),
             "accountScreenshots": account_captures, "responseScreenshots": response_captures,
             "decodedAccountFrames": artifact_path(account_decoded),
             "decodedResponseFrames": artifact_path(response_decoded),
-        })
+        }
+        if proof_finalization is not None:
+            profile_record["proofFinalization"] = proof_finalization
+        profiles.append(profile_record)
     final_data = Path(command(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "data"]))
     require_containers(anchors)
     if container_identity(final_data) != anchors["app"] or execution_container(final_data, artifact["runId"], artifact["runtimeNonce"], profiles_to_run) != execution:
