@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -114,6 +115,17 @@ def fixture() -> tuple[dict, bytes, bytes]:
 
 
 class AndroidNativeImmediateEvidenceTests(unittest.TestCase):
+    def test_fixture_rejects_missing_or_non_boolean_synthetic_marker(self):
+        for manifest in ({}, {"synthetic_only": False}, {"synthetic_only": 1},
+                         {"synthetic_only": None}):
+            with self.subTest(manifest=manifest), \
+                    patch.object(MODULE.corpus, "read_regular", side_effect=[
+                        b"pairing", b"request", json.dumps(review()).encode(),
+                    ]), \
+                    patch.object(MODULE.corpus, "read_object", return_value=manifest):
+                with self.assertRaisesRegex(RuntimeError, "explicitly synthetic-only"):
+                    MODULE.corpus.verify_fixture("main-immediate-3", Path("fixture"))
+
     def test_sources_register_exact_immediate_family(self):
         gradle = (MODULE.ROOT / "app/android/app/build.gradle.kts").read_text()
         instrumentation = (

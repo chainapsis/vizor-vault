@@ -68,6 +68,8 @@ def verify_fixture(case: str, directory: Path) -> dict:
     review_bytes = read_regular(directory / "expected-review.json", 128 * 1024)
     review = json.loads(review_bytes)
     manifest = read_object(directory / "manifest.json")
+    if manifest.get("synthetic_only") is not True:
+        raise RuntimeError("Immediate app fixture must be explicitly synthetic-only")
     source_index = read_regular(directory / "source-index.json", 128 * 1024)
     cases = read_regular(directory / "cases.json", 128 * 1024)
     packaged_frames = directory / "request-frames.json"
