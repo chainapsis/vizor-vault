@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../data/account_display_name.dart';
 import '../data/presentation_preferences_service.dart';
 import '../data/shared_spend_service.dart';
+import '../data/transparent_operation_review.dart';
 import 'action_dock.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
@@ -18,6 +19,7 @@ import 'scroll_affordance.dart';
 import 'shared_request_controller.dart';
 import 'slide_to_approve.dart';
 import 'spend_review_body.dart';
+import 'transparent_operation_review_body.dart';
 
 /// The single native-owned signing flow. QR callbacks never supply a review.
 class SharedRequestScreen extends StatefulWidget {
@@ -118,8 +120,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
       final frozen = controller.review;
       final ordinaryReady = frozen is SharedSpendReviewReady ? frozen : null;
       final linkedReady = frozen is SharedLinkedTexReviewReady ? frozen : null;
+      final operationReady = frozen is SharedTransparentOperationReviewReady
+          ? frozen
+          : null;
       final review = ordinaryReady?.review.review;
       final linkedReview = linkedReady?.review;
+      final operationReview = operationReady?.review;
       final response = controller.response;
       final source = controller.responseSource;
       final id = controller.operationId;
@@ -128,6 +134,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
           frozen != null && response != null && source != null;
       final showingReview = frozen != null && response == null;
       final migrationOutput = review?.orchardToIronwoodOutput;
+      final shielding =
+          operationReview?.presentationKind ==
+          TransparentOperationPresentation.shielding;
       final authorizing = controller.phase == RequestPhase.authorizing;
       final contentIdentity = showingReview
           ? 'review:${frozen.binding.reviewHash}'
@@ -146,7 +155,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
             showingResponse
                 ? 'Show to Vizor'
                 : showingReview
-                ? (migrationOutput == null ? 'Review send' : 'Review migration')
+                ? shielding
+                      ? 'Review shielding'
+                      : (migrationOutput == null
+                            ? 'Review send'
+                            : 'Review migration')
                 : 'Scan request',
           ),
           trailing: showingReview || showingResponse
@@ -228,11 +241,19 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                 HazeFactRow(
                                   label: 'Amount',
                                   value:
-                                      '${formatReviewZecAmount(linkedReview?.recipientValueZat ?? migrationOutput?.amountZat ?? review!.externalPaymentZat)} ZEC',
+                                      '${formatReviewZecAmount(operationReview?.amountZat ?? linkedReview?.recipientValueZat ?? migrationOutput?.amountZat ?? review!.externalPaymentZat)} ZEC',
                                 ),
                                 HazeFactRow(
                                   label: 'To',
-                                  value: linkedReview != null
+                                  value: operationReview != null
+                                      ? operationReview.recipient == null
+                                            ? '${widget.accountName.signingLabel} · Shielded balance'
+                                            : compactReviewAddress(
+                                                operationReview
+                                                    .recipient!
+                                                    .address,
+                                              )
+                                      : linkedReview != null
                                       ? compactReviewAddress(
                                           linkedReview.recipientTexAddress,
                                         )
@@ -252,6 +273,14 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                             title: Text(
                               linkedReview != null
                                   ? 'Signed TEX payment details'
+                                  : operationReview != null
+                                  ? shielding
+                                        ? 'Signed shielding details'
+                                        : operationReview.presentationKind ==
+                                              TransparentOperationPresentation
+                                                  .linkedPayment
+                                        ? 'Signed linked payment details'
+                                        : 'Signed payment details'
                                   : migrationOutput == null
                                   ? 'Signed payment details'
                                   : 'Signed migration details',
@@ -260,6 +289,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                               if (linkedReview != null)
                                 LinkedTexReviewBody(
                                   review: linkedReview,
+                                  accountName: widget.accountName,
+                                )
+                              else if (operationReview != null)
+                                TransparentOperationReviewBody(
+                                  review: operationReview,
                                   accountName: widget.accountName,
                                 )
                               else
@@ -287,6 +321,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                     review: linkedReview,
                                     accountName: widget.accountName,
                                   )
+                                : operationReview != null
+                                ? TransparentOperationReviewBody(
+                                    review: operationReview,
+                                    accountName: widget.accountName,
+                                  )
                                 : SpendReviewBody(
                                     review: review!,
                                     accountName: widget.accountName,
@@ -298,7 +337,16 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                             const SizedBox(height: 12),
                             Text(
                               migrationOutput == null
-                                  ? linkedReview == null
+                                  ? operationReview != null
+                                        ? shielding
+                                              ? 'Follow the system prompt to shield these funds.'
+                                              : operationReview
+                                                        .presentationKind ==
+                                                    TransparentOperationPresentation
+                                                        .linkedPayment
+                                              ? 'Follow the system prompt to sign both linked transactions.'
+                                              : 'Follow the system prompt to sign this payment.'
+                                        : linkedReview == null
                                         ? 'Follow the system prompt to sign this payment.'
                                         : 'Follow the system prompt to sign both linked transactions.'
                                   : 'Follow the system prompt to sign this migration transaction.',

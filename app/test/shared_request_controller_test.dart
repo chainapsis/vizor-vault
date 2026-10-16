@@ -15,6 +15,7 @@ import 'package:seal/ui/shared_request_controller.dart';
 
 import 'support/shared_spend_fixture_service.dart';
 import 'support/linked_tex_fixtures.dart';
+import 'support/transparent_operation_fixtures.dart';
 
 const _channel = MethodChannel('com.chainapsis.seal/native');
 const _codec = StandardMethodCodec();
@@ -198,6 +199,24 @@ final class _Rig {
         id!,
         'review',
         linkedTexReviewResult(handle: _handle, remainingMs: remainingMs),
+      ),
+    );
+    await flush();
+  }
+
+  Future<void> transparentOperationReviewReady({
+    String presentation = 'payment',
+    int remainingMs = 120000,
+  }) async {
+    await emit(
+      _event(
+        id!,
+        'review',
+        transparentOperationReviewResult(
+          presentation: presentation,
+          handle: _handle,
+          remainingMs: remainingMs,
+        ),
       ),
     );
     await flush();
@@ -392,6 +411,47 @@ void main() {
             .single
             .arguments,
         {'version': 1, 'id': value.id, 'displayId': _display},
+      );
+    },
+  );
+
+  test(
+    'transparent operation keeps its four-field binding through approval',
+    () async {
+      final value = rig();
+
+      await value.controller.start();
+      await value.scanReady(remainingMs: 120000);
+      await value.transparentOperationReviewReady(
+        presentation: 'linked_payment',
+      );
+
+      expect(value.controller.phase, RequestPhase.reviewing);
+      expect(
+        value.controller.review,
+        isA<SharedTransparentOperationReviewReady>(),
+      );
+      final ready =
+          value.controller.review! as SharedTransparentOperationReviewReady;
+      expect(ready.binding.toChannelValue(), {
+        'profile': 'transparent_operation_v1',
+        'handle': _handle,
+        'operationDigest': transparentOperationFixtureDigest,
+        'reviewHash': transparentOperationFixtureReviewHash,
+      });
+
+      await value.controller.approve();
+      expect(value.controller.phase, RequestPhase.responded);
+      expect(
+        value.calls
+            .where((call) => call.method == 'finishSharedSpend')
+            .single
+            .arguments,
+        {
+          'version': 1,
+          'id': value.id,
+          'binding': ready.binding.toChannelValue(),
+        },
       );
     },
   );

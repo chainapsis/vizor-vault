@@ -22,6 +22,7 @@ import 'package:seal/ui/slide_to_approve.dart';
 import 'support/design_capture.dart';
 import 'support/linked_tex_fixtures.dart';
 import 'support/spend_review_fixtures.dart';
+import 'support/transparent_operation_fixtures.dart';
 
 const _channel = MethodChannel('com.chainapsis.seal/native');
 const _codec = StandardMethodCodec();
@@ -130,6 +131,7 @@ final class _ScreenRig {
     this.finishReply,
     this.hiddenFrameGate,
     this.linkedTex = false,
+    this.transparentPresentation,
     this.accountName = AccountDisplayName.defaultAccount0,
     Map<String, dynamic>? nativeReview,
   }) : nativeReview = nativeReview ?? _review {
@@ -147,6 +149,7 @@ final class _ScreenRig {
   final Completer<Map<String, dynamic>>? finishReply;
   final Completer<void>? hiddenFrameGate;
   final bool linkedTex;
+  final String? transparentPresentation;
   final AccountDisplayName accountName;
   final Map<String, dynamic> nativeReview;
   final messenger =
@@ -187,7 +190,9 @@ final class _ScreenRig {
               'phase': 'response',
               'displayId': _display,
               'frameCount': 1,
-              'remainingMs': linkedTex ? 120000 : 300000,
+              'remainingMs': linkedTex || transparentPresentation != null
+                  ? 120000
+                  : 300000,
             },
       'sharedSpendResponseFrame' => {
         'version': 1,
@@ -235,7 +240,12 @@ final class _ScreenRig {
     _event(
       id!,
       'review',
-      linkedTex
+      transparentPresentation != null
+          ? transparentOperationReviewResult(
+              presentation: transparentPresentation!,
+              handle: _handle,
+            )
+          : linkedTex
           ? linkedTexReviewResult(handle: _handle)
           : {
               'binding': _binding(nativeReview),
@@ -335,6 +345,7 @@ void main() {
     Completer<Map<String, dynamic>>? finishReply,
     Completer<void>? hiddenFrameGate,
     bool linkedTex = false,
+    String? transparentPresentation,
     AccountDisplayName accountName = AccountDisplayName.defaultAccount0,
     Map<String, dynamic>? nativeReview,
   }) {
@@ -342,6 +353,7 @@ void main() {
       finishReply: finishReply,
       hiddenFrameGate: hiddenFrameGate,
       linkedTex: linkedTex,
+      transparentPresentation: transparentPresentation,
       accountName: accountName,
       nativeReview: nativeReview,
     );
@@ -518,7 +530,125 @@ void main() {
     semantics.dispose();
   });
 
+  for (final (presentation, title, recipientLabel) in [
+    ('payment', 'Review send', 'Unified address'),
+    ('linked_payment', 'Review send', 'Sapling address'),
+    ('shielding', 'Review shielding', 'Account 0 · Shielded balance'),
+  ]) {
+    testWidgets(
+      'transparent operation $presentation stays bound through response',
+      (tester) async {
+        final value = rig(transparentPresentation: presentation);
+        final semantics = tester.ensureSemantics();
+        await _reachReview(tester, value);
+
+        expect(value.controller.phase, RequestPhase.reviewing);
+        expect(
+          value.controller.review,
+          isA<SharedTransparentOperationReviewReady>(),
+        );
+        expect(find.text(title), findsOneWidget);
+        expect(find.text(recipientLabel), findsOneWidget);
+        expect(find.text('Tx fee'), findsOneWidget);
+        expect(find.text('Not shown on Vizor'), findsOneWidget);
+        expect(find.text('Details for support'), findsOneWidget);
+        if (presentation == 'shielding') {
+          expect(find.text('Amount to shield'), findsOneWidget);
+          expect(find.text('This recipient is public'), findsNothing);
+        } else if (presentation == 'linked_payment') {
+          expect(find.text('Two linked transactions'), findsNothing);
+          expect(find.text('This recipient is public'), findsNothing);
+        } else {
+          expect(find.text('Amount'), findsOneWidget);
+          expect(find.text('This recipient is public'), findsNothing);
+        }
+
+        final ready =
+            value.controller.review! as SharedTransparentOperationReviewReady;
+        tester.semantics.tap(find.semantics.byLabel('Slide to sign'));
+        await value.flush();
+        await _pumpFrames(tester, count: 6);
+
+        expect(value.controller.phase, RequestPhase.responded);
+        expect(find.text('Show to Vizor'), findsOneWidget);
+        expect(
+          find.text('0.00075 ZEC'),
+          presentation == 'shielding' ? findsNothing : findsOneWidget,
+        );
+        expect(
+          find.text('0.00099 ZEC'),
+          presentation == 'shielding' ? findsOneWidget : findsNothing,
+        );
+        expect(
+          value.calls
+              .where((call) => call.method == 'finishSharedSpend')
+              .single
+              .arguments,
+          {
+            'version': 1,
+            'id': value.id,
+            'binding': ready.binding.toChannelValue(),
+          },
+        );
+        expect(tester.takeException(), isNull);
+        await _closeController(tester, value.controller);
+        semantics.dispose();
+      },
+    );
+  }
+
   for (final viewport in captureViewports) {
+    for (final presentation in ['payment', 'linked_payment', 'shielding']) {
+      testWidgets('capture transparent $presentation at ${viewport.name}', (
+        tester,
+      ) async {
+        configureCaptureViewport(tester, viewport);
+        final value = rig(transparentPresentation: presentation);
+        final semantics = tester.ensureSemantics();
+        await _reachReview(tester, value);
+        await captureDesignSurface(
+          tester,
+          boundaryKey: value.boundaryKey,
+          scenario: 'shared-transparent-$presentation-review',
+          viewport: viewport,
+          primaryControls: const ['Slide to sign', 'Cancel request'],
+          evidence: {
+            'syntheticOnly': true,
+            'nativeAdmissionEstablished': false,
+            'presentation': presentation,
+          },
+        );
+        await tester.scrollUntilVisible(
+          find.text('Total leaving Account 0'),
+          320,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await _pumpFrames(tester);
+        expect(find.byType(SlideToApprove).hitTestable(), findsOneWidget);
+        await captureDesignSurface(
+          tester,
+          boundaryKey: value.boundaryKey,
+          scenario: 'shared-transparent-$presentation-decision',
+          viewport: viewport,
+          primaryControls: const ['Slide to sign', 'Cancel request'],
+          evidence: const {'decisionDockReachable': true},
+        );
+        tester.semantics.tap(find.semantics.byLabel('Slide to sign'));
+        await value.flush();
+        await _pumpFrames(tester, count: 6);
+        expect(value.controller.phase, RequestPhase.responded);
+        await captureDesignSurface(
+          tester,
+          boundaryKey: value.boundaryKey,
+          scenario: 'shared-transparent-$presentation-response',
+          viewport: viewport,
+          primaryControls: const ['Done'],
+          evidence: const {'completeOperationResponse': true},
+        );
+        await _closeController(tester, value.controller);
+        semantics.dispose();
+      });
+    }
     testWidgets('capture linked TEX review at ${viewport.name}', (
       tester,
     ) async {

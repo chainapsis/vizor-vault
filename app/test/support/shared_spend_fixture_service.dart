@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/shared_spend_service.dart';
 
 import 'linked_tex_fixtures.dart';
+import 'transparent_operation_fixtures.dart';
 
 const sharedSpendFixtureHandle =
     'efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef';
@@ -159,6 +160,20 @@ final class RecordingSharedSpendService implements SharedSpendService {
 
   void emitLinkedTexReview(String id, {int remainingMs = 120000}) =>
       _emit(id, 'review', linkedTexReviewResult(remainingMs: remainingMs));
+
+  void emitTransparentOperationReview(
+    String id, {
+    String presentation = 'payment',
+    int remainingMs = 120000,
+  }) => _emit(
+    id,
+    'review',
+    transparentOperationReviewResult(
+      presentation: presentation,
+      handle: sharedSpendFixtureHandle,
+      remainingMs: remainingMs,
+    ),
+  );
 
   void emitRevoked(String id) => _emit(id, 'revoked', <String, dynamic>{});
 
