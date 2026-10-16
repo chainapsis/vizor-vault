@@ -1509,8 +1509,9 @@ final class AppFlowUITests: XCTestCase {
       }
       let candidates = app.buttons.matching(NSPredicate(format: "label == %@", "Full address"))
         .allElementsBoundByIndex.compactMap { element -> (XCUIElement, CGRect)? in
+          guard element.exists, element.isHittable else { return nil }
           let frame = element.frame
-          return element.isHittable && !frame.isEmpty && frame.minY >= titleFrame.maxY
+          return !frame.isEmpty && frame.minY >= titleFrame.maxY
             ? (element, frame) : nil
         }.sorted { $0.1.minY < $1.1.minY }
       guard let (expand, expandFrame) = candidates.first else {
@@ -1525,8 +1526,9 @@ final class AppFlowUITests: XCTestCase {
         let matches = app.descendants(matching: .any)
           .matching(NSPredicate(format: "label == %@", fact)).allElementsBoundByIndex
           .filter { element in
+            guard element.exists, element.isHittable else { return false }
             let frame = element.frame
-            return element.isHittable && !frame.isEmpty &&
+            return !frame.isEmpty &&
               frame.minY >= titleFrame.maxY && frame.maxY <= expandFrame.minY
           }
         return (fact, matches.count)
@@ -1558,8 +1560,9 @@ final class AppFlowUITests: XCTestCase {
           app.descendants(matching: .any)
             .matching(NSPredicate(format: "label == %@", address))
             .allElementsBoundByIndex.filter { element in
+              guard element.exists, element.isHittable else { return false }
               let frame = element.frame
-              return element.isHittable && !frame.isEmpty && !frame.isNull &&
+              return !frame.isEmpty && !frame.isNull &&
                 !frame.isInfinite && reviewScroll.frame.contains(frame)
             }
         }
