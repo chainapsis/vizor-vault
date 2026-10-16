@@ -15,6 +15,9 @@ const REQUEST: &[u8] = include_bytes!("../../../fixtures/ordinary-send/request.c
 const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
 const VAULT_REQUEST: &[u8] = include_bytes!("../../../fixtures/native-vault/request.cbor");
 const MAX_FRAGMENT_DATA_BYTES: usize = 250;
+const IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES: usize = 200;
+const IMMEDIATE_REQUEST_PRIMARY_FRAME_INTERVAL_MS: usize = 200;
+const DEFAULT_FRAME_INTERVAL_MS: usize = 250;
 const SCALE: usize = 4;
 const QUIET: usize = 4;
 const NATIVE_CORPUS_INDEX_SHA256: &str =
@@ -307,12 +310,18 @@ pub fn write_native_immediate_request_fixture(
         256,
         "ImmediateAccountPairingEnvelopeV1",
     )?;
-    write_message(
+    write_message_with_cadence(
         &destination.join("request-qr"),
         request,
-        MAX_FRAGMENT_DATA_BYTES,
+        IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES,
         "ImmediateSigningRequest",
+        IMMEDIATE_REQUEST_PRIMARY_FRAME_INTERVAL_MS,
     )?;
+    let request_primary_frame_count = UrFragmentEncoder::new(
+        &Message::decode(request).context("decode native Immediate request")?,
+        IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES,
+    )?
+    .fragment_count();
     let output = fixture
         .review
         .outputs
@@ -343,6 +352,13 @@ pub fn write_native_immediate_request_fixture(
             "cases": file_commitment(crate::native_immediate_corpus::CASES_BYTES),
             "request_message_kind": "signing_request",
             "expected_response_message_kind": "signing_response",
+            "request_transport": {
+                "fragment_data_bytes": IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES,
+                "primary_frame_interval_ms": IMMEDIATE_REQUEST_PRIMARY_FRAME_INTERVAL_MS,
+                "primary_frame_count": request_primary_frame_count,
+                "scope": "companion_primary_cycle_configuration",
+                "camera_measurement": false,
+            },
             "input_count": case.input_count(),
             "required_signature_count": fixture.review.required_signatures.len(),
             "target_amount_zat": case.migrated_zat(),
@@ -637,6 +653,22 @@ fn write_message(
     fragment_bytes: usize,
     kind: &str,
 ) -> Result<()> {
+    write_message_with_cadence(
+        destination,
+        bytes,
+        fragment_bytes,
+        kind,
+        DEFAULT_FRAME_INTERVAL_MS,
+    )
+}
+
+fn write_message_with_cadence(
+    destination: &Path,
+    bytes: &[u8],
+    fragment_bytes: usize,
+    kind: &str,
+    frame_interval_ms: usize,
+) -> Result<()> {
     let message = Message::decode(bytes).context("decode frozen synthetic message")?;
     let mut encoder = UrFragmentEncoder::new(&message, fragment_bytes)?;
     let count = encoder.fragment_count();
@@ -663,7 +695,7 @@ fn write_message(
         destination.join("frames.json"),
         serde_json::to_vec_pretty(&json!({
             "synthetic": true, "message": kind, "maxFragmentDataBytes": fragment_bytes,
-            "cadenceMs": 250, "quietZoneModules": QUIET, "moduleScale": SCALE,
+            "cadenceMs": frame_interval_ms, "quietZoneModules": QUIET, "moduleScale": SCALE,
             "frames": frames,
         }))?,
     )?;
@@ -680,10 +712,10 @@ fn write_message(
 <div id="qr"></div><p id="status"></p><button id="pause">Pause</button>
 <script>
 const frames={data}; let index=0, paused=false;
-function draw(){{document.getElementById('qr').innerHTML=frames[index];document.getElementById('status').textContent=`Frame ${{index+1}} / ${{frames.length}} · 250 ms`;}}
+function draw(){{document.getElementById('qr').innerHTML=frames[index];document.getElementById('status').textContent=`Frame ${{index+1}} / ${{frames.length}} · {frame_interval_ms} ms`;}}
 document.getElementById('pause').onclick=()=>{{paused=!paused;document.getElementById('pause').textContent=paused?'Resume':'Pause';}};
 document.addEventListener('visibilitychange',()=>{{if(document.hidden){{paused=true;document.getElementById('pause').textContent='Resume';}}}});
-draw();setInterval(()=>{{if(!paused&&!document.hidden){{index=(index+1)%frames.length;draw();}}}},250);
+draw();setInterval(()=>{{if(!paused&&!document.hidden){{index=(index+1)%frames.length;draw();}}}},{frame_interval_ms});
 </script>"##
     );
     fs::write(destination.join("index.html"), html)?;
@@ -913,7 +945,6 @@ mod tests {
                 128,
             )
             .unwrap();
-
             let review_bytes = fs::read(destination.join("expected-review.json")).unwrap();
             assert!(review_bytes.len() <= 128 * 1024);
             let review: serde_json::Value = serde_json::from_slice(&review_bytes).unwrap();
@@ -1102,6 +1133,27 @@ mod tests {
                 128,
             )
             .unwrap();
+            let request_frames: serde_json::Value = serde_json::from_slice(
+                &fs::read(destination.join("request-qr/frames.json")).unwrap(),
+            )
+            .unwrap();
+            let expected_primary_frames = match case.input_count() {
+                3 => 22,
+                17 => 104,
+                count => panic!("unexpected Immediate input count: {count}"),
+            };
+            assert_eq!(
+                request_frames["maxFragmentDataBytes"],
+                IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES
+            );
+            assert_eq!(
+                request_frames["cadenceMs"],
+                IMMEDIATE_REQUEST_PRIMARY_FRAME_INTERVAL_MS
+            );
+            assert_eq!(
+                request_frames["frames"].as_array().unwrap().len(),
+                expected_primary_frames
+            );
 
             let review: serde_json::Value = serde_json::from_slice(
                 &fs::read(destination.join("expected-review.json")).unwrap(),
@@ -1140,6 +1192,23 @@ mod tests {
             assert_eq!(manifest["source"]["corpus_index_sha256"], INDEX_SHA256);
             assert_eq!(manifest["target_amount_zat"], case.migrated_zat());
             assert_eq!(manifest["external_payment_zat"], 0);
+            assert_eq!(
+                manifest["request_transport"]["fragment_data_bytes"],
+                IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES
+            );
+            assert_eq!(
+                manifest["request_transport"]["primary_frame_interval_ms"],
+                IMMEDIATE_REQUEST_PRIMARY_FRAME_INTERVAL_MS
+            );
+            assert_eq!(
+                manifest["request_transport"]["primary_frame_count"],
+                expected_primary_frames
+            );
+            assert_eq!(
+                manifest["request_transport"]["scope"],
+                "companion_primary_cycle_configuration"
+            );
+            assert_eq!(manifest["request_transport"]["camera_measurement"], false);
             assert_eq!(manifest["all_note_selection_authenticated"], false);
             assert_eq!(manifest["proof_or_finalization_verified"], false);
             assert_eq!(
@@ -1200,6 +1269,8 @@ mod tests {
         let manifest: serde_json::Value =
             serde_json::from_slice(&fs::read(destination.path().join("frames.json")).unwrap())
                 .unwrap();
+        assert_eq!(manifest["maxFragmentDataBytes"], MAX_FRAGMENT_DATA_BYTES);
+        assert_eq!(manifest["cadenceMs"], DEFAULT_FRAME_INTERVAL_MS);
         let frames = manifest["frames"].as_array().unwrap();
         assert!(frames.len() > 1);
         let mut receiver = UrReassembler::new();
