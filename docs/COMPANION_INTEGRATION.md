@@ -6,7 +6,7 @@ The companion implements independent account admission, owned UR sessions, atomi
 
 ## Source storage and confidentiality
 
-The current device worktree is `/Users/rowan/keplr-workspace/vizor-companion-android-device` on `rowan/offline-core-integration`, backed by the complete private repository at `/Users/rowan/keplr-workspace/vizor-wallet-offline-local`. Its only remote is `https://github.com/chainapsis/vizor-wallet-offline-companion.git`. The private repository is the durable full-source record. The PoC keeps protocol specifications, independent canonical validation/fixtures and `integration/vizor/pairing.toml`; it does not carry a parallel patch series or development mirror. Strict source verification uses a disposable standalone checkout with its own complete Git objects, only the private origin and the installed tracked guard; a linked development worktree does not satisfy that ownership check.
+The designated writable checkout is `/Users/rowan/keplr-workspace/vizor-companion-android-device`, backed by the complete private repository at `/Users/rowan/keplr-workspace/vizor-wallet-offline-local`. Its active `rowan/` branch changes with the assigned task; confirm its current owner and branch before writing. The schema-3 manifest retains `rowan/offline-core-integration` as the paired branch and pins the exact source commit/tree. The checkout's only remote is `https://github.com/chainapsis/vizor-wallet-offline-companion.git`. The private repository is the durable full-source record. The PoC keeps protocol specifications, independent canonical validation/fixtures and `integration/vizor/pairing.toml`; it does not carry a parallel patch series or development mirror. Strict source verification uses a disposable standalone checkout with its own complete Git objects, only the private origin and the installed tracked guard; a linked development worktree does not satisfy that ownership check.
 
 After a fresh clone, install the companion's local push guard:
 
@@ -24,29 +24,40 @@ The strict schema-3 `pairing.toml` pins the private repository and branch, exact
 
 The verifier runs directly against the clean, committed private companion checkout. It never applies patches, changes its refs or source, or reads/writes the original public checkout. Before and after testing it verifies the exact commit/tree, preserved source-history ancestry, sole private fetch/push URL, development branch, owned Git objects and installed guard. Dirty source, unexpected remotes, shared objects, symlinks or guard tampering fail. A separate remote-free assembly pins the canonical PoC; only this independent PoC source is copied for testing.
 
-The current native gate freezes **854 normal executions plus six explicit
-resource-backed executions**, with two additional one-use compile-failure doc
-tests. The exact fully qualified catalog covers canonical protocol/core/host,
-Companion ordinary/shared-spend owners and Immediate producers, adjacent
+The schema-3 manifest currently pins Companion
+`f067b4bbdfcf18e0143a6683a36aefa28ea64586` / tree
+`db8488cd23df31a370a35f980b5082cf3f64dc08` and canonical SDK
+`e6a8719d7ff8e59254a49f4e22875c469659cbe7`. Its exact native catalog freezes
+**857 normal executions plus six explicit resource-backed executions**, with two
+additional one-use compile-failure doc tests. The latest complete strict native
+lane passed at Companion `8f540e201cd923f026fb27f238edbcd7dd34c217` and the
+same canonical SDK. The pinned `f067b4bb` source has the same Rust subtree
+`2d0f4f2e898ac1c70be3c1c51af8d46aeda78747`; this is source-equivalence evidence,
+not a fresh native execution at `f067b4bb`.
+
+The exact fully qualified catalog covers canonical protocol/core/host, Companion
+ordinary/shared-spend owners and Immediate producers, adjacent
 Keystone/key/voting/Gift Card/sync/PCZT/send/outbox/mined-recovery behavior, and
-both vendored SDK packages. It passes at Companion `6ca70af945ad` and canonical
-SDK `e6a8719d`. The canonical host command includes six normally ignored proof/parameter
-cases within its 96 required executions. The six separate Companion resource
-commands execute with canonical public Sapling files; one also repeats a normal
-producer case, so execution counts are not unique test counts. The frozen catalog
-is for Unix hosts and excludes only the two externally coordinated fixture
-servers plus the separately executed ignored resource cases; the frozen producer roundtrip additionally consumes an independently
-accepted native app response. Default selectors exclude only the named resource
-cases executed separately and the manual app-fixture service. Unknown exclusions,
-missing/extra/duplicate cases, failures and skips cannot pass. Both public account
-vectors regenerate byte for byte against canonical envelopes and the private
-Companion copy. Native acceptance does not establish paired-platform application
-acceptance or a positive public Sapling-recipient route. A separate two-iOS
-ordinary app run passes at Vault `68f187f` and Companion `6ca70af945ad`, including
-actual QR pixels, a complete-reception native receipt, detached proof/checkpoint,
-one loopback submission, native history and final ACK. Its synthetic custody,
-decoded-input and loopback substitutions are recorded in
-[product acceptance](PRODUCT_ACCEPTANCE.md#exact-shared-spend-integration-checkpoint-2026-10-16).
+both vendored SDK packages. The canonical host command includes its normally
+ignored proof/parameter cases. The six separate Companion resource commands
+execute with canonical public Sapling files; one also repeats a normal producer
+case, so execution counts are not unique test counts. The frozen catalog is for
+Unix hosts and excludes only the three externally coordinated fixture services plus
+the separately executed ignored resource cases; the frozen producer roundtrip
+additionally consumes an independently accepted native app response. Default
+selectors exclude only the named resource cases executed separately and the
+manual app-fixture services. Unknown exclusions, missing/extra/duplicate cases,
+failures and skips cannot pass. Both public account vectors regenerate byte for
+byte against canonical envelopes and the private Companion copy.
+
+The `f067b4bb` combined Dart handoff records 200 normal tests, 181 mobile tests
+and zero analyzer findings. A fresh five-case paired-app cohort is running; no
+new paired PASS is attributed to it. Native or Dart acceptance does not establish
+paired-platform application acceptance, a positive public Sapling-recipient
+route, physical camera/custody acceptance or named-chain confirmation. Historical
+ordinary execution at Vault `68f187f` / Companion `6ca70af945ad` and self/Max
+execution at Vault `02ddaab` / Companion `2318d7a0e` retain only their recorded
+revisions, synthetic substitutions and case scope.
 
 The companion vendors canonical validation/protocol sources and public ordinary, multiple-recipient and independent-batch vectors required by those sources at the paired PoC revision. `PROVENANCE.json` records every original/output hash and the only permitted transform: expanding five workspace package fields in two manifests. Immutable Git objects, exact inventory/bytes, regular filesystem entries and the actual production Cargo graph are checked before and after execution. The graph retains the wallet root/workspace/resolver, root-only default member, unconditional local validation dependencies, no privileged active/dormant features and one pinned PCZT Git source. Production cannot enable `native-vault` or `test-authorization` or include the fixture-only host/mobile packages. Existing online proof/finalization features remain separate from the validation boundary; release attribution and distribution acceptance remain outstanding.
 
@@ -239,7 +250,7 @@ The integration base is `857c047c6bb7de47f41025e7b8f47ab950b73bb4`. Account stor
 - Match request ID, account commitment, request digest, review binding, exact action set and signature locations to the original pending PCZT. Verify every signature against that PCZT's actual sighash and keys before applying it. Do not trust response hashes or indexes as proof by themselves.
 - Keep proposal ownership through proof/finalization, submission and durable result persistence. Cancellation and late responses must not affect another proposal. Clearly distinguish signing completion from submission and confirmation.
 
-The initial supported product slice is the reference ordinary Ironwood send described in [G1_REFERENCE.md](G1_REFERENCE.md). TEX flows, swaps, payment-link batches, voting and migrations require separate support and verification before exposure. Both companion and signer enforce the supported slice. Vizor retains sync, RPC, proving, finalization and broadcast; the signer retains only bounded QR exchange, local validation, review and authorized signing.
+The frozen initial product slice is the ordinary Ironwood reference in [G1_REFERENCE.md](G1_REFERENCE.md). The integrated shared single-transaction route additionally admits the exact core shapes in [CORE_TRANSACTION_CONTRACT.md](CORE_TRANSACTION_CONTRACT.md), including self, true Max and Immediate migration, only after profile-specific native/account/network admission. Independent batches, linked TEX, swaps, payment-link batches, voting and Private scheduled migration require separate support and verification before exposure. Both companion and signer enforce the admitted slice. Vizor retains sync, RPC, proving, finalization and broadcast; the signer retains only bounded QR exchange, local validation, review and authorized signing.
 
 The decoder checks the exact canonical v1 account array, real network-specific UFVK decoding/re-encoding, known capabilities and independently recomputed commitment. Capability value 3 identifies the deployed legacy ordinary profile and must not reveal expanded menus. Capability value 7 additionally identifies the shared-spend-v2 single-transaction profile. Companion admission for cap 7 must use the shared validator, schema-2 review binding and exact pool/action signature set; it must not route through the historical one-input verifier. The fingerprint is untrusted derivation metadata outside the account commitment; neither the commitment nor QR framing authenticates a peer. No birthday is inferred.
 
@@ -253,7 +264,7 @@ The feature-owned Flutter controller serializes native open/retirement and accep
 
 ## Account-scanning onboarding
 
-The testnet hardware picker offers a distinct offline signer. Desktop and mobile use dedicated scan and birthday routes with one immutable canonical draft; account zero needs no account-selection step. Desktop reuses the shared wallet-birthday component and mobile delegates the same selection to its existing height/date interface. The companion never requests a mnemonic from the signer. First-wallet setup prepares credentials, imports the account and commits credentials in that order; an already configured wallet skips credential creation.
+The hardware picker offers a distinct Vizor Vault/Offline signer for the selected supported network. Desktop and mobile use dedicated scan and birthday routes with one immutable canonical draft; its account-zero binding must match that network and needs no account-selection step. Desktop reuses the shared wallet-birthday component and mobile delegates the same selection to its existing height/date interface. The companion never requests a mnemonic from the signer. First-wallet setup prepares credentials, imports the account and commits credentials in that order; an already configured wallet skips credential creation.
 
 The feature owns its camera controller, decoded-frame subscription and retirement. The pinned scanner's initial forced stop drains its shared listener before automatic start; the native account scan opens only after that initialization succeeds. Backgrounding, cancellation, completion, network change and route departure stop admission immediately and await exact native/camera retirement. A pending camera start must drain before replacement. Uncertain platform stop/dispose remains a sticky failure; SDK state flags cannot stand in for a successful platform acknowledgement.
 
@@ -273,11 +284,11 @@ After verification, the app clears the exact test Keychain namespace and owned d
 
 ## Authoritative import
 
-An admitted account is account zero with a supported network and an exact known capability set. Capability value 3 preserves the legacy ordinary route; capability value 7 selects the shared-spend-v2 single route only after that native path is integrated. Its birthday must be between 1 and `u32::MAX`; it is supplied separately because AccountExport v1 has none. Account, initial receive address and `ext_vizor_offline_accounts` binding are written in one wallet extension transaction. Metadata insert or account deletion failure rolls back all account-scoped changes. No mnemonic is imported into the online companion.
+An admitted account is account zero with a supported network and an exact known capability set. Capability value 3 preserves the legacy ordinary route; capability value 7 selects the integrated shared-spend-v2 single-transaction route only after exact native/account/network admission. It does not enable unadvertised profiles. Its birthday must be between 1 and `u32::MAX`; it is supplied separately because AccountExport v1 has none. Account, initial receive address and `ext_vizor_offline_accounts` binding are written in one wallet extension transaction. Metadata insert or account deletion failure rolls back all account-scoped changes. No mnemonic is imported into the online companion.
 
 Bootstrap reads native key source, index, UFVK and metadata from one SQLite snapshot and recomputes the commitment. It checks metadata type and length before allocating the commitment. Missing, malformed or mismatched metadata leaves Offline unavailable; an inspection error blocks startup. Stored Flutter UI metadata grants no capability. Interrupted import validates signer kind, index and verified binding before treating an existing account as recovered. Name, profile and order may be restored from the journal; birthday remains authoritative in the wallet DB, including existing legacy birthday normalization.
 
-Generic transaction availability remains disabled for Offline accounts. A separate ordinary-send predicate admits only a verified testnet/account-zero binding. Advertising capability bits alone cannot activate that path. Generic Send, Swap/Pay, Gift Card funding, shielding, migration preparation and voting mutation/signature storage reject Offline/unavailable sources before proposal stores, secrets, provider intents, sidecar writes or new network work. Relevant native entries independently re-check the source. Existing signed migration outbox reconciliation and cleanup remain available.
+Generic transaction availability remains disabled for Offline accounts. Dedicated routes admit only a verified account-zero binding on the selected supported network and an explicitly supported profile. Advertising capability bits alone cannot activate a path. Generic Send, Swap/Pay, Gift Card funding, shielding, migration preparation and voting mutation/signature storage reject Offline/unavailable sources before proposal stores, secrets, provider intents, sidecar writes or new network work. Relevant native entries independently re-check the source. Existing signed migration outbox reconciliation and cleanup remain available.
 
 Gift Card receipt spends from its isolated software card wallet; the recipient supplies an address and does not sign the card's spend. An Offline recipient therefore does not bypass the source guard and is not excluded from receipt. Tests use only public synthetic card material with no funds. Native tests keep the confirmed CardInput path gated when the source is relabeled Offline/unavailable; Flutter regression checks verify that an Offline recipient still reaches the isolated card source.
 
@@ -295,10 +306,12 @@ screen. The request QR uses black square modules on white with a four-module
 quiet zone. Camera callbacks are bounded, serialized and tied to the current
 screen generation; background and navigation retire capture. Native timeouts
 remain authoritative and cannot be renewed by a screen transition.
-The existing generic fee and Max estimators reject Offline sources and are not
-used by this path. The dedicated immutable native review determines the actual
-fee before request display. Max remains explicitly unavailable in this scoped
-ordinary MVP until a dedicated authoritative estimator is implemented.
+The existing generic fee and Max estimators continue to reject Offline sources.
+The dedicated shared-spend Max path instead retains the authoritative production
+Max proposal, fee and selected inputs through signing. That source/native path
+is implemented, and a self/Max paired-app run has separate revision-bounded
+software evidence. The fresh current-target cohort and physical acceptance
+remain open; the legacy desktop ordinary route does not gain Max by implication.
 
 A lifecycle lease begins before recovery or proposal creation. Exact checkpoint
 publication transfers input ownership to the durable row; closing the transient
@@ -325,7 +338,7 @@ and physical acceptance remain separate gates.
 
 ## Native ordinary request and original-PCZT verification
 
-`wallet::offline::signing::PreparedOrdinaryRequest` reads the authoritative Offline source, derivation, UFVK and verified binding from one native SQLite snapshot. It admits only the existing testnet/account-zero ordinary Ironwood profile. The wallet retains the original PCZT, creates a CSPRNG request identifier and derives the complete review and its expected hash locally. Callers cannot supply that hash or replace the retained original.
+`wallet::offline::signing::PreparedOrdinaryRequest` reads the authoritative Offline source, derivation, UFVK and verified binding from one native SQLite snapshot. This historical ordinary path admits only the legacy account-zero Ironwood shape on the selected supported network; cap-7 shared requests use the shared validator and schema-2 review contract. The wallet retains the original PCZT, creates a CSPRNG request identifier and derives the complete review and its expected hash locally. Callers cannot supply that hash or replace the retained original.
 
 The distinct Compact signer view preserves the FVK and preauthorized dummy spend required by independent validation. The private proposal owner stays in the original and is removed from exported bytes. Any remaining proprietary field in the global, transparent, Sapling, Orchard or Ironwood maps rejects export. The view and original must have identical transaction effects and actual shielded sighash after the original anchor is restored locally for comparison. The original must independently require exactly the reviewed real Ironwood signature location and randomized key. Keystone's batch redaction and wire decoder are not reused.
 
@@ -345,7 +358,7 @@ Sixteen native owner regressions use real SQLite and scanned public synthetic no
 
 Stored request/response/proven buffers and cached primary QR strings are zeroizing. QR encoding, decoded protocol objects and returned frames still create temporary ordinary-heap copies of recipient/amount/memo metadata; no spending secret is present. This residual belongs in the full privacy audit, and these tests do not claim complete allocator/caller erasure.
 
-The native primitives grant no generic application availability. Global Offline operation gates remain closed; the dedicated ordinary path applies its own exact lifecycle, account/profile and durable adoption/ACK policy. Expanded profiles remain unavailable. Component evidence does not establish complete app execution.
+The native primitives grant no generic application availability. Global Offline operation gates remain closed; each admitted shared single-transaction profile applies its own exact lifecycle, account/network/profile and durable adoption/ACK policy. Independent batch, linked TEX, Private scheduled migration and other unadvertised profiles remain unavailable. Component evidence does not establish complete app execution.
 
 The separate Flutter lane requires the pinned Flutter SDK and cached locked dependencies. Run `fvm flutter pub get --offline` and `fvm flutter analyze --no-pub`, then the account model/bootstrap/recovery, send, payment-link, migration, swap and voting regressions. Every mobile-targeted test invocation uses `--tags mobile --run-skipped --dart-define=VIZOR_FORM_FACTOR=mobile`. Source checks and widget tests do not establish camera, simulator app flows or physical acceptance.
 
