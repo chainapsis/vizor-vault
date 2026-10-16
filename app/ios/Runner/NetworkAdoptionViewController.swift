@@ -106,7 +106,7 @@ final class IOSNetworkAdoptionViewController: UIViewController {
         "Your recovery words stay the same. No new words are created and none are shown.",
         "The Mainnet account Vizor already paired with this phone stays the same, so you do not need to pair again.",
         "Next, this phone asks you to authenticate. The earlier copy stays in place until the Mainnet copy is saved and checked.",
-      ], "If you have not written down your recovery words, cancel and view them first.", "Use on Mainnet")
+      ], "Keep your recovery backup available while this update finishes. This screen does not show recovery words.", "Use on Mainnet")
     case .finishUpdate:
       return ("Finish this phone's Mainnet update", [
         "This wallet's Mainnet copy is already saved on this phone. An older testnet-format copy of the same wallet remains and blocks signing until it is removed.",

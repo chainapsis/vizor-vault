@@ -137,11 +137,6 @@ void main() {
       VaultState.adoptionRequired,
       'Device authentication was denied. Your stored vault was not changed.',
     ),
-    (
-      'vault_adoption_uncertain',
-      VaultState.adoptionIncomplete,
-      'The vault update needs to be checked again before signing.',
-    ),
     (null, VaultState.locked, 'Vault update completed.'),
   ]) {
     test('adoption $failure waits for foreground custody inspection', () async {
@@ -193,6 +188,89 @@ void main() {
       expect(app.canAdoptVaultNetwork, finalState != VaultState.locked);
     });
   }
+
+  test('uncertain adoption requires restart across inventory refresh and lifecycle', () async {
+    final signer = SealController(CustodyObservationNative());
+    final vault = MemoryVaultService(
+      state: VaultState.adoptionRequired,
+      profile: 'ios-keychain-user-presence',
+      recoveryEligible: true,
+    );
+    final adoption = RecordingAdoptionService()
+      ..onLaunch = (_) async {
+        vault.state = VaultState.adoptionIncomplete;
+        vault.recoveryEligible = false;
+        throw const NativeFailure('vault_adoption_uncertain');
+      };
+    final app = buildApp(signer, vault, RecordingPhraseService(), adoption);
+    addTearDown(app.dispose);
+    addTearDown(signer.dispose);
+
+    await app.refreshInventory();
+    await app.adoptVaultNetwork();
+    expect(
+      app.adoptionMessage,
+      'The vault update could not be confirmed. Close and reopen the app before continuing.',
+    );
+    expect(app.inventory?.state, VaultState.adoptionIncomplete);
+    expect(app.storageProblem.kind, VaultProblemKind.cleanupUncertain);
+    expect(app.canAdoptVaultNetwork, isFalse);
+    expect(app.canViewRecoveryWords, isFalse);
+    expect(app.hasLockedVault, isFalse);
+    expect(app.canAttemptRecovery, isFalse);
+    app.openAccountReveal();
+    expect(app.stage, AppStage.storageBlocked);
+
+    await app.refreshInventory();
+    app.onLifecycle(AppLifecycleState.paused);
+    app.onLifecycle(AppLifecycleState.resumed);
+    await Future<void>.delayed(Duration.zero);
+    await app.refreshInventory();
+    expect(app.storageProblem.kind, VaultProblemKind.cleanupUncertain);
+    expect(app.canAdoptVaultNetwork, isFalse);
+    expect(app.hasLockedVault, isFalse);
+
+    await app.adoptVaultNetwork();
+    expect(adoption.launches, hasLength(1));
+  });
+
+  test('incomplete adoption remains retryable and can finish safely', () async {
+    final signer = SealController(CustodyObservationNative());
+    final vault = MemoryVaultService(
+      state: VaultState.adoptionIncomplete,
+      profile: 'ios-keychain-user-presence',
+      recoveryEligible: false,
+    );
+    final adoption = RecordingAdoptionService();
+    var attempts = 0;
+    adoption.onLaunch = (_) async {
+      attempts++;
+      if (attempts == 1) {
+        throw const NativeFailure('vault_adoption_incomplete');
+      }
+      vault.state = VaultState.locked;
+      vault.recoveryEligible = true;
+    };
+    final app = buildApp(signer, vault, RecordingPhraseService(), adoption);
+    addTearDown(app.dispose);
+    addTearDown(signer.dispose);
+
+    await app.refreshInventory();
+    expect(app.canAdoptVaultNetwork, isTrue);
+    await app.adoptVaultNetwork();
+    expect(app.storageProblem.kind, VaultProblemKind.adoptionIncomplete);
+    expect(app.canAdoptVaultNetwork, isTrue);
+    expect(
+      app.adoptionMessage,
+      'The vault update needs to be checked again before signing.',
+    );
+
+    await app.adoptVaultNetwork();
+    expect(adoption.launches, hasLength(2));
+    expect(app.inventory?.state, VaultState.locked);
+    expect(app.stage, AppStage.shell);
+    expect(app.adoptionMessage, 'Vault update completed.');
+  });
 
   test(
     'adoption ignores an inventory reply invalidated by background',

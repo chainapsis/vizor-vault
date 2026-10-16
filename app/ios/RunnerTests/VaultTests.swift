@@ -5775,6 +5775,10 @@ extension VaultTests {
     XCTAssertTrue(copy.body.contains { $0.contains("recovery words stay the same") })
     XCTAssertTrue(copy.body.contains { $0.contains("do not need to pair again") })
     XCTAssertTrue(copy.body.contains { $0.contains("earlier copy stays in place") })
+    XCTAssertEqual(copy.note,
+                   "Keep your recovery backup available while this update finishes. This screen does not show recovery words.")
+    XCTAssertFalse(copy.note.contains("cancel"))
+    XCTAssertFalse(copy.note.contains("view"))
     XCTAssertEqual(IOSNetworkAdoptionViewController.copy(for: .finishUpdate).action, "Finish update")
   }
 

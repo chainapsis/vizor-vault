@@ -922,14 +922,18 @@ class AppController extends ChangeNotifier {
       }
     } on NativeFailure catch (failure) {
       if (!_disposed && _adoptionId == id) {
+        if (failure.code == 'vault_adoption_uncertain') {
+          _setupCleanupFault = true;
+        }
         adoptionMessage = switch (failure.code) {
           'vault_cancelled' =>
             'Vault update cancelled. Your stored vault was not changed.',
           'vault_denied' => 'Device authentication was denied. Your stored vault was not changed.',
           'vault_expired' =>
             'Vault update expired. Start again while this app is active.',
-          'vault_adoption_incomplete' || 'vault_adoption_uncertain' =>
+          'vault_adoption_incomplete' =>
             'The vault update needs to be checked again before signing.',
+          'vault_adoption_uncertain' => 'The vault update could not be confirmed. Close and reopen the app before continuing.',
           _ => 'Vault update did not complete. Inspect storage before trying again.',
         };
       }
