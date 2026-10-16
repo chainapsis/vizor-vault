@@ -50,15 +50,10 @@ class VaultProblem {
     VaultProblemKind.cleanupUncertain => 'Private cleanup is unconfirmed',
   };
 
-  String get description =>
-      inspectionCode == null || kind == VaultProblemKind.authenticationRequired
-      ? _description
-      : '$_description\n\nStorage inspection code: ${inspectionCode!.wireId}.';
-
-  String get _description => switch (kind) {
+  String get description => switch (kind) {
     VaultProblemKind.networkMismatch => 'This app and its native signing library use different networks. Install a matching build before continuing.',
     VaultProblemKind.storedNetworkMismatch => 'This protected vault belongs to another network. Signing stays blocked, but you can authenticate to view the original recovery words or remove the wallet.',
-    VaultProblemKind.adoptionRequired => 'This legacy vault can be updated for Zcash Mainnet after native confirmation. You can view the original recovery words first; no update happens automatically.',
+    VaultProblemKind.adoptionRequired => 'This legacy vault can be updated for Zcash Mainnet after confirmation on this phone. No update happens automatically.',
     VaultProblemKind.adoptionIncomplete => 'A previous vault update did not finish cleanup. Continue the native update to verify the stored record and complete it before signing.',
     VaultProblemKind.authenticationRequired =>
       'Use your phone’s screen lock to open your vault.',

@@ -597,7 +597,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Sign a payment'), findsOneWidget);
+    expect(find.text('Sign a request'), findsOneWidget);
     expect(find.byType(HazeActionDock), findsNothing);
     expect(
       find.ancestor(
@@ -606,7 +606,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('Scan a payment request from Vizor.'), findsOneWidget);
+    expect(find.text('Scan the QR on Vizor.'), findsOneWidget);
     expect(find.text('Scan request'), findsOneWidget);
     expect(find.text('Keys stay on this phone'), findsNothing);
     expect(find.text('Zcash\u00A0testnet'), findsOneWidget);
@@ -683,7 +683,7 @@ void main() {
     expect(find.text('Create a wallet'), findsNothing);
   });
 
-  testWidgets('storage inspection displays a fixed code and remains blocked', (
+  testWidgets('storage inspection keeps its fixed code in support details', (
     tester,
   ) async {
     final native = ProductNative();
@@ -698,19 +698,16 @@ void main() {
       });
     await tester.pumpWidget(SealApp(controller: signer, vaultService: vault));
     await tester.pumpAndSettle();
-    expect(
-      find.textContaining('Storage inspection code: IOS-A04.'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('Storage inspection code:'), findsNothing);
+    await tester.tap(find.text('Details for support'));
+    await tester.pumpAndSettle();
+    expect(find.text('Storage inspection code: IOS-A04'), findsOneWidget);
     expect(find.text('Create a wallet'), findsNothing);
     expect(find.text('Scan request'), findsNothing);
     await tester.tap(find.text('Inspect storage again'));
     await tester.pumpAndSettle();
     expect(vault.inspections, 2);
-    expect(
-      find.textContaining('Storage inspection code: IOS-A04.'),
-      findsOneWidget,
-    );
+    expect(find.text('Details for support'), findsOneWidget);
     expect(native.calls, isEmpty);
   });
 
@@ -742,7 +739,7 @@ void main() {
       await tester.tap(find.text('Unlock vault'));
       await tester.pumpAndSettle();
       expect(vault.authenticatedInspections, 1);
-      expect(find.text('Sign a payment'), findsOneWidget);
+      expect(find.text('Sign a request'), findsOneWidget);
       expect(native.calls, isEmpty);
     },
   );
@@ -773,7 +770,7 @@ void main() {
       find.widgetWithIcon(FilledButton, Icons.qr_code_scanner),
       findsNothing,
     );
-    expect(find.text('Sign a payment'), findsOneWidget);
+    expect(find.text('Sign a request'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Scan request').hitTestable(),
       160,

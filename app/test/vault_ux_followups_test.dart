@@ -1,0 +1,397 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/account_display_name.dart';
+import 'package:seal/data/camera_service.dart';
+import 'package:seal/data/native_service.dart';
+import 'package:seal/data/retirement_service.dart';
+import 'package:seal/data/vault_service.dart';
+import 'package:seal/ui/app_controller.dart';
+import 'package:seal/ui/app_theme.dart';
+import 'package:seal/ui/product_shell.dart';
+import 'package:seal/ui/request_controller.dart';
+import 'package:seal/ui/seal_controller.dart';
+import 'package:seal/ui/shared_request_controller.dart';
+import 'package:seal/ui/vault_problem.dart';
+import 'package:seal/ui/vault_problem_details.dart';
+
+import 'support/custody_fakes.dart';
+import 'support/design_capture.dart';
+import 'support/retirement_fakes.dart';
+import 'support/shared_spend_fixture_service.dart';
+import 'support/spend_review_fixtures.dart';
+
+final class _AccountNameStore implements AccountDisplayNameStore {
+  @override
+  Future<AccountDisplayName?> load() async => null;
+  @override
+  Future<void> save(AccountDisplayName name) async {}
+  @override
+  Future<void> clear() async {}
+}
+
+final class _Camera implements CameraService {
+  @override
+  Future<bool> requestPermission() async => true;
+}
+
+Map<String, dynamic> _migrationReview() {
+  Object? nativeValue(Object? value) {
+    if (value is List && value.every((item) => item is int)) {
+      return value
+          .cast<int>()
+          .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+          .join();
+    }
+    if (value is List) return value.map(nativeValue).toList();
+    if (value is Map) {
+      return {
+        for (final entry in value.entries)
+          switch (entry.key) {
+            'receiver' => 'receiver_hex',
+            'memo' => 'memo_hex',
+            final key => key,
+          }: nativeValue(
+            entry.value,
+          ),
+      };
+    }
+    return value;
+  }
+
+  return {
+    for (final entry in spendReviewFields('migration').entries)
+      entry.key: nativeValue(entry.value),
+    'scope': {'kind': 'single'},
+    'review_hash': List.filled(64, 'a').join(),
+  };
+}
+
+void main() {
+  setUpAll(loadCaptureFonts);
+
+  for (final viewport in captureViewports) {
+    testWidgets('Vault UX follow-ups ${viewport.name}', (tester) async {
+      configureCaptureViewport(tester, viewport);
+      final boundary = GlobalKey();
+      final native = CustodyObservationNative();
+      final signer = SealController(native);
+      final vault = MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'android-strongbox',
+      );
+      final retirement = RecordingRetirementService();
+      final shared = RecordingSharedSpendService(review: _migrationReview())
+        ..installChannel();
+      final app = AppController(
+        signer,
+        vaultService: vault,
+        retirementService: retirement,
+        sharedSpendService: shared,
+        requestCameraService: _Camera(),
+        waitForHiddenFrame: () async {},
+        accountDisplayNameStore: _AccountNameStore(),
+      );
+      addTearDown(() async {
+        app.dispose();
+        signer.dispose();
+        await shared.dispose();
+      });
+      await app.refreshInventory();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: buildAppTheme(viewport.brightness),
+            home: ListenableBuilder(
+              listenable: app,
+              builder: (_, _) => ProductShell(controller: app),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> capture(String name, List<String> controls) async {
+        await tester.pump();
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'ux-followup-$name',
+          viewport: viewport,
+          primaryControls: controls,
+        );
+      }
+
+      // Exercise an Immediate response through the production decoder/controller.
+      await app.requests.start();
+      final id = shared.starts.single;
+      shared.emitScanReady(id, remainingMs: 120000);
+      await tester.pump();
+      shared.emitReview(id, remainingMs: 120000);
+      await tester.pump();
+      expect(app.requests.phase, RequestPhase.reviewing);
+      await tester.runAsync(app.requests.approve);
+      await tester.runAsync(app.requests.close);
+      await tester.pumpAndSettle();
+      expect(app.requests.hasUnconfirmedResponse, isTrue);
+      expect(
+        SharedRequestController.unconfirmedResponseMessage,
+        'Check Vizor before signing this transaction again.',
+      );
+      expect(
+        find.text('Check Vizor before signing this transaction again.'),
+        findsOneWidget,
+      );
+      expect(find.text('Sign a request'), findsOneWidget);
+      expect(find.text('Scan request').hitTestable(), findsOneWidget);
+      expect(
+        tester
+            .getRect(find.widgetWithText(FilledButton, 'Scan request'))
+            .bottom,
+        lessThanOrEqualTo(viewport.size.height),
+      );
+      expect(find.textContaining('this payment again'), findsNothing);
+      await capture('migration-home', ['Scan request']);
+
+      app.selectSection(AppSection.settings);
+      await tester.pumpAndSettle();
+      await capture('settings', ['Protection']);
+      await tester.scrollUntilVisible(find.text('Recovery backup'), 180);
+      expect(find.text('Recovery backup'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('About'), 180);
+      expect(find.text('Version'), findsNothing);
+      expect(find.text('0.1.0 (build 1)'), findsNothing);
+      await tester.scrollUntilVisible(
+        find.text('Remove wallet from this phone'),
+        180,
+      );
+      await tester.ensureVisible(find.text('Remove wallet from this phone'));
+      await capture('settings-about', ['Remove wallet from this phone']);
+      await tester.scrollUntilVisible(
+        find.text('Protection').hitTestable(),
+        -180,
+      );
+      await tester.tap(find.text('Protection').hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.text('Recovery backup'), findsNothing);
+      expect(find.text('View recovery words'), findsNothing);
+      expect(find.text('Remove wallet from this phone'), findsNothing);
+      await tester.scrollUntilVisible(
+        find.text('View latest device observation'),
+        180,
+      );
+      expect(find.text('View latest device observation'), findsOneWidget);
+      await tester.ensureVisible(find.text('View latest device observation'));
+      await capture('protection', ['View latest device observation']);
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      app.openRetirement();
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Keep wallet'), findsOneWidget);
+      await capture('removal-idle', ['Keep wallet', 'Remove from this phone']);
+      final receipt = Completer<RetirementStatus>();
+      retirement.onLaunch = (_) => receipt.future;
+      final attempt = app.launchRetirement();
+      await tester.pump();
+      expect(app.retirementBusy, isTrue);
+      expect(find.byTooltip('Close'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Close'), findsOneWidget);
+      expect(find.text('Keep wallet'), findsNothing);
+      await capture('removal-busy', ['Close']);
+      // Native reports removal, but a fresh inventory still sees custody.
+      receipt.complete(RetirementStatus.removed);
+      await attempt;
+      await tester.pumpAndSettle();
+      expect(app.canCheckRetirement, isTrue);
+      expect(find.byTooltip('Close'), findsOneWidget);
+      final check = find.widgetWithText(OutlinedButton, 'Check removal again');
+      await tester.scrollUntilVisible(check, 180);
+      await tester.ensureVisible(check);
+      final button = tester.widget<OutlinedButton>(check);
+      expect(button.onPressed, app.checkRetirementAgain);
+      expect(
+        button.style,
+        isNull,
+        reason: 'Use the shared neutral outline style',
+      );
+      await capture('removal-unconfirmed', ['Close', 'Check removal again']);
+      await app.checkRetirementAgain();
+      await tester.pumpAndSettle();
+      expect(app.canCheckRetirement, isTrue);
+      expect(app.inventory?.state, VaultState.locked);
+      expect(app.canLaunchRetirement, isFalse);
+      expect(find.text('Keep wallet'), findsNothing);
+      vault.onInventory = () =>
+          Future.error(const NativeFailure('vault_storage'));
+      await app.checkRetirementAgain();
+      await tester.pumpAndSettle();
+      expect(app.retirementBusy, isFalse);
+      expect(app.canCheckRetirement, isFalse);
+      expect(find.byTooltip('Close'), findsOneWidget);
+      expect(find.text('Keep wallet'), findsNothing);
+      await capture('removal-cleanup-uncertain', ['Close']);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('support and staged adoption ${viewport.name}', (tester) async {
+      configureCaptureViewport(tester, viewport);
+      final boundary = GlobalKey();
+      final signer = SealController(CustodyObservationNative());
+      final vault = MemoryVaultService()
+        ..onInventory = () async => VaultInventory.fromNative({
+          'version': 1,
+          'state': 'inconsistent',
+          'recoveryEligible': false,
+          'inspectionCode': 'IOS-A04',
+        });
+      final app = AppController(
+        signer,
+        vaultService: vault,
+        adoptionService: RecordingAdoptionService(),
+      );
+      addTearDown(() {
+        app.dispose();
+        signer.dispose();
+      });
+      await app.refreshInventory();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: buildAppTheme(viewport.brightness),
+            home: ListenableBuilder(
+              listenable: app,
+              builder: (_, _) => ProductShell(controller: app),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        app.storageProblem.inspectionCode,
+        VaultInspectionCode.iosAccessibilityMismatch,
+      );
+      expect(app.storageProblem.description, isNot(contains('IOS-')));
+      expect(find.textContaining('IOS-A04'), findsNothing);
+      await tester.scrollUntilVisible(find.text('Details for support'), 180);
+      await tester.pumpAndSettle();
+      await captureDesignSurface(
+        tester,
+        boundaryKey: boundary,
+        scenario: 'ux-followup-storage',
+        viewport: viewport,
+        primaryControls: ['Inspect storage again', 'Details for support'],
+      );
+      await tester.tap(find.text('Details for support'));
+      await tester.pumpAndSettle();
+      expect(find.text('Storage inspection code: IOS-A04'), findsOneWidget);
+      await tester.ensureVisible(find.text('Storage inspection code: IOS-A04'));
+      await tester.pumpAndSettle();
+      await captureDesignSurface(
+        tester,
+        boundaryKey: boundary,
+        scenario: 'ux-followup-storage-support',
+        viewport: viewport,
+        primaryControls: ['Details for support'],
+      );
+      app.openRecoveryGuide(topic: RecoveryTopic.deviceFault);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('IOS-A04'), findsNothing);
+      await tester.scrollUntilVisible(find.text('Details for support'), 220);
+      await tester.tap(find.text('Details for support'));
+      await tester.pumpAndSettle();
+      expect(find.text('Storage inspection code: IOS-A04'), findsOneWidget);
+      await tester.ensureVisible(find.text('Storage inspection code: IOS-A04'));
+      await tester.pumpAndSettle();
+      await captureDesignSurface(
+        tester,
+        boundaryKey: boundary,
+        scenario: 'ux-followup-recovery-support',
+        viewport: viewport,
+        primaryControls: ['Details for support'],
+      );
+      await app.closeRecoveryGuide();
+      vault.onInventory = null;
+      vault.state = VaultState.adoptionRequired;
+      vault.profile = 'ios-keychain-user-presence';
+      vault.recoveryEligible = false;
+      await app.refreshInventory();
+      await tester.pumpAndSettle();
+      expect(find.text('View recovery words'), findsNothing);
+      expect(
+        find.textContaining('recovery words can be viewed without updating'),
+        findsNothing,
+      );
+      expect(
+        find.textContaining('You can view the original recovery words first'),
+        findsNothing,
+      );
+      expect(
+        find.textContaining('Finish the Mainnet update to view recovery words'),
+        findsOneWidget,
+      );
+      await captureDesignSurface(
+        tester,
+        boundaryKey: boundary,
+        scenario: 'ux-followup-staged-adoption',
+        viewport: viewport,
+        primaryControls: ['Update vault for Mainnet'],
+      );
+    });
+  }
+
+  testWidgets('channel inspection codes are collapsed support details', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: VaultProblemDetails(
+              problem: VaultProblem.observation(
+                VaultProblemKind.unavailable,
+                inspectionCode: VaultInspectionCode.channelBusy,
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.textContaining('APP-I01'), findsNothing);
+      expect(
+        find.bySemanticsLabel(RegExp('Storage inspection code:')),
+        findsNothing,
+      );
+      await tester.tap(find.text('Details for support'));
+      await tester.pumpAndSettle();
+      expect(find.text('Storage inspection code: APP-I01'), findsOneWidget);
+    } finally {
+      semantics.dispose();
+    }
+  });
+
+  testWidgets('empty preview Settings has no recovery-word action', (
+    tester,
+  ) async {
+    final signer = SealController(CustodyObservationNative());
+    final app = AppController(signer, vaultService: MemoryVaultService());
+    addTearDown(() {
+      app.dispose();
+      signer.dispose();
+    });
+    await app.refreshInventory();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: SettingsScreen(controller: app)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(app.hasLockedVault, isFalse);
+    expect(find.text('Recovery backup'), findsNothing);
+    expect(find.text('View recovery words'), findsNothing);
+    expect(find.text('My recovery words may be exposed'), findsNothing);
+  });
+}

@@ -86,7 +86,7 @@ final class SharedRequestController extends ChangeNotifier {
   static const wrongNetworkMessage =
       'This request uses a different network. Check the network in Vizor, then scan a matching request.';
   static const unconfirmedResponseMessage =
-      'Check Vizor before signing this payment again.';
+      'Check Vizor before signing this transaction again.';
 
   final SharedSpendService _service;
   final CameraService _camera;

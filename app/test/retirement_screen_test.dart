@@ -197,7 +197,8 @@ void main() {
             await tester.pump();
             expect(service.launches, hasLength(1));
             expect(app.retirementBusy, isTrue);
-            expect(find.byTooltip('Keep wallet'), findsOneWidget);
+            expect(find.byTooltip('Close'), findsOneWidget);
+            expect(find.widgetWithText(FilledButton, 'Close'), findsOneWidget);
             receipt.complete(RetirementStatus.cancelled);
             await tester.pumpAndSettle();
             expect(app.custodyFault, isNull);

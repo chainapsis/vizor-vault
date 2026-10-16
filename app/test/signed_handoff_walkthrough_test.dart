@@ -162,7 +162,7 @@ void main() {
 
         await tester.tap(find.text('Done'));
         await _pumpSharedRoute(tester);
-        expect(find.text('Sign a payment'), findsOneWidget);
+        expect(find.text('Sign a request'), findsOneWidget);
         expect(
           find.text(SharedRequestController.unconfirmedResponseMessage),
           findsOneWidget,
@@ -201,7 +201,7 @@ void main() {
         );
         await tester.tap(find.byTooltip('Close request'));
         await _pumpSharedRoute(tester);
-        expect(find.text('Sign a payment'), findsOneWidget);
+        expect(find.text('Sign a request'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
@@ -264,7 +264,7 @@ void main() {
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await _pumpUntilRequestRouteCloses(tester);
       expect(find.byType(SharedRequestScreen), findsNothing);
-      expect(find.text('Sign a payment'), findsOneWidget);
+      expect(find.text('Sign a request'), findsOneWidget);
       await tester.ensureVisible(find.text('Scan request'));
       await tester.tap(find.text('Scan request').hitTestable());
       await _pumpSharedRoute(tester);
@@ -295,7 +295,7 @@ void main() {
       await _pumpUntilRequestRouteCloses(tester);
       expect(find.byType(SharedRequestScreen), findsNothing);
       expect(visibleQr, findsNothing);
-      expect(find.text('Sign a payment'), findsOneWidget);
+      expect(find.text('Sign a request'), findsOneWidget);
       expect(service.acknowledgements, [
         (id: scanningId, displayId: null),
         (id: responseId, displayId: sharedSpendFixtureDisplayId),
@@ -312,7 +312,7 @@ void main() {
       expect(find.text('Start scan'), findsNothing);
       await tester.tap(find.byTooltip('Close request'));
       await _pumpSharedRoute(tester);
-      expect(find.text('Sign a payment'), findsOneWidget);
+      expect(find.text('Sign a request'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

@@ -193,7 +193,11 @@ void main() {
       expect(app.storageProblem.title, 'Vault setup is unverified');
       expect(
         app.storageProblem.description,
-        contains('Storage inspection code: IOS-A04.'),
+        isNot(contains('Storage inspection code:')),
+      );
+      expect(
+        app.storageProblem.inspectionCode,
+        VaultInspectionCode.iosAccessibilityMismatch,
       );
       expect(app.canAttemptRecovery, isFalse);
       expect(app.hasLockedVault, isFalse);
@@ -379,8 +383,8 @@ void main() {
         expect(app.stage, AppStage.storageBlocked);
         expect(app.hasLockedVault, isFalse);
         expect(
-          app.storageProblem.description,
-          contains(VaultInspectionCode.fromFailure(failure).wireId),
+          app.storageProblem.inspectionCode,
+          VaultInspectionCode.fromFailure(failure),
         );
         expect(app.storageProblem.description, isNot(contains(failure)));
       }

@@ -24,6 +24,7 @@ import 'recovery_guide.dart';
 import 'retirement_screen.dart';
 import 'scroll_affordance.dart';
 import 'vault_problem.dart';
+import 'vault_problem_details.dart';
 import 'welcome_screen.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
@@ -203,7 +204,9 @@ class StorageScreen extends StatelessWidget {
                       controller.inventory?.state ==
                               VaultState.adoptionIncomplete
                           ? 'Continue only to verify and finish the existing Mainnet update. Final consent stays in the native confirmation sheet.'
-                          : 'Updating is optional. Final consent stays in the native confirmation sheet, and recovery words can be viewed without updating.',
+                          : controller.inventory?.recoveryEligible == true
+                          ? 'Updating is optional. Final consent stays in the native confirmation sheet, and recovery words can be viewed without updating.'
+                          : 'Finish the Mainnet update to view recovery words on this phone. Final consent stays in the confirmation sheet.',
                     ),
                     const SizedBox(height: 12),
                     FilledButton(
@@ -253,6 +256,7 @@ class StorageScreen extends StatelessWidget {
                       _RemoveWalletButton(onPressed: controller.openRetirement),
                     ],
                   ],
+                  if (!loading) VaultProblemDetails(problem: problem),
                 ],
               ),
             ),
@@ -702,8 +706,6 @@ class HomeScreen extends StatelessWidget {
       final side =
           (bounds.maxWidth - contentWidth) / 2 +
           HazeSpacing.pageInset(contentWidth);
-      // The consent-screen rule: under 380 logical points of safe height per
-      // unit of text scaling, the decorative aperture yields to the task.
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: HazeSpacing.md),
         child: Column(
@@ -787,7 +789,7 @@ class HomeScreen extends StatelessWidget {
                   ? 'Scan request'
                   : 'Connect a wallet app',
               detail: controller.connectionIntroductionPending
-                  ? 'Sign a payment from Vizor'
+                  ? 'Sign a transaction from Vizor'
                   : 'Show this account to Vizor',
               onTap: controller.busy
                   ? null
@@ -835,7 +837,7 @@ class _HomePrimaryTask extends StatelessWidget {
           Semantics(
             header: true,
             child: Text(
-              connecting ? 'Connect your wallet app' : 'Sign a payment',
+              connecting ? 'Connect your wallet app' : 'Sign a request',
               style: HazeType.task.copyWith(
                 color: Theme.of(context).colorScheme.onSurface,
               ),
@@ -847,7 +849,7 @@ class _HomePrimaryTask extends StatelessWidget {
                 ? controller.setupMetadata?.origin == VaultSetupOrigin.restored
                       ? 'In Vizor, choose to connect Vizor Vault and scan this phone’s account QR. If Vizor already shows this account, scan a request right away.'
                       : 'In Vizor, choose to connect Vizor Vault and scan this phone’s account QR.'
-                : 'Scan a payment request from Vizor.',
+                : 'Scan the QR on Vizor.',
             style: Theme.of(context).textTheme.bodyLarge,
           ),
           const SizedBox(height: 24),
@@ -977,38 +979,6 @@ class SecurityScreen extends StatelessWidget {
               body: 'This phone has not passed physical-device validation. Use test accounts only.',
             ),
             const SizedBox(height: 28),
-            if (controller.hasLockedVault) ...[
-              Text(
-                'Recovery backup',
-                style: Theme.of(context).textTheme.labelMedium,
-              ),
-              const SizedBox(height: 10),
-              HazeSurface(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Column(
-                  children: [
-                    _ActionRow(
-                      icon: Icons.key_outlined,
-                      title: 'View recovery words',
-                      detail: 'Compare with your paper backup',
-                      onTap: controller.busy ? null : controller.openPhraseView,
-                    ),
-                    const Divider(height: 1),
-                    _ActionRow(
-                      icon: Icons.warning_amber_outlined,
-                      title: 'My recovery words may be exposed',
-                      detail: 'Review the safe recovery path',
-                      onTap: controller.canOpenRecoveryGuide
-                          ? () => controller.openRecoveryGuide(
-                              topic: RecoveryTopic.phraseExposure,
-                            )
-                          : null,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 28),
-            ],
             ExpansionTile(
               tilePadding: EdgeInsets.zero,
               childrenPadding: const EdgeInsets.only(bottom: 12),
@@ -1040,15 +1010,6 @@ class SecurityScreen extends StatelessWidget {
                 ),
               ],
             ),
-            if (controller.canOpenRetirement) ...[
-              const SizedBox(height: 28),
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: _RemoveWalletButton(
-                  onPressed: controller.openRetirement,
-                ),
-              ),
-            ],
           ],
         ),
       ),
@@ -1209,41 +1170,43 @@ class SettingsScreen extends StatelessWidget {
             body:
                 'Keep Wi-Fi, Bluetooth and mobile data off${Platform.isAndroid ? ', and NFC off' : ''} in system settings. This app can’t check them.',
           ),
-          const SizedBox(height: 28),
-          Text(
-            'Recovery backup',
-            style: Theme.of(context).textTheme.labelMedium,
-          ),
-          const SizedBox(height: 10),
-          HazeSurface(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Column(
-              children: [
-                _ActionRow(
-                  icon: Icons.key_outlined,
-                  title: 'View recovery words',
-                  detail: 'Compare with your paper backup',
-                  onTap: controller.busy ? null : controller.openPhraseView,
-                ),
-                const Divider(height: 1),
-                _ActionRow(
-                  icon: Icons.warning_amber_outlined,
-                  title: 'My recovery words may be exposed',
-                  detail: 'Review the safe recovery path',
-                  onTap: controller.canOpenRecoveryGuide
-                      ? () => controller.openRecoveryGuide(
-                          topic: RecoveryTopic.phraseExposure,
-                        )
-                      : null,
-                ),
-              ],
+          if (controller.hasLockedVault) ...[
+            const SizedBox(height: 28),
+            Text(
+              'Recovery backup',
+              style: Theme.of(context).textTheme.labelMedium,
             ),
-          ),
+            const SizedBox(height: 10),
+            HazeSurface(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Column(
+                children: [
+                  _ActionRow(
+                    icon: Icons.key_outlined,
+                    title: 'View recovery words',
+                    detail: 'Compare with your paper backup',
+                    onTap: controller.canViewRecoveryWords
+                        ? controller.openPhraseView
+                        : null,
+                  ),
+                  const Divider(height: 1),
+                  _ActionRow(
+                    icon: Icons.warning_amber_outlined,
+                    title: 'My recovery words may be exposed',
+                    detail: 'Review the safe recovery path',
+                    onTap: controller.canOpenRecoveryGuide
+                        ? () => controller.openRecoveryGuide(
+                            topic: RecoveryTopic.phraseExposure,
+                          )
+                        : null,
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 28),
           Text('About', style: Theme.of(context).textTheme.labelMedium),
           const SizedBox(height: 10),
-          const HazeFactRow(label: 'Version', value: '0.1.0 (build 1)'),
-          const SizedBox(height: 12),
           const HazeFactRow(label: 'Connection', value: 'QR only'),
           if (controller.canOpenRetirement) ...[
             const SizedBox(height: 32),

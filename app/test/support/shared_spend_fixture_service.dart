@@ -15,11 +15,13 @@ const sharedSpendFixtureDisplayId =
 /// platform decoder. Hooks can replace individual calls with pending or typed
 /// failures without adding test constructors to the production model types.
 final class RecordingSharedSpendService implements SharedSpendService {
-  RecordingSharedSpendService()
+  RecordingSharedSpendService({Map<String, dynamic>? review})
     : _platform = PlatformSharedSpendService(),
-      _review = jsonDecode(
-        File('test/fixtures/spend_v2_review.json').readAsStringSync(),
-      ) as Map<String, dynamic>;
+      _review =
+          review ??
+          jsonDecode(
+            File('test/fixtures/spend_v2_review.json').readAsStringSync(),
+          ) as Map<String, dynamic>;
 
   static const _channel = MethodChannel('com.chainapsis.seal/native');
   final _messenger =

@@ -16,7 +16,7 @@ class RetirementScreen extends StatelessWidget {
     appBar: hazeAppBar(
       context,
       trailing: IconButton(
-        tooltip: 'Keep wallet',
+        tooltip: _closeLabel,
         onPressed: controller.closeRetirement,
         icon: const Icon(Icons.close),
       ),
@@ -80,12 +80,12 @@ class RetirementScreen extends StatelessWidget {
     bottomNavigationBar: HazeActionDock(
       key: const ValueKey('retirement-primary-action-dock'),
       child: _largeText(context)
-          ? _keepWallet()
+          ? _closeAction()
           : Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _keepWallet(),
+                _closeAction(),
                 const SizedBox(height: 8),
                 _removeWallet(context),
               ],
@@ -93,7 +93,7 @@ class RetirementScreen extends StatelessWidget {
     ),
   );
 
-  /// At large text the dock holds only the primary; Keep wallet scrolls.
+  /// At large text only the primary stays in the dock; the removal action scrolls.
   static bool _largeText(BuildContext context) =>
       MediaQuery.textScalerOf(context).scale(14) >= 21;
 
@@ -103,10 +103,12 @@ class RetirementScreen extends StatelessWidget {
         : controller.canLaunchRetirement
         ? controller.launchRetirement
         : null,
-    style: OutlinedButton.styleFrom(
-      foregroundColor: Theme.of(context).colorScheme.error,
-      side: BorderSide(color: Theme.of(context).colorScheme.error),
-    ),
+    style: controller.canCheckRetirement
+        ? null
+        : OutlinedButton.styleFrom(
+            foregroundColor: Theme.of(context).colorScheme.error,
+            side: BorderSide(color: Theme.of(context).colorScheme.error),
+          ),
     child: Text(
       controller.canCheckRetirement
           ? 'Check removal again'
@@ -114,8 +116,11 @@ class RetirementScreen extends StatelessWidget {
     ),
   );
 
-  Widget _keepWallet() => FilledButton(
+  String get _closeLabel =>
+      controller.canLaunchRetirement ? 'Keep wallet' : 'Close';
+
+  Widget _closeAction() => FilledButton(
     onPressed: controller.closeRetirement,
-    child: const Text('Keep wallet'),
+    child: Text(_closeLabel),
   );
 }

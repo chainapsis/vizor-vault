@@ -204,7 +204,7 @@ void main() {
 
         await tester.tap(find.text('Done'));
         await _pumpSharedRoute(tester);
-        expect(find.text('Sign a payment'), findsOneWidget);
+        expect(find.text('Sign a request'), findsOneWidget);
         expect(
           find.text(SharedRequestController.unconfirmedResponseMessage),
           findsOneWidget,
@@ -231,7 +231,7 @@ void main() {
         );
         await tester.tap(find.byTooltip('Close request'));
         await _pumpSharedRoute(tester);
-        expect(find.text('Sign a payment'), findsOneWidget);
+        expect(find.text('Sign a request'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

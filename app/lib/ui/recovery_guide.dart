@@ -6,6 +6,7 @@ import 'scroll_affordance.dart';
 import 'haze_components.dart';
 import 'task_heading.dart';
 import 'vault_problem.dart';
+import 'vault_problem_details.dart';
 import 'unlock_help_screen.dart';
 
 /// Guidance does not retrieve keys, erase storage, replace a vault or reconnect
@@ -154,6 +155,8 @@ class RecoveryGuide extends StatelessWidget {
                         child: const Text('Remove wallet from this phone'),
                       ),
                     ],
+                    if (controller.guideProblem case final problem?)
+                      VaultProblemDetails(problem: problem),
                   ],
                 ),
               ),

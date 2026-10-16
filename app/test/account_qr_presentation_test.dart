@@ -169,7 +169,7 @@ void main() {
       expect(rig.presentation.ends, [id]);
       expect(rig.account.cancellations, [id]);
       expect(find.byType(QrFramePlayer), findsNothing);
-      expect(find.text('Sign a payment'), findsOneWidget);
+      expect(find.text('Sign a request'), findsOneWidget);
     },
   );
 
@@ -283,7 +283,7 @@ void main() {
       expect(rig.presentation.ends, everyElement(id));
       expect(rig.account.cancellations, [id]);
       expect(find.byType(QrFramePlayer), findsNothing);
-      expect(find.text('Sign a payment'), findsOneWidget);
+      expect(find.text('Sign a request'), findsOneWidget);
     },
   );
 
