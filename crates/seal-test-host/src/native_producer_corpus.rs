@@ -229,6 +229,14 @@ pub fn validate_case(case: NativeCorpusCase) -> Result<ValidatedNativeCorpusCase
 /// request, retained original PCZT, and Core-derived review for `case`.
 pub fn verify_case_response(case: NativeCorpusCase, response_bytes: &[u8]) -> Result<usize> {
     let fixture = validate_case(case)?;
+    Ok(verify_response_signatures(case, &fixture, response_bytes)?.len())
+}
+
+fn verify_response_signatures(
+    case: NativeCorpusCase,
+    fixture: &ValidatedNativeCorpusCase,
+    response_bytes: &[u8],
+) -> Result<Vec<ActionSignature>> {
     let response = Message::decode(response_bytes)?;
     ensure!(
         response.encode()? == response_bytes,
@@ -246,7 +254,7 @@ pub fn verify_case_response(case: NativeCorpusCase, response_bytes: &[u8]) -> Re
         _ => anyhow::bail!("{} response has the wrong message kind", case.label()),
     };
     verify_original_authorization(case, &fixture.validated, &signatures, None)?;
-    Ok(signatures.len())
+    Ok(signatures)
 }
 
 fn validate_case_with_policy(
@@ -338,10 +346,44 @@ pub fn verify_and_finalize_case(
     parameters: &VerifiedSaplingParameters,
 ) -> Result<FinalizedProvenTransaction> {
     let fixture = validate_case(case)?;
+    let finalized = finalize_case_response(case, &fixture, &fixture.signatures, parameters)?;
+    let captured_proven = verify_bound_signed_proven(
+        case.signed_pczt(),
+        case.signed_proven_pczt(),
+        *fixture.validated.effect_hash(),
+        parameters,
+    )?;
+    ensure!(
+        captured_proven.txid == finalized.txid,
+        "{} captured signed-proven transaction ID differs",
+        case.label()
+    );
+    Ok(finalized)
+}
+
+/// Verifies a newly captured native response against the immutable corpus
+/// request and retained original, then combines it with the corpus's exact
+/// proven-original PCZT using independently verified public parameters.
+pub fn verify_and_finalize_case_response(
+    case: NativeCorpusCase,
+    captured_response: &[u8],
+    parameters: &VerifiedSaplingParameters,
+) -> Result<FinalizedProvenTransaction> {
+    let fixture = validate_case(case)?;
+    let signatures = verify_response_signatures(case, &fixture, captured_response)?;
+    finalize_case_response(case, &fixture, &signatures, parameters)
+}
+
+fn finalize_case_response(
+    case: NativeCorpusCase,
+    fixture: &ValidatedNativeCorpusCase,
+    signatures: &[ActionSignature],
+    parameters: &VerifiedSaplingParameters,
+) -> Result<FinalizedProvenTransaction> {
     let finalized = verify_and_finalize_bound_proven_original(
         case.original_pczt(),
         case.proven_original_pczt(),
-        &fixture.signatures,
+        signatures,
         *fixture.validated.effect_hash(),
         parameters,
     )?;
@@ -373,17 +415,6 @@ pub fn verify_and_finalize_case(
     ensure!(
         finalized.bytes.len() == case.final_transaction().len(),
         "{} extracted final transaction length differs",
-        case.label()
-    );
-    let captured_proven = verify_bound_signed_proven(
-        case.signed_pczt(),
-        case.signed_proven_pczt(),
-        *fixture.validated.effect_hash(),
-        parameters,
-    )?;
-    ensure!(
-        captured_proven.txid == finalized.txid,
-        "{} captured signed-proven transaction ID differs",
         case.label()
     );
     Ok(finalized)
@@ -745,6 +776,20 @@ mod tests {
     }
 
     #[test]
+    fn captured_response_verifier_accepts_each_exact_case_and_rejects_malformed_bytes() {
+        for case in NativeCorpusCase::ALL {
+            let expected = validate_case(case).unwrap().signatures.len();
+            assert_eq!(
+                verify_case_response(case, case.response_bytes()).unwrap(),
+                expected,
+                "{}",
+                case.label()
+            );
+        }
+        assert!(verify_case_response(NativeCorpusCase::MainnetOrdinary, &[0xa1, 0x01]).is_err());
+    }
+
+    #[test]
     #[ignore = "requires canonical public Sapling parameters via SEAL_SAPLING_PARAMS_DIR"]
     fn proven_originals_cannot_be_substituted_between_cases() {
         let left = validate_case(NativeCorpusCase::MainnetOrdinary).unwrap();
@@ -818,6 +863,24 @@ mod tests {
             verify_and_finalize_case(case, &parameters)
                 .unwrap_or_else(|error| panic!("{}: {error:#}", case.label()));
         }
+    }
+
+    #[test]
+    #[ignore = "requires canonical public Sapling parameters via SEAL_SAPLING_PARAMS_DIR"]
+    fn finalizes_each_current_response_against_the_immutable_case() {
+        let parameters = parameters();
+        for case in NativeCorpusCase::ALL {
+            verify_and_finalize_case_response(case, case.response_bytes(), &parameters)
+                .unwrap_or_else(|error| panic!("{}: {error:#}", case.label()));
+        }
+        assert!(
+            verify_and_finalize_case_response(
+                NativeCorpusCase::MainnetOrdinary,
+                NativeCorpusCase::MainnetSelfPayment.response_bytes(),
+                &parameters,
+            )
+            .is_err()
+        );
     }
 
     fn parameters() -> VerifiedSaplingParameters {

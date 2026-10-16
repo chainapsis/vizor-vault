@@ -9,7 +9,7 @@ use anyhow::{Result, ensure};
 
 const MAX_CAPTURED_RESPONSE_BYTES: usize = 1_536;
 
-pub(crate) fn read_captured_response(path: &Path) -> Result<Vec<u8>> {
+pub fn read_captured_response(path: &Path) -> Result<Vec<u8>> {
     read_captured_response_from(File::open(path)?)
 }
 
