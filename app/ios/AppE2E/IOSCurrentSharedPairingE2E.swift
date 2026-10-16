@@ -81,6 +81,7 @@ enum IOSCurrentSharedPairingE2E {
   private final class Context {
     let namespace: String
     let runId: String
+    let expectedReviewSha256: String
     let notificationPrefix: String
     private let root: URL
     private let input: URL
@@ -97,6 +98,7 @@ enum IOSCurrentSharedPairingE2E {
     private var pairingBytes = Data()
     private var pairingPublishedAt: Date?
     private var review: [String: Any] = [:]
+    private var expectedReview: [String: Any] = [:]
     private var response: [String: Any] = [:]
     private var responseBytes = Data()
     private var responseLease: SealNativeToken?
@@ -112,6 +114,7 @@ enum IOSCurrentSharedPairingE2E {
     private var cameraActive = false
     private var responseOperationId: String?
     private var sawMatchingRevocation = false
+    private var runtimePhase = 0
     private var authenticationEvents: [[String: Any]] = []
     private var authenticationSequence = 0
     private var requestLoading = false
@@ -125,6 +128,8 @@ enum IOSCurrentSharedPairingE2E {
       self.protectedReads = protectedReads
       self.nativeCreations = nativeCreations
       runId = Self.requiredEnvironment("SEAL_CURRENT_SHARED_RUN_ID", count: 64)
+      expectedReviewSha256 = Self.requiredEnvironment(
+        "SEAL_CURRENT_SHARED_EXPECTED_REVIEW_SHA256", count: 64)
       notificationPrefix = "com.chainapsis.seal.current-shared.\(namespace)."
       let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
       root = documents.appendingPathComponent("seal-current-shared", isDirectory: true)
@@ -209,7 +214,7 @@ enum IOSCurrentSharedPairingE2E {
       lock.lock()
       guard let pairingPublishedAt else { lock.unlock(); throw InputError.code("pairing_not_published") }
       lock.unlock()
-      let handoffData = try Self.readBoundedRegularFile(input.appendingPathComponent("handoff.json"), maximum: 32 * 1024, minimumDate: pairingPublishedAt)
+      let handoffData = try Self.readBoundedRegularFile(input.appendingPathComponent("handoff.json"), maximum: 192 * 1024, minimumDate: pairingPublishedAt)
       let requestData = try Self.readBoundedRegularFile(input.appendingPathComponent("request.cbor"), maximum: 64 * 1024, minimumDate: pairingPublishedAt)
       let frameData = try Self.readBoundedRegularFile(input.appendingPathComponent("request-frames.json"), maximum: 96 * 1024, minimumDate: pairingPublishedAt)
       let readyData = try Self.readBoundedRegularFile(input.appendingPathComponent("request-ready.json"), maximum: 4096, minimumDate: pairingPublishedAt)
@@ -223,7 +228,8 @@ enum IOSCurrentSharedPairingE2E {
             Set(handoff.keys) == Set(["schema", "syntheticOnly", "namespace", "runId", "network", "profile",
                                     "pocCommit", "pocTree", "companionCommit", "companionTree",
                                     "pairingSha256", "requestBytes", "requestSha256", "framesBytes",
-                                    "framesSha256", "frameCount", "urType", "fragmentBytes", "intervalMs"]),
+                                    "framesSha256", "frameCount", "urType", "fragmentBytes", "intervalMs",
+                                    "expectedReview", "expectedReviewSha256"]),
             handoff["schema"] as? String == "seal.current-shared-app-handoff.v1",
             handoff["syntheticOnly"] as? Bool == true,
             handoff["namespace"] as? String == namespace,
@@ -243,6 +249,14 @@ enum IOSCurrentSharedPairingE2E {
             handoff["urType"] as? String == "bytes",
             handoff["fragmentBytes"] as? Int == 200,
             handoff["intervalMs"] as? Int == 200,
+            let expectedReview = handoff["expectedReview"] as? [String: Any],
+            Set(expectedReview.keys) == Set(["schema", "network", "binding", "review", "display"]),
+            expectedReview["schema"] as? String == "seal.current-shared-expected-review.v1",
+            expectedReview["network"] as? String == IOSVaultNetwork.selected.label,
+            let expectedReviewData = try? JSONSerialization.data(withJSONObject: expectedReview,
+                                                                  options: [.sortedKeys]),
+            handoff["expectedReviewSha256"] as? String == Self.sha256(expectedReviewData),
+            handoff["expectedReviewSha256"] as? String == expectedReviewSha256,
             Set(frameDocument.keys) == Set(["schema", "syntheticOnly", "namespace", "frames"]),
             frameDocument["schema"] as? String == "seal.current-shared-request-frames.v1",
             frameDocument["syntheticOnly"] as? Bool == true,
@@ -257,10 +271,12 @@ enum IOSCurrentSharedPairingE2E {
       }
       lock.lock()
       expectedFrameCount = frames.count
+      self.expectedReview = expectedReview
       request = ["handoffSha256": handoffHash, "requestBytes": requestData.count,
                  "requestSha256": requestHash, "framesBytes": frameData.count,
                  "framesSha256": frameHash, "frameCount": frames.count,
-                 "pairingSha256": pairingHash]
+                 "pairingSha256": pairingHash,
+                 "expectedReviewSha256": Self.sha256(expectedReviewData)]
       writeEvidenceLocked()
       lock.unlock()
       return frames
@@ -326,14 +342,48 @@ enum IOSCurrentSharedPairingE2E {
     }
 
     func recordRuntimeEvent(_ event: [String: Any]) {
-      guard event["kind"] as? String == "sharedSpend", let id = event["id"] as? String,
-            let phase = event["phase"] as? String, event["result"] is [String: Any] else {
+      guard Set(event.keys) == Set(["version", "kind", "id", "phase", "result"]),
+            Self.integer(event["version"]) == 1,
+            event["kind"] as? String == "sharedSpend", let id = event["id"] as? String,
+            IOSSharedSpendBinding.isDigest(id), let phase = event["phase"] as? String,
+            let result = event["result"] as? [String: Any] else {
         preconditionFailure("Invalid current shared-spend event")
       }
       mutate {
         self.runtimeEventCount += 1
+        precondition(self.runtimeEventCount <= self.expectedFrameCount + 2)
         if self.responseOperationId == nil { self.responseOperationId = id }
-        if phase == "revoked" && self.responseOperationId == id { self.sawMatchingRevocation = true }
+        precondition(self.responseOperationId == id)
+        switch phase {
+        case "scanProgress":
+          precondition(self.runtimePhase == 0
+            && Set(result.keys) == Set(["uniqueFragments", "expectedFragments", "remainingMs"])
+            && Self.integer(result["uniqueFragments"]) == self.runtimeEventCount
+            && Self.integer(result["expectedFragments"]) == self.expectedFrameCount
+            && self.validRemaining(result["remainingMs"])
+            && self.runtimeEventCount < self.expectedFrameCount)
+        case "scanReady":
+          precondition(self.runtimePhase == 0
+            && self.runtimeEventCount == self.expectedFrameCount
+            && Set(result.keys) == Set(["handle", "remainingMs"])
+            && result["handle"] as? String == self.expectedScanOwner
+            && self.validRemaining(result["remainingMs"]))
+          self.runtimePhase = 1
+        case "review":
+          precondition(self.runtimePhase == 1
+            && self.runtimeEventCount == self.expectedFrameCount + 1
+            && Set(result.keys) == Set(["binding", "review", "remainingMs"])
+            && self.validRemaining(result["remainingMs"])
+            && Self.canonicalJSON(result["binding"]) == Self.canonicalJSON(self.review["binding"])
+            && Self.canonicalJSON(result["review"]) == Self.canonicalJSON(self.review["json"]))
+          self.runtimePhase = 2
+        case "revoked":
+          precondition(self.runtimePhase == 2
+            && self.runtimeEventCount == self.expectedFrameCount + 2 && result.isEmpty)
+          self.runtimePhase = 3
+          self.sawMatchingRevocation = true
+        default: preconditionFailure("Unexpected current shared-spend phase")
+        }
         self.appendEventLocked(kind: "runtime", label: phase, fields: ["id": id])
       }
     }
@@ -369,9 +419,14 @@ enum IOSCurrentSharedPairingE2E {
         (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
       }
       mutate {
+        let expectedBinding = self.expectedReview["binding"]
+        let expectedJSON = self.expectedReview["review"]
         guard result.status == 0, let json, let object, binding.count == 7,
               object["schema_version"] as? Int == 2,
-              object["network"] as? String == IOSVaultNetwork.selected.label else {
+              object["network"] as? String == IOSVaultNetwork.selected.label,
+              binding["handle"] == self.expectedScanOwner,
+              Self.bindingMatchesExpected(binding, expectedBinding),
+              Self.canonicalJSON(object) == Self.canonicalJSON(expectedJSON) else {
           preconditionFailure("Current shared-spend review failed")
         }
         self.review = ["status": result.status, "bindingBytes": MemoryLayout<SealSpendBinding>.size,
@@ -455,6 +510,7 @@ enum IOSCurrentSharedPairingE2E {
         let phase = seal_spend_phase(lease)
         precondition(consumedAccepted && phase.status == 2 && phase.phase == 0
           && phase.remaining_ms == 0 && sawMatchingRevocation
+          && runtimePhase == 3 && runtimeEventCount == expectedFrameCount + 2
           && spendBeginCount == 1 && spendFinishCount == 1 && renderCount == 1)
         withUnsafeMutableBytes(of: &lease) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
         withUnsafeMutableBytes(of: &responseLease) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
@@ -484,12 +540,29 @@ enum IOSCurrentSharedPairingE2E {
           Thread.sleep(forTimeInterval: 0.05)
         }
         var accepted = false
-        if let data = try? Self.readBoundedRegularFile(file, maximum: 8192, minimumDate: responsePublishedAt),
+        let decodedFile = self.input.appendingPathComponent("decoded-response.cbor")
+        let receiptFile = self.input.appendingPathComponent("decoded-frames.json")
+        let expectedMatrices = (self.response["matrices"] as? [[String: Any]])?
+          .compactMap { $0["modulesSha256"] as? String } ?? []
+        if Set((try? FileManager.default.contentsOfDirectory(atPath: self.input.path)) ?? [])
+             == Set(["launch.json", "handoff.json", "request.cbor", "request-frames.json",
+                     "request-ready.json", "decoded-response.cbor", "decoded-frames.json",
+                     "response-consumed.json"]),
+           let decoded = try? Self.readBoundedRegularFile(decodedFile, maximum: 64 * 1024,
+                                                           minimumDate: responsePublishedAt),
+           let receiptData = try? Self.readBoundedRegularFile(receiptFile, maximum: 128 * 1024,
+                                                               minimumDate: responsePublishedAt),
+           let receipt = try? JSONSerialization.jsonObject(with: receiptData) as? [String: Any],
+           let ordered = receipt["orderedFrames"] as? [[String: Any]],
+           let data = try? Self.readBoundedRegularFile(file, maximum: 16 * 1024, minimumDate: responsePublishedAt),
            let object = try? JSONSerialization.jsonObject(with: data),
            let value = object as? [String: Any] {
+          let matrixHashes = ordered.compactMap { $0["matrixSha256"] as? String }
+          let pngHashes = ordered.compactMap { $0["pngSha256"] as? String }
           accepted = Set(value.keys) == Set(["schema", "syntheticOnly", "namespace", "runId",
-                                              "requestSha256", "responseSha256", "decodedFramesSha256",
-                                              "frameCount", "companionCommit", "companionTree"])
+                                              "requestSha256", "responseSha256", "decodedResponseSha256",
+                                              "decodedFrameReceiptSha256", "orderedFramePngSha256",
+                                              "orderedMatrixSha256", "frameCount", "companionCommit", "companionTree"])
             && value["schema"] as? String == "seal.current-shared-response-consumed.v1"
             && value["syntheticOnly"] as? Bool == true
             && value["namespace"] as? String == self.namespace
@@ -497,7 +570,27 @@ enum IOSCurrentSharedPairingE2E {
             && value["requestSha256"] as? String == expectedRequest
             && value["responseSha256"] as? String == expectedResponse
             && value["frameCount"] as? Int == expectedFrameCount
-            && value["decodedFramesSha256"] as? String == expectedResponse
+            && Self.sha256(decoded) == expectedResponse
+            && value["decodedResponseSha256"] as? String == expectedResponse
+            && value["decodedFrameReceiptSha256"] as? String == Self.sha256(receiptData)
+            && value["orderedFramePngSha256"] as? [String] == pngHashes
+            && value["orderedMatrixSha256"] as? [String] == expectedMatrices
+            && Set(receipt.keys) == Set(["schema", "syntheticOnly", "namespace", "runId",
+                                         "decodedResponseSha256", "frameCount", "orderedFrames"])
+            && receipt["schema"] as? String == "seal.current-shared-decoded-frames.v1"
+            && receipt["syntheticOnly"] as? Bool == true
+            && receipt["namespace"] as? String == self.namespace
+            && receipt["runId"] as? String == self.runId
+            && receipt["decodedResponseSha256"] as? String == expectedResponse
+            && receipt["frameCount"] as? Int == expectedFrameCount
+            && ordered.count == expectedFrameCount
+            && ordered.enumerated().allSatisfy { index, item in
+              Set(item.keys) == Set(["index", "pngSha256", "matrixSha256"])
+                && Self.integer(item["index"]) == index
+                && Self.isDigest(item["pngSha256"] as? String)
+                && item["matrixSha256"] as? String == expectedMatrices[index]
+            }
+            && matrixHashes == expectedMatrices
             && value["companionCommit"] as? String == self.launch["companionCommit"] as? String
             && value["companionTree"] as? String == self.launch["companionTree"] as? String
         }
@@ -641,6 +734,31 @@ enum IOSCurrentSharedPairingE2E {
     }
     private static func sha256(_ data: Data) -> String {
       SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+    private func validRemaining(_ value: Any?) -> Bool {
+      guard let value = Self.integer(value) else { return false }
+      return value > 0 && value <= 120_000
+    }
+    private static func integer(_ value: Any?) -> Int? {
+      guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
+      return value.intValue
+    }
+    private static func canonicalJSON(_ value: Any?) -> Data? {
+      guard let value, JSONSerialization.isValidJSONObject(value) else { return nil }
+      return try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
+    }
+    private static func bindingMatchesExpected(_ actual: [String: String], _ value: Any?) -> Bool {
+      guard let expected = value as? [String: Any],
+            Set(expected.keys) == Set(IOSSharedSpendBinding.fieldNames.filter { $0 != "handle" }),
+            actual["handle"].map(IOSSharedSpendBinding.isDigest) == true else { return false }
+      return expected.allSatisfy { key, value in
+        guard let value = value as? String, IOSSharedSpendBinding.isDigest(value) else { return false }
+        return actual[key] == value
+      }
+    }
+    private static func isDigest(_ value: String?) -> Bool {
+      guard let value else { return false }
+      return IOSSharedSpendBinding.isDigest(value)
     }
   }
 

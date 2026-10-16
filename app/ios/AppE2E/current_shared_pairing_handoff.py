@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 from typing import Any
 
 
@@ -32,6 +33,50 @@ def _exclusive(path: Path, value: bytes) -> None:
         os.fsync(descriptor)
     finally:
         os.close(descriptor)
+
+
+def _read_bounded_regular(path: Path, maximum: int) -> bytes:
+    flags = os.O_RDONLY
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    descriptor = os.open(path, flags)
+    try:
+        before = os.fstat(descriptor)
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 \
+                or not 0 < before.st_size <= maximum:
+            raise ValueError("unsafe or invalid input file")
+        chunks: list[bytes] = []
+        remaining = before.st_size + 1
+        while remaining:
+            chunk = os.read(descriptor, min(remaining, 64 * 1024))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        value = b"".join(chunks)
+        after = os.fstat(descriptor)
+        if len(value) != before.st_size or (before.st_dev, before.st_ino,
+                before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+                after.st_dev, after.st_ino, after.st_size,
+                after.st_mtime_ns, after.st_ctime_ns):
+            raise ValueError("input file changed while reading")
+        return value
+    finally:
+        os.close(descriptor)
+
+
+def _read_json(path: Path, maximum: int) -> dict[str, Any]:
+    value = json.loads(_read_bounded_regular(path, maximum))
+    if not isinstance(value, dict):
+        raise ValueError("invalid JSON object")
+    return value
+
+
+def _require_absent(paths: list[Path]) -> None:
+    if any(path.exists() or path.is_symlink() for path in paths):
+        raise FileExistsError("publication already exists")
 
 
 def _json(value: dict[str, Any]) -> bytes:
@@ -65,9 +110,9 @@ def prepare(root: Path, *, namespace: str, run_id: str, network: str,
 
 
 def publish_request(root: Path, *, request: bytes, frames: list[str],
-                    pairing_sha256: str) -> None:
-    launch = json.loads((root / "input" / "launch.json").read_bytes())
-    pairing = json.loads((root / "output" / "pairing-ready.json").read_bytes())
+                    pairing_sha256: str, expected_review: dict[str, Any]) -> None:
+    launch = _read_json(root / "input" / "launch.json", 16 * 1024)
+    pairing = _read_json(root / "output" / "pairing-ready.json", 16 * 1024)
     if pairing.get("schema") != "seal.current-shared-pairing-ready.v1" \
             or pairing.get("namespace") != launch["namespace"] \
             or pairing.get("runId") != launch["runId"] \
@@ -78,6 +123,8 @@ def publish_request(root: Path, *, request: bytes, frames: list[str],
     if not 1 <= len(request) <= 64 * 1024 or not 1 <= len(frames) <= 128 \
             or any(not frame.startswith("ur:bytes/") for frame in frames):
         raise ValueError("invalid current request")
+    _validate_expected_review(expected_review, launch["network"])
+    expected_review_bytes = _json(expected_review)
     frame_document = {
         "schema": "seal.current-shared-request-frames.v1", "syntheticOnly": True,
         "namespace": launch["namespace"], "frames": frames,
@@ -91,9 +138,13 @@ def publish_request(root: Path, *, request: bytes, frames: list[str],
         "framesBytes": len(frame_bytes), "framesSha256": _digest(frame_bytes),
         "frameCount": len(frames), "urType": "bytes",
         "fragmentBytes": 200, "intervalMs": 200,
+        "expectedReview": expected_review,
+        "expectedReviewSha256": _digest(expected_review_bytes),
     }
     handoff_bytes = _json(handoff)
     input_dir = root / "input"
+    _require_absent([input_dir / name for name in (
+        "request.cbor", "request-frames.json", "handoff.json", "request-ready.json")])
     _exclusive(input_dir / "request.cbor", request)
     _exclusive(input_dir / "request-frames.json", frame_bytes)
     _exclusive(input_dir / "handoff.json", handoff_bytes)
@@ -104,23 +155,115 @@ def publish_request(root: Path, *, request: bytes, frames: list[str],
     }))
 
 
-def publish_response_consumed(root: Path, *, decoded_frames_sha256: str) -> None:
-    launch = json.loads((root / "input" / "launch.json").read_bytes())
-    handoff = json.loads((root / "input" / "handoff.json").read_bytes())
-    response = json.loads((root / "output" / "response-ready.json").read_bytes())
-    if response.get("schema") != "seal.current-shared-response-ready.v1" \
+def publish_response_consumed(root: Path, *, decoded_response_path: Path,
+                              decoded_frame_receipt_path: Path) -> None:
+    launch = _read_json(root / "input" / "launch.json", 16 * 1024)
+    handoff = _read_json(root / "input" / "handoff.json", 192 * 1024)
+    response = _read_json(root / "output" / "response-ready.json", 16 * 1024)
+    evidence = _read_json(root / "output" / "evidence.json", 512 * 1024)
+    decoded = _read_bounded_regular(decoded_response_path, 64 * 1024)
+    receipt_bytes = _read_bounded_regular(decoded_frame_receipt_path, 128 * 1024)
+    receipt = json.loads(receipt_bytes)
+    if not isinstance(receipt, dict):
+        raise ValueError("invalid decoded frame receipt")
+    native_response = evidence.get("response")
+    matrices = native_response.get("matrices") if isinstance(native_response, dict) else None
+    ordered = receipt.get("orderedFrames")
+    if not isinstance(matrices, list) or not isinstance(ordered, list):
+        raise ValueError("missing native or decoded frame evidence")
+    native_hashes = [item.get("modulesSha256") for item in matrices if isinstance(item, dict)]
+    receipt_matrix_hashes = [item.get("matrixSha256") for item in ordered if isinstance(item, dict)]
+    png_hashes = [item.get("pngSha256") for item in ordered if isinstance(item, dict)]
+    indices = [item.get("index") for item in ordered if isinstance(item, dict)]
+    decoded_hash = _digest(decoded)
+    if not isinstance(native_response, dict) \
+            or response.get("schema") != "seal.current-shared-response-ready.v1" \
             or response.get("namespace") != launch["namespace"] \
             or response.get("runId") != launch["runId"] \
-            or decoded_frames_sha256 != response.get("responseSha256"):
+            or decoded_hash != response.get("responseSha256") \
+            or native_response.get("sha256") != decoded_hash \
+            or native_response.get("frameCount") != response.get("frameCount") \
+            or receipt.get("schema") != "seal.current-shared-decoded-frames.v1" \
+            or receipt.get("syntheticOnly") is not True \
+            or receipt.get("namespace") != launch["namespace"] \
+            or receipt.get("runId") != launch["runId"] \
+            or receipt.get("decodedResponseSha256") != decoded_hash \
+            or receipt.get("frameCount") != response.get("frameCount") \
+            or len(ordered) != response.get("frameCount") \
+            or indices != list(range(len(ordered))) \
+            or native_hashes != receipt_matrix_hashes \
+            or any(not isinstance(value, str) or not HEX64.fullmatch(value)
+                   for value in native_hashes + png_hashes):
         raise ValueError("decoded response does not match native publication")
     value = {
         "schema": "seal.current-shared-response-consumed.v1", "syntheticOnly": True,
         "namespace": launch["namespace"], "runId": launch["runId"],
         "requestSha256": handoff["requestSha256"],
         "responseSha256": response["responseSha256"],
-        "decodedFramesSha256": decoded_frames_sha256,
+        "decodedResponseSha256": decoded_hash,
+        "decodedFrameReceiptSha256": _digest(receipt_bytes),
+        "orderedFramePngSha256": png_hashes,
+        "orderedMatrixSha256": native_hashes,
         "frameCount": response["frameCount"],
         "companionCommit": launch["companionCommit"],
         "companionTree": launch["companionTree"],
     }
-    _exclusive(root / "input" / "response-consumed.json", _json(value))
+    input_dir = root / "input"
+    targets = [input_dir / "decoded-response.cbor", input_dir / "decoded-frames.json",
+               input_dir / "response-consumed.json"]
+    _require_absent(targets)
+    _exclusive(targets[0], decoded)
+    _exclusive(targets[1], receipt_bytes)
+    _exclusive(targets[2], _json(value))
+
+
+def _validate_expected_review(value: dict[str, Any], network: str) -> None:
+    if set(value) != {"schema", "network", "binding", "review", "display"} \
+            or value.get("schema") != "seal.current-shared-expected-review.v1" \
+            or value.get("network") != network:
+        raise ValueError("invalid expected review")
+    binding = value.get("binding")
+    review = value.get("review")
+    display = value.get("display")
+    binding_fields = {"requestId", "requestDigest", "accountCommitment",
+                      "reviewHash", "effectHash", "shieldedSighash"}
+    display_fields = {"accountIndex", "externalPaymentZat", "feeZat", "externalDebitZat",
+                      "recipientAddress", "recipientPool", "ownedChangeZat", "changeAddress",
+                      "changePool", "accountName"}
+    if not isinstance(binding, dict) or set(binding) != binding_fields \
+            or any(not isinstance(item, str) or not HEX64.fullmatch(item)
+                   for item in binding.values()) \
+            or not isinstance(review, dict) or review.get("schema_version") != 2 \
+            or review.get("network") != network \
+            or not isinstance(display, dict) or set(display) != display_fields \
+            or display.get("accountIndex") != 0 \
+            or any(type(display.get(field)) is not int or display[field] < 0
+                   for field in ("externalPaymentZat", "feeZat", "externalDebitZat",
+                                 "ownedChangeZat")) \
+            or any(not isinstance(display.get(field), str) or not display[field]
+                   for field in ("recipientAddress", "recipientPool", "changeAddress",
+                                 "changePool", "accountName")) \
+            or display.get("accountName") != "Account 0" \
+            or display.get("externalPaymentZat", 0) <= 0 \
+            or display.get("ownedChangeZat", 0) <= 0 \
+            or display.get("externalDebitZat") != (
+                display.get("externalPaymentZat", 0) + display.get("feeZat", 0)):
+        raise ValueError("invalid expected review")
+    outputs = review.get("outputs")
+    if not isinstance(outputs, list):
+        raise ValueError("invalid expected review")
+    payments = [item for item in outputs if isinstance(item, dict)
+                and item.get("role") != "owned_internal"]
+    changes = [item for item in outputs if isinstance(item, dict)
+               and item.get("role") == "owned_internal"]
+    if len(payments) != 1 or len(changes) != 1 \
+            or review.get("external_payment_zat") != display["externalPaymentZat"] \
+            or review.get("fee_zat") != display["feeZat"] \
+            or review.get("external_debit_zat") != display["externalDebitZat"] \
+            or payments[0].get("amount_zat") != display["externalPaymentZat"] \
+            or payments[0].get("address") != display["recipientAddress"] \
+            or payments[0].get("pool") != display["recipientPool"] \
+            or changes[0].get("amount_zat") != display["ownedChangeZat"] \
+            or changes[0].get("address") != display["changeAddress"] \
+            or changes[0].get("pool") != display["changePool"]:
+        raise ValueError("expected display does not match native review")

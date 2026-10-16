@@ -1,5 +1,6 @@
 import XCTest
 import UIKit
+import CryptoKit
 
 private final class DarwinSignal {
   let expectation: XCTestExpectation
@@ -87,6 +88,23 @@ final class AppFlowUITests: XCTestCase {
     let network: String
     let indexSha256: String
     let cases: [NativeCorpusCase]
+  }
+  private struct CurrentSharedExpectedReview: Decodable {
+    struct Display: Decodable {
+      let accountIndex: Int
+      let externalPaymentZat: Int64
+      let feeZat: Int64
+      let externalDebitZat: Int64
+      let recipientAddress: String
+      let recipientPool: String
+      let ownedChangeZat: Int64
+      let changeAddress: String
+      let changePool: String
+      let accountName: String
+    }
+    let schema: String
+    let network: String
+    let display: Display
   }
   private static let nativeCorpusDescriptor: NativeCorpusDescriptor? = {
     guard let text = ProcessInfo.processInfo.environment["SEAL_NATIVE_CORPUS_UI_DESCRIPTOR"] else { return nil }
@@ -267,6 +285,16 @@ final class AppFlowUITests: XCTestCase {
       }
       app.launchArguments += ["--seal-current-shared-pairing", namespace]
       app.launchEnvironment["SEAL_CURRENT_SHARED_RUN_ID"] = runId
+      let expectedReview = try XCTUnwrap(
+        ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_EXPECTED_REVIEW"])
+      let expectedReviewSha = try XCTUnwrap(
+        ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_EXPECTED_REVIEW_SHA256"])
+      guard let expectedData = expectedReview.data(using: .utf8),
+            SHA256.hash(data: expectedData).map({ String(format: "%02x", $0) }).joined()
+              == expectedReviewSha else {
+        throw NSError(domain: "CurrentSharedPairingReview", code: 1)
+      }
+      app.launchEnvironment["SEAL_CURRENT_SHARED_EXPECTED_REVIEW_SHA256"] = expectedReviewSha
     }
     if name.contains("testNetworkAdoptionFlow") {
       let network = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_ADOPTION_NETWORK"])
@@ -442,6 +470,12 @@ final class AppFlowUITests: XCTestCase {
   func testCurrentSharedPairingOrdinaryFlow() throws {
     let namespace = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_NAMESPACE"])
     let prefix = "com.chainapsis.seal.current-shared.\(namespace)."
+    let expectedRaw = try XCTUnwrap(
+      ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_EXPECTED_REVIEW"])
+    let expected = try JSONDecoder().decode(
+      CurrentSharedExpectedReview.self, from: XCTUnwrap(expectedRaw.data(using: .utf8)))
+    XCTAssertEqual(expected.schema, "seal.current-shared-expected-review.v1")
+    XCTAssertEqual(expected.display.accountIndex, 0)
     tap("Create a wallet")
     for label in ["Use a dedicated phone", "Install current OS updates", "Turn off radios", "Prepare a private space"] {
       tap(label)
@@ -465,9 +499,7 @@ final class AppFlowUITests: XCTestCase {
     allowCameraIfPrompted()
     authenticate("Allow", timeout: 100)
     wait("Review send")
-    for label in ["Amount", "To", "Tx fee", "Only on Vizor Vault", "Signing with"] {
-      reveal(label)
-    }
+    verifyCurrentSharedReview(expected)
     captureCurrentShared(prefix: prefix, label: "review")
     reveal("Slide to sign")
     let slide = element("Slide to sign")
@@ -492,6 +524,29 @@ final class AppFlowUITests: XCTestCase {
       "profile": "ordinary", "pairingQrFrames": pairingFrames,
       "responseQrFrames": responseFrames, "terminalRoute": "locked-home",
     ], name: "seal-ios-current-shared-pairing-ui.json")
+  }
+
+  private func verifyCurrentSharedReview(_ expected: CurrentSharedExpectedReview) {
+    let display = expected.display
+    reveal("Amount")
+    reveal(corpusZec(display.externalPaymentZat))
+    reveal("To")
+    reveal(display.recipientAddress)
+    let recipients = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label == %@", display.recipientAddress)).allElementsBoundByIndex
+      .filter { $0.isHittable && !$0.frame.isEmpty }
+    XCTAssertEqual(recipients.count, 1, "Missing exact current paired recipient address")
+    reveal("Output pool · \(display.recipientPool.capitalized)")
+    reveal("Tx fee")
+    reveal(corpusZec(display.feeZat))
+    reveal("Only on Vizor Vault")
+    verifyNativeProducerInternalOutput(
+      heading: "Change", pool: display.changePool.capitalized,
+      amount: corpusZec(display.ownedChangeZat), address: display.changeAddress)
+    reveal("Total leaving Account 0")
+    reveal(corpusZec(display.externalDebitZat))
+    reveal("Signing with")
+    reveal("\(display.accountName) · Zcash \(expected.network)")
   }
 
   private func captureCurrentShared(prefix: String, label: String) {
