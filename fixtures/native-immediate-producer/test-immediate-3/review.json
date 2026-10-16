@@ -1,0 +1,30 @@
+{
+  "effect_hash": "9ca1e74d2b0c658fffc8ce9ea347ba1156fe26a2304218150057ffd35963c186",
+  "external_debit_zat": 20000,
+  "external_payment_zat": 0,
+  "fee_zat": 20000,
+  "outputs": [
+    {
+      "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
+      "amount_zat": 280000,
+      "pool": "Ironwood",
+      "role": "OwnedInternal"
+    }
+  ],
+  "required_signatures": [
+    {
+      "action_index": 0,
+      "pool": "Orchard"
+    },
+    {
+      "action_index": 1,
+      "pool": "Orchard"
+    },
+    {
+      "action_index": 2,
+      "pool": "Orchard"
+    }
+  ],
+  "shielded_sighash": "9ca1e74d2b0c658fffc8ce9ea347ba1156fe26a2304218150057ffd35963c186",
+  "transaction_version": 6
+}
