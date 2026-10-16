@@ -24,8 +24,8 @@ except ImportError:
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "chainapsis/vizor-wallet-offline-companion"
 PRIVATE_URL = "https://github.com/" + REPOSITORY + ".git"
-BRANCH = "rowan/offline-companion"
-FIXTURE_PATH = "fixtures/ordinary-send/manifest.json"
+BRANCH = "rowan/offline-core-integration"
+HISTORICAL_VECTOR_MANIFEST_PATH = "fixtures/ordinary-send/manifest.json"
 HOOK_MARKER = "private source verification: pushes are disabled"
 HOOK_EXIT = 97
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
@@ -201,16 +201,36 @@ def working_source_digest(source: Path, *, require_index_match: bool = False) ->
     return digest.hexdigest()
 
 
-def validate_poc_binding(revision: str, expected_fixture_hash: str) -> None:
+def validate_poc_binding(
+    revision: str,
+    expected_tree: str,
+    expected_historical_vector_hash: str,
+) -> dict[str, str]:
     exists = run_git(["cat-file", "-e", f"{revision}^{{commit}}"], cwd=ROOT, check=False)
     if exists.returncode != 0:
         raise SourceError("PoC revision is not available in this repository")
-    fixture = run_git(["show", f"{revision}:{FIXTURE_PATH}"], cwd=ROOT, text=False, check=False)
+    tree = run_git(["rev-parse", f"{revision}^{{tree}}"], cwd=ROOT).stdout.strip()
+    if tree != expected_tree:
+        raise SourceError("Canonical PoC tree does not match the paired source")
+    fixture = run_git(
+        ["show", f"{revision}:{HISTORICAL_VECTOR_MANIFEST_PATH}"],
+        cwd=ROOT,
+        text=False,
+        check=False,
+    )
     if fixture.returncode != 0:
-        raise SourceError(f"PoC revision does not contain {FIXTURE_PATH}")
+        raise SourceError(
+            f"PoC revision does not contain {HISTORICAL_VECTOR_MANIFEST_PATH}"
+        )
     observed = hashlib.sha256(fixture.stdout).hexdigest()
-    if observed != expected_fixture_hash:
-        raise SourceError("Canonical fixture manifest hash does not match the PoC revision")
+    if observed != expected_historical_vector_hash:
+        raise SourceError("Historical ordinary vector manifest does not match the PoC revision")
+    return {
+        "revision": revision,
+        "tree": tree,
+        "historical_vector_manifest": HISTORICAL_VECTOR_MANIFEST_PATH,
+        "historical_vector_manifest_sha256": observed,
+    }
 
 
 def hook_path(destination: Path) -> Path:
@@ -256,22 +276,24 @@ def verify_guard(destination: Path, expected_hash: str) -> None:
 def validate_manifest(path: Path, manifest: dict[str, Any]) -> dict[str, Any]:
     fields = {
         "schema_version", "protocol_version", "companion_repository", "companion_branch",
-        "companion_revision", "base_commit", "poc_revision", "fixture_manifest_sha256",
+        "companion_revision", "base_commit", "poc_revision", "poc_tree",
+        "validation_snapshot_provenance_sha256", "fixture_manifest_sha256",
         "expected_tree", "poc_test_commands", "vizor_test_commands",
     }
     if set(manifest) != fields:
         raise SourceError("The full-source pairing manifest has missing or unknown fields")
-    if type(manifest["schema_version"]) is not int or manifest["schema_version"] != 2:
-        raise SourceError("The full private companion requires source schema version 2")
+    if type(manifest["schema_version"]) is not int or manifest["schema_version"] != 3:
+        raise SourceError("The full private companion requires source schema version 3")
     if type(manifest["protocol_version"]) is not int or manifest["protocol_version"] != 1:
         raise SourceError("The paired protocol version is unsupported")
     if manifest["companion_repository"] != REPOSITORY or manifest["companion_branch"] != BRANCH:
         raise SourceError("The companion repository or development branch changed")
-    for name in ("companion_revision", "base_commit", "poc_revision", "expected_tree"):
+    for name in ("companion_revision", "base_commit", "poc_revision", "poc_tree", "expected_tree"):
         require_string(manifest, name, HEX40)
+    require_string(manifest, "validation_snapshot_provenance_sha256", HEX64)
     require_string(manifest, "fixture_manifest_sha256", HEX64)
     result = dict(manifest)
-    result["fixture_hash"] = manifest["fixture_manifest_sha256"]
+    result["historical_vector_hash"] = manifest["fixture_manifest_sha256"]
     result["poc_commands"] = require_commands(manifest, "poc_test_commands")
     result["vizor_commands"] = require_commands(manifest, "vizor_test_commands")
     return result

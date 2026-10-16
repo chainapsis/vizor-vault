@@ -4,10 +4,10 @@ The complete companion source and Git history live in [chainapsis/vizor-wallet-o
 
 ## Development checkout
 
-The current checkout is `/Users/rowan/keplr-workspace/vizor-wallet-offline-local` on `rowan/offline-companion`. A fresh checkout uses the private repository directly:
+The current device checkout is `/Users/rowan/keplr-workspace/vizor-companion-android-device` on `rowan/offline-core-integration`. A fresh checkout uses the private repository directly:
 
 ```bash
-git clone --branch rowan/offline-companion https://github.com/chainapsis/vizor-wallet-offline-companion.git
+git clone --branch rowan/offline-core-integration https://github.com/chainapsis/vizor-wallet-offline-companion.git
 cd vizor-wallet-offline-companion
 python3 scripts/install-private-companion-guard.py
 ```
@@ -16,23 +16,25 @@ Keep only the designated private `origin`. Its installed guard checks the exact 
 
 ## Exact source pairing
 
-`pairing.toml` uses strict schema 2. Its committed values are authoritative; these placeholders only explain the shape:
+`pairing.toml` uses strict schema 3. Its committed values are authoritative; these placeholders only explain the shape:
 
 ```toml
-schema_version = 2
+schema_version = 3
 protocol_version = 1
 companion_repository = "chainapsis/vizor-wallet-offline-companion"
-companion_branch = "rowan/offline-companion"
+companion_branch = "rowan/offline-core-integration"
 companion_revision = "<exact companion commit>"
 base_commit = "<original source-history base>"
 poc_revision = "<exact canonical PoC commit>"
-fixture_manifest_sha256 = "<committed canonical fixture SHA-256>"
+poc_tree = "<exact canonical PoC tree>"
+validation_snapshot_provenance_sha256 = "<generated validation snapshot provenance SHA-256>"
+fixture_manifest_sha256 = "<historical ordinary vector manifest SHA-256>"
 expected_tree = "<exact companion Git tree>"
 poc_test_commands = ["<fixed canonical PoC command>"]
 vizor_test_commands = ["<fixed companion command>"]
 ```
 
-Unknown fields, patch tables, symbolic revisions and unapproved destinations fail. Python 3.9/3.10 support only these flat assignments and one-line string arrays; Python 3.11+ use `tomllib`. Updating companion code requires a normal private commit and a matching revision/tree update here. The canonical PoC pin changes only when the vendored validation source/fixtures are deliberately refreshed; the two repository heads do not need to match.
+Unknown fields, old schemas, patch tables, symbolic revisions, canonical tree or generated-provenance mismatches and unapproved destinations fail. The historical ordinary vector hash remains a separate byte-for-byte compatibility check; it is not the SDK source identity. Python 3.9/3.10 support only these flat assignments and one-line string arrays; Python 3.11+ use `tomllib`. Updating companion code requires a normal private commit and a matching revision/tree update here. The canonical PoC pin changes only when the vendored validation source/fixtures are deliberately refreshed; the two repository heads do not need to match.
 
 ## Verify the full private checkout
 
@@ -46,7 +48,7 @@ bash scripts/verify-vizor-integration.sh \
 
 Every invocation requires a new private ignored output directory. The runner tests the companion directly and never injects source, applies patches, changes its refs, or touches the original public Vizor checkout. It verifies exact commit/tree, original-base ancestry, complete non-shallow history, no missing objects/alternates, sole private fetch/push destination, branch and installed guard before and after testing. Tracked working bytes and executable modes are independently hashed against the committed index; hidden assume-unchanged/skip-worktree flags, symlinks and unresolved files fail. The paired canonical PoC alone is assembled into a separate remote-free, deny-push source directory.
 
-The fixed scope is `native-ordinary-durable-submission-and-original-pczt-verification`. It requires **567 unit/integration tests plus two one-use compile-failure docs**: 24 canonical protocol, 34 host, 17 canonical core, 49 account/transaction validation, 47 named native owner/checkpoint/submission, 3 ordinary API, 26 Keystone, 46 account-key, 54 voting API, 8 voting-session, 22 Gift Card input, 13 shared sync, 15 proposal-lock recovery, 29 PCZT, 107 send, 19 signed-outbox family/checkpoint, 13 mined recovery, 17 vendored core and 24 vendored protocol. Native multiple-recipient and independent-batch regressions alone do not establish app acceptance; separate software app evidence is recorded in PRODUCT_ACCEPTANCE.md. The send lane explicitly includes its ordinarily ignored construction regression. Required test failures, skips, missing names, duplicates and zero-test success fail the receipt.
+Schema 3 pins the current shared-spend validation source before any native checks run. The native command inventory remains the prior strict ordinary scope, `native-ordinary-durable-submission-and-original-pczt-verification`, pending a separate reviewed inventory refresh. A source-identity update alone therefore does not claim a full pass for the current companion. The existing strict gate requires **567 unit/integration tests plus two one-use compile-failure docs**: 24 canonical protocol, 34 host, 17 canonical core, 49 account/transaction validation, 47 named native owner/checkpoint/submission, 3 ordinary API, 26 Keystone, 46 account-key, 54 voting API, 8 voting-session, 22 Gift Card input, 13 shared sync, 15 proposal-lock recovery, 29 PCZT, 107 send, 19 signed-outbox family/checkpoint, 13 mined recovery, 17 vendored core and 24 vendored protocol. Native multiple-recipient and independent-batch regressions alone do not establish app acceptance; separate software app evidence is recorded in PRODUCT_ACCEPTANCE.md. The send lane explicitly includes its ordinarily ignored construction regression. Required test failures, skips, missing names, duplicates and zero-test success fail the receipt.
 
 The lane regenerates both public account vectors and checks original canonical envelopes. Exact vendored source/provenance/inventory/bytes and production Cargo metadata are checked before and after execution. Validation cannot activate native-vault/test-authorization or depend on fixture-only host/mobile code; existing online proof/finalization features stay separately enabled. Metadata stdout and diagnostic stderr are hashed separately. Atomic receipts bind the full private source, observed revisions/trees, working-byte digest, compiler/verifier/manifest/vector hashes, exact test names/logs and preserved source snapshots. Preservation watches the current checkout's branch, HEAD, upstream and protected local/remote main refs, plus actual tracked/untracked bytes and status. Independent worktree branch commits may proceed; a change to the pinned checkout, protected refs, manifest, canonical source, graph or toolchain still fails the run.
 

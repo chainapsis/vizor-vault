@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Verify the committed full private companion and paired canonical PoC source.
 
-The source lane verifies account admission, unsupported-operation gates and native
+Schema 3 first verifies the exact shared-spend validation source identity. The
+native test inventory below remains the prior ordinary strict gate until a
+separate reviewed inventory refresh replaces it; this source-binding unit does
+not claim that the latest companion has passed that stale native lane.
+
+The existing native lane verifies account admission, unsupported-operation gates and native
 ordinary proposal ownership, QR/deadline/cancellation, original-PCZT signatures,
 proofs, extraction, atomic checkpoint, owned submission, observation-only restart
 recovery and transactional result acknowledgement. Multiple-recipient and
@@ -424,12 +429,21 @@ def run_check(
     return receipt
 
 
-def verify_validation_boundary(poc: Path, vizor: Path, revision: str, metadata: Path) -> dict:
+def verify_validation_boundary(
+    poc: Path,
+    vizor: Path,
+    manifest: dict,
+    metadata: Path,
+) -> dict:
     try:
-        receipt = SNAPSHOT["verify_sources"](poc, vizor, revision)
+        receipt = SNAPSHOT["verify_sources"](poc, vizor, manifest["poc_revision"])
         receipt.update(SNAPSHOT["verify_graph"](json.loads(metadata.read_text()), vizor))
     except (SNAPSHOT["SnapshotError"], ValueError, KeyError) as error:
         raise VerificationError("The pinned companion validation source or graph is invalid") from error
+    if receipt["tree"] != manifest["poc_tree"]:
+        raise VerificationError("The validation snapshot canonical tree differs from schema 3")
+    if receipt["provenance_sha256"] != manifest["validation_snapshot_provenance_sha256"]:
+        raise VerificationError("The generated validation snapshot provenance differs from schema 3")
     receipt["metadata_sha256"] = SOURCE["sha256"](metadata)
     return receipt
 
@@ -469,22 +483,29 @@ def verify(arguments: argparse.Namespace) -> dict:
     if source == ROOT or source in output.parents:
         raise VerificationError("Output may not be within the pinned companion source")
     companion = SOURCE["validate_companion"](source, manifest)
-    SOURCE["validate_poc_binding"](manifest["poc_revision"], manifest["fixture_hash"])
+    canonical_source = SOURCE["validate_poc_binding"](
+        manifest["poc_revision"],
+        manifest["poc_tree"],
+        manifest["historical_vector_hash"],
+    )
     before = {"vizor": source_snapshot(source), "poc": source_snapshot(ROOT)}
     bundle_hash = SOURCE["sha256"](manifest_path)
     output.mkdir(mode=0o700, parents=True)
     poc = output / "poc-source"
     vizor = source
     receipt = {
-        "schema": "vizor.private-integration-verification.v2", "status": "running",
+        "schema": "vizor.private-integration-verification.v3", "status": "running",
         "scope": SCOPE, "manifest": "integration/vizor/pairing.toml", "manifest_sha256": bundle_hash,
         "verifier_sources": {name: SOURCE["sha256"](ROOT / "scripts" / name) for name in ("verify-vizor-integration.py", "verify-vizor-integration.sh", "private-companion-source.py", "verify-companion-validation-snapshot.py", "cargo_native_cache.py")},
-        "poc_revision": manifest["poc_revision"], "vizor_base": manifest["base_commit"],
+        "poc_revision": manifest["poc_revision"], "poc_tree": manifest["poc_tree"],
+        "validation_snapshot_provenance_sha256": manifest["validation_snapshot_provenance_sha256"],
+        "canonical_source": canonical_source,
+        "vizor_base": manifest["base_commit"],
         "source_model": "full-private-repository", "companion_repository": manifest["companion_repository"],
         "companion_revision": manifest["companion_revision"], "companion": companion,
         "expected_tree": manifest["expected_tree"], "checks": [],
         "cache_reused": arguments.reuse_cache,
-        "limitations": ["Flutter and app checks run separately", "No physical camera acceptance", "Native proposal owner, atomic checkpoint, owned submission/reconciliation/ACK and synthetic SQLite/QR/proof/restart checks; no application lifecycle wiring or complete transaction app E2E", "Synthetic RPC and stored scan observations do not establish named-chain submission or confirmation", "Temporary ordinary-heap copies of non-secret request/QR metadata remain", "No physical device acceptance", "Cargo offline dependency mode; no process network sandbox", "Existing online PCZT features are unified; validation crates have no privileged features"],
+        "limitations": ["Schema 3 pins the current shared-spend source; the fixed native test inventory is the prior ordinary strict lane pending a separately reviewed refresh", "Flutter and app checks run separately", "No physical camera acceptance", "Native proposal owner, atomic checkpoint, owned submission/reconciliation/ACK and synthetic SQLite/QR/proof/restart checks; no application lifecycle wiring or complete transaction app E2E", "Synthetic RPC and stored scan observations do not establish named-chain submission or confirmation", "Temporary ordinary-heap copies of non-secret request/QR metadata remain", "No physical device acceptance", "Cargo offline dependency mode; no process network sandbox", "Existing online PCZT features are unified; validation crates have no privileged features"],
     }
     poc_target = ROOT / "artifacts/canonical-poc-integration-target" if arguments.reuse_cache else output / "poc-target"
     vizor_target = ROOT / "artifacts/vizor-integration-target" if arguments.reuse_cache else output / "vizor-target"
@@ -552,7 +573,7 @@ def verify(arguments: argparse.Namespace) -> dict:
                         command, cwd, lease.target, output / f"{lane}-cache-clean.log",
                         cache_environments[lane], cache_identities[lane].cargo_path,
                     ))
-        receipt["validation_snapshot"] = verify_validation_boundary(poc, vizor, manifest["poc_revision"], metadata)
+        receipt["validation_snapshot"] = verify_validation_boundary(poc, vizor, manifest, metadata)
         for lane, commands, cwd, target in [
             ("poc", poc_commands, poc, poc_target),
             ("vizor", vizor_commands, vizor, vizor_target),
@@ -573,7 +594,7 @@ def verify(arguments: argparse.Namespace) -> dict:
                 "cargo_path": cache_identities["poc"].cargo_path}
                if arguments.reuse_cache else {})))
         receipt["vectors_sha256"] = verify_vectors(poc, vizor, generated)
-        if verify_validation_boundary(poc, vizor, manifest["poc_revision"], metadata) != receipt["validation_snapshot"]:
+        if verify_validation_boundary(poc, vizor, manifest, metadata) != receipt["validation_snapshot"]:
             raise VerificationError("The validation snapshot or dependency evidence changed during checks")
         if toolchain_provenance([poc, vizor], poc_target) != receipt["toolchain"]:
             raise VerificationError("The pinned toolchain or Cargo configuration changed during checks")

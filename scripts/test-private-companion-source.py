@@ -48,6 +48,8 @@ class SourceFixture:
         git(self.source, "config", "core.hooksPath", str(hooks))
         canonical = API["load_manifest"](ROOT / "integration/vizor/pairing.toml")
         self.poc_revision = canonical["poc_revision"]
+        self.poc_tree = canonical["poc_tree"]
+        self.provenance_hash = canonical["validation_snapshot_provenance_sha256"]
         self.fixture_hash = canonical["fixture_manifest_sha256"]
         self.manifest = self.root / "pairing.toml"
         self.write_manifest()
@@ -55,10 +57,12 @@ class SourceFixture:
     def write_manifest(self):
         runner = runpy.run_path(str(ROOT / "scripts/verify-vizor-integration.py"))
         self.record = {
-            "schema_version": 2, "protocol_version": 1,
+            "schema_version": 3, "protocol_version": 1,
             "companion_repository": API["REPOSITORY"], "companion_branch": API["BRANCH"],
             "companion_revision": git(self.source, "rev-parse", "HEAD").stdout.strip(),
             "base_commit": self.base, "poc_revision": self.poc_revision,
+            "poc_tree": self.poc_tree,
+            "validation_snapshot_provenance_sha256": self.provenance_hash,
             "fixture_manifest_sha256": self.fixture_hash,
             "expected_tree": git(self.source, "rev-parse", "HEAD^{tree}").stdout.strip(),
             "poc_test_commands": [" ".join(command) for command in runner["POC_CHECKS"]],
@@ -88,12 +92,23 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(result["head"], self.fixture.record["companion_revision"])
         self.assertEqual(result["origin"], API["PRIVATE_URL"])
         self.assertEqual(result["branch"], API["BRANCH"])
-        API["validate_poc_binding"](self.fixture.poc_revision, self.fixture.fixture_hash)
+        binding = API["validate_poc_binding"](
+            self.fixture.poc_revision,
+            self.fixture.poc_tree,
+            self.fixture.fixture_hash,
+        )
+        self.assertEqual(binding["tree"], self.fixture.poc_tree)
+        self.assertEqual(
+            binding["historical_vector_manifest_sha256"],
+            self.fixture.fixture_hash,
+        )
 
     def test_rejects_patch_schema_unknown_fields_and_changed_identity(self):
-        for key, value in [("schema_version", 1), ("schema_version", True),
+        for key, value in [("schema_version", 2), ("schema_version", True),
                            ("patches", []), ("companion_repository", "chainapsis/vizor-wallet"),
-                           ("companion_branch", "main"), ("companion_revision", "HEAD")]:
+                           ("companion_branch", "main"), ("companion_revision", "HEAD"),
+                           ("poc_tree", "0" * 39),
+                           ("validation_snapshot_provenance_sha256", "0" * 63)]:
             record = {**self.fixture.record, key: value}
             with self.subTest(key=key, value=value), self.assertRaises(API["SourceError"]):
                 API["validate_manifest"](self.fixture.manifest, record)
@@ -143,13 +158,23 @@ class SourceTests(unittest.TestCase):
         with self.assertRaises(API["SourceError"]):
             self.verify()
 
-    def test_rejects_symlinked_source_and_fixture_hash_substitution(self):
+    def test_rejects_symlinked_source_and_canonical_binding_substitution(self):
         alias = self.fixture.root / "source-alias"
         alias.symlink_to(self.source, target_is_directory=True)
         with self.assertRaises(API["SourceError"]):
             API["validate_companion"](alias, self.fixture.parsed())
         with self.assertRaises(API["SourceError"]):
-            API["validate_poc_binding"](self.fixture.poc_revision, "0" * 64)
+            API["validate_poc_binding"](
+                self.fixture.poc_revision,
+                "0" * 40,
+                self.fixture.fixture_hash,
+            )
+        with self.assertRaises(API["SourceError"]):
+            API["validate_poc_binding"](
+                self.fixture.poc_revision,
+                self.fixture.poc_tree,
+                "0" * 64,
+            )
 
     def test_fallback_parser_rejects_tables_and_duplicate_fields(self):
         parsed = API["parse_fallback_toml"](self.fixture.manifest.read_text())

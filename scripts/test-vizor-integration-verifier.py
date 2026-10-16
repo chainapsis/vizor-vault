@@ -74,6 +74,12 @@ class VerifierTest(unittest.TestCase):
         self.assertEqual(len(self.calls), len(RUNNER["POC_CHECKS"]) + len(RUNNER["VIZOR_CHECKS"]) + 2)
         self.assertFalse(report["cache_reused"])
         self.assertEqual(report["observed_poc_revision"], self.fixture.poc_revision)
+        self.assertEqual(report["poc_tree"], self.fixture.poc_tree)
+        self.assertEqual(
+            report["validation_snapshot_provenance_sha256"],
+            self.fixture.provenance_hash,
+        )
+        self.assertEqual(report["canonical_source"]["tree"], self.fixture.poc_tree)
         self.assertEqual(report["observed_vizor_tree"], report["expected_tree"])
         self.assertEqual(report["source_model"], "full-private-repository")
         self.assertEqual(report["companion_revision"], self.fixture.record["companion_revision"])
@@ -277,10 +283,11 @@ class VerifierTest(unittest.TestCase):
             validate(command, output.replace(required, selector + "unrelated"))
 
     def test_snapshot_failure_prevents_checks_and_a_pass_receipt(self):
-        def rejected(poc, vizor, revision, metadata):
+        def rejected(poc, vizor, manifest, metadata):
             self.assertEqual(poc.name, "poc-source")
             self.assertEqual(vizor, self.source)
-            self.assertEqual(revision, self.fixture.poc_revision)
+            self.assertEqual(manifest["poc_revision"], self.fixture.poc_revision)
+            self.assertEqual(manifest["poc_tree"], self.fixture.poc_tree)
             self.assertEqual(metadata.name, "companion-metadata.json")
             raise VerificationError("Synthetic source boundary rejection")
         with self.assertRaises(REJECTED):
@@ -288,6 +295,36 @@ class VerifierTest(unittest.TestCase):
         self.assertEqual(self.report()["status"], "fail")
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(self.calls[0][0][1], "metadata")
+
+    def test_validation_snapshot_requires_schema_three_tree_and_provenance(self):
+        metadata = self.fixture.root / "metadata.json"
+        metadata.write_text("{}")
+        manifest = self.fixture.parsed()
+        source_receipt = {
+            "tree": manifest["poc_tree"],
+            "provenance_sha256": manifest["validation_snapshot_provenance_sha256"],
+        }
+        with patch.dict(RUNNER["SNAPSHOT"], {
+            "verify_sources": lambda *args: dict(source_receipt),
+            "verify_graph": lambda *args: {"graph": "verified"},
+        }):
+            result = RUNNER["verify_validation_boundary"](
+                self.fixture.root,
+                self.source,
+                manifest,
+                metadata,
+            )
+            self.assertEqual(result["tree"], manifest["poc_tree"])
+            self.assertEqual(result["graph"], "verified")
+            for field in ("poc_tree", "validation_snapshot_provenance_sha256"):
+                changed = {**manifest, field: "0" * len(manifest[field])}
+                with self.subTest(field=field), self.assertRaises(VerificationError):
+                    RUNNER["verify_validation_boundary"](
+                        self.fixture.root,
+                        self.source,
+                        changed,
+                        metadata,
+                    )
 
     def test_metadata_stderr_cannot_corrupt_json_and_is_hashed(self):
         self.output.mkdir()
