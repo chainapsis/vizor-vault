@@ -278,6 +278,85 @@ final class IOSFileVaultExpectations: IOSVaultExpectations {
     try syncDirectory(directory.deletingLastPathComponent().deletingLastPathComponent())
   }
 
+  private struct OwnedTemporaryIdentity {
+    let name: String
+    let device: UInt64
+    let inode: UInt64
+    let size: Int64
+  }
+
+  /// Proves only an uncommitted app-private temporary inode. Protection may
+  /// still be absent when the process died immediately after O_EXCL creation;
+  /// the already verified private/protected parent, exact name, owner, mode and
+  /// single-link inode are the ownership boundary for retiring that file.
+  private func inspectOwnedTemporary(_ name: String, maximumBytes: Int) throws -> OwnedTemporaryIdentity {
+    guard let directoryDescriptor = try openRead(directory) else { throw IOSVaultFailure.storage }
+    defer { close(directoryDescriptor) }
+    var heldDirectory = stat(), namedDirectory = stat()
+    guard fstat(directoryDescriptor, &heldDirectory) == 0,
+          heldDirectory.st_mode & S_IFMT == S_IFDIR, heldDirectory.st_uid == getuid(),
+          heldDirectory.st_mode & 0o077 == 0,
+          lstat(directory.path, &namedDirectory) == 0,
+          heldDirectory.st_dev == namedDirectory.st_dev,
+          heldDirectory.st_ino == namedDirectory.st_ino else { throw IOSVaultFailure.storage }
+    let descriptor = openat(directoryDescriptor, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    guard descriptor >= 0 else { throw IOSVaultFailure.storage }
+    defer { close(descriptor) }
+    var held = stat(), named = stat()
+    guard fstat(descriptor, &held) == 0, held.st_mode & S_IFMT == S_IFREG,
+          held.st_uid == getuid(), held.st_nlink == 1, held.st_mode & 0o077 == 0,
+          held.st_size >= 0, held.st_size <= maximumBytes,
+          fstatat(directoryDescriptor, name, &named, AT_SYMLINK_NOFOLLOW) == 0,
+          held.st_dev == named.st_dev, held.st_ino == named.st_ino else {
+      throw IOSVaultFailure.storage
+    }
+    return OwnedTemporaryIdentity(name: name, device: UInt64(held.st_dev), inode: UInt64(held.st_ino),
+      size: Int64(held.st_size))
+  }
+
+  private func removeOwnedTemporary(_ identity: OwnedTemporaryIdentity) throws {
+    guard let directoryDescriptor = try openRead(directory) else { throw IOSVaultFailure.storage }
+    defer { close(directoryDescriptor) }
+    let descriptor = openat(directoryDescriptor, identity.name,
+      O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    guard descriptor >= 0 else { throw IOSVaultFailure.storage }
+    defer { close(descriptor) }
+    var held = stat(), named = stat()
+    guard fstat(descriptor, &held) == 0, held.st_mode & S_IFMT == S_IFREG,
+          held.st_uid == getuid(), held.st_nlink == 1, held.st_mode & 0o077 == 0,
+          UInt64(held.st_dev) == identity.device, UInt64(held.st_ino) == identity.inode,
+          Int64(held.st_size) == identity.size,
+          fstatat(directoryDescriptor, identity.name, &named, AT_SYMLINK_NOFOLLOW) == 0,
+          held.st_dev == named.st_dev, held.st_ino == named.st_ino,
+          unlinkat(directoryDescriptor, identity.name, 0) == 0 else {
+      throw IOSVaultFailure.storage
+    }
+    try syncDirectory(directory)
+  }
+
+  private func recoverMarkerTemporaries(_ names: [String], pending: IOSVaultPendingCreation?) throws {
+    let markerNames = names.filter { $0.hasPrefix(".creation-marker-") }
+    guard markerNames.count <= 256 else { throw IOSVaultFailure.storage }
+    guard !markerNames.isEmpty else { return }
+    let form = try readForm()
+    guard let pending, pending.state == .authorized, pending.network == network,
+          form == nil || form == .bound(network, adopted: false) else {
+      throw IOSVaultFailure.storage
+    }
+    var identities: [OwnedTemporaryIdentity] = []
+    identities.reserveCapacity(markerNames.count)
+    for name in markerNames {
+      guard name.hasSuffix(".tmp") else { throw IOSVaultFailure.storage }
+      let token = String(name.dropFirst(".creation-marker-".count).dropLast(".tmp".count))
+      guard let uuid = UUID(uuidString: token), uuid.uuidString == token else {
+        throw IOSVaultFailure.storage
+      }
+      identities.append(try inspectOwnedTemporary(name, maximumBytes: IOSVaultExpectationCodec.bytes))
+    }
+    // Validate the complete bounded set before mutating any name.
+    for identity in identities { try removeOwnedTemporary(identity) }
+  }
+
   private func readPending(_ source: URL) throws -> IOSVaultPendingCreation? {
     guard let descriptor = try openRead(source) else { return nil }
     defer { close(descriptor) }
@@ -404,11 +483,14 @@ final class IOSFileVaultExpectations: IOSVaultExpectations {
   func recoverCreationJournal() throws -> IOSVaultPendingCreation? {
     do {
       guard try directoryPresent() else { return nil }
-      let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+      var names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+      guard names.count <= 512 else { throw IOSVaultFailure.storage }
+      let pending = try readPendingCreation()
+      try recoverMarkerTemporaries(names, pending: pending)
+      names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
       guard names.count <= 256 else { throw IOSVaultFailure.storage }
       let creationNames = names.filter { $0.hasPrefix(".creation-") }
       guard creationNames.count <= 1 else { throw IOSVaultFailure.storage }
-      let pending = try readPendingCreation()
       guard let name = creationNames.first else { return pending }
       let parts = name.split(separator: ".", omittingEmptySubsequences: true)
       guard parts.count == 3, parts[0].hasPrefix("creation-"),
@@ -420,31 +502,86 @@ final class IOSFileVaultExpectations: IOSVaultExpectations {
             id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
         throw IOSVaultFailure.storage
       }
+      // A zero transaction identifier is never generated by this writer. Keep
+      // such a name as foreign rather than using its shape as ownership proof.
+      guard id.contains(where: { $0 != "0" }) else { throw IOSVaultFailure.storage }
       let temporary = directory.appendingPathComponent(name)
-      guard let staged = try readPending(temporary),
-            staged.transactionId.map({ String(format: "%02x", $0) }).joined() == id else {
+      guard let directoryDescriptor = try openRead(directory) else { throw IOSVaultFailure.storage }
+      defer { close(directoryDescriptor) }
+      var heldDirectory = stat(), namedDirectory = stat()
+      guard fstat(directoryDescriptor, &heldDirectory) == 0,
+            heldDirectory.st_mode & S_IFMT == S_IFDIR, heldDirectory.st_uid == getuid(),
+            heldDirectory.st_mode & 0o077 == 0,
+            lstat(directory.path, &namedDirectory) == 0,
+            heldDirectory.st_dev == namedDirectory.st_dev,
+            heldDirectory.st_ino == namedDirectory.st_ino else { throw IOSVaultFailure.storage }
+      let descriptor = openat(directoryDescriptor, name,
+        O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+      guard descriptor >= 0 else { throw IOSVaultFailure.storage }
+      defer { close(descriptor) }
+      var held = stat(), named = stat()
+      guard fstat(descriptor, &held) == 0, held.st_mode & S_IFMT == S_IFREG,
+            held.st_uid == getuid(), held.st_nlink == 1, held.st_mode & 0o077 == 0,
+            held.st_size >= 0, held.st_size <= IOSVaultPendingCreationCodec.bytes,
+            fstatat(directoryDescriptor, name, &named, AT_SYMLINK_NOFOLLOW) == 0,
+            held.st_dev == named.st_dev, held.st_ino == named.st_ino else {
         throw IOSVaultFailure.storage
       }
-      switch (pending, String(parts[1]), staged.state) {
-      case (nil, "prepare", .prepared):
-        guard renamex_np(temporary.path, pendingPath.path, UInt32(RENAME_EXCL)) == 0 else {
+      let staged: IOSVaultPendingCreation?
+      if held.st_size == IOSVaultPendingCreationCodec.bytes {
+        var bytes = Data(count: IOSVaultPendingCreationCodec.bytes)
+        guard bytes.withUnsafeMutableBytes({ Darwin.pread(descriptor, $0.baseAddress, $0.count, 0) }) == bytes.count
+        else { throw IOSVaultFailure.storage }
+        staged = try? IOSVaultPendingCreationCodec.decode(bytes)
+      } else { staged = nil }
+
+      func requireCurrentTemporary() throws {
+        guard fstatat(directoryDescriptor, name, &named, AT_SYMLINK_NOFOLLOW) == 0,
+              held.st_dev == named.st_dev, held.st_ino == named.st_ino,
+              lstat(directory.path, &namedDirectory) == 0,
+              heldDirectory.st_dev == namedDirectory.st_dev,
+              heldDirectory.st_ino == namedDirectory.st_ino else {
           throw IOSVaultFailure.storage
         }
+      }
+      func removeCurrentTemporary() throws {
+        try requireCurrentTemporary()
+        guard unlinkat(directoryDescriptor, name, 0) == 0 else { throw IOSVaultFailure.storage }
         try syncDirectory(directory)
-      case (.some(let current), "authorize", .authorized)
-        where current.state == .prepared && current.network == staged.network &&
-              current.transactionId == staged.transactionId:
-        guard renameatx_np(AT_FDCWD, temporary.path, AT_FDCWD, pendingPath.path,
+      }
+      let kind = String(parts[1])
+      switch (pending, kind, staged) {
+      // With no fixed journal, a prepare temporary never reached its only
+      // publication point. No Keychain mutation can have followed. Its exact
+      // transaction-shaped name plus the private parent and held safe inode
+      // are sufficient to retire even a short or corrupt pre-publication file.
+      case (nil, "prepare", _):
+        try removeCurrentTemporary()
+      // The fixed PREPARED journal proves the authorize swap and SecItemAdd
+      // have not happened. A partial authorize write is likewise noncustodial.
+      case (.some(let current), "authorize", nil) where current.state == .prepared &&
+        current.transactionId.map({ String(format: "%02x", $0) }).joined() == id:
+        try removeCurrentTemporary()
+      case (.some(let current), "authorize", .some(let next))
+        where current.state == .prepared && next.state == .authorized &&
+              current.network == next.network && current.transactionId == next.transactionId &&
+              current.transactionId.map({ String(format: "%02x", $0) }).joined() == id:
+        // A complete state transition may be published only with the same
+        // protection attributes required of the fixed journal.
+        try verifyAttributes(temporary)
+        try requireCurrentTemporary()
+        guard renameatx_np(directoryDescriptor, name, directoryDescriptor, "vault.creation.pending",
                            UInt32(RENAME_SWAP)) == 0,
               try readPending(temporary) == current, unlink(temporary.path) == 0 else {
           throw IOSVaultFailure.storage
         }
         try syncDirectory(directory)
-      case (.some(let current), "authorize", .prepared)
-        where current.state == .authorized && current.network == staged.network &&
-              current.transactionId == staged.transactionId:
-        guard unlink(temporary.path) == 0 else { throw IOSVaultFailure.storage }
-        try syncDirectory(directory)
+      case (.some(let current), "authorize", .some(let previous))
+        where current.state == .authorized && previous.state == .prepared &&
+              current.network == previous.network && current.transactionId == previous.transactionId &&
+              current.transactionId.map({ String(format: "%02x", $0) }).joined() == id:
+        try verifyAttributes(temporary)
+        try removeCurrentTemporary()
       default: throw IOSVaultFailure.storage
       }
       return try readPendingCreation()
@@ -456,8 +593,9 @@ final class IOSFileVaultExpectations: IOSVaultExpectations {
     do {
       guard try readForm() == nil else { throw IOSVaultFailure.storage }
       try prepareDirectory()
-      let temporary = directory.appendingPathComponent(".expectation-\(UUID().uuidString).tmp")
-      let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK, 0o600)
+      let temporary = directory.appendingPathComponent(".creation-marker-\(UUID().uuidString).tmp")
+      let descriptor = open(temporary.path,
+        O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
       guard descriptor >= 0 else { throw IOSVaultFailure.storage }
       defer { close(descriptor); _ = unlink(temporary.path) }
       let bytes = IOSVaultExpectationCodec.encode(network)

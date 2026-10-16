@@ -3052,18 +3052,238 @@ final class VaultTests: XCTestCase {
     try IOSVaultPendingCreationCodec.encode(prepared).write(to: prepareTemporary)
     XCTAssertEqual(chmod(prepareTemporary.path, 0o600), 0)
     try protection.apply(prepareTemporary)
-    XCTAssertEqual(try marker.recoverCreationJournal(), prepared)
+    // The prepare file did not reach its fixed-name publication point, so it
+    // cannot precede a Keychain mutation and is safely retired on restart.
+    XCTAssertNil(try marker.recoverCreationJournal())
     XCTAssertFalse(FileManager.default.fileExists(atPath: prepareTemporary.path))
 
-    let authorized = try IOSVaultPendingCreation(state: .authorized, network: prepared.network,
-      transactionId: prepared.transactionId)
-    let authorizeTemporary = directory.appendingPathComponent(".creation-\(id).authorize.tmp")
+    let published = try marker.prepareCreation(.selected)
+    XCTAssertEqual(published.state, .prepared)
+
+    let publishedId = published.transactionId.map { String(format: "%02x", $0) }.joined()
+    let authorized = try IOSVaultPendingCreation(state: .authorized, network: published.network,
+      transactionId: published.transactionId)
+    let authorizeTemporary = directory.appendingPathComponent(".creation-\(publishedId).authorize.tmp")
     try IOSVaultPendingCreationCodec.encode(authorized).write(to: authorizeTemporary)
     XCTAssertEqual(chmod(authorizeTemporary.path, 0o600), 0)
     try protection.apply(authorizeTemporary)
     XCTAssertEqual(try marker.recoverCreationJournal(), authorized)
     XCTAssertFalse(FileManager.default.fileExists(atPath: authorizeTemporary.path))
     XCTAssertEqual(try marker.readPendingCreation(), authorized)
+  }
+
+  func testFileCreationJournalRetiresBoundedPreKeyWriteCuts() throws {
+    let variants = [Data(), Data([1, 2, 3]), Data(repeating: 0xa5, count: IOSVaultPendingCreationCodec.bytes)]
+    for bytes in variants {
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let directory = root.appendingPathComponent("vault", isDirectory: true)
+      let marker = IOSFileVaultExpectations(testDirectory: directory,
+        testProtection: SyntheticVaultFileProtection())
+      let prepared = try marker.prepareCreation(.selected)
+      try marker.deleteCreation(prepared)
+      let id = prepared.transactionId.map { String(format: "%02x", $0) }.joined()
+      let temporary = directory.appendingPathComponent(".creation-\(id).prepare.tmp")
+      XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path, contents: bytes,
+        attributes: [.posixPermissions: 0o600]))
+      // Deliberately do not apply child protection: this models interruption
+      // immediately after exclusive inode creation. The protected parent and
+      // safe held inode still prove that no journal publication occurred.
+      XCTAssertNil(try marker.recoverCreationJournal())
+      XCTAssertFalse(FileManager.default.fileExists(atPath: temporary.path))
+      XCTAssertNil(try marker.readPendingCreation())
+      XCTAssertNil(try marker.readForm())
+    }
+  }
+
+  func testFileCreationJournalRetiresPartialAuthorizationBeforeSwap() throws {
+    for bytes in [Data(), Data([4, 5]), Data(repeating: 0x5a, count: IOSVaultPendingCreationCodec.bytes)] {
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let directory = root.appendingPathComponent("vault", isDirectory: true)
+      let marker = IOSFileVaultExpectations(testDirectory: directory,
+        testProtection: SyntheticVaultFileProtection())
+      let prepared = try marker.prepareCreation(.selected)
+      let id = prepared.transactionId.map { String(format: "%02x", $0) }.joined()
+      let temporary = directory.appendingPathComponent(".creation-\(id).authorize.tmp")
+      XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path, contents: bytes,
+        attributes: [.posixPermissions: 0o600]))
+      XCTAssertEqual(try marker.recoverCreationJournal(), prepared)
+      XCTAssertFalse(FileManager.default.fileExists(atPath: temporary.path))
+      XCTAssertEqual(try marker.readPendingCreation(), prepared)
+      XCTAssertNil(try marker.readForm())
+    }
+  }
+
+  func testCoordinatorRestartConvergesPreKeyWriteCutsWithoutCreatingCustody() throws {
+    for authorizeCut in [false, true] {
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let directory = root.appendingPathComponent("vault", isDirectory: true)
+      let marker = IOSFileVaultExpectations(testDirectory: directory,
+        testProtection: SyntheticVaultFileProtection())
+      let prepared = try marker.prepareCreation(.selected)
+      if !authorizeCut { try marker.deleteCreation(prepared) }
+      let id = prepared.transactionId.map { String(format: "%02x", $0) }.joined()
+      let kind = authorizeCut ? "authorize" : "prepare"
+      let temporary = directory.appendingPathComponent(".creation-\(id).\(kind).tmp")
+      XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path, contents: Data([1]),
+        attributes: [.posixPermissions: 0o600]))
+      let keychain = SyntheticVaultKeychain()
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+      XCTAssertTrue(keychain.additionMetadata.isEmpty)
+      XCTAssertNil(try marker.readPendingCreation())
+      XCTAssertNil(try marker.readForm())
+      XCTAssertFalse(FileManager.default.fileExists(atPath: temporary.path))
+    }
+  }
+
+  func testFileCreationJournalRequiresExactPostSwapResidue() throws {
+    for validResidue in [true, false] {
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let directory = root.appendingPathComponent("vault", isDirectory: true)
+      let protection = SyntheticVaultFileProtection()
+      let marker = IOSFileVaultExpectations(testDirectory: directory, testProtection: protection)
+      let prepared = try marker.prepareCreation(.selected)
+      let authorized = try marker.authorizeCreation(prepared)
+      let id = prepared.transactionId.map { String(format: "%02x", $0) }.joined()
+      let temporary = directory.appendingPathComponent(".creation-\(id).authorize.tmp")
+      let bytes = validResidue ? IOSVaultPendingCreationCodec.encode(prepared) : Data(repeating: 7,
+        count: IOSVaultPendingCreationCodec.bytes)
+      XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path, contents: bytes,
+        attributes: [.posixPermissions: 0o600]))
+      try protection.apply(temporary)
+      if validResidue {
+        XCTAssertEqual(try marker.recoverCreationJournal(), authorized)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: temporary.path))
+      } else {
+        XCTAssertThrowsError(try marker.recoverCreationJournal())
+        XCTAssertTrue(FileManager.default.fileExists(atPath: temporary.path))
+      }
+      XCTAssertEqual(try marker.readPendingCreation(), authorized)
+      XCTAssertNil(try marker.readForm())
+    }
+  }
+
+  func testFileCreationJournalPreservesUnsafeAndAmbiguousPreKeyFiles() throws {
+    enum UnsafeVariant { case symlink, hardlink, publicMode, oversized, multiple, foreign, zeroId }
+    for variant in [UnsafeVariant.symlink, .hardlink, .publicMode, .oversized, .multiple, .foreign, .zeroId] {
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let directory = root.appendingPathComponent("vault", isDirectory: true)
+      let protection = SyntheticVaultFileProtection()
+      let marker = IOSFileVaultExpectations(testDirectory: directory, testProtection: protection)
+      let prepared = try marker.prepareCreation(.selected)
+      try marker.deleteCreation(prepared)
+      let id = prepared.transactionId.map { String(format: "%02x", $0) }.joined()
+      var temporary = directory.appendingPathComponent(".creation-\(id).prepare.tmp")
+      switch variant {
+      case .symlink:
+        try FileManager.default.createSymbolicLink(at: temporary,
+          withDestinationURL: directory.appendingPathComponent("missing"))
+      case .hardlink:
+        let source = directory.appendingPathComponent("source")
+        XCTAssertTrue(FileManager.default.createFile(atPath: source.path, contents: Data(),
+          attributes: [.posixPermissions: 0o600]))
+        XCTAssertEqual(link(source.path, temporary.path), 0)
+      case .publicMode:
+        XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path, contents: Data(),
+          attributes: [.posixPermissions: 0o644]))
+      case .oversized:
+        XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path,
+          contents: Data(repeating: 1, count: IOSVaultPendingCreationCodec.bytes + 1),
+          attributes: [.posixPermissions: 0o600]))
+      case .multiple:
+        XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path, contents: Data(),
+          attributes: [.posixPermissions: 0o600]))
+        let other = directory.appendingPathComponent(".creation-\(String(repeating: "1", count: 64)).prepare.tmp")
+        XCTAssertTrue(FileManager.default.createFile(atPath: other.path, contents: Data(),
+          attributes: [.posixPermissions: 0o600]))
+      case .foreign:
+        temporary = directory.appendingPathComponent(".creation-foreign.prepare.tmp")
+        XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path, contents: Data(),
+          attributes: [.posixPermissions: 0o600]))
+      case .zeroId:
+        temporary = directory.appendingPathComponent(".creation-\(String(repeating: "0", count: 64)).prepare.tmp")
+        XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path, contents: Data(),
+          attributes: [.posixPermissions: 0o600]))
+      }
+      XCTAssertThrowsError(try marker.recoverCreationJournal())
+      var preserved = stat()
+      XCTAssertEqual(lstat(temporary.path, &preserved), 0)
+      XCTAssertNil(try marker.readPendingCreation())
+      XCTAssertNil(try marker.readForm())
+    }
+  }
+
+  func testFileCreationJournalPreservesPreKeyFileWhenParentMetadataFails() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = root.appendingPathComponent("vault", isDirectory: true)
+    let marker = IOSFileVaultExpectations(testDirectory: directory,
+      testProtection: SyntheticVaultFileProtection())
+    let prepared = try marker.prepareCreation(.selected)
+    try marker.deleteCreation(prepared)
+    let id = prepared.transactionId.map { String(format: "%02x", $0) }.joined()
+    let temporary = directory.appendingPathComponent(".creation-\(id).prepare.tmp")
+    XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path, contents: Data(),
+      attributes: [.posixPermissions: 0o600]))
+    XCTAssertEqual(chmod(directory.path, 0o755), 0)
+    XCTAssertThrowsError(try marker.recoverCreationJournal())
+    XCTAssertTrue(FileManager.default.fileExists(atPath: temporary.path))
+  }
+
+  func testFileCreationJournalRetiresBoundedMarkerWriteCutsOnlyForAuthorizedCreation() throws {
+    for bytes in [Data(), Data([8, 9]), Data(repeating: 0xcc, count: IOSVaultExpectationCodec.bytes)] {
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let directory = root.appendingPathComponent("vault", isDirectory: true)
+      let marker = IOSFileVaultExpectations(testDirectory: directory,
+        testProtection: SyntheticVaultFileProtection())
+      let prepared = try marker.prepareCreation(.selected)
+      let authorized = try marker.authorizeCreation(prepared)
+      let temporary = directory.appendingPathComponent(".creation-marker-\(UUID().uuidString).tmp")
+      XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path, contents: bytes,
+        attributes: [.posixPermissions: 0o600]))
+      XCTAssertEqual(try marker.recoverCreationJournal(), authorized)
+      XCTAssertFalse(FileManager.default.fileExists(atPath: temporary.path))
+      XCTAssertEqual(try marker.readPendingCreation(), authorized)
+      XCTAssertNil(try marker.readForm())
+    }
+  }
+
+  func testFileCreationJournalPreservesUnsafeOrUnboundMarkerTemporary() throws {
+    for authorized in [false, true] {
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let directory = root.appendingPathComponent("vault", isDirectory: true)
+      let marker = IOSFileVaultExpectations(testDirectory: directory,
+        testProtection: SyntheticVaultFileProtection())
+      let prepared = try marker.prepareCreation(.selected)
+      if authorized { _ = try marker.authorizeCreation(prepared) }
+      let temporary = directory.appendingPathComponent(".creation-marker-\(UUID().uuidString).tmp")
+      XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path, contents: Data(),
+        attributes: [.posixPermissions: authorized ? 0o644 : 0o600]))
+      XCTAssertThrowsError(try marker.recoverCreationJournal())
+      XCTAssertTrue(FileManager.default.fileExists(atPath: temporary.path))
+      XCTAssertEqual(try marker.readPendingCreation()?.state, authorized ? .authorized : .prepared)
+      XCTAssertNil(try marker.readForm())
+    }
+
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = root.appendingPathComponent("vault", isDirectory: true)
+    let marker = IOSFileVaultExpectations(testDirectory: directory,
+      testProtection: SyntheticVaultFileProtection())
+    let prepared = try marker.prepareCreation(.selected)
+    _ = try marker.authorizeCreation(prepared)
+    let foreign = directory.appendingPathComponent(".creation-marker-foreign.tmp")
+    XCTAssertTrue(FileManager.default.createFile(atPath: foreign.path, contents: Data(),
+      attributes: [.posixPermissions: 0o600]))
+    XCTAssertThrowsError(try marker.recoverCreationJournal())
+    XCTAssertTrue(FileManager.default.fileExists(atPath: foreign.path))
   }
 
   func testProductionFileExpectationNeverSubstitutesMissingSystemProtection() throws {
