@@ -35,6 +35,7 @@ SIGNING_TESTS = [f"VaultTests/{name}()" for name in (
     "testApprovalOriginalDeadlineBoundsAuthenticationAndResponseConversion",
 )]
 SCAN_TESTS = [f"VaultTests/{name}()" for name in (
+    "testSelectedNetworkEnforcesTheRealExpandedReviewProfilePolicy",
     "testCustodyAdmissionTicketIncludesTransitionAndRejectsStaleScanAdoption",
     "testProtectedScanReturnsOnlyNativeHandleAndPreservesOriginalDeadline",
     "testProtectedScanTransfersExactOwnershipWithoutGlobalReset",
@@ -90,6 +91,7 @@ PHRASE_TESTS = [f"VaultTests/{name}()" for name in (
 
 
 STORAGE_TESTS = [f"VaultTests/{name}()" for name in (
+    "testValidRecordForAnotherNetworkAtTheBoundIdentityIsTypedNotCorrupt",
     "testExpectationDistinguishesMissingCustodyAndNeverMasksProviderFailure",
     "testExpectationCommitFailureReconcilesOnlyTheAuthorizedCreation",
     "testCreationJournalReconciliationPreservesAmbiguousStates",
@@ -232,17 +234,21 @@ def attachment(bundle, test, pattern, maximum):
         return source.read_bytes()
 
 
-def verify_response(response, artifact):
+def verify_response(response, artifact, network):
+    subprocess.run([
+        "python3", str(ROOT / "scripts/verify-native-vault-network-fixtures.py"),
+    ], cwd=ROOT, check=True)
     artifact.parent.mkdir(parents=True, exist_ok=True)
     artifact.write_bytes(response)
     subprocess.run([
         "cargo", "run", "--locked", "-p", "seal-test-host", "--", "verify-vault-response",
-        str(artifact),
+        "--network", network, str(artifact),
     ], cwd=ROOT, check=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--network", choices=("testnet", "mainnet"), default="testnet")
     parser.add_argument("xcresult", type=Path)
     args = parser.parse_args()
     reports = [ROOT / "artifacts/ios-native-vault-verification.json",
@@ -269,11 +275,11 @@ def main():
     response = attachment(bundle, TEST, "*native-vault-signing-response*", 70 * 1024)
     approved = attachment(bundle, "VaultTests/testNativeApprovalUsesFreshReadOneResponseAndDistinctHiddenAck()",
                           "*native-approved-signing-response*", 1536)
-    verify_response(approved, ROOT / "artifacts/ios-native-approved-response.cbor")
+    verify_response(approved, ROOT / "artifacts/ios-native-approved-response.cbor", args.network)
     artifact = ROOT / "artifacts/ios-native-vault-response.cbor"
-    verify_response(response, artifact)
+    verify_response(response, artifact, args.network)
     (ROOT / "artifacts/ios-native-vault-verification.json").write_text(json.dumps({
-        "result": "passed", "xcresult": str(bundle), "test": TEST,
+        "result": "passed", "xcresult": str(bundle), "test": TEST, "network": args.network,
         "passed_tests": summary["passedTests"], "required_signing_tests": SIGNING_TESTS,
         "required_address_tests": ADDRESS_TESTS, "required_phrase_tests": PHRASE_TESTS, "required_storage_tests": STORAGE_TESTS,
         "required_gate_tests": GATE_TESTS,
@@ -287,7 +293,7 @@ def main():
     }, indent=2) + "\n")
     recovery = ROOT / "artifacts/ios-native-recovery"
     recovered_response = attachment(bundle, RECOVERY_TEST, "*native-recovery-signing-response*", 70 * 1024)
-    verify_response(recovered_response, recovery / "response.cbor")
+    verify_response(recovered_response, recovery / "response.cbor", args.network)
     captures = {}
     for stage in ("restore", "confirm"):
         pixels = attachment(bundle, RECOVERY_TEST, f"*native-recovery-{stage}*", 16 * 1024 * 1024)
@@ -295,7 +301,7 @@ def main():
         (recovery / f"{stage}.png").write_bytes(pixels)
         captures[stage] = hashlib.sha256(pixels).hexdigest()
     (recovery / "report.json").write_text(json.dumps({
-        "result": "passed", "xcresult": str(bundle), "test": RECOVERY_TEST,
+        "result": "passed", "xcresult": str(bundle), "test": RECOVERY_TEST, "network": args.network,
         "passed_tests": summary["passedTests"],
         "devices": [item["device"] for item in devices],
         "response_sha256": hashlib.sha256(recovered_response).hexdigest(),
@@ -303,7 +309,7 @@ def main():
         "scope": "actual UIKit recovery controls, backup confirmation, native vault persistence, explicit account export and one-use signing with a test-target-only synthetic Keychain; independent original-PCZT verification; no OS authentication, whole-app E2E, real capture behavior or physical custody claim",
     }, indent=2) + "\n")
     reports[2].write_text(json.dumps({
-        "result": "passed", "xcresult": str(bundle), "required_tests": SCAN_TESTS,
+        "result": "passed", "xcresult": str(bundle), "network": args.network, "required_tests": SCAN_TESTS,
         "passed_tests": summary["passedTests"], "devices": [item["device"] for item in devices],
         "scope": "protected native scan adoption and exact transfer, process-wide camera identities, original-deadline/lifecycle/drain races, separate revoke and hidden ACK, sticky cleanup faults, real native MethodChannel codecs/handlers and malformed camera request dispatch; actual C owner with a test-only synthetic Keychain and messenger",
         "not_established": ["AVFoundation camera operation and successful camera-to-review composition", "Flutter hidden-frame ACK rendering", "whole-app signing E2E",

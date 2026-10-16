@@ -442,15 +442,37 @@ fn run() -> Result<()> {
             }
             seal_test_host::qr_fixture::write_vault_compiled_account_fixture(&destination)
         }
-        Some(command @ ("verify-mobile-response" | "verify-vault-response")) => {
+        Some("verify-mobile-response") => {
             let path = args
                 .next()
                 .map(PathBuf::from)
-                .with_context(|| format!("usage: seal-test-host {command} <response.cbor>"))?;
+                .context("usage: seal-test-host verify-mobile-response <response.cbor>")?;
             if args.next().is_some() {
-                bail!("usage: seal-test-host {command} <response.cbor>");
+                bail!("usage: seal-test-host verify-mobile-response <response.cbor>");
             }
-            verify_mobile_response(path, command == "verify-vault-response")
+            verify_mobile_response(path, false)
+        }
+        Some("verify-vault-response") => {
+            let first = args.next().context(
+                "usage: seal-test-host verify-vault-response [--network testnet|mainnet] <response.cbor>",
+            )?;
+            let (network, path) = if first == "--network" {
+                let network = parse_vault_network(&args.next().context(
+                    "usage: seal-test-host verify-vault-response [--network testnet|mainnet] <response.cbor>",
+                )?)?;
+                let path = args.next().map(PathBuf::from).context(
+                    "usage: seal-test-host verify-vault-response [--network testnet|mainnet] <response.cbor>",
+                )?;
+                (network, path)
+            } else {
+                (NetworkId::Testnet, PathBuf::from(first))
+            };
+            if args.next().is_some() {
+                bail!(
+                    "usage: seal-test-host verify-vault-response [--network testnet|mainnet] <response.cbor>"
+                );
+            }
+            verify_vault_response(path, network)
         }
         Some(
             command @ ("qr-fixture"
@@ -559,13 +581,25 @@ fn run() -> Result<()> {
             reprove(base)
         }
         _ => bail!(
-            "usage: seal-test-host <companion-account-vectors <destination.json> | generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | native-producer-request-qr-fixture <profile> <destination> | native-producer-response-qr-fixture <profile> <response.cbor> <destination> | verify-native-producer-response-frames <profile> <decoded-frames.json> <response.cbor> | native-corpus-request-qr-fixture <case> <destination> | native-corpus-response-qr-fixture <case> <response.cbor> <destination> | verify-native-corpus-pairing-frames <case> <decoded-frames.json> | verify-native-corpus-response-frames <case> <decoded-frames.json> <response.cbor> | immediate-corpus-request-qr-fixture <case> <destination> | immediate-corpus-response-qr-fixture <case> <response.cbor> <destination> | verify-immediate-corpus-pairing-frames <case> <decoded-frames.json> | verify-immediate-corpus-response-frames <case> <decoded-frames.json> <response.cbor> | finalize-immediate-corpus-response <case> <response.cbor> | vault-pairing-context-qr-fixture [destination] | vault-compiled-account-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-response-transport <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | verify-pairing-frames <decoded-frames.json> <pairing.cbor> | verify-pairing-context-frames <decoded-frames.json> <expected-kind9.cbor> | vault-fixture [destination] | vault-mainnet-fixture [destination] | vault-testnet-catalog [destination] | verify-mobile-response <response.cbor> | verify-vault-response <response.cbor> | vault-shared-fixture [destination] | verify-vault-shared-response <response.cbor> | shared-response-qr-fixture <response.cbor> [destination] | verify-shared-response-frames <decoded-frames.json> <response.cbor>>"
+            "usage: seal-test-host <companion-account-vectors <destination.json> | generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | native-producer-request-qr-fixture <profile> <destination> | native-producer-response-qr-fixture <profile> <response.cbor> <destination> | verify-native-producer-response-frames <profile> <decoded-frames.json> <response.cbor> | native-corpus-request-qr-fixture <case> <destination> | native-corpus-response-qr-fixture <case> <response.cbor> <destination> | verify-native-corpus-pairing-frames <case> <decoded-frames.json> | verify-native-corpus-response-frames <case> <decoded-frames.json> <response.cbor> | immediate-corpus-request-qr-fixture <case> <destination> | immediate-corpus-response-qr-fixture <case> <response.cbor> <destination> | verify-immediate-corpus-pairing-frames <case> <decoded-frames.json> | verify-immediate-corpus-response-frames <case> <decoded-frames.json> <response.cbor> | finalize-immediate-corpus-response <case> <response.cbor> | vault-pairing-context-qr-fixture [destination] | vault-compiled-account-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-response-transport <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | verify-pairing-frames <decoded-frames.json> <pairing.cbor> | verify-pairing-context-frames <decoded-frames.json> <expected-kind9.cbor> | vault-fixture [destination] | vault-mainnet-fixture [destination] | vault-testnet-catalog [destination] | verify-mobile-response <response.cbor> | verify-vault-response [--network testnet|mainnet] <response.cbor> | vault-shared-fixture [destination] | verify-vault-shared-response <response.cbor> | shared-response-qr-fixture <response.cbor> [destination] | verify-shared-response-frames <decoded-frames.json> <response.cbor>>"
         ),
     }
 }
 
 fn verify_mobile_response(path: PathBuf, vault: bool) -> Result<()> {
     verify_mobile_response_bytes(&read_mobile_response(path)?, vault)
+}
+
+fn verify_vault_response(path: PathBuf, network: NetworkId) -> Result<()> {
+    verify_response_bytes(&read_mobile_response(path)?, Some(network))
+}
+
+fn parse_vault_network(value: &str) -> Result<NetworkId> {
+    match value {
+        "testnet" => Ok(NetworkId::Testnet),
+        "mainnet" => Ok(NetworkId::Mainnet),
+        _ => bail!("vault response network must be testnet or mainnet"),
+    }
 }
 
 fn read_mobile_response(path: PathBuf) -> Result<Vec<u8>> {
@@ -579,6 +613,10 @@ fn read_mobile_response(path: PathBuf) -> Result<Vec<u8>> {
 }
 
 fn verify_mobile_response_bytes(bytes: &[u8], vault: bool) -> Result<()> {
+    verify_response_bytes(bytes, vault.then_some(NetworkId::Testnet))
+}
+
+fn verify_response_bytes(bytes: &[u8], vault_network: Option<NetworkId>) -> Result<()> {
     let message = Message::decode(bytes)?;
     if message.encode()? != bytes {
         bail!("response must be canonical");
@@ -586,18 +624,31 @@ fn verify_mobile_response_bytes(bytes: &[u8], vault: bool) -> Result<()> {
     let Message::SigningResponse(response) = message else {
         bail!("expected a canonical signing response");
     };
-    let (request_bytes, manifest_bytes, proven_bytes): (&[u8], &[u8], &[u8]) = if vault {
-        (
+    let (request_bytes, manifest_bytes, proven_bytes): (&[u8], &[u8], &[u8]) = match vault_network {
+        Some(NetworkId::Testnet) => (
             include_bytes!("../../../fixtures/native-vault/request.cbor"),
             include_bytes!("../../../fixtures/native-vault/manifest.json"),
             include_bytes!("../../../fixtures/native-vault/proven.pczt"),
-        )
-    } else {
-        (
+        ),
+        Some(NetworkId::Mainnet) => (
+            include_bytes!(concat!(
+                "../../../fixtures/native-vault-v2/mainnet/",
+                "mainnet-request.cbor"
+            )),
+            include_bytes!(concat!(
+                "../../../fixtures/native-vault-v2/mainnet/",
+                "mainnet-manifest.json"
+            )),
+            include_bytes!(concat!(
+                "../../../fixtures/native-vault-v2/mainnet/",
+                "mainnet-proven.pczt"
+            )),
+        ),
+        None => (
             include_bytes!("../../../fixtures/ordinary-send/request.cbor"),
             include_bytes!("../../../fixtures/ordinary-send/manifest.json"),
             include_bytes!("../../../fixtures/ordinary-send/proven.pczt"),
-        )
+        ),
     };
     let Message::SigningRequest(request) = Message::decode(request_bytes)? else {
         bail!("invalid request fixture");
@@ -620,6 +671,33 @@ fn verify_mobile_response_bytes(bytes: &[u8], vault: bool) -> Result<()> {
         "Native response: exact original PCZT, required signatures, proofs, finalization and unchanged effects passed (synthetic host only)."
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod response_verification_tests {
+    use super::*;
+
+    const TESTNET_RESPONSE: &[u8] = include_bytes!("../../../fixtures/native-vault/response.cbor");
+    const MAINNET_RESPONSE: &[u8] = include_bytes!(concat!(
+        "../../../fixtures/native-vault-v2/mainnet/",
+        "mainnet-response.cbor"
+    ));
+
+    #[test]
+    fn vault_response_verification_is_bound_to_the_selected_network() {
+        verify_response_bytes(TESTNET_RESPONSE, Some(NetworkId::Testnet)).unwrap();
+        verify_response_bytes(MAINNET_RESPONSE, Some(NetworkId::Mainnet)).unwrap();
+        assert!(verify_response_bytes(TESTNET_RESPONSE, Some(NetworkId::Mainnet)).is_err());
+        assert!(verify_response_bytes(MAINNET_RESPONSE, Some(NetworkId::Testnet)).is_err());
+    }
+
+    #[test]
+    fn vault_response_network_selector_is_exact() {
+        assert_eq!(parse_vault_network("testnet").unwrap(), NetworkId::Testnet);
+        assert_eq!(parse_vault_network("mainnet").unwrap(), NetworkId::Mainnet);
+        assert!(parse_vault_network("Mainnet").is_err());
+        assert!(parse_vault_network("regtest").is_err());
+    }
 }
 
 fn generate(destination: PathBuf) -> Result<()> {
