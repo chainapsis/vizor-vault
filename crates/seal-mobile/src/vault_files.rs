@@ -94,6 +94,10 @@ impl VaultFiles {
             marker_bytes,
         };
         value.require_marker()?;
+        // Explicit removal never interprets or cleans creation transactions.
+        // Reconciliation under the process storage owner must remove every
+        // matching artifact first; any leftover blocks retirement unchanged.
+        value.require_no_creation_artifacts()?;
         Ok(value)
     }
 
@@ -147,6 +151,12 @@ impl VaultFiles {
         Ok(())
     }
 
+    fn creation_artifact(name: &[u8]) -> bool {
+        name == b"vault.creation.pending"
+            || name.starts_with(b".creation-")
+            || name.starts_with(b".expected-")
+    }
+
     fn temporary(name: &[u8]) -> io::Result<bool> {
         if !name.starts_with(b".vault-") {
             return Ok(false);
@@ -163,7 +173,7 @@ impl VaultFiles {
         Ok(true)
     }
 
-    fn temporaries(&self) -> io::Result<Vec<CString>> {
+    fn names(&self) -> io::Result<Vec<CString>> {
         // Open a fresh directory description so enumeration never shares a
         // consumed offset with a previous verification on the held directory.
         let fresh = Self::open_at(&self.directory, c".")?.ok_or_else(invalid)?;
@@ -200,14 +210,36 @@ impl VaultFiles {
                 return Ok(result);
             }
             let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) };
+            result.push(name.to_owned());
+        }
+        Err(invalid())
+    }
+
+    fn require_no_creation_artifacts(&self) -> io::Result<()> {
+        if self
+            .names()?
+            .iter()
+            .any(|name| Self::creation_artifact(name.to_bytes()))
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
+    fn temporaries(&self) -> io::Result<Vec<CString>> {
+        let mut result = Vec::new();
+        for name in self.names()? {
+            if Self::creation_artifact(name.to_bytes()) {
+                return Err(invalid());
+            }
             if Self::temporary(name.to_bytes())? {
                 if result.len() == MAX_TEMPORARIES {
                     return Err(invalid());
                 }
-                result.push(name.to_owned());
+                result.push(name);
             }
         }
-        Err(invalid())
+        Ok(result)
     }
 
     fn checked_file(&self, name: &CStr, temporary: bool) -> io::Result<Option<File>> {
@@ -464,6 +496,31 @@ mod tests {
     }
 
     #[test]
+    fn creation_journal_and_temporaries_block_removal_without_cleanup() {
+        for name in [
+            "vault.creation.pending",
+            ".creation-owned.update.tmp",
+            ".creation-owned.prepare.tmp",
+            ".expected-owned.tmp",
+        ] {
+            let f = Fixture::new();
+            f.write(name, &[7; 8]);
+            assert!(VaultFiles::open(f.path()).is_err());
+            assert!(f.directory.join(name).exists());
+            assert!(f.directory.join("vault.bin").exists());
+            assert!(f.marker_present());
+        }
+
+        let f = Fixture::new();
+        let files = f.open();
+        f.write(".expected-late.tmp", &[9; 4]);
+        assert!(files.remove_ciphertext().is_err());
+        assert!(f.directory.join(".expected-late.tmp").exists());
+        assert!(f.directory.join("vault.bin").exists());
+        assert!(f.marker_present());
+    }
+
+    #[test]
     fn legacy_and_network_bound_markers_are_both_removable() {
         for marker in [
             [83, 69, 65, 76, 69, 88, 80, 0, 0, 1, 2, 0, 0, 0, 0, 0],
@@ -642,7 +699,10 @@ mod tests {
                     &[],
                 );
             }
-            assert!(f.open().remove_ciphertext().is_err());
+            match VaultFiles::open(f.path()) {
+                Ok(files) => assert!(files.remove_ciphertext().is_err()),
+                Err(_) => {}
+            }
             assert!(f.marker_present());
             assert!(f.directory.join("vault.bin").exists());
             f.neighbor();
