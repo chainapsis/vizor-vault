@@ -23,6 +23,7 @@ use transparent::{
     address::TransparentAddress,
     keys::{AccountPubKey, TransparentKeyScope},
 };
+use zcash_keys::address::Address;
 use zcash_primitives::transaction::txid::{TxIdDigester, to_txid};
 use zcash_protocol::{PoolType, consensus::BranchId};
 
@@ -200,6 +201,15 @@ pub fn validate_linked_tex_request(
     account: &AccountContext,
 ) -> Result<ValidatedLinkedTexRequest, LinkedTexError> {
     validate_profile(policy)?;
+    if request.network != policy.network || account.network != policy.network {
+        return Err(OrdinaryError::NetworkMismatch.into());
+    }
+    let recipient_address = Address::Tex(request.recipient_p2pkh_hash)
+        .to_zcash_address(&network_params(policy.network))
+        .encode();
+    if request.original_tex_address != recipient_address {
+        return Err(LinkedTexError::BindingMismatch("TEX recipient address"));
+    }
     let canonical = LinkedTexRequest::new(
         request.request_id,
         request.network,

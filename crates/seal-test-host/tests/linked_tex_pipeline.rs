@@ -8,8 +8,8 @@ use pczt::{
 use seal_core::{
     AccountContext, Policy,
     linked_tex::{
-        LinkedTexReview, compute_linked_tex_review_hash, sign_linked_tex_authorized,
-        validate_linked_tex_request,
+        LinkedTexError, LinkedTexReview, compute_linked_tex_review_hash,
+        sign_linked_tex_authorized, validate_linked_tex_request,
     },
 };
 use seal_protocol::{
@@ -117,6 +117,210 @@ fn validates_genuine_two_step_linked_tex_pair() {
     .unwrap();
     assert_eq!(validated.review().total_debit_zat, 100_000);
     assert_eq!(validated.review().shielded_change_zat, 0);
+}
+
+/// Rebuilds every host-controlled digest while preserving the actual payment
+/// effects, recipient script and values. Metadata consistency is not ownership.
+fn rebind_linked_metadata(
+    request: &LinkedTexRequest,
+    network: NetworkId,
+    address: String,
+    review_hash: ReviewHash,
+) -> LinkedTexRequest {
+    let payment = Updater::new(Pczt::parse(request.payment.pczt()).unwrap())
+        .update_transparent_with(|mut bundle| {
+            bundle.update_output_with(0, |mut output| {
+                output.set_user_address(address.clone());
+                Ok(())
+            })
+        })
+        .unwrap()
+        .finish()
+        .serialize()
+        .unwrap();
+    assert_eq!(
+        effect_hash(&payment).unwrap(),
+        *request.payment.effect_hash.as_bytes()
+    );
+    LinkedTexRequest::new(
+        request.request_id,
+        network,
+        request.account_commitment,
+        request.tex_context_commitment,
+        request.expiry_height,
+        address,
+        request.recipient_p2pkh_hash,
+        LinkedTexFundingRequest::new(
+            request.funding.request_id,
+            network,
+            request.account_commitment,
+            request.funding.pczt().to_vec(),
+            review_hash,
+            request.funding.effect_hash,
+            request.funding.ephemeral_index,
+            request.funding.ephemeral_pubkey,
+            request.funding.ephemeral_output_index,
+            request.funding.ephemeral_value_zat,
+            request.funding.fee_zat,
+            request.funding.shielded_change_zat,
+        )
+        .unwrap(),
+        LinkedTexPaymentRequest::new(
+            request.payment.request_id,
+            network,
+            request.account_commitment,
+            payment,
+            review_hash,
+            request.payment.effect_hash,
+            request.payment.parent_effect_txid,
+            request.payment.parent_output_index,
+            request.payment.input_value_zat,
+            request.payment.recipient_value_zat,
+            request.payment.fee_zat,
+        )
+        .unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn linked_request_metadata_rebuild_preserves_the_valid_producer_request() {
+    let (_seed, account, extension, request) = request_fixture();
+    let rebuilt = rebind_linked_metadata(
+        &request,
+        request.network,
+        request.original_tex_address.clone(),
+        request.payment.review_hash,
+    );
+    assert_eq!(rebuilt, request);
+    assert!(
+        validate_linked_tex_request(
+            Policy::nu6_3(NetworkId::Testnet),
+            &rebuilt,
+            &extension,
+            &account,
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn linked_request_rejects_foreign_tex_address_even_with_matching_output_metadata() {
+    let (_seed, account, extension, request) = request_fixture();
+    let foreign_address = Address::Tex([5; 20])
+        .to_zcash_address(&TEST_NETWORK)
+        .encode();
+    let changed = rebind_linked_metadata(
+        &request,
+        request.network,
+        foreign_address,
+        request.payment.review_hash,
+    );
+    assert_ne!(changed.linked_digest, request.linked_digest);
+    let result = validate_linked_tex_request(
+        Policy::nu6_3(NetworkId::Testnet),
+        &changed,
+        &extension,
+        &account,
+    );
+    assert!(result.is_err(), "a different TEX recipient was accepted");
+    assert!(matches!(
+        result,
+        Err(LinkedTexError::BindingMismatch("TEX recipient address"))
+    ));
+}
+
+#[test]
+fn linked_request_rejects_matching_address_and_hash_that_disagree_with_the_script() {
+    let (_seed, account, extension, request) = request_fixture();
+    let changed = rebind_linked_metadata(
+        &request,
+        request.network,
+        Address::Tex([5; 20])
+            .to_zcash_address(&TEST_NETWORK)
+            .encode(),
+        request.payment.review_hash,
+    );
+    let changed = LinkedTexRequest::new(
+        changed.request_id,
+        changed.network,
+        changed.account_commitment,
+        changed.tex_context_commitment,
+        changed.expiry_height,
+        changed.original_tex_address,
+        [5; 20],
+        changed.funding,
+        changed.payment,
+    )
+    .unwrap();
+    assert!(matches!(
+        validate_linked_tex_request(
+            Policy::nu6_3(NetworkId::Testnet),
+            &changed,
+            &extension,
+            &account
+        ),
+        Err(LinkedTexError::BindingMismatch("payment topology"))
+    ));
+}
+
+#[test]
+fn linked_request_rejects_invalid_tex_checksum_even_with_matching_output_metadata() {
+    let (_seed, account, extension, request) = request_fixture();
+    let mut address = request.original_tex_address.clone();
+    let last = address.pop().unwrap();
+    address.push(if last == 'q' { 'p' } else { 'q' });
+    let changed = rebind_linked_metadata(
+        &request,
+        request.network,
+        address,
+        request.payment.review_hash,
+    );
+    let result = validate_linked_tex_request(
+        Policy::nu6_3(NetworkId::Testnet),
+        &changed,
+        &extension,
+        &account,
+    );
+    assert!(result.is_err(), "an invalid TEX checksum was accepted");
+    assert!(matches!(
+        result,
+        Err(LinkedTexError::BindingMismatch("TEX recipient address"))
+    ));
+}
+
+#[test]
+fn linked_request_rejects_rehashed_mainnet_label_on_testnet_transactions() {
+    let (_seed, account, extension, request) = request_fixture();
+    let validated = validate_linked_tex_request(
+        Policy::nu6_3(NetworkId::Testnet),
+        &request,
+        &extension,
+        &account,
+    )
+    .unwrap();
+    let mut review = validated.review().clone();
+    review.network = seal_core::ReviewNetwork::Mainnet;
+    let changed = rebind_linked_metadata(
+        &request,
+        NetworkId::Mainnet,
+        request.original_tex_address.clone(),
+        ReviewHash(compute_linked_tex_review_hash(&review).unwrap()),
+    );
+    let result = validate_linked_tex_request(
+        Policy::nu6_3(NetworkId::Testnet),
+        &changed,
+        &extension,
+        &account,
+    );
+    assert!(
+        result.is_err(),
+        "a mainnet label on testnet PCZTs was accepted"
+    );
+    assert!(matches!(
+        result,
+        Err(LinkedTexError::Pczt(seal_core::Error::NetworkMismatch))
+    ));
 }
 
 #[test]
