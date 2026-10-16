@@ -57,13 +57,6 @@ class SpendReviewBody extends StatelessWidget {
                   headline: true,
                 ),
                 _Amount(label: 'Fees', amount: review.feeZat),
-                const _Fact(
-                  label: 'Migration complete in',
-                  value: '~5 mins after broadcast',
-                ),
-                const Text(
-                  'This transaction moves Orchard funds to Ironwood. Vizor must broadcast it; actual confirmation time can vary.',
-                ),
               ],
             )
           else if (payments.length == 1)

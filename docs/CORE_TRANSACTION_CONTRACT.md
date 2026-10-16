@@ -217,8 +217,9 @@ online producer's operation name or prove that every currently spendable
 wallet note was included; those selection facts remain with Vizor's native
 owner. Primary and response Amount use the positive owned Ironwood output,
 not the zero external-payment total. Preserve exact monetary precision and
-the actual fee. A displayed completion estimate must state that it begins
-after broadcast and is not a current-chain observation or confirmation claim.
+the actual fee, verified ownership and fee-only external debit. The offline
+Vault shows no completion-time estimate or broadcast/confirmation guidance;
+Vizor owns broadcast and confirmation status.
 
 The excluded Android and iOS native app lanes cover the real-producer
 Mainnet/Testnet Immediate fixtures with 3 and 17 required Orchard signatures.

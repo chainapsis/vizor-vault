@@ -164,8 +164,6 @@ class AndroidNativeImmediateEvidenceTests(unittest.TestCase):
         for label in (
             'revealFlutter("Amount")',
             'revealFlutter("Fees")',
-            'revealFlutter("Migration complete in")',
-            'revealFlutter("~5 mins after broadcast")',
             'revealFlutter("This account")',
             'revealFlutter("Signed migration details")',
             'clickFlutter("How this is funded")',
@@ -180,10 +178,6 @@ class AndroidNativeImmediateEvidenceTests(unittest.TestCase):
         )
         self.assertIn(
             'clickFlutterBelow("Full address", if (immediateMigration) ownership else label)',
-            instrumentation,
-        )
-        self.assertIn(
-            "This transaction moves Orchard funds to Ironwood. Vizor must broadcast it; actual confirmation time can vary.",
             instrumentation,
         )
         self.assertIn("nativeImmediateTargetAmount(reviewPacket)", instrumentation)

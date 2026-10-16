@@ -346,7 +346,10 @@ void main() {
     expect(find.text('Review migration'), findsOneWidget);
     expect(find.text('Review send'), findsNothing);
     expect(find.bySemanticsLabel('142.22500001 ZEC'), findsOneWidget);
-    expect(find.text('~5 mins after broadcast'), findsOneWidget);
+    expect(find.text('Amount'), findsOneWidget);
+    expect(find.text('Fees'), findsOneWidget);
+    expect(find.text('Migration complete in'), findsNothing);
+    expect(find.textContaining('after broadcast'), findsNothing);
     final frozen = value.controller.review;
 
     tester.semantics.tap(find.semantics.byLabel('Slide to sign'));

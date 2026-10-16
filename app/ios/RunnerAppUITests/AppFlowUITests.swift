@@ -691,9 +691,6 @@ final class AppFlowUITests: XCTestCase {
     reveal(corpusZec(output.amountZat))
     reveal("Fees")
     reveal(corpusZec(review.feeZat))
-    reveal("Migration complete in")
-    reveal("~5 mins after broadcast")
-    reveal("This transaction moves Orchard funds to Ironwood. Vizor must broadcast it; actual confirmation time can vary.")
     reveal("Belongs to Account 0 · verified by this phone")
     reveal("Ironwood")
     reveal("Full address")
@@ -728,7 +725,7 @@ final class AppFlowUITests: XCTestCase {
     reveal("Signed migration details")
     XCTAssertTrue(element("Signed migration details").isHittable)
     tap("Signed migration details")
-    reveal("Migration complete in")
+    reveal("Fees")
     tap("Signed migration details")
 
     let qr = app.images

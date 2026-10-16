@@ -170,8 +170,6 @@ void main() {
         final migrationOutput = review.orchardToIronwoodOutput;
         if (migrationOutput != null) {
           amountFact(find.text('Amount'), 'Amount', migrationOutput.amountZat);
-          fact(find.text('Migration complete in'), 'Migration complete in');
-          fact(find.text('~5 mins after broadcast'), '~5 mins after broadcast');
         }
         final feeLabel = migrationOutput == null ? 'Tx fee' : 'Fees';
         amountFact(find.text(feeLabel), feeLabel, review.feeZat);
@@ -317,7 +315,7 @@ void main() {
   });
 
   testWidgets(
-    'migration shows the exact owned target once and qualifies time',
+    'migration shows the exact owned target and fees without timing',
     (tester) async {
       final review = spendReviewFixture('migration-full-precision');
       await tester.pumpWidget(frame(review));
@@ -325,10 +323,14 @@ void main() {
       expect(find.bySemanticsLabel('142.22500001 ZEC'), findsOneWidget);
       expect(find.text('Amount'), findsOneWidget);
       expect(find.text('Fees'), findsOneWidget);
-      expect(find.text('Migration complete in'), findsOneWidget);
-      expect(find.text('~5 mins after broadcast'), findsOneWidget);
+      expect(find.text('Migration complete in'), findsNothing);
+      expect(find.textContaining('after broadcast'), findsNothing);
       expect(
         find.textContaining('actual confirmation time can vary'),
+        findsNothing,
+      );
+      expect(
+        find.text('Belongs to Account 0 · verified by this phone'),
         findsOneWidget,
       );
       expect(find.text('Within this account'), findsNothing);

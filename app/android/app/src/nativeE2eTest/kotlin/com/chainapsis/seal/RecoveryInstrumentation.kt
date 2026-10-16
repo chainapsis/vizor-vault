@@ -672,11 +672,6 @@ class RecoveryInstrumentation : Instrumentation() {
             revealFlutter("${formatZat(target.getLong("amount_zat"))} ZEC")
             revealFlutter("Fees")
             revealFlutter("${formatZat(review.getLong("fee_zat"))} ZEC")
-            revealFlutter("Migration complete in")
-            revealFlutter("~5 mins after broadcast")
-            revealFlutter(
-                "This transaction moves Orchard funds to Ironwood. Vizor must broadcast it; actual confirmation time can vary.",
-            )
         } else if (payments.isEmpty()) {
             revealFlutter("Within this account")
             revealFlutter("No payment leaves this account.")
