@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Frozen Unix native catalog for Companion 8f540e20 and canonical PoC e6a8719.
+"""Frozen Unix native catalog for Companion 2318d7a0 and canonical PoC e6a8719.
 
 Immutable inventories and independent source review precede these literals.
 Runtime verification must execute this exact set; a listing is not a pass.
 """
 
-INVENTORY_PROVENANCE = {'companion_revision': '8f540e201cd923f026fb27f238edbcd7dd34c217',
+INVENTORY_PROVENANCE = {'companion_revision': '2318d7a0e948109f56598f6e98f6338f11af8abc',
  'inventory_sha256': '3bf92e2fb14270554f57f7923cdf99b2b56c7a2aa8d7ee03c8a6646ee5073b96',
- 'manifest_sha256': '3d79213942c71879153504c456b02182283b21311e0c4c3614c671d456ffd96b',
+ 'manifest_sha256': 'c4bc9338be055ddddc82ee017de6f69b595720f52eb70f5288ca5acbf12b9cbe',
  'poc_lists': {'seal-core': 'c45262d87861158de85d18fc60bb45beed43d022b88fc537608642ada89cdc9c',
                'seal-protocol': '765d26bf3aabde3e1e40f3116a6f91172aa67f2beb8a7d28e687d35e452919a6',
                'seal-test-host': '9412d028566817750c027a7e246ad58aed15a44e01931a9c6e57b9f579c049cb'},
