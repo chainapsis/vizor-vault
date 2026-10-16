@@ -66,6 +66,41 @@ final class PresentationPreferencesTests: XCTestCase {
     XCTAssertThrowsError(try IOSVaultSetupMetadata(origin: .created, month: "2026-1"))
   }
 
+  func testCorruptSetupRecordIsUnavailable() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = IOSVaultPresentationStore(directory: root) { Data(repeating: 4, count: 32) }
+    let identity = try store.bindFresh(network: .testnet, setup: try IOSVaultSetupMetadata(
+      origin: .created, month: "2026-10"))
+    let setup = root.appendingPathComponent("setup-metadata.v1")
+    var bytes = try Data(contentsOf: setup)
+    bytes[42] ^= 1
+    try bytes.write(to: setup, options: .atomic)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: setup.path)
+
+    XCTAssertThrowsError(try store.readSetup(identity: identity))
+  }
+
+  func testPreviousGenerationSetupRecordCannotReplayIntoFreshVault() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    var counter: UInt8 = 5
+    let store = IOSVaultPresentationStore(directory: root) {
+      defer { counter &+= 1 }; return Data(repeating: counter, count: 32)
+    }
+    let previous = try store.bindFresh(network: .testnet, setup: try IOSVaultSetupMetadata(
+      origin: .restored, month: "2026-09"))
+    let setup = root.appendingPathComponent("setup-metadata.v1")
+    let replay = try Data(contentsOf: setup)
+    let current = try store.bindFresh(network: .testnet, setup: try IOSVaultSetupMetadata(
+      origin: .created, month: "2026-10"))
+    XCTAssertNotEqual(previous, current)
+    try replay.write(to: setup, options: .atomic)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: setup.path)
+
+    XCTAssertThrowsError(try store.readSetup(identity: current))
+  }
+
   func testStrictRequestParsersAcceptFoundationCodecTypesWithoutCoercion() {
     let id = String(repeating: "a", count: 64)
     XCTAssertTrue(IOSPresentationRequest.read(["version": 1]))

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/account_display_name.dart';
 import 'package:seal/data/recovery_service.dart';
 import 'package:seal/data/setup_metadata_service.dart';
 import 'package:seal/data/vault_service.dart';
@@ -14,6 +15,17 @@ import 'package:seal/ui/product_shell.dart';
 import 'package:seal/ui/seal_controller.dart';
 
 import 'support/custody_fakes.dart';
+
+final class _DefaultAccountNameStore implements AccountDisplayNameStore {
+  @override
+  Future<AccountDisplayName?> load() async => null;
+
+  @override
+  Future<void> save(AccountDisplayName name) async {}
+
+  @override
+  Future<void> clear() async {}
+}
 
 Future<void> _capture(GlobalKey key, String name) async {
   final boundary =
@@ -79,6 +91,7 @@ void main() {
           state: VaultState.locked,
           profile: RecoveryProfile.androidStrongBox.wireId,
         ),
+        accountDisplayNameStore: _DefaultAccountNameStore(),
       );
       addTearDown(() {
         controller.dispose();

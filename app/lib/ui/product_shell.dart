@@ -673,7 +673,7 @@ class MainShell extends StatelessWidget {
               ),
               title: Text(
                 controller.section == AppSection.security
-                    ? 'Security'
+                    ? 'Protection'
                     : 'Settings',
               ),
             ),
@@ -1174,17 +1174,34 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          for (final (index, (label, value)) in [
-            ('Account', 'Account 0'),
-            ('Network', kSignerNetworkLabel),
-            ('Protection', _profileLabel(controller.inventory?.profile)),
-          ].indexed) ...[
-            if (index > 0) const Divider(height: 1),
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: HazeFactRow(label: label, value: value),
+          HazeSurface(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Column(
+              children: [
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: HazeFactRow(label: 'Account', value: 'Account 0'),
+                ),
+                const Divider(height: 1),
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: HazeFactRow(
+                    label: 'Network',
+                    value: kSignerNetworkLabel,
+                  ),
+                ),
+                const Divider(height: 1),
+                _ActionRow(
+                  icon: Icons.shield_outlined,
+                  title: 'Protection',
+                  detail: _profileLabel(controller.inventory?.profile),
+                  onTap: controller.busy
+                      ? null
+                      : () => controller.selectSection(AppSection.security),
+                ),
+              ],
             ),
-          ],
+          ),
           const SizedBox(height: 16),
           HazeNotice(
             tone: HazeNoticeTone.info,

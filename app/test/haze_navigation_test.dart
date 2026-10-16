@@ -52,9 +52,23 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(SettingsScreen), findsOneWidget);
       expect(find.text('This wallet'), findsOneWidget);
-      await tester.drag(find.byType(ListView), const Offset(0, -300));
+      await Scrollable.ensureVisible(
+        tester.element(find.text('Protection')),
+        alignment: .5,
+      );
       await tester.pumpAndSettle();
-      expect(find.text('Protection'), findsOneWidget);
+      expect(find.text('Protection').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('Protection').hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.byType(SecurityScreen), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Physical validation pending'),
+        140,
+      );
+      expect(find.text('Physical validation pending'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsScreen), findsOneWidget);
       await tester.scrollUntilVisible(find.text('Recovery backup'), 140);
       expect(find.text('Recovery backup'), findsOneWidget);
       await tester.scrollUntilVisible(find.text('About'), 140);

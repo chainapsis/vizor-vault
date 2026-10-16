@@ -57,6 +57,7 @@ class ProductNative implements NativeService {
 
   final Map<String, dynamic> observation;
   final calls = <Map<String, dynamic>>[];
+  var probeCalls = 0;
 
   @override
   Future<Map<String, dynamic>> call(Map<String, dynamic> command) async {
@@ -66,7 +67,10 @@ class ProductNative implements NativeService {
   }
 
   @override
-  Future<Map<String, dynamic>> probe() async => observation;
+  Future<Map<String, dynamic>> probe() async {
+    probeCalls++;
+    return observation;
+  }
 }
 
 class DelayedResetNative extends ProductNative {
@@ -578,7 +582,8 @@ void main() {
   testWidgets('existing and failed bootstrap inventories bypass empty setup', (
     tester,
   ) async {
-    final signer = _controller(ProductNative());
+    final native = ProductNative();
+    final signer = _controller(native);
     addTearDown(signer.dispose);
     final vault = MemoryVaultService(
       state: VaultState.locked,
@@ -619,11 +624,33 @@ void main() {
     expect(find.text('Fresh device authentication'), findsNothing);
     expect(find.text('QR only'), findsNothing);
     await tester.scrollUntilVisible(find.text('About'), 120);
+    await tester.scrollUntilVisible(find.text('Connection'), 120);
     expect(find.text('Connection'), findsOneWidget);
     expect(find.text('QR only'), findsOneWidget);
     expect(find.text('Security'), findsNothing);
     expect(find.text('Vault status'), findsNothing);
-    expect(find.text('Protection'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Protection').hitTestable(),
+      -160,
+    );
+    await tester.tap(find.text('Protection').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.byType(SecurityScreen), findsOneWidget);
+    expect(find.text('Physical validation pending'), findsOneWidget);
+    expect(find.text('View latest device observation'), findsOneWidget);
+    await tester.tap(find.text('View latest device observation'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Inspect again').hitTestable(),
+      120,
+    );
+    final probesBeforeRetry = native.probeCalls;
+    await tester.tap(find.text('Inspect again').hitTestable());
+    await tester.pumpAndSettle();
+    expect(native.probeCalls, probesBeforeRetry + 1);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsScreen), findsOneWidget);
     expect(find.text('Offline updates are not configured'), findsNothing);
     vault.profile = null;
     vault.state = VaultState.inconsistent;
@@ -976,7 +1003,9 @@ void main() {
       await pumpLockedHome(tester);
       await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
-      expect(find.byType(HazeFactRow), findsNWidgets(5));
+      expect(find.text('Account'), findsOneWidget);
+      expect(find.text('Network'), findsOneWidget);
+      expect(find.text('Protection'), findsOneWidget);
       expect(find.text('Zcash testnet'), findsOneWidget);
       final remove = find.text('Remove wallet from this phone');
       await tester.scrollUntilVisible(remove.hitTestable(), 160);
