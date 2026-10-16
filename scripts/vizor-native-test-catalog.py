@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Frozen native test catalog for Companion 08c12c40 and canonical PoC 8e95acbd.
+"""Frozen native test catalog for Companion c29f57b6 and canonical PoC 8e95acbd.
 
 Generated from the reviewed immutable inventory artifacts named in INVENTORY_PROVENANCE.
 Runtime verification consumes only these committed literals; it never blesses an executed list.
 """
 
-INVENTORY_PROVENANCE = {'companion_revision': '08c12c40d419354940d1407b4144c2919ab92860',
- 'inventory_sha256': '6b3c195dec33a6d117797053606a031f28ace513ac9a0c853c031bdefa2ccdec',
+INVENTORY_PROVENANCE = {'companion_revision': 'c29f57b691aaca2173d301d2caa98beece49334b',
+ 'inventory_sha256': '386555f1b91c7f6fab6d11fee8fb06aec0b8ea2a9d7d408f8f057e58baa9eae4',
  'manifest_sha256': '9f09810514fd3945f0584fa366db248fc6dc3b3f8a8545a97cd0689083b13c9c',
  'poc_lists': {'seal-core': 'fcfab101e60b15a33b83635c7e4a341a4f2a9a490d50b73bc71161c3fcc2ee69',
                'seal-protocol': 'ce67117c52099fa07cb8281c6b2f2ad4f0fe132570804f6bc7a7672cf51c4db9',

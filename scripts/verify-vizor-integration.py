@@ -57,13 +57,30 @@ POC_CHECKS = [
     ["cargo", "test", "--locked", "--offline", "-p", "seal-test-host"],
     ["cargo", "test", "--locked", "--offline", "-p", "seal-core"],
 ]
+DEFAULT_SELECTOR_SKIPS = {
+    "wallet::offline::": (
+        "wallet::offline::signing::shared_spend::tests::context::sapling_context_proves_extracts_and_revalidates_with_both_legitimate_keys",
+    ),
+    "wallet::sync::send::producer_vectors::": (
+        "wallet::sync::send::producer_vectors::internal_sapling_watch::internal_sapling_self_final_transaction_is_mined_received_and_reopened",
+        "wallet::sync::send::producer_vectors::native_lifecycle::paired_sapling_owner_proves_checkpoints_and_restarts_with_both_parameters",
+        "wallet::sync::send::producer_vectors::native_lifecycle::valid_cached_parameters_do_not_open_public_sapling_quotes",
+        "wallet::sync::send::producer_vectors::native_roundtrip::frozen::frozen_native_producer_originals_gain_only_proofs_and_finalize_captured_responses",
+        "wallet::sync::send::producer_vectors::routed_app::serve_current_shared_spend_app_fixture",
+    ),
+}
 VIZOR_CHECKS = [
     ["cargo", "test", "--locked", "--offline", "--manifest-path", "rust/Cargo.toml", "--lib", selector]
     for selector in VIZOR_SELECTORS
 ]
 for command in VIZOR_CHECKS:
-    if command[-1] == "wallet::sync::send::tests::":
+    selector = command[command.index("--lib") + 1]
+    if selector == "wallet::sync::send::tests::":
         command.extend(["--", "--include-ignored"])
+    elif selector in DEFAULT_SELECTOR_SKIPS:
+        command.append("--")
+        for test_name in DEFAULT_SELECTOR_SKIPS[selector]:
+            command.extend(["--skip", test_name])
 VIZOR_CHECKS += [
     ["cargo", "test", "--locked", "--offline", "--manifest-path", "rust/Cargo.toml", "-p", package]
     for package in ("seal-core", "seal-protocol")
@@ -82,6 +99,7 @@ for case, ignored in RESOURCE_CASES:
         command.append("--ignored")
     command.append("--exact")
     VIZOR_CHECKS.append(command)
+
 DOC_PATTERN = re.compile(r"(?:^|/)seal-core/src/lib\.rs - AuthorizedRequest \(line \d+\) - compile fail$")
 # Compatibility aliases keep the pure-Python regression suite readable while
 # acceptance is driven exclusively by EXPECTED_TESTS and exact command keys.
@@ -145,11 +163,12 @@ def expected_test_key(arguments: list[str]) -> str:
     for candidate in VIZOR_CHECKS:
         if command != tuple(candidate):
             continue
-        for case, _ignored in RESOURCE_CASES:
-            if RESOURCE_TESTS[case][0] in candidate:
-                return "resource:" + case
         if "--lib" in candidate:
-            return "vizor:" + candidate[candidate.index("--lib") + 1]
+            target = candidate[candidate.index("--lib") + 1]
+            for case, _ignored in RESOURCE_CASES:
+                if RESOURCE_TESTS[case][0] == target:
+                    return "resource:" + case
+            return "vizor:" + target
         return "vizor:" + candidate[-1]
     raise VerificationError("Unexpected test-output scope")
 
@@ -229,7 +248,8 @@ def verify_resources(arguments: argparse.Namespace, manifest: dict) -> dict:
 
 def resource_environment(command: list[str], base: dict, arguments: argparse.Namespace, output: Path) -> dict:
     environment = dict(base)
-    test_name = next((name for names in RESOURCE_TESTS.values() for name in names if name in command), None)
+    target = command[command.index("--lib") + 1] if "--lib" in command else None
+    test_name = next((name for names in RESOURCE_TESTS.values() for name in names if name == target), None)
     if test_name is None:
         return environment
     environment.update({

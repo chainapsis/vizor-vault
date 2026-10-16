@@ -410,11 +410,41 @@ class VerifierTest(unittest.TestCase):
             with self.assertRaises(REJECTED):
                 RUNNER["verify_resources"](arguments, manifest)
 
+    def test_default_selectors_explicitly_skip_only_reviewed_manual_cases(self):
+        validate = RUNNER["verify_test_output"]
+        dedicated = {
+            RUNNER["RESOURCE_TESTS"][case][0]
+            for case, ignored in RUNNER["RESOURCE_CASES"] if ignored
+        }
+        observed_skips = set()
+        for selector, skips in RUNNER["DEFAULT_SELECTOR_SKIPS"].items():
+            command = next(command for command in RUNNER["VIZOR_CHECKS"]
+                           if "--lib" in command and command[command.index("--lib") + 1] == selector)
+            separator = command.index("--")
+            self.assertEqual(command[separator + 1::2], ["--skip"] * len(skips))
+            self.assertEqual(command[separator + 2::2], list(skips))
+            observed_skips.update(skips)
+            names = RUNNER["EXPECTED_TESTS"]["vizor:" + selector]
+            output = "\n".join(f"test {name} ... ok" for name in names)
+            self.assertEqual(validate(command, output)["passed"], len(names))
+            for skipped in skips:
+                with self.subTest(selector=selector, skipped=skipped), self.assertRaises(REJECTED):
+                    validate(command, output + f"\ntest {skipped} ... ignored")
+            with self.assertRaises(REJECTED):
+                validate(command, output + "\ntest unknown::manual_case ... ignored")
+        routed = "wallet::sync::send::producer_vectors::routed_app::serve_current_shared_spend_app_fixture"
+        self.assertEqual(observed_skips, dedicated | {routed})
+        for required in dedicated:
+            exact = [command for command in RUNNER["VIZOR_CHECKS"]
+                     if required in command and "--exact" in command]
+            self.assertEqual(len(exact), 1)
+
     def test_resource_cases_are_exact_and_cannot_be_reported_as_skipped(self):
         validate = RUNNER["verify_test_output"]
         for case, _ignored in RUNNER["RESOURCE_CASES"]:
             name = RUNNER["RESOURCE_TESTS"][case][0]
-            command = next(command for command in RUNNER["VIZOR_CHECKS"] if name in command)
+            command = next(command for command in RUNNER["VIZOR_CHECKS"]
+                           if name in command and "--exact" in command)
             self.assertEqual(validate(command, f"test {name} ... ok\n")["catalog"], "resource:" + case)
             with self.assertRaises(REJECTED):
                 validate(command, f"test {name} ... ignored\n")
