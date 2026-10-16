@@ -129,7 +129,8 @@ enum IOSCurrentSharedPairingE2E {
       self.nativeCreations = nativeCreations
       runId = Self.requiredEnvironment("SEAL_CURRENT_SHARED_RUN_ID", count: 64)
       profile = ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_PROFILE"] ?? ""
-      precondition(["ordinary", "ordinary-four-change", "self", "maximum", "immediate"].contains(profile),
+      precondition(["ordinary", "ordinary-four-change", "ordinary-public-sapling",
+                    "self", "maximum", "immediate"].contains(profile),
                    "Missing or invalid current shared-pairing profile")
       notificationPrefix = "com.chainapsis.seal.current-shared.\(namespace)."
       let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]

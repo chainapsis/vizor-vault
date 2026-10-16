@@ -16,7 +16,8 @@ HEX32 = re.compile(r"^[0-9a-f]{32}$")
 HEX40_OR_64 = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 CURRENT_SHARED_PROFILES = {
-    "ordinary", "ordinary-four-change", "self", "maximum", "immediate",
+    "ordinary", "ordinary-four-change", "ordinary-public-sapling",
+    "self", "maximum", "immediate",
 }
 
 
@@ -420,7 +421,7 @@ def _validate_expected_review(value: dict[str, Any], network: str, profile: str)
                           if item["role"] != "owned_external_payment")
     fee = display["feeZat"]
     debit = display["externalDebitZat"]
-    if profile in {"ordinary", "ordinary-four-change"}:
+    if profile in {"ordinary", "ordinary-four-change", "ordinary-public-sapling"}:
         valid = (display["intent"] == "payment" and non_owned_total > 0
                  and display["amountZat"] == payment_total
                  and display["externalPaymentZat"] == non_owned_total
@@ -450,6 +451,84 @@ def _validate_expected_review(value: dict[str, Any], network: str, profile: str)
         raise ValueError("expected review does not match selected profile")
     if profile == "ordinary-four-change":
         _validate_ordinary_four_change(review, display)
+    elif profile == "ordinary-public-sapling":
+        _validate_ordinary_public_sapling(review, display)
+
+
+def _validate_ordinary_public_sapling(
+        review: dict[str, Any], display: dict[str, Any]) -> None:
+    inputs = review.get("inputs")
+    outputs = review.get("outputs")
+    signatures = review.get("required_signatures")
+    integer_fields = (
+        "transaction_version", "fee_zat", "external_payment_zat",
+        "external_debit_zat",
+    )
+    if any(type(review.get(field)) is not int or review[field] < 0
+           for field in integer_fields) \
+            or review["transaction_version"] == 0 \
+            or not isinstance(inputs, list) or not isinstance(outputs, list) \
+            or not isinstance(signatures, list):
+        raise ValueError("ordinary public Sapling review has invalid typed fields")
+
+    required_locations: list[tuple[str, int]] = []
+    for item in inputs:
+        if not isinstance(item, dict) \
+                or not isinstance(item.get("pool"), str) or not item["pool"] \
+                or type(item.get("action_index")) is not int \
+                or item["action_index"] < 0 \
+                or type(item.get("value_zat")) is not int or item["value_zat"] < 0 \
+                or item.get("authorization") not in {
+                    "required", "preauthorized_dummy",
+                }:
+            raise ValueError("ordinary public Sapling review has an invalid input")
+        if item["authorization"] == "required":
+            required_locations.append((item["pool"], item["action_index"]))
+
+    signature_locations: list[tuple[str, int]] = []
+    for item in signatures:
+        if not isinstance(item, dict) or set(item) != {"pool", "action_index"} \
+                or not isinstance(item.get("pool"), str) or not item["pool"] \
+                or type(item.get("action_index")) is not int \
+                or item["action_index"] < 0:
+            raise ValueError(
+                "ordinary public Sapling review has an invalid signature location")
+        signature_locations.append((item["pool"], item["action_index"]))
+    if not required_locations \
+            or len(required_locations) != len(set(required_locations)) \
+            or len(signature_locations) != len(set(signature_locations)) \
+            or sorted(required_locations) != sorted(signature_locations):
+        raise ValueError(
+            "ordinary public Sapling review changed its required signature set")
+
+    payments = [item for item in outputs if item.get("role") == "external_payment"]
+    changes = [item for item in outputs if item.get("role") == "owned_internal"]
+    if len(outputs) != 2 or len(payments) != 1 or len(changes) != 1 \
+            or any(item.get("role") not in {"external_payment", "owned_internal"}
+                   for item in outputs) \
+            or payments[0].get("pool") != "sapling" \
+            or payments[0].get("address_kind") != "sapling" \
+            or payments[0].get("receiver_kind") != "sapling" \
+            or changes[0].get("pool") != "ironwood" \
+            or type(payments[0].get("amount_zat")) is not int \
+            or payments[0]["amount_zat"] <= 0 \
+            or type(changes[0].get("amount_zat")) is not int \
+            or changes[0]["amount_zat"] <= 0 \
+            or display.get("payments") != [{
+                "outputIndex": outputs.index(payments[0]),
+                "role": payments[0]["role"],
+                "amountZat": payments[0]["amount_zat"],
+                "address": payments[0]["address"],
+                "pool": payments[0]["pool"],
+            }] \
+            or display.get("ownedOutputs") != [{
+                "outputIndex": outputs.index(changes[0]),
+                "role": changes[0]["role"],
+                "amountZat": changes[0]["amount_zat"],
+                "address": changes[0]["address"],
+                "pool": changes[0]["pool"],
+            }]:
+        raise ValueError("ordinary public Sapling review changed its output shape")
 
 
 def _validate_ordinary_four_change(review: dict[str, Any], display: dict[str, Any]) -> None:
