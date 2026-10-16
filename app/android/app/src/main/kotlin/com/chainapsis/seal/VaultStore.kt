@@ -545,6 +545,7 @@ internal fun reconcilePendingCreation(
         if (marker != null || hasBlob) throw VaultFailure(VaultFailureCode.STORAGE)
         // Classify every transaction-owned temporary before mutating the key.
         // A foreign or unsafe occupant must preserve all custody unchanged.
+        expectations.requireOwnedTemporaryAbsent(pending.transactionId)
         blobs.deleteOwnedTemporary(pending.transactionId)
         pendingCreations.deleteOwnedTemporary(pending)
         if (keys.contains()) {

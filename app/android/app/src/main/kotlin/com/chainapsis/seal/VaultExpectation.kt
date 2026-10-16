@@ -61,6 +61,7 @@ internal interface VaultExpectations {
         }
         commitNew(profile)
     }
+    fun requireOwnedTemporaryAbsent(transactionId: ByteArray) = Unit
     fun reconcileOwnedTemporary(
         profile: AndroidVaultProfile,
         transactionId: ByteArray,
@@ -166,6 +167,16 @@ internal class FileVaultExpectations(
             throw VaultFailure(VaultFailureCode.STORAGE)
         }
         commit(profile, transactionId, expected)
+    }
+
+    override fun requireOwnedTemporaryAbsent(transactionId: ByteArray) {
+        if (transactionId.size != VaultPendingCreation.TRANSACTION_ID_BYTES) {
+            throw VaultFailure(VaultFailureCode.STORAGE)
+        }
+        val temporary = directory.resolve(
+            ".expected-${transactionId.joinToString("") { byte -> "%02x".format(byte) }}.tmp",
+        )
+        if (Files.exists(temporary, NOFOLLOW_LINKS)) throw VaultFailure(VaultFailureCode.STORAGE)
     }
 
     override fun reconcileOwnedTemporary(

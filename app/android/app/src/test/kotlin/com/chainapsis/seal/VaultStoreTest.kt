@@ -851,6 +851,83 @@ class VaultStoreTest {
         assertTrue(pending.read()!!.sameValue(prepared))
     }
 
+    @Test fun preparedRollbackPreservesCustodyForEveryOwnedExpectationTemporary() {
+        for (kind in listOf("empty", "short", "full", "symlink")) {
+            val directory = temporary.newFolder().toPath()
+            val pending = FileVaultPendingCreations(
+                directory,
+                { source, target -> Files.createLink(target, source); Files.delete(source) },
+                {},
+                { path, size ->
+                    val attributes = Files.readAttributes(
+                        path, java.nio.file.attribute.BasicFileAttributes::class.java,
+                        java.nio.file.LinkOption.NOFOLLOW_LINKS,
+                    )
+                    if (!attributes.isRegularFile || attributes.size() != size) {
+                        throw VaultFailure(VaultFailureCode.CORRUPT)
+                    }
+                },
+                ::validateIncompleteJvmVaultTemporary,
+                ::restrictJvmVaultTemporary,
+            )
+            val prepared = pending.prepare(AndroidVaultProfile.STRONGBOX, VaultNetwork.TESTNET)
+            val keys = SyntheticVaultKeys().also { it.generate(AndroidVaultProfile.STRONGBOX) }
+            val marker = directory.resolve(
+                ".expected-${prepared.transactionId.joinToString("") { "%02x".format(it) }}.tmp",
+            )
+            val expectedBytes = when (kind) {
+                "empty" -> ByteArray(0)
+                "short" -> ByteArray(7) { 0x35 }
+                "full" -> VaultExpectationCodec.encode(prepared.form.profile, VaultNetwork.TESTNET)
+                else -> ByteArray(5) { 0x62 }
+            }
+            val aliasTarget = if (kind == "symlink") {
+                directory.resolve("foreign-target").also {
+                    Files.write(it, expectedBytes)
+                    Files.createSymbolicLink(marker, it.fileName)
+                }
+            } else {
+                Files.write(marker, expectedBytes)
+                null
+            }
+            val update = directory.resolve(
+                ".creation-${prepared.transactionId.joinToString("") { "%02x".format(it) }}.update.tmp",
+            )
+            val updateBytes = ByteArray(11) { 0x27 }
+            Files.write(update, updateBytes)
+            restrictJvmVaultTemporary(update)
+            val diskExpectations = FileVaultExpectations(directory, VaultNetwork.TESTNET)
+            val expectations = object : VaultExpectations by SyntheticVaultExpectations() {
+                override fun requireOwnedTemporaryAbsent(transactionId: ByteArray) =
+                    diskExpectations.requireOwnedTemporaryAbsent(transactionId)
+            }
+
+            fails(VaultFailureCode.STORAGE) {
+                reconcilePendingCreation(
+                    keys,
+                    object : VaultBlobs {
+                        override fun contains() = false
+                        override fun read() = error("absent")
+                        override fun commitNew(record: ByteArray) = error("unused")
+                    },
+                    expectations, pending, VaultNetwork.TESTNET,
+                )
+            }
+
+            assertTrue("$kind key", keys.contains())
+            assertEquals("$kind deleted key", 0, keys.deleted)
+            assertTrue("$kind journal", pending.read()!!.sameValue(prepared))
+            assertArrayEquals("$kind update", updateBytes, Files.readAllBytes(update))
+            assertTrue("$kind marker", Files.exists(marker, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+            if (aliasTarget == null) {
+                assertArrayEquals("$kind bytes", expectedBytes, Files.readAllBytes(marker))
+            } else {
+                assertTrue("symlink entry", Files.isSymbolicLink(marker))
+                assertArrayEquals("symlink target", expectedBytes, Files.readAllBytes(aliasTarget))
+            }
+        }
+    }
+
     @Test fun preparedJournalRollsBackItsTruncatedAuthorizationUpdateBeforeDeletingKey() {
         val directory = temporary.newFolder().toPath()
         val pending = FileVaultPendingCreations(
