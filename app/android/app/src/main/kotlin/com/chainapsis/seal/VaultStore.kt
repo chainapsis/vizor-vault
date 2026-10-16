@@ -161,18 +161,67 @@ internal interface VaultBlobs {
 
 private fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
 
-private fun readExactFile(path: Path, size: Int): ByteArray {
-    val attributes = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
-    if (!attributes.isRegularFile || attributes.size() != size.toLong()) throw VaultFailure(VaultFailureCode.STORAGE)
-    return ByteArray(size).also { bytes ->
-        FileChannel.open(path, READ, NOFOLLOW_LINKS).use { channel ->
-            val destination = ByteBuffer.wrap(bytes)
-            while (destination.hasRemaining()) {
-                if (channel.read(destination) <= 0) throw VaultFailure(VaultFailureCode.STORAGE)
-            }
-            if (channel.read(ByteBuffer.allocate(1)) != -1) throw VaultFailure(VaultFailureCode.STORAGE)
-        }
+internal data class VaultTemporaryAttributes(
+    val regular: Boolean,
+    val size: Long,
+    val uid: Int,
+    val links: Long,
+    val mode: Int,
+)
+
+internal data class VaultTemporaryIdentity(val device: Long, val inode: Long)
+internal data class VaultTemporaryInspection(val bytes: ByteArray, val identity: VaultTemporaryIdentity)
+
+internal fun validateVaultTemporaryAttributes(
+    attributes: VaultTemporaryAttributes,
+    expectedSize: Int,
+    currentUid: Int,
+) {
+    if (!attributes.regular || attributes.size != expectedSize.toLong() || attributes.uid != currentUid ||
+        attributes.links != 1L || attributes.mode and 0x3F != 0) {
+        throw VaultFailure(VaultFailureCode.STORAGE)
     }
+}
+
+internal fun inspectAndroidVaultTemporary(path: Path, expectedSize: Int): VaultTemporaryInspection {
+    val descriptor = try {
+        Os.open(path.toString(), OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK, 0)
+    } catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
+    try {
+        val stat = Os.fstat(descriptor)
+        validateVaultTemporaryAttributes(VaultTemporaryAttributes(
+            OsConstants.S_ISREG(stat.st_mode), stat.st_size, stat.st_uid, stat.st_nlink, stat.st_mode,
+        ), expectedSize, Os.getuid())
+        val bytes = ByteArray(expectedSize)
+        if (Os.pread(descriptor, bytes, 0, bytes.size, 0L) != bytes.size ||
+            Os.pread(descriptor, ByteArray(1), 0, 1, expectedSize.toLong()) != 0) {
+            bytes.fill(0)
+            throw VaultFailure(VaultFailureCode.STORAGE)
+        }
+        val named = Os.lstat(path.toString())
+        if (named.st_dev != stat.st_dev || named.st_ino != stat.st_ino) {
+            bytes.fill(0)
+            throw VaultFailure(VaultFailureCode.STORAGE)
+        }
+        return VaultTemporaryInspection(bytes, VaultTemporaryIdentity(stat.st_dev, stat.st_ino))
+    } catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
+    finally {
+        try { Os.close(descriptor) }
+        catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
+    }
+}
+
+internal fun requireCurrentAndroidVaultTemporary(path: Path, inspection: VaultTemporaryInspection) {
+    val named = try { Os.lstat(path.toString()) }
+    catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
+    if (named.st_dev != inspection.identity.device || named.st_ino != inspection.identity.inode) {
+        throw VaultFailure(VaultFailureCode.STORAGE)
+    }
+}
+
+internal fun restrictAndroidVaultTemporary(path: Path) {
+    try { Os.chmod(path.toString(), 0x180) }
+    catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
 }
 
 internal fun syncVaultDirectory(path: Path) {
@@ -208,6 +257,9 @@ internal class FileVaultBlobs(
     private val syncDirectory: (Path) -> Unit = { path ->
         FileChannel.open(path, READ).use { it.force(true) }
     },
+    private val inspectTemporary: (Path, Int) -> VaultTemporaryInspection = ::inspectAndroidVaultTemporary,
+    private val requireCurrentTemporary: (Path, VaultTemporaryInspection) -> Unit = ::requireCurrentAndroidVaultTemporary,
+    private val restrictTemporary: (Path) -> Unit = ::restrictAndroidVaultTemporary,
 ) : VaultBlobs {
     private val record = directory.resolve("vault.bin")
 
@@ -256,33 +308,38 @@ internal class FileVaultBlobs(
             require(it.size == VaultPendingCreation.TRANSACTION_ID_BYTES)
             directory.resolve(".vault-${it.hex()}.tmp")
         } ?: Files.createTempFile(directory, ".vault-", ".tmp")
-        var ownsTemporary = transactionId == null
+        var inspection: VaultTemporaryInspection? = null
+        fun inspectExact(): VaultTemporaryInspection {
+            val checked = inspectTemporary(temporary, VaultEnvelope.BYTES)
+            try { if (!checked.bytes.contentEquals(record)) throw VaultFailure(VaultFailureCode.STORAGE) }
+            finally { checked.bytes.fill(0) }
+            return checked
+        }
         try {
             if (transactionId != null && Files.exists(temporary, NOFOLLOW_LINKS)) {
-                val existing = readExactFile(temporary, VaultEnvelope.BYTES)
-                try { if (!existing.contentEquals(record)) throw VaultFailure(VaultFailureCode.STORAGE) }
-                finally { existing.fill(0) }
-                ownsTemporary = true
+                inspection = inspectExact()
             } else {
                 val channel = if (transactionId == null) FileChannel.open(temporary, WRITE, NOFOLLOW_LINKS)
                     else FileChannel.open(temporary, WRITE, java.nio.file.StandardOpenOption.CREATE_NEW, NOFOLLOW_LINKS)
-                ownsTemporary = true
                 channel.use {
+                    if (transactionId != null) restrictTemporary(temporary)
                     val source = ByteBuffer.wrap(record)
                     while (source.hasRemaining()) it.write(source)
                     it.force(true)
                 }
+                if (transactionId != null) {
+                    inspection = inspectExact()
+                }
             }
             // Only the deterministic temporary named by the durable journal
             // may be resumed. Unowned random or mismatched files are ignored.
+            inspection?.let { requireCurrentTemporary(temporary, it) }
             publish(temporary, this.record)
             syncDirectory(directory)
             val persisted = read()
             try { if (!persisted.contentEquals(record)) throw VaultFailure(VaultFailureCode.STORAGE) }
             finally { persisted.fill(0) }
-        } finally {
-            if (ownsTemporary) Files.deleteIfExists(temporary)
-        }
+        } finally { inspection?.bytes?.fill(0) }
     }
 
     override fun deleteOwnedTemporary(transactionId: ByteArray) {
@@ -429,6 +486,10 @@ internal fun reconcilePendingCreation(
         // PREPARED has no authenticated payload, so it can only roll back an
         // otherwise-empty installation whose key is exactly the owned form.
         if (marker != null || hasBlob) throw VaultFailure(VaultFailureCode.STORAGE)
+        // Classify every transaction-owned temporary before mutating the key.
+        // A foreign or unsafe occupant must preserve all custody unchanged.
+        blobs.deleteOwnedTemporary(pending.transactionId)
+        pendingCreations.deleteOwnedTemporary(pending)
         if (keys.contains()) {
             if (!keys.containsExactly(form)) throw VaultFailure(VaultFailureCode.STORAGE)
             val key = keys.load(form)
@@ -436,8 +497,6 @@ internal fun reconcilePendingCreation(
             keys.deleteCreated(key)
             if (keys.contains()) throw VaultFailure(VaultFailureCode.STORAGE)
         }
-        blobs.deleteOwnedTemporary(pending.transactionId)
-        pendingCreations.deleteOwnedTemporary(pending)
         pendingCreations.deleteExact(pending)
         return
     }
@@ -826,10 +885,10 @@ internal class AndroidVaultStore(
         // reconciliation may resume or classify it. Never erase its key.
         if (journal.state == VaultPendingCreationState.AUTHORIZED) return
         try {
-            if (key != null) keys.deleteCreated(key)
-            if (keys.contains()) throw VaultFailure(VaultFailureCode.STORAGE)
             blobs.deleteOwnedTemporary(pending.transactionId)
             pendingCreations.deleteOwnedTemporary(pending)
+            if (key != null) keys.deleteCreated(key)
+            if (keys.contains()) throw VaultFailure(VaultFailureCode.STORAGE)
             pendingCreations.deleteExact(journal)
         } catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
     }

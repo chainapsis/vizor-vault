@@ -8,7 +8,6 @@ import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE_NEW
-import java.nio.file.StandardOpenOption.READ
 import java.nio.file.StandardOpenOption.WRITE
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
@@ -105,6 +104,9 @@ internal class FileVaultExpectations(
     private val network: VaultNetwork,
     private val publish: (Path, Path) -> Unit = ::publishAndroidVaultFile,
     private val syncDirectory: (Path) -> Unit = ::syncVaultDirectory,
+    private val inspectTemporary: (Path, Int) -> VaultTemporaryInspection = ::inspectAndroidVaultTemporary,
+    private val requireCurrentTemporary: (Path, VaultTemporaryInspection) -> Unit = ::requireCurrentAndroidVaultTemporary,
+    private val restrictTemporary: (Path) -> Unit = ::restrictAndroidVaultTemporary,
 ) : VaultExpectations {
     private val path = directory.resolve("vault.expected")
     private fun directoryPresent(): Boolean {
@@ -166,34 +168,37 @@ internal class FileVaultExpectations(
             if (it.size != VaultPendingCreation.TRANSACTION_ID_BYTES) throw VaultFailure(VaultFailureCode.STORAGE)
             directory.resolve(".expected-${it.joinToString("") { byte -> "%02x".format(byte) }}.tmp")
         } ?: Files.createTempFile(directory, ".expected-", ".tmp")
-        var ownsTemporary = transactionId == null
+        var inspection: VaultTemporaryInspection? = null
+        fun inspectExact(): VaultTemporaryInspection {
+            val checked = inspectTemporary(temporary, VaultExpectationCodec.BYTES)
+            try { if (!checked.bytes.contentEquals(bytes)) throw VaultFailure(VaultFailureCode.STORAGE) }
+            finally { checked.bytes.fill(0) }
+            return checked
+        }
         try {
             if (!directoryPresent()) throw VaultFailure(VaultFailureCode.STORAGE)
             if (transactionId != null && Files.exists(temporary, NOFOLLOW_LINKS)) {
-                val existing = ByteArray(VaultExpectationCodec.BYTES)
-                FileChannel.open(temporary, READ, NOFOLLOW_LINKS).use { channel ->
-                    val destination = ByteBuffer.wrap(existing)
-                    while (destination.hasRemaining()) if (channel.read(destination) <= 0) throw VaultFailure(VaultFailureCode.STORAGE)
-                }
-                try { if (!existing.contentEquals(bytes)) throw VaultFailure(VaultFailureCode.STORAGE) }
-                finally { existing.fill(0) }
-                ownsTemporary = true
+                inspection = inspectExact()
             } else {
                 val channel = if (transactionId == null) FileChannel.open(temporary, WRITE, NOFOLLOW_LINKS)
                     else FileChannel.open(temporary, WRITE, CREATE_NEW, NOFOLLOW_LINKS)
-                ownsTemporary = true
                 channel.use {
+                    if (transactionId != null) restrictTemporary(temporary)
                     val source = ByteBuffer.wrap(bytes)
                     while (source.hasRemaining()) it.write(source)
                     it.force(true)
                 }
+                if (transactionId != null) {
+                    inspection = inspectExact()
+                }
             }
+            inspection?.let { requireCurrentTemporary(temporary, it) }
             publish(temporary, path)
             syncDirectory(directory)
             if (read() != profile) throw VaultFailure(VaultFailureCode.STORAGE)
         } catch (_: Exception) {
             // Never remove the marker or a vault already published before it.
             throw VaultFailure(VaultFailureCode.STORAGE)
-        } finally { bytes.fill(0); if (ownsTemporary) Files.deleteIfExists(temporary) }
+        } finally { bytes.fill(0); inspection?.bytes?.fill(0) }
     }
 }
