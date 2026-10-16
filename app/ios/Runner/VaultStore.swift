@@ -323,6 +323,15 @@ enum IOSVaultInventory: String {
   static func observe(keychain: IOSVaultKeychain = IOSSystemVaultKeychain(),
                       expectations: IOSVaultExpectations = IOSFileVaultExpectations.forApp(),
                       network: IOSVaultNetwork = .selected) -> IOSVaultInventoryObservation {
+    do {
+      if try expectations.readPendingCreation() != nil {
+        return IOSVaultInventoryObservation(.unavailable, .markerUnavailable)
+      }
+    } catch let failure as IOSVaultFailure {
+      return failure == .corrupt
+        ? IOSVaultInventoryObservation(.corrupt, .markerCorrupt)
+        : IOSVaultInventoryObservation(.unavailable, .markerUnavailable)
+    } catch { return IOSVaultInventoryObservation(.unavailable, .markerUnavailable) }
     let context = LAContext()
     context.interactionNotAllowed = true
     context.touchIDAuthenticationAllowableReuseDuration = 0
@@ -339,6 +348,15 @@ enum IOSVaultInventory: String {
                                    expectations: IOSVaultExpectations,
                                    context: LAContext,
                                    network: IOSVaultNetwork = .selected) -> Result<IOSVaultInventoryObservation, IOSVaultFailure> {
+    do {
+      if try IOSVaultStorage.withLock({ try expectations.readPendingCreation() }) != nil {
+        return .success(IOSVaultInventoryObservation(.unavailable, .markerUnavailable))
+      }
+    } catch let failure as IOSVaultFailure {
+      return .success(failure == .corrupt
+        ? IOSVaultInventoryObservation(.corrupt, .markerCorrupt)
+        : IOSVaultInventoryObservation(.unavailable, .markerUnavailable))
+    } catch { return .success(IOSVaultInventoryObservation(.unavailable, .markerUnavailable)) }
     var form: IOSVaultExpectationForm?
     var authenticationFailure: IOSVaultFailure?
     let observed = inspectUsing(keychain: keychain, context: context, network: network,
@@ -870,6 +888,39 @@ private final class IOSVaultStore {
     try IOSVaultRemoval.mutateHeld(keychain: keychain, prepared: prepared)
   }
 
+  /// Resumes only a creation transaction proven by the exact durable journal.
+  /// Keychain presence may be interaction-required here; normal inventory still
+  /// performs its fresh metadata inspection before custody can be used.
+  func reconcilePendingCreation() throws {
+    try IOSVaultStorage.withLock {
+      guard let pending = try expectations.recoverCreationJournal() else { return }
+      guard pending.network == network else { throw IOSVaultFailure.storage }
+      let form = try expectations.readForm()
+      let identities = try IOSVaultQueries.presentIdentities(keychain)
+      let expected = IOSVaultIdentity.bound(network)
+      switch pending.state {
+      case .prepared:
+        guard form == nil, identities.isEmpty else { throw IOSVaultFailure.storage }
+        try expectations.deleteCreation(pending)
+      case .authorized:
+        switch (form, identities) {
+        case (nil, let present) where present.isEmpty:
+          try expectations.deleteCreation(pending)
+        case (nil, let present) where present == [expected]:
+          try expectations.commitNew()
+          guard try expectations.readForm() == .bound(network, adopted: false) else {
+            throw IOSVaultFailure.storage
+          }
+          try expectations.deleteCreation(pending)
+        case (.some(let currentForm), let present)
+          where currentForm == .bound(network, adopted: false) && present == [expected]:
+          try expectations.deleteCreation(pending)
+        default: throw IOSVaultFailure.storage
+        }
+      }
+    }
+  }
+
   // Called inside the foreground commit gate. This context cannot present UI.
   func addConfirmed(_ buffer: IOSNativeVaultBuffer) -> Result<IOSVaultReadResult, IOSVaultFailure> {
     IOSVaultStorage.withLock { addConfirmedLocked(buffer) }
@@ -880,6 +931,7 @@ private final class IOSVaultStore {
     // interrupted commit from another build network, is occupied.
     do {
       guard try expectations.readForm() == nil,
+            try expectations.recoverCreationJournal() == nil,
             try IOSVaultQueries.presentIdentities(keychain).isEmpty
       else { return .failure(.alreadyExists) }
     } catch let failure as IOSVaultFailure { return .failure(failure) }
@@ -901,9 +953,17 @@ private final class IOSVaultStore {
         guard let query = IOSVaultQueries.addition(value, context: context, identity: .bound(network)) else {
           return .failure(.unavailable)
         }
+        let prepared: IOSVaultPendingCreation
+        let authorized: IOSVaultPendingCreation
+        do {
+          prepared = try expectations.prepareCreation(network)
+          authorized = try expectations.authorizeCreation(prepared)
+        } catch { return .failure(.storage) }
         let status = keychain.add(query)
         guard status == errSecSuccess else { return .failure(.keychain(status)) }
         do { try expectations.commitNew() }
+        catch { return .failure(.storage) }
+        do { try expectations.deleteCreation(authorized) }
         catch { return .failure(.storage) }
         return .success(.created)
       } ?? .failure(.native)
@@ -1773,6 +1833,7 @@ final class IOSVaultCoordinator {
   private var cleanupWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
   private var inactiveResetAttempted = false
   private var retiringPhraseId: String?
+  private var creationReconciled = false
 
   init(admission: IOSRustAdmission, storageGate: IOSVaultStorageGate = .process) {
     self.admission = admission
@@ -1781,6 +1842,7 @@ final class IOSVaultCoordinator {
     lifetime = IOSVaultLifetime(now: IOSMonotonicClock.now)
     store = IOSVaultStore()
     sessions = IOSDirectVaultSessions()
+    creationReconciled = reconcileCreationAtStartup()
   }
 
   #if DEBUG
@@ -1810,8 +1872,25 @@ final class IOSVaultCoordinator {
     self.beforeScanTransferDrain = beforeScanTransferDrain
     store = IOSVaultStore(testKeychain: testKeychain, sessions: nativeSessions, expectations: testExpectations,
                           network: network)
+    creationReconciled = reconcileCreationAtStartup()
   }
   #endif
+
+  @discardableResult
+  private func reconcileCreationAtStartup() -> Bool {
+    let owner: IOSVaultStorageGate.Owner
+    do { owner = try storageGate.reserveOwner() }
+    catch { return false }
+    do {
+      let use = try owner.acquireUse()
+      defer { use.close(); owner.close() }
+      do { try store.reconcilePendingCreation(); return true }
+      catch { use.block(); return false }
+    } catch {
+      owner.block(); owner.close()
+      return false
+    }
+  }
 
   var isBusy: Bool { lifetime.isBusy }
   var hasCleanupFault: Bool { lifetime.hasCleanupFault || storageGate.hasCleanupFault }
@@ -1828,13 +1907,24 @@ final class IOSVaultCoordinator {
 
   private func captureCustody() throws -> Custody {
     precondition(Thread.isMainThread)
+    let custody: Custody
     if let owner = boundStorageOwner {
       guard owner.belongs(to: storageGate) else { throw IOSVaultFailure.cancelled }
-      return Custody(owner: owner, use: try owner.acquireUse(), ownsRoot: false)
+      custody = Custody(owner: owner, use: try owner.acquireUse(), ownsRoot: false)
+    } else {
+      let owner = try storageGate.reserveOwner()
+      do { custody = Custody(owner: owner, use: try owner.acquireUse(), ownsRoot: true) }
+      catch { owner.close(); throw error }
     }
-    let owner = try storageGate.reserveOwner()
-    do { return Custody(owner: owner, use: try owner.acquireUse(), ownsRoot: true) }
-    catch { owner.close(); throw error }
+    guard !creationReconciled else { return custody }
+    do {
+      try store.reconcilePendingCreation()
+      creationReconciled = true
+      return custody
+    } catch {
+      custody.close(released: false)
+      throw IOSVaultFailure.storage
+    }
   }
 
   private func latchCleanupFault(_ custody: Custody? = nil) {
@@ -2016,7 +2106,11 @@ final class IOSVaultCoordinator {
           return
         }
         let result = self.lifetime.commitIfActive(ticket) {
-          custody.isCurrent ? self.store.addConfirmed(buffer) : .failure(.cancelled)
+          guard custody.isCurrent else { return .failure(.cancelled) }
+          self.creationReconciled = false
+          let committed = self.store.addConfirmed(buffer)
+          if case .success = committed { self.creationReconciled = true }
+          return committed
         }
           ?? .failure(self.lifetime.currentFailure(ticket) ?? .cancelled)
         self.deliver(operation, result)

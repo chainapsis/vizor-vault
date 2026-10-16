@@ -102,16 +102,48 @@ private final class SyntheticVaultExpectations: IOSVaultExpectations {
   var failAfterRemoval = false
   var onRemoval: (() -> Void)?
   var onRead: (() -> Void)?
+  var pending: IOSVaultPendingCreation?
+  var pendingFailure: IOSVaultFailure?
+  var explicitForm: IOSVaultExpectationForm?
+  private var nextTransaction: UInt8 = 1
   init(present: Bool = false) { self.present = present }
   func read() throws -> Bool {
     onRead?()
     if let readFailure { throw readFailure }
     return present
   }
+  func readForm() throws -> IOSVaultExpectationForm? {
+    if let explicitForm { return explicitForm }
+    return try read() ? .bound(.selected, adopted: false) : nil
+  }
   func commitNew() throws {
     guard !present, !commitFailure else { throw IOSVaultFailure.storage }
     present = true
     if failAfterWrite { throw IOSVaultFailure.storage }
+  }
+  func readPendingCreation() throws -> IOSVaultPendingCreation? {
+    if let pendingFailure { throw pendingFailure }
+    return pending
+  }
+  func prepareCreation(_ network: IOSVaultNetwork) throws -> IOSVaultPendingCreation {
+    guard pending == nil else { throw IOSVaultFailure.storage }
+    var id = Data(repeating: 0, count: IOSVaultPendingCreation.transactionBytes)
+    id[id.startIndex] = nextTransaction
+    nextTransaction &+= 1
+    let value = try IOSVaultPendingCreation(state: .prepared, network: network, transactionId: id)
+    pending = value
+    return value
+  }
+  func authorizeCreation(_ prepared: IOSVaultPendingCreation) throws -> IOSVaultPendingCreation {
+    guard pending == prepared, prepared.state == .prepared else { throw IOSVaultFailure.storage }
+    let value = try IOSVaultPendingCreation(state: .authorized, network: prepared.network,
+      transactionId: prepared.transactionId)
+    pending = value
+    return value
+  }
+  func deleteCreation(_ value: IOSVaultPendingCreation) throws {
+    guard pending == value else { throw IOSVaultFailure.storage }
+    pending = nil
   }
   func removeVerified() throws {
     onRemoval?()
@@ -2778,7 +2810,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(Set(IOSVaultInventory.missing.wire.keys), ["version", "state"])
   }
 
-  func testExpectationCommitFailurePreservesKeychainAndCannotReportCreationSuccess() {
+  func testExpectationCommitFailureReconcilesOnlyTheAuthorizedCreation() {
     for afterWrite in [false, true] {
       let keychain = SyntheticVaultKeychain()
       let marker = SyntheticVaultExpectations()
@@ -2789,13 +2821,110 @@ final class VaultTests: XCTestCase {
       create(coordinator, expected: .storage)
       XCTAssertEqual(keychain.additionMetadata.count, 1)
       XCTAssertEqual(marker.present, afterWrite)
-      // A fresh coordinator must preserve the record even after an uncertain commit.
+      XCTAssertEqual(marker.pending?.state, .authorized)
+      // A fresh coordinator may finish only the exact journaled transaction.
+      marker.commitFailure = false
+      marker.failAfterWrite = false
       let reopened = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
       onMain { reopened.didBecomeActive() }
       create(reopened, expected: .alreadyExists)
       XCTAssertEqual(keychain.additionMetadata.count, 1)
-      if !afterWrite { XCTAssertNil(export(reopened, expected: .custodyMissing)) }
+      XCTAssertTrue(marker.present)
+      XCTAssertNil(marker.pending)
+      XCTAssertEqual(export(reopened), currentAccountPairingDisplayFixture())
     }
+  }
+
+  func testCreationJournalReconciliationPreservesAmbiguousStates() throws {
+    func journal(_ state: IOSVaultPendingCreationState, _ network: IOSVaultNetwork = .selected) throws
+      -> IOSVaultPendingCreation {
+      try IOSVaultPendingCreation(state: state, network: network,
+        transactionId: Data([7] + Array(repeating: 0, count: IOSVaultPendingCreation.transactionBytes - 1)))
+    }
+
+    do {
+      let marker = SyntheticVaultExpectations(); marker.pending = try journal(.prepared)
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: marker)
+      XCTAssertFalse(coordinator.hasCleanupFault); XCTAssertNil(marker.pending); XCTAssertFalse(marker.present)
+    }
+    do {
+      let marker = SyntheticVaultExpectations(); marker.pending = try journal(.authorized)
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: marker)
+      XCTAssertFalse(coordinator.hasCleanupFault); XCTAssertNil(marker.pending); XCTAssertFalse(marker.present)
+    }
+    do {
+      let keychain = SyntheticVaultKeychain(), marker = SyntheticVaultExpectations()
+      let original = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
+      onMain { original.didBecomeActive() }
+      marker.commitFailure = true
+      create(original, expected: .storage)
+      marker.commitFailure = false
+      let reopened = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
+      XCTAssertFalse(reopened.hasCleanupFault); XCTAssertTrue(marker.present); XCTAssertNil(marker.pending)
+    }
+    do {
+      let keychain = SyntheticVaultKeychain(), marker = SyntheticVaultExpectations()
+      let original = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
+      onMain { original.didBecomeActive() }
+      marker.commitFailure = true
+      create(original, expected: .storage)
+      marker.commitFailure = false
+      marker.pending = try journal(.prepared)
+      let reopened = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
+      XCTAssertTrue(reopened.hasCleanupFault)
+      XCTAssertNotNil(marker.pending)
+      XCTAssertFalse(marker.present)
+    }
+    do {
+      let marker = SyntheticVaultExpectations(); marker.pending = try journal(.authorized, .mainnet)
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: marker,
+                                            network: .testnet)
+      XCTAssertTrue(coordinator.hasCleanupFault); XCTAssertNotNil(marker.pending)
+    }
+    do {
+      let keychain = NetworkVaultKeychain(), marker = SyntheticVaultExpectations(present: true)
+      let identity = IOSVaultIdentity.bound(.testnet)
+      keychain.seed(identity, NetworkAdoptionFixture.adoptedRecord)
+      marker.explicitForm = .bound(.mainnet, adopted: false)
+      marker.pending = try journal(.authorized, .testnet)
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker,
+                                            network: .testnet)
+      XCTAssertTrue(coordinator.hasCleanupFault)
+      XCTAssertNotNil(marker.pending)
+      XCTAssertEqual(marker.explicitForm, .bound(.mainnet, adopted: false))
+      XCTAssertEqual(keychain.data(identity), NetworkAdoptionFixture.adoptedRecord)
+    }
+  }
+
+  func testCreationJournalMayRestoreMarkerButDoesNotPromoteK03ToLocked() throws {
+    let keychain = NetworkVaultKeychain(), marker = SyntheticVaultExpectations()
+    let identity = IOSVaultIdentity.bound(.selected)
+    keychain.seed(identity, NetworkAdoptionFixture.adoptedRecord)
+    keychain.inventoryStatus[NetworkVaultKeychain.key(identity)] = errSecInteractionNotAllowed
+    marker.pending = try IOSVaultPendingCreation(state: .authorized, network: .selected,
+      transactionId: Data([11] + Array(repeating: 0, count: IOSVaultPendingCreation.transactionBytes - 1)))
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
+    XCTAssertFalse(coordinator.hasCleanupFault)
+    XCTAssertTrue(marker.present)
+    XCTAssertNil(marker.pending)
+    let observed = IOSVaultInventory.observe(keychain: keychain, expectations: marker)
+    XCTAssertEqual(observed.state, .unavailable)
+    XCTAssertEqual(observed.issue, .interactionRequired)
+    XCTAssertFalse(observed.recoveryEligible)
+  }
+
+  func testMarkerlessSelectedItemWithoutJournalIsNeverAdoptedOrDeleted() {
+    let keychain = NetworkVaultKeychain(), marker = SyntheticVaultExpectations()
+    let identity = IOSVaultIdentity.bound(.selected)
+    keychain.seed(identity, NetworkAdoptionFixture.adoptedRecord)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
+    XCTAssertFalse(coordinator.hasCleanupFault)
+    XCTAssertFalse(marker.present)
+    XCTAssertNil(marker.pending)
+    XCTAssertEqual(keychain.data(identity), NetworkAdoptionFixture.adoptedRecord)
+    let observed = IOSVaultInventory.observe(keychain: keychain, expectations: marker)
+    XCTAssertEqual(observed.state, .inconsistent)
+    XCTAssertEqual(observed.issue, .markerMissing)
   }
 
   func testBadOrDisappearingExpectationPreventsProtectedUseAndNeverRepairsIt() {
@@ -2841,6 +2970,100 @@ final class VaultTests: XCTestCase {
     for length in [0, 15, 17, 32] {
       XCTAssertThrowsError(try IOSVaultExpectationCodec.validate(Data(repeating: 0, count: length)))
     }
+  }
+
+  func testCreationJournalCodecBindsStateNetworkTransactionAndDigest() throws {
+    for network in [IOSVaultNetwork.mainnet, .testnet] {
+      for state in [IOSVaultPendingCreationState.prepared, .authorized] {
+        let value = try IOSVaultPendingCreation(state: state, network: network,
+          transactionId: Data([UInt8(network.rawValue), state.rawValue] +
+            Array(repeating: 9, count: IOSVaultPendingCreation.transactionBytes - 2)))
+        let encoded = IOSVaultPendingCreationCodec.encode(value)
+        XCTAssertEqual(encoded.count, IOSVaultPendingCreationCodec.bytes)
+        XCTAssertEqual(try IOSVaultPendingCreationCodec.decode(encoded), value)
+        for index in encoded.indices {
+          var altered = encoded; altered[index] ^= 1
+          XCTAssertThrowsError(try IOSVaultPendingCreationCodec.decode(altered)) {
+            XCTAssertEqual($0 as? IOSVaultFailure, .corrupt)
+          }
+        }
+      }
+    }
+    XCTAssertThrowsError(try IOSVaultPendingCreation(state: .prepared, network: .selected,
+      transactionId: Data(repeating: 0, count: IOSVaultPendingCreation.transactionBytes)))
+  }
+
+  func testFileCreationJournalPublishesTransitionsAndBlocksRemovalUntilDeleted() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = root.appendingPathComponent("vault", isDirectory: true)
+    let protection = SyntheticVaultFileProtection()
+    let marker = IOSFileVaultExpectations(testDirectory: directory, testProtection: protection)
+    let prepared = try marker.prepareCreation(.selected)
+    XCTAssertEqual(try marker.readPendingCreation(), prepared)
+    XCTAssertThrowsError(try marker.prepareRemoval()) { XCTAssertEqual($0 as? IOSVaultFailure, .storage) }
+    let authorized = try marker.authorizeCreation(prepared)
+    XCTAssertEqual(authorized.state, .authorized)
+    XCTAssertEqual(try marker.recoverCreationJournal(), authorized)
+    let path = directory.appendingPathComponent("vault.creation.pending")
+    XCTAssertEqual(try path.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+    XCTAssertNoThrow(try protection.verify(path))
+    XCTAssertEqual((try FileManager.default.attributesOfItem(atPath: path.path)[.posixPermissions] as? NSNumber)?.intValue,
+                   0o600)
+    try marker.deleteCreation(authorized)
+    XCTAssertNil(try marker.readPendingCreation())
+    XCTAssertFalse(FileManager.default.fileExists(atPath: path.path))
+  }
+
+  func testFileCreationJournalPreservesMalformedAndForeignTemporaryState() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = root.appendingPathComponent("vault", isDirectory: true)
+    let protection = SyntheticVaultFileProtection()
+    let marker = IOSFileVaultExpectations(testDirectory: directory, testProtection: protection)
+    let prepared = try marker.prepareCreation(.selected)
+    let pending = directory.appendingPathComponent("vault.creation.pending")
+    var corrupt = try Data(contentsOf: pending); corrupt[corrupt.startIndex] ^= 1
+    try corrupt.write(to: pending)
+    try protection.apply(pending)
+    XCTAssertThrowsError(try marker.recoverCreationJournal())
+    XCTAssertTrue(FileManager.default.fileExists(atPath: pending.path))
+    try IOSVaultPendingCreationCodec.encode(prepared).write(to: pending)
+    try protection.apply(pending)
+    let foreign = directory.appendingPathComponent(".creation-foreign.prepare.tmp")
+    try Data([1]).write(to: foreign)
+    XCTAssertEqual(chmod(foreign.path, 0o600), 0)
+    try protection.apply(foreign)
+    XCTAssertThrowsError(try marker.recoverCreationJournal())
+    XCTAssertTrue(FileManager.default.fileExists(atPath: foreign.path))
+    XCTAssertEqual(try marker.readPendingCreation(), prepared)
+  }
+
+  func testFileCreationJournalRecoversExactInterruptedPublications() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = root.appendingPathComponent("vault", isDirectory: true)
+    let protection = SyntheticVaultFileProtection()
+    let marker = IOSFileVaultExpectations(testDirectory: directory, testProtection: protection)
+    let prepared = try marker.prepareCreation(.selected)
+    try marker.deleteCreation(prepared)
+    let id = prepared.transactionId.map { String(format: "%02x", $0) }.joined()
+    let prepareTemporary = directory.appendingPathComponent(".creation-\(id).prepare.tmp")
+    try IOSVaultPendingCreationCodec.encode(prepared).write(to: prepareTemporary)
+    XCTAssertEqual(chmod(prepareTemporary.path, 0o600), 0)
+    try protection.apply(prepareTemporary)
+    XCTAssertEqual(try marker.recoverCreationJournal(), prepared)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: prepareTemporary.path))
+
+    let authorized = try IOSVaultPendingCreation(state: .authorized, network: prepared.network,
+      transactionId: prepared.transactionId)
+    let authorizeTemporary = directory.appendingPathComponent(".creation-\(id).authorize.tmp")
+    try IOSVaultPendingCreationCodec.encode(authorized).write(to: authorizeTemporary)
+    XCTAssertEqual(chmod(authorizeTemporary.path, 0o600), 0)
+    try protection.apply(authorizeTemporary)
+    XCTAssertEqual(try marker.recoverCreationJournal(), authorized)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: authorizeTemporary.path))
+    XCTAssertEqual(try marker.readPendingCreation(), authorized)
   }
 
   func testProductionFileExpectationNeverSubstitutesMissingSystemProtection() throws {
@@ -4872,6 +5095,7 @@ private final class NetworkVaultKeychain: IOSVaultKeychain {
   private(set) var events: [String] = []
   private(set) var reads: [(identity: String, context: LAContext, reason: String)] = []
   var readStatus: [String: OSStatus] = [:]
+  var inventoryStatus: [String: OSStatus] = [:]
   var deleteStatus: [String: OSStatus] = [:]
   var addStatus: OSStatus?
   var onRead: ((String) -> Void)?
@@ -4920,9 +5144,11 @@ private final class NetworkVaultKeychain: IOSVaultKeychain {
       XCTAssertNil(values[kSecReturnData as String])
       lock.lock()
       let item = items[key]
+      let status = inventoryStatus[key]
       let hook = onInventory
       lock.unlock()
       hook?(key)
+      if let status, item != nil { return (status, nil) }
       return item.map { (errSecSuccess, $0.attributes as CFDictionary) } ?? (errSecItemNotFound, nil)
     }
     XCTAssertFalse(context.interactionNotAllowed)
