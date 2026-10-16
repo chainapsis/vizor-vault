@@ -4,6 +4,36 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+### Paired multiple-change checkpoint, 2026-10-16 UTC
+
+Two paired iOS app cases pass at Vault
+`99a3653f83d45c06fb756bb713ea12b88a90b35a` and PRIVATE Companion
+`3927e13f6ada9a63611409db394cb2ff3c0cc288`, with canonical SDK
+`e6a8719d7ff8e59254a49f4e22875c469659cbe7`: an ordinary payment with four
+owned internal Ironwood outputs, followed by an ordinary-payment regression.
+Both use the existing native producer after account QR connection and a cold
+restart of the same connected account. Actual request and response QR pixels
+are independently decoded, and the complete required signature set is checked
+against each run's retained original PCZT. Fresh proving, durable checkpoint,
+exactly one loopback submission, native history, result acknowledgement and
+Home complete in both cases.
+
+The four change outputs legitimately share one address. Each review row's
+amount, pool and ownership text is checked against its own heading. Its full
+address is then expanded, checked entirely inside the review viewport, captured
+in a separate screenshot and collapsed before checking the next row. This
+prevents a previously expanded identical address from satisfying another row's
+check. Independent review confirms the transaction, source and retained-evidence
+chains and all four expanded-address screenshots.
+
+These are synthetic Mainnet-rule simulator results. Custody, key-access
+authentication, decoded camera input and RPC use test substitutions; physical
+custody, OS authentication, optical scanning, named-chain confirmation and
+signed distribution/update continuity remain unverified. The canonical SDK and
+native test catalog are unchanged. Earlier complete native and release-artifact
+results retain their own source revisions; this checkpoint does not claim a
+fresh complete native lane or a release rebuild at these new revisions.
+
 ### Same-candidate paired core checkpoint, 2026-10-16
 
 Five two-iOS software cases pass at Vault
@@ -23,10 +53,9 @@ is retained before the simulator container is reused.
 These results use synthetic custody, synthetic key-access authentication,
 injected decoded camera input and loopback RPC. They do not establish physical
 camera acquisition, OS key-access enforcement, named-chain confirmation,
-same-team signed installation, or distribution and update continuity. The
-separate four-change producer capture still requires its own app acceptance;
-this cohort does not cover every core transaction shape or either platform's
-complete acceptance matrix.
+same-team signed installation, or distribution and update continuity. This
+five-case cohort does not cover every core transaction shape or either
+platform's complete acceptance matrix.
 
 At the same Vault revision, the explicit Mainnet Android inspection APK and
 unsigned iOS Release/AOT bundle pass their artifact checks. The retained APK and

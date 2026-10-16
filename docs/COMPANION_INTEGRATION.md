@@ -59,8 +59,10 @@ against canonical envelopes and the private Companion copy.
 The `f067b4bb` combined Dart handoff recorded 200 normal tests, 181 mobile tests
 and zero analyzer findings. Native or Dart acceptance did not establish paired
 application acceptance, a positive public Sapling-recipient route, physical
-camera/custody acceptance or named-chain confirmation. Current-source paired
-acceptance remains unaccepted and open. Historical ordinary execution at Vault
+camera/custody acceptance or named-chain confirmation. Later paired iOS app
+checkpoints and their exact source pins are recorded in
+[PRODUCT_ACCEPTANCE.md](PRODUCT_ACCEPTANCE.md). The complete paired-platform
+matrix and physical acceptance remain open. Historical ordinary execution at Vault
 `68f187f` / Companion `6ca70af945ad` and self/Max execution at Vault `02ddaab` /
 Companion `2318d7a0e` retain only their recorded revisions, synthetic
 substitutions and case scope.
