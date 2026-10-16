@@ -53,6 +53,102 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(stops, 0)
   }
 
+  func testQrCoordinatorDropsOnlyConsecutiveDuplicatesAndReleasesEveryCapture() {
+    let progress = Data(#"{"ok":true,"handle":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"incomplete","uniqueFragments":1,"expectedFragments":2}"#.utf8)
+    let admission = IOSQrFrameAdmission()
+    var submitted: [String] = []
+    var deliveries = 0, releases = 0
+    let coordinator = IOSQrFrameCoordinator(
+      submit: { fragment, done in submitted.append(fragment); done(progress) },
+      emit: { _, done in deliveries += 1; done() },
+      stop: { XCTFail("Duplicates do not end capture") }, stopAddress: { $0() }
+    )
+    func capture(_ fragment: String) {
+      XCTAssertTrue(admission.acquire(), "Every duplicate must release the camera slot")
+      coordinator.receive(fragment) { releases += 1; admission.release() }
+    }
+    capture("ur:bytes/first")
+    for _ in 0..<512 { capture("ur:bytes/first") }
+    XCTAssertEqual(submitted, ["ur:bytes/first"])
+    XCTAssertEqual(deliveries, 1)
+    XCTAssertEqual(releases, 513)
+    capture("ur:bytes/second")
+    capture("ur:bytes/first")
+    XCTAssertEqual(submitted, ["ur:bytes/first", "ur:bytes/second", "ur:bytes/first"])
+    XCTAssertEqual(deliveries, 3, "Nonconsecutive repeats still reach native admission")
+    XCTAssertEqual(releases, 515)
+    coordinator.invalidate()
+    admission.close()
+  }
+
+  func testQrDuplicateFilterPreservesNativeAndDeliveryBackpressure() {
+    let progress = Data(#"{"ok":true,"handle":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"incomplete","uniqueFragments":1,"expectedFragments":2}"#.utf8)
+    var submitted: [String] = []
+    var nativeCallbacks: [(Data) -> Void] = []
+    var deliveryCallbacks: [() -> Void] = []
+    var releases = 0
+    let coordinator = IOSQrFrameCoordinator(
+      submit: { fragment, done in submitted.append(fragment); nativeCallbacks.append(done) },
+      emit: { _, done in deliveryCallbacks.append(done) },
+      stop: { XCTFail("Busy and duplicate frames do not stop capture") }, stopAddress: { $0() }
+    )
+    coordinator.receive("ur:bytes/first") { releases += 1 }
+    coordinator.receive("ur:bytes/second") { releases += 1 }
+    XCTAssertEqual(releases, 1)
+    XCTAssertEqual(submitted, ["ur:bytes/first"])
+    nativeCallbacks.removeFirst()(progress)
+    coordinator.receive("ur:bytes/second") { releases += 1 }
+    XCTAssertEqual(releases, 2, "Native completion alone does not release delivery backpressure")
+    XCTAssertEqual(submitted.count, 1)
+    let delivered = deliveryCallbacks.removeFirst()
+    delivered()
+    delivered()
+    XCTAssertEqual(releases, 3, "An acknowledged frame releases exactly once")
+    coordinator.receive("ur:bytes/first") { releases += 1 }
+    XCTAssertEqual(releases, 4)
+    XCTAssertEqual(submitted.count, 1, "Busy frames cannot overwrite duplicate history")
+    coordinator.receive("ur:bytes/second") { releases += 1 }
+    XCTAssertEqual(submitted, ["ur:bytes/first", "ur:bytes/second"])
+    XCTAssertEqual(releases, 4)
+    coordinator.invalidate()
+    XCTAssertEqual(releases, 5)
+    nativeCallbacks.removeFirst()(progress)
+    XCTAssertEqual(releases, 5, "A late callback cannot release an invalidated frame twice")
+    XCTAssertTrue(deliveryCallbacks.isEmpty)
+  }
+
+  func testQrDuplicateHistoryIsScopedToCaptureAndCannotCrossInvalidation() {
+    let progress = Data(#"{"ok":true,"handle":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"incomplete","uniqueFragments":1,"expectedFragments":2}"#.utf8)
+    var oldCallback: ((Data) -> Void)?
+    var oldReleases = 0, newReleases = 0, newSubmissions = 0
+    var old: IOSQrFrameCoordinator? = IOSQrFrameCoordinator(
+      submit: { _, done in oldCallback = done },
+      emit: { _, _ in XCTFail("Invalidated capture cannot deliver a late response") },
+      stop: {}, stopAddress: { $0() }
+    )
+    weak var releasedCapture: IOSQrFrameCoordinator?
+    releasedCapture = old
+    old!.receive("ur:bytes/same") { oldReleases += 1 }
+    old!.invalidate()
+    XCTAssertEqual(oldReleases, 1)
+    old!.receive("ur:bytes/same") { oldReleases += 1 }
+    XCTAssertEqual(oldReleases, 2, "Invalidation never reopens an old capture")
+    old = nil
+    XCTAssertNil(releasedCapture, "Duplicate history cannot retain its capture")
+    let replacement = IOSQrFrameCoordinator(
+      submit: { _, done in newSubmissions += 1; done(progress) },
+      emit: { _, done in done() }, stop: {}, stopAddress: { $0() }
+    )
+    replacement.receive("ur:bytes/same") { newReleases += 1 }
+    XCTAssertEqual(newSubmissions, 1, "A fresh capture accepts the previous capture's last fragment")
+    oldCallback?(progress)
+    replacement.receive("ur:bytes/same") { newReleases += 1 }
+    XCTAssertEqual(newSubmissions, 1)
+    XCTAssertEqual(newReleases, 2)
+    XCTAssertEqual(oldReleases, 2)
+    replacement.invalidate()
+  }
+
   func testQrCoordinatorStopsAfterFinalReviewAndSuppressesLateCallback() {
     let finalResponse = Data(#"{"ok":true,"handle":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","review":{}}"#.utf8)
     var completions: [(Data) -> Void] = []

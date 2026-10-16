@@ -207,6 +207,7 @@ final class IOSQrFrameCoordinator {
   private var generation: UInt64 = 0
   private var currentRelease: IOSQrFrameRelease?
   private var addressStopPending = false
+  private var lastSubmittedFragment: String?
 
   init(
     submit: @escaping Submit,
@@ -231,6 +232,13 @@ final class IOSQrFrameCoordinator {
       fail("camera_invalid_frame", release: IOSQrFrameRelease(release))
       return
     }
+    // One bounded fragment belongs to this capture only. A busy frame must not
+    // replace it, and nonconsecutive repeats still reach native flood limits.
+    guard fragment != lastSubmittedFragment else {
+      release()
+      return
+    }
+    lastSubmittedFragment = fragment
     let releaseOnce = IOSQrFrameRelease(release)
     currentRelease = releaseOnce
     inFlight = true
@@ -251,6 +259,7 @@ final class IOSQrFrameCoordinator {
       case .terminal:
         self.active = false
         self.inFlight = false
+        self.lastSubmittedFragment = nil
         self.generation &+= 1
         if IOSQrCameraResponse.isAddressAccepted(response) {
           releaseOnce.run()
@@ -292,6 +301,7 @@ final class IOSQrFrameCoordinator {
     guard active || inFlight || currentRelease != nil || addressStopPending else { return }
     active = false
     inFlight = false
+    lastSubmittedFragment = nil
     generation &+= 1
     addressStopPending = false
     currentRelease?.run()
@@ -302,6 +312,7 @@ final class IOSQrFrameCoordinator {
     currentRelease = releaseOnce
     active = false
     inFlight = false
+    lastSubmittedFragment = nil
     generation &+= 1
     stop()
     emit(IOSQrCameraResponse.error(code)) { [weak self] in
