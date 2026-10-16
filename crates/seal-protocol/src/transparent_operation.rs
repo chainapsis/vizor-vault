@@ -4,12 +4,11 @@ use minicbor::{Decoder, Encoder, data::Type};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    AccountCommitment, AccountPairingEnvelopeV1, Error, MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES,
-    MAX_ACTION_SIGNATURES, MAX_PCZT_BYTES, Message, NetworkId, PROTOCOL_VERSION, RequestId,
-    ReviewHash, SigningResponse, read_fixed, validate_pczt,
+    AccountCommitment, AccountPairingEnvelopeV1, Error, MAX_ACTION_SIGNATURES, MAX_PCZT_BYTES,
+    Message, NetworkId, PROTOCOL_VERSION, RequestId, ReviewHash, SigningResponse, read_fixed,
+    validate_pczt,
 };
 
-pub const TRANSPARENT_OPERATION_ACCOUNT_KIND: u8 = 14;
 pub const TRANSPARENT_OPERATION_REQUEST_KIND: u8 = 15;
 pub const TRANSPARENT_OPERATION_RESPONSE_KIND: u8 = 16;
 pub const MAX_OPERATION_TRANSACTIONS: usize = 2;
@@ -20,44 +19,18 @@ pub struct OperationContextCommitment(pub [u8; 32]);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct OperationDigest(pub [u8; 32]);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TransparentOperationAccount {
-    pub pairing: AccountPairingEnvelopeV1,
-    pub transparent_account_pubkey: [u8; 65],
-    pub context_commitment: OperationContextCommitment,
-}
-
-impl TransparentOperationAccount {
-    pub fn new(
-        pairing: AccountPairingEnvelopeV1,
-        transparent_account_pubkey: [u8; 65],
-    ) -> Result<Self, Error> {
-        if pairing.base_account.account_index != 0 {
-            return Err(invalid("account index"));
-        }
-        let base = Message::AccountPairingEnvelopeV1(Box::new(pairing.clone())).encode()?;
-        // AccountPubKey serialization is chain code followed by compressed key.
-        if !matches!(transparent_account_pubkey[32], 2 | 3) {
-            return Err(invalid("transparent account key"));
-        }
-        let mut hash = Sha256::new();
-        hash.update(b"zcash-offline-signer/transparent-operation-account/v1\0");
-        hash.update((base.len() as u32).to_be_bytes());
-        hash.update(&base);
-        hash.update(transparent_account_pubkey);
-        Ok(Self {
-            pairing,
-            transparent_account_pubkey,
-            context_commitment: OperationContextCommitment(hash.finalize().into()),
-        })
+/// Binds policy-enabled public context on the same account's single Connect QR.
+pub fn compute_operation_context_commitment(
+    pairing: &AccountPairingEnvelopeV1,
+) -> Result<OperationContextCommitment, Error> {
+    if pairing.transparent_context.is_none() {
+        return Err(invalid("transparent context unavailable"));
     }
-
-    pub(crate) fn validate(&self) -> Result<(), Error> {
-        if Self::new(self.pairing.clone(), self.transparent_account_pubkey)? != *self {
-            return Err(invalid("account context commitment"));
-        }
-        Ok(())
-    }
+    let bytes = Message::AccountPairingEnvelopeV1(Box::new(pairing.clone())).encode()?;
+    let mut hash = Sha256::new();
+    hash.update(b"zcash-offline-signer/account-operation-context/v1\0");
+    hash.update(bytes);
+    Ok(OperationContextCommitment(hash.finalize().into()))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -236,23 +209,6 @@ fn invalid(reason: &'static str) -> Error {
 
 type CborError = minicbor::encode::Error<std::convert::Infallible>;
 
-pub(crate) fn encode_account(
-    e: &mut Encoder<Vec<u8>>,
-    value: &TransparentOperationAccount,
-) -> Result<(), Error> {
-    let base = Message::AccountPairingEnvelopeV1(Box::new(value.pairing.clone())).encode()?;
-    (|| -> Result<(), CborError> {
-        e.array(5)?
-            .u8(PROTOCOL_VERSION)?
-            .u8(TRANSPARENT_OPERATION_ACCOUNT_KIND)?
-            .bytes(&base)?
-            .bytes(&value.transparent_account_pubkey)?
-            .bytes(&value.context_commitment.0)?;
-        Ok(())
-    })()
-    .map_err(|_| Error::CborEncode)
-}
-
 fn encode_request_body(
     e: &mut Encoder<Vec<u8>>,
     value: &TransparentOperationRequest,
@@ -324,23 +280,6 @@ pub(crate) fn encode_response(
             .map_err(|_| Error::CborEncode)?;
     }
     Ok(())
-}
-
-pub(crate) fn decode_account(d: &mut Decoder<'_>) -> Result<TransparentOperationAccount, Error> {
-    let bytes = d.bytes().map_err(|_| Error::CborDecode)?;
-    if bytes.len() > MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES {
-        return Err(invalid("paired account bytes"));
-    }
-    let Message::AccountPairingEnvelopeV1(base) = Message::decode(bytes)? else {
-        return Err(invalid("paired account kind"));
-    };
-    let key = read_fixed::<65>(d)?;
-    let claimed = read_fixed::<32>(d)?;
-    let value = TransparentOperationAccount::new(*base, key)?;
-    if value.context_commitment.0 != claimed {
-        return Err(invalid("account context commitment"));
-    }
-    Ok(value)
 }
 
 pub(crate) fn decode_request(d: &mut Decoder<'_>) -> Result<TransparentOperationRequest, Error> {

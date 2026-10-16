@@ -93,6 +93,27 @@ impl SaplingReviewContextV1 {
 pub struct AccountPairingEnvelopeV1 {
     pub base_account: AccountExport,
     pub review_context: Option<SaplingReviewContextV1>,
+    /// Policy-enabled viewing data for this same shielded account. This is not
+    /// a second account, address family choice or separate pairing QR.
+    pub transparent_context: Option<AccountTransparentContextV1>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountTransparentContextV1 {
+    pub transparent_account_pubkey: [u8; 65],
+}
+
+impl AccountTransparentContextV1 {
+    pub fn new(transparent_account_pubkey: [u8; 65]) -> Result<Self, Error> {
+        if !matches!(transparent_account_pubkey[32], 2 | 3) {
+            return Err(Error::InvalidTransparentOperation(
+                "transparent viewing context",
+            ));
+        }
+        Ok(Self {
+            transparent_account_pubkey,
+        })
+    }
 }
 
 impl AccountPairingEnvelopeV1 {
@@ -112,11 +133,31 @@ impl AccountPairingEnvelopeV1 {
         Ok(Self {
             base_account,
             review_context,
+            transparent_context: None,
         })
     }
 
+    pub fn with_transparent_context(
+        mut self,
+        context: Option<AccountTransparentContextV1>,
+    ) -> Result<Self, Error> {
+        if let Some(context) = &context {
+            if self.base_account.account_index != 0 {
+                return Err(Error::InvalidTransparentOperation("account index"));
+            }
+            AccountTransparentContextV1::new(context.transparent_account_pubkey)?;
+        }
+        self.transparent_context = context;
+        Ok(self)
+    }
+
+    pub fn operation_context_commitment(&self) -> Result<crate::OperationContextCommitment, Error> {
+        crate::compute_operation_context_commitment(self)
+    }
+
     pub(crate) fn validate(&self) -> Result<(), Error> {
-        let rebuilt = Self::new(self.base_account.clone(), self.review_context.clone())?;
+        let rebuilt = Self::new(self.base_account.clone(), self.review_context.clone())?
+            .with_transparent_context(self.transparent_context.clone())?;
         let base = Message::AccountExport(rebuilt.base_account).encode()?;
         let Message::AccountExport(_) = Message::decode(&base)? else {
             return Err(Error::CborShape);
@@ -328,7 +369,11 @@ pub(crate) fn encode_pairing(
 ) -> Result<(), Error> {
     let base = Message::AccountExport(envelope.base_account.clone()).encode()?;
     encoder
-        .array(4)
+        .array(if envelope.transparent_context.is_some() {
+            5
+        } else {
+            4
+        })
         .map_err(|_| Error::CborEncode)?
         .u8(PROTOCOL_VERSION)
         .map_err(|_| Error::CborEncode)?
@@ -354,10 +399,22 @@ pub(crate) fn encode_pairing(
             encoder.null().map_err(|_| Error::CborEncode)?;
         }
     }
+    if let Some(context) = &envelope.transparent_context {
+        encoder
+            .array(2)
+            .map_err(|_| Error::CborEncode)?
+            .u8(1)
+            .map_err(|_| Error::CborEncode)?
+            .bytes(&context.transparent_account_pubkey)
+            .map_err(|_| Error::CborEncode)?;
+    }
     Ok(())
 }
 
-pub(crate) fn decode_pairing(decoder: &mut Decoder<'_>) -> Result<AccountPairingEnvelopeV1, Error> {
+pub(crate) fn decode_pairing(
+    decoder: &mut Decoder<'_>,
+    has_transparent_context: bool,
+) -> Result<AccountPairingEnvelopeV1, Error> {
     let base_bytes = decoder.bytes().map_err(|_| Error::CborDecode)?;
     let Message::AccountExport(base_account) = Message::decode(base_bytes)? else {
         return Err(Error::CborShape);
@@ -384,7 +441,20 @@ pub(crate) fn decode_pairing(decoder: &mut Decoder<'_>) -> Result<AccountPairing
         }
         Some(context)
     };
-    AccountPairingEnvelopeV1::new(base_account, review_context)
+    let transparent_context = if has_transparent_context {
+        if decoder.array().map_err(|_| Error::CborDecode)? != Some(2)
+            || decoder.u8().map_err(|_| Error::CborDecode)? != 1
+        {
+            return Err(Error::CborShape);
+        }
+        Some(AccountTransparentContextV1::new(read_fixed::<65>(
+            decoder,
+        )?)?)
+    } else {
+        None
+    };
+    AccountPairingEnvelopeV1::new(base_account, review_context)?
+        .with_transparent_context(transparent_context)
 }
 
 pub(crate) fn encode_request(
@@ -783,7 +853,7 @@ mod tests {
         );
 
         let mut wrong_shape = encoded.clone();
-        wrong_shape[0] = 0x85;
+        wrong_shape[0] = 0x86;
         assert_eq!(Message::decode(&wrong_shape), Err(Error::CborShape));
         let mut trailing = encoded;
         trailing.push(0);

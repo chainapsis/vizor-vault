@@ -18,7 +18,8 @@ pub use resource_policy::{
 };
 pub use transparent_operation::{
     OperationContextCommitment, OperationDigest, OperationEdge, OperationTransaction,
-    TransparentOperationAccount, TransparentOperationRequest, TransparentOperationResponse,
+    TransparentOperationRequest, TransparentOperationResponse,
+    compute_operation_context_commitment,
 };
 
 pub use linked_tex::{
@@ -27,11 +28,11 @@ pub use linked_tex::{
     TexCapabilities, TexContextCommitment, TransparentDerSignature,
 };
 pub use view_context::{
-    ACCOUNT_PAIRING_ENVELOPE_KIND, AccountPairingEnvelopeV1, CONTEXT_SIGNING_REQUEST_KIND,
-    CONTEXT_SIGNING_RESPONSE_KIND, ContextSigningRequest, ContextSigningResponse,
-    MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES, ReviewContextCapabilities, ReviewContextCommitment,
-    SAPLING_DFVK_BYTES, SaplingReviewContextV1, compute_context_request_digest,
-    compute_review_context_commitment,
+    ACCOUNT_PAIRING_ENVELOPE_KIND, AccountPairingEnvelopeV1, AccountTransparentContextV1,
+    CONTEXT_SIGNING_REQUEST_KIND, CONTEXT_SIGNING_RESPONSE_KIND, ContextSigningRequest,
+    ContextSigningResponse, MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES, ReviewContextCapabilities,
+    ReviewContextCommitment, SAPLING_DFVK_BYTES, SaplingReviewContextV1,
+    compute_context_request_digest, compute_review_context_commitment,
 };
 
 pub const PROTOCOL_VERSION: u8 = 1;
@@ -473,7 +474,6 @@ pub enum Message {
     AccountPairingEnvelopeV1(Box<AccountPairingEnvelopeV1>),
     ContextSigningRequest(ContextSigningRequest),
     ContextSigningResponse(ContextSigningResponse),
-    TransparentOperationAccount(Box<TransparentOperationAccount>),
     TransparentOperationRequest(Box<TransparentOperationRequest>),
     TransparentOperationResponse(Box<TransparentOperationResponse>),
 }
@@ -615,9 +615,6 @@ impl Message {
             }
             Self::ContextSigningResponse(value) => {
                 view_context::encode_response(&mut encoder, value)?
-            }
-            Self::TransparentOperationAccount(value) => {
-                transparent_operation::encode_account(&mut encoder, value)?
             }
             Self::TransparentOperationRequest(value) => {
                 transparent_operation::encode_request(&mut encoder, value)?
@@ -780,9 +777,12 @@ impl Message {
             8 if length == 8 => {
                 Self::LinkedTexResponse(Box::new(linked_tex::decode_response(&mut decoder)?))
             }
-            9 if length == 4 && bytes.len() <= MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES => {
+            9 if (length == 4 || length == 5)
+                && bytes.len() <= MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES =>
+            {
                 Self::AccountPairingEnvelopeV1(Box::new(view_context::decode_pairing(
                     &mut decoder,
+                    length == 5,
                 )?))
             }
             10 if length == 8 => {
@@ -791,9 +791,6 @@ impl Message {
             11 if length == 8 => {
                 Self::ContextSigningResponse(view_context::decode_response(&mut decoder)?)
             }
-            14 if length == 5 => Self::TransparentOperationAccount(Box::new(
-                transparent_operation::decode_account(&mut decoder)?,
-            )),
             15 if length == 10 => Self::TransparentOperationRequest(Box::new(
                 transparent_operation::decode_request(&mut decoder)?,
             )),
@@ -803,7 +800,7 @@ impl Message {
             9 if bytes.len() > MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES => {
                 return Err(Error::AccountPairingEnvelopeTooLarge(bytes.len()));
             }
-            1..=11 | 14..=16 => return Err(Error::CborShape),
+            1..=11 | 15..=16 => return Err(Error::CborShape),
             _ => return Err(Error::UnsupportedMessageKind(kind)),
         };
         if decoder.position() != bytes.len() {
@@ -885,7 +882,6 @@ impl Message {
             Self::AccountPairingEnvelopeV1(value) => value.validate()?,
             Self::ContextSigningRequest(value) => value.validate()?,
             Self::ContextSigningResponse(value) => value.validate()?,
-            Self::TransparentOperationAccount(value) => value.validate()?,
             Self::TransparentOperationRequest(value) => value.validate()?,
             Self::TransparentOperationResponse(value) => value.validate()?,
         }

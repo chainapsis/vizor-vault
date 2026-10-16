@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 
 use pczt::Pczt;
 use seal_protocol::{
-    AccountCommitment, Message, NetworkId, OperationDigest, ReviewHash, SigningRequest,
-    TransparentOperationAccount, TransparentOperationRequest, TransparentOperationResponse,
+    AccountCommitment, AccountPairingEnvelopeV1, Message, NetworkId, OperationDigest, ReviewHash,
+    SigningRequest, TransparentOperationRequest, TransparentOperationResponse,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -26,7 +26,7 @@ use crate::{AccountContext, ReviewNetwork, network_params};
 
 #[derive(Clone)]
 pub struct TransparentOperationContext {
-    paired: TransparentOperationAccount,
+    paired: AccountPairingEnvelopeV1,
     account: AccountContext,
     transparent: TransparentAccountContext,
 }
@@ -34,18 +34,22 @@ pub struct TransparentOperationContext {
 impl TransparentOperationContext {
     /// Pairing pins public components. Private completion independently checks
     /// that all components were derived from the freshly retrieved seed.
-    pub fn from_pairing(paired: &TransparentOperationAccount) -> Result<Self, OperationError> {
-        Message::TransparentOperationAccount(Box::new(paired.clone()))
+    pub fn from_pairing(paired: &AccountPairingEnvelopeV1) -> Result<Self, OperationError> {
+        Message::AccountPairingEnvelopeV1(Box::new(paired.clone()))
             .encode()
             .map_err(|error| OperationError::Protocol(error.to_string()))?;
-        let account = AccountContext::from_pairing_envelope(&paired.pairing)
+        let account = AccountContext::from_pairing_envelope(paired)
             .map_err(|error| OperationError::Validation(error.to_string()))?;
-        let base = &paired.pairing.base_account;
+        let base = &paired.base_account;
         let transparent = TransparentAccountContext::new(
             &account,
             base.account_index,
             *base.seed_fingerprint.as_bytes(),
-            paired.transparent_account_pubkey,
+            paired
+                .transparent_context
+                .as_ref()
+                .ok_or(OperationError::Binding("transparent context unavailable"))?
+                .transparent_account_pubkey,
         )
         .map_err(|error| OperationError::Validation(error.to_string()))?;
         Ok(Self {
@@ -55,7 +59,7 @@ impl TransparentOperationContext {
         })
     }
 
-    pub fn paired_account(&self) -> &TransparentOperationAccount {
+    pub fn paired_account(&self) -> &AccountPairingEnvelopeV1 {
         &self.paired
     }
 }
@@ -190,9 +194,13 @@ pub fn validate_transparent_operation(
 ) -> Result<ValidatedTransparentOperation, OperationError> {
     let preflight = preflight_transparent_operation(policy, request.clone())?;
     let request = preflight.request;
-    if context.paired.pairing.base_account.network != request.network
+    if context.paired.base_account.network != request.network
         || context.account.account_commitment() != request.account_commitment
-        || context.paired.context_commitment != request.context_commitment
+        || context
+            .paired
+            .operation_context_commitment()
+            .map_err(|error| OperationError::Protocol(error.to_string()))?
+            != request.context_commitment
     {
         return Err(OperationError::Binding("paired context"));
     }
@@ -565,11 +573,15 @@ mod tests {
         let Message::TexAccountExtension(extension) = Message::decode(EXTENSION).unwrap() else {
             panic!()
         };
-        let paired = TransparentOperationAccount::new(
-            AccountPairingEnvelopeV1::new(account.clone(), None).unwrap(),
-            extension.transparent_account_pubkey,
-        )
-        .unwrap();
+        let paired = AccountPairingEnvelopeV1::new(account.clone(), None)
+            .unwrap()
+            .with_transparent_context(Some(
+                seal_protocol::AccountTransparentContextV1::new(
+                    extension.transparent_account_pubkey,
+                )
+                .unwrap(),
+            ))
+            .unwrap();
         let context = TransparentOperationContext::from_pairing(&paired).unwrap();
         let mut members = Vec::new();
         if linked {
@@ -597,7 +609,7 @@ mod tests {
             RequestId([3; 32]),
             account.network,
             account.account_commitment,
-            paired.context_commitment,
+            paired.operation_context_commitment().unwrap(),
             members,
             linked.then_some(OperationEdge {
                 parent_output_index: 0,

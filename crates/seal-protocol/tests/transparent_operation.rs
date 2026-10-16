@@ -1,12 +1,11 @@
 use seal_protocol::transparent_operation::{
-    TRANSPARENT_OPERATION_ACCOUNT_KIND, TRANSPARENT_OPERATION_REQUEST_KIND,
-    TRANSPARENT_OPERATION_RESPONSE_KIND,
+    TRANSPARENT_OPERATION_REQUEST_KIND, TRANSPARENT_OPERATION_RESPONSE_KIND,
 };
 use seal_protocol::{
     AccountCapabilities, AccountCommitment, AccountExport, AccountPairingEnvelopeV1,
-    ActionSignature, Error, MAX_ACTION_SIGNATURES, MAX_PCZT_BYTES, Message, NetworkId,
-    OperationEdge, OperationTransaction, PROTOCOL_VERSION, PoolId, RequestDigest, RequestId,
-    ReviewHash, SeedFingerprint, SigningResponse, TransparentOperationAccount,
+    AccountTransparentContextV1, ActionSignature, Error, MAX_ACTION_SIGNATURES, MAX_PCZT_BYTES,
+    Message, NetworkId, OperationEdge, OperationTransaction, PROTOCOL_VERSION, PoolId,
+    RequestDigest, RequestId, ReviewHash, SeedFingerprint, SigningResponse,
     TransparentOperationRequest, TransparentOperationResponse,
 };
 
@@ -22,10 +21,12 @@ fn pairing(network: NetworkId, account_index: u32) -> AccountPairingEnvelopeV1 {
     AccountPairingEnvelopeV1::new(account, None).unwrap()
 }
 
-fn account(network: NetworkId) -> TransparentOperationAccount {
+fn account(network: NetworkId) -> AccountPairingEnvelopeV1 {
     let mut key = [0x22; 65];
     key[32] = 2;
-    TransparentOperationAccount::new(pairing(network, 0), key).unwrap()
+    pairing(network, 0)
+        .with_transparent_context(Some(AccountTransparentContextV1::new(key).unwrap()))
+        .unwrap()
 }
 
 fn transaction(fill: u8, pczt_len: usize) -> OperationTransaction {
@@ -40,8 +41,8 @@ fn request(network: NetworkId, count: usize) -> TransparentOperationRequest {
     TransparentOperationRequest::new(
         RequestId([0x40; 32]),
         network,
-        account.pairing.base_account.account_commitment,
-        account.context_commitment,
+        account.base_account.account_commitment,
+        account.operation_context_commitment().unwrap(),
         transactions,
         (count == 2).then_some(OperationEdge {
             parent_output_index: 0,
@@ -113,9 +114,12 @@ fn encode_known_shape(kind: u8, length: u64) -> Vec<u8> {
 #[test]
 fn account_request_and_response_round_trip_on_both_networks() {
     for network in [NetworkId::Mainnet, NetworkId::Testnet] {
-        let account_message = Message::TransparentOperationAccount(Box::new(account(network)));
+        let account_message = Message::AccountPairingEnvelopeV1(Box::new(account(network)));
         let account_wire = account_message.encode().unwrap();
-        assert_eq!(account_wire[2], TRANSPARENT_OPERATION_ACCOUNT_KIND);
+        assert_eq!(
+            account_wire[2],
+            seal_protocol::ACCOUNT_PAIRING_ENVELOPE_KIND
+        );
         assert_eq!(Message::decode(&account_wire), Ok(account_message));
 
         for count in [1, 2] {
@@ -135,31 +139,42 @@ fn account_request_and_response_round_trip_on_both_networks() {
 }
 
 #[test]
-fn account_context_rejects_substitution_and_unsupported_account_material() {
-    let value = account(NetworkId::Testnet);
-    let mut wire = Message::TransparentOperationAccount(Box::new(value))
+fn same_account_context_is_policy_bound_without_another_account_kind() {
+    let original = account(NetworkId::Testnet);
+    let expected = original.operation_context_commitment().unwrap();
+    let mut changed = original.clone();
+    changed
+        .transparent_context
+        .as_mut()
+        .unwrap()
+        .transparent_account_pubkey[64] ^= 1;
+    assert_ne!(changed.operation_context_commitment().unwrap(), expected);
+    assert_eq!(
+        changed.base_account.account_commitment,
+        original.base_account.account_commitment
+    );
+    let disabled = pairing(NetworkId::Testnet, 0);
+    assert!(disabled.operation_context_commitment().is_err());
+    let wire = Message::AccountPairingEnvelopeV1(Box::new(disabled))
         .encode()
         .unwrap();
-    *wire.last_mut().unwrap() ^= 1;
-    assert_eq!(
-        Message::decode(&wire),
-        Err(Error::InvalidTransparentOperation(
-            "account context commitment"
-        ))
-    );
-
+    assert_eq!(wire[0], 0x84);
+    let wire = Message::AccountPairingEnvelopeV1(Box::new(original))
+        .encode()
+        .unwrap();
+    assert_eq!(wire[0], 0x85);
     let mut key = [0x22; 65];
     key[32] = 4;
-    assert_eq!(
-        TransparentOperationAccount::new(pairing(NetworkId::Testnet, 0), key),
-        Err(Error::InvalidTransparentOperation(
-            "transparent account key"
-        ))
-    );
+    assert!(AccountTransparentContextV1::new(key).is_err());
     key[32] = 3;
+    assert!(
+        pairing(NetworkId::Testnet, 1)
+            .with_transparent_context(Some(AccountTransparentContextV1::new(key).unwrap()))
+            .is_err()
+    );
     assert_eq!(
-        TransparentOperationAccount::new(pairing(NetworkId::Testnet, 1), key),
-        Err(Error::InvalidTransparentOperation("account index"))
+        Message::decode(&[0x82, PROTOCOL_VERSION, 14]),
+        Err(Error::UnsupportedMessageKind(14))
     );
 }
 
@@ -170,8 +185,8 @@ fn request_enforces_transaction_shape_identity_and_exact_pczt_budget() {
         TransparentOperationRequest::new(
             RequestId([0x40; 32]),
             NetworkId::Testnet,
-            context.pairing.base_account.account_commitment,
-            context.context_commitment,
+            context.base_account.account_commitment,
+            context.operation_context_commitment().unwrap(),
             transactions,
             edge,
             None,
@@ -243,8 +258,8 @@ fn request_restricts_optional_tex_source_without_assuming_a_payment_kind() {
         TransparentOperationRequest::new(
             RequestId([0x40; 32]),
             NetworkId::Testnet,
-            context.pairing.base_account.account_commitment,
-            context.context_commitment,
+            context.base_account.account_commitment,
+            context.operation_context_commitment().unwrap(),
             vec![transaction(1, 1)],
             None,
             tex_recipient,
@@ -476,7 +491,6 @@ fn response_decoder_bounds_count_before_allocating() {
 #[test]
 fn new_known_kinds_reject_wrong_outer_shapes_and_old_reserved_kinds_stay_unsupported() {
     for (kind, valid_length) in [
-        (TRANSPARENT_OPERATION_ACCOUNT_KIND, 5),
         (TRANSPARENT_OPERATION_REQUEST_KIND, 10),
         (TRANSPARENT_OPERATION_RESPONSE_KIND, 8),
     ] {
@@ -485,7 +499,7 @@ fn new_known_kinds_reject_wrong_outer_shapes_and_old_reserved_kinds_stay_unsuppo
             Err(Error::CborShape)
         );
     }
-    for kind in [12, 13] {
+    for kind in [12, 13, 14] {
         assert_eq!(
             Message::decode(&encode_known_shape(kind, 2)),
             Err(Error::UnsupportedMessageKind(kind))
@@ -501,7 +515,7 @@ fn account_decoder_bounds_embedded_pairing_before_decoding_it() {
         .unwrap()
         .u8(PROTOCOL_VERSION)
         .unwrap()
-        .u8(TRANSPARENT_OPERATION_ACCOUNT_KIND)
+        .u8(seal_protocol::ACCOUNT_PAIRING_ENVELOPE_KIND)
         .unwrap()
         .bytes(&vec![0; 2 * 1024 + 1])
         .unwrap()
@@ -509,9 +523,10 @@ fn account_decoder_bounds_embedded_pairing_before_decoding_it() {
         .unwrap()
         .bytes(&[0; 32])
         .unwrap();
+    let encoded = encoder.into_writer();
     assert_eq!(
-        Message::decode(&encoder.into_writer()),
-        Err(Error::InvalidTransparentOperation("paired account bytes"))
+        Message::decode(&encoded),
+        Err(Error::AccountPairingEnvelopeTooLarge(encoded.len()))
     );
 }
 
