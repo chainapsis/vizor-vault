@@ -107,6 +107,8 @@ pub enum PresentationKind {
 pub struct OperationRecipient {
     pub kind: &'static str,
     pub address: String,
+    pub memo_kind: &'static str,
+    pub memo: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -390,6 +392,13 @@ pub fn validate_transparent_operation(
                 AddressKindV2::Sapling => "sapling",
             },
             address: output.address.clone(),
+            memo_kind: match output.memo_kind {
+                crate::spend_v2::SpendMemoKindV2::None => "none",
+                crate::spend_v2::SpendMemoKindV2::Empty => "empty",
+                crate::spend_v2::SpendMemoKindV2::Text => "text",
+                crate::spend_v2::SpendMemoKindV2::Arbitrary => "arbitrary",
+            },
+            memo: output.memo.clone(),
         };
         if let Some(tex) = &request.tex_recipient {
             let Address::Tex(hash) = Address::decode(&network_params(request.network), tex)
