@@ -1,3 +1,4 @@
+import copy
 import hashlib
 import json
 from pathlib import Path
@@ -34,6 +35,23 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
                 {"role": "owned_internal", "amount_zat": 890_000,
                  "address": "u-change", "pool": "ironwood"},
             ],
+            "ordinary-four-change": [
+                {"role": "owned_internal", "amount_zat": 24_991_250,
+                 "address": "u-change-a", "pool": "ironwood",
+                 "receiver_kind": "orchard", "memo_kind": "empty"},
+                {"role": "external_payment", "amount_zat": 10_000,
+                 "address": "u-recipient", "pool": "ironwood",
+                 "receiver_kind": "orchard", "memo_kind": "empty"},
+                {"role": "owned_internal", "amount_zat": 24_991_250,
+                 "address": "u-change-b", "pool": "ironwood",
+                 "receiver_kind": "orchard", "memo_kind": "empty"},
+                {"role": "owned_internal", "amount_zat": 24_991_250,
+                 "address": "u-change-c", "pool": "ironwood",
+                 "receiver_kind": "orchard", "memo_kind": "empty"},
+                {"role": "owned_internal", "amount_zat": 24_991_250,
+                 "address": "u-change-d", "pool": "ironwood",
+                 "receiver_kind": "orchard", "memo_kind": "empty"},
+            ],
             "self": [
                 {"role": "owned_external_payment", "amount_zat": 100_000,
                  "address": "u-self", "pool": "ironwood"},
@@ -49,7 +67,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
                  "address": "u-migration", "pool": "ironwood"},
             ],
         }[profile]
-        fee = 10_000
+        fee = 25_000 if profile == "ordinary-four-change" else 10_000
         external_payment = 0 if profile == "immediate" else sum(
             item["amount_zat"] for item in outputs if item["role"] != "owned_internal")
         external_debit = fee if profile in {"self", "immediate"} else external_payment + fee
@@ -61,6 +79,25 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         if profile == "immediate":
             review["inputs"] = [{"authorization": "required", "pool": "orchard",
                                   "value_zat": 1_000_000}]
+        elif profile == "ordinary-four-change":
+            review.update({
+                "transaction_version": 6,
+                "scope": {"kind": "single"},
+                "conventional_fee_zat": 25_000,
+                "fee_overpay_zat": 0,
+                "inputs": [
+                    {"authorization": "preauthorized_dummy", "pool": "ironwood",
+                     "action_index": 7, "value_zat": 0},
+                    {"authorization": "required", "pool": "ironwood",
+                     "action_index": 2, "value_zat": 100_000_000},
+                    {"authorization": "required", "pool": "ironwood",
+                     "action_index": 11, "value_zat": 0},
+                ],
+                "required_signatures": [
+                    {"pool": "ironwood", "action_index": 11},
+                    {"pool": "ironwood", "action_index": 2},
+                ],
+            })
         payments = [{"outputIndex": index, "role": item["role"],
                      "amountZat": item["amount_zat"], "address": item["address"],
                      "pool": item["pool"]}
@@ -240,7 +277,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
             )
 
     def test_expected_review_accepts_all_core_profiles_and_rejects_cross_case_data(self) -> None:
-        for profile in ("ordinary", "self", "maximum", "immediate"):
+        for profile in ("ordinary", "ordinary-four-change", "self", "maximum", "immediate"):
             with self.subTest(profile=profile):
                 handoff._validate_expected_review(
                     self.expected_review(profile), "mainnet", profile)
@@ -274,12 +311,59 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             handoff._validate_expected_review(changed, "mainnet", "ordinary")
 
+    def test_ordinary_four_change_rejects_shape_drift(self) -> None:
+        original = self.expected_review("ordinary-four-change")
+        handoff._validate_expected_review(original, "mainnet", "ordinary-four-change")
+
+        mutations = {
+            "count": lambda value: (
+                value["review"]["outputs"].pop(),
+                value["display"]["ownedOutputs"].pop(),
+            ),
+            "value": lambda value: (
+                value["review"]["outputs"][0].__setitem__("amount_zat", 24_991_249),
+                value["display"]["ownedOutputs"][0].__setitem__("amountZat", 24_991_249),
+            ),
+            "pool": lambda value: (
+                value["review"]["outputs"][0].__setitem__("pool", "orchard"),
+                value["display"]["ownedOutputs"][0].__setitem__("pool", "orchard"),
+            ),
+            "receiver": lambda value: value["review"]["outputs"][1].__setitem__(
+                "receiver_kind", "sapling"),
+            "role": lambda value: value["review"]["outputs"][0].__setitem__(
+                "role", "owned_external_payment"),
+            "fee": lambda value: (
+                value["review"].__setitem__("fee_zat", 25_001),
+                value["display"].__setitem__("feeZat", 25_001),
+            ),
+            "debit": lambda value: (
+                value["review"].__setitem__("external_debit_zat", 35_001),
+                value["display"].__setitem__("externalDebitZat", 35_001),
+            ),
+            "profile": lambda value: value.__setitem__("case", "ordinary"),
+        }
+        for label, mutate in mutations.items():
+            with self.subTest(label=label):
+                changed = copy.deepcopy(original)
+                mutate(changed)
+                with self.assertRaises(ValueError):
+                    handoff._validate_expected_review(
+                        changed, "mainnet", "ordinary-four-change")
+
+        promoted_dummy = copy.deepcopy(original)
+        promoted_dummy["review"]["required_signatures"].append(
+            {"pool": "ironwood", "action_index": 7})
+        with self.assertRaisesRegex(ValueError, "required signature set"):
+            handoff._validate_expected_review(
+                promoted_dummy, "mainnet", "ordinary-four-change")
+
     def test_each_core_profile_is_bound_from_launch_through_request_handoff(self) -> None:
         repository = Path(__file__).resolve().parents[3]
         request = (repository / "fixtures/native-vault/request.cbor").read_bytes()
         frames = json.loads(
             (repository / "fixtures/native-vault/request-frames.json").read_bytes())["frames"]
-        for index, profile in enumerate(("ordinary", "self", "maximum", "immediate")):
+        for index, profile in enumerate((
+                "ordinary", "ordinary-four-change", "self", "maximum", "immediate")):
             with self.subTest(profile=profile):
                 root = Path(self.temporary.name) / f"profile-{profile}"
                 namespace = f"{index + 7:x}" * 32

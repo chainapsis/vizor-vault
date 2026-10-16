@@ -110,12 +110,68 @@ final class AppFlowUITests: XCTestCase {
       let payments: [Output]
       let ownedOutputs: [Output]
     }
+    struct Review: Decodable {
+      struct Scope: Decodable { let kind: String }
+      struct Input: Decodable {
+        let pool: String
+        let actionIndex: Int
+        let valueZat: Int64
+        let authorization: String
+        enum CodingKeys: String, CodingKey {
+          case pool, authorization
+          case actionIndex = "action_index"
+          case valueZat = "value_zat"
+        }
+      }
+      struct Output: Decodable {
+        let role: String
+        let amountZat: Int64
+        let pool: String
+        let receiverKind: String?
+        let memoKind: String?
+        enum CodingKeys: String, CodingKey {
+          case role, pool
+          case amountZat = "amount_zat"
+          case receiverKind = "receiver_kind"
+          case memoKind = "memo_kind"
+        }
+      }
+      struct Signature: Decodable {
+        let pool: String
+        let actionIndex: Int
+        enum CodingKeys: String, CodingKey {
+          case pool
+          case actionIndex = "action_index"
+        }
+      }
+      let transactionVersion: Int?
+      let scope: Scope?
+      let inputs: [Input]?
+      let outputs: [Output]
+      let feeZat: Int64
+      let conventionalFeeZat: Int64?
+      let feeOverpayZat: Int64?
+      let externalPaymentZat: Int64
+      let externalDebitZat: Int64
+      let requiredSignatures: [Signature]?
+      enum CodingKeys: String, CodingKey {
+        case scope, inputs, outputs
+        case transactionVersion = "transaction_version"
+        case feeZat = "fee_zat"
+        case conventionalFeeZat = "conventional_fee_zat"
+        case feeOverpayZat = "fee_overpay_zat"
+        case externalPaymentZat = "external_payment_zat"
+        case externalDebitZat = "external_debit_zat"
+        case requiredSignatures = "required_signatures"
+      }
+    }
     let schema: String
     let caseName: String
     let network: String
+    let review: Review
     let display: Display
     enum CodingKeys: String, CodingKey {
-      case schema, network, display
+      case schema, network, review, display
       case caseName = "case"
     }
   }
@@ -652,7 +708,8 @@ final class AppFlowUITests: XCTestCase {
     guard decoded.schema == "seal.current-core-expected-review.v1",
           decoded.caseName == marker["profile"] as? String,
           decoded.network == handoff["network"] as? String, decoded.display.accountIndex == 0,
-          decoded.display.accountName == "Account 0"
+          decoded.display.accountName == "Account 0",
+          decoded.caseName != "ordinary-four-change" || isExactCurrentSharedFourChange(decoded)
     else { throw NSError(domain: "CurrentSharedPairingUIReview", code: 1) }
     return CurrentSharedUIOracle(expected: decoded,
       requestSha256: handoff["requestSha256"] as! String,
@@ -694,7 +751,7 @@ final class AppFlowUITests: XCTestCase {
     guard name.contains("testCurrentCorePairingSigningFlow"), let value else {
       throw NSError(domain: "CurrentSharedPairingProfile", code: 1)
     }
-    guard ["ordinary", "self", "maximum", "immediate"].contains(value) else {
+    guard ["ordinary", "ordinary-four-change", "self", "maximum", "immediate"].contains(value) else {
       throw NSError(domain: "CurrentSharedPairingProfile", code: 1)
     }
     return value
@@ -753,6 +810,9 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertEqual(expected.caseName, app.launchEnvironment["SEAL_CURRENT_SHARED_PROFILE"])
     XCTAssertEqual(display.accountIndex, 0)
     XCTAssertEqual(display.accountName, "Account 0")
+    if expected.caseName == "ordinary-four-change" {
+      XCTAssertTrue(isExactCurrentSharedFourChange(expected))
+    }
     if expected.caseName == "immediate" {
       XCTAssertEqual(display.intent, "immediate_migration")
       XCTAssertTrue(display.payments.isEmpty)
@@ -821,6 +881,39 @@ final class AppFlowUITests: XCTestCase {
     }
     revealCurrentSharedReview("Signing with")
     revealCurrentSharedReview("\(display.accountName) · Zcash \(expected.network)")
+  }
+
+  private func isExactCurrentSharedFourChange(_ expected: CurrentSharedExpectedReview) -> Bool {
+    let review = expected.review
+    guard review.transactionVersion == 6, review.scope?.kind == "single",
+          review.feeZat == 25_000, review.conventionalFeeZat == 25_000,
+          review.feeOverpayZat == 0, review.externalPaymentZat == 10_000,
+          review.externalDebitZat == 35_000,
+          let inputs = review.inputs, let signatures = review.requiredSignatures,
+          inputs.allSatisfy({
+            $0.pool == "ironwood" && $0.valueZat >= 0 &&
+              ["required", "preauthorized_dummy"].contains($0.authorization) &&
+              ($0.authorization != "preauthorized_dummy" || $0.valueZat == 0)
+          })
+    else { return false }
+    let required = inputs.filter { $0.authorization == "required" }
+    let positive = required.filter { $0.valueZat > 0 }
+    let requiredLocations = required.map { "\($0.pool):\($0.actionIndex)" }.sorted()
+    let signatureLocations = signatures.map { "\($0.pool):\($0.actionIndex)" }.sorted()
+    guard inputs.reduce(Int64(0), { $0 + $1.valueZat }) == 100_000_000,
+          positive.count == 1, positive[0].valueZat == 100_000_000,
+          requiredLocations == signatureLocations else { return false }
+
+    let payments = review.outputs.filter { $0.role == "external_payment" }
+    let changes = review.outputs.filter { $0.role == "owned_internal" }
+    return review.outputs.count == 5 && payments.count == 1 && changes.count == 4 &&
+      review.outputs.allSatisfy { ["external_payment", "owned_internal"].contains($0.role) } &&
+      payments[0].amountZat == 10_000 && payments[0].pool == "ironwood" &&
+      payments[0].receiverKind == "orchard" && payments[0].memoKind == "empty" &&
+      changes.allSatisfy {
+        $0.amountZat == 24_991_250 && $0.pool == "ironwood" && $0.memoKind == "empty"
+      } && review.outputs.reduce(Int64(0), { $0 + $1.amountZat }) == 99_975_000 &&
+      expected.display.payments.count == 1 && expected.display.ownedOutputs.count == 4
   }
 
   private func verifyCurrentSharedExactAddress(_ address: String, kind: String) {

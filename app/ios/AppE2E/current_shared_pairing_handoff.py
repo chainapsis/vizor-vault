@@ -15,7 +15,9 @@ from typing import Any
 HEX32 = re.compile(r"^[0-9a-f]{32}$")
 HEX40_OR_64 = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
-CURRENT_SHARED_PROFILES = {"ordinary", "self", "maximum", "immediate"}
+CURRENT_SHARED_PROFILES = {
+    "ordinary", "ordinary-four-change", "self", "maximum", "immediate",
+}
 
 
 def _digest(value: bytes) -> str:
@@ -418,7 +420,7 @@ def _validate_expected_review(value: dict[str, Any], network: str, profile: str)
                           if item["role"] != "owned_external_payment")
     fee = display["feeZat"]
     debit = display["externalDebitZat"]
-    if profile == "ordinary":
+    if profile in {"ordinary", "ordinary-four-change"}:
         valid = (display["intent"] == "payment" and non_owned_total > 0
                  and display["amountZat"] == payment_total
                  and display["externalPaymentZat"] == non_owned_total
@@ -446,3 +448,68 @@ def _validate_expected_review(value: dict[str, Any], network: str, profile: str)
                                             and item["value_zat"] > 0 for item in required))
     if not valid:
         raise ValueError("expected review does not match selected profile")
+    if profile == "ordinary-four-change":
+        _validate_ordinary_four_change(review, display)
+
+
+def _validate_ordinary_four_change(review: dict[str, Any], display: dict[str, Any]) -> None:
+    inputs = review.get("inputs")
+    outputs = review.get("outputs")
+    signatures = review.get("required_signatures")
+    if review.get("transaction_version") != 6 \
+            or review.get("scope") != {"kind": "single"} \
+            or review.get("fee_zat") != 25_000 \
+            or review.get("conventional_fee_zat") != 25_000 \
+            or review.get("fee_overpay_zat") != 0 \
+            or review.get("external_payment_zat") != 10_000 \
+            or review.get("external_debit_zat") != 35_000 \
+            or not isinstance(inputs, list) or not isinstance(outputs, list) \
+            or not isinstance(signatures, list):
+        raise ValueError("ordinary four-change review has another transaction shape")
+
+    input_locations: list[tuple[str, int]] = []
+    input_sum = 0
+    positive_required = 0
+    for item in inputs:
+        if not isinstance(item, dict) or item.get("pool") != "ironwood" \
+                or type(item.get("action_index")) is not int \
+                or type(item.get("value_zat")) is not int or item["value_zat"] < 0 \
+                or item.get("authorization") not in {"required", "preauthorized_dummy"}:
+            raise ValueError("ordinary four-change review has an invalid input")
+        input_sum += item["value_zat"]
+        if item["authorization"] == "required":
+            input_locations.append((item["pool"], item["action_index"]))
+            if item["value_zat"] > 0:
+                positive_required += 1
+                if item["value_zat"] != 100_000_000:
+                    raise ValueError("ordinary four-change review changed its positive input")
+        elif item["value_zat"] != 0:
+            raise ValueError("ordinary four-change review promoted a dummy input")
+
+    signature_locations: list[tuple[str, int]] = []
+    for item in signatures:
+        if not isinstance(item, dict) or set(item) != {"pool", "action_index"} \
+                or item.get("pool") != "ironwood" \
+                or type(item.get("action_index")) is not int:
+            raise ValueError("ordinary four-change review has an invalid signature location")
+        signature_locations.append((item["pool"], item["action_index"]))
+    if input_sum != 100_000_000 or positive_required != 1 \
+            or sorted(input_locations) != sorted(signature_locations):
+        raise ValueError("ordinary four-change review changed its required signature set")
+
+    payments = [item for item in outputs if item.get("role") == "external_payment"]
+    changes = [item for item in outputs if item.get("role") == "owned_internal"]
+    if len(outputs) != 5 or len(payments) != 1 or len(changes) != 4 \
+            or any(item.get("role") not in {"external_payment", "owned_internal"}
+                   for item in outputs) \
+            or payments[0].get("amount_zat") != 10_000 \
+            or payments[0].get("pool") != "ironwood" \
+            or payments[0].get("receiver_kind") != "orchard" \
+            or payments[0].get("memo_kind") != "empty" \
+            or any(item.get("amount_zat") != 24_991_250
+                   or item.get("pool") != "ironwood"
+                   or item.get("memo_kind") != "empty" for item in changes) \
+            or sum(item["amount_zat"] for item in outputs) != 99_975_000 \
+            or len(display.get("payments", [])) != 1 \
+            or len(display.get("ownedOutputs", [])) != 4:
+        raise ValueError("ordinary four-change review changed its output roles")
