@@ -1,5 +1,6 @@
 package com.chainapsis.seal
 
+import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path
@@ -82,6 +83,35 @@ internal class SyntheticVaultExpectations(
 
 internal fun syntheticReceiveAddress() = "utest1fvzgk52v3fykp5lxcm6vcwxwwy0saa2wmfx98y32jxh2rsflug44ehs99n25fupfh5h823w69epmzq52qjrg7g2yk4agf9dnxg3tnue6".encodeToByteArray()
 
+private fun canonicalSharedSpendResponse(kind: Int): ByteArray {
+    require(kind == 3 || kind == 11)
+    val fixedFields = if (kind == 3) 4 else 5
+    return ByteArrayOutputStream().apply {
+        write(if (kind == 3) 0x87 else 0x88)
+        write(1)
+        write(kind)
+        repeat(fixedFields) { field ->
+            write(0x58)
+            write(0x20)
+            repeat(32) { write(field + 1) }
+        }
+        write(0x98)
+        write(64)
+        repeat(64) { index ->
+            val actionIndex = index % 32
+            write(0x83)
+            write(if (index < 32) 3 else 4)
+            if (actionIndex < 24) write(actionIndex) else {
+                write(0x18)
+                write(actionIndex)
+            }
+            write(0x58)
+            write(0x40)
+            repeat(64) { write(index + 1) }
+        }
+    }.toByteArray()
+}
+
 internal class SyntheticVaultNative : VaultNativeAccess {
     var phraseReveals = 0
     var phrasePacketOverride: ByteArray? = null
@@ -119,6 +149,9 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     val addressReferences = mutableListOf<ByteArray>()
     var signResponseOverride: ByteArray? = null
     val signPackets = mutableListOf<ByteArray>()
+    var spendResponseOverride: ByteArray? = null
+    var spendSigningStatus = 0
+    val spendSignPackets = mutableListOf<ByteArray>()
     var scans = 0
     var multipleRecipientScans = 0
     var independentBatchScans = 0
@@ -210,7 +243,10 @@ internal class SyntheticVaultNative : VaultNativeAccess {
         val bytes = ByteArray(payload.remaining()).also(payload::get)
         assert(bytes.contentEquals(expected))
         spendBuffers.add(payload)
-        return packet(byteArrayOf(0xa1.toByte(), 0x03))
+        return packet(
+            spendResponseOverride ?: byteArrayOf(0xa1.toByte(), 0x03),
+            spendSigningStatus,
+        ).also(spendSignPackets::add)
     }
     private fun packet(bytes: ByteArray, code: Int = 0) =
         ByteBuffer.allocate(4 + bytes.size).putInt(code).put(bytes).array()
@@ -580,6 +616,68 @@ class VaultStoreTest {
         assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
         assertTrue(handle.all { it == 7.toByte() })
         assertTrue(lease.all { it == 8.toByte() })
+    }
+
+    @Test fun sharedSpendSigningAcceptsBoundedLargeResponsesAndKeepsLegacyLimit() {
+        val responses = listOf(
+            canonicalSharedSpendResponse(3),
+            canonicalSharedSpendResponse(11),
+            ByteArray(64 * 1024) { ((it % 251) + 1).toByte() },
+        )
+        assertTrue(responses[0].size > 1536)
+        assertTrue(responses[1].size > 1536)
+        for (response in responses) {
+            val f = fixture()
+            f.create()
+            f.native.spendResponseOverride = response
+            val lease = ByteArray(32) { 8 }
+            f.store.prepareSharedSpendSigning(lease).use { read ->
+                val result = read.finish(read.cipher, f.lifetime, f.ticket)
+                assertArrayEquals(response, result)
+                result.fill(0)
+            }
+            assertTrue(f.native.spendSignPackets.single().all { it == 0.toByte() })
+            assertTrue(f.native.spendBuffers.single().let { buffer ->
+                val bytes = ByteArray(buffer.capacity())
+                buffer.duplicate().apply { clear() }.get(bytes)
+                bytes.all { it == 0.toByte() }
+            })
+            assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
+            assertTrue(lease.all { it == 8.toByte() })
+        }
+
+        val legacy = fixture()
+        legacy.create()
+        legacy.native.signResponseOverride = ByteArray(1537) { 7 }
+        legacy.store.prepareSigning(ByteArray(32) { 9 }).use { read ->
+            fails(VaultFailureCode.NATIVE) {
+                read.finish(read.cipher, legacy.lifetime, legacy.ticket)
+            }
+        }
+        assertTrue(legacy.native.signPackets.single().all { it == 0.toByte() })
+    }
+
+    @Test fun sharedSpendSigningRejectsExcessAndNativeErrorsAndWipesOwnedBuffers() {
+        for ((size, status) in listOf((64 * 1024 + 1) to 0, 2048 to 1)) {
+            val f = fixture()
+            f.create()
+            f.native.spendResponseOverride = ByteArray(size) { 5 }
+            f.native.spendSigningStatus = status
+            val lease = ByteArray(32) { 8 }
+            f.store.prepareSharedSpendSigning(lease).use { read ->
+                fails(VaultFailureCode.NATIVE) {
+                    read.finish(read.cipher, f.lifetime, f.ticket)
+                }
+            }
+            assertTrue(f.native.spendSignPackets.single().all { it == 0.toByte() })
+            assertTrue(f.native.spendBuffers.single().let { buffer ->
+                val bytes = ByteArray(buffer.capacity())
+                buffer.duplicate().apply { clear() }.get(bytes)
+                bytes.all { it == 0.toByte() }
+            })
+            assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
+            assertTrue(lease.all { it == 8.toByte() })
+        }
     }
 
     @Test fun existingRecordOrOrphanKeyBlocksCreationWithoutDeletingAnything() {

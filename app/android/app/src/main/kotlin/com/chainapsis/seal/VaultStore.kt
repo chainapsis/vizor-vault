@@ -23,6 +23,8 @@ import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 
+private const val MAX_SHARED_SPEND_RESPONSE_BYTES = 64 * 1024
+
 internal class VaultWrappingKey(val key: SecretKey, val observation: VaultKeyObservation)
 
 internal fun inspectNewVaultKey(
@@ -586,7 +588,10 @@ internal class AndroidVaultStore(
                             nativePayload(native.spendReview(lease!!, it), maximumSize = 128 * 1024 + 224)
                         }
                         ReadPurpose.SHARED_SPEND_SIGN -> directSpendPayload(payload) {
-                            nativePayload(native.spendFinish(lease!!, it), maximumSize = 1536)
+                            nativePayload(
+                                native.spendFinish(lease!!, it),
+                                maximumSize = MAX_SHARED_SPEND_RESPONSE_BYTES,
+                            )
                         }
                         ReadPurpose.ADDRESS_VERIFY -> {
                             val packet = native.verifyAddress(addressHandle!!, payload, address!!)
