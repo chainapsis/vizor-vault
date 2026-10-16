@@ -52,6 +52,9 @@ if [[ "$task_action" == clippy ]]; then
   exit 0
 fi
 cargo build --locked --release -p seal-mobile "${task_features[@]}" --target "$task_target" --target-dir "$task_root/target"
+python3 "$task_root/scripts/check-rng-backend.py" \
+  --library "$lane=$task_root/target/$task_target/release/$task_library" \
+  --output "$task_root/artifacts/rng-backend-$task_target.json"
 mkdir -p "$task_output"
 cp "$task_root/target/$task_target/release/$task_library" "$task_output/$task_library"
 echo "Built $task_network native session library for $task_target."
