@@ -645,9 +645,11 @@ final class AppFlowUITests: XCTestCase {
     reveal("Signing with")
     reveal("Account 0 · Zcash \(expected.network)")
     reveal("Expires at block")
-    XCTAssertTrue(exactElement("Expires at block").isHittable)
+    XCTAssertTrue(app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label == %@", "Expires at block")).firstMatch.isHittable)
     reveal(String(review.expiryHeight))
-    XCTAssertTrue(exactElement(String(review.expiryHeight)).isHittable)
+    XCTAssertTrue(app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label == %@", String(review.expiryHeight))).firstMatch.isHittable)
     recordDesignScreen("native-producer-\(expected.profile)-review.png")
   }
 
