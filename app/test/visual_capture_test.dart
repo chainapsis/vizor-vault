@@ -473,8 +473,8 @@ void main() {
     'locked-home': ['Scan request'],
     'account-reveal': ['Done'],
     'receive-verified': ['Hide and return home'],
-    'security': ['View recovery words'],
-    'settings': <String>[],
+    'security': ['View latest device observation'],
+    'settings': ['View recovery words'],
     'storage-fault': ['Review recovery steps'],
     'removal': ['Keep wallet'],
   };
