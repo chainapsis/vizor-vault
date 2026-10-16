@@ -541,7 +541,7 @@ class RecoveryInstrumentation : Instrumentation() {
         enterAndConfirm(activity)
         click(activity, "Protect vault")
         allow(activity)
-        awaitSharedSpendHome()
+        awaitSharedSpendHome(expectedHeading = "Connect your wallet app")
         E2EVaultKeys.protectedReads.set(0)
         mainNow { activity.testAuth.resetEvidence() }
 
@@ -2473,8 +2473,8 @@ class RecoveryInstrumentation : Instrumentation() {
         return diagnostic
     }
 
-    private fun awaitSharedSpendHome() {
-        awaitFlutter("Sign a request")
+    private fun awaitSharedSpendHome(expectedHeading: String = "Sign a request") {
+        awaitFlutter(expectedHeading)
         awaitFlutterActions("Scan request", "Connect a wallet app")
         await {
             val activity = currentActivity ?: error("Missing owned app activity")
