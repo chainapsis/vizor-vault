@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../data/account_display_name.dart';
-import '../data/review_memo.dart';
 import '../data/spend_review.dart';
 import 'app_theme.dart';
 import 'design_tokens.dart';

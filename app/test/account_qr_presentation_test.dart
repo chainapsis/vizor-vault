@@ -121,6 +121,12 @@ void main() {
       rig.account.onReveal = () => reveal.future;
       rig.presentation.onBegin = (_) => begin.future;
       await tester.pumpWidget(_host(rig));
+      expect(
+        find.text(
+          'Your wallet app can also find this account’s public addresses, follow payments and refunds to them, and link those addresses to this account.',
+        ),
+        findsOneWidget,
+      );
       expect(rig.app.accountDisplayId, isNull);
       expect(rig.presentation.begins, isEmpty);
       await tester.tap(find.byType(CheckboxListTile));
@@ -147,6 +153,9 @@ void main() {
       await _pump(tester);
       expect(find.byType(QrFramePlayer), findsOneWidget);
       expect(find.text('Hide account QR'), findsOneWidget);
+      expect(find.text('Account details'), findsNothing);
+      expect(find.text('Account binding'), findsNothing);
+      expect(find.text('Seed fingerprint'), findsNothing);
       final display = rig.app.accountDisplay!;
       await tester.tap(find.text('Hide account QR'));
       expect(rig.app.accountDisplayId, isNull);

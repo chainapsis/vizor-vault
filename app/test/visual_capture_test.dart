@@ -69,6 +69,8 @@ Future<_ProductRig> _productRig(String scenario) async {
     await app.runCapabilityProbe();
   }
   switch (scenario) {
+    case 'account-consent':
+      app.openAccountReveal();
     case 'account-reveal':
       app.openAccountReveal();
       app.acknowledgeAccount(true);
@@ -119,6 +121,9 @@ Widget _captureShell(
 );
 
 Finder _text(String value) => find.text(value, skipOffstage: false);
+
+const _accountPublicAddressDisclosure =
+    'Your wallet app can also find this account’s public addresses, follow payments and refunds to them, and link those addresses to this account.';
 
 Future<void> _renderStableFrame(WidgetTester tester) async {
   await tester.pump();
@@ -471,6 +476,7 @@ void main() {
     'create': ['Create wallet'],
     'restore': ['Use a recovery phrase instead'],
     'locked-home': ['Scan request'],
+    'account-consent': ['Reveal account QR'],
     'account-reveal': ['Hide account QR'],
     'receive-verified': ['Hide and return home'],
     'security': ['View recovery words'],
@@ -498,6 +504,13 @@ void main() {
           await _makeVisible(tester, entry.value.first);
         } else if (entry.key == 'settings' && viewport.textScale == 2) {
           await _makeVisible(tester, 'Privacy');
+        }
+        if (entry.key == 'account-consent') {
+          await _makeVisible(tester, _accountPublicAddressDisclosure);
+          expect(
+            _text(_accountPublicAddressDisclosure).hitTestable(),
+            findsOneWidget,
+          );
         }
         if (viewport.textScale == 2) {
           _expectActionPlacement(tester, entry.value);
@@ -534,6 +547,8 @@ void main() {
                 ? '../fixtures/native-vault/receive-addresses.json'
                 : 'public synthetic custody inventory',
             'primaryControlPlacement': controlPlacements,
+            if (entry.key == 'account-consent')
+              'materialDisclosure': _accountPublicAddressDisclosure,
           },
         );
         _disposeProductRig(rig);

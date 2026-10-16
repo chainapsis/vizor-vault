@@ -64,6 +64,11 @@ class AccountScreen extends StatelessWidget {
                       title: 'The wallet app that scans this code can see this account’s activity, amounts and memos. It cannot spend funds. Anyone who copies this viewing key keeps the same access.',
                       titleStyle: Theme.of(context).textTheme.bodyMedium,
                     ),
+                    const SizedBox(height: 12),
+                    const _AccountAside(
+                      icon: Icons.account_tree_outlined,
+                      text: 'Your wallet app can also find this account’s public addresses, follow payments and refunds to them, and link those addresses to this account.',
+                    ),
                     SizedBox(height: compactConsent ? 16 : 28),
                     const _AccountFacts(
                       rows: [
@@ -136,23 +141,6 @@ class AccountScreen extends StatelessWidget {
                     const _AccountAside(
                       icon: Icons.info_outline,
                       text: 'This signer cannot determine the wallet birthday. Choose it in your wallet app before it scans history.',
-                    ),
-                    const SizedBox(height: 12),
-                    ExpansionTile(
-                      tilePadding: EdgeInsets.zero,
-                      title: const Text('Account details'),
-                      children: [
-                        _Detail(
-                          label: 'Account binding',
-                          value: display.accountCommitment,
-                        ),
-                        const SizedBox(height: 16),
-                        _Detail(
-                          label: 'Seed fingerprint',
-                          value: display.seedFingerprint,
-                        ),
-                        const SizedBox(height: 16),
-                      ],
                     ),
                     const SizedBox(height: 24),
                     Text(
@@ -257,30 +245,6 @@ class _AccountFacts extends StatelessWidget {
         ),
         if (index != rows.length - 1) const Divider(height: 1),
       ],
-    ],
-  );
-}
-
-class _Detail extends StatelessWidget {
-  const _Detail({required this.label, required this.value});
-  final String label;
-  final String value;
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(
-        label,
-        style: Theme.of(context).textTheme.bodySmall
-            ?.copyWith(color: context.secondaryText),
-      ),
-      const SizedBox(height: 6),
-      Text(
-        value,
-        textDirection: TextDirection.ltr,
-        style: Theme.of(context).textTheme.bodyMedium
-            ?.copyWith(fontFamily: 'Geist Mono'),
-      ),
     ],
   );
 }
