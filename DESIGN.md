@@ -120,7 +120,7 @@ Use the historical asymmetric three-patch paper reveal as a visual reference onl
 
 ## Screen and validation scope
 
-Apply this system to Welcome; storage/preparation/protection; create and restore handoffs; locked Home and OS unlock context; account sharing; request/address scans; ordinary, multiple-recipient and independent-batch reviews; signing/auth/response/result states; settings/security; phrase/recovery/removal and cleanup-blocked states. Linked TEX remains a separate unfinished profile and must not be enabled by the redesign.
+Apply this system to Welcome; storage/preparation/protection; create and restore handoffs; locked Home and OS unlock context; account sharing; request/address scans; ordinary, multiple-recipient and independent-batch reviews; signing/auth/response/result states; settings/security; phrase/recovery/removal and cleanup-blocked states. The separately authorized Testnet linked-TEX route uses the same Scan request and bound approval flow; visual adoption never admits Mainnet TEX or another unsupported profile.
 
 Capture real production widgets in light/dark,320×568 and390×844, larger text, focused/keyboard states, reduced motion and interruption/reversal. Preserve deliberate bound approval, immutable review, native-enforced lifetime, native privacy and exact hidden ACK/drain. Finish with source-bound simulator screenshots and representative FrameTiming observations. A static image, host test or build is not a smooth-device, physical-camera, hardware-custody or complete-MVP claim.
 
@@ -137,6 +137,8 @@ Capture real production widgets in light/dark,320×568 and390×844, larger text,
 **Pool roles.** Address kind and selected on-chain output pool are separate native facts. Show each destination's actual pool beside its complete address; never infer it from an address prefix. Disclose all owned internal outputs, zero through N, and retain input/output pool totals and verified movement in reachable details. Describe internal-only effects neutrally rather than inventing a payment or migration intent from counts. A missing change output has no fabricated address.
 
 **Batch review.** Keep independent convenience batches and linked TEX behind Core. Every supported operation retains its exact native scope and constituent disclosures. A dependent migration stage is not an independent batch. The shared review specification defines common row order and Amount consistently; native external debit appears once in Vault-only facts. Never combine distinct transaction inputs into a fictional batch input or equate a signature response with broadcast, mining or whole-migration completion.
+
+**Linked TEX review.** Lead with the exact recipient amount and full chunked TEX address, followed by the public-payment disclosure. Explain the two dependent transactions in order: funding creates a temporary output and payment spends that same output. Show each transaction fee once in its own step and the fee-inclusive account debit once in Vault-only facts. Use the current local account name for change, debit and signing context. Retain the common X and Slide to sign dock, fresh protected signing access and Step 2 response handoff; no profile picker or separate authentication page is added.
 
 **Approval actions.** Give each screen one filled primary action. Use quiet buttons or rows for secondary navigation, discard, and supporting detail. Approval applies to the immutable review already shown; the following OS authentication surface controls key access and does not approve transaction content.
 

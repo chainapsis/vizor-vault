@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/shared_spend_service.dart';
 
+import 'linked_tex_fixtures.dart';
+
 const sharedSpendFixtureHandle =
     'efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef';
 const sharedSpendFixtureDisplayId =
@@ -31,7 +33,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
   final starts = <String>[];
   final scanAcknowledgements = <String>[];
   final approvals = <String>[];
-  final approvalBindings = <SharedSpendBinding>[];
+  final approvalBindings = <SharedRequestBinding>[];
   final frameRequests = <({String id, String displayId, int index})>[];
   final cancellations = <String>[];
   final acknowledgements = <({String id, String? displayId})>[];
@@ -39,7 +41,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
 
   Future<SharedSpendScanSession> Function(String id)? onStart;
   Future<void> Function(String id)? onScanAcknowledge;
-  Future<SharedSpendResponse> Function(String id, SharedSpendBinding binding)?
+  Future<SharedSpendResponse> Function(String id, SharedRequestBinding binding)?
   onFinish;
   Future<SharedSpendResponseFrame> Function(
     String id,
@@ -81,7 +83,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
   @override
   Future<SharedSpendResponse> finish(
     String id,
-    SharedSpendBinding binding,
+    SharedRequestBinding binding,
   ) async {
     approvals.add(id);
     approvalBindings.add(binding);
@@ -127,8 +129,10 @@ final class RecordingSharedSpendService implements SharedSpendService {
   Future<SharedSpendScanSession> session(String id) => _platform.start(id);
 
   /// Decodes a successful fixture without recording a controller call.
-  Future<SharedSpendResponse> response(String id, SharedSpendBinding binding) =>
-      _platform.finish(id, binding);
+  Future<SharedSpendResponse> response(
+    String id,
+    SharedRequestBinding binding,
+  ) => _platform.finish(id, binding);
 
   void emitProgress(
     String id, {
@@ -152,6 +156,9 @@ final class RecordingSharedSpendService implements SharedSpendService {
     'review': _review,
     'remainingMs': remainingMs,
   });
+
+  void emitLinkedTexReview(String id, {int remainingMs = 120000}) =>
+      _emit(id, 'review', linkedTexReviewResult(remainingMs: remainingMs));
 
   void emitRevoked(String id) => _emit(id, 'revoked', <String, dynamic>{});
 

@@ -99,7 +99,7 @@ final class SharedRequestController extends ChangeNotifier {
   Timer? _expiryTimer;
   Timer? _countdownTimer;
   Completer<void>? _resume;
-  SharedSpendReviewReady? _review;
+  SharedReviewReady? _review;
   SharedSpendResponse? _response;
   SharedResponseFrameSource? _responseSource;
   Duration? _deadline;
@@ -150,7 +150,7 @@ final class SharedRequestController extends ChangeNotifier {
       phase == RequestPhase.authenticating && _operation?.session != null;
   String? get scanHandle =>
       phase == RequestPhase.scanning ? _operation?.session?.handle : null;
-  SharedSpendReviewReady? get review => _review;
+  SharedReviewReady? get review => _review;
   SharedSpendResponse? get response => _response;
   SharedResponseFrameSource? get responseSource => _responseSource;
 
@@ -266,8 +266,7 @@ final class SharedRequestController extends ChangeNotifier {
     if (!_active) {
       // Only an OS authentication handoff may be temporarily inactive. Native
       // remains authoritative; the typed result is applied after resume.
-      if (phase == RequestPhase.authenticating &&
-          event is SharedSpendReviewReady) {
+      if (phase == RequestPhase.authenticating && event is SharedReviewReady) {
         unawaited(_applyReviewAfterResume(current, event));
         return;
       }
@@ -280,7 +279,7 @@ final class SharedRequestController extends ChangeNotifier {
         _acceptProgress(current, event);
       case SharedSpendScanReady():
         unawaited(_acceptScanReady(current, event));
-      case SharedSpendReviewReady():
+      case SharedReviewReady():
         _acceptReview(current, event);
       case SharedSpendRevoked():
       case SharedSpendError():
@@ -326,8 +325,8 @@ final class SharedRequestController extends ChangeNotifier {
       return;
     }
     phase = RequestPhase.authenticating;
-    // Native scanReady is a transition from scan phase 1 to the hidden-review
-    // handoff phase 3, so its remaining time is a fresh native grant.
+    // Native reports the authoritative remaining budget for the active
+    // profile. Linked flows return the remainder of their original lifetime.
     _setPhaseBudget(event.remainingMs);
     _notify();
     try {
@@ -359,7 +358,7 @@ final class SharedRequestController extends ChangeNotifier {
 
   Future<void> _applyReviewAfterResume(
     _SharedRequestOperation current,
-    SharedSpendReviewReady event,
+    SharedReviewReady event,
   ) async {
     while (!_disposed &&
         identical(_operation, current) &&
@@ -375,17 +374,14 @@ final class SharedRequestController extends ChangeNotifier {
     _acceptReview(current, event);
   }
 
-  void _acceptReview(
-    _SharedRequestOperation current,
-    SharedSpendReviewReady event,
-  ) {
+  void _acceptReview(_SharedRequestOperation current, SharedReviewReady event) {
     if (phase != RequestPhase.authenticating ||
         !current.scanHiddenAcknowledgementStarted ||
         current.session?.handle != event.binding.handle ||
-        event.review.review.network != _expectedNetwork) {
+        event.network != _expectedNetwork) {
       unawaited(
         close(
-          message: event.review.review.network != _expectedNetwork
+          message: event.network != _expectedNetwork
               ? wrongNetworkMessage
               : 'The request could not be verified. Scan it again.',
         ),
@@ -412,8 +408,9 @@ final class SharedRequestController extends ChangeNotifier {
 
     phase = RequestPhase.authorizing;
     message = null;
-    // The old review grant cannot be extrapolated into authorization. Native
-    // bounds finish and supplies a fresh response grant on success.
+    // Native bounds authorization and returns the exact remaining response
+    // budget. Do not extrapolate the visible review countdown across the OS
+    // authentication handoff.
     _clearBudget();
     _notify();
 

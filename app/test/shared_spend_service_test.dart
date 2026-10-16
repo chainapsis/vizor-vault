@@ -8,6 +8,8 @@ import 'package:seal/data/custody_fault.dart';
 import 'package:seal/data/native_service.dart';
 import 'package:seal/data/shared_spend_service.dart';
 
+import 'support/linked_tex_fixtures.dart';
+
 final _review = jsonDecode(
   File('test/fixtures/spend_v2_review.json').readAsStringSync(),
 ) as Map<String, dynamic>;
@@ -362,6 +364,67 @@ void main() {
       ),
       _failure('invalid_shared_spend_event'),
     );
+  });
+
+  test('decodes a disjoint linked TEX review and sends only its four binding fields', () async {
+    final event = SharedSpendEvent.fromNative(
+      _event('review', linkedTexReviewResult(handle: _handle)),
+    );
+    expect(event, isA<SharedLinkedTexReviewReady>());
+    final ready = event as SharedLinkedTexReviewReady;
+    expect(ready.binding.handle, _handle);
+    expect(ready.binding.toChannelValue(), {
+      'profile': 'linked_tex_v1',
+      'handle': _handle,
+      'linkedDigest': ready.binding.linkedDigest,
+      'reviewHash': ready.binding.reviewHash,
+    });
+    expect(ready.review.recipientValueZat, 75000);
+    expect(ready.review.recipientTexAddress, startsWith('textest1'));
+    final exported = ready.binding.toChannelValue();
+    exported['handle'] = _other;
+    expect(ready.binding.handle, _handle);
+    expect(ready.binding.toChannelValue()['handle'], _handle);
+
+    MethodCall? finish;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      finish = call;
+      return {
+        'version': 1,
+        'id': _id,
+        'phase': 'response',
+        'displayId': _display,
+        'frameCount': 1,
+        'remainingMs': 120000,
+      };
+    });
+    await PlatformSharedSpendService().finish(_id, ready.binding);
+    expect(finish?.method, 'finishSharedSpend');
+    expect(finish?.arguments, {
+      'version': 1,
+      'id': _id,
+      'binding': ready.binding.toChannelValue(),
+    });
+  });
+
+  test('rejects linked TEX profile crossover and partial bindings', () {
+    for (final mutate in <void Function(Map<String, dynamic>)>[
+      (result) => result.remove('profile'),
+      (result) => result['profile'] = 'ordinary_v2',
+      (result) => (result['binding'] as Map)['profile'] = 'ordinary_v2',
+      (result) => (result['binding'] as Map).remove('linkedDigest'),
+      (result) => (result['binding'] as Map)['requestDigest'] = 'a' * 64,
+      (result) => (result['binding'] as Map)['linkedDigest'] = 'A' * 64,
+      (result) => result['review'] = _review,
+      (result) => result['remainingMs'] = 300001,
+    ]) {
+      final result = linkedTexReviewResult(handle: _handle);
+      mutate(result);
+      expect(
+        () => SharedSpendEvent.fromNative(_event('review', result)),
+        _failure('invalid_shared_spend_event'),
+      );
+    }
   });
 
   test('rejects unknown event shapes and exposes only stable error codes', () {

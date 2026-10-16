@@ -9,6 +9,7 @@ import 'action_dock.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'lazy_qr_frame_player.dart';
+import 'linked_tex_review_body.dart';
 import 'qr_camera.dart';
 import 'qr_presentation_surface.dart';
 import 'request_controller.dart' show RequestPhase;
@@ -50,7 +51,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
     super.dispose();
   }
 
-  void _approve(String operationId, SharedSpendReviewReady frozen) {
+  void _approve(String operationId, SharedReviewReady frozen) {
     final controller = widget.controller;
     if (controller.operationId == operationId &&
         identical(controller.review, frozen) &&
@@ -115,18 +116,21 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
         return const Scaffold(body: Center(child: Text('Request hidden')));
       }
       final frozen = controller.review;
-      final review = frozen?.review.review;
+      final ordinaryReady = frozen is SharedSpendReviewReady ? frozen : null;
+      final linkedReady = frozen is SharedLinkedTexReviewReady ? frozen : null;
+      final review = ordinaryReady?.review.review;
+      final linkedReview = linkedReady?.review;
       final response = controller.response;
       final source = controller.responseSource;
       final id = controller.operationId;
       final handle = controller.scanHandle;
       final showingResponse =
-          review != null && response != null && source != null;
-      final showingReview = review != null && response == null;
+          frozen != null && response != null && source != null;
+      final showingReview = frozen != null && response == null;
       final migrationOutput = review?.orchardToIronwoodOutput;
       final authorizing = controller.phase == RequestPhase.authorizing;
       final contentIdentity = showingReview
-          ? 'review:${frozen!.binding.reviewHash}'
+          ? 'review:${frozen.binding.reviewHash}'
           : '${controller.phase.name}:${response?.displayId ?? handle ?? ''}';
       if (contentIdentity != _contentIdentity) {
         _contentIdentity = contentIdentity;
@@ -142,7 +146,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
             showingResponse
                 ? 'Show to Vizor'
                 : showingReview
-                ? (migrationOutput == null ? 'Review send' : 'Review migration')
+                ? linkedReview != null
+                      ? 'Review TEX payment'
+                      : (migrationOutput == null
+                            ? 'Review send'
+                            : 'Review migration')
                 : 'Scan request',
           ),
           trailing: showingReview || showingResponse
@@ -224,11 +232,15 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                 HazeFactRow(
                                   label: 'Amount',
                                   value:
-                                      '${formatReviewZecAmount(migrationOutput?.amountZat ?? review.externalPaymentZat)} ZEC',
+                                      '${formatReviewZecAmount(linkedReview?.recipientValueZat ?? migrationOutput?.amountZat ?? review!.externalPaymentZat)} ZEC',
                                 ),
                                 HazeFactRow(
                                   label: 'To',
-                                  value: review.payments.length == 1
+                                  value: linkedReview != null
+                                      ? compactReviewAddress(
+                                          linkedReview.recipientTexAddress,
+                                        )
+                                      : review!.payments.length == 1
                                       ? compactReviewAddress(
                                           review.payments.single.address,
                                         )
@@ -242,15 +254,23 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                           ExpansionTile(
                             tilePadding: EdgeInsets.zero,
                             title: Text(
-                              migrationOutput == null
+                              linkedReview != null
+                                  ? 'Signed TEX payment details'
+                                  : migrationOutput == null
                                   ? 'Signed payment details'
                                   : 'Signed migration details',
                             ),
                             children: [
-                              SpendReviewBody(
-                                review: review,
-                                accountName: widget.accountName,
-                              ),
+                              if (linkedReview != null)
+                                LinkedTexReviewBody(
+                                  review: linkedReview,
+                                  accountName: widget.accountName,
+                                )
+                              else
+                                SpendReviewBody(
+                                  review: review!,
+                                  accountName: widget.accountName,
+                                ),
                             ],
                           ),
                           const Text(
@@ -266,10 +286,15 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                           ],
                           KeyedSubtree(
                             key: const ValueKey('shared-bound-review'),
-                            child: SpendReviewBody(
-                              review: review,
-                              accountName: widget.accountName,
-                            ),
+                            child: linkedReview != null
+                                ? LinkedTexReviewBody(
+                                    review: linkedReview,
+                                    accountName: widget.accountName,
+                                  )
+                                : SpendReviewBody(
+                                    review: review!,
+                                    accountName: widget.accountName,
+                                  ),
                           ),
                           if (authorizing) ...[
                             const SizedBox(height: 16),
@@ -277,7 +302,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                             const SizedBox(height: 12),
                             Text(
                               migrationOutput == null
-                                  ? 'Follow the system prompt to sign this payment.'
+                                  ? linkedReview == null
+                                        ? 'Follow the system prompt to sign this payment.'
+                                        : 'Follow the system prompt to sign both linked transactions.'
                                   : 'Follow the system prompt to sign this migration transaction.',
                             ),
                           ],
@@ -343,7 +370,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                   child: const Text('Done'),
                 ),
               )
-            : showingReview && frozen != null && id != null
+            : showingReview && id != null
             ? ReviewApprovalDock(
                 binding:
                     '$id:${frozen.binding.toChannelValue().values.join(':')}',

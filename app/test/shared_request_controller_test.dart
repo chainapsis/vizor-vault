@@ -14,6 +14,7 @@ import 'package:seal/ui/request_controller.dart';
 import 'package:seal/ui/shared_request_controller.dart';
 
 import 'support/shared_spend_fixture_service.dart';
+import 'support/linked_tex_fixtures.dart';
 
 const _channel = MethodChannel('com.chainapsis.seal/native');
 const _codec = StandardMethodCodec();
@@ -191,6 +192,17 @@ final class _Rig {
     await flush();
   }
 
+  Future<void> linkedTexReviewReady({int remainingMs = 120000}) async {
+    await emit(
+      _event(
+        id!,
+        'review',
+        linkedTexReviewResult(handle: _handle, remainingMs: remainingMs),
+      ),
+    );
+    await flush();
+  }
+
   Future<void> flush() async {
     await Future<void>.delayed(Duration.zero);
     await Future<void>.delayed(Duration.zero);
@@ -298,10 +310,7 @@ void main() {
       expect(value.controller.phase, RequestPhase.reviewing);
       expect(value.controller.canApprove, isTrue);
       expect(value.controller.review?.binding.handle, _handle);
-      expect(
-        value.controller.review?.review.review.network,
-        SpendNetwork.testnet,
-      );
+      expect(value.controller.review?.network, SpendNetwork.testnet);
     },
   );
 
@@ -336,6 +345,158 @@ void main() {
       await value.controller.close();
       expect(source?.isClosed, isTrue);
       expect(value.controller.responseSource, isNull);
+    },
+  );
+
+  test(
+    'linked TEX follows scan, hidden review, approval and response cleanup',
+    () async {
+      final value = rig();
+
+      await value.controller.start();
+      await value.scanReady(remainingMs: 120000);
+      await value.linkedTexReviewReady();
+
+      expect(value.controller.phase, RequestPhase.reviewing);
+      expect(value.controller.review, isA<SharedLinkedTexReviewReady>());
+      final ready = value.controller.review! as SharedLinkedTexReviewReady;
+      expect(ready.binding.toChannelValue().keys, {
+        'profile',
+        'handle',
+        'linkedDigest',
+        'reviewHash',
+      });
+      expect(ready.review.recipientValueZat, 75000);
+
+      await value.controller.approve();
+      expect(value.controller.phase, RequestPhase.responded);
+      expect(value.controller.response?.displayId, _display);
+      expect(
+        value.calls
+            .where((call) => call.method == 'finishSharedSpend')
+            .single
+            .arguments,
+        {
+          'version': 1,
+          'id': value.id,
+          'binding': ready.binding.toChannelValue(),
+        },
+      );
+
+      await value.controller.close();
+      expect(value.controller.phase, RequestPhase.idle);
+      expect(value.controller.hasUnconfirmedResponse, isTrue);
+      expect(
+        value.calls
+            .where((call) => call.method == 'acknowledgeSharedSpendHidden')
+            .single
+            .arguments,
+        {'version': 1, 'id': value.id, 'displayId': _display},
+      );
+    },
+  );
+
+  test(
+    'linked TEX uses each native-reported remaining lifetime verbatim',
+    () async {
+      final clock = _Clock();
+      final finishReply = Completer<Map<String, dynamic>>();
+      final value = rig(clock: clock, finishReply: finishReply);
+
+      await value.controller.start();
+      await value.scanReady(remainingMs: 120000);
+      expect(value.controller.remainingMs, 120000);
+
+      clock.advance(const Duration(seconds: 5));
+      expect(value.controller.remainingMs, 115000);
+      await value.linkedTexReviewReady(remainingMs: 114000);
+      expect(value.controller.remainingMs, 114000);
+
+      clock.advance(const Duration(seconds: 2));
+      expect(value.controller.remainingMs, 112000);
+      final approving = value.controller.approve();
+      expect(value.controller.phase, RequestPhase.authorizing);
+      expect(value.controller.remainingMs, 0);
+
+      finishReply.complete({
+        'version': 1,
+        'id': value.id,
+        'phase': 'response',
+        'displayId': _display,
+        'frameCount': 2,
+        'remainingMs': 110000,
+      });
+      await approving;
+
+      expect(value.controller.phase, RequestPhase.responded);
+      expect(value.controller.remainingMs, 110000);
+    },
+  );
+
+  test(
+    'linked TEX denial and background concealment cannot revive approval',
+    () async {
+      final denied = rig();
+      await denied.controller.start();
+      await denied.scanReady();
+      await denied.linkedTexReviewReady();
+      await denied.emit(
+        _event(denied.id!, 'error', <String, dynamic>{'code': 'denied'}),
+      );
+      await denied.waitForClosed();
+      expect(denied.controller.phase, RequestPhase.idle);
+      expect(denied.controller.review, isNull);
+      expect(
+        denied.controller.message,
+        contains('Authentication was cancelled'),
+      );
+      expect(
+        denied.calls.where((call) => call.method == 'finishSharedSpend'),
+        isEmpty,
+      );
+
+      await denied.dispose();
+      rigs.remove(denied);
+
+      final backgrounded = rig();
+      await backgrounded.controller.start();
+      await backgrounded.scanReady();
+      await backgrounded.linkedTexReviewReady();
+      backgrounded.controller.onLifecycle(AppLifecycleState.paused);
+      await backgrounded.waitForClosed();
+      backgrounded.controller.onLifecycle(AppLifecycleState.resumed);
+      await backgrounded.controller.approve();
+
+      expect(backgrounded.controller.review, isNull);
+      expect(backgrounded.controller.hasOwner, isFalse);
+      expect(
+        backgrounded.calls.where((call) => call.method == 'finishSharedSpend'),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'stale linked TEX callback cannot replace the next ordinary owner',
+    () async {
+      final value = rig();
+      await value.controller.start();
+      final staleId = value.id!;
+      await value.scanReady();
+      await value.controller.close();
+
+      await value.controller.start();
+      expect(value.id, staleId);
+      final replacementId = value.controller.operationId!;
+      expect(replacementId, isNot(staleId));
+      await value.emit(
+        _event(staleId, 'review', linkedTexReviewResult(handle: _handle)),
+      );
+      await value.flush();
+
+      expect(value.controller.operationId, replacementId);
+      expect(value.controller.phase, RequestPhase.scanning);
+      expect(value.controller.review, isNull);
     },
   );
 
