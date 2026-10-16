@@ -124,6 +124,12 @@ final class AppFlowUITests: XCTestCase {
     let requestSha256: String
     let handoffSha256: String
   }
+  private struct CurrentSharedSnapshotNode {
+    let isStaticText: Bool
+    let isScrollView: Bool
+    let label: String
+    let frame: CGRect
+  }
   private static let nativeCorpusDescriptor: NativeCorpusDescriptor? = {
     guard let text = ProcessInfo.processInfo.environment["SEAL_NATIVE_CORPUS_UI_DESCRIPTOR"] else { return nil }
     let data = Data(text.utf8)
@@ -825,30 +831,49 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func verifyCurrentSharedReviewField(label: String, value: String) {
-    guard let heading = revealCurrentSharedReview(label, captureBand: true) else { return }
-    let scrollViews = app.scrollViews.allElementsBoundByIndex.filter {
-      $0.exists && !$0.frame.isEmpty && app.frame.intersects($0.frame)
+    guard revealCurrentSharedReview(label, captureBand: true) != nil else { return }
+    let snapshot: XCUIElementSnapshot
+    do {
+      snapshot = try app.snapshot()
+    } catch {
+      XCTFail("Could not capture the current shared review accessibility snapshot: \(error)")
+      return
     }
-    guard scrollViews.count == 1, let scroll = scrollViews.first else {
+    let appFrame = snapshot.frame
+    let nodes = currentSharedSnapshotNodes(snapshot)
+    let scrollFrames = nodes.filter {
+      $0.isScrollView && !$0.frame.isEmpty && !$0.frame.isNull &&
+        !$0.frame.isInfinite && appFrame.intersects($0.frame)
+    }.map(\.frame)
+    guard scrollFrames.count == 1, let scrollFrame = scrollFrames.first else {
       XCTFail("Current shared review must expose exactly one visible scroll view")
       return
     }
-    let headingFrame = heading.frame
-    let followingRows = app.staticTexts.allElementsBoundByIndex.filter { element in
-      let frame = element.frame
-      return element.isHittable && !frame.isEmpty && !frame.isNull && !frame.isInfinite &&
-        scroll.frame.contains(frame) && frame.minY >= headingFrame.maxY - 1
+    let textRows = nodes.filter {
+      $0.isStaticText && !$0.frame.isEmpty && !$0.frame.isNull &&
+        !$0.frame.isInfinite && scrollFrame.contains($0.frame)
     }.sorted { lhs, rhs in
       if lhs.frame.minY == rhs.frame.minY { return lhs.frame.minX < rhs.frame.minX }
       return lhs.frame.minY < rhs.frame.minY
     }
+    let bandTop = appFrame.minY + appFrame.height * 0.16
+    let bandBottom = appFrame.minY + appFrame.height * 0.34
+    let headings = textRows.filter {
+      $0.label == label && $0.frame.minY >= bandTop && $0.frame.maxY <= bandBottom
+    }
+    guard headings.count == 1, let heading = headings.first else {
+      XCTFail("Current shared review must expose one exact field heading in the capture band: \(label)")
+      return
+    }
+    let followingRows = textRows.filter { $0.frame.minY >= heading.frame.maxY - 1 }
     let observations = [
-      "field=\(label) expected=\(value) scroll=\(scroll.frame) heading=\(headingFrame)",
+      "field=\(label) expected=\(value) scroll=\(scrollFrame) heading=\(heading.frame)",
       followingRows.prefix(8).map {
-        "label=\($0.label) frame=\($0.frame) hittable=\($0.isHittable)"
+        "label=\($0.label) frame=\($0.frame)"
       }.joined(separator: "\n"),
     ].joined(separator: "\n")
-    guard let row = followingRows.first, row.label == value else {
+    guard let row = currentSharedFirstFollowingRow(after: heading, in: textRows),
+          row.label == value else {
       let geometry = XCTAttachment(string: observations)
       geometry.name = "current-shared-review-field-\(label)-geometry.txt"
       geometry.lifetime = .keepAlways
@@ -860,7 +885,39 @@ final class AppFlowUITests: XCTestCase {
       XCTFail("Current shared review value is not the first row under \(label)")
       return
     }
-    XCTAssertTrue(row.isHittable)
+    let associated = app.staticTexts.matching(NSPredicate(format: "label == %@", value))
+      .allElementsBoundByIndex.filter { element in
+        element.frame == row.frame
+      }
+    guard associated.count == 1, let liveRow = associated.first else {
+      XCTFail("Current shared review value must have one live element at its associated snapshot frame")
+      return
+    }
+    XCTAssertTrue(liveRow.isHittable, "Current shared review associated value must be hittable")
+    XCTAssertEqual(liveRow.frame, row.frame, "Current shared review associated value moved after snapshot")
+  }
+
+  private func currentSharedFirstFollowingRow(
+    after heading: CurrentSharedSnapshotNode,
+    in sortedRows: [CurrentSharedSnapshotNode]
+  ) -> CurrentSharedSnapshotNode? {
+    sortedRows.first { $0.frame.minY >= heading.frame.maxY - 1 }
+  }
+
+  private func currentSharedSnapshotNodes(
+    _ root: XCUIElementSnapshot
+  ) -> [CurrentSharedSnapshotNode] {
+    var result: [CurrentSharedSnapshotNode] = []
+    var pending = [root]
+    while let node = pending.popLast() {
+      result.append(CurrentSharedSnapshotNode(
+        isStaticText: node.elementType == .staticText,
+        isScrollView: node.elementType == .scrollView,
+        label: node.label,
+        frame: node.frame))
+      pending.append(contentsOf: node.children.reversed())
+    }
+    return result
   }
 
   @discardableResult
