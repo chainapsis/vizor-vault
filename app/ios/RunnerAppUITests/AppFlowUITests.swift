@@ -751,10 +751,10 @@ final class AppFlowUITests: XCTestCase {
       XCTAssertEqual(display.intent, "immediate_migration")
       XCTAssertTrue(display.payments.isEmpty)
       XCTAssertEqual(display.ownedOutputs.count, 1)
-      revealCurrentSharedReview("Amount")
-      revealCurrentSharedReview(corpusZec(display.amountZat))
-      revealCurrentSharedReview("Fees")
-      revealCurrentSharedReview(corpusZec(display.feeZat))
+      verifyCurrentSharedReviewField(
+        label: "Amount", value: corpusZec(display.amountZat))
+      verifyCurrentSharedReviewField(
+        label: "Fees", value: corpusZec(display.feeZat))
     } else {
       XCTAssertEqual(display.intent, "payment")
       XCTAssertFalse(display.payments.isEmpty)
@@ -806,8 +806,13 @@ final class AppFlowUITests: XCTestCase {
           currentSharedReview: true)
       }
     }
-    revealCurrentSharedReview("Total leaving Account 0")
-    revealCurrentSharedReview(corpusZec(display.externalDebitZat))
+    if expected.caseName == "immediate" {
+      verifyCurrentSharedReviewField(
+        label: "Total leaving Account 0", value: corpusZec(display.externalDebitZat))
+    } else {
+      revealCurrentSharedReview("Total leaving Account 0")
+      revealCurrentSharedReview(corpusZec(display.externalDebitZat))
+    }
     revealCurrentSharedReview("Signing with")
     revealCurrentSharedReview("\(display.accountName) · Zcash \(expected.network)")
   }
@@ -817,6 +822,45 @@ final class AppFlowUITests: XCTestCase {
       .matching(NSPredicate(format: "label == %@", address)).allElementsBoundByIndex
       .filter { $0.isHittable && !$0.frame.isEmpty }
     XCTAssertEqual(exact.count, 1, "Missing or ambiguous exact current paired \(kind) address")
+  }
+
+  private func verifyCurrentSharedReviewField(label: String, value: String) {
+    guard let heading = revealCurrentSharedReview(label, captureBand: true) else { return }
+    let scrollViews = app.scrollViews.allElementsBoundByIndex.filter {
+      $0.exists && !$0.frame.isEmpty && app.frame.intersects($0.frame)
+    }
+    guard scrollViews.count == 1, let scroll = scrollViews.first else {
+      XCTFail("Current shared review must expose exactly one visible scroll view")
+      return
+    }
+    let headingFrame = heading.frame
+    let followingRows = app.staticTexts.allElementsBoundByIndex.filter { element in
+      let frame = element.frame
+      return element.isHittable && !frame.isEmpty && !frame.isNull && !frame.isInfinite &&
+        scroll.frame.contains(frame) && frame.minY >= headingFrame.maxY - 1
+    }.sorted { lhs, rhs in
+      if lhs.frame.minY == rhs.frame.minY { return lhs.frame.minX < rhs.frame.minX }
+      return lhs.frame.minY < rhs.frame.minY
+    }
+    let observations = [
+      "field=\(label) expected=\(value) scroll=\(scroll.frame) heading=\(headingFrame)",
+      followingRows.prefix(8).map {
+        "label=\($0.label) frame=\($0.frame) hittable=\($0.isHittable)"
+      }.joined(separator: "\n"),
+    ].joined(separator: "\n")
+    guard let row = followingRows.first, row.label == value else {
+      let geometry = XCTAttachment(string: observations)
+      geometry.name = "current-shared-review-field-\(label)-geometry.txt"
+      geometry.lifetime = .keepAlways
+      add(geometry)
+      let screenshot = XCTAttachment(screenshot: app.screenshot())
+      screenshot.name = "current-shared-review-field-\(label)-failure.png"
+      screenshot.lifetime = .keepAlways
+      add(screenshot)
+      XCTFail("Current shared review value is not the first row under \(label)")
+      return
+    }
+    XCTAssertTrue(row.isHittable)
   }
 
   @discardableResult
