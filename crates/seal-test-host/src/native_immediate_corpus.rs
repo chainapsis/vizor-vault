@@ -24,7 +24,9 @@ use seal_core::{
         preflight_spend_v2,
     },
 };
-use seal_protocol::{ActionSignature, Message, NetworkId, PoolId, ReviewHash, SigningRequest};
+use seal_protocol::{
+    AccountCapabilities, ActionSignature, Message, NetworkId, PoolId, ReviewHash, SigningRequest,
+};
 use serde::Deserialize;
 #[cfg(test)]
 use sha2::{Digest, Sha256};
@@ -34,7 +36,7 @@ use crate::fixture::txid_from_io_finalized_pczt;
 const VIZOR_OWNER_KEY: &str = "vizor:send-lock-owner-v1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum NativeImmediateCase {
+pub enum NativeImmediateCase {
     MainnetThree,
     MainnetSeventeen,
     TestnetThree,
@@ -50,10 +52,13 @@ struct CorpusBytes {
     transaction: &'static [u8],
 }
 
-#[cfg(test)]
-const INDEX_BYTES: &[u8] = include_bytes!("../../../fixtures/native-immediate-producer/INDEX.json");
-#[cfg(test)]
-const CASES_BYTES: &[u8] = include_bytes!("../../../fixtures/native-immediate-producer/cases.json");
+pub(crate) const INDEX_SHA256: &str =
+    "d1d19a8d8aa2ee65547bf369c5b3225fa15187ae9a03e5acadae8ea7dbaed3e3";
+pub(crate) const PRODUCER_COMMIT: &str = "553d0ca83db427fc1612ae3ed02d67581d89934c";
+pub(crate) const INDEX_BYTES: &[u8] =
+    include_bytes!("../../../fixtures/native-immediate-producer/INDEX.json");
+pub(crate) const CASES_BYTES: &[u8] =
+    include_bytes!("../../../fixtures/native-immediate-producer/cases.json");
 
 macro_rules! corpus {
     ($case:literal) => {{
@@ -88,14 +93,14 @@ macro_rules! corpus {
 }
 
 impl NativeImmediateCase {
-    const ALL: [Self; 4] = [
+    pub const ALL: [Self; 4] = [
         Self::MainnetThree,
         Self::MainnetSeventeen,
         Self::TestnetThree,
         Self::TestnetSeventeen,
     ];
 
-    const fn label(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             Self::MainnetThree => "main-immediate-3",
             Self::MainnetSeventeen => "main-immediate-17",
@@ -104,21 +109,28 @@ impl NativeImmediateCase {
         }
     }
 
-    const fn network(self) -> NetworkId {
+    pub fn parse(value: &str) -> Result<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|case| case.label() == value)
+            .with_context(|| format!("unknown native Immediate corpus case: {value}"))
+    }
+
+    pub const fn network(self) -> NetworkId {
         match self {
             Self::MainnetThree | Self::MainnetSeventeen => NetworkId::Mainnet,
             Self::TestnetThree | Self::TestnetSeventeen => NetworkId::Testnet,
         }
     }
 
-    const fn input_count(self) -> usize {
+    pub const fn input_count(self) -> usize {
         match self {
             Self::MainnetThree | Self::TestnetThree => 3,
             Self::MainnetSeventeen | Self::TestnetSeventeen => 17,
         }
     }
 
-    const fn fee_zat(self) -> u64 {
+    pub const fn fee_zat(self) -> u64 {
         match self.input_count() {
             3 => 20_000,
             17 => 90_000,
@@ -126,7 +138,7 @@ impl NativeImmediateCase {
         }
     }
 
-    const fn migrated_zat(self) -> u64 {
+    pub const fn migrated_zat(self) -> u64 {
         match self.input_count() {
             3 => 280_000,
             17 => 1_610_000,
@@ -141,6 +153,28 @@ impl NativeImmediateCase {
             Self::TestnetThree => corpus!("test-immediate-3"),
             Self::TestnetSeventeen => corpus!("test-immediate-17"),
         }
+    }
+
+    pub fn request_bytes(self) -> &'static [u8] {
+        self.bytes().request
+    }
+
+    pub fn response_bytes(self) -> &'static [u8] {
+        self.bytes().response
+    }
+
+    pub fn pairing_bytes(self) -> Result<Vec<u8>> {
+        let material = public_vault(self.network())?;
+        let mut account = material
+            .account_export()
+            .map_err(|_| anyhow::anyhow!("derive public native account"))?;
+        account.capabilities = AccountCapabilities::new(
+            account.capabilities.0 | AccountCapabilities::SIGN_SHARED_SPEND_V2,
+        )?;
+        let envelope = material
+            .account_pairing_envelope(account, true)
+            .map_err(|_| anyhow::anyhow!("derive public native pairing context"))?;
+        Ok(Message::AccountPairingEnvelopeV1(Box::new(envelope)).encode()?)
     }
 
     #[cfg(test)]
@@ -179,12 +213,12 @@ impl NativeImmediateCase {
     }
 }
 
-struct ValidatedNativeImmediateCase {
-    request: SigningRequest,
-    review_hash: ReviewHash,
-    effect_hash: [u8; 32],
-    review: SpendReviewV2,
-    signatures: Vec<ActionSignature>,
+pub(crate) struct ValidatedNativeImmediateCase {
+    pub(crate) request: SigningRequest,
+    pub(crate) review_hash: ReviewHash,
+    pub(crate) effect_hash: [u8; 32],
+    pub(crate) review: SpendReviewV2,
+    pub(crate) signatures: Vec<ActionSignature>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -232,7 +266,7 @@ struct IndexedFile {
 
 /// Admits a captured request through the genuine shared single-spend
 /// validator and binds its captured response to the exact review and original.
-fn validate_case(case: NativeImmediateCase) -> Result<ValidatedNativeImmediateCase> {
+pub(crate) fn validate_case(case: NativeImmediateCase) -> Result<ValidatedNativeImmediateCase> {
     validate_case_with_network(case, case.network())
 }
 
@@ -542,11 +576,34 @@ fn verify_original_signatures(
     Ok(signer.finish())
 }
 
+pub fn verify_case_response(case: NativeImmediateCase, response_bytes: &[u8]) -> Result<usize> {
+    let bytes = case.bytes();
+    Ok(validate_case_bytes(
+        case,
+        case.network(),
+        bytes.original,
+        bytes.request,
+        response_bytes,
+    )?
+    .signatures
+    .len())
+}
+
 /// Recreates fresh Orchard and Ironwood proofs from a previously admitted
 /// capture, extracts a valid final transaction, and compares its stable effects
 /// with the producer's randomized final-transaction diagnostic.
-fn prove_and_extract_case(case: NativeImmediateCase) -> Result<[u8; 32]> {
-    let validated = validate_case(case)?;
+pub fn verify_and_finalize_case_response(
+    case: NativeImmediateCase,
+    response_bytes: &[u8],
+) -> Result<[u8; 32]> {
+    let bytes = case.bytes();
+    let validated = validate_case_bytes(
+        case,
+        case.network(),
+        bytes.original,
+        bytes.request,
+        response_bytes,
+    )?;
     let signed = verify_original_signatures(
         case.bytes().original,
         &validated.signatures,
@@ -581,7 +638,7 @@ fn prove_and_extract_case(case: NativeImmediateCase) -> Result<[u8; 32]> {
     let mut fresh_bytes = Vec::new();
     transaction.write(&mut fresh_bytes)?;
 
-    let captured_bytes = case.bytes().transaction;
+    let captured_bytes = bytes.transaction;
     let mut cursor = Cursor::new(captured_bytes);
     let captured = zcash_primitives::transaction::Transaction::read(
         &mut cursor,
@@ -600,6 +657,11 @@ fn prove_and_extract_case(case: NativeImmediateCase) -> Result<[u8; 32]> {
         "fresh final transaction length differs"
     );
     Ok(txid)
+}
+
+#[cfg(test)]
+fn prove_and_extract_case(case: NativeImmediateCase) -> Result<[u8; 32]> {
+    verify_and_finalize_case_response(case, case.response_bytes())
 }
 
 fn post_nu6_3_proving_key() -> &'static orchard::circuit::ProvingKey {

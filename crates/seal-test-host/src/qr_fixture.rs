@@ -277,6 +277,152 @@ pub fn verify_native_corpus_pairing_frames(
     verify_pairing_frames(path, pairing)
 }
 
+/// Write the exact public account pairing, kind-2 request and full schema-2
+/// review for one immutable Immediate migration capture. This fixture proves
+/// transaction effects; it does not prove the producer selected every
+/// spendable note in an online wallet.
+pub fn write_native_immediate_request_fixture(
+    destination: &Path,
+    case: crate::native_immediate_corpus::NativeImmediateCase,
+) -> Result<()> {
+    let fixture = crate::native_immediate_corpus::validate_case(case)?;
+    let review = crate::schema2_review::encode(&fixture.review, fixture.review_hash.as_bytes())?;
+    let pairing = case.pairing_bytes()?;
+    let request = case.request_bytes();
+    create_fresh_directory(destination)?;
+    fs::write(
+        destination.join("source-index.json"),
+        crate::native_immediate_corpus::INDEX_BYTES,
+    )?;
+    fs::write(
+        destination.join("cases.json"),
+        crate::native_immediate_corpus::CASES_BYTES,
+    )?;
+    fs::write(destination.join("account-pairing.cbor"), &pairing)?;
+    fs::write(destination.join("request.cbor"), request)?;
+    fs::write(destination.join("expected-review.json"), &review)?;
+    write_message(
+        &destination.join("pairing-qr"),
+        &pairing,
+        256,
+        "ImmediateAccountPairingEnvelopeV1",
+    )?;
+    write_message(
+        &destination.join("request-qr"),
+        request,
+        MAX_FRAGMENT_DATA_BYTES,
+        "ImmediateSigningRequest",
+    )?;
+    let output = fixture
+        .review
+        .outputs
+        .iter()
+        .find(|output| output.role == seal_core::spend_v2::OutputRoleV2::OwnedInternal)
+        .context("Immediate owned-internal output is missing")?;
+    ensure!(
+        fixture.review.outputs.len() == 1
+            && output.amount_zat == case.migrated_zat()
+            && fixture.review.external_payment_zat == 0
+            && fixture.review.external_debit_zat == case.fee_zat(),
+        "Immediate fixture totals differ"
+    );
+    fs::write(
+        destination.join("manifest.json"),
+        serde_json::to_vec_pretty(&json!({
+            "schema": "vizor.native-immediate-ui-fixture.v1",
+            "case": case.label(),
+            "network": network(case.network()),
+            "source": {
+                "producer_commit": crate::native_immediate_corpus::PRODUCER_COMMIT,
+                "corpus_index_sha256": crate::native_immediate_corpus::INDEX_SHA256,
+            },
+            "pairing": file_commitment(&pairing),
+            "request": file_commitment(request),
+            "expected_review": file_commitment(&review),
+            "source_index": file_commitment(crate::native_immediate_corpus::INDEX_BYTES),
+            "cases": file_commitment(crate::native_immediate_corpus::CASES_BYTES),
+            "request_message_kind": "signing_request",
+            "expected_response_message_kind": "signing_response",
+            "input_count": case.input_count(),
+            "required_signature_count": fixture.review.required_signatures.len(),
+            "target_amount_zat": case.migrated_zat(),
+            "external_payment_zat": 0,
+            "external_debit_zat": case.fee_zat(),
+            "fee_zat": case.fee_zat(),
+            "owned_internal_address": output.address,
+            "immutable_binding": {
+                "requestId": hex::encode(fixture.review.request_id),
+                "requestDigest": hex::encode(fixture.review.request_digest),
+                "accountCommitment": hex::encode(fixture.review.account_commitment),
+                "reviewHash": hex::encode(fixture.review_hash.as_bytes()),
+                "effectHash": hex::encode(fixture.effect_hash),
+                "shieldedSighash": hex::encode(fixture.review.shielded_sighash),
+            },
+            "runtime_binding_fields": [
+                "handle", "requestId", "requestDigest", "accountCommitment",
+                "reviewHash", "effectHash", "shieldedSighash"
+            ],
+            "all_note_selection_authenticated": false,
+            "proof_or_finalization_verified": false,
+        }))?,
+    )?;
+    Ok(())
+}
+
+pub fn write_native_immediate_response_fixture(
+    destination: &Path,
+    case: crate::native_immediate_corpus::NativeImmediateCase,
+    response: &[u8],
+) -> Result<()> {
+    let signature_count = crate::native_immediate_corpus::verify_case_response(case, response)?;
+    create_fresh_directory(destination)?;
+    fs::write(destination.join("response.cbor"), response)?;
+    let qr = destination.join("response-qr");
+    write_message(&qr, response, 400, "ImmediateSigningResponse")?;
+    write_response_matrices(&qr, response, "native Immediate response")?;
+    fs::write(
+        destination.join("manifest.json"),
+        serde_json::to_vec_pretty(&json!({
+            "schema": "vizor.native-immediate-response-fixture.v1",
+            "case": case.label(),
+            "network": network(case.network()),
+            "source": {
+                "producer_commit": crate::native_immediate_corpus::PRODUCER_COMMIT,
+                "corpus_index_sha256": crate::native_immediate_corpus::INDEX_SHA256,
+            },
+            "response": file_commitment(response),
+            "signature_count": signature_count,
+            "proof_or_finalization_verified": false,
+        }))?,
+    )?;
+    Ok(())
+}
+
+pub fn verify_native_immediate_response_frames(
+    path: &Path,
+    case: crate::native_immediate_corpus::NativeImmediateCase,
+    response: &[u8],
+) -> Result<()> {
+    crate::native_immediate_corpus::verify_case_response(case, response)?;
+    verify_frames(path, response, 12)
+}
+
+pub fn verify_native_immediate_pairing_frames(
+    path: &Path,
+    case: crate::native_immediate_corpus::NativeImmediateCase,
+) -> Result<()> {
+    let pairing = case.pairing_bytes()?;
+    let Message::AccountPairingEnvelopeV1(envelope) = Message::decode(&pairing)? else {
+        anyhow::bail!("expected native Immediate kind-9 pairing envelope");
+    };
+    ensure!(
+        envelope.base_account.network == case.network()
+            && envelope.base_account.capabilities.0 == AccountCapabilities::KNOWN_MASK,
+        "native Immediate pairing identity differs"
+    );
+    verify_pairing_frames(path, &pairing)
+}
+
 pub fn write_response_fixture(destination: &Path, bytes: &[u8]) -> Result<()> {
     ensure!(bytes.len() <= 1536, "response exceeds display input bound");
     let message = Message::decode(bytes)?;
@@ -924,6 +1070,127 @@ mod tests {
 
         fs::write(&frames, b"{\"frames\":[7]}").unwrap();
         assert!(verify_native_corpus_pairing_frames(&frames, mainnet).is_err());
+    }
+
+    #[test]
+    fn native_immediate_request_fixtures_bind_all_four_effects_and_full_reviews() {
+        use crate::native_immediate_corpus::{
+            INDEX_SHA256, NativeImmediateCase, PRODUCER_COMMIT, validate_case,
+        };
+
+        let root = tempfile::tempdir().unwrap();
+        for case in NativeImmediateCase::ALL {
+            let destination = root.path().join(case.label());
+            write_native_immediate_request_fixture(&destination, case)
+                .unwrap_or_else(|error| panic!("{}: {error:#}", case.label()));
+            assert_eq!(
+                fs::read(destination.join("request.cbor")).unwrap(),
+                case.request_bytes()
+            );
+            assert_eq!(
+                fs::read(destination.join("account-pairing.cbor")).unwrap(),
+                case.pairing_bytes().unwrap()
+            );
+            verify_native_immediate_pairing_frames(
+                &destination.join("pairing-qr/frames.json"),
+                case,
+            )
+            .unwrap();
+            verify_frames(
+                &destination.join("request-qr/frames.json"),
+                case.request_bytes(),
+                128,
+            )
+            .unwrap();
+
+            let review: serde_json::Value = serde_json::from_slice(
+                &fs::read(destination.join("expected-review.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                review
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+                REVIEW_KEYS
+            );
+            let validated = validate_case(case).unwrap();
+            assert_eq!(review["network"], network(case.network()));
+            assert_eq!(review["external_payment_zat"], 0);
+            assert_eq!(review["external_debit_zat"], case.fee_zat());
+            assert_eq!(review["fee_zat"], case.fee_zat());
+            assert_eq!(review["outputs"].as_array().unwrap().len(), 1);
+            assert_eq!(review["outputs"][0]["role"], "owned_internal");
+            assert_eq!(review["outputs"][0]["amount_zat"], case.migrated_zat());
+            assert_eq!(
+                review["outputs"][0]["address"],
+                validated.review.outputs[0].address
+            );
+            assert_eq!(
+                review["required_signatures"].as_array().unwrap().len(),
+                case.input_count()
+            );
+
+            let manifest: serde_json::Value =
+                serde_json::from_slice(&fs::read(destination.join("manifest.json")).unwrap())
+                    .unwrap();
+            assert_eq!(manifest["source"]["producer_commit"], PRODUCER_COMMIT);
+            assert_eq!(manifest["source"]["corpus_index_sha256"], INDEX_SHA256);
+            assert_eq!(manifest["target_amount_zat"], case.migrated_zat());
+            assert_eq!(manifest["external_payment_zat"], 0);
+            assert_eq!(manifest["all_note_selection_authenticated"], false);
+            assert_eq!(manifest["proof_or_finalization_verified"], false);
+            assert_eq!(
+                manifest["immutable_binding"]["reviewHash"],
+                hex::encode(validated.review_hash.as_bytes())
+            );
+            assert!(write_native_immediate_request_fixture(&destination, case).is_err());
+        }
+        assert!(
+            verify_native_immediate_pairing_frames(
+                &root.path().join("main-immediate-3/pairing-qr/frames.json"),
+                NativeImmediateCase::TestnetThree,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn native_immediate_response_fixtures_bind_case_signatures_and_transport() {
+        use crate::native_immediate_corpus::NativeImmediateCase;
+
+        let root = tempfile::tempdir().unwrap();
+        for case in NativeImmediateCase::ALL {
+            let destination = root.path().join(case.label());
+            write_native_immediate_response_fixture(&destination, case, case.response_bytes())
+                .unwrap_or_else(|error| panic!("{}: {error:#}", case.label()));
+            assert_eq!(
+                fs::read(destination.join("response.cbor")).unwrap(),
+                case.response_bytes()
+            );
+            verify_native_immediate_response_frames(
+                &destination.join("response-qr/frames.json"),
+                case,
+                case.response_bytes(),
+            )
+            .unwrap();
+            let manifest: serde_json::Value =
+                serde_json::from_slice(&fs::read(destination.join("manifest.json")).unwrap())
+                    .unwrap();
+            assert_eq!(manifest["signature_count"], case.input_count());
+            assert_eq!(manifest["proof_or_finalization_verified"], false);
+        }
+
+        assert!(
+            verify_native_immediate_response_frames(
+                &root.path().join("main-immediate-3/response-qr/frames.json"),
+                NativeImmediateCase::TestnetThree,
+                NativeImmediateCase::MainnetThree.response_bytes(),
+            )
+            .is_err()
+        );
     }
 
     #[test]

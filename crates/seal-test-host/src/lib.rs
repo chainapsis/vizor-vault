@@ -54,8 +54,7 @@ pub mod fixture;
 pub mod independent_batch_fixture;
 pub mod linked_tex_fixture;
 pub mod multiple_recipient_fixture;
-#[cfg(test)]
-mod native_immediate_corpus;
+pub mod native_immediate_corpus;
 pub mod native_producer_corpus;
 pub mod native_producer_finalization;
 pub mod native_producer_spend_fixture;
