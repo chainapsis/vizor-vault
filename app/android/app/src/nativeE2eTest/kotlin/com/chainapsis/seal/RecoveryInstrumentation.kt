@@ -30,6 +30,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var nativeProducerProfile: String? = null
     private var nativeCorpusCase: String? = null
     private var nativeImmediateCase: String? = null
+    private var creationFilesystemNonce: String? = null
     private var twoAppNamespace: String? = null
     private var accountQrFailureDiagnostic: String? = null
     override fun onCreate(arguments: Bundle?) {
@@ -41,6 +42,12 @@ class RecoveryInstrumentation : Instrumentation() {
         nativeProducerProfile = arguments?.getString("nativeProducerProfile")
         nativeCorpusCase = arguments?.getString("nativeCorpusCase")
         nativeImmediateCase = arguments?.getString("nativeImmediateCase")
+        creationFilesystemNonce = arguments?.getString("creationFilesystemNonce")
+        if (lane == "creation-filesystem") {
+            check(creationFilesystemNonce?.matches(Regex("^[0-9a-f]{32}$")) == true)
+        } else {
+            check(creationFilesystemNonce == null)
+        }
         check(nativeProducerProfile == null || nativeProducerProfile in setOf(
             "maximum-no-change",
             "v5-external-sapling",
@@ -75,6 +82,7 @@ class RecoveryInstrumentation : Instrumentation() {
             "Select one native producer fixture family"
         }
         val requestedProfile = arguments?.getString("profile")
+        check(creationFilesystemNonce == null || requestedProfile == null)
         check(
             requestedProfile == null || requestedProfile in setOf(
                 "multiple_recipient_v1",
@@ -97,6 +105,11 @@ class RecoveryInstrumentation : Instrumentation() {
     override fun onStart() {
         val report = Bundle()
         try {
+            creationFilesystemNonce?.let { nonce ->
+                report.putString("creationFilesystemReport", CreationFilesystemProbe.run(targetContext, nonce).toString())
+                finish(Activity.RESULT_OK, report)
+                return
+            }
             if (sharedSpendPath) {
                 runSharedSpendPath(report)
                 return
