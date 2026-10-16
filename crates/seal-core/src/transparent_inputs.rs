@@ -1,0 +1,778 @@
+//! Strict ownership validation and signing for BIP-44 P2PKH inputs.
+//!
+//! The PCZT signer intentionally leaves semantic checks to its caller. This
+//! module performs those checks against an explicitly paired transparent
+//! account context before any private key is derived.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use pczt::{Pczt, roles::signer::Signer};
+use seal_protocol::{AccountCommitment, NetworkId};
+use serde::Deserialize;
+use serde_with::serde_as;
+use thiserror::Error;
+use transparent::{
+    address::TransparentAddress,
+    keys::{AccountPrivKey, AccountPubKey, NonHardenedChildIndex, TransparentKeyScope},
+};
+use zcash_protocol::{
+    consensus::{NetworkConstants, Parameters},
+    value::MAX_MONEY,
+};
+use zcash_script::script::Evaluable;
+
+use crate::{AccountContext, derive_matching_spending_key, network_params};
+
+const SIGHASH_ALL: u8 = 1;
+const ACCOUNT_INDEX: u32 = 0;
+const HARDENED: u32 = 1 << 31;
+
+/// Public transparent account material authenticated with the ordinary account.
+#[derive(Clone)]
+pub struct TransparentAccountContext {
+    network: NetworkId,
+    account_commitment: AccountCommitment,
+    seed_fingerprint: zip32::fingerprint::SeedFingerprint,
+    account_pubkey: AccountPubKey,
+}
+
+impl TransparentAccountContext {
+    /// Binds one canonical BIP-44 account public key and seed fingerprint to
+    /// the already-authenticated ordinary account-zero context.
+    pub fn new(
+        ordinary: &AccountContext,
+        account_index: u32,
+        seed_fingerprint: [u8; 32],
+        serialized_account_pubkey: [u8; 65],
+    ) -> Result<Self, TransparentInputError> {
+        if account_index != ACCOUNT_INDEX {
+            return Err(TransparentInputError::UnsupportedAccount(account_index));
+        }
+        let account_pubkey = AccountPubKey::deserialize(&serialized_account_pubkey)
+            .map_err(|_| TransparentInputError::InvalidAccountPubkey)?;
+        if account_pubkey.serialize().as_slice() != serialized_account_pubkey {
+            return Err(TransparentInputError::InvalidAccountPubkey);
+        }
+        Ok(Self {
+            network: ordinary.network(),
+            account_commitment: ordinary.account_commitment(),
+            seed_fingerprint: zip32::fingerprint::SeedFingerprint::from_bytes(seed_fingerprint),
+            account_pubkey,
+        })
+    }
+
+    pub fn network(&self) -> NetworkId {
+        self.network
+    }
+
+    pub fn account_commitment(&self) -> AccountCommitment {
+        self.account_commitment
+    }
+
+    pub fn seed_fingerprint(&self) -> [u8; 32] {
+        self.seed_fingerprint.to_bytes()
+    }
+
+    pub fn serialized_account_pubkey(&self) -> [u8; 65] {
+        self.account_pubkey
+            .serialize()
+            .try_into()
+            .expect("transparent account public keys have a fixed encoding")
+    }
+}
+
+/// Supported BIP-44 transparent address scopes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TransparentInputScope {
+    External,
+    Internal,
+    Ephemeral,
+}
+
+impl TransparentInputScope {
+    fn from_index(scope: u32) -> Result<Self, TransparentInputError> {
+        match scope {
+            0 => Ok(Self::External),
+            1 => Ok(Self::Internal),
+            2 => Ok(Self::Ephemeral),
+            _ => Err(TransparentInputError::UnsupportedScope),
+        }
+    }
+
+    fn key_scope(self) -> TransparentKeyScope {
+        match self {
+            Self::External => TransparentKeyScope::EXTERNAL,
+            Self::Internal => TransparentKeyScope::INTERNAL,
+            Self::Ephemeral => TransparentKeyScope::EPHEMERAL,
+        }
+    }
+}
+
+/// Immutable facts derived from one owned transparent input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewedTransparentInput {
+    pub action_index: u32,
+    pub prevout_txid: [u8; 32],
+    pub prevout_index: u32,
+    pub value_zat: u64,
+    pub pubkey: [u8; 33],
+    pub scope: TransparentInputScope,
+    pub child_index: u32,
+    pub sighash_type: u8,
+    pub sighash: [u8; 32],
+}
+
+/// A canonical compact ECDSA signature for an exact reviewed input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TransparentInputSignature {
+    pub action_index: u32,
+    pub signature: [u8; 64],
+}
+
+/// Ownership classification for one transparent output.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TransparentOutputClassification {
+    /// The output carries no ownership derivation and must remain recipient data.
+    External,
+    /// A verified account-zero external address. This can be a self-send, but is
+    /// never classified as change solely because it is owned.
+    OwnedExternal { pubkey: [u8; 33], child_index: u32 },
+    /// A verified account-zero internal or ZIP 320 ephemeral change address.
+    VerifiedChange {
+        pubkey: [u8; 33],
+        scope: TransparentInputScope,
+        child_index: u32,
+    },
+}
+
+/// Immutable facts and signer-owned classification for one transparent output.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewedTransparentOutput {
+    pub action_index: u32,
+    pub value_zat: u64,
+    pub script_pubkey: Vec<u8>,
+    pub classification: TransparentOutputClassification,
+}
+
+/// Validates every transparent input as an owned, unsigned BIP-44 P2PKH coin.
+///
+/// Empty transparent bundles are valid and return an empty vector. A non-empty
+/// bundle is rejected unless every input is supported; there is no partial or
+/// foreign-input signing mode.
+pub fn validate_transparent_inputs(
+    network: NetworkId,
+    pczt: &Pczt,
+    context: &TransparentAccountContext,
+    max_inputs: usize,
+) -> Result<Vec<ReviewedTransparentInput>, TransparentInputError> {
+    if context.network() != network {
+        return Err(TransparentInputError::NetworkMismatch);
+    }
+    let wire = transparent_wire(pczt)?;
+    let inputs = &wire.inputs;
+    if inputs.len() > max_inputs {
+        return Err(TransparentInputError::InputLimit {
+            actual: inputs.len(),
+            maximum: max_inputs,
+        });
+    }
+    if inputs.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut resolved = pczt.clone();
+    resolved
+        .resolve_fields()
+        .map_err(|error| TransparentInputError::Pczt(format!("field resolution: {error}")))?;
+    let signer = Signer::new(resolved)
+        .map_err(|error| TransparentInputError::Pczt(format!("signer: {error:?}")))?;
+    let params = network_params(network);
+    let expected_coin_type = params.network_type().coin_type();
+    let mut outpoints = BTreeSet::new();
+    let mut reviewed = Vec::with_capacity(inputs.len());
+
+    for (index, input) in inputs.iter().enumerate() {
+        if input.script_sig.is_some()
+            || input.redeem_script.is_some()
+            || !input.partial_signatures.is_empty()
+            || !input.ripemd160_preimages.is_empty()
+            || !input.sha256_preimages.is_empty()
+            || !input.hash160_preimages.is_empty()
+            || !input.hash256_preimages.is_empty()
+            || !input.proprietary.is_empty()
+        {
+            return Err(TransparentInputError::UnexpectedInputMetadata(index));
+        }
+        let sighash_type = input.sighash_type;
+        if sighash_type != SIGHASH_ALL {
+            return Err(TransparentInputError::UnsupportedSighash {
+                index,
+                sighash_type,
+            });
+        }
+        if input.bip32_derivation.len() != 1 {
+            return Err(TransparentInputError::DerivationCount(index));
+        }
+        let (pubkey, derivation) = input
+            .bip32_derivation
+            .iter()
+            .next()
+            .expect("length checked above");
+        let (scope, child_index, derived_bytes) = validate_owned_path(
+            index,
+            pubkey,
+            derivation,
+            &input.script_pubkey,
+            context,
+            expected_coin_type,
+            false,
+        )?;
+        let value_zat = input.value;
+        if value_zat == 0 || value_zat > MAX_MONEY {
+            return Err(TransparentInputError::InvalidValue(index));
+        }
+        let prevout_txid = input.prevout_txid;
+        let prevout_index = input.prevout_index;
+        if !outpoints.insert((prevout_txid, prevout_index)) {
+            return Err(TransparentInputError::DuplicateOutpoint);
+        }
+        reviewed.push(ReviewedTransparentInput {
+            action_index: index
+                .try_into()
+                .map_err(|_| TransparentInputError::InputLimit {
+                    actual: inputs.len(),
+                    maximum: u32::MAX as usize,
+                })?,
+            prevout_txid,
+            prevout_index,
+            value_zat,
+            pubkey: derived_bytes,
+            scope,
+            child_index,
+            sighash_type,
+            sighash: signer
+                .transparent_sighash(index)
+                .map_err(|error| TransparentInputError::Pczt(format!("sighash: {error:?}")))?,
+        });
+    }
+    Ok(reviewed)
+}
+
+/// Classifies transparent outputs without trusting host-provided change labels.
+///
+/// An output without a derivation remains external. If ownership metadata is
+/// present, it must be the one exact canonical account-zero BIP-44 derivation
+/// and its derived key must reproduce the P2PKH script. Only internal and
+/// ephemeral scopes are classified as change.
+pub fn classify_transparent_outputs(
+    network: NetworkId,
+    pczt: &Pczt,
+    context: &TransparentAccountContext,
+    max_outputs: usize,
+) -> Result<Vec<ReviewedTransparentOutput>, TransparentInputError> {
+    if context.network() != network {
+        return Err(TransparentInputError::NetworkMismatch);
+    }
+    let wire = transparent_wire(pczt)?;
+    if wire.outputs.len() > max_outputs {
+        return Err(TransparentInputError::OutputLimit {
+            actual: wire.outputs.len(),
+            maximum: max_outputs,
+        });
+    }
+    let expected_coin_type = network_params(network).network_type().coin_type();
+    wire.outputs
+        .iter()
+        .enumerate()
+        .map(|(index, output)| {
+            if output.value > MAX_MONEY {
+                return Err(TransparentInputError::InvalidOutputValue(index));
+            }
+            let classification = if output.bip32_derivation.is_empty() {
+                TransparentOutputClassification::External
+            } else {
+                if output.bip32_derivation.len() != 1 {
+                    return Err(TransparentInputError::OutputDerivationCount(index));
+                }
+                let (pubkey, derivation) = output
+                    .bip32_derivation
+                    .iter()
+                    .next()
+                    .expect("length checked above");
+                let (scope, child_index, derived) = validate_owned_path(
+                    index,
+                    pubkey,
+                    derivation,
+                    &output.script_pubkey,
+                    context,
+                    expected_coin_type,
+                    true,
+                )?;
+                if output.redeem_script.is_some() {
+                    return Err(TransparentInputError::OutputScriptMismatch(index));
+                }
+                match scope {
+                    TransparentInputScope::External => {
+                        TransparentOutputClassification::OwnedExternal {
+                            pubkey: derived,
+                            child_index,
+                        }
+                    }
+                    TransparentInputScope::Internal | TransparentInputScope::Ephemeral => {
+                        TransparentOutputClassification::VerifiedChange {
+                            pubkey: derived,
+                            scope,
+                            child_index,
+                        }
+                    }
+                }
+            };
+            Ok(ReviewedTransparentOutput {
+                action_index: index
+                    .try_into()
+                    .map_err(|_| TransparentInputError::OutputLimit {
+                        actual: wire.outputs.len(),
+                        maximum: u32::MAX as usize,
+                    })?,
+                value_zat: output.value,
+                script_pubkey: output.script_pubkey.clone(),
+                classification,
+            })
+        })
+        .collect()
+}
+
+fn validate_owned_path(
+    index: usize,
+    pubkey: &[u8; 33],
+    derivation: &Zip32Wire,
+    script_pubkey: &[u8],
+    context: &TransparentAccountContext,
+    expected_coin_type: u32,
+    output: bool,
+) -> Result<(TransparentInputScope, u32, [u8; 33]), TransparentInputError> {
+    let invalid_derivation = || {
+        if output {
+            TransparentInputError::InvalidOutputDerivation(index)
+        } else {
+            TransparentInputError::InvalidDerivation(index)
+        }
+    };
+    if derivation.seed_fingerprint != context.seed_fingerprint.to_bytes() {
+        return Err(invalid_derivation());
+    }
+    let [purpose, coin_type, account, scope, child_index] = derivation.derivation_path[..] else {
+        return Err(invalid_derivation());
+    };
+    if purpose != (44 | HARDENED)
+        || coin_type != (expected_coin_type | HARDENED)
+        || account != (ACCOUNT_INDEX | HARDENED)
+        || scope & HARDENED != 0
+        || child_index & HARDENED != 0
+    {
+        return Err(invalid_derivation());
+    }
+    let scope = TransparentInputScope::from_index(scope)?;
+    let child = NonHardenedChildIndex::from_index(child_index).ok_or_else(invalid_derivation)?;
+    let derived = context
+        .account_pubkey
+        .derive_address_pubkey(scope.key_scope(), child)
+        .map_err(|_| invalid_derivation())?;
+    let derived_bytes = derived.serialize();
+    if &derived_bytes != pubkey {
+        return Err(if output {
+            TransparentInputError::OutputPubkeyMismatch(index)
+        } else {
+            TransparentInputError::PubkeyMismatch(index)
+        });
+    }
+    let expected_script = TransparentAddress::from_pubkey(&derived)
+        .script()
+        .to_bytes();
+    if script_pubkey != expected_script {
+        return Err(if output {
+            TransparentInputError::OutputScriptMismatch(index)
+        } else {
+            TransparentInputError::ScriptMismatch(index)
+        });
+    }
+    Ok((scope, child_index, derived_bytes))
+}
+
+/// Revalidates and signs the exact reviewed transparent input set.
+pub fn sign_transparent_inputs(
+    network: NetworkId,
+    pczt: &Pczt,
+    context: &TransparentAccountContext,
+    ordinary: &AccountContext,
+    reviewed: &[ReviewedTransparentInput],
+    seed: &[u8],
+) -> Result<Vec<TransparentInputSignature>, TransparentInputError> {
+    if ordinary.network() != context.network()
+        || ordinary.account_commitment() != context.account_commitment()
+    {
+        return Err(TransparentInputError::AccountMismatch);
+    }
+    let fresh = validate_transparent_inputs(network, pczt, context, reviewed.len())?;
+    if fresh != reviewed {
+        return Err(TransparentInputError::ReviewBinding);
+    }
+    if reviewed.is_empty() {
+        return Ok(Vec::new());
+    }
+    derive_matching_spending_key(ordinary, seed)
+        .map_err(|_| TransparentInputError::SeedMismatch)?;
+    let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
+        .ok_or(TransparentInputError::SeedMismatch)?;
+    if fingerprint != context.seed_fingerprint {
+        return Err(TransparentInputError::SeedMismatch);
+    }
+    let account_privkey =
+        AccountPrivKey::from_seed(&network_params(network), seed, zip32::AccountId::ZERO)
+            .map_err(|_| TransparentInputError::SeedMismatch)?;
+    if account_privkey.to_account_pubkey() != context.account_pubkey {
+        return Err(TransparentInputError::SeedMismatch);
+    }
+
+    let mut resolved = pczt.clone();
+    resolved
+        .resolve_fields()
+        .map_err(|error| TransparentInputError::Pczt(format!("field resolution: {error}")))?;
+    let mut signer = Signer::new(resolved)
+        .map_err(|error| TransparentInputError::Pczt(format!("signer: {error:?}")))?;
+    for input in reviewed {
+        let child_index = NonHardenedChildIndex::from_index(input.child_index).ok_or(
+            TransparentInputError::InvalidDerivation(input.action_index as usize),
+        )?;
+        let key = account_privkey
+            .derive_secret_key(input.scope.key_scope(), child_index)
+            .map_err(|_| TransparentInputError::SeedMismatch)?;
+        signer
+            .sign_transparent(input.action_index as usize, &key)
+            .map_err(|error| TransparentInputError::Signing(format!("{error:?}")))?;
+    }
+    let signed = transparent_wire(&signer.finish())?;
+    let mut signatures = Vec::with_capacity(reviewed.len());
+    for input in reviewed {
+        let encoded = signed
+            .inputs
+            .get(input.action_index as usize)
+            .and_then(|value| value.partial_signatures.get(&input.pubkey))
+            .ok_or(TransparentInputError::MissingSignature(input.action_index))?;
+        let (&sighash_type, der) = encoded
+            .split_last()
+            .ok_or(TransparentInputError::MissingSignature(input.action_index))?;
+        if sighash_type != input.sighash_type {
+            return Err(TransparentInputError::SignatureSighash(input.action_index));
+        }
+        let signature = secp256k1::ecdsa::Signature::from_der(der)
+            .map_err(|_| TransparentInputError::InvalidSignature(input.action_index))?
+            .serialize_compact();
+        signatures.push(TransparentInputSignature {
+            action_index: input.action_index,
+            signature,
+        });
+    }
+    Ok(signatures)
+}
+
+#[derive(Deserialize)]
+struct TransparentBundleWire {
+    inputs: Vec<TransparentInputWire>,
+    #[allow(dead_code)]
+    outputs: Vec<TransparentOutputWire>,
+}
+
+#[serde_as]
+#[derive(Deserialize)]
+struct TransparentInputWire {
+    prevout_txid: [u8; 32],
+    prevout_index: u32,
+    #[allow(dead_code)]
+    sequence: Option<u32>,
+    #[allow(dead_code)]
+    required_time_lock_time: Option<u32>,
+    #[allow(dead_code)]
+    required_height_lock_time: Option<u32>,
+    script_sig: Option<Vec<u8>>,
+    value: u64,
+    script_pubkey: Vec<u8>,
+    redeem_script: Option<Vec<u8>>,
+    #[serde_as(as = "BTreeMap<[_; 33], _>")]
+    partial_signatures: BTreeMap<[u8; 33], Vec<u8>>,
+    sighash_type: u8,
+    #[serde_as(as = "BTreeMap<[_; 33], _>")]
+    bip32_derivation: BTreeMap<[u8; 33], Zip32Wire>,
+    ripemd160_preimages: BTreeMap<[u8; 20], Vec<u8>>,
+    sha256_preimages: BTreeMap<[u8; 32], Vec<u8>>,
+    hash160_preimages: BTreeMap<[u8; 20], Vec<u8>>,
+    hash256_preimages: BTreeMap<[u8; 32], Vec<u8>>,
+    proprietary: BTreeMap<String, Vec<u8>>,
+}
+
+#[serde_as]
+#[derive(Deserialize)]
+struct TransparentOutputWire {
+    value: u64,
+    script_pubkey: Vec<u8>,
+    redeem_script: Option<Vec<u8>>,
+    #[serde_as(as = "BTreeMap<[_; 33], _>")]
+    bip32_derivation: BTreeMap<[u8; 33], Zip32Wire>,
+    #[allow(dead_code)]
+    user_address: Option<String>,
+    #[allow(dead_code)]
+    proprietary: BTreeMap<String, Vec<u8>>,
+}
+
+#[derive(Deserialize)]
+struct Zip32Wire {
+    seed_fingerprint: [u8; 32],
+    derivation_path: Vec<u32>,
+}
+
+fn transparent_wire(pczt: &Pczt) -> Result<TransparentBundleWire, TransparentInputError> {
+    let bytes = postcard::to_allocvec(pczt.transparent())
+        .map_err(|error| TransparentInputError::Pczt(format!("transparent encoding: {error}")))?;
+    postcard::from_bytes(&bytes)
+        .map_err(|error| TransparentInputError::Pczt(format!("transparent decoding: {error}")))
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum TransparentInputError {
+    #[error("transparent account index {0} is unsupported")]
+    UnsupportedAccount(u32),
+    #[error("transparent account public key is invalid")]
+    InvalidAccountPubkey,
+    #[error("transparent account network does not match the request")]
+    NetworkMismatch,
+    #[error("ordinary and transparent account contexts do not match")]
+    AccountMismatch,
+    #[error("transparent input count {actual} exceeds {maximum}")]
+    InputLimit { actual: usize, maximum: usize },
+    #[error("transparent input {0} has an unsupported script")]
+    UnsupportedScript(usize),
+    #[error("transparent input {0} contains signing or unsupported metadata")]
+    UnexpectedInputMetadata(usize),
+    #[error("transparent input {index} uses unsupported sighash type {sighash_type:#04x}")]
+    UnsupportedSighash { index: usize, sighash_type: u8 },
+    #[error("transparent input {0} must contain exactly one BIP-44 derivation")]
+    DerivationCount(usize),
+    #[error("transparent input {0} has an invalid BIP-44 derivation")]
+    InvalidDerivation(usize),
+    #[error("transparent input uses an unsupported BIP-44 scope")]
+    UnsupportedScope,
+    #[error("transparent input {0} public key does not match its derivation")]
+    PubkeyMismatch(usize),
+    #[error("transparent input {0} script does not match its derived public key")]
+    ScriptMismatch(usize),
+    #[error("transparent input {0} value is invalid")]
+    InvalidValue(usize),
+    #[error("transparent inputs contain a duplicate outpoint")]
+    DuplicateOutpoint,
+    #[error("transparent output count {actual} exceeds {maximum}")]
+    OutputLimit { actual: usize, maximum: usize },
+    #[error("transparent output {0} must contain at most one BIP-44 derivation")]
+    OutputDerivationCount(usize),
+    #[error("transparent output {0} has an invalid BIP-44 derivation")]
+    InvalidOutputDerivation(usize),
+    #[error("transparent output {0} public key does not match its derivation")]
+    OutputPubkeyMismatch(usize),
+    #[error("transparent output {0} script does not match its derived public key")]
+    OutputScriptMismatch(usize),
+    #[error("transparent output {0} value is invalid")]
+    InvalidOutputValue(usize),
+    #[error("transparent PCZT validation failed: {0}")]
+    Pczt(String),
+    #[error("transparent review binding changed")]
+    ReviewBinding,
+    #[error("protected seed does not match the transparent account")]
+    SeedMismatch,
+    #[error("transparent signing failed: {0}")]
+    Signing(String),
+    #[error("transparent signature is missing at input {0}")]
+    MissingSignature(u32),
+    #[error("transparent signature sighash changed at input {0}")]
+    SignatureSighash(u32),
+    #[error("transparent signature is invalid at input {0}")]
+    InvalidSignature(u32),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pczt::roles::redactor::Redactor;
+    use seal_protocol::Message;
+
+    const ACCOUNT: &[u8] = include_bytes!(
+        "../../seal-mobile/test-fixtures/linked-tex-native-vault/account-export.cbor"
+    );
+    const EXTENSION: &[u8] = include_bytes!(
+        "../../seal-mobile/test-fixtures/linked-tex-native-vault/tex-account-extension.cbor"
+    );
+    const PAYMENT: &[u8] = include_bytes!(
+        "../../seal-mobile/test-fixtures/linked-tex-native-vault/payment-signer.pczt"
+    );
+    const FUNDING: &[u8] = include_bytes!(
+        "../../seal-mobile/test-fixtures/linked-tex-native-vault/funding-signer.pczt"
+    );
+
+    fn fixture() -> (NetworkId, Pczt, AccountContext, TransparentAccountContext) {
+        let Message::AccountExport(export) = Message::decode(ACCOUNT).unwrap() else {
+            panic!("account export fixture");
+        };
+        let Message::TexAccountExtension(extension) = Message::decode(EXTENSION).unwrap() else {
+            panic!("transparent account fixture");
+        };
+        assert_eq!(export.network, extension.network);
+        assert_eq!(export.account_index, extension.account_index);
+        assert_eq!(
+            export.account_commitment,
+            extension.ordinary_account_commitment
+        );
+        let ordinary = AccountContext::from_ufvk(
+            export.network,
+            &export.canonical_ufvk,
+            export.account_commitment,
+        )
+        .unwrap();
+        let context = TransparentAccountContext::new(
+            &ordinary,
+            export.account_index,
+            *export.seed_fingerprint.as_bytes(),
+            extension.transparent_account_pubkey,
+        )
+        .unwrap();
+        (
+            export.network,
+            Pczt::parse(PAYMENT).unwrap(),
+            ordinary,
+            context,
+        )
+    }
+
+    #[test]
+    fn validates_owned_ephemeral_payment_input() {
+        let (network, pczt, _, context) = fixture();
+        let reviewed = validate_transparent_inputs(network, &pczt, &context, 1).unwrap();
+
+        assert_eq!(reviewed.len(), 1);
+        assert_eq!(reviewed[0].action_index, 0);
+        assert_eq!(reviewed[0].scope, TransparentInputScope::Ephemeral);
+        assert_eq!(reviewed[0].sighash_type, SIGHASH_ALL);
+        assert!(reviewed[0].value_zat > 0);
+        assert_ne!(reviewed[0].sighash, [0; 32]);
+    }
+
+    #[test]
+    fn rejects_unpaired_seed_fingerprint_and_missing_derivation() {
+        let (network, pczt, ordinary, context) = fixture();
+        let wrong = TransparentAccountContext::new(
+            &ordinary,
+            ACCOUNT_INDEX,
+            [0x55; 32],
+            context.serialized_account_pubkey(),
+        )
+        .unwrap();
+        assert!(matches!(
+            validate_transparent_inputs(network, &pczt, &wrong, 1),
+            Err(TransparentInputError::InvalidDerivation(0))
+        ));
+
+        let redacted = Redactor::new(pczt)
+            .redact_transparent_with(|mut bundle| {
+                bundle.redact_input(0, |mut input| input.clear_bip32_derivation());
+            })
+            .finish();
+        assert!(matches!(
+            validate_transparent_inputs(network, &redacted, &context, 1),
+            Err(TransparentInputError::DerivationCount(0))
+        ));
+    }
+
+    #[test]
+    fn enforces_input_resource_limit() {
+        let (network, pczt, _, context) = fixture();
+        assert!(matches!(
+            validate_transparent_inputs(network, &pczt, &context, 0),
+            Err(TransparentInputError::InputLimit {
+                actual: 1,
+                maximum: 0
+            })
+        ));
+    }
+
+    #[test]
+    fn marks_only_verified_internal_or_ephemeral_outputs_as_change() {
+        let (network, payment, _, context) = fixture();
+        let payment_outputs = classify_transparent_outputs(network, &payment, &context, 1).unwrap();
+        assert_eq!(payment_outputs.len(), 1);
+        assert_eq!(
+            payment_outputs[0].classification,
+            TransparentOutputClassification::External
+        );
+
+        let funding = Pczt::parse(FUNDING).unwrap();
+        let funding_outputs = classify_transparent_outputs(network, &funding, &context, 1).unwrap();
+        assert_eq!(
+            funding_outputs[0].classification,
+            TransparentOutputClassification::External
+        );
+
+        let child_index = 7;
+        let child = NonHardenedChildIndex::from_index(child_index).unwrap();
+        let pubkey = context
+            .account_pubkey
+            .derive_address_pubkey(TransparentKeyScope::EPHEMERAL, child)
+            .unwrap()
+            .serialize();
+        let script =
+            TransparentAddress::from_pubkey(&secp256k1::PublicKey::from_slice(&pubkey).unwrap())
+                .script()
+                .to_bytes();
+        let derivation = Zip32Wire {
+            seed_fingerprint: context.seed_fingerprint(),
+            derivation_path: vec![
+                44 | HARDENED,
+                network_params(network).network_type().coin_type() | HARDENED,
+                ACCOUNT_INDEX | HARDENED,
+                2,
+                child_index,
+            ],
+        };
+        let (scope, derived_index, derived_pubkey) = validate_owned_path(
+            0,
+            &pubkey,
+            &derivation,
+            &script,
+            &context,
+            network_params(network).network_type().coin_type(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(scope, TransparentInputScope::Ephemeral);
+        assert_eq!(derived_index, child_index);
+        assert_eq!(derived_pubkey, pubkey);
+    }
+
+    #[cfg(feature = "native-vault")]
+    #[test]
+    fn signs_reviewed_input_as_verified_compact_ecdsa() {
+        let (network, pczt, ordinary, context) = fixture();
+        let reviewed = validate_transparent_inputs(network, &pczt, &context, 1).unwrap();
+        let seed = bip39::Mnemonic::from_entropy(&[0; 32])
+            .unwrap()
+            .to_seed_normalized("");
+        let signatures =
+            sign_transparent_inputs(network, &pczt, &context, &ordinary, &reviewed, &seed).unwrap();
+
+        assert_eq!(signatures.len(), 1);
+        assert_eq!(signatures[0].action_index, 0);
+        let signature =
+            secp256k1::ecdsa::Signature::from_compact(&signatures[0].signature).unwrap();
+        let message = secp256k1::Message::from_digest(reviewed[0].sighash);
+        let pubkey = secp256k1::PublicKey::from_slice(&reviewed[0].pubkey).unwrap();
+        secp256k1::Secp256k1::verification_only()
+            .verify_ecdsa(&message, &signature, &pubkey)
+            .unwrap();
+    }
+}

@@ -5,7 +5,10 @@
 //! obtain the borrowed bytes through the approved protected key-access operation.
 //! Neither this surface nor its lease is exposed through the Dart JSON bridge.
 
-use seal_protocol::{ContextSigningResponse, LinkedTexResponse, SigningResponse};
+use seal_protocol::{
+    ContextSigningResponse, LinkedTexResponse, OperationDigest, ReviewHash, SigningResponse,
+    TransparentOperationResponse,
+};
 use zeroize::Zeroize;
 
 use crate::independent_batch::{
@@ -16,6 +19,7 @@ use crate::multiple_recipient::{
     ValidatedMultipleRecipientRequest, sign_multiple_recipient_authorized,
 };
 use crate::spend_v2::{ValidatedSpendV2, sign_context_spend_v2, sign_spend_v2};
+use crate::transparent_operation::{ValidatedTransparentOperation, sign_transparent_operation};
 use crate::{AuthorizedRequest, ValidatedRequest, sign_authorized};
 
 #[derive(Clone, Copy)]
@@ -91,6 +95,26 @@ impl LinkedTexReviewBinding {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct TransparentOperationReviewBinding {
+    operation_digest: OperationDigest,
+    review_hash: ReviewHash,
+}
+
+impl TransparentOperationReviewBinding {
+    pub const fn from_bytes(operation_digest: [u8; 32], review_hash: [u8; 32]) -> Self {
+        Self {
+            operation_digest: OperationDigest(operation_digest),
+            review_hash: ReviewHash::new(review_hash),
+        }
+    }
+
+    fn matches(&self, validated: &ValidatedTransparentOperation) -> bool {
+        self.operation_digest == validated.operation_digest()
+            && self.review_hash == validated.review_hash()
+    }
+}
+
 struct NativeLease([u8; 32]);
 
 impl Drop for NativeLease {
@@ -134,6 +158,12 @@ pub struct NativeIndependentBatchOperation {
 /// A separate one-use owner for the complete linked TEX pair.
 pub struct NativeLinkedTexOperation {
     request: ValidatedLinkedTexRequest,
+    lease: NativeLease,
+}
+
+/// A separate one-use owner for one general transparent operation.
+pub struct NativeTransparentOperation {
+    request: ValidatedTransparentOperation,
     lease: NativeLease,
 }
 
@@ -372,6 +402,55 @@ impl NativeLinkedTexOperation {
             return Err(FinishError::LeaseMismatch);
         }
         sign_linked_tex_authorized(self.request.authorize_native(), authenticated_bytes)
+            .map_err(|_| FinishError::SigningFailed)
+    }
+}
+
+impl NativeTransparentOperation {
+    /// Consumes the exact validated operation, including on binding failure.
+    pub fn begin(
+        validated: ValidatedTransparentOperation,
+        observed: TransparentOperationReviewBinding,
+    ) -> Result<Self, BeginError> {
+        if !observed.matches(&validated) {
+            return Err(BeginError::BindingMismatch);
+        }
+        let mut lease = NativeLease([0; 32]);
+        for _ in 0..3 {
+            getrandom::fill(&mut lease.0).map_err(|_| BeginError::EntropyUnavailable)?;
+            if lease.0 != [0; 32] {
+                return Ok(Self {
+                    request: validated,
+                    lease,
+                });
+            }
+        }
+        Err(BeginError::EntropyUnavailable)
+    }
+
+    pub fn lease_bytes(&self) -> &[u8; 32] {
+        &self.lease.0
+    }
+
+    pub fn matches_lease(&self, candidate: &[u8; 32]) -> bool {
+        self.lease.0 == *candidate
+    }
+
+    #[cfg(feature = "native-vault")]
+    pub(crate) fn account_commitment(&self) -> seal_protocol::AccountCommitment {
+        self.request.account_commitment()
+    }
+
+    /// Consumes the complete operation on every terminal result.
+    pub(crate) fn finish(
+        self,
+        candidate: &[u8; 32],
+        authenticated_bytes: &[u8],
+    ) -> Result<TransparentOperationResponse, FinishError> {
+        if !self.matches_lease(candidate) {
+            return Err(FinishError::LeaseMismatch);
+        }
+        sign_transparent_operation(self.request.authorize_native(), authenticated_bytes)
             .map_err(|_| FinishError::SigningFailed)
     }
 }
