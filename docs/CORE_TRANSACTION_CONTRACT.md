@@ -28,12 +28,13 @@ device maximum claim.
 
 ## Paired Sapling review context (SDK contract)
 
-Native app admission is **not connected** in this unit. The protocol and core
-SDK define the contract; a later authenticated native export flow and an atomic
-Companion import must explicitly adopt it. Existing kind-1 cap-3 pairings never
-gain this context automatically. Adding or replacing the context requires an
-explicit re-pair, and the Companion must store the complete envelope with the
-same local account UUID in one transaction.
+The SDK, authenticated native pairing export and atomic Companion import
+implement this context contract. Existing kind-1 cap-3 pairings never gain it
+automatically. Adding or replacing the context requires an explicit re-pair;
+the Companion stores the complete envelope with the same local account UUID
+in one transaction. Native and host fixture evidence is separate from current
+paired-platform acceptance. Public Sapling recipient quotes remain gated until
+their complete app path is accepted; the context alone grants no new route.
 
 One account pairing QR uses protocol version 1, message kind 9, and canonical
 CBOR array `[1, 9, base_account_v1_bytes, review_context_or_null]`.
@@ -114,10 +115,11 @@ its actual proposal through Review and PCZT preparation. Never replace it with
 balance minus a guessed fee, a dust remainder, or a second selection after
 approval. The offline app cannot independently know the online balance; a
 verified transaction without change is described as having no change returned.
-The current Max estimation API discards its proposal and returns only a
-summary. The Companion implementation must add exact proposal storage and
-reservation at quote/review time; that retention is required new state plumbing,
-not a property already provided by the estimate API.
+The Companion's dedicated offline Max API retains the proposal and reserves
+its exact inputs at quote/review time, then transfers that same proposal into
+the signing owner. The ordinary balance-estimate API is not a substitute for
+this retained proposal. Application acceptance must exercise that transfer
+through the composer and review, rather than recreating a proposal in a test.
 
 ## Unified single-transaction validation
 
