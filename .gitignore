@@ -42,6 +42,7 @@ artifacts/
 !/docs/PRODUCT_ACCEPTANCE.md
 !/docs/PRODUCT_UX.md
 !/docs/CORE_TRANSACTION_CONTRACT.md
+!/docs/TRANSPARENT_OPERATIONS.md
 
 # Dependency lockfiles are versioned once their build systems exist.
 
