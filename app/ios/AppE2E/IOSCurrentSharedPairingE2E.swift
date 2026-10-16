@@ -557,7 +557,8 @@ enum IOSCurrentSharedPairingE2E {
           let pngHashes = ordered.compactMap { $0["pngSha256"] as? String }
           accepted = Set(value.keys) == Set(["schema", "syntheticOnly", "namespace", "runId",
                                               "requestSha256", "responseSha256", "decodedResponseSha256",
-                                              "decodedFrameReceiptSha256", "orderedFramePngSha256",
+                                              "decodedFrameReceiptSha256", "captureReceiptSha256",
+                                              "orderedFramePngSha256",
                                               "orderedMatrixSha256", "frameCount", "companionCommit", "companionTree"])
             && value["schema"] as? String == "seal.current-shared-response-consumed.v1"
             && value["syntheticOnly"] as? Bool == true
@@ -569,14 +570,17 @@ enum IOSCurrentSharedPairingE2E {
             && Self.sha256(decoded) == expectedResponse
             && value["decodedResponseSha256"] as? String == expectedResponse
             && value["decodedFrameReceiptSha256"] as? String == Self.sha256(receiptData)
+            && Self.isDigest(value["captureReceiptSha256"] as? String)
             && value["orderedFramePngSha256"] as? [String] == pngHashes
             && value["orderedMatrixSha256"] as? [String] == expectedMatrices
             && Set(receipt.keys) == Set(["schema", "syntheticOnly", "namespace", "runId",
-                                         "decodedResponseSha256", "frameCount", "orderedFrames"])
+                                         "captureReceiptSha256", "decodedResponseSha256",
+                                         "frameCount", "orderedFrames"])
             && receipt["schema"] as? String == "seal.current-shared-decoded-frames.v1"
             && receipt["syntheticOnly"] as? Bool == true
             && receipt["namespace"] as? String == self.namespace
             && receipt["runId"] as? String == self.runId
+            && receipt["captureReceiptSha256"] as? String == value["captureReceiptSha256"] as? String
             && receipt["decodedResponseSha256"] as? String == expectedResponse
             && receipt["frameCount"] as? Int == expectedFrameCount
             && ordered.count == expectedFrameCount

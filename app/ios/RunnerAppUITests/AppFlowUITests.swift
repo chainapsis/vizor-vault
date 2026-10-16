@@ -285,13 +285,17 @@ final class AppFlowUITests: XCTestCase {
     if isCurrentSharedPairingTest {
       let namespace = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_NAMESPACE"])
       let runId = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_RUN_ID"])
+      let network = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_CURRENT_SHARED_NETWORK"])
+      let sources = try currentSharedSourceEnvironment()
       guard namespace.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil,
-            runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
+            runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
+            ["mainnet", "testnet"].contains(network) else {
         throw NSError(domain: "CurrentSharedPairing", code: 1)
       }
       app.launchArguments += ["--seal-current-shared-pairing", namespace]
       app.launchEnvironment["SEAL_CURRENT_SHARED_RUN_ID"] = runId
-      try prepareCurrentSharedUIBridge(namespace: namespace, runId: runId)
+      try prepareCurrentSharedUIBridge(namespace: namespace, runId: runId,
+                                       network: network, sources: sources)
     }
     if name.contains("testNetworkAdoptionFlow") {
       let network = try XCTUnwrap(ProcessInfo.processInfo.environment["SEAL_ADOPTION_NETWORK"])
@@ -519,7 +523,8 @@ final class AppFlowUITests: XCTestCase {
     ], name: "seal-ios-current-shared-pairing-ui.json")
   }
 
-  private func prepareCurrentSharedUIBridge(namespace: String, runId: String) throws {
+  private func prepareCurrentSharedUIBridge(namespace: String, runId: String, network: String,
+                                            sources: [String: String]) throws {
     let root = currentSharedUIBridgeRoot(namespace: namespace)
     let manager = FileManager.default
     try manager.createDirectory(at: root.deletingLastPathComponent(),
@@ -530,9 +535,20 @@ final class AppFlowUITests: XCTestCase {
     }
     try manager.createDirectory(at: root, withIntermediateDirectories: false,
                                 attributes: [.posixPermissions: 0o700])
+    let captures = root.appendingPathComponent("captures", isDirectory: true)
+    try manager.createDirectory(at: captures, withIntermediateDirectories: false,
+                                attributes: [.posixPermissions: 0o700])
+    for phase in ["pairing", "response"] {
+      try manager.createDirectory(at: captures.appendingPathComponent(phase, isDirectory: true),
+                                  withIntermediateDirectories: false,
+                                  attributes: [.posixPermissions: 0o700])
+    }
     let marker: [String: Any] = [
       "schema": "seal.current-shared-ui-runner.v1", "syntheticOnly": true,
-      "namespace": namespace, "runId": runId,
+      "namespace": namespace, "runId": runId, "network": network,
+      "pocCommit": sources["pocCommit"]!, "pocTree": sources["pocTree"]!,
+      "companionCommit": sources["companionCommit"]!,
+      "companionTree": sources["companionTree"]!,
     ]
     let data = try JSONSerialization.data(withJSONObject: marker, options: [.sortedKeys])
     try writeCurrentSharedExclusive(data, to: root.appendingPathComponent("runner-launch.json"))
@@ -546,7 +562,7 @@ final class AppFlowUITests: XCTestCase {
       RunLoop.current.run(until: Date().addingTimeInterval(0.05))
     }
     let inventory = Set(try FileManager.default.contentsOfDirectory(atPath: root.path))
-    guard inventory == Set(["runner-launch.json", "handoff.json", "request-ready.json"])
+    guard inventory == Set(["runner-launch.json", "handoff.json", "request-ready.json", "captures"])
     else { throw NSError(domain: "CurrentSharedPairingUIOracleInventory", code: 1) }
     let handoffData = try readCurrentSharedBounded(handoff: root.appendingPathComponent("handoff.json"),
                                                    maximum: 192 * 1024)
@@ -562,7 +578,20 @@ final class AppFlowUITests: XCTestCase {
           handoff["syntheticOnly"] as? Bool == true,
           handoff["namespace"] as? String == namespace,
           handoff["runId"] as? String == app.launchEnvironment["SEAL_CURRENT_SHARED_RUN_ID"],
-          ["mainnet", "testnet"].contains(handoff["network"] as? String ?? ""),
+          let markerData = try? readCurrentSharedBounded(
+            handoff: root.appendingPathComponent("runner-launch.json"), maximum: 4096),
+          let marker = try? JSONSerialization.jsonObject(with: markerData) as? [String: Any],
+          Set(marker.keys) == Set(["schema", "syntheticOnly", "namespace", "runId", "network",
+                                  "pocCommit", "pocTree", "companionCommit", "companionTree"]),
+          marker["schema"] as? String == "seal.current-shared-ui-runner.v1",
+          marker["syntheticOnly"] as? Bool == true,
+          marker["namespace"] as? String == namespace,
+          marker["runId"] as? String == app.launchEnvironment["SEAL_CURRENT_SHARED_RUN_ID"],
+          handoff["network"] as? String == marker["network"] as? String,
+          handoff["pocCommit"] as? String == marker["pocCommit"] as? String,
+          handoff["pocTree"] as? String == marker["pocTree"] as? String,
+          handoff["companionCommit"] as? String == marker["companionCommit"] as? String,
+          handoff["companionTree"] as? String == marker["companionTree"] as? String,
           handoff["profile"] as? String == "ordinary",
           handoff["urType"] as? String == "bytes",
           isCurrentSharedDigest(handoff["pairingSha256"]),
@@ -594,6 +623,24 @@ final class AppFlowUITests: XCTestCase {
     FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("seal-current-shared-ui", isDirectory: true)
       .appendingPathComponent(namespace, isDirectory: true)
+  }
+
+  private func currentSharedSourceEnvironment() throws -> [String: String] {
+    let names = [
+      "pocCommit": "SEAL_CURRENT_SHARED_POC_COMMIT",
+      "pocTree": "SEAL_CURRENT_SHARED_POC_TREE",
+      "companionCommit": "SEAL_CURRENT_SHARED_COMPANION_COMMIT",
+      "companionTree": "SEAL_CURRENT_SHARED_COMPANION_TREE",
+    ]
+    var result: [String: String] = [:]
+    for (key, name) in names {
+      let value = try XCTUnwrap(ProcessInfo.processInfo.environment[name])
+      guard isCurrentSharedSource(value) else {
+        throw NSError(domain: "CurrentSharedPairingSource", code: 1)
+      }
+      result[key] = value
+    }
+    return result
   }
 
   private func readCurrentSharedBounded(handoff url: URL, maximum: Int) throws -> Data {
@@ -697,13 +744,67 @@ final class AppFlowUITests: XCTestCase {
       wait("Play QR")
       for _ in 0..<count where position()?.0 != 1 { tap("Next frame") }
     }
+    var captured: [[String: Any]] = []
     for index in 1...count {
       wait("\(label) frame \(index) of \(count). Scan with your wallet app.")
       XCTAssertEqual(position()?.0, index)
-      recordDesignScreen(String(format: "current-shared-%@-%@-frame-%03d.png", namespace, suffix, index))
+      let screenshot = app.screenshot()
+      let file = String(format: "frame-%03d.png", index)
+      let png = screenshot.pngRepresentation
+      XCTAssertGreaterThan(png.count, 0)
+      XCTAssertLessThanOrEqual(png.count, 16 * 1024 * 1024)
+      let phaseRoot = currentSharedUIBridgeRoot(namespace: namespace)
+        .appendingPathComponent("captures", isDirectory: true)
+        .appendingPathComponent(suffix, isDirectory: true)
+      do { try writeCurrentSharedExclusive(png, to: phaseRoot.appendingPathComponent(file)) }
+      catch { XCTFail("Could not publish current paired QR pixels: \(error)"); return 0 }
+      captured.append(["index": index - 1, "file": file, "pngBytes": png.count,
+                       "pngSha256": currentSharedSha256(png)])
+      let attachment = XCTAttachment(screenshot: screenshot)
+      attachment.name = String(format: "current-shared-%@-%@-frame-%03d.png",
+                               namespace, suffix, index)
+      attachment.lifetime = .keepAlways
+      add(attachment)
       if index < count { tap("Next frame") }
     }
+    do { try publishCurrentSharedCapture(namespace: namespace, phase: suffix,
+                                         frameCount: count, frames: captured) }
+    catch { XCTFail("Could not publish current paired QR capture receipt: \(error)"); return 0 }
     return count
+  }
+
+  private func publishCurrentSharedCapture(namespace: String, phase: String, frameCount: Int,
+                                           frames: [[String: Any]]) throws {
+    guard ["pairing", "response"].contains(phase), frames.count == frameCount else {
+      throw NSError(domain: "CurrentSharedPairingCapture", code: 1)
+    }
+    let markerData = try readCurrentSharedBounded(
+      handoff: currentSharedUIBridgeRoot(namespace: namespace)
+        .appendingPathComponent("runner-launch.json"), maximum: 4096)
+    let marker = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: markerData) as? [String: Any])
+    let phaseRoot = currentSharedUIBridgeRoot(namespace: namespace)
+      .appendingPathComponent("captures", isDirectory: true)
+      .appendingPathComponent(phase, isDirectory: true)
+    let receipt: [String: Any] = [
+      "schema": "seal.current-shared-ui-capture.v1", "syntheticOnly": true,
+      "namespace": namespace, "runId": marker["runId"]!, "network": marker["network"]!,
+      "pocCommit": marker["pocCommit"]!, "pocTree": marker["pocTree"]!,
+      "companionCommit": marker["companionCommit"]!,
+      "companionTree": marker["companionTree"]!,
+      "phase": phase, "frameCount": frameCount, "orderedFrames": frames,
+    ]
+    let receiptData = try JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys])
+    try writeCurrentSharedExclusive(receiptData,
+      to: phaseRoot.appendingPathComponent("capture.json"))
+    let ready: [String: Any] = [
+      "schema": "seal.current-shared-ui-capture-ready.v1", "syntheticOnly": true,
+      "namespace": namespace, "runId": marker["runId"]!, "phase": phase,
+      "frameCount": frameCount, "captureSha256": currentSharedSha256(receiptData),
+    ]
+    let readyData = try JSONSerialization.data(withJSONObject: ready, options: [.sortedKeys])
+    try writeCurrentSharedExclusive(readyData,
+      to: phaseRoot.appendingPathComponent("capture-ready.json"))
   }
 
   private func runNativeProducerSigningProfiles() throws {

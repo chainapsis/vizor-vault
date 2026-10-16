@@ -47,6 +47,40 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
                         "changePool": "ironwood", "accountName": "Account 0"},
         }
 
+    def make_ui_capture(self, pngs: list[bytes], phase: str = "response") -> tuple[Path, str]:
+        ui_root = Path(self.temporary.name) / f"ui-{phase}-{len(pngs)}"
+        phase_root = ui_root / "captures" / phase
+        phase_root.mkdir(parents=True)
+        marker = {
+            "schema": "seal.current-shared-ui-runner.v1", "syntheticOnly": True,
+            "namespace": self.namespace, "runId": self.run_id, "network": "mainnet",
+            "pocCommit": "3" * 40, "pocTree": "4" * 40,
+            "companionCommit": "5" * 40, "companionTree": "6" * 40,
+        }
+        (ui_root / "runner-launch.json").write_bytes(handoff._json(marker))
+        ordered = []
+        for index, png in enumerate(pngs):
+            file = f"frame-{index + 1:03d}.png"
+            (phase_root / file).write_bytes(png)
+            ordered.append({"index": index, "file": file, "pngBytes": len(png),
+                            "pngSha256": hashlib.sha256(png).hexdigest()})
+        receipt = {
+            **{key: marker[key] for key in ("namespace", "runId", "network", "pocCommit",
+                                             "pocTree", "companionCommit", "companionTree")},
+            "schema": "seal.current-shared-ui-capture.v1", "syntheticOnly": True,
+            "phase": phase, "frameCount": len(pngs), "orderedFrames": ordered,
+        }
+        receipt_bytes = handoff._json(receipt)
+        (phase_root / "capture.json").write_bytes(receipt_bytes)
+        receipt_hash = hashlib.sha256(receipt_bytes).hexdigest()
+        ready = {
+            "schema": "seal.current-shared-ui-capture-ready.v1", "syntheticOnly": True,
+            "namespace": self.namespace, "runId": self.run_id, "phase": phase,
+            "frameCount": len(pngs), "captureSha256": receipt_hash,
+        }
+        (phase_root / "capture-ready.json").write_bytes(handoff._json(ready))
+        return ui_root, receipt_hash
+
     def test_request_requires_actual_pairing_and_publishes_ready_last(self) -> None:
         pairing_hash = "7" * 64
         (self.root / "output" / "pairing-ready.json").write_text(json.dumps({
@@ -79,6 +113,8 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         (ui_root / "runner-launch.json").write_text(json.dumps({
             "schema": "seal.current-shared-ui-runner.v1", "syntheticOnly": True,
             "namespace": self.namespace, "runId": self.run_id,
+            "network": "mainnet", "pocCommit": "3" * 40, "pocTree": "4" * 40,
+            "companionCommit": "5" * 40, "companionTree": "6" * 40,
         }))
         with self.assertRaises(FileNotFoundError):
             handoff.publish_ui_oracle(self.root, ui_root)
@@ -100,6 +136,46 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
                          {"runner-launch.json", "handoff.json", "request-ready.json"})
         with self.assertRaises(FileExistsError):
             handoff.publish_ui_oracle(self.root, ui_root)
+
+    def test_load_ui_capture_requires_ready_last_and_exact_pngs(self) -> None:
+        ui_root = Path(self.temporary.name) / "ui-capture"
+        phase_root = ui_root / "captures" / "response"
+        phase_root.mkdir(parents=True)
+        marker = {
+            "schema": "seal.current-shared-ui-runner.v1", "syntheticOnly": True,
+            "namespace": self.namespace, "runId": self.run_id, "network": "mainnet",
+            "pocCommit": "3" * 40, "pocTree": "4" * 40,
+            "companionCommit": "5" * 40, "companionTree": "6" * 40,
+        }
+        (ui_root / "runner-launch.json").write_bytes(handoff._json(marker))
+        with self.assertRaises(FileNotFoundError):
+            handoff.load_ui_capture(ui_root, "response")
+        pngs = [b"\x89PNG\r\n\x1a\nframe-one", b"\x89PNG\r\n\x1a\nframe-two"]
+        ordered = []
+        for index, png in enumerate(pngs):
+            file = f"frame-{index + 1:03d}.png"
+            (phase_root / file).write_bytes(png)
+            ordered.append({"index": index, "file": file, "pngBytes": len(png),
+                            "pngSha256": hashlib.sha256(png).hexdigest()})
+        receipt = {
+            **{key: marker[key] for key in ("namespace", "runId", "network", "pocCommit",
+                                             "pocTree", "companionCommit", "companionTree")},
+            "schema": "seal.current-shared-ui-capture.v1", "syntheticOnly": True,
+            "phase": "response", "frameCount": 2, "orderedFrames": ordered,
+        }
+        receipt_bytes = handoff._json(receipt)
+        (phase_root / "capture.json").write_bytes(receipt_bytes)
+        ready = {
+            "schema": "seal.current-shared-ui-capture-ready.v1", "syntheticOnly": True,
+            "namespace": self.namespace, "runId": self.run_id, "phase": "response",
+            "frameCount": 2, "captureSha256": hashlib.sha256(receipt_bytes).hexdigest(),
+        }
+        (phase_root / "capture-ready.json").write_bytes(handoff._json(ready))
+        loaded = handoff.load_ui_capture(ui_root, "response")
+        self.assertEqual(loaded["frames"], pngs)
+        self.assertEqual(loaded["receipt"]["orderedFrames"], ordered)
+        with self.assertRaises(FileNotFoundError):
+            handoff.load_ui_capture(ui_root, "pairing")
 
     def test_publications_do_not_clobber_existing_run_files(self) -> None:
         with self.assertRaises(FileExistsError):
@@ -141,23 +217,28 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         }))
         decoded = Path(self.temporary.name) / "decoded.cbor"
         decoded.write_bytes(response_bytes)
+        pngs = [b"\x89PNG\r\n\x1a\n" + bytes([index]) for index in range(3)]
+        ui_root, capture_receipt_hash = self.make_ui_capture(pngs)
         decoded_receipt = Path(self.temporary.name) / "decoded-frames.json"
         decoded_receipt.write_text(json.dumps({
             "schema": "seal.current-shared-decoded-frames.v1", "syntheticOnly": True,
             "namespace": self.namespace, "runId": self.run_id,
+            "captureReceiptSha256": capture_receipt_hash,
             "decodedResponseSha256": response_hash, "frameCount": 3,
-            "orderedFrames": [{"index": index, "pngSha256": str(index + 4) * 64,
+            "orderedFrames": [{"index": index,
+                               "pngSha256": hashlib.sha256(pngs[index]).hexdigest(),
                                "matrixSha256": str(index + 1) * 64}
                               for index in range(3)],
         }))
         handoff.publish_response_consumed(
             self.root, decoded_response_path=decoded,
-            decoded_frame_receipt_path=decoded_receipt)
+            decoded_frame_receipt_path=decoded_receipt, ui_runner_root=ui_root)
         receipt = json.loads((input_dir / "response-consumed.json").read_bytes())
         self.assertEqual(receipt["requestSha256"], "8" * 64)
         self.assertEqual(receipt["responseSha256"], response_hash)
         self.assertEqual(receipt["frameCount"], 3)
         self.assertEqual(receipt["companionCommit"], "5" * 40)
+        self.assertEqual(receipt["captureReceiptSha256"], capture_receipt_hash)
 
     def test_response_ack_rejects_frames_that_decode_to_other_bytes(self) -> None:
         input_dir, output_dir = self.root / "input", self.root / "output"
@@ -176,18 +257,22 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         }))
         decoded = Path(self.temporary.name) / "decoded.cbor"
         decoded.write_bytes(b"different response")
+        pngs = [b"\x89PNG\r\n\x1a\ndifferent"]
+        ui_root, capture_receipt_hash = self.make_ui_capture(pngs)
         decoded_receipt = Path(self.temporary.name) / "decoded-frames.json"
         decoded_receipt.write_text(json.dumps({
             "schema": "seal.current-shared-decoded-frames.v1", "syntheticOnly": True,
             "namespace": self.namespace, "runId": self.run_id,
+            "captureReceiptSha256": capture_receipt_hash,
             "decodedResponseSha256": hashlib.sha256(b"different response").hexdigest(),
             "frameCount": 1, "orderedFrames": [
-                {"index": 0, "pngSha256": "2" * 64, "matrixSha256": "1" * 64}],
+                {"index": 0, "pngSha256": hashlib.sha256(pngs[0]).hexdigest(),
+                 "matrixSha256": "1" * 64}],
         }))
         with self.assertRaisesRegex(ValueError, "does not match"):
             handoff.publish_response_consumed(
                 self.root, decoded_response_path=decoded,
-                decoded_frame_receipt_path=decoded_receipt)
+                decoded_frame_receipt_path=decoded_receipt, ui_runner_root=ui_root)
 
     def test_secure_reader_rejects_symlinked_input(self) -> None:
         source = Path(self.temporary.name) / "source"

@@ -162,12 +162,15 @@ def publish_ui_oracle(app_root: Path, ui_runner_root: Path) -> None:
     handoff = json.loads(handoff_bytes)
     ready = json.loads(ready_bytes)
     if not isinstance(handoff, dict) or not isinstance(ready, dict) \
-            or set(marker) != {"schema", "syntheticOnly", "namespace", "runId"} \
+            or set(marker) != {"schema", "syntheticOnly", "namespace", "runId", "network",
+                               "pocCommit", "pocTree", "companionCommit", "companionTree"} \
             or marker.get("schema") != "seal.current-shared-ui-runner.v1" \
             or marker.get("syntheticOnly") is not True \
             or handoff.get("schema") != "seal.current-shared-app-handoff.v1" \
             or handoff.get("namespace") != marker.get("namespace") \
             or handoff.get("runId") != marker.get("runId") \
+            or any(handoff.get(key) != marker.get(key) for key in (
+                "network", "pocCommit", "pocTree", "companionCommit", "companionTree")) \
             or ready != {"schema": "seal.current-shared-request-ready.v1",
                          "namespace": marker.get("namespace"), "runId": marker.get("runId"),
                          "handoffSha256": _digest(handoff_bytes)}:
@@ -178,8 +181,77 @@ def publish_ui_oracle(app_root: Path, ui_runner_root: Path) -> None:
     _exclusive(targets[1], ready_bytes)
 
 
+def load_ui_capture(ui_runner_root: Path, phase: str) -> dict[str, Any]:
+    if phase not in {"pairing", "response"}:
+        raise ValueError("invalid capture phase")
+    marker = _read_json(ui_runner_root / "runner-launch.json", 4096)
+    phase_root = ui_runner_root / "captures" / phase
+    _require_directory(phase_root)
+    ready = _read_json(phase_root / "capture-ready.json", 4096)
+    receipt_bytes = _read_bounded_regular(phase_root / "capture.json", 128 * 1024)
+    receipt = json.loads(receipt_bytes)
+    if not isinstance(receipt, dict):
+        raise ValueError("invalid capture receipt")
+    source_fields = ("namespace", "runId", "network", "pocCommit", "pocTree",
+                     "companionCommit", "companionTree")
+    frames = receipt.get("orderedFrames")
+    frame_count = receipt.get("frameCount")
+    expected_files = {"capture.json", "capture-ready.json"}
+    if isinstance(frame_count, int) and 1 <= frame_count <= 12:
+        expected_files.update(f"frame-{index:03d}.png" for index in range(1, frame_count + 1))
+    if set(marker) != {"schema", "syntheticOnly", *source_fields} \
+            or marker.get("schema") != "seal.current-shared-ui-runner.v1" \
+            or marker.get("syntheticOnly") is not True \
+            or not HEX32.fullmatch(marker.get("namespace", "")) \
+            or not HEX64.fullmatch(marker.get("runId", "")) \
+            or marker.get("network") not in {"mainnet", "testnet"} \
+            or any(not HEX40_OR_64.fullmatch(marker.get(key, "")) for key in (
+                "pocCommit", "pocTree", "companionCommit", "companionTree")) \
+            or set(path.name for path in phase_root.iterdir()) != expected_files \
+            or set(ready) != {"schema", "syntheticOnly", "namespace", "runId", "phase",
+                              "frameCount", "captureSha256"} \
+            or ready.get("schema") != "seal.current-shared-ui-capture-ready.v1" \
+            or ready.get("syntheticOnly") is not True \
+            or ready.get("captureSha256") != _digest(receipt_bytes) \
+            or set(receipt) != {"schema", "syntheticOnly", "namespace", "runId", "network",
+                                "pocCommit", "pocTree", "companionCommit", "companionTree",
+                                "phase", "frameCount", "orderedFrames"} \
+            or receipt.get("schema") != "seal.current-shared-ui-capture.v1" \
+            or receipt.get("syntheticOnly") is not True \
+            or any(receipt.get(key) != marker.get(key) for key in source_fields) \
+            or ready.get("namespace") != marker.get("namespace") \
+            or ready.get("runId") != marker.get("runId") \
+            or ready.get("phase") != phase or receipt.get("phase") != phase \
+            or ready.get("frameCount") != frame_count \
+            or not isinstance(frames, list) or len(frames) != frame_count:
+        raise ValueError("capture publication mismatch")
+    pixels: list[bytes] = []
+    for index, frame in enumerate(frames):
+        file = f"frame-{index + 1:03d}.png"
+        if not isinstance(frame, dict) \
+                or set(frame) != {"index", "file", "pngBytes", "pngSha256"} \
+                or frame.get("index") != index or frame.get("file") != file \
+                or not isinstance(frame.get("pngBytes"), int) \
+                or not isinstance(frame.get("pngSha256"), str) \
+                or not HEX64.fullmatch(frame["pngSha256"]):
+            raise ValueError("invalid ordered capture frame")
+        png = _read_bounded_regular(phase_root / file, 16 * 1024 * 1024)
+        if not png.startswith(b"\x89PNG\r\n\x1a\n") \
+                or len(png) != frame["pngBytes"] or _digest(png) != frame["pngSha256"]:
+            raise ValueError("captured PNG mismatch")
+        pixels.append(png)
+    return {"receipt": receipt, "receiptSha256": _digest(receipt_bytes), "frames": pixels}
+
+
+def _require_directory(path: Path) -> None:
+    value = path.lstat()
+    if not stat.S_ISDIR(value.st_mode) or value.st_nlink < 1:
+        raise ValueError("unsafe capture directory")
+
+
 def publish_response_consumed(root: Path, *, decoded_response_path: Path,
-                              decoded_frame_receipt_path: Path) -> None:
+                              decoded_frame_receipt_path: Path,
+                              ui_runner_root: Path) -> None:
     launch = _read_json(root / "input" / "launch.json", 16 * 1024)
     handoff = _read_json(root / "input" / "handoff.json", 192 * 1024)
     response = _read_json(root / "output" / "response-ready.json", 16 * 1024)
@@ -192,8 +264,17 @@ def publish_response_consumed(root: Path, *, decoded_response_path: Path,
     native_response = evidence.get("response")
     matrices = native_response.get("matrices") if isinstance(native_response, dict) else None
     ordered = receipt.get("orderedFrames")
+    capture = load_ui_capture(ui_runner_root, "response")
+    capture_frames = capture["receipt"]["orderedFrames"]
     if not isinstance(matrices, list) or not isinstance(ordered, list):
         raise ValueError("missing native or decoded frame evidence")
+    if set(receipt) != {"schema", "syntheticOnly", "namespace", "runId",
+                        "captureReceiptSha256", "decodedResponseSha256",
+                        "frameCount", "orderedFrames"} \
+            or any(not isinstance(item, dict)
+                   or set(item) != {"index", "pngSha256", "matrixSha256"}
+                   for item in ordered):
+        raise ValueError("invalid decoded frame receipt")
     native_hashes = [item.get("modulesSha256") for item in matrices if isinstance(item, dict)]
     receipt_matrix_hashes = [item.get("matrixSha256") for item in ordered if isinstance(item, dict)]
     png_hashes = [item.get("pngSha256") for item in ordered if isinstance(item, dict)]
@@ -210,10 +291,12 @@ def publish_response_consumed(root: Path, *, decoded_response_path: Path,
             or receipt.get("syntheticOnly") is not True \
             or receipt.get("namespace") != launch["namespace"] \
             or receipt.get("runId") != launch["runId"] \
+            or receipt.get("captureReceiptSha256") != capture["receiptSha256"] \
             or receipt.get("decodedResponseSha256") != decoded_hash \
             or receipt.get("frameCount") != response.get("frameCount") \
             or len(ordered) != response.get("frameCount") \
             or indices != list(range(len(ordered))) \
+            or png_hashes != [item["pngSha256"] for item in capture_frames] \
             or native_hashes != receipt_matrix_hashes \
             or any(not isinstance(value, str) or not HEX64.fullmatch(value)
                    for value in native_hashes + png_hashes):
@@ -225,6 +308,7 @@ def publish_response_consumed(root: Path, *, decoded_response_path: Path,
         "responseSha256": response["responseSha256"],
         "decodedResponseSha256": decoded_hash,
         "decodedFrameReceiptSha256": _digest(receipt_bytes),
+        "captureReceiptSha256": capture["receiptSha256"],
         "orderedFramePngSha256": png_hashes,
         "orderedMatrixSha256": native_hashes,
         "frameCount": response["frameCount"],
