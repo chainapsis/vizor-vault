@@ -24,6 +24,30 @@ The strict schema-3 `pairing.toml` pins the private repository and branch, exact
 
 The verifier runs directly against the clean, committed private companion checkout. It never applies patches, changes its refs or source, or reads/writes the original public checkout. Before and after testing it verifies the exact commit/tree, preserved source-history ancestry, sole private fetch/push URL, development branch, owned Git objects and installed guard. Dirty source, unexpected remotes, shared objects, symlinks or guard tampering fail. A separate remote-free assembly pins the canonical PoC; only this independent PoC source is copied for testing.
 
+### Standalone Sapling source and app checkpoint — 2026-10-16 UTC
+
+Companion `87a73ead47a9f9cb7d6b251994eebf18e7ec9317` admits standalone
+Sapling addresses through normal Mainnet and Testnet ordinary address entry.
+The native owner still requires the correct paired capability, immutable account
+view context, verified canonical public parameters and supported transaction
+shape. Neither the viewing context nor cached proving files grant another route.
+Sapling spends and owned-internal Sapling recipients through the public ordinary
+route remain refused. Internal producer fixtures do not establish product
+admission.
+
+At that Companion and Vault `df7d688b7c6914e8545289137f9ef17df977bf42`, fresh
+Android-signer/iOS-Vizor and two-iOS app runs pass with actual account connection,
+cold restart, mobile composition, independently decoded displayed request and
+response pixels, complete original-PCZT signature verification, fresh proving,
+checkpoint, one loopback submission, native history, result ACK, empty outbox and
+both Homes. The canonical SDK remains
+`e6a8719d7ff8e59254a49f4e22875c469659cbe7`. These selected synthetic app
+results retain their actual source revisions; a later test-only fixture repair
+does not turn them into fresh app executions. The exact catalog at a later
+manifest pin requires its own complete native execution. Current quality,
+full paired-platform, physical and signed-distribution gates are separate.
+See [PRODUCT_ACCEPTANCE.md](PRODUCT_ACCEPTANCE.md) for substitutions and limits.
+
 ### Source and host checkpoint — 2026-10-16
 
 The committed [schema-3 manifest](../integration/vizor/pairing.toml) and exact native
@@ -139,9 +163,11 @@ lifecycle lease through checkpoint, submission, result adoption and ACK.
 A paired view-context record alone grants no new route. The ordinary native
 owner admits context-bound Sapling outputs only with the required account
 capability, verified canonical public parameters and the matching immutable
-request/context. Sapling spends remain refused. Public Sapling-recipient and
-funding composer gates remain closed; internal producer proof coverage does not
-establish an exposed user flow or physical acceptance.
+request/context. Normal Mainnet/Testnet address entry admits standalone Sapling
+recipients under those constraints. Sapling spends, owned-internal Sapling
+recipients through the public ordinary route and unsupported funding/transparent/
+TEX routes remain refused. Internal producer proof coverage does not establish
+another exposed user flow or physical acceptance.
 
 ## Durable ordinary checkpoint
 

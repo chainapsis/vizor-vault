@@ -4,6 +4,46 @@ This specification defines observable acceptance requirements for the Android/iO
 
 ## Current capability and evidence
 
+### Standalone Sapling paired software checkpoint, 2026-10-16 UTC
+
+Ordinary standalone Sapling recipients are admitted through the normal Vizor
+Mainnet and Testnet address flow. Native preparation still requires the paired
+capability, matching account view context, verified canonical public parameters
+and a supported transaction shape. Sapling spends, owned-internal Sapling
+recipients through that public route, transparent/TEX sends and fallback to a
+different Unified Address receiver are not admitted by this change.
+
+Two fresh paired app runs pass at Vault
+`df7d688b7c6914e8545289137f9ef17df977bf42` and PRIVATE Companion
+`87a73ead47a9f9cb7d6b251994eebf18e7ec9317`, with canonical SDK
+`e6a8719d7ff8e59254a49f4e22875c469659cbe7`: Android signer/iOS Vizor and two
+iOS apps. Each connects through account QR pixels, retains the connected account
+across a cold restart and starts from the mobile composer. Newly displayed
+kind-9 account, kind-10 request and kind-11 response QR pixels are independently
+decoded. The complete dynamic required signature set is verified against each
+run's retained original PCZT. Fresh proof/extraction, durable checkpoint, exactly
+one loopback submission, native history, result acknowledgement, an empty outbox
+and both Homes complete. Independent receipt reviews match all 77 and 70 sealed
+inputs respectively. The iOS Vizor update retains the same data-container
+identity and eight public synthetic files across its managed path change.
+
+At Vault `df7d688`, fresh explicit Mainnet Android inspection and unsigned iOS
+Release/AOT artifacts pass inspection and platform RNG checks. Preserved
+artifacts remain attributed to that exact source. At the metadata-only follow-up
+`5d2775f38b6ac26035560174bf7455a92f7f592e`, default-parallel and serial
+`seal-mobile` tests each pass 105 cases, and all-target Clippy passes without
+warnings. This recheck does not claim a fresh execution of the complete mobile
+host script. A later test-only Companion fixture repair and its complete native
+catalog execution remain separate gates; no app execution is relabelled as a
+pass at an unexecuted source revision.
+
+Both paired runs use public synthetic custody, test key-access authentication,
+injected decoded camera input and loopback RPC. They do not establish physical
+camera timing, real OS key-access enforcement, named-chain confirmation, signed
+distribution or physical update/custody/recovery acceptance. The selected lanes
+do not complete either platform's acceptance matrix or the full MVP. Earlier
+native, core-shape and app results retain their exact revisions below.
+
 ### Paired multiple-change checkpoint, 2026-10-16 UTC
 
 Two paired iOS app cases pass at Vault
