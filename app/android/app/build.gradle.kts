@@ -139,6 +139,7 @@ abstract class GenerateE2eAssets : DefaultTask() {
     @get:InputDirectory abstract val nativeProducerQrSource: DirectoryProperty
     @get:InputDirectory abstract val nativeCorpusSource: DirectoryProperty
     @get:InputDirectory abstract val nativeCorpusQrSource: DirectoryProperty
+    @get:InputDirectory abstract val nativeImmediateQrSource: DirectoryProperty
     @get:InputDirectory abstract val requestQr: DirectoryProperty
     @get:OutputDirectory abstract val output: DirectoryProperty
     @get:Inject abstract val files: FileSystemOperations
@@ -200,6 +201,30 @@ abstract class GenerateE2eAssets : DefaultTask() {
                 into(output.dir("native-producer-roundtrip/$case"))
             }
         }
+        listOf(
+            "test-immediate-3",
+            "test-immediate-17",
+            "main-immediate-3",
+            "main-immediate-17",
+        ).forEach { case ->
+            files.sync {
+                from(nativeImmediateQrSource.dir(case)) {
+                    include(
+                        "account-pairing.cbor",
+                        "request.cbor",
+                        "expected-review.json",
+                        "manifest.json",
+                        "source-index.json",
+                        "cases.json",
+                    )
+                }
+                from(nativeImmediateQrSource.dir("$case/request-qr")) {
+                    include("frames.json")
+                    rename("frames.json", "request-frames.json")
+                }
+                into(output.dir("native-immediate-producer/$case"))
+            }
+        }
     }
 }
 
@@ -207,6 +232,7 @@ val e2eRequestQr = layout.buildDirectory.dir("generated/e2eRequestQr")
 val e2eCompiledAccount = layout.buildDirectory.dir("generated/e2eCompiledAccount")
 val e2eNativeProducerQr = layout.buildDirectory.dir("generated/e2eNativeProducerQr")
 val e2eNativeCorpusQr = layout.buildDirectory.dir("generated/e2eNativeCorpusQr")
+val e2eNativeImmediateQr = layout.buildDirectory.dir("generated/e2eNativeImmediateQr")
 val nativeProducerProfiles = listOf(
     "maximum-no-change",
     "v5-external-sapling",
@@ -259,6 +285,38 @@ val generateE2eNativeCorpusQr = nativeCorpusCases.map { case ->
         outputs.upToDateWhen { false }
     }
 }
+val nativeImmediateCases = listOf(
+    "test-immediate-3",
+    "test-immediate-17",
+    "main-immediate-3",
+    "main-immediate-17",
+)
+val generateE2eNativeImmediateQr = nativeImmediateCases.map { case ->
+    tasks.register<Exec>("generateE2eNativeImmediateQr" + case.split('-').joinToString("") { part ->
+        part.replaceFirstChar(Char::uppercaseChar)
+    }) {
+        workingDir = rootProject.file("../..")
+        doFirst {
+            project.delete(e2eNativeImmediateQr.get().dir(case))
+        }
+        commandLine(
+            "cargo", "run", "--locked", "-p", "seal-test-host", "--",
+            "immediate-corpus-request-qr-fixture", case,
+            e2eNativeImmediateQr.get().dir(case).asFile.absolutePath,
+        )
+        inputs.files(
+            rootProject.file("../../fixtures/native-immediate-producer/INDEX.json"),
+            rootProject.file("../../fixtures/native-immediate-producer/cases.json"),
+            rootProject.file("../../fixtures/native-immediate-producer/$case/original.pczt"),
+            rootProject.file("../../fixtures/native-immediate-producer/$case/request.cbor"),
+            rootProject.file("../../fixtures/native-immediate-producer/$case/response.cbor"),
+            rootProject.file("../../fixtures/native-immediate-producer/$case/review.json"),
+            rootProject.file("../../fixtures/native-immediate-producer/$case/transaction.bin"),
+        )
+        outputs.dir(e2eNativeImmediateQr.map { it.dir(case) })
+        outputs.upToDateWhen { false }
+    }
+}
 val generateE2eCompiledAccount by tasks.registering(Exec::class) {
     workingDir = rootProject.file("../..")
     commandLine("cargo", "run", "--locked", "-p", "seal-test-host", "--",
@@ -291,6 +349,7 @@ val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
         generateE2eCompiledAccount,
         *generateE2eNativeProducerQr.toTypedArray(),
         *generateE2eNativeCorpusQr.toTypedArray(),
+        *generateE2eNativeImmediateQr.toTypedArray(),
     )
     source.set(rootProject.file("../../fixtures/native-vault"))
     compiledAccountSource.set(e2eCompiledAccount)
@@ -300,6 +359,7 @@ val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
     nativeProducerQrSource.set(e2eNativeProducerQr)
     nativeCorpusSource.set(rootProject.file("../../fixtures/native-producer-roundtrip"))
     nativeCorpusQrSource.set(e2eNativeCorpusQr)
+    nativeImmediateQrSource.set(e2eNativeImmediateQr)
     requestQr.set(e2eRequestQr)
     output.set(layout.buildDirectory.dir("generated/e2eAssets"))
 }

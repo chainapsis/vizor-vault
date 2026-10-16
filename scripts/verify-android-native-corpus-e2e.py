@@ -214,9 +214,14 @@ def verify_evidence(case: str, evidence: dict, expected_bytes: bytes, response: 
     return review
 
 
-def verify_install_receipt(receipt: dict, network: str, expected_head: str | None = None) -> None:
+def verify_install_receipt(
+    receipt: dict,
+    network: str,
+    expected_head: str | None = None,
+    schema: str = "seal.android-native-corpus-install.v1",
+) -> None:
     required = {"schema", "network", "sourceHead", "app", "test", "native"}
-    if set(receipt) != required or receipt.get("schema") != "seal.android-native-corpus-install.v1":
+    if set(receipt) != required or receipt.get("schema") != schema:
         raise RuntimeError("Invalid installed-artifact receipt")
     if receipt.get("network") != network or HEX40.fullmatch(str(receipt.get("sourceHead"))) is None:
         raise RuntimeError("Installed-artifact receipt network or source identity is invalid")

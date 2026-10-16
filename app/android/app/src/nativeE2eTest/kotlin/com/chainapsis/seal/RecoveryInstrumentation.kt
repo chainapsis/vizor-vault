@@ -29,6 +29,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var sharedSpendPath = false
     private var nativeProducerProfile: String? = null
     private var nativeCorpusCase: String? = null
+    private var nativeImmediateCase: String? = null
     private var twoAppNamespace: String? = null
     private var accountQrFailureDiagnostic: String? = null
     override fun onCreate(arguments: Bundle?) {
@@ -39,6 +40,7 @@ class RecoveryInstrumentation : Instrumentation() {
         sharedSpendPath = lane == "shared-spend"
         nativeProducerProfile = arguments?.getString("nativeProducerProfile")
         nativeCorpusCase = arguments?.getString("nativeCorpusCase")
+        nativeImmediateCase = arguments?.getString("nativeImmediateCase")
         check(nativeProducerProfile == null || nativeProducerProfile in setOf(
             "maximum-no-change",
             "v5-external-sapling",
@@ -60,7 +62,16 @@ class RecoveryInstrumentation : Instrumentation() {
         check(nativeCorpusCase == null || sharedSpendPath) {
             "Native corpus cases are limited to the excluded shared-spend lane"
         }
-        check(nativeProducerProfile == null || nativeCorpusCase == null) {
+        check(nativeImmediateCase == null || nativeImmediateCase in setOf(
+            "test-immediate-3",
+            "test-immediate-17",
+            "main-immediate-3",
+            "main-immediate-17",
+        )) { "Unsupported native Immediate case" }
+        check(nativeImmediateCase == null || sharedSpendPath) {
+            "Native Immediate cases are limited to the excluded shared-spend lane"
+        }
+        check(listOf(nativeProducerProfile, nativeCorpusCase, nativeImmediateCase).count { it != null } <= 1) {
             "Select one native producer fixture family"
         }
         val requestedProfile = arguments?.getString("profile")
@@ -319,6 +330,7 @@ class RecoveryInstrumentation : Instrumentation() {
         .putExtra("sealIndependentBatch", independentBatch)
         .putExtra("sealNativeProducerProfile", nativeProducerProfile)
         .putExtra("sealNativeCorpusCase", nativeCorpusCase)
+        .putExtra("sealNativeImmediateCase", nativeImmediateCase)
 
     private fun runSharedSpendPath(report: Bundle) {
         check(targetContext.packageName == "com.chainapsis.seal.e2e")
@@ -338,10 +350,16 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitSharedSpendHome()
         nativeProducerProfile?.let { verifyNativeProducerPairing(activity, it) }
         val corpusSourceIdentity = nativeCorpusCase?.let { verifyNativeCorpusPairing(activity, it) }
+        val immediateSourceIdentity = nativeImmediateCase?.let {
+            verifyNativeImmediatePairing(activity, it)
+        }
         E2EVaultKeys.protectedReads.set(0)
         mainNow { activity.testAuth.resetEvidence() }
+        val noNativeFixture = if (nativeProducerProfile == null && nativeCorpusCase == null) {
+            nativeImmediateCase == null
+        } else false
 
-        if (nativeProducerProfile == null && nativeCorpusCase == null) {
+        if (noNativeFixture) {
             stage = "shared-spend denied review authentication"
             scrollFlutterToTop()
             clickFlutter("Scan request")
@@ -370,7 +388,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val reviewLabels = when {
             nativeProducerProfile != null ->
                 listOf("Tx fee", "Signing with", "Account 0 · Zcash testnet")
-            nativeCorpusCase != null -> emptyList()
+            nativeCorpusCase != null || nativeImmediateCase != null -> emptyList()
             else -> listOf(
                 "0.002 ZEC", "Tx fee", "0.0001 ZEC", "Change",
                 "0.0079 ZEC", "Total leaving Account 0", "0.0021 ZEC",
@@ -381,7 +399,14 @@ class RecoveryInstrumentation : Instrumentation() {
         val reviewPacket = activity.sharedSpendReviewPacket ?: error("Missing native shared-spend review")
         check(reviewPacket.size > SharedSpendBinding.BYTES)
         val corpusVisibility = nativeCorpusCase?.let { case ->
-            verifyNativeCorpusReviewVisibility(case, reviewPacket)
+            verifyNativeCorpusReviewVisibility(
+                "native-producer-roundtrip", case, case.substringBefore('-'), reviewPacket,
+            )
+        }
+        val immediateVisibility = nativeImmediateCase?.let { case ->
+            verifyNativeCorpusReviewVisibility(
+                "native-immediate-producer", case, nativeImmediateNetwork(case), reviewPacket,
+            )
         }
 
         stage = "shared-spend assistive approval and fresh signing authentication"
@@ -389,7 +414,7 @@ class RecoveryInstrumentation : Instrumentation() {
         allow(activity)
         awaitFlutter("Show to Vizor")
         val response = activity.sharedSpendResponse ?: error("Missing native shared-spend response")
-        check(response.size in 1..1536)
+        check(response.size in 1..(if (nativeImmediateCase == null) 1536 else 64 * 1024))
         var matrices: JSONObject? = null
         mainNow { matrices = activity.sharedSpendFrameSnapshot() }
         val responseMatrices = matrices ?: error("Missing shared-spend response matrices")
@@ -400,12 +425,14 @@ class RecoveryInstrumentation : Instrumentation() {
         check(!closedRuntime.getBoolean("cleanupFault"))
 
         val evidence = JSONObject()
-            .put("schema", if (nativeProducerProfile == null && nativeCorpusCase == null) {
+            .put("schema", if (noNativeFixture) {
                 "seal.android-shared-spend-e2e.v1"
-            } else if (nativeCorpusCase == null) {
+            } else if (nativeProducerProfile != null) {
                 "seal.android-native-producer-spend-e2e.v1"
-            } else "seal.android-native-corpus-spend-e2e.v1")
-            .put("syntheticOnly", if (nativeProducerProfile == null && nativeCorpusCase == null) true else org.json.JSONArray(
+            } else if (nativeCorpusCase != null) {
+                "seal.android-native-corpus-spend-e2e.v1"
+            } else "seal.android-native-immediate-spend-e2e.v1")
+            .put("syntheticOnly", if (noNativeFixture) true else org.json.JSONArray(
                 listOf("vault custody", "authentication", "decoded camera frames"),
             ))
             .put("captures", activity.requestCaptures.snapshot())
@@ -433,6 +460,23 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("oneUseOwnerRetired", true)
                 .put("responsePixelEvidence", "native-matrix-snapshot-no-screenshot-decode")
                 .put("proofAndFinalTransaction", "not-verified-by-app-lane")
+        }
+        if (nativeImmediateCase != null) {
+            evidence
+                .put("syntheticOnly", org.json.JSONArray(listOf(
+                    "vault custody", "authentication", "decoded camera frames",
+                    "camera permission pre-grant",
+                )))
+                .put("case", nativeImmediateCase)
+                .put("network", nativeImmediateNetwork(nativeImmediateCase!!))
+                .put("source", checkNotNull(immediateSourceIdentity))
+                .put("reviewVisibility", checkNotNull(immediateVisibility))
+                .put("responseHiddenOwnerCount", closedRuntime.getInt("ownerCount"))
+                .put("returnedHome", true)
+                .put("oneUseOwnerRetired", true)
+                .put("responsePixelEvidence", "native-matrix-snapshot-no-screenshot-decode")
+                .put("proofAndFinalTransaction", "not-verified-by-app-lane")
+                .put("allNoteSelectionAuthenticated", false)
         }
         reviewPacket.fill(0); activity.sharedSpendReviewPacket = null
         response.fill(0); activity.sharedSpendResponse = null
@@ -505,11 +549,81 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("sourceManifestSha256", sha256(sourceManifest))
     }
 
-    private fun verifyNativeCorpusReviewVisibility(case: String, reviewPacket: ByteArray): JSONObject {
+    private fun verifyNativeImmediatePairing(activity: E2EMainActivity, case: String): JSONObject {
+        stage = "native Immediate authenticated pairing identity"
+        scrollFlutterToTop()
+        clickFlutter("Connect a wallet app")
+        awaitFlutter("Share account viewing access")
+        clickFlutter("I understand this shares viewing access")
+        clickFlutter("Reveal account QR")
+        allow(activity)
+        awaitFlutter("Scan with your wallet app")
+        val root = "native-immediate-producer/$case"
+        val expected = targetContext.assets.open("$root/account-pairing.cbor").use { it.readBytes() }
+        val request = targetContext.assets.open("$root/request.cbor").use { it.readBytes() }
+        val sourceIndex = targetContext.assets.open("$root/source-index.json").use { it.readBytes() }
+        val cases = targetContext.assets.open("$root/cases.json").use { it.readBytes() }
+        val requestFrames = targetContext.assets.open("$root/request-frames.json").use {
+            JSONObject(it.readBytes().toString(Charsets.UTF_8))
+        }
+        val generatedManifest = targetContext.assets.open("$root/manifest.json").use {
+            JSONObject(it.readBytes().toString(Charsets.UTF_8))
+        }
+        val network = nativeImmediateNetwork(case)
+        val expectedFrames = if (case.endsWith("-3")) 22 else 104
+        val transport = generatedManifest.getJSONObject("request_transport")
+        check(generatedManifest.getString("case") == case)
+        check(generatedManifest.getString("network") == network)
+        check(generatedManifest.getLong("target_amount_zat") > 0)
+        check(generatedManifest.getLong("external_payment_zat") == 0L)
+        check(generatedManifest.getLong("external_debit_zat") == generatedManifest.getLong("fee_zat"))
+        check(!generatedManifest.getBoolean("all_note_selection_authenticated"))
+        check(transport.getInt("fragment_data_bytes") == 200)
+        check(transport.getInt("primary_frame_interval_ms") == 200)
+        check(transport.getInt("primary_frame_count") == expectedFrames)
+        check(transport.getString("scope") == "companion_primary_cycle_configuration")
+        check(!transport.getBoolean("camera_measurement"))
+        check(requestFrames.getInt("maxFragmentDataBytes") == 200)
+        check(requestFrames.getInt("cadenceMs") == 200)
+        check(requestFrames.getJSONArray("frames").length() == expectedFrames)
+        val exported = activity.pairingContextExport
+            ?: error("Missing authenticated Immediate pairing context")
+        check(exported.contentEquals(expected))
+        clickFlutter("Hide account QR")
+        awaitSharedSpendHome()
+        exported.fill(0)
+        check(exported.all { it == 0.toByte() })
+        activity.pairingContextExport = null
+        return JSONObject()
+            .put("producerCommit", generatedManifest.getJSONObject("source").getString("producer_commit"))
+            .put("corpusIndexSha256", generatedManifest.getJSONObject("source").getString("corpus_index_sha256"))
+            .put("pairingSha256", sha256(expected))
+            .put("requestSha256", sha256(request))
+            .put(
+                "expectedReviewSha256",
+                generatedManifest.getJSONObject("expected_review").getString("sha256"),
+            )
+            .put("sourceIndexSha256", sha256(sourceIndex))
+            .put("casesSha256", sha256(cases))
+            .put("requestTransport", JSONObject(transport.toString()))
+    }
+
+    private fun nativeImmediateNetwork(case: String): String = when {
+        case.startsWith("main-") -> "mainnet"
+        case.startsWith("test-") -> "testnet"
+        else -> error("Unknown native Immediate network")
+    }
+
+    private fun verifyNativeCorpusReviewVisibility(
+        assetRoot: String,
+        case: String,
+        network: String,
+        reviewPacket: ByteArray,
+    ): JSONObject {
         check(reviewPacket.size in (SharedSpendBinding.BYTES + 2)..(SharedSpendBinding.BYTES + 128 * 1024))
         val reviewBytes = reviewPacket.copyOfRange(SharedSpendBinding.BYTES, reviewPacket.size)
         val expectedBytes = targetContext.assets.open(
-            "native-producer-roundtrip/$case/expected-review.json",
+            "$assetRoot/$case/expected-review.json",
         ).use { it.readBytes() }
         check(reviewBytes.contentEquals(expectedBytes)) {
             "Native review JSON differs from the immutable host fixture"
@@ -525,7 +639,7 @@ class RecoveryInstrumentation : Instrumentation() {
             "transaction_version",
         )
         check(review.keys().asSequence().toSet() == expectedKeys)
-        check(review.getString("network") == case.substringBefore('-'))
+        check(review.getString("network") == network)
 
         val outputs = review.getJSONArray("outputs")
         val payments = mutableListOf<JSONObject>()

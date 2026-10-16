@@ -107,6 +107,16 @@ internal class E2EReviewQrView(
                     "independent-batch-native-vault/request-frames.json"
                 activity.intent.getBooleanExtra("sealMultipleRecipient", false) ->
                     "multiple-recipient-native-vault/request-frames.json"
+                activity.intent.getStringExtra("sealNativeImmediateCase") != null -> {
+                    val case = checkNotNull(activity.intent.getStringExtra("sealNativeImmediateCase"))
+                    check(case in setOf(
+                        "test-immediate-3",
+                        "test-immediate-17",
+                        "main-immediate-3",
+                        "main-immediate-17",
+                    ))
+                    "native-immediate-producer/$case/request-frames.json"
+                }
                 activity.intent.getStringExtra("sealNativeCorpusCase") != null -> {
                     val case = checkNotNull(activity.intent.getStringExtra("sealNativeCorpusCase"))
                     check(case in setOf(
