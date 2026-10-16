@@ -249,65 +249,89 @@ def _require_directory(path: Path) -> None:
         raise ValueError("unsafe capture directory")
 
 
-def publish_response_consumed(root: Path, *, decoded_response_path: Path,
-                              decoded_frame_receipt_path: Path,
+def publish_response_consumed(root: Path, *, native_receipt_path: Path,
+                              expected_operation_id: str,
                               ui_runner_root: Path) -> None:
+    """Bind the production receipt to the separately verified pixel witness.
+
+    Native progress exports status/counters, not decoded bytes. The response
+    digest comes from Root's pixel/SDK witness; it is not a native digest or a
+    barrier before proof. This publication only permits the Vault UI to exit.
+    """
     launch = _read_json(root / "input" / "launch.json", 16 * 1024)
     handoff = _read_json(root / "input" / "handoff.json", 192 * 1024)
     response = _read_json(root / "output" / "response-ready.json", 16 * 1024)
     evidence = _read_json(root / "output" / "evidence.json", 512 * 1024)
-    decoded = _read_bounded_regular(decoded_response_path, 64 * 1024)
-    receipt_bytes = _read_bounded_regular(decoded_frame_receipt_path, 128 * 1024)
+    receipt_bytes = _read_bounded_regular(native_receipt_path, 128 * 1024)
     receipt = json.loads(receipt_bytes)
-    if not isinstance(receipt, dict):
-        raise ValueError("invalid decoded frame receipt")
+    source_fields = {"namespace", "runId", "network", "profile", "pocCommit",
+                     "pocTree", "companionCommit", "companionTree"}
+    fields = {"schema", "syntheticOnly", *source_fields, "operationId",
+              "requestSha256", "responseSha256", "responseDigestSource",
+              "captureReceiptSha256", "frameCount", "orderedFrames",
+              "nativeStatus", "uniqueFragments", "expectedFragments",
+              "responseCalls", "checkpointCallsAtReceipt", "scannerRetired",
+              "receiptReminderObserved"}
+    if not isinstance(receipt, dict) or set(receipt) != fields \
+            or receipt.get("schema") != "vizor.current-shared-native-response-received.v1" \
+            or receipt.get("syntheticOnly") is not True \
+            or any(receipt.get(key) != launch[key] for key in source_fields) \
+            or not isinstance(expected_operation_id, str) \
+            or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", expected_operation_id) \
+            or receipt.get("operationId") != expected_operation_id \
+            or receipt.get("nativeStatus") != "received" \
+            or receipt.get("responseDigestSource") != "root-pixel-sdk" \
+            or any(type(receipt[key]) is not int or receipt[key] != 0 for key in (
+                "uniqueFragments", "expectedFragments", "checkpointCallsAtReceipt")) \
+            or type(receipt.get("responseCalls")) is not int \
+            or not 1 <= receipt["responseCalls"] <= 256 \
+            or receipt.get("scannerRetired") is not True \
+            or receipt.get("receiptReminderObserved") is not True:
+        raise ValueError("invalid production response receipt")
     native_response = evidence.get("response")
     matrices = native_response.get("matrices") if isinstance(native_response, dict) else None
     ordered = receipt.get("orderedFrames")
     capture = load_ui_capture(ui_runner_root, "response")
     capture_frames = capture["receipt"]["orderedFrames"]
-    if not isinstance(matrices, list) or not isinstance(ordered, list):
-        raise ValueError("missing native or decoded frame evidence")
-    if set(receipt) != {"schema", "syntheticOnly", "namespace", "runId",
-                        "captureReceiptSha256", "decodedResponseSha256",
-                        "frameCount", "orderedFrames"} \
+    if not isinstance(matrices, list) or not isinstance(ordered, list) \
             or any(not isinstance(item, dict)
                    or set(item) != {"index", "pngSha256", "matrixSha256"}
-                   for item in ordered):
-        raise ValueError("invalid decoded frame receipt")
+                   or type(item["index"]) is not int for item in ordered):
+        raise ValueError("missing native or decoded frame evidence")
     native_hashes = [item.get("modulesSha256") for item in matrices if isinstance(item, dict)]
-    receipt_matrix_hashes = [item.get("matrixSha256") for item in ordered if isinstance(item, dict)]
-    png_hashes = [item.get("pngSha256") for item in ordered if isinstance(item, dict)]
-    indices = [item.get("index") for item in ordered if isinstance(item, dict)]
-    decoded_hash = _digest(decoded)
-    if not isinstance(native_response, dict) \
-            or response.get("schema") != "seal.current-shared-response-ready.v1" \
+    receipt_matrix_hashes = [item["matrixSha256"] for item in ordered]
+    png_hashes = [item["pngSha256"] for item in ordered]
+    indices = [item["index"] for item in ordered]
+    response_hash = response.get("responseSha256")
+    if response.get("schema") != "seal.current-shared-response-ready.v1" \
             or response.get("namespace") != launch["namespace"] \
             or response.get("runId") != launch["runId"] \
-            or decoded_hash != response.get("responseSha256") \
-            or native_response.get("sha256") != decoded_hash \
+            or not isinstance(response_hash, str) or not HEX64.fullmatch(response_hash) \
+            or native_response.get("sha256") != response_hash \
             or native_response.get("frameCount") != response.get("frameCount") \
-            or receipt.get("schema") != "seal.current-shared-decoded-frames.v1" \
-            or receipt.get("syntheticOnly") is not True \
-            or receipt.get("namespace") != launch["namespace"] \
-            or receipt.get("runId") != launch["runId"] \
-            or receipt.get("captureReceiptSha256") != capture["receiptSha256"] \
-            or receipt.get("decodedResponseSha256") != decoded_hash \
-            or receipt.get("frameCount") != response.get("frameCount") \
+            or receipt["requestSha256"] != handoff["requestSha256"] \
+            or not isinstance(receipt["requestSha256"], str) \
+            or not HEX64.fullmatch(receipt["requestSha256"]) \
+            or receipt["responseSha256"] != response_hash \
+            or receipt["captureReceiptSha256"] != capture["receiptSha256"] \
+            or type(receipt["frameCount"]) is not int \
+            or not 1 <= receipt["frameCount"] <= 12 \
+            or receipt["frameCount"] != response.get("frameCount") \
             or len(ordered) != response.get("frameCount") \
             or indices != list(range(len(ordered))) \
             or png_hashes != [item["pngSha256"] for item in capture_frames] \
             or native_hashes != receipt_matrix_hashes \
             or any(not isinstance(value, str) or not HEX64.fullmatch(value)
                    for value in native_hashes + png_hashes):
-        raise ValueError("decoded response does not match native publication")
+        raise ValueError("production receipt does not match native publication and pixel witness")
     value = {
-        "schema": "seal.current-shared-response-consumed.v1", "syntheticOnly": True,
+        "schema": "seal.current-shared-response-consumed.v2", "syntheticOnly": True,
         "namespace": launch["namespace"], "runId": launch["runId"],
+        "operationId": expected_operation_id,
         "requestSha256": handoff["requestSha256"],
-        "responseSha256": response["responseSha256"],
-        "decodedResponseSha256": decoded_hash,
-        "decodedFrameReceiptSha256": _digest(receipt_bytes),
+        "responseSha256": response_hash,
+        "nativeReceiptSha256": _digest(receipt_bytes),
+        "responseDigestSource": "root-pixel-sdk",
         "captureReceiptSha256": capture["receiptSha256"],
         "orderedFramePngSha256": png_hashes,
         "orderedMatrixSha256": native_hashes,
@@ -316,12 +340,10 @@ def publish_response_consumed(root: Path, *, decoded_response_path: Path,
         "companionTree": launch["companionTree"],
     }
     input_dir = root / "input"
-    targets = [input_dir / "decoded-response.cbor", input_dir / "decoded-frames.json",
-               input_dir / "response-consumed.json"]
+    targets = [input_dir / "native-response-received.json", input_dir / "response-consumed.json"]
     _require_absent(targets)
-    _exclusive(targets[0], decoded)
-    _exclusive(targets[1], receipt_bytes)
-    _exclusive(targets[2], _json(value))
+    _exclusive(targets[0], receipt_bytes)
+    _exclusive(targets[1], _json(value))
 
 
 def _validate_expected_review(value: dict[str, Any], network: str) -> None:

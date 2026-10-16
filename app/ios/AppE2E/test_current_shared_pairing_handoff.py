@@ -200,11 +200,10 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
                 expected_review=self.expected_review(),
             )
 
-    def test_response_ack_binds_request_response_and_source(self) -> None:
+    def make_response_receipt(self) -> tuple[Path, Path, str, dict]:
         input_dir, output_dir = self.root / "input", self.root / "output"
         (input_dir / "handoff.json").write_text(json.dumps({"requestSha256": "8" * 64}))
-        response_bytes = b"canonical response"
-        response_hash = hashlib.sha256(response_bytes).hexdigest()
+        response_hash = hashlib.sha256(b"canonical response").hexdigest()
         matrices = [{"index": index, "count": 3, "size": 21,
                      "modulesSha256": str(index + 1) * 64} for index in range(3)]
         (output_dir / "response-ready.json").write_text(json.dumps({
@@ -215,64 +214,77 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         (output_dir / "evidence.json").write_text(json.dumps({
             "response": {"sha256": response_hash, "frameCount": 3, "matrices": matrices}
         }))
-        decoded = Path(self.temporary.name) / "decoded.cbor"
-        decoded.write_bytes(response_bytes)
         pngs = [b"\x89PNG\r\n\x1a\n" + bytes([index]) for index in range(3)]
         ui_root, capture_receipt_hash = self.make_ui_capture(pngs)
-        decoded_receipt = Path(self.temporary.name) / "decoded-frames.json"
-        decoded_receipt.write_text(json.dumps({
-            "schema": "seal.current-shared-decoded-frames.v1", "syntheticOnly": True,
-            "namespace": self.namespace, "runId": self.run_id,
-            "captureReceiptSha256": capture_receipt_hash,
-            "decodedResponseSha256": response_hash, "frameCount": 3,
+        launch = json.loads((input_dir / "launch.json").read_bytes())
+        operation_id = "01234567-89ab-cdef-0123-456789abcdef"
+        receipt = {
+            **launch, "schema": "vizor.current-shared-native-response-received.v1",
+            "operationId": operation_id, "requestSha256": "8" * 64,
+            "responseSha256": response_hash, "responseDigestSource": "root-pixel-sdk",
+            "captureReceiptSha256": capture_receipt_hash, "frameCount": 3,
             "orderedFrames": [{"index": index,
                                "pngSha256": hashlib.sha256(pngs[index]).hexdigest(),
                                "matrixSha256": str(index + 1) * 64}
                               for index in range(3)],
-        }))
+            "nativeStatus": "received", "uniqueFragments": 0, "expectedFragments": 0,
+            "responseCalls": 3, "checkpointCallsAtReceipt": 0,
+            "scannerRetired": True, "receiptReminderObserved": True,
+        }
+        native = Path(self.temporary.name) / "native-response-received.json"
+        native.write_text(json.dumps(receipt))
+        return ui_root, native, operation_id, receipt
+
+    def test_response_ack_binds_production_receipt_source_and_external_pixel_witness(self) -> None:
+        ui_root, native, operation_id, original = self.make_response_receipt()
         handoff.publish_response_consumed(
-            self.root, decoded_response_path=decoded,
-            decoded_frame_receipt_path=decoded_receipt, ui_runner_root=ui_root)
+            self.root, native_receipt_path=native,
+            expected_operation_id=operation_id, ui_runner_root=ui_root)
+        input_dir = self.root / "input"
         receipt = json.loads((input_dir / "response-consumed.json").read_bytes())
+        self.assertEqual(receipt["schema"], "seal.current-shared-response-consumed.v2")
         self.assertEqual(receipt["requestSha256"], "8" * 64)
-        self.assertEqual(receipt["responseSha256"], response_hash)
+        self.assertEqual(receipt["responseSha256"], original["responseSha256"])
+        self.assertEqual(receipt["nativeReceiptSha256"], hashlib.sha256(native.read_bytes()).hexdigest())
+        self.assertEqual(receipt["operationId"], operation_id)
         self.assertEqual(receipt["frameCount"], 3)
         self.assertEqual(receipt["companionCommit"], "5" * 40)
-        self.assertEqual(receipt["captureReceiptSha256"], capture_receipt_hash)
-
-    def test_response_ack_rejects_frames_that_decode_to_other_bytes(self) -> None:
-        input_dir, output_dir = self.root / "input", self.root / "output"
-        (input_dir / "handoff.json").write_text(json.dumps({"requestSha256": "8" * 64}))
-        response_bytes = b"canonical response"
-        response_hash = hashlib.sha256(response_bytes).hexdigest()
-        (output_dir / "response-ready.json").write_text(json.dumps({
-            "schema": "seal.current-shared-response-ready.v1",
-            "namespace": self.namespace, "runId": self.run_id,
-            "responseSha256": response_hash, "frameCount": 1,
-        }))
-        (output_dir / "evidence.json").write_text(json.dumps({
-            "response": {"sha256": response_hash, "frameCount": 1,
-                         "matrices": [{"index": 0, "count": 1, "size": 21,
-                                       "modulesSha256": "1" * 64}]}
-        }))
-        decoded = Path(self.temporary.name) / "decoded.cbor"
-        decoded.write_bytes(b"different response")
-        pngs = [b"\x89PNG\r\n\x1a\ndifferent"]
-        ui_root, capture_receipt_hash = self.make_ui_capture(pngs)
-        decoded_receipt = Path(self.temporary.name) / "decoded-frames.json"
-        decoded_receipt.write_text(json.dumps({
-            "schema": "seal.current-shared-decoded-frames.v1", "syntheticOnly": True,
-            "namespace": self.namespace, "runId": self.run_id,
-            "captureReceiptSha256": capture_receipt_hash,
-            "decodedResponseSha256": hashlib.sha256(b"different response").hexdigest(),
-            "frameCount": 1, "orderedFrames": [
-                {"index": 0, "pngSha256": hashlib.sha256(pngs[0]).hexdigest(),
-                 "matrixSha256": "1" * 64}],
-        }))
-        with self.assertRaisesRegex(ValueError, "does not match"):
+        self.assertEqual(receipt["captureReceiptSha256"], original["captureReceiptSha256"])
+        self.assertFalse((input_dir / "decoded-response.cbor").exists())
+        self.assertFalse((input_dir / "decoded-frames.json").exists())
+        with self.assertRaises(FileExistsError):
             handoff.publish_response_consumed(
-                self.root, decoded_response_path=decoded,
-                decoded_frame_receipt_path=decoded_receipt, ui_runner_root=ui_root)
+                self.root, native_receipt_path=native,
+                expected_operation_id=operation_id, ui_runner_root=ui_root)
+
+    def test_response_ack_rejects_substituted_owner_source_progress_or_pixel_witness(self) -> None:
+        ui_root, native, operation_id, original = self.make_response_receipt()
+        mutations = [
+            {"operationId": "11234567-89ab-cdef-0123-456789abcdef"},
+            {"companionCommit": "7" * 40}, {"network": "testnet"},
+            {"requestSha256": "9" * 64}, {"responseSha256": "9" * 64},
+            {"responseDigestSource": "native"}, {"nativeStatus": "pending"},
+            {"uniqueFragments": True}, {"expectedFragments": 1},
+            {"checkpointCallsAtReceipt": 1}, {"responseCalls": False},
+            {"scannerRetired": False}, {"receiptReminderObserved": False},
+            {"captureReceiptSha256": "9" * 64}, {"frameCount": True},
+            {"beforeProof": True},
+        ]
+        changed = json.loads(json.dumps(original["orderedFrames"]))
+        changed[1]["matrixSha256"] = "9" * 64
+        mutations.append({"orderedFrames": changed})
+        changed = json.loads(json.dumps(original["orderedFrames"]))
+        changed[1]["pngSha256"] = "9" * 64
+        mutations.append({"orderedFrames": changed})
+        for mutation in mutations:
+            with self.subTest(mutation=mutation):
+                native.write_text(json.dumps({**original, **mutation}))
+                with self.assertRaises(ValueError):
+                    handoff.publish_response_consumed(
+                        self.root, native_receipt_path=native,
+                        expected_operation_id=operation_id, ui_runner_root=ui_root)
+                self.assertFalse((self.root / "input/response-consumed.json").exists())
+                self.assertFalse((self.root / "input/native-response-received.json").exists())
 
     def test_secure_reader_rejects_symlinked_input(self) -> None:
         source = Path(self.temporary.name) / "source"

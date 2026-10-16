@@ -536,53 +536,63 @@ enum IOSCurrentSharedPairingE2E {
           Thread.sleep(forTimeInterval: 0.05)
         }
         var accepted = false
-        let decodedFile = self.input.appendingPathComponent("decoded-response.cbor")
-        let receiptFile = self.input.appendingPathComponent("decoded-frames.json")
+        let receiptFile = self.input.appendingPathComponent("native-response-received.json")
         let expectedMatrices = (self.response["matrices"] as? [[String: Any]])?
           .compactMap { $0["modulesSha256"] as? String } ?? []
+        let sourceFields: Set<String> = ["namespace", "runId", "network", "profile",
+                                         "pocCommit", "pocTree", "companionCommit", "companionTree"]
         if Set((try? FileManager.default.contentsOfDirectory(atPath: self.input.path)) ?? [])
              == Set(["launch.json", "handoff.json", "request.cbor", "request-frames.json",
-                     "request-ready.json", "decoded-response.cbor", "decoded-frames.json",
-                     "response-consumed.json"]),
-           let decoded = try? Self.readBoundedRegularFile(decodedFile, maximum: 64 * 1024,
-                                                           minimumDate: responsePublishedAt),
+                     "request-ready.json", "native-response-received.json", "response-consumed.json"]),
            let receiptData = try? Self.readBoundedRegularFile(receiptFile, maximum: 128 * 1024,
                                                                minimumDate: responsePublishedAt),
            let receipt = try? JSONSerialization.jsonObject(with: receiptData) as? [String: Any],
            let ordered = receipt["orderedFrames"] as? [[String: Any]],
+           let operation = receipt["operationId"] as? String,
+           UUID(uuidString: operation)?.uuidString.lowercased() == operation,
+           let responseCalls = Self.integer(receipt["responseCalls"]),
            let data = try? Self.readBoundedRegularFile(file, maximum: 16 * 1024, minimumDate: responsePublishedAt),
            let object = try? JSONSerialization.jsonObject(with: data),
            let value = object as? [String: Any] {
           let matrixHashes = ordered.compactMap { $0["matrixSha256"] as? String }
           let pngHashes = ordered.compactMap { $0["pngSha256"] as? String }
           accepted = Set(value.keys) == Set(["schema", "syntheticOnly", "namespace", "runId",
-                                              "requestSha256", "responseSha256", "decodedResponseSha256",
-                                              "decodedFrameReceiptSha256", "captureReceiptSha256",
-                                              "orderedFramePngSha256",
+                                              "operationId", "requestSha256", "responseSha256",
+                                              "nativeReceiptSha256", "responseDigestSource",
+                                              "captureReceiptSha256", "orderedFramePngSha256",
                                               "orderedMatrixSha256", "frameCount", "companionCommit", "companionTree"])
-            && value["schema"] as? String == "seal.current-shared-response-consumed.v1"
+            && value["schema"] as? String == "seal.current-shared-response-consumed.v2"
             && value["syntheticOnly"] as? Bool == true
             && value["namespace"] as? String == self.namespace
             && value["runId"] as? String == self.runId
+            && value["operationId"] as? String == operation
             && value["requestSha256"] as? String == expectedRequest
             && value["responseSha256"] as? String == expectedResponse
-            && value["frameCount"] as? Int == expectedFrameCount
-            && Self.sha256(decoded) == expectedResponse
-            && value["decodedResponseSha256"] as? String == expectedResponse
-            && value["decodedFrameReceiptSha256"] as? String == Self.sha256(receiptData)
+            && Self.integer(value["frameCount"]) == expectedFrameCount
+            && value["nativeReceiptSha256"] as? String == Self.sha256(receiptData)
+            && value["responseDigestSource"] as? String == "root-pixel-sdk"
             && Self.isDigest(value["captureReceiptSha256"] as? String)
             && value["orderedFramePngSha256"] as? [String] == pngHashes
             && value["orderedMatrixSha256"] as? [String] == expectedMatrices
-            && Set(receipt.keys) == Set(["schema", "syntheticOnly", "namespace", "runId",
-                                         "captureReceiptSha256", "decodedResponseSha256",
-                                         "frameCount", "orderedFrames"])
-            && receipt["schema"] as? String == "seal.current-shared-decoded-frames.v1"
+            && Set(receipt.keys) == sourceFields.union(["schema", "syntheticOnly", "operationId",
+                "requestSha256", "responseSha256", "responseDigestSource", "captureReceiptSha256",
+                "frameCount", "orderedFrames", "nativeStatus", "uniqueFragments", "expectedFragments",
+                "responseCalls", "checkpointCallsAtReceipt", "scannerRetired", "receiptReminderObserved"])
+            && receipt["schema"] as? String == "vizor.current-shared-native-response-received.v1"
             && receipt["syntheticOnly"] as? Bool == true
-            && receipt["namespace"] as? String == self.namespace
-            && receipt["runId"] as? String == self.runId
+            && sourceFields.allSatisfy { receipt[$0] as? String == self.launch[$0] as? String }
+            && receipt["requestSha256"] as? String == expectedRequest
+            && receipt["responseSha256"] as? String == expectedResponse
+            && receipt["responseDigestSource"] as? String == "root-pixel-sdk"
+            && receipt["nativeStatus"] as? String == "received"
+            && Self.integer(receipt["uniqueFragments"]) == 0
+            && Self.integer(receipt["expectedFragments"]) == 0
+            && Self.integer(receipt["checkpointCallsAtReceipt"]) == 0
+            && (1...256).contains(responseCalls)
+            && receipt["scannerRetired"] as? Bool == true
+            && receipt["receiptReminderObserved"] as? Bool == true
             && receipt["captureReceiptSha256"] as? String == value["captureReceiptSha256"] as? String
-            && receipt["decodedResponseSha256"] as? String == expectedResponse
-            && receipt["frameCount"] as? Int == expectedFrameCount
+            && Self.integer(receipt["frameCount"]) == expectedFrameCount
             && ordered.count == expectedFrameCount
             && ordered.enumerated().allSatisfy { index, item in
               Set(item.keys) == Set(["index", "pngSha256", "matrixSha256"])
