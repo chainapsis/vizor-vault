@@ -783,7 +783,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(collapsedVisibleCountBefore == 0) {
             "Current paired owned address must start collapsed"
         }
-        clickFlutterBelow("Full address", anchor)
+        clickCurrentPairedOwnedAddressToggle(anchor, address)
         for (attempt in 0 until 40) {
             if (visibleFlutterNodeCount(address) == 1) break
             Thread.sleep(100)
@@ -792,15 +792,8 @@ class RecoveryInstrumentation : Instrumentation() {
         check(expandedVisibleCount == 1) {
             "Current paired owned address did not expand exactly once"
         }
-        val node = flutterNode(address) ?: error("Missing expanded current paired address")
-        val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
-        val viewport = android.graphics.Rect().also {
-            checkNotNull(uiAutomation.rootInActiveWindow).getBoundsInScreen(it)
-        }
-        check(node.isVisibleToUser && !bounds.isEmpty && viewport.contains(bounds)) {
-            "Current paired owned address is outside the visible viewport"
-        }
-        clickFlutterBelow("Full address", anchor)
+        val (bounds, viewport) = currentPairedOwnedAddressGeometry(address)
+        clickCurrentPairedOwnedAddressToggle(anchor, address)
         for (attempt in 0 until 40) {
             if (visibleFlutterNodeCount(address) == 0) break
             Thread.sleep(100)
@@ -823,6 +816,93 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("collapsedVisibleCountBefore", collapsedVisibleCountBefore)
             .put("expandedVisibleCount", expandedVisibleCount)
             .put("collapsedVisibleCountAfter", collapsedVisibleCountAfter))
+    }
+
+    private fun clickCurrentPairedOwnedAddressToggle(anchorLabel: String, address: String) {
+        stage = "Flutter current paired owned address below $anchorLabel"
+        repeat(40) {
+            val anchor = flutterNode(anchorLabel)
+            if (anchor != null) {
+                val scroll = currentPairedReviewScroll(anchor)
+                val viewport = android.graphics.Rect().also(scroll::getBoundsInScreen)
+                val anchorBounds = android.graphics.Rect().also(anchor::getBoundsInScreen)
+                val candidates = mutableListOf<Pair<Int, AccessibilityNodeInfo>>()
+                fun inspect(node: AccessibilityNodeInfo) {
+                    val label = "Full address"
+                    val matches = node.text?.toString() == label ||
+                        node.contentDescription?.toString()?.lineSequence()?.any {
+                            it == label || it.startsWith("$label, ")
+                        } == true
+                    if (matches) {
+                        var target: AccessibilityNodeInfo? = node
+                        while (target != null && !(target.isVisibleToUser &&
+                                target.isEnabled && target.isClickable)) {
+                            target = target.parent
+                        }
+                        target?.let {
+                            val bounds = android.graphics.Rect().also(it::getBoundsInScreen)
+                            if (bounds.centerY() >= anchorBounds.centerY() && viewport.contains(bounds)) {
+                                candidates.add(bounds.centerY() - anchorBounds.centerY() to it)
+                            }
+                        }
+                    }
+                    repeat(node.childCount) { node.getChild(it)?.let(::inspect) }
+                }
+                inspect(scroll)
+                val target = candidates.minByOrNull { it.first }?.second
+                if (target != null) {
+                    check(target.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                    Thread.sleep(150)
+                    return
+                }
+                if (scroll.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
+                    Thread.sleep(200)
+                    return@repeat
+                }
+            } else {
+                val addressNode = flutterNode(address)
+                if (addressNode != null &&
+                    currentPairedReviewScroll(addressNode).performAction(
+                        AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD,
+                    )) {
+                    Thread.sleep(200)
+                    return@repeat
+                }
+            }
+            Thread.sleep(100)
+        }
+        error("Current paired owned address action below anchor unavailable")
+    }
+
+    private fun currentPairedOwnedAddressGeometry(
+        address: String,
+    ): Pair<android.graphics.Rect, android.graphics.Rect> {
+        repeat(40) {
+            val node = flutterNode(address)
+            if (node != null && visibleFlutterNodeCount(address) == 1) {
+                val scroll = currentPairedReviewScroll(node)
+                val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+                val viewport = android.graphics.Rect().also(scroll::getBoundsInScreen)
+                if (node.isVisibleToUser && !bounds.isEmpty && viewport.contains(bounds)) {
+                    return bounds to viewport
+                }
+                if (scroll.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
+                    Thread.sleep(200)
+                    return@repeat
+                }
+            }
+            Thread.sleep(100)
+        }
+        error("Current paired owned address is outside the review scroll viewport")
+    }
+
+    private fun currentPairedReviewScroll(node: AccessibilityNodeInfo): AccessibilityNodeInfo {
+        var ancestor: AccessibilityNodeInfo? = node
+        while (ancestor != null) {
+            if (ancestor.className?.toString() == "android.widget.ScrollView") return ancestor
+            ancestor = ancestor.parent
+        }
+        error("Missing current paired review scroll viewport")
     }
 
     private fun visibleFlutterNodeCount(label: String): Int {
