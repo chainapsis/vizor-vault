@@ -79,6 +79,70 @@ class PresentationPreferencesTest {
         assertEquals(0, Files.list(root).use { it.count() })
     }
 
+    @Test fun setupUnlinkFailureCannotBlockClearOrReattachToFreshIdentity() {
+        val root = temporary.root.toPath().resolve("presentation")
+        val random = seededRandom()
+        val initial = AndroidVaultPresentationStore(root, random)
+        val previous = initial.bindFresh(
+            VaultNetwork.TESTNET,
+            VaultSetupMetadata(VaultSetupOrigin.RESTORED, "2026-09"),
+        )
+        assertEquals("Previous", initial.writeName(previous, "Previous"))
+        val setup = root.resolve("setup-metadata.v1")
+        val alias = root.resolve("account-name.v1")
+        val failing = AndroidVaultPresentationStore(root, random) { path ->
+            if (path == setup) throw java.io.IOException("controlled setup unlink failure")
+            Files.deleteIfExists(path)
+        }
+
+        failing.clear()
+        assertNull(failing.openExisting(VaultNetwork.TESTNET))
+        assertFalse(Files.exists(alias))
+        assertTrue(Files.exists(setup))
+
+        val current = failing.bindFresh(VaultNetwork.TESTNET)
+        assertFails { failing.readSetup(current) }
+        assertFails { failing.readSetup(previous) }
+        val replacement = failing.bindFresh(
+            VaultNetwork.TESTNET,
+            VaultSetupMetadata(VaultSetupOrigin.CREATED, "2026-10"),
+        )
+        assertEquals(
+            VaultSetupMetadata(VaultSetupOrigin.CREATED, "2026-10"),
+            failing.readSetup(replacement),
+        )
+    }
+
+    @Test fun requiredIdentityAndAliasUnlinkFailuresRemainFatal() {
+        for (blockedName in listOf("identity.v1", "account-name.v1")) {
+            val root = temporary.newFolder().toPath().resolve("presentation")
+            val initial = AndroidVaultPresentationStore(root, seededRandom())
+            val identity = initial.bindFresh(
+                VaultNetwork.TESTNET,
+                VaultSetupMetadata(VaultSetupOrigin.CREATED, "2026-10"),
+            )
+            assertEquals("Bound", initial.writeName(identity, "Bound"))
+            val blocked = root.resolve(blockedName)
+            val failing = AndroidVaultPresentationStore(root, seededRandom()) { path ->
+                if (path == blocked) throw java.io.IOException("controlled required unlink failure")
+                Files.deleteIfExists(path)
+            }
+
+            try { failing.clear(); fail("Expected required $blockedName failure") }
+            catch (_: java.io.IOException) { }
+            if (blockedName == "identity.v1") {
+                assertArrayEquals(identity.generation, failing.openExisting(VaultNetwork.TESTNET)!!.generation)
+                assertEquals(
+                    VaultSetupMetadata(VaultSetupOrigin.CREATED, "2026-10"),
+                    failing.readSetup(identity),
+                )
+            } else {
+                assertNull(failing.openExisting(VaultNetwork.TESTNET))
+                assertTrue(Files.exists(blocked))
+            }
+        }
+    }
+
     @Test fun setupMonthUsesLocalZoneAndRejectsInvalidValues() {
         val clock = Clock.fixed(Instant.parse("2025-12-31T15:30:00Z"), ZoneId.of("Asia/Seoul"))
         assertEquals("2026-01", VaultSetupMonth.local(clock))

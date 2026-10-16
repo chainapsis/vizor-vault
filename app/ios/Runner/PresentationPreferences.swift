@@ -69,12 +69,15 @@ enum IOSVaultAccountName {
 final class IOSVaultPresentationStore {
   private let directory: URL
   private let random: () throws -> Data
+  private let removeItem: (URL) throws -> Void
   private var identityURL: URL { directory.appendingPathComponent("identity.v1") }
   private var aliasURL: URL { directory.appendingPathComponent("account-name.v1") }
   private var setupURL: URL { directory.appendingPathComponent("setup-metadata.v1") }
 
-  init(directory: URL, random: @escaping () throws -> Data = IOSVaultPresentationStore.randomGeneration) {
-    self.directory = directory; self.random = random
+  init(directory: URL,
+       removeItem: @escaping (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) },
+       random: @escaping () throws -> Data = IOSVaultPresentationStore.randomGeneration) {
+    self.directory = directory; self.random = random; self.removeItem = removeItem
   }
 
   static func forApp() -> IOSVaultPresentationStore {
@@ -85,8 +88,8 @@ final class IOSVaultPresentationStore {
   func bindFresh(network: IOSVaultNetwork, setup: IOSVaultSetupMetadata? = nil) throws -> IOSVaultPresentationIdentity {
     let identity = try IOSVaultPresentationIdentity(network: network, generation: random())
     try write(identityURL, bytes: IdentityCodec.encode(identity))
-    try? FileManager.default.removeItem(at: aliasURL)
-    try? FileManager.default.removeItem(at: setupURL)
+    try? removeItem(aliasURL)
+    try? removeItem(setupURL)
     if let setup { try write(setupURL, bytes: SetupCodec.encode(identity, metadata: setup)) }
     try syncDirectory()
     return identity
@@ -119,7 +122,7 @@ final class IOSVaultPresentationStore {
     try requireCurrent(identity)
     guard let name = IOSVaultAccountName.canonical(value) else { throw IOSPresentationFailure.invalid }
     if name.isEmpty {
-      if FileManager.default.fileExists(atPath: aliasURL.path) { try FileManager.default.removeItem(at: aliasURL) }
+      if FileManager.default.fileExists(atPath: aliasURL.path) { try removeItem(aliasURL) }
       try syncDirectory(); return nil
     }
     try write(aliasURL, bytes: AliasCodec.encode(identity, name: name))
@@ -133,9 +136,11 @@ final class IOSVaultPresentationStore {
   }
 
   func clear() throws {
-    if FileManager.default.fileExists(atPath: aliasURL.path) { try FileManager.default.removeItem(at: aliasURL) }
-    if FileManager.default.fileExists(atPath: setupURL.path) { try FileManager.default.removeItem(at: setupURL) }
-    if FileManager.default.fileExists(atPath: identityURL.path) { try FileManager.default.removeItem(at: identityURL) }
+    // Identity removal is the presentation revocation point. Once it is gone,
+    // a leftover generation-bound setup record cannot attach to another vault.
+    if FileManager.default.fileExists(atPath: identityURL.path) { try removeItem(identityURL) }
+    if FileManager.default.fileExists(atPath: aliasURL.path) { try removeItem(aliasURL) }
+    if FileManager.default.fileExists(atPath: setupURL.path) { try? removeItem(setupURL) }
     if FileManager.default.fileExists(atPath: directory.path) { try syncDirectory() }
   }
 

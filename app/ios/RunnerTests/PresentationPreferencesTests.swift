@@ -56,6 +56,61 @@ final class PresentationPreferencesTests: XCTestCase {
     XCTAssertTrue((try FileManager.default.contentsOfDirectory(atPath: root.path)).isEmpty)
   }
 
+  func testSetupUnlinkFailureCannotBlockClearOrReattachToFreshIdentity() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    var counter: UInt8 = 21
+    let random = { () throws -> Data in defer { counter &+= 1 }; return Data(repeating: counter, count: 32) }
+    let initial = IOSVaultPresentationStore(directory: root, random: random)
+    let previous = try initial.bindFresh(network: .testnet, setup: try IOSVaultSetupMetadata(
+      origin: .restored, month: "2026-09"))
+    XCTAssertEqual(try initial.writeName(identity: previous, value: "Previous"), "Previous")
+    let setup = root.appendingPathComponent("setup-metadata.v1")
+    let alias = root.appendingPathComponent("account-name.v1")
+    let failing = IOSVaultPresentationStore(directory: root, removeItem: { url in
+      if url.lastPathComponent == setup.lastPathComponent { throw CocoaError(.fileWriteNoPermission) }
+      try FileManager.default.removeItem(at: url)
+    }, random: random)
+
+    XCTAssertNoThrow(try failing.clear())
+    XCTAssertNil(try failing.openExisting(network: .testnet))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: alias.path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: setup.path))
+
+    let current = try failing.bindFresh(network: .testnet)
+    XCTAssertThrowsError(try failing.readSetup(identity: current))
+    XCTAssertThrowsError(try failing.readSetup(identity: previous))
+    let replacement = try failing.bindFresh(network: .testnet, setup: try IOSVaultSetupMetadata(
+      origin: .created, month: "2026-10"))
+    XCTAssertEqual(try failing.readSetup(identity: replacement), try IOSVaultSetupMetadata(
+      origin: .created, month: "2026-10"))
+  }
+
+  func testRequiredIdentityAndAliasUnlinkFailuresRemainFatal() throws {
+    for blocked in ["identity.v1", "account-name.v1"] {
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let initial = IOSVaultPresentationStore(directory: root) { Data(repeating: 31, count: 32) }
+      let identity = try initial.bindFresh(network: .testnet, setup: try IOSVaultSetupMetadata(
+        origin: .created, month: "2026-10"))
+      XCTAssertEqual(try initial.writeName(identity: identity, value: "Bound"), "Bound")
+      let failing = IOSVaultPresentationStore(directory: root, removeItem: { url in
+        if url.lastPathComponent == blocked { throw CocoaError(.fileWriteNoPermission) }
+        try FileManager.default.removeItem(at: url)
+      })
+
+      XCTAssertThrowsError(try failing.clear(), "Expected required \(blocked) failure")
+      if blocked == "identity.v1" {
+        XCTAssertEqual(try failing.openExisting(network: .testnet), identity)
+        XCTAssertEqual(try failing.readSetup(identity: identity), try IOSVaultSetupMetadata(
+          origin: .created, month: "2026-10"))
+      } else {
+        XCTAssertNil(try failing.openExisting(network: .testnet))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent(blocked).path))
+      }
+    }
+  }
+
   func testSetupMonthIsLocalCanonicalAndRejectsInvalidValues() throws {
     let timeZone = TimeZone(secondsFromGMT: 9 * 3600)!
     let date = Date(timeIntervalSince1970: 1_767_197_400)

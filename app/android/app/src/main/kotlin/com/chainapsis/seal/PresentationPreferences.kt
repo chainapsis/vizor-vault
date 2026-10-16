@@ -92,6 +92,7 @@ internal object VaultSetupMonth {
 internal class AndroidVaultPresentationStore(
     private val directory: Path,
     private val random: SecureRandom = SecureRandom(),
+    private val deleteIfExists: (Path) -> Boolean = Files::deleteIfExists,
 ) {
     private val identityPath = directory.resolve("identity.v1")
     private val aliasPath = directory.resolve("account-name.v1")
@@ -103,8 +104,8 @@ internal class AndroidVaultPresentationStore(
         val identity = VaultPresentationIdentity(network, generation)
         writeAtomically(identityPath, IdentityCodec.encode(identity))
         // Once the new identity is durable, an old alias is already unusable.
-        Files.deleteIfExists(aliasPath)
-        Files.deleteIfExists(setupPath)
+        deleteIfExists(aliasPath)
+        deleteSetupBestEffort()
         if (setup != null) writeAtomically(setupPath, SetupCodec.encode(identity, setup))
         syncDirectory()
         return identity
@@ -143,7 +144,7 @@ internal class AndroidVaultPresentationStore(
         requireCurrent(identity)
         val name = VaultAccountName.canonical(value) ?: throw IllegalArgumentException("Invalid account name")
         if (name.isEmpty()) {
-            Files.deleteIfExists(aliasPath)
+            deleteIfExists(aliasPath)
             syncDirectory()
             return null
         }
@@ -161,10 +162,17 @@ internal class AndroidVaultPresentationStore(
 
     @Synchronized
     fun clear() {
-        Files.deleteIfExists(aliasPath)
-        Files.deleteIfExists(setupPath)
-        Files.deleteIfExists(identityPath)
+        // Identity removal is the presentation revocation point. Once it is
+        // gone, a stale generation-bound setup record cannot attach again.
+        deleteIfExists(identityPath)
+        deleteIfExists(aliasPath)
+        deleteSetupBestEffort()
         if (Files.exists(directory)) syncDirectory()
+    }
+
+    private fun deleteSetupBestEffort() {
+        try { deleteIfExists(setupPath) }
+        catch (_: Exception) { }
     }
 
     private fun requireCurrent(identity: VaultPresentationIdentity) {
