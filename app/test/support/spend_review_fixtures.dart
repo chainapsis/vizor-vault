@@ -120,6 +120,32 @@ Map<String, dynamic> spendReviewFields(String scenario) {
     inputs = [input(1000000, 0, pool: 'orchard')];
     outputs = [output(990000, 0, role: 'owned_internal')];
   }
+  if (scenario.startsWith('migration-')) {
+    inputs = [input(1000000, 0, pool: 'orchard')];
+    outputs = [output(990000, 0, role: 'owned_internal')];
+    switch (scenario) {
+      case 'migration-mixed-inputs':
+        inputs = [input(500000, 0, pool: 'orchard'), input(500000, 0)];
+      case 'migration-multiple-outputs':
+        outputs = [
+          output(490000, 0, role: 'owned_internal'),
+          output(500000, 1, role: 'owned_internal'),
+        ];
+      case 'migration-external':
+        outputs.single['role'] = 'external_payment';
+      case 'migration-owned-external':
+        outputs.single['role'] = 'owned_external_payment';
+      case 'migration-orchard-output':
+        outputs.single['pool'] = 'orchard';
+      case 'migration-ironwood-input':
+        inputs.single['pool'] = 'ironwood';
+      case 'migration-zero-required':
+        inputs.add(input(0, 1, pool: 'orchard'));
+      case 'migration-full-precision':
+        inputs = [input(14222510001, 0, pool: 'orchard')];
+        outputs = [output(14222500001, 0, role: 'owned_internal')];
+    }
+  }
 
   var payment = 0;
   var nonOwnedPayment = 0;

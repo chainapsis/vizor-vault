@@ -386,6 +386,48 @@ final class SpendReview {
   final SpendResourceUsage resourceUsage;
   final List<SpendOutput> payments;
   final List<SpendOutput> internalOutputs;
+
+  /// The sole destination of a locally verified Orchard-to-Ironwood move.
+  ///
+  /// This classifies this transaction's effects for presentation. It does not
+  /// authenticate a producer's migration intent, prove that every spendable
+  /// wallet note was selected, or establish broadcast or confirmation.
+  SpendOutput? get orchardToIronwoodOutput {
+    if (scope is! SingleSpendScope ||
+        transactionVersion != 6 ||
+        outputs.length != 1 ||
+        payments.isNotEmpty ||
+        internalOutputs.length != 1 ||
+        externalPaymentZat != 0 ||
+        externalDebitZat != feeZat) {
+      return null;
+    }
+    final destination = internalOutputs.single;
+    if (destination.pool != SpendPool.ironwood ||
+        !inputs.any(
+          (input) => input.authorization == SpendInputAuthorization.required,
+        ) ||
+        inputs.any(
+          (input) => switch (input.authorization) {
+            SpendInputAuthorization.required =>
+              input.pool != SpendPool.orchard || input.valueZat <= 0,
+            SpendInputAuthorization.preauthorizedDummy => input.valueZat != 0,
+          },
+        )) {
+      return null;
+    }
+    for (final balance in poolBalances) {
+      final matches = switch (balance.pool) {
+        SpendPool.orchard => balance.inputZat > 0 && balance.outputZat == 0,
+        SpendPool.ironwood =>
+          balance.inputZat == 0 && balance.outputZat == destination.amountZat,
+        SpendPool.transparent ||
+        SpendPool.sapling => balance.inputZat == 0 && balance.outputZat == 0,
+      };
+      if (!matches) return null;
+    }
+    return destination;
+  }
 }
 
 SpendInput _input(Object? value) {
