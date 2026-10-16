@@ -237,7 +237,8 @@ def verify_generated_request(case: ImmediateCase, directory: Path) -> tuple[dict
     review = case.verify_review(decode_json(review_bytes))
     metadata = decode_json(metadata_bytes)
     transport = metadata.get("request_transport") if isinstance(metadata, dict) else None
-    if metadata.get("schema") != "vizor.native-immediate-ui-fixture.v1" or metadata.get("case") != case.identifier or \
+    if metadata.get("schema") != "vizor.native-immediate-ui-fixture.v1" or \
+            metadata.get("synthetic_only") is not True or metadata.get("case") != case.identifier or \
             metadata.get("network") != case.network or metadata.get("source") != {
                 "producer_commit": PRODUCER_COMMIT, "corpus_index_sha256": INDEX_SHA256} or \
             metadata.get("pairing") != commitment(pairing) or metadata.get("request") != commitment(request) or \

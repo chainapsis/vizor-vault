@@ -339,6 +339,7 @@ pub fn write_native_immediate_request_fixture(
         destination.join("manifest.json"),
         serde_json::to_vec_pretty(&json!({
             "schema": "vizor.native-immediate-ui-fixture.v1",
+            "synthetic_only": true,
             "case": case.label(),
             "network": network(case.network()),
             "source": {
@@ -1188,6 +1189,7 @@ mod tests {
             let manifest: serde_json::Value =
                 serde_json::from_slice(&fs::read(destination.join("manifest.json")).unwrap())
                     .unwrap();
+            assert_eq!(manifest["synthetic_only"], true);
             assert_eq!(manifest["source"]["producer_commit"], PRODUCER_COMMIT);
             assert_eq!(manifest["source"]["corpus_index_sha256"], INDEX_SHA256);
             assert_eq!(manifest["target_amount_zat"], case.migrated_zat());

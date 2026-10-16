@@ -86,8 +86,8 @@ class ImmediateCorpusTests(unittest.TestCase):
                          "primary_frame_count": 22, "scope": "companion_primary_cycle_configuration",
                          "camera_measurement": False}
             metadata = {
-                "schema": "vizor.native-immediate-ui-fixture.v1", "case": case.identifier,
-                "network": case.network,
+                "schema": "vizor.native-immediate-ui-fixture.v1", "synthetic_only": True,
+                "case": case.identifier, "network": case.network,
                 "source": {"producer_commit": corpus.PRODUCER_COMMIT,
                            "corpus_index_sha256": corpus.INDEX_SHA256},
                 "pairing": corpus.commitment(pairing), "request": corpus.commitment(request),
@@ -115,6 +115,16 @@ class ImmediateCorpusTests(unittest.TestCase):
             actual, manifest = corpus.verify_generated_request(case, root)
             self.assertEqual(actual["outputs"][0]["amount_zat"], case.migrated_zat)
             self.assertEqual(corpus.decode_json(manifest)["request_transport"], transport)
+            for invalid in (False, None):
+                changed_manifest = copy.deepcopy(metadata)
+                if invalid is None:
+                    changed_manifest.pop("synthetic_only")
+                else:
+                    changed_manifest["synthetic_only"] = invalid
+                (root / "manifest.json").write_text(json.dumps(changed_manifest))
+                with self.assertRaises(RuntimeError):
+                    corpus.verify_generated_request(case, root)
+            (root / "manifest.json").write_text(json.dumps(metadata))
             changed = corpus.decode_json((root / "request-qr/frames.json").read_bytes())
             changed["cadenceMs"] = 250
             (root / "request-qr/frames.json").write_text(json.dumps(changed))
