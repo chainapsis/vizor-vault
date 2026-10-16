@@ -169,3 +169,17 @@ submits a linked parent before its child and records partial network outcomes
 without claiming atomic broadcast. Returned ephemeral funds are discovered by
 Vizor's existing transparent recovery and shielding paths; the signer makes no
 network query or balance-discovery claim.
+
+Submission and recovery retain the existing database identity, account binding,
+operation digest, ordered effects and proposal owner. Every retained original,
+proof copy and signed copy must have the same corresponding effect. Reads,
+result writes and acknowledgement use the retained database rather than
+reopening a replacement at the same path. Acknowledgement removes the complete
+group and releases its exact proposal owner in one transaction.
+
+A partial result never becomes a successful payment. A mined parent with an
+expired child requires explicit negative status evidence at or beyond the
+child's expiry; a compact scan alone cannot prove a transparent transaction
+absent. An accepted parent followed by a rejected child is distinct from a
+whole-operation rejection. Uncertain dispatch or local persistence keeps the
+group available for reconciliation instead of enabling a replacement send.
