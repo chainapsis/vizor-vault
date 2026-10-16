@@ -3067,6 +3067,9 @@ final class VaultTests: XCTestCase {
     try IOSVaultPendingCreationCodec.encode(authorized).write(to: authorizeTemporary)
     XCTAssertEqual(chmod(authorizeTemporary.path, 0o600), 0)
     try protection.apply(authorizeTemporary)
+    var excluded = authorizeTemporary
+    var exclusion = URLResourceValues(); exclusion.isExcludedFromBackup = true
+    try excluded.setResourceValues(exclusion)
     XCTAssertEqual(try marker.recoverCreationJournal(), authorized)
     XCTAssertFalse(FileManager.default.fileExists(atPath: authorizeTemporary.path))
     XCTAssertEqual(try marker.readPendingCreation(), authorized)
@@ -3155,6 +3158,9 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path, contents: bytes,
         attributes: [.posixPermissions: 0o600]))
       try protection.apply(temporary)
+      var excluded = temporary
+      var exclusion = URLResourceValues(); exclusion.isExcludedFromBackup = true
+      try excluded.setResourceValues(exclusion)
       if validResidue {
         XCTAssertEqual(try marker.recoverCreationJournal(), authorized)
         XCTAssertFalse(FileManager.default.fileExists(atPath: temporary.path))
