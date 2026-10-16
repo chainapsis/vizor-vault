@@ -744,6 +744,40 @@ class NativeProducerVerifierTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "identity changed"):
                 check("head", {"source": "same"}, {"fixture": "original"}, "test")
 
+    def test_rng_checker_mutation_invalidates_the_native_build_identity(self):
+        check = LANE["require_source_unchanged"]
+        globals_ = check.__globals__
+        real_command = globals_["command"]
+        with tempfile.TemporaryDirectory(prefix="seal-build-source-") as temporary:
+            root = Path(temporary)
+            names = (
+                "scripts/verify-ios-native-producer-e2e.py",
+                "scripts/prepare-ios-app-e2e.py",
+                "scripts/check-rng-backend.py",
+                "app/ios/AppE2E/IOSNativeProducerE2E.swift",
+                "app/ios/RunnerAppUITests/AppFlowUITests.swift",
+            )
+            for name in names:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("original input\n")
+            subprocess.run(["git", "init", "--quiet", str(root)], check=True,
+                           capture_output=True)
+            subprocess.run(["git", "-C", str(root), "add", "--", "."], check=True,
+                           capture_output=True)
+            def source_command(arguments, **kwargs):
+                if arguments == ["git", "rev-parse", "HEAD"]:
+                    return "head"
+                return real_command(arguments, **kwargs)
+            with patch.dict(globals_, ROOT=root, command=source_command,
+                            verify_fixture_contract=lambda: {}):
+                identity = LANE["source_identity"]()
+                self.assertIn("scripts/check-rng-backend.py", identity)
+                check("head", identity, {}, "original checker")
+                (root / "scripts/check-rng-backend.py").write_text("replaced checker\n")
+                with self.assertRaisesRegex(RuntimeError, "identity changed"):
+                    check("head", identity, {}, "replaced checker")
+
     def test_installed_bundle_runner_and_xctestrun_drift_are_rejected(self):
         with tempfile.TemporaryDirectory(prefix="seal-native-producer-artifacts-") as temporary:
             root = Path(temporary)

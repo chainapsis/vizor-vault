@@ -80,6 +80,7 @@ SOURCE_PATHS = (
     "app/ios/Runner.xcodeproj/project.pbxproj",
     "app/ios/Runner.xcodeproj/xcshareddata/xcschemes/RunnerAppE2E.xcscheme",
     "scripts/prepare-ios-app-e2e.py", "scripts/build-mobile-native.sh",
+    "scripts/check-rng-backend.py",
     "scripts/decode-qr-raster.swift", "scripts/decode-qr-screenshot.swift",
     "scripts/verify-ios-native-producer-e2e.py",
     "scripts/test-verify-ios-native-producer-e2e.py",
@@ -205,6 +206,7 @@ def source_identity() -> dict[str, str]:
             raise RuntimeError(f"Source identity contains a non-regular file: {name}")
         result[name] = sha256(path)
     required = {"scripts/verify-ios-native-producer-e2e.py", "scripts/prepare-ios-app-e2e.py",
+                "scripts/check-rng-backend.py",
                 "app/ios/AppE2E/IOSNativeProducerE2E.swift",
                 "app/ios/RunnerAppUITests/AppFlowUITests.swift"}
     if not required.issubset(result):
