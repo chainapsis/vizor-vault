@@ -869,6 +869,7 @@ final class AppFlowUITests: XCTestCase {
         verifyNativeProducerInternalOutput(
           heading: heading, pool: output.pool.capitalized,
           amount: corpusZec(output.amountZat), address: output.address,
+          hasPayments: !display.payments.isEmpty,
           currentSharedReview: true)
       }
     }
@@ -1340,10 +1341,12 @@ final class AppFlowUITests: XCTestCase {
       reveal("0.0002 ZEC")
       verifyNativeProducerInternalOutput(
         heading: "Change 1 of 2", pool: "Orchard", amount: "0.0007 ZEC",
-        address: "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f")
+        address: "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
+        hasPayments: false)
       verifyNativeProducerInternalOutput(
         heading: "Change 2 of 2", pool: "Sapling", amount: "0.0001 ZEC",
-        address: "ztestsapling1pyvu0z4ekjxuas5r3l63cxqhfadesfpff63yau8xe5cwl3e5dmcpjuklpql506yezn0qkdrrm0a")
+        address: "ztestsapling1pyvu0z4ekjxuas5r3l63cxqhfadesfpff63yau8xe5cwl3e5dmcpjuklpql506yezn0qkdrrm0a",
+        hasPayments: false)
     } else {
       reveal(profile == "maximum-no-change" ? "0.00105 ZEC" : "0.0001 ZEC")
       reveal(profile == "maximum-no-change"
@@ -1356,7 +1359,8 @@ final class AppFlowUITests: XCTestCase {
       if profile != "maximum-no-change" {
         verifyNativeProducerInternalOutput(
           heading: "Change", pool: "Orchard", amount: "0.0007 ZEC",
-          address: "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f")
+          address: "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
+          hasPayments: true)
       }
     }
     reveal("Total leaving Account 0")
@@ -1406,7 +1410,8 @@ final class AppFlowUITests: XCTestCase {
         ? "Change"
         : "Change \(index + 1) of \(internalOutputs.count)"
       verifyNativeProducerInternalOutput(heading: heading, pool: output.pool.capitalized,
-        amount: corpusZec(output.amountZat), address: output.address)
+        amount: corpusZec(output.amountZat), address: output.address,
+        hasPayments: !payments.isEmpty)
     }
     reveal("Total leaving Account 0")
     reveal(corpusZec(review.externalDebitZat))
@@ -1483,9 +1488,10 @@ final class AppFlowUITests: XCTestCase {
 
   private func verifyNativeProducerInternalOutput(
     heading: String, pool: String, amount: String, address: String,
+    hasPayments: Bool,
     currentSharedReview: Bool = false
   ) {
-    let ownershipLabel = heading == "Change"
+    let ownershipLabel = hasPayments
       ? "Back to Account 0 · verified by this phone"
       : "Belongs to Account 0 · verified by this phone"
     var observations: [String] = []
