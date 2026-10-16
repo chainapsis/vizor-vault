@@ -25,6 +25,7 @@ class SpendReviewBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final payments = review.payments;
+    final migrationOutput = review.orchardToIronwoodOutput;
     // Keep review facts separate when a scrolling ancestor accepts annotations.
     // Native accessibility must not receive one combined payment/change label.
     return Semantics(
@@ -47,7 +48,25 @@ class SpendReviewBody extends StatelessWidget {
             ),
             const SizedBox(height: 24),
           ],
-          if (payments.length == 1)
+          if (migrationOutput != null)
+            _Section(
+              children: [
+                _Amount(
+                  label: 'Amount',
+                  amount: migrationOutput.amountZat,
+                  headline: true,
+                ),
+                _Amount(label: 'Fees', amount: review.feeZat),
+                const _Fact(
+                  label: 'Migration complete in',
+                  value: '~5 mins after broadcast',
+                ),
+                const Text(
+                  'This transaction moves Orchard funds to Ironwood. Vizor must broadcast it; actual confirmation time can vary.',
+                ),
+              ],
+            )
+          else if (payments.length == 1)
             _Payment(
               key: const ValueKey('spend-payment-0'),
               output: payments.single,
@@ -89,12 +108,13 @@ class SpendReviewBody extends StatelessWidget {
               else
                 for (final (index, output)
                     in review.internalOutputs.indexed) ...[
-                  _Amount(
-                    label: review.internalOutputs.length == 1
-                        ? (payments.isEmpty ? 'Internal output' : 'Change')
-                        : 'Internal output ${index + 1} of ${review.internalOutputs.length}',
-                    amount: output.amountZat,
-                  ),
+                  if (migrationOutput == null)
+                    _Amount(
+                      label: review.internalOutputs.length == 1
+                          ? (payments.isEmpty ? 'Internal output' : 'Change')
+                          : 'Internal output ${index + 1} of ${review.internalOutputs.length}',
+                      amount: output.amountZat,
+                    ),
                   Text(
                     payments.isEmpty
                         ? 'Belongs to Account 0 · verified by this phone'

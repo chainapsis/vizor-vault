@@ -26,7 +26,14 @@ Widget frame(
     builder: (context) => RepaintBoundary(
       key: boundary,
       child: Scaffold(
-        appBar: hazeAppBar(context, title: const Text('Review send')),
+        appBar: hazeAppBar(
+          context,
+          title: Text(
+            review.orchardToIronwoodOutput == null
+                ? 'Review send'
+                : 'Review migration',
+          ),
+        ),
         body: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: SpendReviewBody(review: review, accountName: accountName),
@@ -153,23 +160,32 @@ void main() {
           );
           expect(addressIds.add(node.id), isTrue);
         }
-        if (review.payments.isEmpty) {
+        if (review.payments.isEmpty && review.orchardToIronwoodOutput == null) {
           fact(find.text('Within this account'), 'Within this account');
           fact(
             find.text('No payment leaves this account.'),
             'No payment leaves this account.',
           );
         }
-        amountFact(find.text('Tx fee'), 'Tx fee', review.feeZat);
+        final migrationOutput = review.orchardToIronwoodOutput;
+        if (migrationOutput != null) {
+          amountFact(find.text('Amount'), 'Amount', migrationOutput.amountZat);
+          fact(find.text('Migration complete in'), 'Migration complete in');
+          fact(find.text('~5 mins after broadcast'), '~5 mins after broadcast');
+        }
+        final feeLabel = migrationOutput == null ? 'Tx fee' : 'Fees';
+        amountFact(find.text(feeLabel), feeLabel, review.feeZat);
         for (var index = 0; index < review.internalOutputs.length; index++) {
           final title = review.internalOutputs.length == 1
               ? (review.payments.isEmpty ? 'Internal output' : 'Change')
               : 'Internal output ${index + 1} of ${review.internalOutputs.length}';
-          amountFact(
-            find.text(title),
-            title,
-            review.internalOutputs[index].amountZat,
-          );
+          if (migrationOutput == null) {
+            amountFact(
+              find.text(title),
+              title,
+              review.internalOutputs[index].amountZat,
+            );
+          }
           final ownership = review.payments.isEmpty
               ? 'Belongs to Account 0 · verified by this phone'
               : 'Back to Account 0 · verified by this phone';
@@ -299,6 +315,32 @@ void main() {
       expect(visibleValues, isNot(contains(hex(identity))));
     }
   });
+
+  testWidgets(
+    'migration shows the exact owned target once and qualifies time',
+    (tester) async {
+      final review = spendReviewFixture('migration-full-precision');
+      await tester.pumpWidget(frame(review));
+      final semantics = tester.ensureSemantics();
+      expect(find.bySemanticsLabel('142.22500001 ZEC'), findsOneWidget);
+      expect(find.text('Amount'), findsOneWidget);
+      expect(find.text('Fees'), findsOneWidget);
+      expect(find.text('Migration complete in'), findsOneWidget);
+      expect(find.text('~5 mins after broadcast'), findsOneWidget);
+      expect(
+        find.textContaining('actual confirmation time can vary'),
+        findsOneWidget,
+      );
+      expect(find.text('Within this account'), findsNothing);
+      expect(find.text('Internal output'), findsNothing);
+      expect(find.textContaining('all funds'), findsNothing);
+      expect(find.textContaining('all spendable'), findsNothing);
+      expect(find.text('Full address'), findsOneWidget);
+      expect(find.text('Total leaving Account 0'), findsOneWidget);
+      expect(review.externalDebitZat, review.feeZat);
+      semantics.dispose();
+    },
+  );
 
   testWidgets('local alias supplements the fixed signing account only', (
     tester,

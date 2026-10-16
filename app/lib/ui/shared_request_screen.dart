@@ -123,6 +123,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
       final showingResponse =
           review != null && response != null && source != null;
       final showingReview = review != null && response == null;
+      final migrationOutput = review?.orchardToIronwoodOutput;
       final authorizing = controller.phase == RequestPhase.authorizing;
       final contentIdentity = showingReview
           ? 'review:${frozen!.binding.reviewHash}'
@@ -141,7 +142,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
             showingResponse
                 ? 'Show to Vizor'
                 : showingReview
-                ? 'Review send'
+                ? (migrationOutput == null ? 'Review send' : 'Review migration')
                 : 'Scan request',
           ),
           trailing: showingReview || showingResponse
@@ -223,7 +224,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                 HazeFactRow(
                                   label: 'Amount',
                                   value:
-                                      '${formatReviewZecAmount(review.externalPaymentZat)} ZEC',
+                                      '${formatReviewZecAmount(migrationOutput?.amountZat ?? review.externalPaymentZat)} ZEC',
                                 ),
                                 HazeFactRow(
                                   label: 'To',
@@ -240,7 +241,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                           ),
                           ExpansionTile(
                             tilePadding: EdgeInsets.zero,
-                            title: const Text('Signed payment details'),
+                            title: Text(
+                              migrationOutput == null
+                                  ? 'Signed payment details'
+                                  : 'Signed migration details',
+                            ),
                             children: [
                               SpendReviewBody(
                                 review: review,
@@ -249,7 +254,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                             ],
                           ),
                           const Text(
-                            'Hiding this QR does not erase a response already copied to Vizor. Check Vizor before signing this payment again.',
+                            'Hiding this QR does not erase a response already copied to Vizor. Check Vizor before signing this transaction again.',
                           ),
                         ] else if (showingReview) ...[
                           if (!authorizing) ...[
@@ -270,8 +275,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                             const SizedBox(height: 16),
                             const LinearProgressIndicator(),
                             const SizedBox(height: 12),
-                            const Text(
-                              'Follow the system prompt to sign this payment.',
+                            Text(
+                              migrationOutput == null
+                                  ? 'Follow the system prompt to sign this payment.'
+                                  : 'Follow the system prompt to sign this migration transaction.',
                             ),
                           ],
                         ] else if (handle != null && id != null) ...[

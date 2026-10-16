@@ -211,6 +211,15 @@ submits through its existing durable owner. Acceptance includes real-producer
 Mainnet/Testnet captures and preserves rejection/lock cleanup for requests
 that exceed a limit. A response is not proof of migration completion.
 
+The Vault may describe an exact verified single Orchard-to-owned-Ironwood
+effect as a migration transaction. Its QR review does not authenticate the
+online producer's operation name or prove that every currently spendable
+wallet note was included; those selection facts remain with Vizor's native
+owner. Primary and response Amount use the positive owned Ironwood output,
+not the zero external-payment total. Preserve exact monetary precision and
+the actual fee. A displayed completion estimate must state that it begins
+after broadcast and is not a current-chain observation or confirmation claim.
+
 ## Deferred Private migration and anchors
 
 The following design is retained for deferred, test-only Private migration

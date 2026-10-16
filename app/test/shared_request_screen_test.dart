@@ -19,6 +19,7 @@ import 'package:seal/ui/shared_request_screen.dart';
 import 'package:seal/ui/slide_to_approve.dart';
 
 import 'support/design_capture.dart';
+import 'support/spend_review_fixtures.dart';
 
 const _channel = MethodChannel('com.chainapsis.seal/native');
 const _codec = StandardMethodCodec();
@@ -65,15 +66,50 @@ final class _PresentationService implements QrPresentationService {
   }
 }
 
-Map<String, dynamic> _binding() => {
-  'handle': _handle,
-  'requestId': _review['request_id'],
-  'requestDigest': _review['request_digest'],
-  'accountCommitment': _review['account_commitment'],
-  'reviewHash': _review['review_hash'],
-  'effectHash': _review['effect_hash'],
-  'shieldedSighash': _review['shielded_sighash'],
-};
+Map<String, dynamic> _binding([Map<String, dynamic>? source]) {
+  final review = source ?? _review;
+  return {
+    'handle': _handle,
+    'requestId': review['request_id'],
+    'requestDigest': review['request_digest'],
+    'accountCommitment': review['account_commitment'],
+    'reviewHash': review['review_hash'],
+    'effectHash': review['effect_hash'],
+    'shieldedSighash': review['shielded_sighash'],
+  };
+}
+
+Map<String, dynamic> _nativeMigrationReview() {
+  Object? nativeValue(Object? value) {
+    if (value is List && value.every((byte) => byte is int)) {
+      return value
+          .cast<int>()
+          .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+          .join();
+    }
+    if (value is List) return value.map(nativeValue).toList();
+    if (value is Map) {
+      return {
+        for (final entry in value.entries)
+          switch (entry.key) {
+            'receiver' => 'receiver_hex',
+            'memo' => 'memo_hex',
+            final key => key,
+          }: nativeValue(
+            entry.value,
+          ),
+      };
+    }
+    return value;
+  }
+
+  return {
+    for (final entry in spendReviewFields('migration-full-precision').entries)
+      entry.key: nativeValue(entry.value),
+    'scope': {'kind': 'single'},
+    'review_hash': _review['review_hash'],
+  };
+}
 
 Map<String, dynamic> _event(
   String id,
@@ -88,7 +124,11 @@ Map<String, dynamic> _event(
 };
 
 final class _ScreenRig {
-  _ScreenRig({this.finishReply, this.hiddenFrameGate}) {
+  _ScreenRig({
+    this.finishReply,
+    this.hiddenFrameGate,
+    Map<String, dynamic>? nativeReview,
+  }) : nativeReview = nativeReview ?? _review {
     messenger.setMockMethodCallHandler(_channel, _handleCall);
     controller = SharedRequestController(
       PlatformSharedSpendService(),
@@ -102,6 +142,7 @@ final class _ScreenRig {
 
   final Completer<Map<String, dynamic>>? finishReply;
   final Completer<void>? hiddenFrameGate;
+  final Map<String, dynamic> nativeReview;
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final calls = <MethodCall>[];
@@ -186,8 +227,8 @@ final class _ScreenRig {
 
   Future<void> reviewReady() => emit(
     _event(id!, 'review', {
-      'binding': _binding(),
-      'review': _review,
+      'binding': _binding(nativeReview),
+      'review': nativeReview,
       'remainingMs': 300000,
     }),
   );
@@ -235,6 +276,8 @@ Future<void> _mountScreen(WidgetTester tester, _ScreenRig rig) async {
   await tester.pumpWidget(
     MaterialApp(
       theme: buildAppTheme(Brightness.light),
+      darkTheme: buildAppTheme(Brightness.dark),
+      themeMode: ThemeMode.system,
       home: RepaintBoundary(
         key: rig.boundaryKey,
         child: SharedRequestScreen(
@@ -278,13 +321,131 @@ void main() {
   _ScreenRig rig({
     Completer<Map<String, dynamic>>? finishReply,
     Completer<void>? hiddenFrameGate,
+    Map<String, dynamic>? nativeReview,
   }) {
     final value = _ScreenRig(
       finishReply: finishReply,
       hiddenFrameGate: hiddenFrameGate,
+      nativeReview: nativeReview,
     );
     rigs.add(value);
     return value;
+  }
+
+  testWidgets('verified move stays exact across review, signing and response', (
+    tester,
+  ) async {
+    final finish = Completer<Map<String, dynamic>>();
+    final value = rig(
+      finishReply: finish,
+      nativeReview: _nativeMigrationReview(),
+    );
+    final semantics = tester.ensureSemantics();
+    await _reachReview(tester, value);
+    expect(value.controller.phase, RequestPhase.reviewing);
+    expect(find.text('Review migration'), findsOneWidget);
+    expect(find.text('Review send'), findsNothing);
+    expect(find.bySemanticsLabel('142.22500001 ZEC'), findsOneWidget);
+    expect(find.text('~5 mins after broadcast'), findsOneWidget);
+    final frozen = value.controller.review;
+
+    tester.semantics.tap(find.semantics.byLabel('Slide to sign'));
+    await value.flush();
+    await _pumpFrames(tester);
+    expect(value.controller.phase, RequestPhase.authorizing);
+    expect(value.controller.review, same(frozen));
+    await tester.scrollUntilVisible(
+      find.text('Follow the system prompt to sign this migration transaction.'),
+      240,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await _pumpFrames(tester);
+    expect(
+      find.text('Follow the system prompt to sign this migration transaction.'),
+      findsOneWidget,
+    );
+
+    finish.complete({
+      'version': 1,
+      'id': value.id,
+      'phase': 'response',
+      'displayId': _display,
+      'frameCount': 1,
+      'remainingMs': 300000,
+    });
+    await value.flush();
+    await _pumpFrames(tester, count: 6);
+    expect(value.controller.phase, RequestPhase.responded);
+    expect(value.controller.review, same(frozen));
+    expect(find.text('Show to Vizor'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('142.22500001 ZEC'),
+      160,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await _pumpFrames(tester);
+    expect(find.text('142.22500001 ZEC'), findsOneWidget);
+    expect(find.text('0 ZEC'), findsNothing);
+    expect(find.text('Signed migration details'), findsOneWidget);
+    expect(find.text('Signed payment details'), findsNothing);
+    expect(find.textContaining('actual confirmation'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await _closeController(tester, value.controller);
+    semantics.dispose();
+  });
+
+  for (final viewport in captureViewports) {
+    for (final stage in ['review', 'response']) {
+      testWidgets('capture shared migration $stage at ${viewport.name}', (
+        tester,
+      ) async {
+        configureCaptureViewport(tester, viewport);
+        final value = rig(nativeReview: _nativeMigrationReview());
+        await _reachReview(tester, value);
+        expect(
+          Theme.of(tester.element(find.byType(SharedRequestScreen))).brightness,
+          viewport.brightness,
+        );
+        if (stage == 'response') {
+          unawaited(value.controller.approve());
+          await value.flush();
+          await _pumpFrames(tester, count: 6);
+          expect(value.controller.phase, RequestPhase.responded);
+        }
+        await captureDesignSurface(
+          tester,
+          boundaryKey: value.boundaryKey,
+          scenario: 'shared-migration-$stage',
+          viewport: viewport,
+          primaryControls: stage == 'review'
+              ? ['Slide to sign', 'Cancel request']
+              : ['Done'],
+          evidence: {
+            'presentationOnly': true,
+            'nativeAdmissionEstablished': false,
+            'producerIntentAuthenticated': false,
+          },
+        );
+        if (stage == 'response') {
+          await tester.scrollUntilVisible(
+            find.text('142.22500001 ZEC'),
+            160,
+            scrollable: find.byType(Scrollable).first,
+          );
+          await _pumpFrames(tester);
+          expect(find.text('0 ZEC'), findsNothing);
+          await captureDesignSurface(
+            tester,
+            boundaryKey: value.boundaryKey,
+            scenario: 'shared-migration-response-summary',
+            viewport: viewport,
+            primaryControls: ['Done'],
+            evidence: {'presentationOnly': true, 'exactTargetVisible': true},
+          );
+        }
+        await _closeController(tester, value.controller);
+      });
+    }
   }
 
   testWidgets(
