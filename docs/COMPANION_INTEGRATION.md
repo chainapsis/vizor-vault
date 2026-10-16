@@ -24,7 +24,20 @@ The strict schema-3 `pairing.toml` pins the private repository and branch, exact
 
 The verifier runs directly against the clean, committed private companion checkout. It never applies patches, changes its refs or source, or reads/writes the original public checkout. Before and after testing it verifies the exact commit/tree, preserved source-history ancestry, sole private fetch/push URL, development branch, owned Git objects and installed guard. Dirty source, unexpected remotes, shared objects, symlinks or guard tampering fail. A separate remote-free assembly pins the canonical PoC; only this independent PoC source is copied for testing.
 
-The historical ordinary native gate requires 567 unit/integration tests: 24 canonical protocol, 34 host, 17 canonical core, 49 named account/transaction validation, 47 named native owner/checkpoint/submission, 3 fixed ordinary API, 26 Keystone, 46 account-key, 54 voting API, 8 voting-session, 22 Gift Card input, 13 shared sync, 15 proposal-lock recovery, 29 PCZT, 107 send, 19 signed-outbox family/checkpoint, 13 mined recovery, 17 vendored core and 24 vendored protocol cases. Its exact inventory remains fail-closed while the current shared-spend inventory is refreshed; schema-3 source identity alone is not current native acceptance. Multiple-recipient and independent-batch cases also have separate app evidence; native cases alone do not establish application acceptance. Both core copies additionally require their one-use compile-failure doc test. The send lane explicitly includes its ordinarily ignored construction regression; no required case may fail or be skipped. Zero tests cannot pass. Both public account vectors must regenerate byte for byte against the canonical envelopes and private companion copy.
+The current native gate freezes **802 normal executions plus six explicit
+resource-backed executions**, with two additional one-use compile-failure doc
+tests. The exact fully qualified catalog covers canonical protocol/core/host,
+Companion ordinary/shared-spend owners and Immediate producers, adjacent
+Keystone/key/voting/Gift Card/sync/PCZT/send/outbox/mined-recovery behavior, and
+both vendored SDK packages. It passes at Companion `c29f57b691aa` and canonical
+SDK `8e95acbd`. The six explicit resource commands execute with canonical public
+Sapling files; the frozen producer roundtrip additionally consumes an independently
+accepted native app response. Default selectors exclude only the named resource
+cases executed separately and the manual app-fixture service. Unknown exclusions,
+missing/extra/duplicate cases, failures and skips cannot pass. Both public account
+vectors regenerate byte for byte against canonical envelopes and the private
+Companion copy. Native acceptance does not establish current paired-platform
+application acceptance or a positive public Sapling-recipient route.
 
 The companion vendors canonical validation/protocol sources and public ordinary, multiple-recipient and independent-batch vectors required by those sources at the paired PoC revision. `PROVENANCE.json` records every original/output hash and the only permitted transform: expanding five workspace package fields in two manifests. Immutable Git objects, exact inventory/bytes, regular filesystem entries and the actual production Cargo graph are checked before and after execution. The graph retains the wallet root/workspace/resolver, root-only default member, unconditional local validation dependencies, no privileged active/dormant features and one pinned PCZT Git source. Production cannot enable `native-vault` or `test-authorization` or include the fixture-only host/mobile packages. Existing online proof/finalization features remain separate from the validation boundary; release attribution and distribution acceptance remain outstanding.
 
