@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "network": "mainnet",
+  "account_commitment": [
+    2,
+    19,
+    210,
+    188,
+    208,
+    137,
+    90,
+    48,
+    48,
+    103,
+    147,
+    14,
+    91,
+    218,
+    31,
+    231,
+    144,
+    87,
+    185,
+    93,
+    160,
+    180,
+    47,
+    255,
+    122,
+    222,
+    253,
+    217,
+    21,
+    202,
+    68,
+    223
+  ],
+  "presentation_kind": "shielding",
+  "amount_zat": 235000,
+  "total_fee_zat": 15000,
+  "total_debit_zat": 15000,
+  "recipient": null,
+  "owned_internal_outputs": [
+    {
+      "pool": "ironwood",
+      "amount_zat": 235000
+    }
+  ],
+  "transaction_count": 1,
+  "transactions": [
+    {
+      "fee_zat": 15000,
+      "expiry_height": 3428284,
+      "transparent_input_count": 1,
+      "shielded_input_count": 0,
+      "temporary_output_zat": 0,
+      "temporary_input_zat": 0
+    }
+  ]
+}

@@ -271,6 +271,10 @@ fn validate_case_with_policy(
     let expected_pairing = material
         .account_pairing_envelope(account, true)
         .map_err(|_| anyhow::anyhow!("derive authenticated public pairing failed"))?;
+    // The captured schema-2 pairing stays frozen. Its base and Sapling
+    // components must still exactly match the extended single Connect QR.
+    seal_core::transparent_operation::TransparentOperationContext::from_pairing(&expected_pairing)?;
+    let expected_pairing = expected_pairing.with_transparent_context(None)?;
     let expected_pairing_bytes =
         Message::AccountPairingEnvelopeV1(Box::new(expected_pairing.clone())).encode()?;
     ensure!(

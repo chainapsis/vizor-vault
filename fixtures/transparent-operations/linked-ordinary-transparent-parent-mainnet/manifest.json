@@ -1,0 +1,83 @@
+{
+  "files": {
+    "account.cbor": {
+      "bytes": 546,
+      "sha256": "aaa19db40f486a2618abb987e44321e2afbe4c1f68302254942e0f3345054842"
+    },
+    "child-final.tx": {
+      "bytes": 207,
+      "sha256": "58248213bff523b60eca77a8671e4d6dd67f0908e1228e5fa826c8d520bf84ad"
+    },
+    "child-proven.pczt": {
+      "bytes": 390,
+      "sha256": "384a5f55cbcc467d20e0dbd232701970bc3eb0238493a9516664d0ca6c835c36"
+    },
+    "child-signed.pczt": {
+      "bytes": 549,
+      "sha256": "51976c5bb209ff0464bb5e18a1858affcee107cd7233a2ff8fed02194088b6a2"
+    },
+    "child.pczt": {
+      "bytes": 390,
+      "sha256": "384a5f55cbcc467d20e0dbd232701970bc3eb0238493a9516664d0ca6c835c36"
+    },
+    "parent-final.tx": {
+      "bytes": 9348,
+      "sha256": "4295dbc76ec82ae190163e4e9a91388a471d6b0a04df1a914f6198b3f5d6abb5"
+    },
+    "parent-proven.pczt": {
+      "bytes": 12331,
+      "sha256": "ce1abe3fda059aea5673be76642f69994998c35d3cdd8c8d5d66773a39beb0e7"
+    },
+    "parent-signed.pczt": {
+      "bytes": 5225,
+      "sha256": "6cda7fec5bff3b8b411ea98c0ca725227b65ce337543069e6dc16919106c96bb"
+    },
+    "parent.pczt": {
+      "bytes": 5065,
+      "sha256": "01e5e0f4ea6dd93ffcea4e9d4f8c94c4ffefe97da092aa17e34a1c30f9de94c9"
+    },
+    "request-frames.json": {
+      "bytes": 4061,
+      "sha256": "07074032764f6ebc43ef9a0810486c4b9469af331abb29f0af89819ec1bfdfea"
+    },
+    "request.cbor": {
+      "bytes": 1942,
+      "sha256": "e4b41206c8cca234454cc808fd842a1aadbc1dfcadd0ca71541521ca213bd0c1"
+    },
+    "response.cbor": {
+      "bytes": 596,
+      "sha256": "a79c5ad58a69ce4a6958679d67f86e26955a05249568eead97e4f7e2a8f1c865"
+    },
+    "review.json": {
+      "bytes": 1182,
+      "sha256": "3f23305f2095f034c258f9e042b65011715faad3ed351449803a25f4259f2e7b"
+    }
+  },
+  "fixture": "linked-ordinary-transparent-parent-mainnet",
+  "native_vault_signing": true,
+  "network": "mainnet",
+  "original_pczt_signatures_verified": true,
+  "producer_manifest": {
+    "account_index": 0,
+    "canonical_ufvk": "uview1wj07tp4y3rwzjplg68c3lum2avq4v3j0w0mf0urdlxzthnfr26q8ssz9hvylspj638tuh2r233gaxm2qh27gj6m9q25prk7gt8xwqzmwxm580tg0f5llvr7d6h4y6jc2t7zl7lz9ge60ta6226jyysgk8xpu2wqxesrw4q2mydrhj5dea5l9scl0p3l4ayqgfej54wex5aa2ylq89nyqg94l4lh6dawuc2e3s8v7737zn7p5fl96hhpjqg4jucnp2r2jjqxev3z7lp3k9ulfpl2gw0lng8vfe8hj8afggqzdwxgfaq6dy82guvh34kv4q5ay7gq6n0ujg7exu0mgznpr4wf0agjdhnd4k6af5md3f3msqedw364vx3lyd3hwekvrulywa4c0ja4ze2fxtcm0vrz0278g9n37y0jg6dx847g3peyq9lwmm04ac3tt4sldnrcfc5ew3k0aqgycnryfvv44zxzng485ks27wky2ulfy9q8hu97l",
+    "child_bytes": 390,
+    "edge": {
+      "child_input": 0,
+      "child_item": 1,
+      "parent_item": 0,
+      "parent_output": 0
+    },
+    "fixture": "linked-ordinary-transparent-parent-mainnet",
+    "mnemonic_entropy_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+    "network": "mainnet",
+    "parent_bytes": 5065,
+    "pczt_count": 2,
+    "producer": "vizor wallet two-step proposal + create_pczt_from_proposal",
+    "recipient_policy": "ordinary transparent P2PKH",
+    "seed_fingerprint_hex": "e62855dc1419972e2d8fd349b740de6a67d8cf6feaafe90cf2f37a2344566ccc",
+    "synthetic_only": true,
+    "transparent_account_pubkey_hex": "6c45319b1c8584ecd4dba2a3007b2a888763ed598deae0c7a8cfbcb22979a6250312be82c958a3c40ea8ada4f598568e47a46d9e00f0a33b3eba876bd99520de59"
+  },
+  "proof_and_final_transaction_verified": true,
+  "synthetic_only": true
+}

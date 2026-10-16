@@ -1,0 +1,63 @@
+{
+  "files": {
+    "account.cbor": {
+      "bytes": 546,
+      "sha256": "aaa19db40f486a2618abb987e44321e2afbe4c1f68302254942e0f3345054842"
+    },
+    "base.pczt": {
+      "bytes": 4981,
+      "sha256": "aa13d010d56bf15daa4e34bde44f526b6e5678faf1f115acbc096af9ace2c4aa"
+    },
+    "final.tx": {
+      "bytes": 9314,
+      "sha256": "dae89b892facb4111d291e198393b0d93cd5a7ee41522f57b9813f8f792dad48"
+    },
+    "proven.pczt": {
+      "bytes": 12247,
+      "sha256": "24a3251122ec0d2aac5ed0f47d5fafdf4a07a8576e6c1860ac7f75ddfd4db2fc"
+    },
+    "request-frames.json": {
+      "bytes": 3389,
+      "sha256": "3cdbf9d44644e66198643612131f4170bd0194956e3430ae620f99e366bab4b9"
+    },
+    "request.cbor": {
+      "bytes": 1607,
+      "sha256": "0750c9d443962d3a93dd80defc2eea40cb79f6a71d94fd6596c3a80731b2f9b6"
+    },
+    "response.cbor": {
+      "bytes": 385,
+      "sha256": "c9f97d6c0f4963a5e661ecf31d03209bd08d5197cf352796861109f064db8e3d"
+    },
+    "review.json": {
+      "bytes": 840,
+      "sha256": "987b9f3477712f2e1ee04ac091e1da12259ba98e575173efe87540b0acd971e4"
+    },
+    "signed.pczt": {
+      "bytes": 5141,
+      "sha256": "a1878023d50da427aab713b1c340a6b82f14467c38850dc7f3d9a0dae57e28fd"
+    }
+  },
+  "fixture": "shield-internal-mainnet",
+  "native_vault_signing": true,
+  "network": "mainnet",
+  "original_pczt_signatures_verified": true,
+  "producer_manifest": {
+    "account_index": 0,
+    "bytes": 4981,
+    "canonical_ufvk": "uview1wj07tp4y3rwzjplg68c3lum2avq4v3j0w0mf0urdlxzthnfr26q8ssz9hvylspj638tuh2r233gaxm2qh27gj6m9q25prk7gt8xwqzmwxm580tg0f5llvr7d6h4y6jc2t7zl7lz9ge60ta6226jyysgk8xpu2wqxesrw4q2mydrhj5dea5l9scl0p3l4ayqgfej54wex5aa2ylq89nyqg94l4lh6dawuc2e3s8v7737zn7p5fl96hhpjqg4jucnp2r2jjqxev3z7lp3k9ulfpl2gw0lng8vfe8hj8afggqzdwxgfaq6dy82guvh34kv4q5ay7gq6n0ujg7exu0mgznpr4wf0agjdhnd4k6af5md3f3msqedw364vx3lyd3hwekvrulywa4c0ja4ze2fxtcm0vrz0278g9n37y0jg6dx847g3peyq9lwmm04ac3tt4sldnrcfc5ew3k0aqgycnryfvv44zxzng485ks27wky2ulfy9q8hu97l",
+    "fixture": "shield-internal-mainnet",
+    "ironwood_actions": 2,
+    "mnemonic_entropy_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+    "network": "mainnet",
+    "orchard_actions": 0,
+    "producer": "vizor wallet proposal + create_pczt_from_proposal",
+    "seed_fingerprint_hex": "e62855dc1419972e2d8fd349b740de6a67d8cf6feaafe90cf2f37a2344566ccc",
+    "synthetic_only": true,
+    "transparent_account_pubkey_hex": "6c45319b1c8584ecd4dba2a3007b2a888763ed598deae0c7a8cfbcb22979a6250312be82c958a3c40ea8ada4f598568e47a46d9e00f0a33b3eba876bd99520de59",
+    "transparent_input_scope": "internal",
+    "transparent_inputs": 1,
+    "transparent_outputs": 0
+  },
+  "proof_and_final_transaction_verified": true,
+  "synthetic_only": true
+}
