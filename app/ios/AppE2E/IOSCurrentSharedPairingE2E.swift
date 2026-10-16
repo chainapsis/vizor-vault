@@ -31,7 +31,7 @@ enum IOSCurrentSharedPairingE2E {
   }
 
   static func prepare() { current?.prepare() }
-  static func recordScanStarted(handle: String) { current?.recordScanStarted(handle) }
+  static func recordScanStarted(handle: String) { current?.recordScanStarted(handle: handle) }
   static func recordCameraResponse(_ data: Data) { current?.recordCameraResponse(data) }
   static func recordSharedSpendEvent(_ event: [String: Any]) { current?.recordRuntimeEvent(event) }
   static func recordCameraStop(handle: String, wasRunning: Bool, confirmed: Bool) {
