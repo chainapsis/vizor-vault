@@ -750,7 +750,10 @@ fn validate_funding_ironwood(
     let _verified = verifier
         .map_err(|e| OrdinaryError::InvalidPczt(format!("{e:?}")))?
         .finish();
-    if required.len() != 1 || declared != Some((input - output, false)) {
+    let net = input
+        .checked_sub(output)
+        .ok_or(LinkedTexError::BindingMismatch("funding shielded totals"))?;
+    if required.len() != 1 || declared != Some((net, false)) {
         return Err(LinkedTexError::BindingMismatch("funding shielded totals"));
     }
     Ok((input, output, required))

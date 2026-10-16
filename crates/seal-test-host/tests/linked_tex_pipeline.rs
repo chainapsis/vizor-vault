@@ -17,7 +17,10 @@ use seal_protocol::{
     LinkedTexRequest, NetworkId, RequestId, ReviewHash, TexAccountExtension, TexCapabilities,
 };
 use seal_test_host::{finalization::verify_and_finalize, fixture::prove_pczt};
-use seal_test_host::{fixture::effect_hash, linked_tex_fixture::build_linked_tex_fixture};
+use seal_test_host::{
+    fixture::effect_hash,
+    linked_tex_fixture::{build_linked_tex_fixture, build_negative_shielded_funding_pczt},
+};
 use transparent::keys::AccountPrivKey;
 use zcash_keys::address::Address;
 use zcash_protocol::consensus::TEST_NETWORK;
@@ -365,6 +368,48 @@ fn linked_request_rejects_rehashed_mainnet_label_on_testnet_transactions() {
     assert!(matches!(
         result,
         Err(LinkedTexError::Pczt(seal_core::Error::NetworkMismatch))
+    ));
+}
+
+#[test]
+fn rejects_funding_whose_shielded_change_exceeds_its_spend() {
+    let (seed, account, extension, request) = request_fixture();
+    let funding_pczt = build_negative_shielded_funding_pczt(&seed, request.expiry_height).unwrap();
+    let funding = LinkedTexFundingRequest::new(
+        request.funding.request_id,
+        request.network,
+        request.account_commitment,
+        funding_pczt,
+        request.funding.review_hash,
+        request.funding.effect_hash,
+        request.funding.ephemeral_index,
+        request.funding.ephemeral_pubkey,
+        request.funding.ephemeral_output_index,
+        request.funding.ephemeral_value_zat,
+        request.funding.fee_zat,
+        request.funding.shielded_change_zat,
+    )
+    .unwrap();
+    let changed = LinkedTexRequest::new(
+        request.request_id,
+        request.network,
+        request.account_commitment,
+        request.tex_context_commitment,
+        request.expiry_height,
+        request.original_tex_address.clone(),
+        request.recipient_p2pkh_hash,
+        funding,
+        request.payment.clone(),
+    )
+    .unwrap();
+    assert!(matches!(
+        validate_linked_tex_request(
+            Policy::nu6_3(NetworkId::Testnet),
+            &changed,
+            &extension,
+            &account,
+        ),
+        Err(LinkedTexError::BindingMismatch("funding shielded totals"))
     ));
 }
 
