@@ -34,6 +34,26 @@ The scan stages are Idle, Scanning and Reviewing. The same owner also has direct
 
 The 120-second lifetime begins at `scanbegin`, includes frame accumulation and review, and never extends on a frame, duplicate, completion or repeated review. Native dispatch enforces expiry; the Flutter timer begins before awaiting native begin so bridge latency cannot extend visible lifetime. Cancel, inactive/background, timeout and disposal remove the camera and invalidate pending UI callbacks. Native platform lifecycle gates independently reject stale/background calls.
 
+## Testnet linked-TEX scan routing
+
+Scan request also admits the frozen Testnet linked-TEX envelope through the
+same keyless Rust accumulator. Public structural preflight precedes protected
+access. After exact stopped-capture and rendered-hidden acknowledgements,
+Android/iOS retrieve the protected record afresh to validate the account and
+complete funding/payment pair. A typed native profile selects the linked review
+and approval APIs; the ordinary wire format and seven-field binding do not change.
+Mainnet TEX fails closed before protected review or transparent key derivation.
+
+The linked review shows the full canonical TEX recipient, exact recipient
+amount, public-output warning, transaction dependency, each transaction fee and
+one fee-inclusive account debit. Slide approval requires another protected read.
+Both signatures must be produced together. Native rendering binds the canonical
+response to the exact lease, linked digest and review hash, then publishes lazy
+QR matrices. Concealment and exact acknowledgement precede replacement. The
+120-second review grant continues through signing and response without renewal;
+preflight scan/stop/authentication retain their separate native phase limits.
+See [G2_MOBILE.md](G2_MOBILE.md#testnet-linked-tex-request-route).
+
 ## Protected local-account scan admission
 
 The Android native adapter additionally accepts a purpose-specific version/id start after camera permission and fresh protected vault retrieval; it derives the account context in Rust and returns only a scan handle. It registers that exact camera handle before reply, drains custody resources without resetting the scan and retains ownership through immutable review. Its native timer bounds authentication, scan and review together; final handoff failures immediately cancel the exact request. A stale cancellation cannot reset a replacement, and unconfirmed cleanup blocks further custody. Native covers remain until the matching hidden-content acknowledgement. The complete channel/cleanup contract is in [G2_MOBILE.md](G2_MOBILE.md#vault-derived-scan-primitive).
