@@ -199,3 +199,49 @@ The production request route connects deliberate approval, fresh native protecte
 `python3 scripts/verify-flutter-response-qr.py` separately drives the actual Flutter route in widget tests at dark/light phone sizes and a narrow large-text size. It decodes each freshly captured response QR with Vision, requires exact UR/CBOR equality and independently verifies the public fixture's original PCZT. Source/HEAD identity and capture freshness are checked. This lane uses a previously verified public response fixture and substituted custody; it proves rendering and cleanup behavior, not a fresh app-native signature. The isolated Android/iOS app runners instead capture a fresh response from the actual native signer and decode their actual app screenshots against that response and the original PCZT. Both app lanes retain test-only synthetic custody and injected decoded request frames; physical camera exchange and real OS authentication remain separate.
 
 Full integration remains outstanding: sensor-backed camera composition, protected phrase viewing, physical key-access authentication, companion account import and birthday-height policy, a distinct Vizor signer kind and bounded companion adapter, signature verification against the original PCZT in that paired app flow, separate Vizor regression checks, physical screen-to-camera exchange and maximum-size measurements, and test-chain submission with independent confirmation. Receive ownership has software app evidence on both platforms; this does not establish private companion or physical acceptance. Vizor's Keystone batch wire is different from this envelope; sharing PCZT/UR libraries does not establish application compatibility. No signed response is faked to bypass these requirements.
+
+## Modeled camera replay
+
+The online-only `qr_scan_replay` example feeds modeled decoded captures through
+the existing UR encoder and bounded reassembler. It compares looping primary
+parts with a continuous fountain sequence, consecutive-only filtering, fixed
+display/capture intervals, capture phase, periodic loss and single-flight
+backpressure. Its canonical input can be any supported protocol message,
+including existing public independent-batch and linked-TEX fixtures. Transport
+reconstruction does not establish transaction validity or signing admission.
+
+```bash
+mkdir -p artifacts/qr-scan-replay
+cargo test --offline --locked -p seal-test-host --example qr_scan_replay
+cargo run --offline --locked -p seal-test-host --example qr_scan_replay -- \
+  fixtures/producer-contract/immediate-migration-17-inputs/legacy-request.cbor \
+  artifacts/qr-scan-replay/report.json
+```
+
+The default comparison uses 200/400/600/800/1,024-byte fragment candidates at
+200 ms per display frame. A 40 ms capture interval exposes repeated frames;
+a 400 ms interval exposes deterministic sampling alias. These are modeled
+inputs, not proposed production defaults or measured camera rates. An optional
+third argument supplies a bounded JSON array of explicit scenarios. Each
+scenario contains `name`, `fragment_data_bytes`, `frame_interval_ms`,
+`capture_interval_ms`, `capture_phase_ms`, `scan_window_ms`, `turnaround_ms`,
+`drop_every_capture`, `miss_first_cycle_every_frame`, `display_mode`
+(`primary_loop` or `fountain`) and `deduplicate_consecutive`. Loss periods use
+one-based counts; `null` disables them. First-cycle loss suppresses all captures
+of each selected primary frame during the first cycle only.
+
+Reports separate native calls from accepted calls because the rejecting call
+can exceed an attempt or cumulative-byte bound without being charged. They
+also record busy/dedup drops, native duplicate results, source parts and actual
+error-correction-M QR renderability. Raw UR fragments, account/request hashes,
+addresses and input paths are absent. The replay keeps the absolute modeled
+scan deadline and existing protocol bounds; a slow or empty scan never obtains
+a new window. `turnaround_ms` gates the next admission only; it does not model
+native completion latency. A complete outcome means exact canonical message
+reconstruction at the last accepted capture timestamp, not a rendered review.
+
+The model has no sensor, pixel decoder, autofocus, motion blur, OS callbacks,
+physical display, custody, authentication or signing. Its results cannot choose
+a supported phone profile or waive phone-to-phone measurements. It does not
+alter product limits or timers, select another transport, or enable Private
+migration, denomination splitting or dependent-operation admission.
