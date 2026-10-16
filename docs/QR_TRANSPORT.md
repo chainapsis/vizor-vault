@@ -44,9 +44,11 @@ complete funding/payment pair. A typed native profile selects the linked review
 and approval APIs; the ordinary wire format and seven-field binding do not change.
 Mainnet TEX fails closed before protected review or transparent key derivation.
 
-The linked review shows the full canonical TEX recipient, exact recipient
-amount, public-output warning, transaction dependency, each transaction fee and
-one fee-inclusive account debit. Slide approval requires another protected read.
+The linked review mirrors Amount, To and Tx fee from the normal send review,
+with the full canonical TEX address, a plain public-output disclosure and one
+combined fee. Verified change and one account debit follow under Not shown on
+Vizor. The transaction dependency, temporary output/input and individual fees
+remain reachable under collapsed support details. Slide approval requires another protected read.
 Both signatures must be produced together. Native rendering binds the canonical
 response to the exact lease, linked digest and review hash, then publishes lazy
 QR matrices. Concealment and exact acknowledgement precede replacement. The

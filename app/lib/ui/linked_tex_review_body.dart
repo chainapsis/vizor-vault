@@ -36,77 +36,37 @@ class LinkedTexReviewBody extends StatelessWidget {
         ),
         const Text('To'),
         Text('TEX address', style: Theme.of(context).textTheme.headlineSmall),
+        Text(compactReviewAddress(review.recipientTexAddress)),
         const SizedBox(height: HazeSpacing.sm),
-        HazeChunkedValue(review.recipientTexAddress),
+        ExpansionTile(
+          key: const ValueKey('linked-tex-full-address'),
+          initiallyExpanded: true,
+          internalAddSemanticForOnTap: true,
+          tilePadding: EdgeInsets.zero,
+          title: const Text('Full address'),
+          children: [HazeChunkedValue(review.recipientTexAddress)],
+        ),
+        const Text('This recipient is public'),
         const SizedBox(height: HazeSpacing.md),
-        const HazeNotice(
-          tone: HazeNoticeTone.caution,
-          title: 'This recipient is public',
-          body: 'The final payment uses a transparent output. Its recipient and amount are visible on the blockchain.',
-          icon: Icons.public_outlined,
-        ),
+        _Amount(label: 'Tx fee', amount: review.totalFeeZat),
         const SizedBox(height: HazeSpacing.xxl),
         _Section(
-          title: 'Two linked transactions',
+          title: 'Not shown on Vizor',
           children: [
-            const Text(
-              'The payment spends the temporary output created by the funding transaction. Both must stay together.',
-            ),
-            const SizedBox(height: HazeSpacing.md),
-            _Step(
-              number: 1,
-              title: 'Fund temporary address',
-              children: [
-                _Amount(
-                  label: 'Selected Ironwood input',
-                  amount: review.fundingInputZat,
-                ),
-                _Amount(
-                  label: 'Temporary output',
-                  amount: review.ephemeralValueZat,
-                ),
-                _Amount(label: 'Funding fee', amount: review.fundingFeeZat),
-              ],
-            ),
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: HazeSpacing.sm),
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: Icon(Icons.arrow_downward_rounded, size: 20),
-              ),
-            ),
-            _Step(
-              number: 2,
-              title: 'Pay TEX recipient',
-              children: [
-                _Amount(
-                  label: 'Temporary input',
-                  amount: review.ephemeralValueZat,
-                ),
-                _Amount(label: 'Payment fee', amount: review.paymentFeeZat),
-              ],
-            ),
-          ],
-        ),
-        const SizedBox(height: HazeSpacing.xxl),
-        _Section(
-          title: 'Only on Vizor Vault',
-          children: [
+            _Amount(label: 'Change', amount: review.shieldedChangeZat),
             if (review.shieldedChangeZat == 0)
               const Text('No change returned')
-            else ...[
-              _Amount(label: 'Change', amount: review.shieldedChangeZat),
+            else
               Text(
                 'Back to ${accountName.signingLabel} · verified by this phone',
               ),
-            ],
             const SizedBox(height: HazeSpacing.md),
             _Amount(
               key: const ValueKey('linked-tex-total-debit'),
               label: 'Total leaving ${accountName.signingLabel}',
               amount: review.totalDebitZat,
             ),
-            const Text('Includes both transaction fees.'),
+            const Text('Includes the Tx fee.'),
             const SizedBox(height: HazeSpacing.md),
             HazeFactRow(
               label: 'Signing with',
@@ -115,9 +75,55 @@ class LinkedTexReviewBody extends StatelessWidget {
           ],
         ),
         const SizedBox(height: HazeSpacing.lg),
-        _Section(
-          title: 'Request details',
+        ExpansionTile(
+          key: const ValueKey('linked-tex-support-details'),
+          internalAddSemanticForOnTap: true,
+          tilePadding: EdgeInsets.zero,
+          title: const Text('Details for support'),
           children: [
+            _Section(
+              title: 'Two linked transactions',
+              children: [
+                const Text(
+                  'The payment spends the temporary output created by the funding transaction. Both must stay together.',
+                ),
+                const SizedBox(height: HazeSpacing.md),
+                _Step(
+                  number: 1,
+                  title: 'Fund temporary address',
+                  children: [
+                    _Amount(
+                      label: 'Selected Ironwood input',
+                      amount: review.fundingInputZat,
+                    ),
+                    _Amount(
+                      label: 'Temporary output',
+                      amount: review.ephemeralValueZat,
+                    ),
+                    _Amount(label: 'Funding fee', amount: review.fundingFeeZat),
+                  ],
+                ),
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: HazeSpacing.sm),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Icon(Icons.arrow_downward_rounded, size: 20),
+                  ),
+                ),
+                _Step(
+                  number: 2,
+                  title: 'Pay TEX recipient',
+                  children: [
+                    _Amount(
+                      label: 'Temporary input',
+                      amount: review.ephemeralValueZat,
+                    ),
+                    _Amount(label: 'Payment fee', amount: review.paymentFeeZat),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: HazeSpacing.md),
             HazeFactRow(
               label: 'Expires at block',
               value: '${review.expiryHeight}',

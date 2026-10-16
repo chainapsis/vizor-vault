@@ -146,11 +146,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
             showingResponse
                 ? 'Show to Vizor'
                 : showingReview
-                ? linkedReview != null
-                      ? 'Review TEX payment'
-                      : (migrationOutput == null
-                            ? 'Review send'
-                            : 'Review migration')
+                ? (migrationOutput == null ? 'Review send' : 'Review migration')
                 : 'Scan request',
           ),
           trailing: showingReview || showingResponse

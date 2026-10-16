@@ -215,8 +215,11 @@ The shared channel carries a distinct `linked_tex_v1` review result containing
 only the profile, verified review, native remaining lifetime and exact
 `{profile, handle, linkedDigest, reviewHash}` binding. The ordinary seven-field
 binding and schema-2 wire messages remain unchanged. Dart accepts Testnet only,
-checks integer balances and renders the full canonical recipient, public-payment
-disclosure, linked funding/payment dependency, each fee and one total debit.
+checks integer balances and renders Amount, the TEX recipient with its full-address
+control, a plain public-payment disclosure and one Tx fee combining both fees.
+Verified change and one total debit follow under Not shown on Vizor. The linked
+dependency, temporary output/input, individual fees and funding facts stay in a
+collapsed Details for support control.
 The existing small X and Slide to sign control bind to the frozen review.
 
 Approval consumes the complete funding/payment pair. A second fresh protected retrieval

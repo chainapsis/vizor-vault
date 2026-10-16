@@ -479,13 +479,16 @@ void main() {
     await _reachReview(tester, value);
 
     expect(value.controller.phase, RequestPhase.reviewing);
-    expect(find.text('Review TEX payment'), findsOneWidget);
-    expect(find.text('Review send'), findsNothing);
-    expect(find.text('Two linked transactions'), findsOneWidget);
-    expect(find.text('1. Fund temporary address'), findsOneWidget);
-    expect(find.text('2. Pay TEX recipient'), findsOneWidget);
-    expect(find.text('Funding fee'), findsOneWidget);
-    expect(find.text('Payment fee'), findsOneWidget);
+    expect(find.text('Review send'), findsOneWidget);
+    expect(find.text('TEX address'), findsOneWidget);
+    expect(find.text('Full address'), findsOneWidget);
+    expect(find.text('Tx fee'), findsOneWidget);
+    expect(find.text('Not shown on Vizor'), findsOneWidget);
+    expect(find.text('Two linked transactions'), findsNothing);
+    expect(find.text('1. Fund temporary address'), findsNothing);
+    expect(find.text('2. Pay TEX recipient'), findsNothing);
+    expect(find.text('Funding fee'), findsNothing);
+    expect(find.text('Payment fee'), findsNothing);
     expect(find.text('Recipient receives'), findsNothing);
     expect(find.bySemanticsLabel('Amount, 0.00075 ZEC'), findsOneWidget);
     expect(find.text('Total leaving Main vault (Account 0)'), findsOneWidget);
@@ -527,7 +530,7 @@ void main() {
         Theme.of(tester.element(find.byType(SharedRequestScreen))).brightness,
         viewport.brightness,
       );
-      expect(find.text('Review TEX payment'), findsOneWidget);
+      expect(find.text('Review send'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await captureDesignSurface(
         tester,
@@ -562,6 +565,34 @@ void main() {
           'syntheticOnly': true,
           'completeAddressReachable': true,
           'decisionDockReachable': true,
+        },
+      );
+      await tester.scrollUntilVisible(
+        find.text('Details for support'),
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Details for support'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Funding fee'),
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await _pumpFrames(tester);
+      expect(find.text('Funding fee'), findsOneWidget);
+      expect(find.text('Payment fee'), findsOneWidget);
+      expect(slide.hitTestable(), findsOneWidget);
+      await captureDesignSurface(
+        tester,
+        boundaryKey: value.boundaryKey,
+        scenario: 'shared-linked-tex-review-details',
+        viewport: viewport,
+        primaryControls: const ['Slide to sign', 'Cancel request'],
+        evidence: const {
+          'syntheticOnly': true,
+          'supportDetailsExpanded': true,
+          'individualFeesReachable': true,
         },
       );
       await _closeController(tester, value.controller);

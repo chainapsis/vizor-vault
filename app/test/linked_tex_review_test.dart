@@ -69,7 +69,7 @@ void main() {
     expect(review.totalDebitZat, 110000);
   });
 
-  testWidgets('uses the exact local account name for change and debit', (
+  testWidgets('keeps the send summary above inspectable support details', (
     tester,
   ) async {
     final source = linkedTexReviewFields()
@@ -83,13 +83,14 @@ void main() {
         'total_debit_zat': 110000,
       });
     final accountName = AccountDisplayName.fromLocalInput('Main vault');
+    final review = LinkedTexReview.fromNative(source);
 
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: SingleChildScrollView(
             child: LinkedTexReviewBody(
-              review: LinkedTexReview.fromNative(source),
+              review: review,
               accountName: accountName,
             ),
           ),
@@ -102,7 +103,38 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Total leaving Main vault (Account 0)'), findsOneWidget);
+    expect(find.text('Tx fee'), findsOneWidget);
+    expect(find.text('Funding fee'), findsNothing);
+    expect(find.text('Payment fee'), findsNothing);
+    expect(find.text('Details for support'), findsOneWidget);
+    final fullAddress = find.byWidgetPredicate(
+      (widget) =>
+          widget is Semantics &&
+          widget.properties.label == review.recipientTexAddress,
+    );
+    expect(fullAddress, findsOneWidget);
+    await tester.tap(find.text('Full address'));
+    await tester.pumpAndSettle();
+    expect(fullAddress, findsNothing);
+    await tester.tap(find.text('Full address'));
+    await tester.pumpAndSettle();
+    expect(fullAddress, findsOneWidget);
+    final fee = find.byWidgetPredicate(
+      (widget) =>
+          widget is Semantics && widget.properties.label == '0.00035 ZEC',
+    );
+    expect(fee, findsOneWidget);
+
+    await tester.ensureVisible(find.text('Details for support'));
+    await tester.tap(find.text('Details for support'));
+    await tester.pumpAndSettle();
+    expect(find.text('Two linked transactions'), findsOneWidget);
     expect(find.text('Funding fee'), findsOneWidget);
     expect(find.text('Payment fee'), findsOneWidget);
+    expect(find.text('Selected Ironwood input'), findsOneWidget);
+    expect(find.text('Temporary input'), findsOneWidget);
+    expect(find.text('Temporary output'), findsOneWidget);
+    expect(find.text('Total leaving Main vault (Account 0)'), findsOneWidget);
+    expect(fee, findsOneWidget);
   });
 }
