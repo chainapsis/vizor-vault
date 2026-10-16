@@ -32,6 +32,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var nativeImmediateCase: String? = null
     private var creationFilesystemNonce: String? = null
     private var twoAppNamespace: String? = null
+    private var currentPairedNamespace: String? = null
     private var accountQrFailureDiagnostic: String? = null
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -87,6 +88,7 @@ class RecoveryInstrumentation : Instrumentation() {
             requestedProfile == null || requestedProfile in setOf(
                 "multiple_recipient_v1",
                 "independent_transaction_batch_v1",
+                CurrentPairedSigningContract.PROFILE,
             ),
         ) { "Unsupported excluded profile" }
         multipleRecipient = requestedProfile == "multiple_recipient_v1"
@@ -95,9 +97,19 @@ class RecoveryInstrumentation : Instrumentation() {
         check(!independentBatch || appFlow || lane == "two-app")
         check(!multipleRecipient || appFlow || lane == "two-app")
         check(!cameraPath || requestedProfile == null)
+        check(requestedProfile != CurrentPairedSigningContract.PROFILE || lane == "current-paired")
         if (lane == "two-app") {
             twoAppNamespace = arguments.getString("namespace")
                 ?: error("Two-app lane requires an explicit namespace")
+        }
+        if (lane == "current-paired") {
+            currentPairedNamespace = arguments.getString("namespace")
+                ?: error("Current paired lane requires an explicit namespace")
+            check(requestedProfile == CurrentPairedSigningContract.PROFILE) {
+                "Current paired lane requires its closed profile"
+            }
+        } else {
+            check(currentPairedNamespace == null)
         }
         start()
     }
@@ -108,6 +120,10 @@ class RecoveryInstrumentation : Instrumentation() {
             creationFilesystemNonce?.let { nonce ->
                 report.putString("creationFilesystemReport", CreationFilesystemProbe.run(targetContext, nonce).toString())
                 finish(Activity.RESULT_OK, report)
+                return
+            }
+            currentPairedNamespace?.let { namespace ->
+                runCurrentPairedPublicSapling(namespace, report)
                 return
             }
             if (sharedSpendPath) {
@@ -504,6 +520,156 @@ class RecoveryInstrumentation : Instrumentation() {
         response.fill(0); activity.sharedSpendResponse = null
         report.putString("sharedSpendEvidence", evidence.toString())
         finish(Activity.RESULT_OK, report)
+    }
+
+    private fun runCurrentPairedPublicSapling(namespace: String, report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val contract = CurrentPairedSigningContract.open(targetContext.filesDir.toPath(), namespace)
+        contract.reset()
+        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
+        Files.deleteIfExists(root.resolve("vault/vault.bin"))
+        Files.deleteIfExists(root.resolve("vault/vault.expected"))
+        Files.deleteIfExists(root.resolve("key-marker"))
+        val activity = startActivitySync(
+            fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+
+        stage = "current paired public fixture restoration"
+        verifyAppNavigation(activity)
+        enterAndConfirm(activity)
+        click(activity, "Protect vault")
+        allow(activity)
+        awaitSharedSpendHome()
+        E2EVaultKeys.protectedReads.set(0)
+        mainNow { activity.testAuth.resetEvidence() }
+
+        stage = "current paired authenticated account display"
+        scrollFlutterToTop()
+        clickFlutter("Connect a wallet app")
+        awaitFlutter("Check what Vizor can see")
+        clickFlutter("I understand this shares viewing access")
+        clickFlutter("Show account QR")
+        allow(activity)
+        awaitFlutter("Scan with Vizor")
+        val pairing = activity.pairingContextExport?.copyOf()
+            ?: error("Missing current paired account context")
+        val pairingSha256 = CurrentPairedSigningContract.sha256(pairing)
+        val pairingReady = try {
+            contract.publishPairing(pairing)
+        } finally {
+            pairing.fill(0)
+        }
+        mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+        try {
+            awaitTwoAppFile(120_000, contract::pairingConsumedExists)
+            contract.readPairingConsumed(pairingReady, pairingSha256)
+        } finally {
+            mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+            activity.pairingContextExport?.fill(0)
+            activity.pairingContextExport = null
+        }
+        clickFlutter("Done")
+        awaitSharedSpendHome()
+
+        stage = "current paired dynamic request"
+        awaitTwoAppFile(120_000, contract::requestExists)
+        val request = contract.readRequest(pairingReady)
+        try {
+            activity.twoAppRequestFrames = request.frames
+            scrollFlutterToTop()
+            clickFlutter("Scan request")
+            allow(activity)
+            awaitFlutter("Review send")
+            val reviewPacket = activity.sharedSpendReviewPacket
+                ?: error("Missing current paired native review")
+            check(reviewPacket.size == SharedSpendBinding.BYTES + request.nativeReview.size)
+            val actualReview = reviewPacket.copyOfRange(SharedSpendBinding.BYTES, reviewPacket.size)
+            try {
+                check(actualReview.contentEquals(request.nativeReview)) {
+                    "Current paired native review differs from the SDK oracle"
+                }
+            } finally {
+                actualReview.fill(0)
+            }
+            verifyCurrentPairedPublicSaplingDisclosure(JSONObject(request.nativeReview.toString(Charsets.UTF_8)))
+            contract.publishReviewReady(request, CurrentPairedSigningContract.sha256(request.nativeReview))
+
+            stage = "current paired protected signing"
+            activateFlutterAssistive("Slide to sign")
+            allow(activity)
+            awaitFlutter("Show to Vizor")
+            val response = activity.sharedSpendResponse?.copyOf()
+                ?: error("Missing current paired native response")
+            val responseSha256 = CurrentPairedSigningContract.sha256(response)
+            val responseReady = try {
+                contract.publishResponse(response, request)
+            } finally {
+                response.fill(0)
+                activity.sharedSpendResponse?.fill(0)
+                activity.sharedSpendResponse = null
+            }
+            mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+            try {
+                awaitTwoAppFile(120_000, contract::responseConsumedExists)
+                contract.readResponseConsumed(responseReady, request.requestSha256, responseSha256)
+            } finally {
+                mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+            }
+            clickFlutter("Done")
+            awaitSharedSpendHome()
+            val closed = activity.sharedSpendRuntimeDiagnostic()
+            check(closed.getInt("ownerCount") == 0 && !closed.getBoolean("cleanupFault"))
+            contract.publishComplete(request.requestSha256, responseSha256)
+            report.putString("currentPairedNamespace", namespace)
+            report.putString("currentPairedProfile", CurrentPairedSigningContract.PROFILE)
+            report.putString("currentPairedPairingSha256", pairingSha256)
+            report.putString("currentPairedRequestSha256", request.requestSha256)
+            report.putString("currentPairedResponseSha256", responseSha256)
+            report.putBoolean("currentPairedReturnedHome", true)
+            finish(Activity.RESULT_OK, report)
+        } finally {
+            request.nativeReview.fill(0)
+            activity.sharedSpendReviewPacket?.fill(0)
+            activity.sharedSpendReviewPacket = null
+            activity.sharedSpendResponse?.fill(0)
+            activity.sharedSpendResponse = null
+            activity.twoAppRequestFrames = null
+        }
+    }
+
+    private fun verifyCurrentPairedPublicSaplingDisclosure(review: JSONObject) {
+        CurrentPairedSigningContract.validateNativeReview(review)
+        val outputs = review.getJSONArray("outputs")
+        val payments = mutableListOf<JSONObject>()
+        val internal = mutableListOf<JSONObject>()
+        repeat(outputs.length()) { index ->
+            val output = outputs.getJSONObject(index)
+            when (output.getString("role")) {
+                "external_payment" -> payments.add(output)
+                "owned_internal" -> internal.add(output)
+            }
+        }
+        val payment = payments.single()
+        revealFlutter("${formatZat(payment.getLong("amount_zat"))} ZEC")
+        revealFlutter(payment.getString("address"))
+        revealFlutter("Output pool · ${poolLabel(payment.getString("pool"))}")
+        revealFlutter("Tx fee")
+        revealFlutter("${formatZat(review.getLong("fee_zat"))} ZEC")
+        val change = internal.single()
+        revealFlutter("Change")
+        revealFlutter("${formatZat(change.getLong("amount_zat"))} ZEC")
+        revealFlutter("Back to Account 0 · verified by this phone")
+        revealFlutter(poolLabel(change.getString("pool")))
+        clickFlutterBelow("Full address", "Change")
+        revealFlutter(change.getString("address"))
+        revealFlutter("Total leaving Account 0")
+        revealFlutter("${formatZat(review.getLong("external_debit_zat"))} ZEC")
+        revealFlutter("Signing with")
+        revealFlutter("Account 0 · Zcash ${review.getString("network")}")
+        revealFlutter("Expires at block")
+        revealFlutter(review.getLong("expiry_height").toString())
     }
 
     private fun verifyNativeProducerPairing(activity: E2EMainActivity, profile: String) {
