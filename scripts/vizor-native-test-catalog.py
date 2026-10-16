@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Frozen Unix native catalog for Companion 2318d7a0 and canonical PoC e6a8719.
+"""Frozen Unix native catalog for Companion a17be615 and canonical PoC e6a8719.
 
 Immutable inventories and independent source review precede these literals.
 Runtime verification must execute this exact set; a listing is not a pass.
 """
 
-INVENTORY_PROVENANCE = {'companion_revision': '2318d7a0e948109f56598f6e98f6338f11af8abc',
- 'inventory_sha256': '3bf92e2fb14270554f57f7923cdf99b2b56c7a2aa8d7ee03c8a6646ee5073b96',
- 'manifest_sha256': 'c4bc9338be055ddddc82ee017de6f69b595720f52eb70f5288ca5acbf12b9cbe',
+INVENTORY_PROVENANCE = {'companion_revision': 'a17be615a534f0f3592eadc116b8abf0863c9f14',
+ 'inventory_sha256': 'c7260d8d702708800bee46821d5535a029532c03b3faa6710edf539ce09b968f',
+ 'manifest_sha256': '358633c344bbc8c6ca64ad12e797625677b67b6f3dda76cbe1307e185640d193',
  'poc_lists': {'seal-core': 'c45262d87861158de85d18fc60bb45beed43d022b88fc537608642ada89cdc9c',
                'seal-protocol': '765d26bf3aabde3e1e40f3116a6f91172aa67f2beb8a7d28e687d35e452919a6',
                'seal-test-host': '9412d028566817750c027a7e246ad58aed15a44e01931a9c6e57b9f579c049cb'},
@@ -623,7 +623,7 @@ EXPECTED_TESTS = {'poc:seal-core': ['bounded::tests::allows_actions_length_at_al
                                                   'wallet::sync::offline_signing::tests::received_response_returns_before_proof_and_close_drains_the_owned_worker',
                                                   'wallet::sync::offline_signing::tests::request_frame_cycle_stays_bounded_without_encoder_exhaustion',
                                                   'wallet::sync::offline_signing::tests::response_replay_is_busy_and_cancelled_verification_cannot_publish',
-                                                  'wallet::sync::offline_signing::tests::sapling_app_prepare_requires_parameter_ownership_before_showing_any_request',
+                                                  'wallet::sync::offline_signing::tests::sapling_full_ufvk_without_pairing_context_cannot_reserve_a_quote',
                                                   'wallet::sync::offline_signing::tests::shared_max_capability_drift_cannot_publish_verified_material',
                                                   'wallet::sync::offline_signing::tests::shared_max_checkpoint_faults_preserve_every_input_and_retry_exact_material',
                                                   'wallet::sync::offline_signing::tests::shutdown_cleans_session_owner_and_preserves_durable_reservations',
@@ -741,6 +741,8 @@ EXPECTED_TESTS = {'poc:seal-core': ['bounded::tests::allows_actions_length_at_al
                                                   'wallet::sync::send::producer_vectors::paired_vault::export_native_vault_matching_retained_maximum_and_v5_sapling_outputs',
                                                   'wallet::sync::send::producer_vectors::production_full_amount_reproduces_legacy_change_rejection',
                                                   'wallet::sync::send::producer_vectors::production_reduced_amount_with_change_passes_legacy_review',
+                                                  'wallet::sync::send::producer_vectors::public_sapling_app::public_sapling_actual_producer_pairing_and_request_capture',
+                                                  'wallet::sync::send::producer_vectors::public_sapling_app::public_sapling_requires_context_and_correct_network_before_any_reservation',
                                                   'wallet::sync::send::producer_vectors::request_transport::ordinary_and_max_qr_overflow_is_typed_and_releases_the_exact_owner',
                                                   'wallet::sync::send::producer_vectors::scheduled_projection::export_existing_approved_schedule_with_exact_fresh_graph_pczts',
                                                   'wallet::sync::send::producer_vectors::scheduled_projection::fixture_writer_never_overwrites_an_existing_capture',
@@ -874,6 +876,7 @@ EXPECTED_TESTS = {'poc:seal-core': ['bounded::tests::allows_actions_length_at_al
 RESOURCE_TESTS = {'producer-frozen-roundtrip': ['wallet::sync::send::producer_vectors::native_roundtrip::frozen::frozen_native_producer_originals_gain_only_proofs_and_finalize_captured_responses'],
  'producer-internal-watch': ['wallet::sync::send::producer_vectors::internal_sapling_watch::internal_sapling_self_final_transaction_is_mined_received_and_reopened'],
  'producer-native-roundtrip': ['wallet::sync::send::producer_vectors::native_roundtrip::native_mainnet_and_testnet_bip39_requests_preserve_producer_and_proof_identity'],
+ 'producer-public-sapling-owner': ['wallet::sync::send::producer_vectors::public_sapling_app::public_sapling_native_owner_uses_context_qr_proofs_checkpoint_and_one_submission'],
  'producer-sapling-cache': ['wallet::sync::send::producer_vectors::native_lifecycle::valid_cached_parameters_do_not_open_public_sapling_quotes'],
  'producer-sapling-owner': ['wallet::sync::send::producer_vectors::native_lifecycle::paired_sapling_owner_proves_checkpoints_and_restarts_with_both_parameters'],
  'sapling-context-proof': ['wallet::offline::signing::shared_spend::tests::context::sapling_context_proves_extracts_and_revalidates_with_both_legitimate_keys']}

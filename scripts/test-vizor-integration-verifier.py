@@ -450,6 +450,27 @@ class VerifierTest(unittest.TestCase):
                 RUNNER["resource_environment"](command, {}, self.arguments, output)
             destination.unlink()
 
+    def test_public_sapling_owner_receives_verified_parameters_without_output_destination(self):
+        case = "producer-public-sapling-owner"
+        name = RUNNER["RESOURCE_TESTS"][case][0]
+        command = next(command for command in RUNNER["VIZOR_CHECKS"]
+                       if "--lib" in command and command[command.index("--lib") + 1] == name)
+        environment = RUNNER["resource_environment"](
+            command, {"KEEP": "unchanged"}, self.arguments, self.output)
+        self.assertEqual(environment["KEEP"], "unchanged")
+        self.assertEqual(
+            environment["VIZOR_SAPLING_SPEND_PARAMS"],
+            str(self.arguments.sapling_spend_params.absolute()),
+        )
+        self.assertEqual(
+            environment["VIZOR_SAPLING_OUTPUT_PARAMS"],
+            str(self.arguments.sapling_output_params.absolute()),
+        )
+        self.assertNotIn("VIZOR_NATIVE_ROUNDTRIP_FIXTURE_DIR", environment)
+        self.assertNotIn("VIZOR_FROZEN_PRODUCER_PROOF_DIR", environment)
+        self.assertNotIn("VIZOR_INTERNAL_SAPLING_WATCH_DIR", environment)
+        self.assertFalse(self.output.exists())
+
     def test_default_selectors_explicitly_skip_only_reviewed_manual_cases(self):
         validate = RUNNER["verify_test_output"]
         dedicated = {
