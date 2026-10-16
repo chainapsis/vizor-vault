@@ -246,6 +246,14 @@ def verify_resources(arguments: argparse.Namespace, manifest: dict) -> dict:
     return receipt
 
 
+def fresh_resource_destination(output: Path, name: str) -> Path:
+    destination = output / name
+    SOURCE["reject_symlink_components"](destination, allow_missing_leaf=True)
+    if destination.exists() or destination.is_symlink():
+        raise VerificationError(f"The {name} resource destination must not exist before dispatch")
+    return destination
+
+
 def resource_environment(command: list[str], base: dict, arguments: argparse.Namespace, output: Path) -> dict:
     environment = dict(base)
     target = command[command.index("--lib") + 1] if "--lib" in command else None
@@ -257,20 +265,17 @@ def resource_environment(command: list[str], base: dict, arguments: argparse.Nam
         "VIZOR_SAPLING_OUTPUT_PARAMS": str(arguments.sapling_output_params.absolute()),
     })
     if test_name in RESOURCE_TESTS["producer-native-roundtrip"]:
-        destination = output / "resource-native-roundtrip"
-        destination.mkdir(mode=0o700)
+        destination = fresh_resource_destination(output, "resource-native-roundtrip")
         environment.update({"VIZOR_PROVE_NATIVE_ROUNDTRIP": "1", "VIZOR_NATIVE_ROUNDTRIP_FIXTURE_DIR": str(destination)})
     elif test_name in RESOURCE_TESTS["producer-frozen-roundtrip"]:
-        destination = output / "resource-frozen-proof"
-        destination.mkdir(mode=0o700)
+        destination = fresh_resource_destination(output, "resource-frozen-proof")
         environment.update({
             "VIZOR_FROZEN_NATIVE_PRODUCER_DIR": str(arguments.frozen_native_producer_dir.absolute()),
             "VIZOR_NATIVE_RESPONSE_REPORT": str(arguments.native_response_report.absolute()),
             "VIZOR_FROZEN_PRODUCER_PROOF_DIR": str(destination),
         })
     elif test_name in RESOURCE_TESTS["producer-internal-watch"]:
-        destination = output / "resource-internal-watch"
-        destination.mkdir(mode=0o700)
+        destination = fresh_resource_destination(output, "resource-internal-watch")
         environment["VIZOR_INTERNAL_SAPLING_WATCH_DIR"] = str(destination)
     return environment
 

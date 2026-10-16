@@ -410,6 +410,31 @@ class VerifierTest(unittest.TestCase):
             with self.assertRaises(REJECTED):
                 RUNNER["verify_resources"](arguments, manifest)
 
+    def test_resource_output_paths_remain_fresh_for_rust_exclusive_creation(self):
+        output = Path(tempfile.mkdtemp(prefix="vizor-resource-output-", dir=ROOT / "artifacts"))
+        self.addCleanup(shutil.rmtree, output)
+        cases = {
+            "producer-native-roundtrip": ("VIZOR_NATIVE_ROUNDTRIP_FIXTURE_DIR", "resource-native-roundtrip"),
+            "producer-frozen-roundtrip": ("VIZOR_FROZEN_PRODUCER_PROOF_DIR", "resource-frozen-proof"),
+            "producer-internal-watch": ("VIZOR_INTERNAL_SAPLING_WATCH_DIR", "resource-internal-watch"),
+        }
+        for case, (variable, child) in cases.items():
+            name = RUNNER["RESOURCE_TESTS"][case][0]
+            command = next(command for command in RUNNER["VIZOR_CHECKS"]
+                           if "--lib" in command and command[command.index("--lib") + 1] == name)
+            environment = RUNNER["resource_environment"](command, {}, self.arguments, output)
+            destination = output / child
+            self.assertEqual(environment[variable], str(destination))
+            self.assertFalse(destination.exists())
+            destination.mkdir()
+            with self.subTest(case=case, state="existing"), self.assertRaises(REJECTED):
+                RUNNER["resource_environment"](command, {}, self.arguments, output)
+            destination.rmdir()
+            destination.symlink_to(output / "missing-target", target_is_directory=True)
+            with self.subTest(case=case, state="symlink"), self.assertRaises(REJECTED):
+                RUNNER["resource_environment"](command, {}, self.arguments, output)
+            destination.unlink()
+
     def test_default_selectors_explicitly_skip_only_reviewed_manual_cases(self):
         validate = RUNNER["verify_test_output"]
         dedicated = {
