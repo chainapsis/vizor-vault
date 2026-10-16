@@ -699,10 +699,15 @@ class LinkagePolicyTests(unittest.TestCase):
                     inspector.validate_linkage(observed)
 
     def test_missing_dependency_fails(self) -> None:
-        observed = expected_linkage()
-        observed["Runner"].remove("@rpath/Flutter.framework/Flutter")
-        with self.assertRaisesRegex(inspector.InspectionError, "missing="):
-            inspector.validate_linkage(observed)
+        for dependency in (
+            "@rpath/Flutter.framework/Flutter",
+            "/System/Library/Frameworks/CryptoKit.framework/CryptoKit",
+        ):
+            with self.subTest(dependency=dependency):
+                observed = expected_linkage()
+                observed["Runner"].remove(dependency)
+                with self.assertRaisesRegex(inspector.InspectionError, "missing="):
+                    inspector.validate_linkage(observed)
 
     def test_added_or_missing_image_fails(self) -> None:
         added = expected_linkage()

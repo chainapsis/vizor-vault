@@ -110,6 +110,8 @@ EXPECTED_DEPENDENCIES = {
         "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
         "/System/Library/Frameworks/CoreText.framework/CoreText",
         "/System/Library/Frameworks/LocalAuthentication.framework/LocalAuthentication",
+        # PresentationPreferences hashes its local, vault-bound alias records.
+        "/System/Library/Frameworks/CryptoKit.framework/CryptoKit",
         "/System/Library/Frameworks/Security.framework/Security",
         "/System/Library/Frameworks/UIKit.framework/UIKit",
         "/usr/lib/libc++.1.dylib",
