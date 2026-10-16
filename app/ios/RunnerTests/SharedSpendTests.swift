@@ -195,6 +195,112 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertNil(frames(unknown) { $0["canonicalResponse"] = "00" })
   }
 
+  func testPrivacyCoverAllowsLivePhasesAndWaitsForRetirementDrainAndConcealment() {
+    onMain {
+      let gate = IOSVaultStorageGate()
+      var foreground = true
+      var nativePhase: UInt32 = 1
+      var reviewCallback: ((Result<IOSSharedSpendReview, IOSVaultFailure>) -> Void)?
+      var finishCallback: ((Result<(SealNativeToken, IOSSharedSpendCanonicalResponse), IOSVaultFailure>) -> Void)?
+      var renderCallback: ((Result<IOSSharedSpendFrames, IOSVaultFailure>) -> Void)?
+      var cleanupCallback: ((Result<Void, IOSVaultFailure>) -> Void)?
+      let coordinator = IOSSharedSpendCoordinator(
+        inspectPhase: { _ in self.phase(nativePhase) }, foreground: { foreground },
+        review: { _, _, _, completion in reviewCallback = completion },
+        finish: { _, _, _, completion in finishCallback = completion },
+        render: { _, _, _, _, _, completion in renderCallback = completion },
+        cancelProtected: { cleanupCallback = $0 },
+        abortHandle: { _ in 0 }, abortLease: { _ in 0 }, clearCamera: { _ in },
+        makeDisplayId: { String(repeating: "d", count: 64) }, event: { _ in }
+      )
+      XCTAssertFalse(coordinator.requiresPrivacyCover)
+      let id = String(repeating: "a", count: 64)
+      let owner = try! gate.reserveOwner()
+      let adopted = try! coordinator.adopt(id: id, begin: scan(), storageOwner: owner).get()
+      XCTAssertTrue(coordinator.hasOwner)
+      XCTAssertFalse(coordinator.requiresPrivacyCover, "Scanning is a live phase")
+      nativePhase = 2
+      _ = coordinator.acceptFrame(scan(), handle: adopted.handle)
+      XCTAssertFalse(coordinator.requiresPrivacyCover, "Waiting for camera stop is a live phase")
+      nativePhase = 3
+      XCTAssertTrue(coordinator.cameraStopped(handle: adopted.handle, nativeStatus: 0) { true })
+      XCTAssertFalse(coordinator.requiresPrivacyCover, "Waiting for hidden acknowledgement is a live phase")
+      var reviewed = false
+      coordinator.acknowledgeHidden(id: id) { reviewed = (try? $0.get()) != nil }
+      XCTAssertNotNil(reviewCallback)
+      XCTAssertFalse(reviewed)
+      // The protected-read owner survives temporary OS prompt inactivity.
+      // SceneDelegate, rather than the live owner, supplies the inactive cover.
+      foreground = false
+      XCTAssertTrue(owner.isCurrent)
+      XCTAssertFalse(coordinator.requiresPrivacyCover)
+      foreground = true
+      let acceptedBinding = binding()
+      nativePhase = 5
+      reviewCallback?(.success(review(acceptedBinding)))
+      XCTAssertTrue(reviewed)
+      XCTAssertFalse(coordinator.requiresPrivacyCover, "Review must be visible after authentication")
+      var response: [String: Any]?
+      coordinator.finish(id: id, binding: acceptedBinding.dictionary()!) { response = try? $0.get() }
+      XCTAssertNotNil(finishCallback)
+      foreground = false
+      XCTAssertTrue(owner.isCurrent)
+      XCTAssertFalse(coordinator.requiresPrivacyCover, "Signing authentication preserves the same owner")
+      foreground = true
+      nativePhase = 8
+      finishCallback?(.success((token(), IOSSharedSpendCanonicalResponse(
+        SealNativeFinishResult(status: 0, response: SealMobileBuffer(data: nil, len: 0))
+      ))))
+      XCTAssertNotNil(renderCallback)
+      XCTAssertFalse(coordinator.requiresPrivacyCover)
+      renderCallback?(.success(frames(acceptedBinding)!))
+      XCTAssertEqual(response?["phase"] as? String, "response")
+      XCTAssertFalse(coordinator.requiresPrivacyCover, "Response must be visible after authentication")
+      XCTAssertTrue(coordinator.cancel(id: id))
+      XCTAssertTrue(coordinator.requiresPrivacyCover, "Retiring owner remains covered during cleanup")
+      cleanupCallback?(.success(()))
+      XCTAssertTrue(coordinator.requiresPrivacyCover, "Drained owner remains covered until concealment")
+      XCTAssertTrue(owner.isCurrent)
+      var concealed = false
+      coordinator.acknowledgeConcealed(id: id, displayId: response?["displayId"] as? String) {
+        concealed = (try? $0.get()) == true
+      }
+      XCTAssertTrue(concealed)
+      XCTAssertFalse(owner.isCurrent)
+      XCTAssertFalse(coordinator.hasOwner)
+      XCTAssertFalse(coordinator.requiresPrivacyCover)
+    }
+  }
+
+  func testPrivacyCoverPersistsAfterProtectedOrNativeCleanupFailure() {
+    onMain {
+      for protectedFailure in [false, true] {
+        let gate = IOSVaultStorageGate()
+        let coordinator = IOSSharedSpendCoordinator(
+          inspectPhase: { _ in self.phase(1) }, foreground: { true },
+          review: { _, _, _, _ in XCTFail("No protected review is requested") },
+          finish: { _, _, _, _ in XCTFail("No signature is requested") },
+          render: { _, _, _, _, _, _ in XCTFail("No response is rendered") },
+          cancelProtected: { $0(protectedFailure ? .failure(.storage) : .success(())) },
+          abortHandle: { _ in protectedFailure ? 0 : 1 }, abortLease: { _ in 0 },
+          clearCamera: { _ in }, event: { _ in }
+        )
+        let id = String(repeating: "a", count: 64)
+        _ = try! coordinator.adopt(id: id, begin: scan(), storageOwner: try! gate.reserveOwner()).get()
+        XCTAssertFalse(coordinator.requiresPrivacyCover)
+        coordinator.interrupt()
+        XCTAssertTrue(coordinator.requiresPrivacyCover)
+        var failure: IOSVaultFailure?
+        coordinator.acknowledgeConcealed(id: id, displayId: nil) { failure = $0.failure }
+        XCTAssertEqual(failure, .storage)
+        XCTAssertFalse(coordinator.hasOwner)
+        XCTAssertTrue(coordinator.hasCleanupFault)
+        XCTAssertTrue(gate.hasCleanupFault)
+        XCTAssertTrue(coordinator.requiresPrivacyCover, "Concealment cannot clear a cleanup fault")
+      }
+    }
+  }
+
   func testCoordinatorRequiresCameraStopAndHiddenAckBeforeReview() {
     onMain {
     var time: TimeInterval = 10

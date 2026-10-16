@@ -574,8 +574,8 @@ final class NativeBridge {
     let handoff = vault.willResignActive(allowIdleReset: !externalOwner)
     phrasePresenter?.willResignActive(protectedReadHandoff: handoff)
     reviewScans.interrupt(protectedReadHandoff: handoff)
-    // Shared-spend camera, review and response lifetimes never survive an app
-    // inactive transition; the OS prompt itself remains covered by Vault.
+    // Only the expected protected-read handoff preserves shared-spend ownership.
+    // SceneDelegate covers inactivity; background always retires the owner.
     if !handoff { sharedSpends.interrupt() }
     addressScans.interrupt(protectedReadHandoff: handoff)
   }

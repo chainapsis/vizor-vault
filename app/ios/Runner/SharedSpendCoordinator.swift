@@ -467,7 +467,7 @@ final class IOSSharedSpendCoordinator {
   }
 
   var hasOwner: Bool { operation != nil }
-  var requiresPrivacyCover: Bool { operation != nil || hasCleanupFault }
+  var requiresPrivacyCover: Bool { operation?.phase == .retiring || hasCleanupFault }
 
   func adopt(id: String, begin: SealSpendScanResult,
              storageOwner: IOSVaultStorageGate.Owner) -> Result<Adoption, IOSVaultFailure> {
