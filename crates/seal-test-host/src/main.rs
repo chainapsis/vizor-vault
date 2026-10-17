@@ -762,33 +762,6 @@ fn verify_response_bytes(bytes: &[u8], vault_network: Option<NetworkId>) -> Resu
     Ok(())
 }
 
-#[cfg(test)]
-mod response_verification_tests {
-    use super::*;
-
-    const TESTNET_RESPONSE: &[u8] = include_bytes!("../../../fixtures/native-vault/response.cbor");
-    const MAINNET_RESPONSE: &[u8] = include_bytes!(concat!(
-        "../../../fixtures/native-vault-v2/mainnet/",
-        "mainnet-response.cbor"
-    ));
-
-    #[test]
-    fn vault_response_verification_is_bound_to_the_selected_network() {
-        verify_response_bytes(TESTNET_RESPONSE, Some(NetworkId::Testnet)).unwrap();
-        verify_response_bytes(MAINNET_RESPONSE, Some(NetworkId::Mainnet)).unwrap();
-        assert!(verify_response_bytes(TESTNET_RESPONSE, Some(NetworkId::Mainnet)).is_err());
-        assert!(verify_response_bytes(MAINNET_RESPONSE, Some(NetworkId::Testnet)).is_err());
-    }
-
-    #[test]
-    fn vault_response_network_selector_is_exact() {
-        assert_eq!(parse_vault_network("testnet").unwrap(), NetworkId::Testnet);
-        assert_eq!(parse_vault_network("mainnet").unwrap(), NetworkId::Mainnet);
-        assert!(parse_vault_network("Mainnet").is_err());
-        assert!(parse_vault_network("regtest").is_err());
-    }
-}
-
 fn generate(destination: PathBuf) -> Result<()> {
     let fixture = build_fixture()?;
     let signed = sign_fixture(&fixture)?;
@@ -1534,4 +1507,31 @@ fn reprove(base: PathBuf) -> Result<()> {
         }))?
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod response_verification_tests {
+    use super::*;
+
+    const TESTNET_RESPONSE: &[u8] = include_bytes!("../../../fixtures/native-vault/response.cbor");
+    const MAINNET_RESPONSE: &[u8] = include_bytes!(concat!(
+        "../../../fixtures/native-vault-v2/mainnet/",
+        "mainnet-response.cbor"
+    ));
+
+    #[test]
+    fn vault_response_verification_is_bound_to_the_selected_network() {
+        verify_response_bytes(TESTNET_RESPONSE, Some(NetworkId::Testnet)).unwrap();
+        verify_response_bytes(MAINNET_RESPONSE, Some(NetworkId::Mainnet)).unwrap();
+        assert!(verify_response_bytes(TESTNET_RESPONSE, Some(NetworkId::Mainnet)).is_err());
+        assert!(verify_response_bytes(MAINNET_RESPONSE, Some(NetworkId::Testnet)).is_err());
+    }
+
+    #[test]
+    fn vault_response_network_selector_is_exact() {
+        assert_eq!(parse_vault_network("testnet").unwrap(), NetworkId::Testnet);
+        assert_eq!(parse_vault_network("mainnet").unwrap(), NetworkId::Mainnet);
+        assert!(parse_vault_network("Mainnet").is_err());
+        assert!(parse_vault_network("regtest").is_err());
+    }
 }
