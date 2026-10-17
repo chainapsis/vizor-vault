@@ -6,6 +6,7 @@ import 'package:seal/data/address_service.dart';
 import 'package:seal/data/account_service.dart';
 import 'package:seal/data/native_service.dart';
 import 'package:seal/data/review_scan_service.dart';
+import 'package:seal/data/signer_network.dart';
 
 import 'support/address_fakes.dart';
 
@@ -21,7 +22,7 @@ void main() {
     'id': id,
     'verification': {
       'handle': handle,
-      'network': 'testnet',
+      'network': kSignerNetwork,
       'accountIndex': 0,
       'ownership': ownership,
       'address': addressFields()['address'],
@@ -90,7 +91,10 @@ void main() {
       },
       {
         ...reply(),
-        'verification': {...reply()['verification'], 'network': 'mainnet'},
+        'verification': {
+          ...reply()['verification'],
+          'network': kSignerNetwork == 'mainnet' ? 'testnet' : 'mainnet',
+        },
       },
       {
         ...reply(),

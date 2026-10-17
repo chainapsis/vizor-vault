@@ -21,7 +21,7 @@ use crate::{
     fixture::{
         MULTIPLE_RECIPIENT_CHANGE_VALUE, MULTIPLE_RECIPIENT_FEE_VALUE, MULTIPLE_RECIPIENT_VALUES,
         MultipleRecipientFixtureBuild, SYNTHETIC_SENDER_SEED,
-        build_multiple_recipient_fixture_for_count, sha256,
+        build_multiple_recipient_fixture_for_seed_and_network, sha256,
     },
 };
 
@@ -45,8 +45,20 @@ pub fn sign_multiple_recipient_fixture() -> Result<SignedMultipleRecipientFixtur
 pub fn sign_multiple_recipient_fixture_for_count(
     recipient_count: usize,
 ) -> Result<SignedMultipleRecipientFixture> {
-    let fixture = build_multiple_recipient_fixture_for_count(recipient_count)?;
+    sign_multiple_recipient_fixture_for_network(NetworkId::Testnet, recipient_count)
+}
+
+pub fn sign_multiple_recipient_fixture_for_network(
+    network: NetworkId,
+    recipient_count: usize,
+) -> Result<SignedMultipleRecipientFixture> {
     let seed = &SYNTHETIC_SENDER_SEED;
+    let fixture = build_multiple_recipient_fixture_for_seed_and_network(
+        seed,
+        recipient_count,
+        false,
+        network,
+    )?;
     let seed_fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
         .context("derive synthetic ZIP 32 seed fingerprint")?;
     let capabilities = AccountCapabilities::new(
@@ -54,7 +66,7 @@ pub fn sign_multiple_recipient_fixture_for_count(
     )
     .map_err(|error| anyhow::anyhow!("construct account capabilities: {error}"))?;
     let account_export = AccountExport::new(
-        NetworkId::Testnet,
+        network,
         0,
         SeedFingerprint::new(seed_fingerprint.to_bytes()),
         fixture.account_ufvk.clone(),
@@ -63,19 +75,19 @@ pub fn sign_multiple_recipient_fixture_for_count(
     .map_err(|error| anyhow::anyhow!("construct account export: {error}"))?;
     let request = SigningRequest::new(
         RequestId::new([0x71; 32]),
-        NetworkId::Testnet,
+        network,
         account_export.account_commitment,
         fixture.signer_pczt.clone(),
     )
     .map_err(|error| anyhow::anyhow!("construct signing request: {error}"))?;
     let account = AccountContext::from_ufvk(
-        NetworkId::Testnet,
+        network,
         &fixture.account_ufvk,
         account_export.account_commitment,
     )
     .context("construct non-secret account context")?;
     let validated = validate_multiple_recipient_signing_request(
-        MultipleRecipientPolicy::bounded_testnet(),
+        MultipleRecipientPolicy::bounded(network),
         &request,
         &account,
     )

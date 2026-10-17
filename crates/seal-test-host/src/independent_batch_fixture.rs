@@ -26,8 +26,8 @@ use crate::{
     finalization::{FinalizedTransaction, verify_and_finalize},
     fixture::{
         FEE_VALUE, FixtureBuild, INDEPENDENT_BATCH_EXTERNAL_VALUES, SYNTHETIC_SENDER_SEED,
-        TARGET_HEIGHT, build_fixture, build_independent_batch_item_for_seed, mutate_expiry_height,
-        resign_dummy_action, sha256,
+        TARGET_HEIGHT, build_fixture, build_independent_batch_item_for_seed_and_network,
+        mutate_expiry_height, resign_dummy_action, sha256,
     },
 };
 
@@ -69,8 +69,18 @@ pub fn sign_independent_batch_fixture_for_seed(
     seed: &[u8],
     native_vault: bool,
 ) -> Result<SignedIndependentBatchFixture> {
+    sign_independent_batch_fixture_for_seed_and_network(seed, native_vault, NetworkId::Testnet)
+}
+
+pub fn sign_independent_batch_fixture_for_seed_and_network(
+    seed: &[u8],
+    native_vault: bool,
+    network: NetworkId,
+) -> Result<SignedIndependentBatchFixture> {
     let fixtures = (0..PUBLIC_BATCH_ITEMS)
-        .map(|ordinal| build_independent_batch_item_for_seed(seed, ordinal, native_vault))
+        .map(|ordinal| {
+            build_independent_batch_item_for_seed_and_network(seed, ordinal, native_vault, network)
+        })
         .collect::<Result<Vec<_>>>()?;
     ensure!(
         fixtures
@@ -78,9 +88,9 @@ pub fn sign_independent_batch_fixture_for_seed(
             .all(|fixture| fixture.account_ufvk == fixtures[0].account_ufvk),
         "independent batch fixtures must use one account"
     );
-    let account_export = account_export_for_seed(&fixtures[0].account_ufvk, seed)?;
+    let account_export = account_export_for_seed(&fixtures[0].account_ufvk, seed, network)?;
     let account = AccountContext::from_ufvk(
-        NetworkId::Testnet,
+        network,
         &fixtures[0].account_ufvk,
         account_export.account_commitment,
     )
@@ -91,14 +101,13 @@ pub fn sign_independent_batch_fixture_for_seed(
     for (index, fixture) in fixtures.iter().enumerate() {
         let request = SigningRequest::new(
             RequestId::new([0xb0 + index as u8; 32]),
-            NetworkId::Testnet,
+            network,
             account_export.account_commitment,
             fixture.signer_pczt.clone(),
         )
         .map_err(|error| anyhow::anyhow!("construct batch item request: {error}"))?;
-        let validated =
-            validate_signing_request(Policy::nu6_3(NetworkId::Testnet), &request, &account)
-                .context("validate independent ordinary item")?;
+        let validated = validate_signing_request(Policy::nu6_3(network), &request, &account)
+            .context("validate independent ordinary item")?;
         ensure!(
             validated.effect_hash() == &fixture.effect_hash,
             "core and host item effect hashes differ"
@@ -123,13 +132,13 @@ pub fn sign_independent_batch_fixture_for_seed(
 
     let request = IndependentBatchRequest::new(
         BatchId::new([0xa1; 32]),
-        NetworkId::Testnet,
+        network,
         account_export.account_commitment,
         request_items,
     )
     .map_err(|error| anyhow::anyhow!("construct independent batch request: {error}"))?;
     let validated = validate_independent_batch_request(
-        IndependentBatchPolicy::bounded_testnet(),
+        IndependentBatchPolicy::bounded(network),
         &request,
         &account,
     )
@@ -308,10 +317,14 @@ pub fn build_conflicting_batch_request() -> Result<(AccountExport, IndependentBa
 }
 
 fn account_export(canonical_ufvk: &str) -> Result<AccountExport> {
-    account_export_for_seed(canonical_ufvk, &SYNTHETIC_SENDER_SEED)
+    account_export_for_seed(canonical_ufvk, &SYNTHETIC_SENDER_SEED, NetworkId::Testnet)
 }
 
-fn account_export_for_seed(canonical_ufvk: &str, seed: &[u8]) -> Result<AccountExport> {
+fn account_export_for_seed(
+    canonical_ufvk: &str,
+    seed: &[u8],
+    network: NetworkId,
+) -> Result<AccountExport> {
     let seed_fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
         .context("derive synthetic ZIP 32 seed fingerprint")?;
     let capabilities = AccountCapabilities::new(
@@ -319,7 +332,7 @@ fn account_export_for_seed(canonical_ufvk: &str, seed: &[u8]) -> Result<AccountE
     )
     .map_err(|error| anyhow::anyhow!("construct account capabilities: {error}"))?;
     AccountExport::new(
-        NetworkId::Testnet,
+        network,
         0,
         SeedFingerprint::new(seed_fingerprint.to_bytes()),
         canonical_ufvk.to_owned(),

@@ -39,7 +39,9 @@ pub fn write_public_native_vault_batch_fixture(destination: &Path) -> Result<()>
         .map(|_| encoder.next_fragment())
         .collect::<Result<Vec<_>, _>>()?;
     let review = seal_core::independent_batch::validate_independent_batch_request(
-        seal_core::independent_batch::IndependentBatchPolicy::bounded_testnet(),
+        seal_core::independent_batch::IndependentBatchPolicy::bounded(
+            seal_protocol::NetworkId::Testnet,
+        ),
         &signed.request,
         &seal_core::AccountContext::from_ufvk(
             signed.account_export.network,
@@ -154,7 +156,9 @@ pub fn verify_captured_response(fixture_directory: &Path, response_path: &Path) 
         account.account_commitment,
     )?;
     let validated = seal_core::independent_batch::validate_independent_batch_request(
-        seal_core::independent_batch::IndependentBatchPolicy::bounded_testnet(),
+        seal_core::independent_batch::IndependentBatchPolicy::bounded(
+            seal_protocol::NetworkId::Testnet,
+        ),
         &request,
         &context,
     )?;

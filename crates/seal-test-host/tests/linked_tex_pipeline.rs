@@ -19,10 +19,13 @@ use seal_protocol::{
 use seal_test_host::{finalization::verify_and_finalize, fixture::prove_pczt};
 use seal_test_host::{
     fixture::effect_hash,
-    linked_tex_fixture::{build_linked_tex_fixture, build_negative_shielded_funding_pczt},
+    linked_tex_fixture::{
+        build_linked_tex_fixture_for_network, build_negative_shielded_funding_pczt,
+    },
 };
 use transparent::keys::AccountPrivKey;
 use zcash_keys::address::Address;
+use zcash_protocol::consensus::Network;
 use zcash_protocol::consensus::TEST_NETWORK;
 
 fn request_fixture() -> (
@@ -31,12 +34,26 @@ fn request_fixture() -> (
     TexAccountExtension,
     LinkedTexRequest,
 ) {
-    let fixture = build_linked_tex_fixture().unwrap();
-    let account = AccountContext::from_synthetic_seed(NetworkId::Testnet, &fixture.seed).unwrap();
-    let tpriv =
-        AccountPrivKey::from_seed(&TEST_NETWORK, &fixture.seed, zip32::AccountId::ZERO).unwrap();
+    request_fixture_for_network(NetworkId::Testnet)
+}
+
+fn request_fixture_for_network(
+    network: NetworkId,
+) -> (
+    Vec<u8>,
+    AccountContext,
+    TexAccountExtension,
+    LinkedTexRequest,
+) {
+    let fixture = build_linked_tex_fixture_for_network(network).unwrap();
+    let params = match network {
+        NetworkId::Mainnet => Network::MainNetwork,
+        NetworkId::Testnet => Network::TestNetwork,
+    };
+    let account = AccountContext::from_synthetic_seed(network, &fixture.seed).unwrap();
+    let tpriv = AccountPrivKey::from_seed(&params, &fixture.seed, zip32::AccountId::ZERO).unwrap();
     let extension = TexAccountExtension::new(
-        NetworkId::Testnet,
+        network,
         0,
         account.account_commitment(),
         tpriv.to_account_pubkey().serialize().try_into().unwrap(),
@@ -46,7 +63,7 @@ fn request_fixture() -> (
     let funding_effect = effect_hash(&fixture.funding_pczt).unwrap();
     let payment_effect = effect_hash(&fixture.payment_pczt).unwrap();
     let review = LinkedTexReview {
-        network: seal_core::ReviewNetwork::Testnet,
+        network: network.into(),
         account_commitment: *account.account_commitment().as_bytes(),
         expiry_height: fixture.expiry_height,
         funding_input_zat: 100_000,
@@ -64,7 +81,7 @@ fn request_fixture() -> (
     let account_commitment = account.account_commitment();
     let funding = LinkedTexFundingRequest::new(
         RequestId([1; 32]),
-        NetworkId::Testnet,
+        network,
         account_commitment,
         fixture.funding_pczt,
         review_hash,
@@ -79,7 +96,7 @@ fn request_fixture() -> (
     .unwrap();
     let payment = LinkedTexPaymentRequest::new(
         RequestId([2; 32]),
-        NetworkId::Testnet,
+        network,
         account_commitment,
         fixture.payment_pczt,
         review_hash,
@@ -93,13 +110,11 @@ fn request_fixture() -> (
     .unwrap();
     let request = LinkedTexRequest::new(
         RequestId([3; 32]),
-        NetworkId::Testnet,
+        network,
         account_commitment,
         extension.tex_context_commitment,
         fixture.expiry_height,
-        Address::Tex([4; 20])
-            .to_zcash_address(&TEST_NETWORK)
-            .encode(),
+        Address::Tex([4; 20]).to_zcash_address(&params).encode(),
         [4; 20],
         funding,
         payment,
@@ -110,16 +125,28 @@ fn request_fixture() -> (
 
 #[test]
 fn validates_genuine_two_step_linked_tex_pair() {
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let (_seed, account, extension, request) = request_fixture_for_network(network);
+        let validated =
+            validate_linked_tex_request(Policy::nu6_3(network), &request, &extension, &account)
+                .unwrap();
+        assert_eq!(validated.review().total_debit_zat, 100_000);
+        assert_eq!(validated.review().shielded_change_zat, 0);
+    }
+}
+
+#[test]
+fn rejects_a_valid_pair_under_the_other_network_policy() {
     let (_seed, account, extension, request) = request_fixture();
-    let validated = validate_linked_tex_request(
-        Policy::nu6_3(NetworkId::Testnet),
-        &request,
-        &extension,
-        &account,
-    )
-    .unwrap();
-    assert_eq!(validated.review().total_debit_zat, 100_000);
-    assert_eq!(validated.review().shielded_change_zat, 0);
+    assert!(matches!(
+        validate_linked_tex_request(
+            Policy::nu6_3(NetworkId::Mainnet),
+            &request,
+            &extension,
+            &account,
+        ),
+        Err(LinkedTexError::Pczt(seal_core::Error::NetworkMismatch))
+    ));
 }
 
 /// Rebuilds every host-controlled digest while preserving the actual payment
@@ -273,12 +300,24 @@ fn linked_request_rejects_invalid_tex_checksum_even_with_matching_output_metadat
     let mut address = request.original_tex_address.clone();
     let last = address.pop().unwrap();
     address.push(if last == 'q' { 'p' } else { 'q' });
-    let changed = rebind_linked_metadata(
-        &request,
-        request.network,
-        address,
-        request.payment.review_hash,
-    );
+    // The public protocol now rejects this before core admission. Also check
+    // the core boundary directly so callers cannot bypass the address binding.
+    assert!(matches!(
+        LinkedTexRequest::new(
+            request.request_id,
+            request.network,
+            request.account_commitment,
+            request.tex_context_commitment,
+            request.expiry_height,
+            address.clone(),
+            request.recipient_p2pkh_hash,
+            request.funding.clone(),
+            request.payment.clone(),
+        ),
+        Err(seal_protocol::Error::InvalidTexAddress)
+    ));
+    let mut changed = request.clone();
+    changed.original_tex_address = address;
     let result = validate_linked_tex_request(
         Policy::nu6_3(NetworkId::Testnet),
         &changed,
@@ -307,7 +346,9 @@ fn linked_request_rejects_rehashed_mainnet_label_on_testnet_transactions() {
     let changed = rebind_linked_metadata(
         &request,
         NetworkId::Mainnet,
-        request.original_tex_address.clone(),
+        Address::Tex(request.recipient_p2pkh_hash)
+            .to_zcash_address(&Network::MainNetwork)
+            .encode(),
         ReviewHash(compute_linked_tex_review_hash(&review).unwrap()),
     );
     let result = validate_linked_tex_request(
@@ -390,7 +431,7 @@ fn ordinary_profile_rejects_linked_funding_pczt() {
 fn rejects_extension_from_a_foreign_seed() {
     let (_seed, account, _extension, request) = request_fixture();
     let foreign =
-        AccountPrivKey::from_seed(&TEST_NETWORK, &[9; 32], zip32::AccountId::ZERO).unwrap();
+        AccountPrivKey::from_seed(&Network::TestNetwork, &[9; 32], zip32::AccountId::ZERO).unwrap();
     let extension = TexAccountExtension::new(
         NetworkId::Testnet,
         0,
@@ -517,14 +558,16 @@ fn native_owner_binds_the_complete_review_and_issues_a_fresh_lease() {
 
 #[test]
 fn detached_pair_signatures_finalize_both_original_pczts() {
-    let (seed, account, extension, request) = request_fixture();
-    let validated = validate_linked_tex_request(
-        Policy::nu6_3(NetworkId::Testnet),
-        &request,
-        &extension,
-        &account,
-    )
-    .unwrap();
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        assert_detached_pair_signatures_finalize(network);
+    }
+}
+
+fn assert_detached_pair_signatures_finalize(network: NetworkId) {
+    let (seed, account, extension, request) = request_fixture_for_network(network);
+    let validated =
+        validate_linked_tex_request(Policy::nu6_3(network), &request, &extension, &account)
+            .unwrap();
     let response = sign_linked_tex_authorized(validated.authorize_for_test(), &seed).unwrap();
 
     let proven_funding = prove_pczt(request.funding.pczt()).unwrap();

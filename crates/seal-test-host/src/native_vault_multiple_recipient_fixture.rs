@@ -80,7 +80,7 @@ pub fn write_public_native_vault_fixture(destination: &Path) -> Result<()> {
         account.account_commitment,
     )?;
     let validated = validate_multiple_recipient_signing_request(
-        MultipleRecipientPolicy::bounded_testnet(),
+        MultipleRecipientPolicy::bounded(NetworkId::Testnet),
         &request,
         &context,
     )?;
@@ -189,7 +189,7 @@ pub fn verify_captured_response(fixture_directory: &Path, response_path: &Path) 
         account.account_commitment,
     )?;
     let validated = validate_multiple_recipient_signing_request(
-        MultipleRecipientPolicy::bounded_testnet(),
+        MultipleRecipientPolicy::bounded(NetworkId::Testnet),
         &request,
         &context,
     )?;
@@ -292,7 +292,7 @@ pub fn verify_dynamic_captured_response(
         account.account_commitment,
     )?;
     let validated = validate_multiple_recipient_signing_request(
-        MultipleRecipientPolicy::bounded_testnet(),
+        MultipleRecipientPolicy::bounded(NetworkId::Testnet),
         &request,
         &context,
     )?;

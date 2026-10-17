@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seal/data/address_service.dart';
 import 'package:seal/data/native_service.dart';
+import 'package:seal/data/signer_network.dart';
 import 'package:seal/ui/address_controller.dart';
 
 import 'support/address_fakes.dart';
@@ -85,6 +86,10 @@ void main() {
       'status': 'addressAccepted',
     });
     expect(controller.phase, AddressPhase.scanning);
+    expect(
+      controller.message,
+      'Scan a plain $kSignerNetwork Orchard-only address QR.',
+    );
     expect(service.verifications, isEmpty);
     accept();
     controller.acceptCameraResult(id, handle, {

@@ -1,5 +1,7 @@
 use minicbor::{Decoder, Encoder};
 use sha2::{Digest as _, Sha256};
+use zcash_address::{ConversionError, TryFromAddress, ZcashAddress};
+use zcash_protocol::consensus::NetworkType;
 
 use crate::{
     AccountCommitment, EffectHash, Error, MAX_LINKED_TEX_TOTAL_PCZT_BYTES, MAX_MONEY_ZAT,
@@ -278,7 +280,7 @@ impl LinkedTexRequest {
         funding: LinkedTexFundingRequest,
         payment: LinkedTexPaymentRequest,
     ) -> Result<Self, Error> {
-        validate_tex_address(&original_tex_address)?;
+        validate_tex_address(network, &original_tex_address)?;
         funding.validate(network, account_commitment)?;
         payment.validate(network, account_commitment)?;
         if funding.request_id == payment.request_id {
@@ -886,16 +888,36 @@ fn validate_account_pubkey(bytes: &[u8; 65]) -> Result<(), Error> {
         Ok(())
     }
 }
-fn validate_tex_address(value: &str) -> Result<(), Error> {
-    if value.is_empty()
-        || value.len() > MAX_TEX_ADDRESS_BYTES
-        || !value.is_ascii()
-        || !value.starts_with("textest1")
-    {
-        Err(Error::InvalidTexAddress)
-    } else {
-        Ok(())
+struct TexAddress;
+
+impl TryFromAddress for TexAddress {
+    type Error = core::convert::Infallible;
+
+    fn try_from_tex(
+        _network: NetworkType,
+        _data: [u8; 20],
+    ) -> Result<Self, ConversionError<Self::Error>> {
+        Ok(Self)
     }
+}
+
+fn validate_tex_address(network: NetworkId, value: &str) -> Result<(), Error> {
+    if value.is_empty() || value.len() > MAX_TEX_ADDRESS_BYTES || !value.is_ascii() {
+        return Err(Error::InvalidTexAddress);
+    }
+    let expected_network = match network {
+        NetworkId::Mainnet => NetworkType::Main,
+        NetworkId::Testnet => NetworkType::Test,
+    };
+    let parsed = ZcashAddress::try_from_encoded(value).map_err(|_| Error::InvalidTexAddress)?;
+    if parsed.encode() != value
+        || parsed
+            .convert_if_network::<TexAddress>(expected_network)
+            .is_err()
+    {
+        return Err(Error::InvalidTexAddress);
+    }
+    Ok(())
 }
 fn validate_pczt(value: &[u8]) -> Result<(), Error> {
     if value.is_empty() {

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:seal/data/signer_network.dart';
 import 'package:seal/ui/haze_components.dart';
 import 'package:seal/data/review.dart';
 import 'package:seal/ui/app_theme.dart';
@@ -609,6 +610,7 @@ TransactionReview _canonicalMultipleRecipientReview() {
     '../crates/seal-mobile/test-fixtures/'
     'multiple-recipient-native-vault/review.json',
   );
+  review['network'] = kSignerNetwork;
   final manifest = _readFixture(
     '../crates/seal-mobile/test-fixtures/'
     'multiple-recipient-native-vault/manifest.json',
@@ -630,6 +632,10 @@ IndependentBatchReview _canonicalIndependentBatchReview() {
     '../crates/seal-mobile/test-fixtures/'
     'independent-batch-native-vault/review.json',
   );
+  review['network'] = kSignerNetwork;
+  for (final item in (review['items'] as List).cast<Map<String, dynamic>>()) {
+    (item['review'] as Map<String, dynamic>)['network'] = kSignerNetwork;
+  }
   final manifest = _readFixture(
     '../crates/seal-mobile/test-fixtures/'
     'independent-batch-native-vault/manifest.json',

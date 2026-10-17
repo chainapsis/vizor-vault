@@ -43,7 +43,7 @@ fails packaging. Protected custody is network-bound. A mismatched stored record
 does not silently become a signing key for the build's network. The observed
 iOS legacy record has a deliberate native-authenticated Mainnet adoption and
 interrupted-update reconciliation path that preserves its entropy; Android
-unbound legacy custody remains blocked. Shared-spend Mainnet/Testnet software
+unbound legacy custody remains blocked. Bounded multiple-recipient and independent-batch policies now admit the selected public network without converting protected records. Shared-spend Mainnet/Testnet software
 evidence is recorded separately from historical ordinary-profile results. See
 the [mobile network contract](docs/G2_MOBILE.md#build-selected-signing-network).
 These checks do not establish a physical protected-store transition, camera

@@ -403,7 +403,7 @@ mod tests {
         request: &IndependentBatchRequest,
     ) -> Result<ValidatedIndependentBatchRequest, IndependentBatchError> {
         validate_independent_batch_request(
-            IndependentBatchPolicy::bounded_testnet(),
+            IndependentBatchPolicy::bounded(request.network),
             request,
             account,
         )

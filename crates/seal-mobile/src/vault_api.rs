@@ -563,9 +563,6 @@ fn begin_review_scan(
     if !matches!(owner.state, SessionState::Idle) || has_draft(now) {
         return Err(SealNativeStatus::Pending);
     }
-    if SIGNER_NETWORK != NetworkId::Testnet && profile != SigningProfile::Ordinary {
-        return Err(SealNativeStatus::InvalidInput);
-    }
     let context = selected_material(payload)?
         .into_review_context()
         .map_err(|_| SealNativeStatus::Internal)?;
@@ -857,12 +854,7 @@ mod tests {
             let mut owner = SessionOwner::default();
             let rejected =
                 begin_review_scan(&mut owner, payload.as_slice(), profile, Instant::now());
-            if SIGNER_NETWORK == NetworkId::Mainnet && profile != SigningProfile::Ordinary {
-                // The derivation-free expanded-profile gate runs first.
-                assert_eq!(rejected.err(), Some(SealNativeStatus::InvalidInput));
-            } else {
-                assert_eq!(rejected.err(), Some(expected_mismatch()));
-            }
+            assert_eq!(rejected.err(), Some(expected_mismatch()));
             assert!(matches!(owner.state, SessionState::Idle));
         }
         assert_eq!(*payload, stored);
@@ -878,17 +870,13 @@ mod tests {
             let mut owner = SessionOwner::default();
             let now = Instant::now();
             let result = begin_review_scan(&mut owner, payload.as_slice(), profile, now);
-            match SIGNER_NETWORK {
-                NetworkId::Mainnet => {
-                    assert_eq!(result.err(), Some(SealNativeStatus::InvalidInput));
-                    assert!(matches!(owner.state, SessionState::Idle));
-                }
-                NetworkId::Testnet => {
-                    let token = result.unwrap();
-                    assert!(matches!(owner.state, SessionState::Scanning(_)));
-                    assert!(owner.cancel_handle(token.bytes, now).is_ok());
-                }
-            }
+            let token = result.unwrap();
+            let SessionState::Scanning(scanning) = &owner.state else {
+                panic!("expected a scanning owner");
+            };
+            assert_eq!(scanning.profile, profile);
+            assert_eq!(scanning.account.network(), SIGNER_NETWORK);
+            assert!(owner.cancel_handle(token.bytes, now).is_ok());
         }
     }
 
@@ -981,19 +969,6 @@ mod tests {
         let now = Instant::now();
         let payload = review_payload();
         let mut owner = SessionOwner::default();
-        if SIGNER_NETWORK == NetworkId::Mainnet {
-            assert!(matches!(
-                begin_review_scan(
-                    &mut owner,
-                    payload.as_slice(),
-                    SigningProfile::MultipleRecipientV1,
-                    now,
-                ),
-                Err(SealNativeStatus::InvalidInput)
-            ));
-            assert!(matches!(owner.state, SessionState::Idle));
-            return;
-        }
         let token = begin_review_scan(
             &mut owner,
             payload.as_slice(),
@@ -1001,10 +976,31 @@ mod tests {
             now,
         )
         .unwrap();
-        let request = Message::decode(include_bytes!(
-            "../test-fixtures/multiple-recipient-native-vault/request.cbor"
-        ))
-        .unwrap();
+        let request = if SIGNER_NETWORK == NetworkId::Testnet {
+            Message::decode(include_bytes!(
+                "../test-fixtures/multiple-recipient-native-vault/request.cbor"
+            ))
+            .unwrap()
+        } else {
+            let material = VaultMaterial::from_protected_payload(payload.as_slice()).unwrap();
+            let account = material.account_export().unwrap();
+            let fixture = seal_test_host::fixture::build_multiple_recipient_vault_fixture_for_seed_and_network(
+                &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
+                4,
+                SIGNER_NETWORK,
+            )
+            .unwrap();
+            assert_eq!(fixture.account_ufvk, account.canonical_ufvk);
+            Message::SigningRequest(
+                seal_protocol::SigningRequest::new(
+                    seal_protocol::RequestId::new([0x61; 32]),
+                    SIGNER_NETWORK,
+                    account.account_commitment,
+                    fixture.signer_pczt,
+                )
+                .unwrap(),
+            )
+        };
         for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
             owner
                 .scan_frame(&hex::encode(token.bytes), &fragment, now)
@@ -1012,12 +1008,17 @@ mod tests {
         }
         let review: serde_json::Value =
             serde_json::from_slice(&owner.review(&hex::encode(token.bytes), now).unwrap()).unwrap();
-        let expected: serde_json::Value = serde_json::from_slice(include_bytes!(
-            "../test-fixtures/multiple-recipient-native-vault/review.json"
-        ))
-        .unwrap();
         assert_eq!(review["profile"], "multiple_recipient_v1");
-        assert_eq!(review["review"], expected);
+        if SIGNER_NETWORK == NetworkId::Testnet {
+            let expected: serde_json::Value = serde_json::from_slice(include_bytes!(
+                "../test-fixtures/multiple-recipient-native-vault/review.json"
+            ))
+            .unwrap();
+            assert_eq!(review["review"], expected);
+        } else {
+            assert_eq!(review["review"]["network"], "mainnet");
+            assert_eq!(review["review"]["recipients"].as_array().unwrap().len(), 4);
+        }
         assert!(owner.cancel_handle(token.bytes, now).is_ok());
     }
 

@@ -9,7 +9,7 @@ use seal_core::{
     independent_batch::{IndependentBatchPolicy, validate_independent_batch_request},
     validate_signing_request,
 };
-use seal_protocol::{Message, ReceiveStatus, SigningRequest, UrReassembler};
+use seal_protocol::{Message, NetworkId, ReceiveStatus, SigningRequest, UrReassembler};
 use serde_json::json;
 
 use crate::{
@@ -107,7 +107,7 @@ pub fn verify_dynamic_captured_independent_batch_response(
         account.account_commitment,
     )?;
     let validated = validate_independent_batch_request(
-        IndependentBatchPolicy::bounded_testnet(),
+        IndependentBatchPolicy::bounded(NetworkId::Testnet),
         &request,
         &context,
     )?;

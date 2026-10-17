@@ -15,8 +15,6 @@ const kSignerNetworkLabel = kSignerNetwork == 'mainnet'
     ? 'Zcash testnet'
     : 'Unsupported network';
 
-const kSupportsExpandedSigningProfiles = kSignerNetwork == 'testnet';
-
 void validateSignerNetwork() {
   if (kSignerNetwork != 'mainnet' && kSignerNetwork != 'testnet') {
     throw StateError('Unsupported signing network build input');

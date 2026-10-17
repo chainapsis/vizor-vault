@@ -904,9 +904,6 @@ final class NativeBridge {
         }
       }
     case "startVaultMultipleRecipientReviewScan":
-      guard seal_signer_network() == 2 else {
-        result(Self.flutterError(code: "vault_unavailable", message: "This signing profile is unavailable on this network.")); return
-      }
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid multiple-recipient review scan.")); return
       }
@@ -930,9 +927,6 @@ final class NativeBridge {
         }
       }
     case "startVaultIndependentTransactionBatchReviewScan":
-      guard seal_signer_network() == 2 else {
-        result(Self.flutterError(code: "vault_unavailable", message: "This signing profile is unavailable on this network.")); return
-      }
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid independent batch review scan.")); return
       }

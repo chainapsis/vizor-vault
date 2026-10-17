@@ -1,6 +1,6 @@
 //! Deterministic two-step ZIP 320 fixture built through the pinned wallet APIs.
 
-use std::convert::Infallible;
+use std::{collections::BTreeMap, convert::Infallible};
 
 use anyhow::{Context, Result, ensure};
 use incrementalmerkletree::Retention;
@@ -9,6 +9,7 @@ use orchard::tree::MerkleHashOrchard;
 use pczt::roles::{creator::Creator, io_finalizer::IoFinalizer, updater::Updater};
 use rand::{SeedableRng, rngs::StdRng};
 use secrecy::ExposeSecret;
+use serde::{Deserialize, Serialize};
 use shardtree::{ShardTree, store::memory::MemoryShardStore};
 use transparent::{
     address::TransparentAddress,
@@ -17,7 +18,7 @@ use transparent::{
 };
 use zcash_client_backend::{
     data_api::{
-        Account, MaxSpendMode, WalletRead,
+        Account, AccountBirthday, AccountPurpose, MaxSpendMode, WalletRead, WalletWrite,
         testing::{
             AddressType, IronwoodFvk, TestBuilder, orchard::OrchardPoolTester, pool::dsl::TestDsl,
         },
@@ -31,6 +32,7 @@ use zcash_client_backend::{
 };
 use zcash_client_sqlite::testing::{BlockCache, db::TestDbFactory};
 use zcash_keys::address::Address;
+use zcash_keys::keys::UnifiedSpendingKey;
 use zcash_note_encryption::try_note_decryption;
 use zcash_primitives::{
     block::BlockHash,
@@ -41,7 +43,7 @@ use zcash_primitives::{
         txid::{TxIdDigester, to_txid},
     },
 };
-use zcash_protocol::consensus::{NetworkConstants, Parameters, TEST_NETWORK};
+use zcash_protocol::consensus::{Network, NetworkConstants, Parameters};
 use zcash_protocol::{
     ShieldedPool,
     consensus::BlockHeight,
@@ -49,6 +51,8 @@ use zcash_protocol::{
     memo::{Memo, MemoBytes},
     value::Zatoshis,
 };
+
+use seal_protocol::NetworkId;
 
 pub const LINKED_TEX_INPUT_VALUE: u64 = 100_000;
 /// Transparent value that lets the negative-balance funding fixture create
@@ -64,6 +68,18 @@ fn linked_tex_network() -> LocalNetwork {
         nu6_3: Some(activation),
         ..TestBuilder::<(), ()>::DEFAULT_NETWORK
     }
+}
+
+#[derive(Deserialize, Serialize)]
+struct GlobalWire {
+    tx_version: u32,
+    version_group_id: u32,
+    consensus_branch_id: u32,
+    fallback_lock_time: Option<u32>,
+    expiry_height: u32,
+    coin_type: u32,
+    tx_modifiable: u8,
+    proprietary: BTreeMap<String, Vec<u8>>,
 }
 
 #[derive(Clone, Debug)]
@@ -93,8 +109,30 @@ where
     .context("build singleton TEX proposal")
 }
 
+fn set_v2_pczt_coin_type(bytes: Vec<u8>, coin_type: u32) -> Result<Vec<u8>> {
+    ensure!(bytes.len() >= 8, "PCZT header length");
+    ensure!(&bytes[..4] == b"PCZT", "PCZT magic");
+    ensure!(u32::from_le_bytes(bytes[4..8].try_into()?) == 2, "PCZT v2");
+    let (mut global, bundles) =
+        postcard::take_from_bytes::<GlobalWire>(&bytes[8..]).context("decode PCZT v2 global")?;
+    global.coin_type = coin_type;
+    let mut updated =
+        postcard::to_extend(&global, bytes[..8].to_vec()).context("encode PCZT v2 global")?;
+    updated.extend_from_slice(bundles);
+    pczt::Pczt::parse(&updated)
+        .map_err(|error| anyhow::anyhow!("parse updated PCZT v2: {error:?}"))?;
+    Ok(updated)
+}
+
 /// Produces an actual reserved two-step proposal and both original PCZTs.
 pub fn build_linked_tex_fixture() -> Result<LinkedTexFixtureBuild> {
+    build_linked_tex_fixture_for_network(NetworkId::Testnet)
+}
+
+/// Produces an actual reserved two-step proposal and original PCZTs for `profile_network`.
+pub fn build_linked_tex_fixture_for_network(
+    profile_network: NetworkId,
+) -> Result<LinkedTexFixtureBuild> {
     let mut state = TestDsl::from(
         TestBuilder::new()
             .with_network(linked_tex_network())
@@ -104,9 +142,44 @@ pub fn build_linked_tex_fixture() -> Result<LinkedTexFixtureBuild> {
     )
     .build::<OrchardPoolTester>();
 
+    let seed = state
+        .test_seed()
+        .context("fixture seed")?
+        .expose_secret()
+        .clone();
+    let (account_id, account_ufvk) = match profile_network {
+        NetworkId::Testnet => {
+            let account = state.get_account();
+            (
+                account.id(),
+                account.ufvk().context("fixture account UFVK")?.clone(),
+            )
+        }
+        NetworkId::Mainnet => {
+            let usk =
+                UnifiedSpendingKey::from_seed(&Network::MainNetwork, &seed, zip32::AccountId::ZERO)
+                    .map_err(|error| {
+                        anyhow::anyhow!("derive mainnet fixture account: {error:?}")
+                    })?;
+            let ufvk = usk.to_unified_full_viewing_key();
+            let birthday =
+                AccountBirthday::from_sapling_activation(state.network(), BlockHash([0; 32]));
+            let account = state
+                .wallet_mut()
+                .import_account_ufvk(
+                    "mainnet linked TEX fixture",
+                    &ufvk,
+                    &birthday,
+                    AccountPurpose::Spending { derivation: None },
+                    None,
+                )
+                .map_err(|error| anyhow::anyhow!("import mainnet fixture account: {error:?}"))?;
+            (account.id(), ufvk)
+        }
+    };
     let ironwood_fvk = IronwoodFvk(
-        state
-            .test_account_orchard()
+        account_ufvk
+            .orchard()
             .context("fixture Orchard account")?
             .clone(),
     );
@@ -117,8 +190,6 @@ pub fn build_linked_tex_fixture() -> Result<LinkedTexFixtureBuild> {
     );
     state.scan_cached_blocks(funding_height, 1);
     state.add_empty_blocks(10);
-    let account = state.get_account();
-    let account_id = account.id();
     let tex = Address::Tex([4; 20]);
     let destination = tex.to_zcash_address(state.network());
     let network = *state.network();
@@ -212,9 +283,8 @@ pub fn build_linked_tex_fixture() -> Result<LinkedTexFixtureBuild> {
         .source()
         .address_index()
         .context("ephemeral address index")?;
-    let tpub = account
-        .ufvk()
-        .and_then(|ufvk| ufvk.transparent())
+    let tpub = account_ufvk
+        .transparent()
         .context("transparent account pubkey")?;
     let ephemeral_pubkey = tpub
         .derive_address_pubkey(TransparentKeyScope::EPHEMERAL, ephemeral_index)
@@ -251,22 +321,49 @@ pub fn build_linked_tex_fixture() -> Result<LinkedTexFixtureBuild> {
             Some(expiry),
         )
         .map_err(|error| anyhow::anyhow!("create payment PCZT: {error:?}"))?;
-    // The wallet test harness uses a regtest consensus wrapper. The linked
-    // profile is fixed to testnet, so update only the recipient's presentation
-    // metadata through the public PCZT role API; its script and effects remain
-    // the original proposal's exact values.
+    // The wallet test harness uses a regtest consensus wrapper. Update only the
+    // recipient's presentation metadata for the selected signing profile; its
+    // script and effects remain the original proposal's exact values.
+    let presentation_network = match profile_network {
+        NetworkId::Mainnet => Network::MainNetwork,
+        NetworkId::Testnet => Network::TestNetwork,
+    };
     let tex_address = Address::Tex([4; 20])
-        .to_zcash_address(&TEST_NETWORK)
+        .to_zcash_address(&presentation_network)
         .encode();
-    let second_pczt = Updater::new(second_pczt)
+    let mut second_pczt = Updater::new(second_pczt)
         .update_transparent_with(|mut bundle| {
             bundle.update_output_with(0, |mut output| {
                 output.set_user_address(tex_address.clone());
                 Ok(())
             })
         })
-        .map_err(|error| anyhow::anyhow!("set testnet TEX metadata: {error:?}"))?
+        .map_err(|error| anyhow::anyhow!("set TEX metadata: {error:?}"))?
         .finish();
+    if profile_network == NetworkId::Mainnet {
+        let seed_fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(&seed)
+            .context("mainnet fixture seed fingerprint")?;
+        let derivation = transparent::pczt::Bip32Derivation::parse(
+            seed_fingerprint.to_bytes(),
+            vec![
+                44 | 1 << 31,
+                133 | 1 << 31,
+                1 << 31,
+                2,
+                ephemeral_index.index(),
+            ],
+        )
+        .map_err(|error| anyhow::anyhow!("mainnet ephemeral derivation: {error:?}"))?;
+        second_pczt = Updater::new(second_pczt)
+            .update_transparent_with(|mut bundle| {
+                bundle.update_input_with(0, |mut input| {
+                    input.set_bip32_derivation(ephemeral_pubkey, derivation);
+                    Ok(())
+                })
+            })
+            .map_err(|error| anyhow::anyhow!("set mainnet TEX derivation: {error:?}"))?
+            .finish();
+    }
     let inputs = second_pczt.transparent().inputs();
     ensure!(inputs.len() == 1, "payment transparent input count");
     ensure!(
@@ -277,19 +374,26 @@ pub fn build_linked_tex_fixture() -> Result<LinkedTexFixtureBuild> {
         *inputs[0].prevout_index() == u32::try_from(output_index)?,
         "payment prevout index"
     );
+    let funding_pczt = first_pczt
+        .serialize()
+        .map_err(|error| anyhow::anyhow!("serialize funding PCZT: {error:?}"))?;
+    let payment_pczt = second_pczt
+        .serialize()
+        .map_err(|error| anyhow::anyhow!("serialize payment PCZT: {error:?}"))?;
+    let (funding_pczt, payment_pczt) = if profile_network == NetworkId::Mainnet {
+        let coin_type = presentation_network.network_type().coin_type();
+        (
+            set_v2_pczt_coin_type(funding_pczt, coin_type)?,
+            set_v2_pczt_coin_type(payment_pczt, coin_type)?,
+        )
+    } else {
+        (funding_pczt, payment_pczt)
+    };
 
     Ok(LinkedTexFixtureBuild {
-        seed: state
-            .test_seed()
-            .context("fixture seed")?
-            .expose_secret()
-            .clone(),
-        funding_pczt: first_pczt
-            .serialize()
-            .map_err(|error| anyhow::anyhow!("serialize funding PCZT: {error:?}"))?,
-        payment_pczt: second_pczt
-            .serialize()
-            .map_err(|error| anyhow::anyhow!("serialize payment PCZT: {error:?}"))?,
+        seed,
+        funding_pczt,
+        payment_pczt,
         expiry_height: u32::from(expiry),
         ephemeral_output_index: u32::try_from(output_index)?,
         ephemeral_index: ephemeral_index.index(),

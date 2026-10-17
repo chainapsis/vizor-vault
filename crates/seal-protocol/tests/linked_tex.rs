@@ -4,12 +4,14 @@ use seal_protocol::{
     MAX_ACTION_SIGNATURES, Message, NetworkId, PROTOCOL_VERSION, PoolId, RequestId, ReviewHash,
     SigningResponse, TexAccountExtension, TexCapabilities,
 };
+use zcash_address::{ToAddress, ZcashAddress};
+use zcash_protocol::consensus::NetworkType;
 
-fn extension() -> TexAccountExtension {
+fn extension_for_network(network: NetworkId) -> TexAccountExtension {
     let mut pubkey = [0x42; 65];
     pubkey[32] = 2;
     TexAccountExtension::new(
-        NetworkId::Testnet,
+        network,
         0,
         AccountCommitment([0x22; 32]),
         pubkey,
@@ -19,10 +21,21 @@ fn extension() -> TexAccountExtension {
 }
 
 fn request() -> LinkedTexRequest {
-    let extension = extension();
+    request_for_network(NetworkId::Testnet)
+}
+
+fn request_for_network(network: NetworkId) -> LinkedTexRequest {
+    request_with_tex_network(network, network).unwrap()
+}
+
+fn request_with_tex_network(
+    network: NetworkId,
+    tex_network: NetworkId,
+) -> Result<LinkedTexRequest, Error> {
+    let extension = extension_for_network(network);
     let funding = LinkedTexFundingRequest::new(
         RequestId([0x31; 32]),
-        NetworkId::Testnet,
+        network,
         extension.ordinary_account_commitment,
         vec![0xa1; 40],
         ReviewHash([0x32; 32]),
@@ -41,7 +54,7 @@ fn request() -> LinkedTexRequest {
     .unwrap();
     let payment = LinkedTexPaymentRequest::new(
         RequestId([0x41; 32]),
-        NetworkId::Testnet,
+        network,
         extension.ordinary_account_commitment,
         vec![0xb2; 40],
         ReviewHash([0x42; 32]),
@@ -55,16 +68,22 @@ fn request() -> LinkedTexRequest {
     .unwrap();
     LinkedTexRequest::new(
         RequestId([0x51; 32]),
-        NetworkId::Testnet,
+        network,
         extension.ordinary_account_commitment,
         extension.tex_context_commitment,
         2_000_000,
-        "textest1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq".to_owned(),
+        ZcashAddress::from_tex(
+            match tex_network {
+                NetworkId::Mainnet => NetworkType::Main,
+                NetworkId::Testnet => NetworkType::Test,
+            },
+            [0x52; 20],
+        )
+        .encode(),
         [0x52; 20],
         funding,
         payment,
     )
-    .unwrap()
 }
 
 fn response(request: &LinkedTexRequest) -> LinkedTexResponse {
@@ -119,24 +138,38 @@ fn linked_tex_response_with_signature_count(count: u64) -> Vec<u8> {
 
 #[test]
 fn account_extension_and_complete_pair_are_canonical_roundtrips() {
-    let extension_message = Message::TexAccountExtension(extension());
-    let extension_wire = extension_message.encode().unwrap();
-    assert_eq!(extension_wire[2], 6);
-    assert_eq!(Message::decode(&extension_wire).unwrap(), extension_message);
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let extension_message = Message::TexAccountExtension(extension_for_network(network));
+        let extension_wire = extension_message.encode().unwrap();
+        assert_eq!(extension_wire[2], 6);
+        assert_eq!(Message::decode(&extension_wire).unwrap(), extension_message);
 
-    let request = request();
-    assert_eq!(request.total_recipient_zat, 50_000);
-    assert_eq!(request.total_fee_zat, 20_000);
-    assert_eq!(request.total_debit_zat, 70_000);
-    let request_message = Message::LinkedTexRequest(Box::new(request.clone()));
-    let request_wire = request_message.encode().unwrap();
-    assert_eq!(request_wire[2], 7);
-    assert_eq!(Message::decode(&request_wire).unwrap(), request_message);
+        let request = request_for_network(network);
+        assert_eq!(request.total_recipient_zat, 50_000);
+        assert_eq!(request.total_fee_zat, 20_000);
+        assert_eq!(request.total_debit_zat, 70_000);
+        let request_message = Message::LinkedTexRequest(Box::new(request.clone()));
+        let request_wire = request_message.encode().unwrap();
+        assert_eq!(request_wire[2], 7);
+        assert_eq!(Message::decode(&request_wire).unwrap(), request_message);
 
-    let response_message = Message::LinkedTexResponse(Box::new(response(&request)));
-    let response_wire = response_message.encode().unwrap();
-    assert_eq!(response_wire[2], 8);
-    assert_eq!(Message::decode(&response_wire).unwrap(), response_message);
+        let response_message = Message::LinkedTexResponse(Box::new(response(&request)));
+        let response_wire = response_message.encode().unwrap();
+        assert_eq!(response_wire[2], 8);
+        assert_eq!(Message::decode(&response_wire).unwrap(), response_message);
+    }
+}
+
+#[test]
+fn linked_request_rejects_tex_address_from_the_other_network() {
+    assert_eq!(
+        request_with_tex_network(NetworkId::Mainnet, NetworkId::Testnet),
+        Err(Error::InvalidTexAddress)
+    );
+    assert_eq!(
+        request_with_tex_network(NetworkId::Testnet, NetworkId::Mainnet),
+        Err(Error::InvalidTexAddress)
+    );
 }
 
 #[test]

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,21 +10,11 @@ import 'package:seal/ui/qr_camera.dart';
 import 'package:seal/ui/seal_controller.dart';
 import 'package:seal/ui/seal_screen.dart';
 
+import 'support/request_fakes.dart';
+
 String handle(int generation) => List.filled(64, '$generation').join();
 Map<String, dynamic> completed(String id) {
-  final manifest = jsonDecode(
-    File('../fixtures/ordinary-send/manifest.json').readAsStringSync(),
-  );
-  return {
-    'ok': true,
-    'handle': id,
-    'review': jsonDecode(
-      File('../fixtures/ordinary-send/review.json').readAsStringSync(),
-    ),
-    'reviewHash': manifest['review_hash'],
-    'requestDigest': manifest['request_digest'],
-    'effectHash': manifest['effect_hash'],
-  };
+  return requestReviewFixture(id);
 }
 
 class CameraStub implements CameraService {

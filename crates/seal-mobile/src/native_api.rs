@@ -719,7 +719,6 @@ pub unsafe extern "C" fn seal_native_finish(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(feature = "mainnet")]
     use seal_protocol::{RequestId, ReviewHash, SigningRequest};
     use serde_json::{Value, json};
     use std::{
@@ -778,25 +777,6 @@ mod tests {
         crate::tests::selected_vault_wires()
     }
 
-    fn assert_expanded_profile_unavailable(profile: SigningProfile) {
-        assert_eq!(SIGNER_NETWORK, NetworkId::Mainnet);
-        let Message::AccountExport(account) = Message::decode(&ordinary_wires().0).unwrap() else {
-            panic!("account fixture")
-        };
-        let context = AccountContext::from_ufvk(
-            account.network,
-            &account.canonical_ufvk,
-            account.account_commitment,
-        )
-        .unwrap();
-        let mut owner = SessionOwner::default();
-        assert!(matches!(
-            owner.scan_begin_account(context, profile, Instant::now()),
-            Err(StableError::WrongNetwork)
-        ));
-        assert!(matches!(owner.state, SessionState::Idle));
-    }
-
     fn command(owner: &mut SessionOwner, command: Value, now: Instant) -> Value {
         serde_json::from_slice(&dispatch_with_owner(
             owner,
@@ -835,20 +815,7 @@ mod tests {
     }
 
     fn reviewed_multiple(owner: &mut SessionOwner, now: Instant) -> (SealNativeBinding, Value) {
-        let Message::AccountExport(account) = Message::decode(include_bytes!(
-            "../test-fixtures/multiple-recipient-native-vault/account-export.cbor"
-        ))
-        .unwrap() else {
-            panic!("account fixture")
-        };
-        assert_eq!(
-            account.account_commitment,
-            synthetic_vault(true)
-                .account_export()
-                .unwrap()
-                .account_commitment,
-            "native multiple-recipient fixture must use the public vault account",
-        );
+        let account = selected_account();
         let context = AccountContext::from_ufvk(
             account.network,
             &account.canonical_ufvk,
@@ -858,10 +825,7 @@ mod tests {
         let handle = owner
             .scan_begin_account(context, SigningProfile::MultipleRecipientV1, now)
             .unwrap();
-        let request = Message::decode(include_bytes!(
-            "../test-fixtures/multiple-recipient-native-vault/request.cbor"
-        ))
-        .unwrap();
+        let request = selected_multiple_recipient_request();
         let mut review = Value::Null;
         for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
             review = command(
@@ -898,12 +862,7 @@ mod tests {
         owner: &mut SessionOwner,
         now: Instant,
     ) -> (SealNativeBatchBinding, Value) {
-        let Message::AccountExport(account) = Message::decode(include_bytes!(
-            "../test-fixtures/independent-batch-native-vault/account-export.cbor"
-        ))
-        .unwrap() else {
-            panic!("batch account fixture")
-        };
+        let account = selected_account();
         let context = AccountContext::from_ufvk(
             account.network,
             &account.canonical_ufvk,
@@ -913,10 +872,7 @@ mod tests {
         let handle = owner
             .scan_begin_account(context, SigningProfile::IndependentTransactionBatchV1, now)
             .unwrap();
-        let request = Message::decode(include_bytes!(
-            "../test-fixtures/independent-batch-native-vault/request.cbor"
-        ))
-        .unwrap();
+        let request = selected_independent_batch_request();
         let mut review = Value::Null;
         for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
             review = command(
@@ -1016,6 +972,267 @@ mod tests {
         );
         // The same entropy as a testnet record still signs on testnet.
         assert!(finish_authenticated(&owner, current, synthetic_payload(true)).is_ok());
+    }
+
+    fn selected_account() -> seal_protocol::AccountExport {
+        seal_core::native_vault::VaultMaterial::from_protected_payload(&synthetic_payload(true))
+            .unwrap()
+            .account_export()
+            .unwrap()
+    }
+
+    fn selected_multiple_recipient_request() -> Message {
+        if SIGNER_NETWORK == NetworkId::Testnet {
+            return Message::decode(include_bytes!(
+                "../test-fixtures/multiple-recipient-native-vault/request.cbor"
+            ))
+            .unwrap();
+        }
+        let account = selected_account();
+        let fixture =
+            seal_test_host::fixture::build_multiple_recipient_vault_fixture_for_seed_and_network(
+                &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
+                4,
+                SIGNER_NETWORK,
+            )
+            .unwrap();
+        assert_eq!(fixture.account_ufvk, account.canonical_ufvk);
+        Message::SigningRequest(
+            SigningRequest::new(
+                RequestId::new([0x61; 32]),
+                SIGNER_NETWORK,
+                account.account_commitment,
+                fixture.signer_pczt,
+            )
+            .unwrap(),
+        )
+    }
+
+    fn selected_independent_batch_request() -> Message {
+        if SIGNER_NETWORK == NetworkId::Testnet {
+            return Message::decode(include_bytes!(
+                "../test-fixtures/independent-batch-native-vault/request.cbor"
+            ))
+            .unwrap();
+        }
+        let fixture =
+            seal_test_host::independent_batch_fixture::sign_independent_batch_fixture_for_seed_and_network(
+                &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
+                true,
+                SIGNER_NETWORK,
+            )
+            .unwrap();
+        assert_eq!(
+            fixture.account_export.account_commitment,
+            selected_account().account_commitment,
+        );
+        Message::IndependentBatchRequest(fixture.request)
+    }
+
+    fn scan_selected_profile(
+        owner: &mut SessionOwner,
+        profile: SigningProfile,
+        request: &Message,
+        now: Instant,
+    ) -> Value {
+        let account = selected_account();
+        let context = AccountContext::from_ufvk(
+            account.network,
+            &account.canonical_ufvk,
+            account.account_commitment,
+        )
+        .unwrap();
+        let handle = owner.scan_begin_account(context, profile, now).unwrap();
+        let mut review = Value::Null;
+        for fragment in seal_protocol::encode_ur_fragments(request).unwrap() {
+            review = command(
+                owner,
+                json!({
+                    "op": "scanframe", "handle": hex::encode(handle), "fragment": fragment,
+                }),
+                now,
+            );
+        }
+        assert_eq!(review["ok"], true);
+        assert_eq!(
+            review["review"]["network"],
+            if SIGNER_NETWORK == NetworkId::Mainnet {
+                "mainnet"
+            } else {
+                "testnet"
+            }
+        );
+        review
+    }
+
+    fn review_field(review: &Value, name: &str) -> [u8; 32] {
+        hex::decode(review[name].as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap()
+    }
+
+    #[test]
+    fn selected_network_multiple_recipient_signatures_finalize_the_original() {
+        let account = selected_account();
+        let fixture =
+            seal_test_host::fixture::build_multiple_recipient_vault_fixture_for_seed_and_network(
+                &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
+                4,
+                SIGNER_NETWORK,
+            )
+            .unwrap();
+        assert_eq!(fixture.account_ufvk, account.canonical_ufvk);
+        let request = SigningRequest::new(
+            RequestId::new([0x61; 32]),
+            SIGNER_NETWORK,
+            account.account_commitment,
+            fixture.signer_pczt.clone(),
+        )
+        .unwrap();
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let review = scan_selected_profile(
+            &mut owner,
+            SigningProfile::MultipleRecipientV1,
+            &Message::SigningRequest(request.clone()),
+            now,
+        );
+        let binding = SealNativeBinding {
+            handle: SealNativeToken {
+                bytes: review_field(&review, "handle"),
+            },
+            request_digest: review_field(&review, "requestDigest"),
+            review_hash: review_field(&review, "reviewHash"),
+            effect_hash: review_field(&review, "effectHash"),
+        };
+        let lease = owner.begin_native(binding, now).unwrap();
+        let owner = Mutex::new(owner);
+        let payload = synthetic_payload(true);
+        let preserved = payload.to_vec();
+        let wire = finish_authenticated(&owner, lease, payload.clone()).unwrap();
+        assert_eq!(payload.as_slice(), preserved.as_slice());
+        let Message::SigningResponse(response) = Message::decode(&wire).unwrap() else {
+            panic!("expected a multiple-recipient response")
+        };
+        let finalized = seal_test_host::finalization::verify_and_finalize(
+            &fixture.proven_pczt,
+            &request,
+            ReviewHash::new(binding.review_hash),
+            &response,
+        )
+        .unwrap();
+        assert_eq!(finalized.effect_hash, fixture.effect_hash);
+        assert!(!finalized.bytes.is_empty());
+        assert!(matches!(
+            finish_authenticated(&owner, lease, payload),
+            Err(SealNativeStatus::InvalidLease)
+        ));
+    }
+
+    #[test]
+    fn selected_network_independent_batch_finalizes_every_retained_original() {
+        use seal_protocol::{
+            BatchId, EffectHash, IndependentBatchRequest, IndependentBatchRequestItem,
+        };
+        let account = selected_account();
+        let context = AccountContext::from_ufvk(
+            SIGNER_NETWORK,
+            &account.canonical_ufvk,
+            account.account_commitment,
+        )
+        .unwrap();
+        let mut originals = Vec::new();
+        let mut items = Vec::new();
+        for index in 0..3 {
+            let fixture =
+                seal_test_host::fixture::build_independent_batch_item_for_seed_and_network(
+                    &seal_test_host::fixture::SYNTHETIC_VAULT_SEED,
+                    index,
+                    true,
+                    SIGNER_NETWORK,
+                )
+                .unwrap();
+            let request = SigningRequest::new(
+                RequestId::new([0x70 + index as u8; 32]),
+                SIGNER_NETWORK,
+                account.account_commitment,
+                fixture.signer_pczt.clone(),
+            )
+            .unwrap();
+            let validated = seal_core::validate_signing_request(
+                Policy::nu6_3(SIGNER_NETWORK),
+                &request,
+                &context,
+            )
+            .unwrap();
+            let review = validated.review();
+            let review_hash = *validated.review_hash();
+            items.push(
+                IndependentBatchRequestItem::new(
+                    index as u32,
+                    request.request_id,
+                    SIGNER_NETWORK,
+                    account.account_commitment,
+                    request.pczt().to_vec(),
+                    review_hash,
+                    EffectHash::new(fixture.effect_hash),
+                    review.external.amount_zat,
+                    review.fee_zat,
+                    review.external.amount_zat + review.fee_zat,
+                )
+                .unwrap(),
+            );
+            originals.push((fixture, request, review_hash));
+        }
+        let request = IndependentBatchRequest::new(
+            BatchId::new([0x62; 32]),
+            SIGNER_NETWORK,
+            account.account_commitment,
+            items,
+        )
+        .unwrap();
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let review = scan_selected_profile(
+            &mut owner,
+            SigningProfile::IndependentTransactionBatchV1,
+            &Message::IndependentBatchRequest(request.clone()),
+            now,
+        );
+        let binding = SealNativeBatchBinding {
+            handle: SealNativeToken {
+                bytes: review_field(&review, "handle"),
+            },
+            batch_digest: review_field(&review, "batchDigest"),
+            review_hash: review_field(&review, "reviewHash"),
+        };
+        let lease = owner.begin_native_independent_batch(binding, now).unwrap();
+        let owner = Mutex::new(owner);
+        let payload = synthetic_payload(true);
+        let preserved = payload.to_vec();
+        let wire = finish_authenticated(&owner, lease, payload.clone()).unwrap();
+        assert_eq!(payload.as_slice(), preserved.as_slice());
+        let Message::IndependentBatchResponse(response) = Message::decode(&wire).unwrap() else {
+            panic!("expected a batch response")
+        };
+        response.verify_binding(&request).unwrap();
+        assert_eq!(response.items.len(), originals.len());
+        for ((fixture, ordinary, hash), item) in originals.iter().zip(&response.items) {
+            let finalized = seal_test_host::finalization::verify_and_finalize(
+                &fixture.proven_pczt,
+                ordinary,
+                *hash,
+                &item.response,
+            )
+            .unwrap();
+            assert_eq!(finalized.effect_hash, fixture.effect_hash);
+            assert!(!finalized.bytes.is_empty());
+        }
+        assert!(matches!(
+            finish_authenticated(&owner, lease, payload),
+            Err(SealNativeStatus::InvalidLease)
+        ));
     }
 
     #[cfg(feature = "mainnet")]
@@ -1258,19 +1475,17 @@ mod tests {
 
     #[test]
     fn multiple_recipient_profile_owns_review_signing_and_response_display() {
-        if SIGNER_NETWORK == NetworkId::Mainnet {
-            assert_expanded_profile_unavailable(SigningProfile::MultipleRecipientV1);
-            return;
-        }
         let now = Instant::now();
         let mut current = SessionOwner::default();
         let (binding, review) = reviewed_multiple(&mut current, now);
         assert_eq!(review["profile"], "multiple_recipient_v1");
-        let expected_review: Value = serde_json::from_slice(include_bytes!(
-            "../test-fixtures/multiple-recipient-native-vault/review.json"
-        ))
-        .unwrap();
-        assert_eq!(review["review"], expected_review);
+        if SIGNER_NETWORK == NetworkId::Testnet {
+            let expected_review: Value = serde_json::from_slice(include_bytes!(
+                "../test-fixtures/multiple-recipient-native-vault/review.json"
+            ))
+            .unwrap();
+            assert_eq!(review["review"], expected_review);
+        }
         assert_eq!(review["review"]["recipients"].as_array().unwrap().len(), 4);
         assert_eq!(review["review"]["action_count"], 5);
         assert!(review["review"].get("external").is_none());
@@ -1296,10 +1511,6 @@ mod tests {
 
     #[test]
     fn independent_batch_uses_one_owner_and_publishes_only_the_complete_set() {
-        if SIGNER_NETWORK == NetworkId::Mainnet {
-            assert_expanded_profile_unavailable(SigningProfile::IndependentTransactionBatchV1);
-            return;
-        }
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let (binding, review) = reviewed_independent_batch(&mut owner, now);
@@ -1338,10 +1549,6 @@ mod tests {
 
     #[test]
     fn independent_batch_binding_and_profile_crossovers_fail_closed() {
-        if SIGNER_NETWORK == NetworkId::Mainnet {
-            assert_expanded_profile_unavailable(SigningProfile::IndependentTransactionBatchV1);
-            return;
-        }
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let (binding, _) = reviewed_independent_batch(&mut owner, now);
@@ -1369,45 +1576,8 @@ mod tests {
     #[test]
     fn ordinary_and_multiple_recipient_validation_do_not_cross_profiles() {
         let now = Instant::now();
-        if SIGNER_NETWORK == NetworkId::Mainnet {
-            assert_expanded_profile_unavailable(SigningProfile::MultipleRecipientV1);
-            let mut ordinary = SessionOwner::default();
-            let Message::AccountExport(account) = Message::decode(&ordinary_wires().0).unwrap()
-            else {
-                panic!("account fixture")
-            };
-            let context = AccountContext::from_ufvk(
-                account.network,
-                &account.canonical_ufvk,
-                account.account_commitment,
-            )
-            .unwrap();
-            let handle = ordinary
-                .scan_begin_account(context, SigningProfile::Ordinary, now)
-                .unwrap();
-            let request = Message::decode(include_bytes!(
-                "../../../fixtures/multiple-recipient/request.cbor"
-            ))
-            .unwrap();
-            let mut terminal = Value::Null;
-            for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
-                terminal = command(
-                    &mut ordinary,
-                    json!({"op":"scanframe", "handle":hex::encode(handle), "fragment":fragment}),
-                    now,
-                );
-            }
-            assert_eq!(terminal, json!({"ok":false,"error":"wrong_network"}));
-            assert!(matches!(ordinary.state, SessionState::Idle));
-            return;
-        }
         let mut ordinary = SessionOwner::default();
-        let Message::AccountExport(account) = Message::decode(include_bytes!(
-            "../../../fixtures/multiple-recipient/account-export.cbor"
-        ))
-        .unwrap() else {
-            panic!("account fixture")
-        };
+        let account = selected_account();
         let context = AccountContext::from_ufvk(
             account.network,
             &account.canonical_ufvk,
@@ -1417,10 +1587,7 @@ mod tests {
         let handle = ordinary
             .scan_begin_account(context, SigningProfile::Ordinary, now)
             .unwrap();
-        let request = Message::decode(include_bytes!(
-            "../../../fixtures/multiple-recipient/request.cbor"
-        ))
-        .unwrap();
+        let request = selected_multiple_recipient_request();
         let mut terminal = Value::Null;
         for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
             terminal = command(
@@ -1433,12 +1600,7 @@ mod tests {
         assert!(matches!(ordinary.state, SessionState::Idle));
 
         let mut multiple = SessionOwner::default();
-        let Message::AccountExport(account) = Message::decode(include_bytes!(
-            "../../../fixtures/native-vault/account-export.cbor"
-        ))
-        .unwrap() else {
-            panic!("account fixture")
-        };
+        let account = selected_account();
         let context = AccountContext::from_ufvk(
             account.network,
             &account.canonical_ufvk,
@@ -1448,10 +1610,7 @@ mod tests {
         let handle = multiple
             .scan_begin_account(context, SigningProfile::MultipleRecipientV1, now)
             .unwrap();
-        let request = Message::decode(include_bytes!(
-            "../../../fixtures/native-vault/request.cbor"
-        ))
-        .unwrap();
+        let request = Message::decode(&ordinary_wires().1).unwrap();
         for fragment in seal_protocol::encode_ur_fragments(&request).unwrap() {
             terminal = command(
                 &mut multiple,
@@ -1808,10 +1967,6 @@ mod tests {
 
     #[test]
     fn multiple_recipient_cancellation_withholds_late_output_and_preserves_new_owner() {
-        if SIGNER_NETWORK == NetworkId::Mainnet {
-            assert_expanded_profile_unavailable(SigningProfile::MultipleRecipientV1);
-            return;
-        }
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let (binding, _) = reviewed_multiple(&mut owner, now);

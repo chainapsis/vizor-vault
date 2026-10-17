@@ -451,9 +451,6 @@ impl SessionOwner {
         if !matches!(self.state, SessionState::Idle) || vault_api::has_draft(now) {
             return Err(StableError::SessionPending);
         }
-        if SIGNER_NETWORK == NetworkId::Mainnet && profile != SigningProfile::Ordinary {
-            return Err(StableError::WrongNetwork);
-        }
         if account.network() != SIGNER_NETWORK {
             return Err(StableError::WrongNetwork);
         }
@@ -534,7 +531,7 @@ impl SessionOwner {
                     ),
                     SigningProfile::MultipleRecipientV1 => PendingRequest::MultipleRecipient(
                         validate_multiple_recipient_signing_request(
-                            MultipleRecipientPolicy::bounded_testnet(),
+                            MultipleRecipientPolicy::bounded(SIGNER_NETWORK),
                             &signing_request,
                             &scanning.account,
                         )
@@ -553,12 +550,12 @@ impl SessionOwner {
             }
             Ok(ReceiveStatus::Complete(Message::IndependentBatchRequest(request))) => {
                 if scanning.profile != SigningProfile::IndependentTransactionBatchV1
-                    || request.network != NetworkId::Testnet
+                    || request.network != SIGNER_NETWORK
                 {
                     return Err(StableError::InvalidRequest);
                 }
                 let request = validate_independent_batch_request(
-                    IndependentBatchPolicy::bounded_testnet(),
+                    IndependentBatchPolicy::bounded(SIGNER_NETWORK),
                     &request,
                     &scanning.account,
                 )
@@ -1170,6 +1167,44 @@ mod tests {
             .unwrap()
             .account_export()
             .unwrap()
+    }
+
+    #[test]
+    fn all_profile_admission_keeps_the_build_selected_account_network() {
+        let foreign = match SIGNER_NETWORK {
+            NetworkId::Mainnet => NetworkId::Testnet,
+            NetworkId::Testnet => NetworkId::Mainnet,
+        };
+        for profile in [
+            SigningProfile::Ordinary,
+            SigningProfile::MultipleRecipientV1,
+            SigningProfile::IndependentTransactionBatchV1,
+        ] {
+            let export = account_for(SIGNER_NETWORK);
+            let context = AccountContext::from_ufvk(
+                export.network,
+                &export.canonical_ufvk,
+                export.account_commitment,
+            )
+            .unwrap();
+            let mut owner = SessionOwner::default();
+            owner
+                .scan_begin_account(context, profile, Instant::now())
+                .unwrap();
+            let export = account_for(foreign);
+            let context = AccountContext::from_ufvk(
+                export.network,
+                &export.canonical_ufvk,
+                export.account_commitment,
+            )
+            .unwrap();
+            let mut owner = SessionOwner::default();
+            assert!(matches!(
+                owner.scan_begin_account(context, profile, Instant::now()),
+                Err(StableError::WrongNetwork)
+            ));
+            assert!(matches!(owner.state, SessionState::Idle));
+        }
     }
 
     #[test]

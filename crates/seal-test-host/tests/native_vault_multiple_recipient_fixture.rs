@@ -67,7 +67,7 @@ fn public_native_vault_fixture_matches_account_and_finalizes_its_original_pczt()
     )
     .unwrap();
     let validated = validate_multiple_recipient_signing_request(
-        MultipleRecipientPolicy::bounded_testnet(),
+        MultipleRecipientPolicy::bounded(NetworkId::Testnet),
         &request,
         &context,
     )
@@ -286,7 +286,7 @@ fn dynamic_verifier_binds_runtime_shaped_signed_and_proven_checkpoints() {
     )
     .unwrap();
     let alternate_validated = validate_multiple_recipient_signing_request(
-        MultipleRecipientPolicy::bounded_testnet(),
+        MultipleRecipientPolicy::bounded(NetworkId::Testnet),
         &alternate_request,
         &alternate_context,
     )
