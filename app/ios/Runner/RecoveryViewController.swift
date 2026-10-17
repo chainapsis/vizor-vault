@@ -58,6 +58,7 @@ final class IOSRecoveryViewController: UIViewController {
   #if DEBUG
   private var testCapture: (() -> CaptureState)?
   var testReviewFocus: ((UIView) -> Void)?
+  var testScreenFocus: ((UIView) -> Void)?
   convenience init(testMode: IOSRecoverySession.Mode, native: IOSRecoveryNative = IOSDirectRecoveryNative(),
                    committer: IOSRecoveryCommitter, capture: @escaping () -> CaptureState,
                    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
@@ -207,13 +208,14 @@ final class IOSRecoveryViewController: UIViewController {
       attachedWindow === view.window && attachedScene === view.window?.windowScene
   }
 
-  private func render() throws {
+  private func render(postFocus: Bool = true) throws {
     clearColumn()
     guard let session else { return }
     addCloseControl()
+    let focusTarget: UIView?
     switch session.phase {
     case .revealing:
-      addText("Write down your recovery words", size: 28, weight: "SemiBold")
+      focusTarget = addText("Write down your recovery words", size: 28, weight: "SemiBold")
       addText("Keep all 24 words in order on paper. Anyone with them can spend your funds.")
       addText("Words \(page * 6 + 1)–\(page * 6 + 6) of 24", size: 14)
       let words = stack()
@@ -230,25 +232,27 @@ final class IOSRecoveryViewController: UIViewController {
         }
       }
       addText("Do not photograph or share this screen.", size: 14)
-    case .entering, .confirming: try renderInput(session)
+    case .entering, .confirming: focusTarget = try renderInput(session)
     case .committing:
-      addText("Protecting vault", size: 28, weight: "SemiBold")
+      focusTarget = addText("Protecting vault", size: 28, weight: "SemiBold")
       addText("Keep this app open while your recovery words are protected on this device.")
-    case .closed: break
+    case .closed: focusTarget = nil
     }
+    if postFocus, let focusTarget { postScreenFocus(focusTarget) }
   }
 
-  private func renderInput(_ session: IOSRecoverySession) throws {
+  private func renderInput(_ session: IOSRecoverySession) throws -> UIView {
     let restoring = session.phase == .entering
-    if restoring, session.reviewingWords { try renderRestoreReview(session); return }
+    if restoring, session.reviewingWords { return try renderRestoreReview(session) }
     if !restoring, session.answerCount == 3 {
-      addText("Backup confirmed", size: 28, weight: "SemiBold")
+      let heading = addText("Backup confirmed", size: 28, weight: "SemiBold")
       addText("Protect your vault on this device to finish setup. Keep your written backup somewhere safe.")
       addButton("Protect vault", filled: true) { self.mutate { try self.submitRecovery() } }
       addShowWordsAgain(session)
-      return
+      return heading
     }
-    addText(restoring ? "Restore your vault" : "Confirm your backup", size: 28, weight: "SemiBold")
+    let heading = addText(
+      restoring ? "Restore your vault" : "Confirm your backup", size: 28, weight: "SemiBold")
     addText(restoring
       ? (session.editingPosition == nil
           ? "Enter your 24 English recovery words in their original order."
@@ -277,7 +281,7 @@ final class IOSRecoveryViewController: UIViewController {
         self.mutate {
           let position = session.editingPosition
           try session.keepCurrentWord()
-          try self.render()
+          try self.render(postFocus: false)
           self.scroll.setContentOffset(.zero, animated: false)
           if let position, let target = self.inputTitle {
             target.text = "Word \(position + 1) kept. Review all 24 words."
@@ -293,10 +297,11 @@ final class IOSRecoveryViewController: UIViewController {
       addShowWordsAgain(session)
     }
     try refreshInput()
+    return heading
   }
 
-  private func renderRestoreReview(_ session: IOSRecoverySession) throws {
-    addText("Review your recovery words", size: 28, weight: "SemiBold")
+  private func renderRestoreReview(_ session: IOSRecoverySession) throws -> UIView {
+    let heading = addText("Review your recovery words", size: 28, weight: "SemiBold")
     addText("Check all 24 numbered words and their order. Select a word to replace only that position.")
     inputTitle = addText(session.lastEditedPosition.map {
       "Word \($0 + 1) replaced. Review all 24 words."
@@ -307,7 +312,7 @@ final class IOSRecoveryViewController: UIViewController {
       selectedWords?.addArrangedSubview(IOSRecoveryWordView(session, position) {
         self.mutate {
           try session.beginEditing(at: position)
-          try self.render()
+          try self.render(postFocus: false)
           self.scroll.setContentOffset(.zero, animated: false)
           UIAccessibility.post(notification: .layoutChanged, argument: self.prefixView)
           UIAccessibility.post(notification: .announcement, argument: "Replacing word \(position + 1)")
@@ -328,6 +333,7 @@ final class IOSRecoveryViewController: UIViewController {
       }
     }
     primary?.isEnabled = session.readyForConfirmation
+    return heading
   }
   private func submitRecovery() throws {
     try submission?.submit { self.finish($0) }
@@ -339,15 +345,17 @@ final class IOSRecoveryViewController: UIViewController {
     }
   }
 
-  private func refreshInput() throws {
+  private func refreshInput(postFocus: Bool = true) throws {
     guard let session, !closed else { return }
     let restoring = session.phase == .entering
     if restoring, session.reviewingWords {
-      try render()
+      try render(postFocus: postFocus)
       scroll.setContentOffset(.zero, animated: false)
       return
     }
-    if !restoring, session.answerCount == 3 { try render(); scroll.setContentOffset(.zero, animated: false); return }
+    if !restoring, session.answerCount == 3 {
+      try render(postFocus: postFocus); scroll.setContentOffset(.zero, animated: false); return
+    }
     if restoring {
       if let position = session.editingPosition {
         inputTitle?.text = "Replace word \(position + 1) of 24"
@@ -367,7 +375,7 @@ final class IOSRecoveryViewController: UIViewController {
           let replaced = session.editingPosition
           let acceptedPosition = try session.inputPosition() ?? 0
           try session.select(index)
-          try self.refreshInput()
+          try self.refreshInput(postFocus: replaced == nil)
           if let replaced, let target = self.inputTitle {
             target.accessibilityLabel = "Word \(replaced + 1) replaced"
             self.postReviewFocus(target)
@@ -445,6 +453,18 @@ final class IOSRecoveryViewController: UIViewController {
       UIAccessibility.post(notification: .layoutChanged, argument: target)
     }
   }
+  private func postScreenFocus(_ target: UIView) {
+    DispatchQueue.main.async { [weak self, weak target] in
+      guard let self, let target, !self.closed, let session = self.session,
+            session.phase != .closed, IOSMonotonicClock.now() < session.deadline,
+            self.viewIfLoaded?.window != nil, target.isDescendant(of: self.view), self.displayIsSafe()
+      else { return }
+      #if DEBUG
+      if let testScreenFocus = self.testScreenFocus { testScreenFocus(target); return }
+      #endif
+      UIAccessibility.post(notification: .screenChanged, argument: target)
+    }
+  }
   private func clearColumn() {
     closeControl?.removeFromSuperview(); closeControl = nil
     scroll.accessibilityElements = nil
@@ -458,6 +478,7 @@ final class IOSRecoveryViewController: UIViewController {
     label.font = IOSRecoveryStyle.font(size, weight)
     label.textColor = size == 28 ? IOSRecoveryStyle.heading : IOSRecoveryStyle.body
     label.adjustsFontForContentSizeCategory = true
+    if size == 28 { label.accessibilityTraits.insert(.header) }
     column.addArrangedSubview(label)
     return label
   }

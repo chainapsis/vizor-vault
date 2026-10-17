@@ -29,6 +29,7 @@ final class IOSPhraseViewController: UIViewController {
   private let column = UIStackView()
   #if DEBUG
   private var testCapture: (() -> CaptureState)?
+  var testScreenFocus: ((UIView) -> Void)?
   func testCaptureChanged() { captureChanged() }
   var testShieldVisible: Bool { !shield.isHidden }
   func setTestCapture(_ capture: @escaping () -> CaptureState) { testCapture = capture }
@@ -202,7 +203,7 @@ final class IOSPhraseViewController: UIViewController {
     guard IOSMonotonicClock.now() < deadline, let words, words.wordIndex(at: page * 6) != nil else { finish(.failure(.expired)); return }
     clearColumn()
     addButton("Hide recovery words", filled: false) { self.finish(.success(())) }
-    addText("Your recovery words", size: 28, weight: "SemiBold")
+    let heading = addText("Your recovery words", size: 28, weight: "SemiBold")
     addText("Anyone with these words can spend your funds. Keep them private and in order.")
     addText("Words \(page * 6 + 1)–\(page * 6 + 6) of 24", size: 14)
     let group = UIStackView()
@@ -218,6 +219,7 @@ final class IOSPhraseViewController: UIViewController {
     guard IOSMonotonicClock.now() < deadline, words.wordIndex(at: page * 6 + 5) != nil else { finish(.failure(.expired)); return }
     column.accessibilityElementsHidden = false
     shield.isHidden = true
+    postScreenFocus(heading)
   }
 
   private func finish(_ result: Result<Void, IOSVaultFailure>) {
@@ -264,12 +266,25 @@ final class IOSPhraseViewController: UIViewController {
     }
   }
   private func clearColumn() { column.arrangedSubviews.forEach { column.removeArrangedSubview($0); $0.removeFromSuperview() } }
+  private func postScreenFocus(_ target: UIView) {
+    DispatchQueue.main.async { [weak self, weak target] in
+      guard let self, let target, !self.closed, self.words != nil,
+            IOSMonotonicClock.now() < self.deadline, self.viewIfLoaded?.window != nil,
+            target.isDescendant(of: self.view), self.displayIsSafe()
+      else { return }
+      #if DEBUG
+      if let testScreenFocus = self.testScreenFocus { testScreenFocus(target); return }
+      #endif
+      UIAccessibility.post(notification: .screenChanged, argument: target)
+    }
+  }
   @discardableResult
   private func addText(_ text: String, size: CGFloat = 16, weight: String = "Regular") -> UILabel {
     let label = UILabel(); label.text = text; label.numberOfLines = 0
     label.font = IOSRecoveryStyle.font(size, weight)
     label.textColor = size == 28 ? IOSRecoveryStyle.heading : IOSRecoveryStyle.body
     label.adjustsFontForContentSizeCategory = true
+    if size == 28 { label.accessibilityTraits.insert(.header) }
     column.addArrangedSubview(label)
     return label
   }

@@ -510,9 +510,61 @@ final class RecoveryTests: XCTestCase {
     XCTAssertEqual(native.aborts, 1)
   }
 
+  func testCreatePagesAndConfirmationMoveFocusToNonSecretHeadingsAndSuppressLateFocus() throws {
+    let shown = expectation(description: "native create shown")
+    let initialFocused = expectation(description: "first reveal heading focused")
+    let secondPageFocused = expectation(description: "second reveal page heading focused")
+    let confirmationFocused = expectation(description: "confirmation heading focused")
+    let lateFocus = expectation(description: "closed recovery must not move screen focus")
+    lateFocus.isInverted = true
+    let done = expectation(description: "native create cancelled")
+    var suppressFocus = false
+    var ui: NativeRecoveryTestUI?
+    try onMain {
+      let controller = IOSRecoveryViewController(testMode: .create,
+        committer: ManualRecoveryCommitter(), capture: { .safe }) { result in
+          self.assertFailure(result, .cancelled)
+          done.fulfill()
+        }
+      controller.testScreenFocus = { target in
+        if suppressFocus { lateFocus.fulfill(); return }
+        let label = target as? UILabel
+        XCTAssertTrue(label?.accessibilityTraits.contains(.header) == true)
+        XCTAssertNil(target.accessibilityValue, "Focus must not publish a recovery word")
+        let texts = NativeRecoveryTestUI.descendants(controller.view).compactMap { ($0 as? UILabel)?.text }
+        switch (label?.text, texts.contains("Words 1–6 of 24"), texts.contains("Words 7–12 of 24")) {
+        case ("Write down your recovery words", true, _): initialFocused.fulfill()
+        case ("Write down your recovery words", _, true): secondPageFocused.fulfill()
+        case ("Confirm your backup", _, _): confirmationFocused.fulfill()
+        default: break
+        }
+      }
+      ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+    }
+    wait(for: [shown, initialFocused], timeout: 8)
+    try onMain { try ui!.click("Next words") }
+    wait(for: [secondPageFocused], timeout: 2)
+    try onMain {
+      try ui!.click("Next words")
+      try ui!.click("Next words")
+      try ui!.click("I've written all 24 words")
+    }
+    wait(for: [confirmationFocused], timeout: 2)
+    try onMain {
+      suppressFocus = true
+      try ui!.click("Show words again")
+      ui!.controller.close()
+    }
+    wait(for: [lateFocus], timeout: 0.2)
+    wait(for: [done], timeout: 8)
+    onMain { ui?.window.isHidden = true }
+  }
+
   func testRestoreUIExposesAllNumberedWordsAndBoundedEditStateToAccessibility() throws {
     let shown = expectation(description: "native restore shown")
     let done = expectation(description: "native restore cancelled")
+    let initialFocused = expectation(description: "restore heading focused")
+    let reviewFocused = expectation(description: "restore review heading focused")
     let keptFocused = expectation(description: "kept word review focus")
     let replacedFocused = expectation(description: "replaced word review focus")
     var ui: NativeRecoveryTestUI?
@@ -529,9 +581,19 @@ final class RecoveryTests: XCTestCase {
         default: XCTFail("Unexpected review focus target: \(target.accessibilityLabel ?? "nil")")
         }
       }
+      controller.testScreenFocus = { target in
+        let label = target as? UILabel
+        XCTAssertTrue(label?.accessibilityTraits.contains(.header) == true)
+        XCTAssertNil(target.accessibilityValue, "Focus must not publish a recovery word")
+        switch label?.text {
+        case "Restore your vault": initialFocused.fulfill()
+        case "Review your recovery words": reviewFocused.fulfill()
+        default: XCTFail("Unexpected recovery screen focus target: \(label?.text ?? "nil")")
+        }
+      }
       ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
     }
-    wait(for: [shown], timeout: 8)
+    wait(for: [shown, initialFocused], timeout: 8)
     try onMain {
       let initialPrefix = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
         .first { $0.accessibilityLabel == "Recovery word input, word 1 of 24" })
@@ -554,7 +616,9 @@ final class RecoveryTests: XCTestCase {
         .first { $0.configuration?.title == "Confirm recovery words" })
       XCTAssertEqual(words.first { $0.accessibilityLabel == "Recovery word 2" }?.accessibilityValue, "abandon")
       XCTAssertEqual(words.first { $0.accessibilityLabel == "Recovery word 24" }?.accessibilityValue, "art")
-
+    }
+    wait(for: [reviewFocused], timeout: 2)
+    try onMain {
       try ui!.activate("Recovery word 2")
       try ui!.click("a")
       try ui!.click("Keep current word")
